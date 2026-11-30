@@ -950,3 +950,85 @@ fn approved_excel_citation_edit_records_git_only_on_apply() {
         }
     }
 }
+
+/// N031: an agent run's span review over two paragraphs, the first with a bold run inside the
+/// range. The approved batch is written run by run, keeps every character's stored weight through
+/// the same-format copy check, a save and reopen, and comes back with one Undo.
+#[test]
+fn n031_span_review_writes_a_mixed_format_range_run_by_run_with_one_undo() {
+    use agent_review::{AgentEditError, AgentToolCall, AgentToolPortError, REPLACE_BODY_TOOL};
+    use jueony_editor_native::{CharacterFormat, FontWeight::{self, Bold, Regular}, FormatBodyText, TextPosition};
+    const FIRST: &str = "가나다라마바";
+    const SECOND: &str = "사아자차";
+    let second = Paragraph { section: 0, index: 1 };
+    let mut seed = open();
+    let version = fixture(&mut seed, &format!("{FIRST}\n{SECOND}"));
+    let styled = seed.set_body_character_format(FormatBodyText {
+        version,
+        range: TextRange { paragraph: PARAGRAPH, bytes: "가나".len().."가나다라".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+    }).unwrap();
+    // "나|다라|마": regular, bold, regular, and a plain range in the next paragraph.
+    let ranges = [
+        TextRange { paragraph: PARAGRAPH, bytes: "가".len().."가나다라마".len() },
+        TextRange { paragraph: second, bytes: 0.."사아".len() },
+    ];
+    let call = |id: &str, slot: usize, replacement: &str| AgentToolCall {
+        id: id.into(), name: REPLACE_BODY_TOOL.into(), slot, replacement: replacement.into(),
+    };
+    let weights = |editor: &Jueony, version, paragraph, text: &str| text.char_indices()
+        .map(|(byte, _)| editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight)
+        .collect::<Vec<_>>();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let bytes = seed.encode_document(styled, format).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("span.{extension}"));
+        fs::write(&source, &bytes).unwrap();
+        let mut editor = open();
+        let base = editor.open_file(source.clone()).unwrap();
+        let baseline = editor.encode_document(base, format).unwrap();
+        assert_eq!(weights(&editor, base, PARAGRAPH, FIRST), [Regular, Regular, Bold, Bold, Regular, Regular]);
+
+        // Refused before any review: new text where the bold run begins, and a change across
+        // runs whose new text has another length. Nothing is staged or applied.
+        for refused in ["나Q다라마", "누X마"] {
+            let mut review = WindowAgentReview::capture_scope(&editor, base, &ranges).unwrap();
+            assert_eq!(review.receive(vec![call("refused", 0, refused)]).err(),
+                Some(AgentToolPortError::Edit(AgentEditError::MixedShape)), "{extension}: {refused}");
+        }
+        assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
+
+        // Same character count across the runs: each new character takes its old one's run.
+        let mut review = WindowAgentReview::capture_scope(&editor, base, &ranges).unwrap();
+        assert!(review.spans_paragraphs());
+        let comparison = review.receive(vec![call("span-0", 0, "누XY무"), call("span-1", 1, "새아")]).unwrap();
+        assert_eq!(comparison.changed, 2);
+        let session = ModelSession::default();
+        let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
+        let review_structure::StructureSource::Typed(units) = session.review_outline(id) else { panic!("typed units") };
+        assert_eq!(units.len(), 2, "one structure unit per range in the approval window");
+        session.confirm_review(id).unwrap().unwrap();
+        let PendingDocumentEdit::ReplaceBody(approved) = session.take_review(id).unwrap() else { panic!("body review") };
+        let (receipt, _) = approved.apply(&mut editor, base, Some(ranges[0].clone()), format, 0, preview::validate_page).unwrap();
+        assert_eq!(receipt.version.revision, base.revision + 1);
+        assert_eq!(receipt.caret, TextPosition { paragraph: second, byte: "새아".len() });
+        let expected = [Regular, Regular, Bold, Bold, Regular, Regular];
+        assert_eq!(editor.paragraph(receipt.version, PARAGRAPH), Ok("가누XY무바"));
+        assert_eq!(editor.paragraph(receipt.version, second), Ok("새아자차"));
+        assert_eq!(weights(&editor, receipt.version, PARAGRAPH, "가누XY무바"), expected);
+
+        let path = scratch.path().join(format!("reviewed.{extension}"));
+        editor.save_new_file(receipt.version, path.clone()).unwrap();
+        let mut reopened = open();
+        let saved = reopened.open_file(path).unwrap();
+        assert_eq!(reopened.paragraph(saved, PARAGRAPH), Ok("가누XY무바"));
+        assert_eq!(reopened.paragraph(saved, second), Ok("새아자차"));
+        assert_eq!(weights(&reopened, saved, PARAGRAPH, "가누XY무바"), expected);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+
+        let undone = editor.undo(receipt.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        println!("{format:?}: mixed-format span written run by run, weights kept after reopen, one Undo");
+    }
+}

@@ -4,7 +4,9 @@
 //! structure units per range in the approval window, the same same-format copy check and the
 //! same single batch commit (`replace_text_batch_for_preview`), so the change is one Undo step.
 //! Only the scope differs: one slot per paragraph of the span instead of slots inside one
-//! selected paragraph.
+//! selected paragraph, and each slot may mix stored character shapes. A proposal over a mixed
+//! slot is written run by run (`agent_scope::ShapeRuns::split`) inside the same batch, or refused
+//! before the review window opens.
 
 use std::sync::Arc;
 
@@ -19,8 +21,20 @@ impl WindowAgentReview {
     pub(crate) fn capture_ranges(
         editor: &Jueony, version: DocumentVersion, ranges: Vec<TextRange>,
     ) -> Result<Self, AgentToolPortError> {
+        if ranges.len() < 2 {
+            return Err(AgentToolPortError::Edit(AgentEditError::InvalidBatch));
+        }
+        Self::capture_scope(editor, version, &ranges)
+    }
+
+    /// The agent run's review for its approved ranges: one range inside a paragraph, or one range
+    /// per paragraph of a span. The slots are shape-aware (N031): a range may mix stored character
+    /// shapes, and a proposal is written run by run or refused (`AgentEditError::MixedShape`).
+    pub(crate) fn capture_scope(
+        editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+    ) -> Result<Self, AgentToolPortError> {
         let refuse = |error| AgentToolPortError::Edit(error);
-        if !(2..=MAX_SCOPES).contains(&ranges.len()) {
+        if !(1..=MAX_SCOPES).contains(&ranges.len()) {
             return Err(refuse(AgentEditError::InvalidBatch));
         }
         if ranges.windows(2).any(|pair| pair[0].paragraph.section != pair[1].paragraph.section
@@ -29,7 +43,7 @@ impl WindowAgentReview {
             return Err(refuse(AgentEditError::InvalidRange));
         }
         let mut texts = Vec::with_capacity(ranges.len());
-        for range in &ranges {
+        for range in ranges {
             if range.bytes.is_empty() {
                 return Err(refuse(AgentEditError::InvalidRange));
             }
@@ -39,27 +53,22 @@ impl WindowAgentReview {
             let paragraph = editor.paragraph(version, range.paragraph).map_err(document_error).map_err(refuse)?;
             texts.push(paragraph.get(range.bytes.clone()).ok_or(refuse(AgentEditError::InvalidRange))?.to_owned());
         }
-        // Each slot is captured and checked by the port exactly like a single selection's slots.
+        // Each slot is captured by the port like a single selection's slots, with its shape runs.
         let mut port = AgentToolPort::default();
-        let round = port.begin(editor, version, &ranges)?;
-        let last = &ranges[ranges.len() - 1];
-        let caret = TextPosition { paragraph: last.paragraph, byte: last.bytes.end };
+        let round = port.begin_shaped(editor, version, ranges)?;
+        let span = ranges.len() > 1;
+        // A span's caret starts at its end; one range's at its start, until the preview moves it.
+        let caret = if span {
+            let last = &ranges[ranges.len() - 1];
+            TextPosition { paragraph: last.paragraph, byte: last.bytes.end }
+        } else {
+            TextPosition { paragraph: ranges[0].paragraph, byte: ranges[0].bytes.start }
+        };
         Ok(Self {
             citation: None, read_range_guard: None, rewrite_scope: None, port, round,
             editor: editor.review_identity(), version, selection: ranges[0].clone(),
-            text: texts.join("\n"), slots: ranges, caret, span: true,
+            text: texts.join("\n"), slots: ranges.to_vec(), caret, span,
         })
-    }
-
-    /// The agent run's review for its approved ranges: the regular single-selection review for one
-    /// range, the span review for several.
-    pub(crate) fn capture_scope(
-        editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
-    ) -> Result<Self, AgentToolPortError> {
-        match ranges {
-            [range] => Self::capture(editor, version, range.clone(), None),
-            _ => Self::capture_ranges(editor, version, ranges.to_vec()),
-        }
     }
 
     /// Whether this review stands for a selection across paragraphs.

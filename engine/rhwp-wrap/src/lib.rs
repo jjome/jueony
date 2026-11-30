@@ -289,7 +289,7 @@ impl Document {
         self.inner.deep_group_text_view(page, x, y)
     }
 
-    /// The one direct child of a root body group visible under the point, of any shape kind.
+    /// The topmost direct child of a root body group visible under the point, of any shape kind.
     pub fn direct_group_shape_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
         self.inner.direct_group_shape_hit(page, x, y)
     }

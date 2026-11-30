@@ -249,7 +249,8 @@ fn is_resident_id(run: &str) -> bool {
 }
 
 fn is_iso_date(run: &str) -> bool {
-    let [year, month, day] = groups(run).as_slice() else { return false };
+    let parts = groups(run);
+    let [year, month, day] = parts.as_slice() else { return false };
     let number = |text: &str| text.parse::<u32>().ok();
     year.len() == 4 && (1..=2).contains(&month.len()) && (1..=2).contains(&day.len())
         && number(year).is_some_and(|year| (1900..=2100).contains(&year))

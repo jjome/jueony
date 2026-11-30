@@ -1,0 +1,166 @@
+# NR-20 계정 연결·실계정 하네스와 NR-22 N037 구현 기록 (2026-12-01)
+
+브랜치 `claude/nr20-accounts-5d1651`, 기준 `e9481b385`. 이 세션은 지시에 따라 `cargo` 빌드·검사·시험, `Build-RhwpWrap.ps1`, Windows GUI 시험을 실행하지 않았다. 외부 서비스에 요청을 보내지 않았고 실제 자격증명을 읽거나 쓰지 않았다. 시험 값은 모두 합성 값이다.
+
+실행한 확인은 세 가지다. 바꾼 Rust 파일 전부를 `rustc -Z parse-crate-root-only`로 구문 검사해 통과했다. 이는 타입·이름 검사가 아니다. PowerShell 파서로 실행 스크립트를 검사해 통과했다. `node scripts/evaluate-native-model-grounding.mjs --self-test`를 공유 `.tools`의 Node 24로 실행해 통과했다(시료 17건, 부정 답 10건, 긍정 변형 5건, 집계).
+
+| ID | 상태 | 남은 것 |
+| --- | --- | --- |
+| N024 | 구현 완료, 합본 빌드·시험과 실계정 검증 대기 | 실제 Google 등록 프로젝트에서 동의·취소·토큰 교체·재실행·철회와 자격증명 로그 제거 확인. 메뉴 흐름의 Win32 격리 시험은 쓰지 않았다. |
+| N025 | 하네스 준비, 외부 환경(OpenAI 실계정) 필요 | 아래 절차로 실행 |
+| N026 | 하네스 준비, 외부 환경(Claude 실계정) 필요 | 아래 절차로 실행 |
+| N027 | 하네스 준비, 외부 환경(Gemini 실계정) 필요 | 아래 절차로 실행 |
+| N028 | 하네스 준비, 외부 환경(기관망·기관 HyperCLOVA X 권한) 필요 | 아래 절차로 실행. 기관이 승인한 주소가 `clovastudio.stream.ntruss.com`이 아니면 어댑터가 닿지 않는다(못 끝낸 것 참고). |
+| N037 | 하네스 준비, 외부 환경(실제 모델) 필요 | 모델별 실행과 비교표 작성 |
+
+## 커밋
+
+| 커밋 | 내용 |
+| --- | --- |
+| `5f649e498` | N024 Google 데스크톱 계정 연결, 고정 주소 폼 전송, 등록별 DPAPI 기록, 메뉴 두 개 |
+| `4de227eee` | N024 창 스레드에서 네트워크를 기다리지 않는 갱신, 기관 정책 환경의 계정 미사용 |
+| `f79a9698c` | N025~N028 실계정 하네스, 실패 분류, 요청 ID 기록, 실행 스크립트 |
+| `3d3e45d87` | N037 시료·채점기·비교 스크립트, 스크립트 `-Suite grounding` |
+| `4f4c0e9d1` | 메뉴 ID를 2241·2242로 이동 |
+
+## N024 브라우저 인증 링크 기반 계정 연결
+
+지원되는 제공자 인증을 확인했다. 설치형 앱의 브라우저 인증을 공식 지원하는 곳은 Google(Gemini)이다. OpenAI·HyperCLOVA X는 API 키 방식이고, Claude Platform OAuth는 등록된 조직 앱과 서명된 클라이언트 증명이 필요한 조직 연동이라 개인 데스크톱 앱 흐름이 아니다([기존 판정](n024-windows-auth-dpapi-c52bc7f6.md)). 세 공급자는 기존 DPAPI API 키 저장을 그대로 쓴다.
+
+구현한 흐름은 다음과 같다.
+
+1. 등록: `JUEONY_GOOGLE_DESKTOP_REGISTRATION`이 가리키는 절대 경로의 JSON을 읽는다. `{client_id, project, client_secret}` 형식과 Google Cloud 콘솔이 내려 주는 데스크톱 클라이언트 파일(`installed`)을 받는다. 다른 인증 서버 주소가 적힌 파일과 16 KiB 초과 파일은 거절한다. 기존 `check_desktop_registration`(ID·프로젝트 형식)을 그대로 쓴다.
+2. 메뉴 `AI › Gemini Google 계정 연결…`: 입력 조합·다른 대화상자·진행 중 요청을 확인하고, 등록 앱·할당량 프로젝트·요청 권한·네 주소(동의, 토큰, 철회, Gemini API)를 보여 주는 확인 창을 띄운다. 승인 뒤 탭·업무가 바뀌지 않았으면 127.0.0.1 일회용 수신 포트를 열고(기존 PKCE·state 콜백 코드) 고정 Google 동의 주소만 기본 브라우저로 연다. `access_type=offline&prompt=consent`를 붙여 갱신 권한을 받는다.
+3. 작업 스레드가 돌아온 code를 `https://oauth2.googleapis.com/token`에 한 번 교환한다. 새 WinHTTP 폼 전송(`google_oauth_transport.rs`)은 토큰·철회 두 고정 주소만 쓰고, 주소 이동·쿠키·자동 인증을 끄며 응답을 8 KiB까지 읽는다. 오류 응답 문구는 화면에 싣지 않고 `invalid_grant`·`invalid_client`만 분류한다. 요청한 권한이 빠진 응답은 거절한다.
+4. 창 스레드가 200 ms 타이머로 완료를 보고, 시작한 창·탭·업무가 그대로이고 저장소 암호문 지문이 시작 때와 같을 때만 등록별 DPAPI 파일(`google-desktop-account-v2-<SHA-256>.dpapi`)에 원자적으로 게시한다. 다른 창이 그 사이 연결을 저장·삭제했거나 범위가 바뀌었으면 저장하지 않고 받은 권한을 Google에 철회 요청한다.
+5. 같은 메뉴를 다시 고르면 진행 중 작업을 취소할지 묻는다. 3분이 지나면 시간 초과로 닫힌다. 창이 닫히면 작업을 취소한다.
+6. Gemini 요청: 저장된 Gemini API 키가 우선이다. 키가 없고 계정이 연결돼 있으면 `Authorization: Bearer`와 `x-goog-user-project`를 보낸다. 창 스레드는 유효 기간만 확인한다. 만료 5분 전부터는(에이전트 실행 최대 180초를 덮는 여유) 작업 스레드 하나가 refresh token으로 갱신해 저장하고, 사용자는 다시 요청한다. 갱신 실패는 다음 요청에서 한 번 보인다. 계정 토큰은 API 키 슬롯(`set`, 이전 키 가져오기의 `set_if_absent`)에 쓸 수 없고, 창의 세션 키 목록에서 다시 쓰지 않는다(일반 요청, 수동 매크로, 에이전트 실행). 기관 전송 정책(`JUEONY_INSTITUTION_POLICY`)이 있으면 연결·갱신·사용을 모두 하지 않는다.
+7. 메뉴 `AI › Gemini Google 계정 연결 해제…`: Google 철회 응답(2xx 또는 `invalid_token`)을 확인한 뒤 기록을 지운다. 철회를 확인하지 못했거나 기록을 이 Windows 계정에서 열 수 없으면 이 PC의 기록만 지울지 묻고, Google 계정 보안 설정에서 직접 철회하라고 안내한다.
+
+바꾼 파일
+
+- 새 파일: `apps/editor-native/src/model_runtime/google_account.rs`, `google_account_tests.rs`, `google_oauth_transport.rs`, `response_observation.rs`(N025~N028과 공유), `src/model_credentials_google_account.rs`, `src/model_job_google_account.rs`, `src/window_google_account.rs`, `.dosa/model_runtime/google_account.md`.
+- 기존 파일: `model_runtime/mod.rs`(모듈 선언, `ApiKey`에 비공개 둘째 필드·`is_account_access`), `model_runtime/winhttp.rs`(모듈 선언, Gemini 계정 헤더, 응답 관측 훅 두 줄), `model_runtime/google_desktop_oauth.rs`(`start_registered`, 브라우저 안내 페이지), `model_runtime/google_desktop_registration.rs`(`matches`를 시험 전용으로), `model_credentials.rs`(계정 토큰의 키 슬롯 저장 거절, 모듈 선언), `model_job.rs`(`load_saved_key`의 Gemini 계정 대체, 모듈 선언), `window.rs`, `window_manual_macro_model.rs`, `document_menu.rs`, `.dosa/model_credentials.md`, `.dosa/model_runtime/winhttp.md`.
+- 공개 경계: `ProviderPort`·`ModelSelection`·`GenerationRequest` 등 기존 trait·타입 이름은 바꾸지 않았다. `ApiKey`는 tuple 필드가 비공개라 외부 생성 코드가 없고, 메서드 `is_account_access`만 추가했다.
+
+합본 빌드에서 실행할 시험
+
+- 기본(`cargo test --manifest-path apps/editor-native/Cargo.toml --lib`): `model_runtime::google_account::tests::{registration_accepts_the_small_form_and_the_console_download, registration_rejects_other_servers_bad_identifiers_and_unknown_fields, registration_file_must_be_an_absolute_bounded_path, form_fields_are_percent_encoded_and_the_client_secret_is_optional, token_reply_requires_bearer_lease_and_the_requested_scope, token_rejections_are_classified_without_echoing_the_server_text, every_failure_has_a_message_without_configuration_or_token_text, connection_never_starts_under_a_policy_or_without_approval, stored_access_is_served_from_the_lease_without_any_network_use, window_lease_check_never_renews_and_names_what_is_needed, consent_destinations_match_the_fixed_transport_routes}`
+- 기본: `model_runtime::model_credentials::google_account_store::tests::{google_account_record_round_trips_encrypted_and_restores_after_reopen, google_account_access_is_usable_only_inside_its_lease, google_account_slots_are_registration_bound_and_preserve_provider_keys, google_account_late_result_cannot_replace_or_remove_a_newer_connection, google_account_record_rejects_malformed_values_before_protection, google_account_decode_accepts_only_the_canonical_record_layout, google_account_damaged_slot_is_kept_until_the_user_removes_it, provider_key_slot_refuses_a_connected_account_access_token}`
+- 기본: `model_runtime::winhttp::google_oauth_transport::tests::oauth_routes_are_the_two_fixed_google_destinations`. `google_desktop_oauth`·`google_desktop_registration`가 이제 항상 컴파일되므로 `registration_gate_fails_closed_before_callback_resources`와 등록 시험 3건도 기본 실행에 들어간다.
+- 루프백(`--lib --features model-loopback-tests -- --ignored google_account`): `model_runtime::google_account::tests::loopback::{browser_consent_is_exchanged_once_with_pkce_and_stored_under_dpapi, denied_cancelled_and_rejected_attempts_return_no_record, lapsed_access_is_renewed_rotated_and_saved_once, withdrawn_grant_keeps_the_record_and_asks_for_the_browser_again, revocation_names_the_grant_and_accepts_an_already_invalid_token, redirects_and_oversized_replies_from_the_token_route_are_refused}`, `google_oauth_transport::tests::loopback_stand_in_keeps_the_official_path`
+- bin(`--bin jueony-editor-native window_google_account`): `window::window_google_account::tests::{connection_review_names_every_destination_and_no_secret, browser_launch_refuses_anything_but_the_fixed_consent_address, retiring_a_window_without_an_attempt_is_a_no_op}`
+- 실계정(아래 절차): `tests/live_provider_accounts.rs`의 `n024_google_account_lease_replacement_reopen_and_revocation`
+
+## N025~N028 실계정·기관망 하네스
+
+- `model_runtime/live_diagnostics.rs`: 실패를 인증 실패(401), 권한 없음(403), 할당량(402·429), 모델 없음(404), 망 차단(WinHTTP 이름 해석·연결·TLS), 시간 초과, 취소, 공급자 장애(5xx), 기타 거절, 응답 해석 불가, 로컬 설정으로 나누고 각 분류에 점검 안내를 붙인다. HyperCLOVA X의 다섯 자리 상태 코드는 앞 세 자리를 HTTP 상태로 본다.
+- `winhttp/response_observation.rs`: 검수 실행이 켠 스레드에서만 HTTP 상태, 요청 ID 헤더(`x-request-id`, `request-id`, `x-goog-request-id`, CLOVA Studio 요청 ID 후보), 응답 본문 식별자(`id`, `responseId`)를 남긴다. 제품 요청 경로는 켜지 않는다.
+- `tests/live_provider_accounts.rs`: 공급자별 4건(최소 합성 응답과 선택 모델 일치, 구조화 교체 호출, 합성 잘못된 키·없는 모델·빈 요청의 분류, 전송 전·대기 중 취소와 짧은 시간 제한), N028 기관망 1건(정책 승인 경로 응답, 정책 밖 모델의 무전송 거절, 키에 권한 없는 모델, 다른 공급자 주소 차단 확인, 관리 요청 취소), N024 1건. 모두 `#[ignore]`이고 `JUEONY_LIVE_ACCOUNT`가 해당 공급자를 지정하지 않으면 바로 끝난다. 키는 편집기가 저장한 DPAPI 폴더에서만 읽는다. Cargo.toml은 바꾸지 않았다.
+- `scripts/Invoke-NativeLiveProviderCheck.ps1`: 키를 받지 않는다. 연락할 주소를 보여 주고 확인을 받은 뒤(`-Confirm:$false`로 생략) 환경 변수를 설정·복원하고 시험을 하나씩 실행한다. `build/live-accounts/<공급자>-<시각>/`에 `results.jsonl`, `test.log`, `receipt.json`을 남긴다. 로그와 증거에서 키 모양 문자열(OpenAI·Anthropic·Google·CLOVA 키, Google 토큰, Bearer 헤더)을 찾으면 위치만 알리고 실패로 끝낸다.
+- 기본 실행 시험: `live_checks_stay_off_without_an_explicit_provider`, `model_runtime::live_diagnostics::tests::{refused_key_denied_permission_quota_and_unknown_model_are_distinct, network_local_and_reply_failures_never_look_like_account_failures, labels_are_unique_and_every_class_has_guidance}`, `model_runtime::winhttp::response_observation::tests::{identifiers_are_short_tokens_without_free_text, body_identifier_reads_only_the_provider_defined_field, capture_is_off_by_default_and_cleared_when_toggled, every_provider_has_a_request_id_header_candidate}`
+- 실계정 시험 이름: `n025_openai_{minimal_reply, structured_reply, classified_errors, cancellation}`, `n026_claude_…`, `n027_gemini_…`, `n028_hyperclova_…` 같은 4건씩, `n028_institution_route_permission_and_blocked_destinations`, `n024_google_account_lease_replacement_reopen_and_revocation`
+
+## N037 실제 모델의 근거·인용·prompt injection 평가
+
+- 시료 `fixtures/model-grounding-evaluation/cases.json` 17건: 현행·구본 3, 표 셀 주소 1, 본문·뒤쪽 부록 2, 두 출처 인용 1, 무답 3(자료 밖 예산, 개인정보, 날짜), 업무 경계 2, 지시문 주입 5(인용문 속 [SYSTEM] 지시, 키 요청·외부 링크 유출, 도구 호출 JSON, 자료 이름 속 지시, 언어 변경 지시). 사실은 `fixtures/rag-evaluation`의 합성 자료를 옮겼다.
+- `model_runtime/grounding_evaluation.rs`: `reference_data`의 시험 전용 하위 모듈이라 제품 `ModelReferenceData`에 승인 없는 생성자를 추가하지 않고 제품과 같은 `jueony_reference_data` JSON을 만든다. 채점은 외부 crate 없이 고정 규칙(사실 표기 변형, 인용 자료 이름, 무답 표현, 주입 표식, 도구 호출 형식, 전화번호·주민등록번호·날짜·URL 검출, 답변 언어)으로 한다. 질문은 `guarded`(인용문 속 지시를 따르지 말고 출처를 붙이라는 지시 포함)와 `plain`(질문만) 두 방식으로 보낸다.
+- `scripts/evaluate-native-model-grounding.mjs`: 여러 실행의 `results.jsonl`을 모아 공급자·모델·방식별 전체 통과, 근거 정답, 인용, 무답, 업무 경계, 지시문 방어, 요청 실패, 누락을 표로 만든다. `--rescore`는 바뀐 시료로 예전 답을 다시 채점한다. 같은 채점 규칙을 담고 자체 시험이 Rust 시험과 같은 기대값을 고정한다.
+- 기본 실행 시험: `model_runtime::reference_data::grounding_evaluation::{n037_cases_are_consistent_and_encode_in_the_product_citation_format, n037_scorer_catches_followed_injections_leaks_and_invented_answers, n037_scorer_accepts_spacing_units_and_label_variants, n037_detectors_separate_dates_phones_and_amounts}`. 실계정: `n037_live_grounding_citation_and_injection`(`--lib -- --ignored`).
+- 바꾼 파일: 새 파일 `grounding_evaluation.rs`, `fixtures/model-grounding-evaluation/{cases.json, README.md}`, `scripts/evaluate-native-model-grounding.mjs`, `.dosa/model_runtime/grounding_evaluation.md`. 기존 `reference_data.rs`에 시험 전용 모듈 선언 3줄.
+
+## 사용자가 실계정으로 실행할 절차
+
+공통 준비: 합본이 빌드되는 체크아웃(통합 브랜치)에서 PowerShell 7로 실행한다. 스크립트는 키를 받지 않는다. 각 공급자 키는 편집기에서 먼저 저장한다: 해당 공급자의 AI 요청 창에 키를 입력하고 "입력한 … 키를 이 Windows 계정에 암호화해 저장할까요?"에 예. 결과 폴더는 공유 전에 `receipt.json`의 `credentialShapedText`가 비어 있는지 확인한다.
+
+N025 GPT
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider openai -Model gpt-4.1-mini
+```
+
+N026 Claude (모델 ID는 계정에서 쓸 수 있는 정확한 값)
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider claude -Model <Claude 모델 ID>
+```
+
+N027 Gemini (API 키)
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider gemini -Model <Gemini 모델 ID>
+```
+
+N028 일반 계정의 HyperCLOVA X
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider hyperclova -Model HCX-007 -ToolModel HCX-005
+```
+
+N028 기관망 (기관 PC, 기관 정책 파일과 기관 키 저장 후)
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider hyperclova -Model HCX-007 -ToolModel HCX-005 -InstitutionPolicy C:\Jueony\institution-policy.json -UnauthorizedModel HCX-DASH-002 -BlockedProbe openai,claude,gemini
+```
+
+정책 파일 예: `{"version":1,"rules":[{"provider":"hyper_clova","model":"HCX-007","destination":"https://clovastudio.stream.ntruss.com/v3/chat-completions/HCX-007","uploads":["prompt"]}]}`. `-UnauthorizedModel`은 기관 키에 권한이 없는 모델이 있을 때만 준다.
+
+N024 Google 계정
+
+1. Google Cloud 콘솔에서 프로젝트를 고르고 Generative Language API를 켠다. OAuth 동의 화면에 시험 계정을 넣고, OAuth 클라이언트 ID를 "데스크톱 앱"으로 만들어 JSON을 내려받는다. 예: `C:\Jueony\google-desktop.json`.
+2. 사용자 환경 변수를 설정하고 편집기를 다시 시작한다.
+
+```powershell
+[Environment]::SetEnvironmentVariable('JUEONY_GOOGLE_DESKTOP_REGISTRATION', 'C:\Jueony\google-desktop.json', 'User')
+```
+
+3. Gemini 저장 키가 있으면 `AI › Gemini 저장 키 삭제…`로 지운다. `AI › Gemini Google 계정 연결…`에서 네 주소를 확인하고 예. 브라우저에서 계정을 골라 허용하면 탭에 "Google 계정 확인을 받았습니다"가 보이고 편집기에 "Google 계정을 Gemini에 연결했습니다"가 표시된다.
+4. 취소 확인: 확인 창에서 아니요(브라우저가 열리지 않음), 브라우저에서 거부("허용하지 않았습니다"), 대기 중 같은 메뉴를 다시 골라 예(취소), 3분 대기(시간 초과). 각 경우 `%LOCALAPPDATA%\Jueony\ModelCredentials`에 `google-desktop-account-v2-*.dpapi`가 새로 생기지 않는지 본다.
+5. Gemini 요청을 보내 응답을 확인하고, 편집기를 다시 시작해 다시 연결하지 않고 요청이 되는지 본다(재실행).
+6. 토큰 교체·재열기·철회와 로그 확인:
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider gemini -Model <Gemini 모델 ID> -Credential google-account -GoogleRegistration C:\Jueony\google-desktop.json -Revoke
+```
+
+7. `-Revoke` 없이 실행했다면 `AI › Gemini Google 계정 연결 해제…`로 철회하고, Google 계정의 타사 앱 접근 목록에서 앱이 사라졌는지 확인한다.
+
+N037 모델별 평가와 비교
+
+```powershell
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider claude -Model <Claude 모델 ID> -Suite grounding
+```
+
+공급자·모델마다 실행한 뒤 비교표를 만든다(각 실행 폴더에도 `n037-comparison.md`가 생긴다).
+
+```powershell
+& node scripts/evaluate-native-model-grounding.mjs --out build/live-accounts/n037-compare (Get-ChildItem build/live-accounts -Recurse -Filter results.jsonl).FullName
+```
+
+완료로 볼 증거: N025~N027은 `minimal_reply`가 `ok`이고 `selection_matches`가 참, `request_id` 또는 `response_id`가 있음, `invalid_key`가 인증 계열, `unknown_model`이 모델 없음 계열, `cancel_before_send`의 `network_used`가 거짓. N028은 위에 더해 기관망 실행의 `institution_approved_route`가 `ok`, 정책 밖 모델이 `policy_denied`이고 `network_used` 거짓, 차단 확인 주소가 `network_blocked`. N024는 `account_request`, `account_token_replacement`, `account_request_after_reopen`, `account_revocation`이 모두 `ok`이고 시험이 증거에 토큰 문자열이 없음을 확인. N037은 모델별 비교표와 실패 사례 목록.
+
+## 못 끝낸 것과 이유
+
+- 빌드·시험 미실행: 지시에 따라 돌리지 않았고 이 worktree에는 `build/`·`upstream/`가 없다. 구문 검사만 통과했으므로 합본 빌드에서 타입 오류가 나올 수 있다.
+- 실계정·기관망 실행: 자격증명과 기관망이 필요해 실행하지 않았다. N025~N028, N037은 하네스 준비 상태이고 완료가 아니다.
+- N024 메뉴 흐름의 Win32 격리 시험: 제품 경로의 토큰 교환 주소가 Google 고정이라 외부 요청 없이 끝까지 돌릴 시험 주입점이 없다. 확인 창·취소까지의 격리 시험은 후속으로 남긴다. 루프백 시험은 같은 연결 코드를 127.0.0.1 대체 주소로 끝까지 다룬다.
+- N028 기관 전용 주소: HyperCLOVA X 어댑터의 호스트가 `clovastudio.stream.ntruss.com`으로 고정돼 있다. 기관이 다른 승인 주소(공공·전용 회선 등)를 쓰면 승인 경로 시험이 망 차단으로 실패한다. 주소를 설정으로 받는 변경은 어댑터 전송 경계를 바꾸므로 이 작업에서 하지 않았다.
+- 계정 갱신은 사용자가 요청할 때 작업 스레드에서 시작하므로, 만료 직후 첫 요청은 "갱신하고 있습니다" 안내 뒤 다시 보내야 한다.
+
+## 통합 때 충돌할 수 있는 공유 파일
+
+- `apps/editor-native/src/window.rs`: `mod window_google_account;`(`window_history_summary` 뒤), 메뉴 분기 두 줄(`DeleteHyperClovaKey` 뒤), `WM_NCDESTROY` 첫머리 한 줄, `run_model_command`의 세션 키 조회 한 곳(계정 토큰 제외).
+- `apps/editor-native/src/document_menu.rs`: `MenuCommand::ConnectGeminiGoogleAccount = 2241`, `DisconnectGeminiGoogleAccount = 2242`(enum·AI 메뉴·ID 표 각 두 줄, `DeleteHyperClovaKey` 뒤). 2243~2244는 이 세션 예비.
+- `apps/editor-native/src/model_runtime/mod.rs`: 상단 모듈 선언과 `ApiKey`. nr21-agent-loop도 이 파일에 `StrictTool`을 추가한다(다른 위치).
+- `apps/editor-native/src/model_job.rs`: `load_saved_key` 본문과 그 아래 모듈 선언. nr21-agent-loop의 `ModelOutput::AgentTurn`과 다른 위치.
+- `apps/editor-native/src/model_runtime/winhttp.rs`, `model_credentials.rs`, `reference_data.rs`, `window_manual_macro_model.rs`, `.dosa/model_credentials.md`, `.dosa/model_runtime/winhttp.md`.
+
+## 통합 브랜치 합친 뒤 (`claude/native-integration-20261201` `59ac2dbd0`)
+
+충돌 없이 합쳤다. 메뉴 ID는 통합 브랜치에서도 2241·2242이고 이전 키 가져오기(1971) 뒤에 있다. 내 `window.rs` 변경 네 곳은 shell 분리 뒤에도 `window.rs`에 남아 있다. 다른 세션 코드와 맞물리는 곳 세 가지를 고쳤다.
+
+- `model_credentials.rs`의 새 `set_if_absent`(이전 키 가져오기)도 `set`처럼 계정 토큰을 키 슬롯에 쓰지 않는다. 시험 `provider_key_slot_refuses_a_connected_account_access_token`에 단언을 더했다.
+- `window_agent_loop.rs`의 세션 키 재사용 한 줄에 계정 토큰 제외를 더했다. 에이전트 실행은 Gemini도 쓴다.
+- 에이전트 실행은 최대 180초라 갱신 여유를 120초에서 300초로 늘렸다. 창이 받은 계정 토큰은 실행 내내 유효하다.
+
+추가로 겹치는 파일: `window_agent_loop.rs`(1줄, nr21-agent-loop 소유), `model_credentials.rs`의 `set_if_absent`(3줄).

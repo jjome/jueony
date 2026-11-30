@@ -20,6 +20,8 @@ mod group_draft;
 mod cell_text_box;
 #[path = "preview/rotated_text_box.rs"]
 mod rotated_text_box;
+#[path = "preview/draft_pages.rs"]
+mod draft_pages;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -214,6 +216,8 @@ pub struct Preview {
     rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
     /// N014 text box in a direct table cell, read and viewed through its cell path.
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
+    /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
+    cell_text_box_draft: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress, DraftTextBoxSelection)>,
     /// N015 click points and hits of text-bearing children in one direct group.
     group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
     /// N014·G091 the group child edited last, published with unsaved recovery drafts.
@@ -463,6 +467,7 @@ impl Preview {
             rectangle_triple_focus: None,
             rectangle_object_mix: None,
             cell_text_box_focus: None,
+            cell_text_box_draft: None,
             group_child_order: None,
             group_draft: None,
             restored_group_child: None,
@@ -6931,7 +6936,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             captured_at_ms,
         };
         let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
-            .with_text_box_selection(selection.or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
+            .with_text_box_selection(selection.or_else(|| self.cell_text_box_draft_selection(version))
+                .or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
         if let Some((captured, page, selection)) = self.draft_text_box
             && self.has_unsaved_changes() && self.version == version && captured == version
             && page >= 2 && self.page().is_some_and(|current| current.index == page)
@@ -7146,7 +7152,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 if !self.restore_story_draft(version, selection) {
                     // A rotated box binds its range to the painted rotation as well; a group
                     // child binds it to its child path. Each reader rejects the others' digests.
-                    if !self.restore_rotated_draft(version, selection) {
+                    if !self.restore_rotated_draft(version, selection) && !self.restore_cell_text_box_draft(version, selection) {
                         self.restore_group_draft(version, selection);
                     }
                 }
@@ -7179,6 +7185,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.release_recovery_claim();
         self.draft_text_box = None;
         self.group_draft = None;
+        self.cell_text_box_draft = None;
         self.restored_group_child = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();

@@ -201,6 +201,37 @@ impl DraftTextBoxSelection {
         (Self::capture_group(group, path, text, self.range)? == self).then_some(self.range)
     }
 
+    /// A range in the last paragraph of a text box inside a direct table cell. The owner is
+    /// the table; the digest binds the cell, cell paragraph and shape control with every story
+    /// paragraph, so body text box, story, rotated and group readers never accept it.
+    pub fn capture_cell(owner: crate::CellTextBoxAddress, paragraphs: &[&str], range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        let last = paragraphs.last()?;
+        if paragraphs.len() > Self::MAX_STORY_PARAGRAPHS
+            || !last.is_char_boundary(range.0) || !last.is_char_boundary(range.1)
+            || paragraphs.iter().any(|paragraph| paragraph.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.cell-text-box.v1\0");
+        for index in [owner.cell, owner.paragraph, owner.control] {
+            digest.update(u32::try_from(index).ok()?.to_le_bytes());
+        }
+        digest.update((paragraphs.len() as u32).to_le_bytes());
+        for paragraph in paragraphs {
+            digest.update((paragraph.len() as u64).to_le_bytes());
+            digest.update(paragraph.as_bytes());
+        }
+        let selection = Self { owner: owner.table, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_cell(self, owner: crate::CellTextBoxAddress, paragraphs: &[&str]) -> Option<(usize, usize)> {
+        (Self::capture_cell(owner, paragraphs, self.range)? == self).then_some(self.range)
+    }
+
     pub(crate) const LENGTH: usize = 52;
 
     pub(crate) fn encode(self) -> Option<[u8; Self::LENGTH]> {
@@ -557,4 +588,35 @@ fn g091_group_child_selection_binds_the_child_path_and_line() {
     assert!(DraftTextBoxSelection::capture_group(group, &[1], "", (0, 0)).is_none());
     assert!(DraftTextBoxSelection::capture_group(group, &[1], "둘째 칸", (1, 1)).is_none());
     assert_eq!(DraftTextBoxSelection::decode(nested.encode().unwrap()), nested);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_cell_text_box_selection_binds_the_cell_path_and_story() {
+    let table = BodyObjectAddress { anchor: Paragraph { section: 0, index: 2 }, control: 0 };
+    let owner = crate::CellTextBoxAddress { table, cell: 3, paragraph: 0, control: 1 };
+    let range = ("셀".len(), "셀 글상자".len());
+    let story = ["첫 줄", "셀 글상자"];
+    let selection = DraftTextBoxSelection::capture_cell(owner, &story, range).unwrap();
+    assert_eq!(selection.owner(), table);
+    assert_eq!(selection.restore_cell(owner, &story), Some(range));
+    for other in [
+        crate::CellTextBoxAddress { cell: 2, ..owner },
+        crate::CellTextBoxAddress { paragraph: 1, ..owner },
+        crate::CellTextBoxAddress { control: 0, ..owner },
+        crate::CellTextBoxAddress { table: BodyObjectAddress { control: 1, ..table }, ..owner },
+    ] {
+        assert_eq!(selection.restore_cell(other, &story), None, "{other:?}");
+    }
+    assert_eq!(selection.restore_cell(owner, &["첫 줄", "셀 글상자!"]), None, "another last paragraph");
+    assert_eq!(selection.restore_cell(owner, &["셀 글상자"]), None, "another story");
+    assert_eq!(selection.restore(table, "셀 글상자"), None, "body text box records never match");
+    assert_eq!(selection.restore_story(table, &story), None);
+    assert_eq!(selection.restore_group(table, &[3], "셀 글상자"), None);
+    let single = DraftTextBoxSelection::capture_cell(owner, &["셀 글상자"], range).unwrap();
+    assert_ne!(single, selection);
+    assert!(DraftTextBoxSelection::capture_cell(owner, &[], (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_cell(owner, &["셀\n글상자"], (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_cell(owner, &story, (1, 1)).is_none());
+    assert_eq!(DraftTextBoxSelection::decode(selection.encode().unwrap()), selection);
 }

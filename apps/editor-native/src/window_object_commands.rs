@@ -196,13 +196,15 @@ impl WindowState {
                     .is_some_and(|(current, text)| current == &hit && text == &original)
         };
 
+        // G091: the caret recorded by the last edit of this child, also after a recovered draft.
+        let initial = self.preview.borrow().group_draft_range(&GroupTextHit::Direct(hit.clone()), &original);
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(
-            hwnd, "그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original,
+        let input = crate::story_dialog::edit_tracked_group_line(
+            hwnd, "그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original, initial,
         );
         self.file_prompt.set(false);
-        let replacement = match input {
-            Ok(Some(text)) if text != original => text,
+        let (replacement, range) = match input {
+            Ok((Some(text), range)) if text != original => (text, range),
             Ok(_) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -235,6 +237,9 @@ impl WindowState {
         );
         match result {
             Ok(true) => {
+                if let Some(range) = range {
+                    self.preview.borrow_mut().set_group_draft_range(range);
+                }
                 self.clear_group_text_highlight();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
@@ -245,6 +250,9 @@ impl WindowState {
     }
 
     pub(super) fn edit_selected_text_box(&self, hwnd: HWND) {
+        if self.edit_selected_cell_text_box(hwnd) {
+            return;
+        }
         let tab = self.active_document_tab();
         let capture = self.preview.borrow().selected_text_box_for_edit();
         let Ok(capture) = capture else {

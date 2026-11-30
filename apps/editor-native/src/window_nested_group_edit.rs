@@ -53,10 +53,12 @@ impl WindowState {
                     .is_some_and(|(current, text)| current == &hit && text == &original)
         };
 
+        // The saved view selection, otherwise the caret recorded by the last edit of this child.
+        let initial = opened.as_ref().and_then(|(_, range)| *range)
+            .or_else(|| self.preview.borrow().group_draft_range(&GroupTextHit::Nested(hit.clone()), &original));
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_tracked_single_line(
-            hwnd, "중첩 그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original,
-            Some(opened.as_ref().and_then(|(_, range)| *range)),
+        let input = crate::story_dialog::edit_tracked_group_line(
+            hwnd, "중첩 그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original, initial,
         );
         self.file_prompt.set(false);
         restore_story_owner_focus(hwnd);
@@ -105,6 +107,9 @@ impl WindowState {
         );
         match result {
             Ok(true) => {
+                if let Some(range) = range {
+                    self.preview.borrow_mut().set_group_draft_range(range);
+                }
                 self.clear_group_text_highlight();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);

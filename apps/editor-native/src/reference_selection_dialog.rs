@@ -919,7 +919,7 @@ impl Browser<'_> {
             let folder = self.cursor.borrow().as_ref().map(|cursor| (cursor.root, cursor.relative.clone()));
             if let Some((root, relative)) = folder {
                 let profile = self.store.directory();
-                let mut current = WorkspaceStore::open(profile)
+                let mut current = crate::workspace_session::WorkspaceSession::store_at(profile)
                     .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
                 native::check_scope(profile, self.workspace, self.store.state().revision(), &mut current)
                     .map_err(|message| Error::new(E_FAIL, message))?;

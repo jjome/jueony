@@ -366,6 +366,8 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SectionPaper(target) => target.review.structure_units(),
             Self::SectionTabs(target) => target.review.structure_units(),
             Self::BlankTable(_, review) => review.structure_units(),
+            Self::Bookmark(review) => review.structure_units(),
+            Self::DeleteBookmark(review) => review.structure_units(),
             _ => return None,
         })
     }

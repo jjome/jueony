@@ -435,6 +435,7 @@ impl EngineDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::rhwp::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH;
     use crate::{BodyParagraph, CellParagraph, NewDocument, PageRange, SpanGridEdit};
 
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -470,6 +471,13 @@ mod tests {
             cell.height = heights[rows].iter().sum();
         }
         sample
+    }
+
+    /// The fixture as a pure XML HWPX package, like a file written by Hangul.
+    /// `encode(Hwpx)` of a document made from the blank HWP template adds the HWP5 origin
+    /// marker instead, and the ID-preserving writer refuses such converted packages.
+    fn pure_hwpx() -> Vec<u8> {
+        ::rhwp::serializer::hwpx::serialize_hwpx(fixture().core.document()).unwrap()
     }
 
     fn text(document: &EngineDocument, table: TableAddress, row: u16, column: u16) -> String {
@@ -521,7 +529,8 @@ mod tests {
     #[test]
     fn n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses() {
         let format = DocumentFormat::Hwpx;
-        let mut document = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
+        let mut document = EngineDocument::open(&pure_hwpx()).unwrap();
+        assert!(document.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none());
         let address = document.tables_in_paragraph(FIRST).unwrap()[0];
         let original = document.encode(format).unwrap();
         let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
@@ -562,14 +571,18 @@ mod tests {
     #[test]
     fn n007_span_grid_hwpx_column_refuses_an_unbound_package_part() {
         let format = DocumentFormat::Hwpx;
-        let mut document = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
-        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
-        // The same rule refuses the HWP5 origin marker of converted files.
-        document.core.document_mut().hwpx_aux_entries.push(("META-INF/unknown.xml".into(), b"<x/>".to_vec()));
-        let before = document.encode(format).unwrap();
-        for edit in [SpanGridEdit::InsertColumn { index: 2 }, SpanGridEdit::DeleteColumn { column: 2, empty_only: false }] {
-            assert_eq!(document.edit_span_grid(address, edit), Err(EditDocumentError::UnsupportedContent));
+        let mut unknown = EngineDocument::open(&pure_hwpx()).unwrap();
+        unknown.core.document_mut().hwpx_aux_entries.push(("META-INF/unknown.xml".into(), b"<x/>".to_vec()));
+        // A document made from the blank HWP template and saved as HWPX carries the HWP5 origin marker.
+        let converted = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
+        assert!(converted.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_some());
+        for mut document in [unknown, converted] {
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let before = document.encode(format).unwrap();
+            for edit in [SpanGridEdit::InsertColumn { index: 2 }, SpanGridEdit::DeleteColumn { column: 2, empty_only: false }] {
+                assert_eq!(document.edit_span_grid(address, edit), Err(EditDocumentError::UnsupportedContent));
+            }
+            assert_eq!(document.encode(format).unwrap(), before);
         }
-        assert_eq!(document.encode(format).unwrap(), before);
     }
 }

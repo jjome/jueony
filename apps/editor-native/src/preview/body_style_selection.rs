@@ -74,6 +74,36 @@ impl Preview {
         Ok(())
     }
 
+    /// Gives a shared character style a record of its own and moves the picked
+    /// linked ranges to it, as one undo step.
+    pub(crate) fn separate_character_style_ranges(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32], listed: usize, picked: &[usize],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.separate_character_style_ranges(version, style, definition, listed, picked)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
+    /// Moves a character style's text off the record numbering heads or
+    /// bullets also draw with, as one undo step.
+    pub(crate) fn separate_character_style_from_resources(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.separate_character_style_from_resources(version, style, definition)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
     /// Changes an owned character style definition and its linked text as one undo step.
     pub(crate) fn set_character_style_definition(
         &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],

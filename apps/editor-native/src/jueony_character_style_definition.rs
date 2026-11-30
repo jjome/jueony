@@ -78,3 +78,6 @@ impl Jueony {
         self.host.import_portable_styles_constructing(version, source)
     }
 }
+
+#[path = "jueony_character_style_separation.rs"]
+mod separation;

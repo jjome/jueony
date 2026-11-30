@@ -142,7 +142,7 @@ pub use model::{
     SectionLineNumbers, SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
-pub use model::MergedTableEdit;
+pub use model::{MergedTableEdit, NestedTableFill};
 /// Whether the edit adds or removes one trailing ASCII letter.
 pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)

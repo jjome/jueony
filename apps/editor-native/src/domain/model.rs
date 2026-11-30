@@ -485,6 +485,8 @@ pub enum TableValueEdit<'a> {
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
     /// Copy `first` along one row or column, or each row's left cell across a rectangle.
     FillCopies { first: CellParagraph, through: (u16, u16) },
+    /// Fill one line or rectangle of a nested table. `first` is the selection's first cell by its full path.
+    FillNested { first: &'a crate::NestedCellAddress, through: (u16, u16), fill: NestedTableFill },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -493,6 +495,18 @@ pub enum TableValueOutcome {
     FormulaValuesFilled(usize),
     DatesFilled(usize),
     CopiesFilled(usize),
+    NestedFilled(usize),
+}
+
+/// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedTableFill {
+    /// Dates after each line's first cell.
+    Dates(TableDateStep),
+    /// Integers after each line's first two cells.
+    Integers,
+    /// The text of each line's first cell.
+    Copies,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

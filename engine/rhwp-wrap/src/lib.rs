@@ -1119,6 +1119,17 @@ pub enum TableDateStep {
     Years(i32),
 }
 
+/// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NestedTableFill {
+    /// Dates after each line's first cell.
+    Dates(TableDateStep),
+    /// Integers after each line's first two cells.
+    Integers,
+    /// The text of each line's first cell.
+    Copies,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableDateFillError {
     InvalidRange,
@@ -2586,6 +2597,22 @@ impl Document {
         &mut self, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, EditDocumentError> {
         self.inner.fill_table_integers(first, through)
+    }
+
+    /// Read the values a fill of a nested table would write. `first` addresses the selection's
+    /// first cell by its full path, and `through` is the opposite cell in the same nested table.
+    pub fn preview_nested_table_fill(
+        &self, first: &NestedCellAddress, through: (u16, u16), fill: NestedTableFill,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.inner.preview_nested_table_fill(first, through, fill)
+    }
+
+    /// Fill one line or rectangle of a nested table in one transaction.
+    /// Returns the number of cells whose text changed.
+    pub fn fill_nested_table(
+        &mut self, first: &NestedCellAddress, through: (u16, u16), fill: NestedTableFill,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_nested_table(first, through, fill)
     }
 
     /// Read the fixed values a copy fill would write, without changing the document.

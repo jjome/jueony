@@ -391,6 +391,9 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
 #[path = "window_find.rs"]
 mod window_find;
 
+#[path = "window_chat_history.rs"]
+mod window_chat_history;
+
 fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode> {
     if !control || shift {
         return None;
@@ -1359,19 +1362,6 @@ impl WindowState {
         self.tsf.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
         })
-    }
-
-    fn open_chat_history(&self, hwnd: HWND) {
-        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let session = WorkspaceSession::existing(workspace_session_fixture())?;
-            let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
-                .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            show_workspace_chat(hwnd, workspace, thread)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            self.set_notice(hwnd, error.to_string());
-        }
     }
 }
 

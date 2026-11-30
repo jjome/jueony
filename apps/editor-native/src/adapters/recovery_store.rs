@@ -11,6 +11,7 @@ use tempfile::{Builder, NamedTempFile};
 use crate::contracts::DocumentFormat;
 use crate::model::{DocumentId, DocumentVersion};
 use crate::recovery::{DraftRecoveryMetadata, DraftSourceOrigin, DraftTextBoxSelection};
+use crate::recovery_scope::RecoveryScopeKey;
 
 const ENTRY_PREFIX: &str = "draft-";
 const ENTRY_SUFFIX: &str = ".snapshot";
@@ -24,6 +25,9 @@ const INTEGRITY_SCHEMA: u16 = 3;
 const CAPTURED_PAGE_SCHEMA: u16 = 4;
 const ORIGIN_SCHEMA: u16 = 5;
 const ORIGIN_LENGTH: usize = 32;
+// Schema 6 adds the identity of the original file, so a protected conversion can find its plain drafts.
+const SCOPE_SCHEMA: u16 = 6;
+const SCOPE_LENGTH: usize = 32;
 const CAPTURED_PAGE_LENGTH: usize = 4;
 const HAS_TEXT_BOX: u8 = 1;
 const HAS_METADATA: u8 = 2;
@@ -68,6 +72,8 @@ pub(crate) struct RecoverySnapshot {
     pub(crate) text_box: Option<DraftTextBoxSelection>,
     pub(crate) metadata: Option<DraftRecoveryMetadata>,
     pub(crate) origin: Option<DraftSourceOrigin>,
+    /// Identity of the original file, recorded only together with `origin`.
+    pub(crate) scope: Option<RecoveryScopeKey>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -311,18 +317,18 @@ impl RecoveryStore {
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
-        let captured_text_box = if matches!(record.schema, INTEGRITY_SCHEMA | ORIGIN_SCHEMA) && record.text_box.is_none() {
+        let captured_text_box = if matches!(record.schema, INTEGRITY_SCHEMA | ORIGIN_SCHEMA | SCOPE_SCHEMA) && record.text_box.is_none() {
             self.read_companion(id, &record, &bytes)
         } else {
             record.captured_page.zip(record.text_box)
         };
         let evidence = RecoveryReadEvidence {
-            integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA),
+            integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA | SCOPE_SCHEMA),
             captured_text_box,
         };
         let text_box = record.text_box.filter(|_| record.captured_page.is_none());
         Ok(Some((RecoverySnapshot { version: record.version, format: record.format,
-            bytes, text_box, metadata: record.metadata, origin: record.origin }, evidence)))
+            bytes, text_box, metadata: record.metadata, origin: record.origin, scope: record.scope }, evidence)))
     }
 
     fn read_companion(
@@ -403,6 +409,25 @@ impl RecoveryStore {
             Err(error) => return Err(file_failure(&destination, error)),
         }
         commit(stage, &destination).map_err(|error| file_failure(&destination, error))
+    }
+
+    /// Each draft and the original-file identity it records. A draft that cannot be verified is
+    /// listed with the reason, so a caller can treat its origin as unknown.
+    pub(crate) fn draft_scopes(
+        &self,
+    ) -> Result<Vec<(RecoveryId, Result<Option<RecoveryScopeKey>, RecoveryErrorKind>)>, RecoveryError> {
+        let mut drafts = Vec::new();
+        for id in self.entries()? {
+            let path = self.entry_path(&id);
+            let scope = match open_entry(&path) {
+                Ok(Some(mut file)) => read_verified(&mut file, &path, &id, &mut io::sink())
+                    .map(|record| record.scope).map_err(|error| error.kind),
+                Ok(None) => continue,
+                Err(error) => Err(error.kind),
+            };
+            drafts.push((id, scope));
+        }
+        Ok(drafts)
     }
 
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
@@ -526,14 +551,23 @@ struct VerifiedRecord {
     captured_page: Option<u32>,
     metadata: Option<DraftRecoveryMetadata>,
     origin: Option<DraftSourceOrigin>,
+    scope: Option<RecoveryScopeKey>,
 }
 
 fn primary_schema(snapshot: &RecoverySnapshot) -> u16 {
-    if snapshot.origin.is_some() { ORIGIN_SCHEMA } else { INTEGRITY_SCHEMA }
+    match (snapshot.origin.is_some(), snapshot.scope.is_some()) {
+        (true, true) => SCOPE_SCHEMA,
+        (true, false) => ORIGIN_SCHEMA,
+        (false, _) => INTEGRITY_SCHEMA,
+    }
 }
 
-fn origin_bytes(snapshot: &RecoverySnapshot) -> &[u8] {
-    snapshot.origin.as_ref().map_or(&[][..], |origin| origin.0.as_slice())
+fn origin_bytes(snapshot: &RecoverySnapshot) -> Vec<u8> {
+    match (&snapshot.origin, &snapshot.scope) {
+        (Some(origin), Some(scope)) => [origin.0.as_slice(), scope.0.as_slice()].concat(),
+        (Some(origin), None) => origin.0.to_vec(),
+        (None, _) => Vec::new(),
+    }
 }
 
 fn record_header(id: &RecoveryId, snapshot: &RecoverySnapshot, schema: u16, flags: u8) -> [u8; HEADER_LENGTH] {
@@ -597,7 +631,8 @@ pub(crate) fn encode_verified_page_candidate(
 
 fn matches_legacy_record(id: &RecoveryId, snapshot: &RecoverySnapshot, previous: &VerifiedRecord) -> bool {
     if !matches!(previous.schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA)
-        || snapshot.metadata.is_some() || snapshot.origin.is_some() || snapshot.text_box != previous.text_box
+        || snapshot.metadata.is_some() || snapshot.origin.is_some() || snapshot.scope.is_some()
+        || snapshot.text_box != previous.text_box
     {
         return false;
     }
@@ -671,14 +706,14 @@ fn verify_stage(
     hash.update(&snapshot.bytes);
     hash.update(text_box);
     let origin = origin_bytes(snapshot);
-    hash.update(origin);
+    hash.update(&origin);
     hash.update(metadata);
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
 
     let file = stage.as_file_mut();
     file.write_all(&header).and_then(|()| file.write_all(&digest))
         .and_then(|()| file.write_all(&snapshot.bytes)).and_then(|()| file.write_all(text_box))
-        .and_then(|()| file.write_all(origin))
+        .and_then(|()| file.write_all(&origin))
         .and_then(|()| file.write_all(metadata))
         .and_then(|()| file.sync_all())
         .and_then(|()| file.rewind()).map_err(|error| file_failure(&path, error))?;
@@ -704,7 +739,7 @@ fn read_verified(
         return Err(corrupt());
     }
     let schema = u16::from_le_bytes([header[8], header[9]]);
-    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA) {
+    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA | SCOPE_SCHEMA) {
         return Err(failure(RecoveryErrorKind::UnsupportedSchema, path));
     }
     let flags = header[11];
@@ -733,7 +768,11 @@ fn read_verified(
         return Err(corrupt());
     }
     let page_length = if has_captured_page { CAPTURED_PAGE_LENGTH } else { 0 };
-    let origin_length = if schema == ORIGIN_SCHEMA { ORIGIN_LENGTH } else { 0 };
+    let origin_length = match schema {
+        ORIGIN_SCHEMA => ORIGIN_LENGTH,
+        SCOPE_SCHEMA => ORIGIN_LENGTH + SCOPE_LENGTH,
+        _ => 0,
+    };
     let metadata_length = file_size.checked_sub((HEADER_LENGTH + DIGEST_LENGTH + page_length + origin_length) as u64 + length + text_box_length)
         .ok_or_else(corrupt)?;
     if (has_metadata && !(METADATA_HEADER_LENGTH as u64 + 1..=(METADATA_HEADER_LENGTH + MAX_DISPLAY_NAME) as u64).contains(&metadata_length))
@@ -777,11 +816,19 @@ fn read_verified(
     } else {
         None
     };
-    let origin = if schema == ORIGIN_SCHEMA {
+    let origin = if matches!(schema, ORIGIN_SCHEMA | SCOPE_SCHEMA) {
         let mut bytes = [0; ORIGIN_LENGTH];
         file.read_exact(&mut bytes).map_err(|error| read_failure(path, error))?;
         hash.update(bytes);
         Some(DraftSourceOrigin(bytes))
+    } else {
+        None
+    };
+    let scope = if schema == SCOPE_SCHEMA {
+        let mut bytes = [0; SCOPE_LENGTH];
+        file.read_exact(&mut bytes).map_err(|error| read_failure(path, error))?;
+        hash.update(bytes);
+        Some(RecoveryScopeKey(bytes))
     } else {
         None
     };
@@ -790,7 +837,7 @@ fn read_verified(
     if stored_digest != digest || file.read(&mut buffer[..1]).map_err(|error| file_failure(path, error))? != 0 {
         return Err(corrupt());
     }
-    Ok(VerifiedRecord { schema, version, format, digest, text_box, captured_page, metadata, origin })
+    Ok(VerifiedRecord { schema, version, format, digest, text_box, captured_page, metadata, origin, scope })
 }
 
 fn has_signature(format: DocumentFormat, bytes: &[u8]) -> bool {
@@ -837,7 +884,7 @@ mod tests {
         };
         bytes.extend_from_slice(value.as_bytes());
         RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format,
-            bytes, text_box: None, metadata: None, origin: None }
+            bytes, text_box: None, metadata: None, origin: None, scope: None }
     }
 
     #[test]
@@ -890,6 +937,7 @@ mod tests {
                 ).unwrap()),
                 metadata: None,
                 origin: None,
+                scope: None,
             };
             store.publish(&legacy_id, &source).unwrap();
             let schema_two_id = RecoveryId::parse("LegacyDraftA000000000002").unwrap();
@@ -1593,5 +1641,45 @@ mod tests {
     fn terminate(child: &mut Child) {
         child.kill().expect("terminate only the owned recovery probe process");
         child.wait().expect("wait for the owned recovery probe process");
+    }
+
+    #[test]
+    fn scope_schema_records_the_original_identity_only_with_an_origin_in_both_formats() {
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, tag) in [(DocumentFormat::Hwp, 31), (DocumentFormat::Hwpx, 32)] {
+            let directory = scratch.path().join(format!("{format:?}"));
+            fs::create_dir(&directory).unwrap();
+            let store = RecoveryStore::open(&directory).unwrap();
+            let scope = RecoveryScopeKey([tag; SCOPE_LENGTH]);
+            let bound = RecoverySnapshot {
+                origin: Some(DraftSourceOrigin([tag; ORIGIN_LENGTH])), scope: Some(scope),
+                ..snapshot(21, 1, format, "범위 초안")
+            };
+            let bound_id = store.create(&bound).unwrap();
+            let raw = fs::read(store.entry_path(&bound_id)).unwrap();
+            assert_eq!(&raw[8..10], &SCOPE_SCHEMA.to_le_bytes());
+            assert_eq!(store.read(&bound_id).unwrap(), Some(bound.clone()));
+
+            // Without an origin the identity is not recorded, so the draft stays unattributed.
+            let unbound = RecoverySnapshot { scope: Some(scope), ..snapshot(22, 1, format, "제목 없음") };
+            let unbound_id = store.create(&unbound).unwrap();
+            assert_eq!(store.read(&unbound_id).unwrap().unwrap().scope, None);
+
+            let mut scopes = store.draft_scopes().unwrap();
+            scopes.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut expected = vec![(bound_id.clone(), Ok(Some(scope))), (unbound_id.clone(), Ok(None))];
+            expected.sort_by(|left, right| left.0.cmp(&right.0));
+            assert_eq!(scopes, expected);
+
+            // A changed identity byte fails the record digest and is listed as unknown.
+            let path = store.entry_path(&bound_id);
+            let mut tampered = raw.clone();
+            let scope_offset = tampered.len() - SCOPE_LENGTH;
+            tampered[scope_offset] ^= 1;
+            fs::write(&path, &tampered).unwrap();
+            assert!(store.draft_scopes().unwrap().contains(&(bound_id.clone(), Err(RecoveryErrorKind::Corrupt))));
+            fs::write(&path, &raw).unwrap();
+            assert_eq!(store.read(&bound_id).unwrap().unwrap().scope, Some(scope));
+        }
     }
 }

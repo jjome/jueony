@@ -30,6 +30,9 @@ mod hwpx_rectangle_package;
 pub(crate) mod protected_format;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
+// N012: character styles created or imported on a record of their own.
+#[path = "character_style_calls.rs"]
+mod character_style_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
 #[path = "engine_queries.rs"]
@@ -3312,6 +3315,13 @@ impl RhwpWrap {
     ) -> Option<(String, Vec<[u8; 32]>)> {
         let form = document.header_footer_form(page, engine_footer(address))?;
         Some((form.text, form.style_fingerprints))
+    }
+
+    pub(crate) fn header_footer_view(
+        document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        let view = document.header_footer_view(page, engine_footer(address))?;
+        Some((view.text, view.style_fingerprints))
     }
 
     #[cfg(windows)]

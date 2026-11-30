@@ -14,6 +14,10 @@ use crate::DocumentFormat;
 
 type Formats = (DocumentFormat, DocumentFormat);
 
+// N012: created and imported character styles that start with their own record.
+#[path = "owned_character_style.rs"]
+mod owned_character_style;
+
 /// Record counts of the target before any resource was appended.
 struct OriginalCounts {
     border_fills: usize,

@@ -129,6 +129,34 @@ fn network(failure: ModelFailure) -> GoogleAccountError {
     }
 }
 
+/// Window tests drive the editor's own worker threads, so the local stand-in is process wide.
+/// It exists only in builds with both test features, which an isolated child process runs.
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+static DESKTOP_TEST_ROUTES: std::sync::Mutex<Option<(u16, u16)>> = std::sync::Mutex::new(None);
+
+/// Sends token exchange and revocation posts to `127.0.0.1` ports `(token, revoke)`, or back
+/// to Google with `None`. Isolated desktop test builds only.
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+pub fn route_to_loopback_for_desktop_tests(ports: Option<(u16, u16)>) {
+    *DESKTOP_TEST_ROUTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ports;
+}
+
+fn token_route() -> OAuthEndpoint {
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if let Some((port, _)) = *DESKTOP_TEST_ROUTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        return OAuthEndpoint::loopback(OAuthEndpoint::TOKEN, port);
+    }
+    OAuthEndpoint::TOKEN
+}
+
+fn revoke_route() -> OAuthEndpoint {
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if let Some((_, port)) = *DESKTOP_TEST_ROUTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        return OAuthEndpoint::loopback(OAuthEndpoint::REVOKE, port);
+    }
+    OAuthEndpoint::REVOKE
+}
+
 /// Seconds since the Unix epoch, for token leases that must survive a restart.
 pub fn unix_now() -> Result<u64, GoogleAccountError> {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs())
@@ -396,7 +424,7 @@ impl GoogleConnection {
             client_id: registration.client_id.clone(),
             project: registration.project.clone(),
             client_secret: registration.client_secret.clone(),
-            token_endpoint: OAuthEndpoint::TOKEN,
+            token_endpoint: token_route(),
         })
     }
 
@@ -439,7 +467,7 @@ impl GoogleConnection {
 pub fn refresh_account(
     registration: &GoogleDesktopRegistration, record: &GoogleAccountRecord, cancellation: &Cancellation,
 ) -> Result<GoogleAccountRecord, GoogleAccountError> {
-    refresh_at(OAuthEndpoint::TOKEN, registration, record, cancellation)
+    refresh_at(token_route(), registration, record, cancellation)
 }
 
 fn refresh_at(
@@ -459,7 +487,7 @@ fn refresh_at(
 /// Asks Google to withdraw the stored grant. A token Google already considers invalid counts
 /// as withdrawn, so the local record can be removed afterwards.
 pub fn revoke_account(record: &GoogleAccountRecord, cancellation: &Cancellation) -> Result<(), GoogleAccountError> {
-    revoke_at(OAuthEndpoint::REVOKE, record, cancellation)
+    revoke_at(revoke_route(), record, cancellation)
 }
 
 fn revoke_at(
@@ -507,7 +535,7 @@ pub fn stored_access(
     store: &GoogleAccountStore, registration: &GoogleDesktopRegistration,
     institution_policy_configured: bool, cancellation: &Cancellation,
 ) -> Result<Option<ApiKey>, GoogleAccountError> {
-    access_at(OAuthEndpoint::TOKEN, store, registration, institution_policy_configured, cancellation, unix_now()?)
+    access_at(token_route(), store, registration, institution_policy_configured, cancellation, unix_now()?)
 }
 
 /// What a window can use right now without any network request.

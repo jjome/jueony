@@ -51,6 +51,10 @@ pub enum BusinessTemplateError {
     ChangedTemplate,
     /// The form has no supported `{{항목}}` layout; carries the user-facing reason.
     Form(String),
+    /// The macro definitions reviewed for a form import changed before it was applied.
+    ChangedMacroDefinitions,
+    /// The macro definition store could not be read or written.
+    MacroDefinitions(crate::macro_store::MacroStoreError),
     UnsupportedSchema(u32),
     CorruptSnapshot,
     TooLarge,
@@ -76,6 +80,8 @@ impl fmt::Display for BusinessTemplateError {
             ChangedFields => "등록한 양식의 입력 항목이 달라졌습니다. 양식을 다시 연결하세요.",
             ChangedTemplate => "선택한 업무 템플릿이 바뀌었습니다. 목록을 다시 확인하세요.",
             Form(reason) => reason.as_str(),
+            ChangedMacroDefinitions => "확인한 뒤 매크로 정의가 바뀌었습니다. 가져올 양식을 다시 확인하세요.",
+            MacroDefinitions(error) => return write!(output, "{error}"),
             UnsupportedSchema(_) => "이 버전의 업무 템플릿을 열 수 없습니다.",
             CorruptSnapshot => "저장된 업무 템플릿을 확인할 수 없습니다.",
             TooLarge => "업무 템플릿의 저장 크기 제한을 초과했습니다.",
@@ -90,6 +96,7 @@ impl std::error::Error for BusinessTemplateError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::MacroDefinitions(error) => Some(error),
             _ => None,
         }
     }
@@ -156,7 +163,7 @@ pub struct TemplateLabel {
 }
 
 impl TemplateLabel {
-    fn check(&self) -> Result<(), BusinessTemplateError> {
+    pub(super) fn check(&self) -> Result<(), BusinessTemplateError> {
         if !valid_name(&self.name) {
             return Err(BusinessTemplateError::InvalidName);
         }
@@ -261,6 +268,11 @@ impl InspectedForm {
 
     pub fn fields(&self) -> Vec<TemplateField> {
         field_snapshot(&self.fields)
+    }
+
+    /// The link that would name this exact file in a template or macro definition.
+    pub(super) fn link(&self) -> &LocalBusinessFormBinding {
+        &self.binding
     }
 }
 
@@ -434,6 +446,45 @@ impl BusinessTemplateStore {
             Ok((entry, true))
         })?;
         Ok(BusinessTemplate { workspace, entry, snapshot: snapshot.ok_or(BusinessTemplateError::ChangedSnapshot)? })
+    }
+
+    pub(super) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Links several reviewed forms in one publication. Nothing is added unless every name is free.
+    pub(super) fn register_all(
+        &self, workspace: WorkspaceId, items: &[(TemplateLabel, &InspectedForm)],
+    ) -> Result<Vec<BusinessTemplate>, BusinessTemplateError> {
+        for (label, _) in items {
+            label.check()?;
+        }
+        // Keep every reviewed file in place until the links that describe them are published.
+        let _sources = items.iter().map(|(_, form)| form.template.hold_local_binding(&form.binding))
+            .collect::<Result<Vec<_>, _>>().map_err(|_| BusinessTemplateError::ChangedForm)?;
+        let (entries, snapshot) = self.update(workspace, |templates, _| {
+            let mut added = Vec::new();
+            for (label, form) in items {
+                let insertion = templates.binary_search_by(|entry| entry.name.as_str().cmp(label.name.as_str()))
+                    .err().ok_or(BusinessTemplateError::NameInUse)?;
+                if templates.len() == MAX_TEMPLATES {
+                    return Err(BusinessTemplateError::TooMany);
+                }
+                let entry = Entry {
+                    name: label.name.clone(), agency: label.agency.clone(), kind: label.kind,
+                    form: form.binding.clone(), fields: field_snapshot(&form.fields), defaults: BTreeMap::new(),
+                };
+                templates.insert(insertion, entry.clone());
+                added.push(entry);
+            }
+            let changed = !added.is_empty();
+            Ok((added, changed))
+        })?;
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let snapshot = snapshot.ok_or(BusinessTemplateError::ChangedSnapshot)?;
+        Ok(entries.into_iter().map(|entry| BusinessTemplate { workspace, entry, snapshot }).collect())
     }
 
     /// Replaces the saved agency facts of the exact selected template.

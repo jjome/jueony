@@ -37,4 +37,47 @@ impl Editing<RhwpWrap> {
             Ok((edit, edit.changed))
         })
     }
+
+    /// Creates a character style from a uniform body selection on a record of
+    /// its own. With `link_selection` the selection is linked in the same step.
+    pub(crate) fn create_owned_body_character_style(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, range: crate::TextRange,
+        name: &str, link_selection: bool,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |_, document| {
+            RhwpWrap::create_owned_body_character_style(document, range, name, link_selection)
+        })
+    }
+
+    /// Imports a character style from another document onto a record of its own.
+    pub(crate) fn import_owned_character_style(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, source_bytes: &[u8],
+        style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        use crate::contracts::DocumentEngine;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let source = self.engine.open(source_bytes)?;
+        self.record_change(document, |_, document| {
+            RhwpWrap::import_owned_character_style(document, &source, style, name)
+        })
+    }
+
+    /// Imports a checked portable character style onto a record of its own.
+    #[cfg(windows)]
+    pub(crate) fn import_owned_portable_character_style(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion,
+        styles: &crate::model::PortableStyles, saved_format: Option<crate::contracts::DocumentFormat>,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |_, document| {
+            RhwpWrap::import_owned_portable_character_style(document, styles, saved_format)
+        })
+    }
 }

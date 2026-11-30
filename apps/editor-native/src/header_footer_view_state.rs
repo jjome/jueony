@@ -83,7 +83,35 @@ impl ViewPreferencesStore {
     pub fn load_two_paragraph_story(
         &self, kind: HeaderFooterKind,
     ) -> Result<TwoParagraphStorySnapshot, ViewPreferencesError> {
-        let target = self.two_paragraph_story_path(kind)?;
+        self.load_two_paragraph_story_at(self.two_paragraph_story_path(kind)?, kind)
+    }
+
+    /// Loads the selection kept for one header or footer declaration. Each
+    /// declaration has its own record; a record of the earlier single slot is
+    /// read while the declaration has none of its own.
+    pub fn load_two_paragraph_story_for(
+        &self, owner: HeaderFooterAddress,
+    ) -> Result<TwoParagraphStorySnapshot, ViewPreferencesError> {
+        let story = StoryOwner::try_from(owner)?;
+        let mut snapshot = self.load_two_paragraph_story_at(self.two_paragraph_story_owner_path(story)?, owner.kind)?;
+        if snapshot.bytes.is_none() {
+            snapshot.selection = self.load_two_paragraph_story(owner.kind).ok()
+                .and_then(|earlier| earlier.selection).filter(|selection| selection.owner == story);
+        } else if snapshot.selection.is_some_and(|selection| selection.owner != story) {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        Ok(snapshot)
+    }
+
+    pub fn save_two_paragraph_story_for(
+        &self, expected: &TwoParagraphStorySnapshot, selection: TwoParagraphStorySelection,
+    ) -> Result<(), ViewPreferencesError> {
+        self.save_two_paragraph_story_at(self.two_paragraph_story_owner_path(selection.owner)?, expected, selection)
+    }
+
+    fn load_two_paragraph_story_at(
+        &self, target: PathBuf, kind: HeaderFooterKind,
+    ) -> Result<TwoParagraphStorySnapshot, ViewPreferencesError> {
         let _directory = checked_directory(&self.directory)?;
         let bytes = snapshot_bytes(&target, TWO_PARAGRAPH_RECORD_LIMIT)?;
         let selection = bytes.as_deref().map(|value| {
@@ -105,7 +133,12 @@ impl ViewPreferencesStore {
     pub fn save_two_paragraph_story(
         &self, expected: &TwoParagraphStorySnapshot, selection: TwoParagraphStorySelection,
     ) -> Result<(), ViewPreferencesError> {
-        let target = self.two_paragraph_story_path(selection.owner.kind.into())?;
+        self.save_two_paragraph_story_at(self.two_paragraph_story_path(selection.owner.kind.into())?, expected, selection)
+    }
+
+    fn save_two_paragraph_story_at(
+        &self, target: PathBuf, expected: &TwoParagraphStorySnapshot, selection: TwoParagraphStorySelection,
+    ) -> Result<(), ViewPreferencesError> {
         let _directory = checked_directory(&self.directory)?;
         if target != expected.target || selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
@@ -139,19 +172,31 @@ impl ViewPreferencesStore {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
-        Ok(self.target.with_extension(match kind {
-            HeaderFooterKind::Header => "header-two-paragraphs.json",
-            HeaderFooterKind::Footer => "footer-two-paragraphs.json",
-        }))
+        Ok(self.target.with_extension(two_paragraph_story_extension(kind)))
+    }
+
+    fn two_paragraph_story_owner_path(&self, owner: StoryOwner) -> Result<PathBuf, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let base = two_paragraph_story_extension(owner.kind.into());
+        Ok(self.target.with_extension(super::footnote_view::owner_extension(base, &owner.key())))
+    }
+}
+
+fn two_paragraph_story_extension(kind: HeaderFooterKind) -> &'static str {
+    match kind {
+        HeaderFooterKind::Header => "header-two-paragraphs.json",
+        HeaderFooterKind::Footer => "footer-two-paragraphs.json",
     }
 }
 
 /// Paragraph counts handled by the read-only multi-paragraph header/footer
 /// view. Two paragraphs keep their own record above.
-pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=4;
+pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=8;
 
-/// A directed selection in a read-only three- or four-paragraph header or
-/// footer, bound to its owner, page, text and each paragraph's format.
+/// A directed selection in a read-only header or footer of three to eight
+/// paragraphs, bound to its owner, page, text and each paragraph's format.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParagraphStorySelection {
@@ -160,10 +205,22 @@ pub struct ParagraphStorySelection {
     owner: StoryOwner,
     page: u32,
     text: DocumentContentFingerprint,
-    styles: Vec<[u8; 32]>,
+    paragraphs: u8,
+    /// Digest of the paragraphs' format digests in story order.
+    styles: [u8; 32],
     range: (usize, usize),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     evidence: Option<StoryEvidenceFingerprint>,
+}
+
+fn styles_digest(styles: &[[u8; 32]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"Jueony.StoryParagraphStyles.v1\0");
+    for style in styles {
+        hash.update(style);
+    }
+    hash.finalize().into()
 }
 
 pub type ParagraphStorySnapshot = super::footnote_view::ScopedSelectionSnapshot<ParagraphStorySelection>;
@@ -185,7 +242,8 @@ impl ParagraphStorySelection {
         }
         Some(Self {
             fingerprint, generation, owner: owner.try_into().ok()?, page,
-            text: DocumentContentFingerprint::of(text.as_bytes()), styles: styles.to_vec(), range, evidence: None,
+            text: DocumentContentFingerprint::of(text.as_bytes()), paragraphs: u8::try_from(styles.len()).ok()?,
+            styles: styles_digest(styles), range, evidence: None,
         })
     }
 
@@ -212,11 +270,13 @@ impl ParagraphStorySelection {
 }
 
 impl ViewPreferencesStore {
-    pub fn load_paragraph_story(&self, kind: HeaderFooterKind) -> Result<ParagraphStorySnapshot, ViewPreferencesError> {
+    /// Loads the selection kept for one header or footer declaration.
+    pub fn load_paragraph_story(&self, owner: HeaderFooterAddress) -> Result<ParagraphStorySnapshot, ViewPreferencesError> {
+        let story = StoryOwner::try_from(owner)?;
         let scope = self.cell_scope();
-        self.load_scoped_selection(paragraph_story_extension(kind), |selection: &ParagraphStorySelection| {
-            selection.fingerprint.scope == scope && selection.owner.kind == kind.into()
-                && STORY_VIEW_PARAGRAPHS.contains(&selection.styles.len())
+        self.load_scoped_selection(&paragraph_story_extension(story), move |selection: &ParagraphStorySelection| {
+            selection.fingerprint.scope == scope && selection.owner == story
+                && STORY_VIEW_PARAGRAPHS.contains(&usize::from(selection.paragraphs))
         })
     }
 
@@ -226,16 +286,16 @@ impl ViewPreferencesStore {
         if selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
-        let kind = selection.owner.kind.into();
-        self.save_scoped_selection(paragraph_story_extension(kind), expected, selection)
+        self.save_scoped_selection(&paragraph_story_extension(selection.owner), expected, selection)
     }
 }
 
-fn paragraph_story_extension(kind: HeaderFooterKind) -> &'static str {
-    match kind {
+fn paragraph_story_extension(owner: StoryOwner) -> String {
+    let base = match HeaderFooterKind::from(owner.kind) {
         HeaderFooterKind::Header => "header-paragraphs.json",
         HeaderFooterKind::Footer => "footer-paragraphs.json",
-    }
+    };
+    super::footnote_view::owner_extension(base, &owner.key())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -290,6 +350,18 @@ struct StoryOwner {
     control: u32,
     kind: StoryKind,
     pages: StoryPages,
+}
+
+impl StoryOwner {
+    /// File-name key of one declaration: section, paragraph, control and pages.
+    fn key(self) -> String {
+        let pages = match self.pages {
+            StoryPages::All => "all",
+            StoryPages::Even => "even",
+            StoryPages::Odd => "odd",
+        };
+        format!("s{}-p{}-c{}-{pages}", self.section, self.paragraph, self.control)
+    }
 }
 
 impl TryFrom<HeaderFooterAddress> for StoryOwner {
@@ -437,8 +509,15 @@ mod tests {
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles, (carriage_return, 0)).is_none());
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, "가\r\n나", &[[1; 32]; 2], (0, 0)).is_none());
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles[..2], (0, 0)).is_none());
-        let five = "가\r\n나\r\n다\r\n라\r\n마";
-        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, five, &[[1; 32]; 5], (0, 0)).is_none());
+        let eight = "가\r\n나\r\n다\r\n라\r\n마\r\n바\r\n사\r\n아";
+        let eight_styles = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32], [6; 32], [7; 32], [8; 32]];
+        let longest = ParagraphStorySelection::capture(fingerprint, generation, header, 0, eight, &eight_styles, (eight.len(), 0)).unwrap();
+        let mut reordered = eight_styles;
+        reordered.swap(6, 7);
+        assert_eq!(longest.restore(fingerprint, generation, header, 0, eight, &reordered, None), None);
+        assert!(serde_json::to_vec(&longest).unwrap().len() < 1024);
+        let nine = "가\r\n나\r\n다\r\n라\r\n마\r\n바\r\n사\r\n아\r\n자";
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, nine, &[[1; 32]; 9], (0, 0)).is_none());
         let four = "가\r\n나\r\n다\r\n라";
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, four, &[[1; 32]; 4], (four.len(), 0)).is_some());
 
@@ -449,14 +528,61 @@ mod tests {
         assert_eq!(bound.restore(fingerprint, generation, header, 0, text, &styles, None), None);
         assert_eq!(saved.restore(fingerprint, generation, header, 0, text, &styles, Some(evidence(6))), Some(reverse));
 
-        let snapshot = store.load_paragraph_story(HeaderFooterKind::Header).unwrap();
+        let snapshot = store.load_paragraph_story(header).unwrap();
         assert!(snapshot.value().is_none());
         store.save_paragraph_story(&snapshot, bound.clone()).unwrap();
-        assert_eq!(store.load_paragraph_story(HeaderFooterKind::Header).unwrap().value(), Some(bound.clone()));
-        assert!(store.load_paragraph_story(HeaderFooterKind::Footer).unwrap().value().is_none());
-        assert!(matches!(store.save_paragraph_story(&snapshot, bound), Err(ViewPreferencesError::Conflict)));
+        assert_eq!(store.load_paragraph_story(header).unwrap().value(), Some(bound.clone()));
+        assert!(store.load_paragraph_story(owner(HeaderFooterKind::Footer)).unwrap().value().is_none());
+        assert!(matches!(store.save_paragraph_story(&snapshot, bound.clone()), Err(ViewPreferencesError::Conflict)));
+
+        // Another declaration of the same kind keeps its own record.
+        let odd = HeaderFooterAddress { control: 4, pages: HeaderFooterPages::Odd, ..header };
+        let other = ParagraphStorySelection::capture(fingerprint, generation, odd, 1, text, &styles, (0, 0)).unwrap();
+        let other_snapshot = store.load_paragraph_story(odd).unwrap();
+        assert!(other_snapshot.value().is_none());
+        store.save_paragraph_story(&other_snapshot, other.clone()).unwrap();
+        assert_eq!(store.load_paragraph_story(odd).unwrap().value(), Some(other));
+        assert_eq!(store.load_paragraph_story(header).unwrap().value(), Some(bound));
         assert!(store.load_two_paragraph_story(HeaderFooterKind::Header).unwrap().selection.is_none());
         assert_eq!(store.load().unwrap().value(), None);
         assert_eq!(std::fs::read(&source).unwrap(), b"synthetic source");
+    }
+
+    #[test]
+    fn g099_two_paragraph_story_records_are_kept_per_declaration_and_read_the_earlier_slot() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "선언별 머리말" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("story.hwp");
+        std::fs::write(&source, b"synthetic two stories").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic two stories")).unwrap();
+        let generation = ViewSourceGeneration([3; 32]);
+        let text = "가🙂다\r\n라😀끝";
+        let styles = [[1; 32], [2; 32]];
+        let odd = HeaderFooterAddress { pages: HeaderFooterPages::Odd, ..owner(HeaderFooterKind::Header) };
+        let even = HeaderFooterAddress { control: 2, pages: HeaderFooterPages::Even, ..odd };
+
+        // A record in the earlier single slot is read for its own declaration only.
+        let earlier = TwoParagraphStorySelection::capture(fingerprint, generation, odd, 0, text, styles, (text.len(), 0)).unwrap();
+        store.save_two_paragraph_story(&store.load_two_paragraph_story(HeaderFooterKind::Header).unwrap(), earlier).unwrap();
+        assert_eq!(store.load_two_paragraph_story_for(odd).unwrap().selection, Some(earlier));
+        assert!(store.load_two_paragraph_story_for(even).unwrap().selection.is_none());
+
+        let second = TwoParagraphStorySelection::capture(fingerprint, generation, even, 1, text, styles, (0, 3)).unwrap();
+        store.save_two_paragraph_story_for(&store.load_two_paragraph_story_for(even).unwrap(), second).unwrap();
+        let first = TwoParagraphStorySelection::capture(fingerprint, generation, odd, 0, text, styles, ("가".len(), 0)).unwrap();
+        store.save_two_paragraph_story_for(&store.load_two_paragraph_story_for(odd).unwrap(), first).unwrap();
+        assert_eq!(store.load_two_paragraph_story_for(odd).unwrap().selection, Some(first));
+        assert_eq!(store.load_two_paragraph_story_for(even).unwrap().selection, Some(second));
+        // The earlier slot is left as it was.
+        assert_eq!(store.load_two_paragraph_story(HeaderFooterKind::Header).unwrap().selection, Some(earlier));
+        // A stale snapshot of one declaration cannot overwrite it.
+        let stale = store.load_two_paragraph_story_for(even).unwrap();
+        store.save_two_paragraph_story_for(&stale, TwoParagraphStorySelection::capture(
+            fingerprint, generation, even, 1, text, styles, (0, 0)).unwrap()).unwrap();
+        assert!(matches!(store.save_two_paragraph_story_for(&stale, second), Err(ViewPreferencesError::Conflict)));
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic two stories");
     }
 }

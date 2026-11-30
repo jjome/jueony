@@ -43,6 +43,14 @@ impl NumberingCloneReview {
         }
     }
 
+    /// The paragraph number added to one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("구역 {} 문단 {}", self.paragraph.section + 1, self.paragraph.index + 1);
+        let numbering = format!("번호 정의 {} 복제 · {} 수준", self.source, self.level + 1);
+        vec![StructureUnit::insert(StructureKind::List, &location, &numbering)]
+    }
+
     pub(crate) fn approve(self) -> ApprovedNumberingClone { ApprovedNumberingClone(self) }
 
     pub(crate) fn check(

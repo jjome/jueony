@@ -169,6 +169,23 @@ impl BasicListCreateReview {
         }
     }
 
+    /// The number or bullet of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
+        let before = match &self.before {
+            Some(BasicListState::Numbering(_, value)) => numbering_label(*value),
+            Some(BasicListState::Bullet(definitions, value)) => bullet_label(*value, definitions),
+            None => "목록 없음".into(),
+        };
+        let after = self.list.description(self.before.as_ref());
+        vec![if before == "목록 없음" {
+            StructureUnit::insert(StructureKind::List, &location, &after)
+        } else {
+            StructureUnit::replace(StructureKind::List, &location, &before, &after)
+        }]
+    }
+
     pub(crate) fn check(
         &self, editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
     ) -> Result<(), AgentEditError> {

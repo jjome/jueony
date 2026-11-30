@@ -166,21 +166,17 @@ impl ProtectedFileOpen {
         &mut self, old_password: &[u8], new_password: &[u8], confirmation: &[u8],
         write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
     ) -> Result<(), PasswordChangeError> {
-        use rhwp_wrap::ChangeDocumentPasswordError;
         let source = &mut self.0;
         source.file.check_write_outcome().map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
         if new_password != confirmation {
             return Err(PasswordChangeError::InvalidConfirmation);
         }
         let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let encrypted = rhwp_wrap::change_document_password(
-            &bytes, protected_copy_format(source.format), old_password, new_password,
-        ).map_err(|error| match error {
-            ChangeDocumentPasswordError::InvalidNewPassword => PasswordChangeError::InvalidNewPassword,
-            ChangeDocumentPasswordError::AuthenticationFailed => FileError::Document(DocumentError::ProtectedDocument).into(),
-            ChangeDocumentPasswordError::ContentLoss => FileError::Document(DocumentError::ContentLoss).into(),
-            ChangeDocumentPasswordError::VerificationFailed => FileError::Document(DocumentError::EngineFailure).into(),
-        })?;
+        let encrypted = protected_format::change_password(&bytes, source.format, old_password, new_password)
+            .map_err(|refusal| match refusal {
+                protected_format::PasswordChangeRefusal::InvalidNewPassword => PasswordChangeError::InvalidNewPassword,
+                protected_format::PasswordChangeRefusal::Document(error) => FileError::Document(error).into(),
+            })?;
         source.write_verified(&encrypted, write).map_err(Into::into)
     }
 

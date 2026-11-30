@@ -21,6 +21,28 @@ pub(crate) fn verify_password(bytes: &[u8], format: DocumentFormat, password: &[
         .map_err(|_| DocumentError::ProtectedDocument)
 }
 
+/// Why replacement cipher bytes were not produced. No bytes exist to publish in either case.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PasswordChangeRefusal {
+    InvalidNewPassword,
+    Document(DocumentError),
+}
+
+/// Re-encodes already protected bytes under a new password and checks the reopened result in memory.
+pub(crate) fn change_password(
+    bytes: &[u8], format: DocumentFormat, old_password: &[u8], new_password: &[u8],
+) -> Result<Vec<u8>, PasswordChangeRefusal> {
+    use rhwp_wrap::ChangeDocumentPasswordError;
+
+    rhwp_wrap::change_document_password(bytes, engine_format(format), old_password, new_password)
+        .map_err(|error| match error {
+            ChangeDocumentPasswordError::InvalidNewPassword => PasswordChangeRefusal::InvalidNewPassword,
+            ChangeDocumentPasswordError::AuthenticationFailed => PasswordChangeRefusal::Document(DocumentError::ProtectedDocument),
+            ChangeDocumentPasswordError::ContentLoss => PasswordChangeRefusal::Document(DocumentError::ContentLoss),
+            ChangeDocumentPasswordError::VerificationFailed => PasswordChangeRefusal::Document(DocumentError::EngineFailure),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,6 +62,22 @@ mod tests {
             assert_eq!(verify_password(&bytes, format, &PASSWORD), Ok(()));
             assert_eq!(verify_password(&bytes, format, &WRONG), Err(DocumentError::ProtectedDocument));
             assert_eq!(verify_password(b"not a document", format, &PASSWORD), Err(DocumentError::ProtectedDocument));
+        }
+    }
+
+    #[test]
+    fn password_change_returns_new_cipher_bytes_or_a_distinct_refusal_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = cipher(format);
+            assert_eq!(change_password(&bytes, format, &PASSWORD, &PASSWORD), Err(PasswordChangeRefusal::InvalidNewPassword));
+            assert_eq!(change_password(&bytes, format, &WRONG, &PASSWORD),
+                Err(PasswordChangeRefusal::Document(DocumentError::ProtectedDocument)));
+            let changed = change_password(&bytes, format, &PASSWORD, &WRONG).unwrap();
+            assert_ne!(changed, bytes);
+            assert_eq!(verify_password(&changed, format, &WRONG), Ok(()));
+            assert_eq!(verify_password(&changed, format, &PASSWORD), Err(DocumentError::ProtectedDocument));
+            // The input stays valid under its old password: the caller alone decides what reaches disk.
+            assert_eq!(verify_password(&bytes, format, &PASSWORD), Ok(()));
         }
     }
 }

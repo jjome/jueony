@@ -41,11 +41,24 @@ struct ToolOutput<'a> {
 
 pub struct OpenAiResponses {
     endpoint: Endpoint,
+    /// When set, the structured tool contracts send through this port instead of `endpoint`.
+    strict: Option<std::sync::Arc<dyn super::StrictToolPort + Send + Sync>>,
 }
 
 impl OpenAiResponses {
     pub fn new() -> Self {
-        Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses) }
+        Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses), strict: None }
+    }
+
+    /// G083: runs the structured tool contracts (tool schema, prompt and argument checks) over
+    /// `port`, which carries the single strict tool call. Consent, provider and model checks still
+    /// run here first. Text and body-tool requests of this value keep the official endpoint.
+    pub fn over_strict_port(port: std::sync::Arc<dyn super::StrictToolPort + Send + Sync>) -> Self {
+        Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses), strict: Some(port) }
+    }
+
+    pub(super) fn strict_port(&self) -> Option<&(dyn super::StrictToolPort + Send + Sync)> {
+        self.strict.as_deref()
     }
 
     pub fn generate_body_tools(
@@ -140,7 +153,7 @@ impl OpenAiResponses {
     #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
     #[doc(hidden)]
     pub fn loopback(port: u16) -> Self {
-        Self { endpoint: Endpoint::Loopback(ProviderId::OpenAiResponses, port) }
+        Self { endpoint: Endpoint::Loopback(ProviderId::OpenAiResponses, port), strict: None }
     }
 }
 
@@ -171,6 +184,18 @@ impl ProviderPort for OpenAiResponses {
     ) -> Result<GenerationOutcome, ModelFailure> {
         self.generate_request(request, Some(references), key, cancellation, timeout, TextResponse::General)
             .map(|(outcome, _)| outcome)
+    }
+}
+
+impl super::UsageTextPort for OpenAiResponses {
+    fn generate_counted(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        max_output_tokens: Option<u32>,
+    ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
+        match max_output_tokens {
+            Some(limit) => self.generate_candidate_with_usage(request, key, cancellation, timeout, limit),
+            None => self.generate_with_usage(request, key, cancellation, timeout),
+        }
     }
 }
 

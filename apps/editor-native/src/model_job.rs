@@ -303,6 +303,9 @@ pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box
 #[path = "model_job_google_account.rs"]
 pub(crate) mod google_account;
 
+#[path = "model_port_router.rs"]
+pub(crate) mod ports;
+
 pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let directory = location.ensure()?;

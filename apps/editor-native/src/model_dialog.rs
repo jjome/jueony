@@ -368,9 +368,11 @@ pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str)
 }
 
 pub(crate) fn inspect_agent_candidate(
-    owner: HWND, index: usize, total: usize, before: &str, after: &str,
+    owner: HWND, index: usize, total: usize, source: impl Into<crate::review_structure::StructureSource>,
+    before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, &format!("AI 본문 후보 검토 {index}/{total}"), before, after, &AGENT_CANDIDATE_CONTROLS)
+    change_outline::confirm(owner, &format!("AI 본문 후보 검토 {index}/{total}"), before, after,
+        &AGENT_CANDIDATE_CONTROLS, source)
 }
 
 pub(crate) fn confirm_macro_edit(

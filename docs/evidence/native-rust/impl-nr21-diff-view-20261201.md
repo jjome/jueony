@@ -62,3 +62,34 @@
 - 문서에 아직 AI 편집 생산자가 없는 복합 개체(묶음 개체 등)는 승인 문자열이 없어 실제 대조를 못 했다. 단어 판정만 있다.
 - UI Automation 이름은 데스크톱 시험에서 레이블이 목록 바로 앞에 있는지만 확인한다. UIA 클라이언트 탐색과 한글 2024 독립 비교, 실제 Windows 화면 검수는 남았다.
 - 판정은 단어 기반이므로, 힌트가 없는 경로에서 값 문구에 다른 구조 이름이 있으면 종류가 달라질 수 있다. 스테이징된 승인 경로는 힌트를 쓴다.
+
+## 2차
+
+2026-12-01 · 통합 브랜치를 항목마다 먼저 합친 뒤 구현했다. 빌드·시험은 이번에도 실행하지 않았다.
+
+### 구현한 것
+
+- **형식화된 단위 경로**(`84294d784`): 생산자가 승인 문자열 대신 단위를 넘기도록 `StructureSource`(문자열에서 읽기 + 아는 종류, 또는 생산자 단위)를 두었다. 단위는 위치, 없으면 값을 두 칸에서 앞으로 찾아 이동 위치를 정하고, 못 찾으면 직전 위치에 둔다. 단위가 하나도 없으면 문자열에서 읽는다. `AgentReviewText`는 40여 곳이 구조체 리터럴로 만들므로 필드를 늘리지 않고, 스테이징된 편집(`PendingDocumentEdit::structure_units`)에서 단위를 꺼낸다. `ModelSession::review_outline(id)`가 단위나 종류를 돌려주고, `window_agent_review.rs`와 `window_agent_loop.rs`의 승인 호출이 이것을 넘긴다.
+- **스테이징된 편집 44종 전부의 생산자 단위**: 생산자 파일마다 `structure_units`를 `comparison()` 옆에 추가하고 한 파일당 한 커밋으로 남겼다. 바뀐 설정마다 한 단위이고(쪽 감추기 요소, 줄 번호·용지·여백 값, 문단 탭, 표 제목행·반복·쪽 나눔, 다단 수·간격 등), 같은 값은 단위가 없다. 셀 채우기는 값이 바뀐 셀마다 한 단위다.
+  - 문단·목록·스타일: `body_weight` `1c13aa37f`, `paragraph_outline` `8424488e2`, `numbering_clear` `507f9a74d`, `numbering_clone` `36466b277`, `paragraph_tabs` `0cde095f2`, `paragraph_decoration` `b3054d0b7`, `basic_list_create` `db265663b`, `style_apply` `be3f46472`, `body_paragraph_format` `1faa5d7c2`, `next_paragraph_style` `6754951d4`, `body_paragraph_insert` `21ab5b62e`, `style_create` `ef7069a93`, `style_rename` `e6270665a`
+  - 쪽·구역: `agent_page_hide` `d02099c1b`, `agent_line_numbers` `1aa4afeb7`, `agent_section_paper` `2d97ed08f`, `agent_section_tabs` `8a545dedf`, `preview_agent_solid_background` `815981018`, `preview_agent_section_columns` `ed85f9250`, `agent_section_merge` `7d9da5d50`, 구역 나누기(`agent_review.rs`) `c72ce4789`
+  - 머리말·꼬리말·바탕쪽: `preview_agent_header_footer`(문구·굵기·정렬·생성·삭제) `c659e8b22`, `preview_agent_master_line` `148e74872`
+  - 표·셀·개체: `agent_blank_table` `65f0c491d`, `preview_agent_table_row_split` `4937e153a`, `preview_table_calculation` `ed1e7e1a4`, `preview_formula_fill_agent` `8ee60da5c`, `preview_month_fill_agent` `d24421d67`, `agent_split_primary`(병합 분할·주 셀 문구·일반 셀 문구) `fa7aadb23`, `agent_rectangle_merge` `095c727c3`, `agent_repeat_titles` `6a6535759`, `agent_table_page_break` `6a660eaf8`, `agent_table_join` `966c25305`, `agent_cell_subdivision` `7de958105`, `preview/nested_table_read`(중첩 캡션) `fce4dd07b`
+  - 책갈피: `agent_bookmark`(추가·이름 변경·삭제) `9acdfb902`
+  - 본문 도구 묶음(`WindowAgentReview`): 검토 중인 대상 범위마다 한 단위, 같은 문구는 미변경 `c72ce4789`
+- **G086 후보 검토**(`cd422a1c1`): `inspect_agent_candidate`가 같은 목록 창을 쓰고, 각 후보의 본문 도구 단위를 넘긴다.
+- **UI Automation 시험**(`9677cfbae`): 다른 스레드의 UIA 클라이언트가 목록의 이름(레이블에서 온 구조 요약, `&` 없음), List·ListItem 역할, 키보드 포커스 가능, 모든 항목 이름, 두 칸의 이름(`현재 선택 내용`·`바꿀 내용`)과 창 안 위치를 읽고, SelectionItem `Select`로 41번째 항목을 골라 목록 선택에 반영되는지 확인한다.
+
+### 합본 빌드에서 추가로 실행할 시험
+
+- `review_structure::tests::typed_units_are_anchored_forward_by_location_then_value`
+- `review_structure::tests::a_source_without_typed_units_reads_the_text`
+- `--features native-isolated-desktop-tests -- --ignored`: `model_dialog::change_outline::desktop_tests::automation::n029_change_approval_list_is_named_and_selectable_through_ui_automation`
+- 회귀: `window_agent_candidates_test`, `window_agent_candidates_wire_test`(후보 창 제목과 109번 칸을 읽는다), 1차의 승인 창 회귀 표적 전체
+
+### 못 끝낸 것과 이유
+
+- **직접 표·셀 승인 11종**(열 너비, 행 높이, 셀 안 여백, 셀 굵기·정렬·채우기·세로 정렬, 빈 행·열 추가, 빈 행·열 삭제): 검토 구조체가 새 값만 갖고, 이전 값과 셀 주소는 승인 문자열이나 다른 모듈의 비공개 필드(`SplitPrimaryTarget`)에만 있다. 형식화하려면 각 `propose` 반환형과 `Prepared*` 튜플(`preview_table_cell_size.rs`, `window_agent_review.rs`)을 바꿔야 해 표 편집 세션 영역과 겹친다. 이 경로는 1차처럼 표·표 셀 종류를 넘기고 한 줄 `위치 · 값` 문자열에서 달라진 값을 읽는다.
+- 이전 이름을 저장하지 않는 스타일 이름 변경과 다음 스타일 변경은 단위의 이전 값이 비어 있다(창의 칸에는 이름이 있다). 문단 스타일 적용은 이름 대신 스타일 번호를 보인다. 이름을 얻으려면 편집기를 넘겨야 해 디스패치 시그니처를 바꾸지 않았다.
+- UIA `Select`가 목록 선택을 바꾼 뒤 두 칸까지 따라가는지는 단언하지 않았다. Win32 목록 프록시가 부모에 선택 알림을 보내는지 확인하지 못했다. 키보드 이동은 1차 시험이 두 칸 이동까지 단언한다.
+- 생산자 문자열 형식이 바뀌면 단위 위치 찾기가 직전 위치로 물러난다. 목록은 계속 보이지만 해당 항목 이동은 덜 정확해진다.

@@ -59,7 +59,7 @@ pub(super) fn confirm(
 ) -> Result<bool, ModelDialogError> {
     // Reject text the window cannot show before reading its structure.
     text_change_review(before, after, false)?;
-    let structure = source.into().resolve(before, after);
+    let structure: ReviewStructure = source.into().resolve(before, after);
     let mut state = text_change_review(before, after, false)?;
     state.outline = Some(&structure);
     run_dialog(owner, &state, title, BASE_HEIGHT + OUTLINE_SPACE, &outlined(base))

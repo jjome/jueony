@@ -379,6 +379,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::TableRowSplit(review) => review.structure_units(),
             Self::StoredSum(review) => review.structure_units(),
             Self::FormulaFill(review) => review.structure_units(),
+            Self::MonthFill(target) => target.structure_units(),
             _ => return None,
         })
     }

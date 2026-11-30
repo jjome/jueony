@@ -948,6 +948,35 @@ pub struct Page {
     /// Four to thirty-two verified, unlocked, unobscured body rectangles in
     /// section, paragraph, control order. Empty for every other count.
     pub basic_rectangle_set: Vec<PageBasicRectangle>,
+    /// Direct text boxes drawn with a rotation. They are kept apart from `text_boxes`, whose
+    /// single-box rules, caret geometry and F2 input assume an unrotated frame.
+    pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+}
+
+/// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageRotatedTextBox {
+    pub owner: BodyObjectAddress,
+    /// Unrotated frame in page DIPs.
+    pub frame: Rect,
+    /// Clockwise rotation in degrees, as painted.
+    pub rotation: f64,
+    /// Axis-aligned bounds of the rotated frame, clipped to the body.
+    pub bounds: Rect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+}
+
+impl PageRotatedTextBox {
+    /// Whether a page point lies inside the rotated frame.
+    pub fn hits(&self, x: f64, y: f64) -> bool {
+        let (cx, cy) = (self.frame.x + self.frame.width / 2.0, self.frame.y + self.frame.height / 2.0);
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (dx, dy) = (x - cx, y - cy);
+        // Undo the clockwise rotation of a y-down page.
+        let (ux, uy) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        ux.abs() * 2.0 < self.frame.width && uy.abs() * 2.0 < self.frame.height
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

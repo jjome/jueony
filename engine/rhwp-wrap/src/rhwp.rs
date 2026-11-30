@@ -964,6 +964,7 @@ impl EngineDocument {
             equations: Vec::new(),
             text_boxes: Vec::new(),
             basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set,
+            rotated_text_boxes: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -2034,6 +2035,8 @@ fn collect_preview(
                     story = Some((page.text_boxes.len(), page.text.len()));
                 }
                 page.text_boxes.push(text_box);
+            } else if let Some(rotated) = hit_clip.and_then(|clip| objects::preview_rotated_text_box(core, node, rectangle, clip)) {
+                page.rotated_text_boxes.push(rotated);
             }
         }
         RenderNodeType::Equation(equation) if include_content => {

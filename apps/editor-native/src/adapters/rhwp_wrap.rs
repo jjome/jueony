@@ -3277,6 +3277,16 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 fill: item.fill,
                 stroke: item.stroke,
             }).collect(),
+            rotated_text_boxes: page.rotated_text_boxes.into_iter().map(|item| crate::model::PageRotatedTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                frame: page_rect(item.frame),
+                rotation: item.rotation,
+                bounds: page_rect(item.bounds),
+                story_paragraphs: item.story_paragraphs,
+            }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },

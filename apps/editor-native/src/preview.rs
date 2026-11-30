@@ -14,6 +14,8 @@ mod rectangle_set_view;
 mod rectangle_object_mix;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
+#[path = "preview/rotated_text_box.rs"]
+mod rotated_text_box;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -1533,6 +1535,10 @@ impl Preview {
     }
 
     pub(crate) fn saved_text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
+        if let Some(rotated) = self.displayed_rotated_text_box(captured.owner) {
+            return rotated.story_paragraphs == captured.paragraph.checked_add(1)
+                && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured);
+        }
         if captured.paragraph == 0 {
             return self.text_box_view_matches(captured);
         }
@@ -1554,16 +1560,24 @@ impl Preview {
     pub(crate) fn selected_text_box_paragraphs(&self) -> Option<(SelectedCaptionEdit, String)> {
         let capture = self.selected_text_box_for_edit().ok()?;
         let page = self.page()?;
-        let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
-        let item = matching.next()?;
-        if matching.next().is_some() || !(match capture.paragraph {
-            1 => item.restorable_second_paragraph,
-            2 => item.restorable_middle_paragraph,
-            3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
-            _ => false,
-        } || ((1..=15).contains(&capture.paragraph)
-            && item.captioned_story_paragraphs == capture.paragraph.checked_add(1))) {
-            return None;
+        let rotated = self.displayed_rotated_text_box(capture.owner)
+            .map(|item| capture.paragraph >= 1 && item.story_paragraphs == capture.paragraph.checked_add(1));
+        if let Some(supported) = rotated {
+            if !supported {
+                return None;
+            }
+        } else {
+            let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
+            let item = matching.next()?;
+            if matching.next().is_some() || !(match capture.paragraph {
+                1 => item.restorable_second_paragraph,
+                2 => item.restorable_middle_paragraph,
+                3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
+                _ => false,
+            } || ((1..=15).contains(&capture.paragraph)
+                && item.captioned_story_paragraphs == capture.paragraph.checked_add(1))) {
+                return None;
+            }
         }
         let mut displayed = String::new();
         for paragraph in 0..capture.paragraph {
@@ -1671,7 +1685,8 @@ impl Preview {
                     && self.text_box_view_matches(current)))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
             .and_then(|selection| Some((self.version, self.page()?.index, selection)))
-            .or_else(|| self.story_draft_selection(owner, range));
+            .or_else(|| self.story_draft_selection(owner, range))
+            .or_else(|| self.rotated_draft_selection(owner, range));
     }
 
     pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
@@ -1682,6 +1697,7 @@ impl Preview {
                 || (page >= 2 && self.text_box_view_matches(captured))))
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
             .or_else(|| self.story_draft_range(captured))
+            .or_else(|| self.rotated_draft_range(captured))
     }
 
     pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
@@ -1822,7 +1838,8 @@ impl Preview {
             paragraph: capture.paragraph, bytes, replacement,
         })?;
         self.refresh_story_page(version);
-        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner))
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner)
+            || page.rotated_text_boxes.iter().any(|item| item.owner == capture.owner))
             .map(|page| (version, page.index, capture.owner));
         Ok(version != capture.version)
     }
@@ -3630,6 +3647,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            // Rotated boxes are hit inside their rotated frame and stay read-only for F2 input.
+            page.rotated_text_boxes.iter().rev().find(|item| item.hits(x, y)).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.text_box_focus = Some((version, page, owner));
+            self.show_notice("회전한 글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some((page, rectangle)) = self.page().and_then(|page| {
             page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))
@@ -6849,7 +6875,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
-                && (self.supports_draft_text_box(selection.owner()) || self.holds_story_draft(*selection))
+                && (self.supports_draft_text_box(selection.owner()) || self.holds_story_draft(*selection)
+                    || self.holds_rotated_draft(*selection))
         }).map(|(_, _, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
             .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
@@ -7076,7 +7103,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.draft_text_box = Some((version, index, selection));
             } else if snapshot.has_verified_integrity_envelope() {
                 // A multi-paragraph story binds its range to every paragraph of the same owner.
-                self.restore_story_draft(version, selection);
+                if !self.restore_story_draft(version, selection) {
+                    // A rotated box binds its range to the painted rotation as well.
+                    self.restore_rotated_draft(version, selection);
+                }
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");

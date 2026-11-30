@@ -24,6 +24,9 @@ mod rotated_text_box;
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
+#[path = "preview/protected_conversion.rs"]
+mod protected_conversion;
+pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -7164,6 +7167,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 return Err(error);
             }
         };
+        self.show_document(version, page);
+        Ok(())
+    }
+
+    /// Shows `version` from `page` and drops the view state of the document shown before. The
+    /// caller has already closed that document, or the engine closed it.
+    fn show_document(&mut self, version: DocumentVersion, page: DocumentPage) {
         self.version = version;
         self.linked_original_name = None;
         self.release_recovery_claim();
@@ -7176,7 +7186,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.cell_focus = None;
         self.page = Some(page);
         self.cancel_pending_input();
-        Ok(())
     }
 
     pub fn save_file(&mut self) -> Result<(), FileError> {

@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::super::{WindowState, load_window_model_key, read_range_policy_snapshot};
 use crate::agent_review::character_style_definition::CharacterStyleDefinitionCall;
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request};
-use crate::model_job::{ModelJob, ModelOutput};
+use crate::model_job::ModelOutput;
 
 /// The model runtime's registration of the N012 tool: one strict call per request.
 pub(super) const CHARACTER_STYLE_TOOL: &str = "set_character_style_definition";
@@ -171,7 +171,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             turn = Some(id);
-            ModelJob::spawn_agent_turn(turn_port, prompt, Some(tab)).map_err(|_| {
+            crate::model_launch::agent_turn(turn_port, prompt, Some(tab)).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "글자 스타일 정의 제안을 시작할 수 없습니다."
             })

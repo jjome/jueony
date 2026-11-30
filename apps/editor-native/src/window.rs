@@ -9918,7 +9918,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
                 | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
-                    use jueony_editor_native::{business_template::form_link::{self, BusinessFormTemplate}, macro_replay::{DocumentMacro, VariableType}};
+                    use jueony_editor_native::business_template::{form_copy, form_link::{self, BusinessFormTemplate}};
                     let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
@@ -10078,13 +10078,9 @@ impl WindowState {
                         check_active_source(&mut workspaces)?;
                         review.approve()
                     } else {
-                        let mut recipe = DocumentMacro::default();
-                        for name in input.variables.keys() {
-                            recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
-                        }
-                        recipe.add_replacement(&input.needle_template, &input.replacement_template)
-                            .map_err(|_| "양식 치환 정의를 확인하세요.")?;
-                        let form = template.with_recipe(recipe);
+                        let form = form_copy::replacement_form(
+                            template, &input.needle_template, &input.replacement_template, &input.variables,
+                        )?;
                         let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
                             if from_file {
                                 form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;

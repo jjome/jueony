@@ -391,6 +391,46 @@ fn r11_macro_definition_links_a_form_only_through_the_form_link_boundary() {
 }
 
 #[test]
+fn r11_macro_definition_form_copy_is_built_through_the_form_copy_boundary() {
+    use crate::business_form::BusinessFormTemplate;
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("form.{extension}"));
+        let original = write_form(&source, &["부서: DEPT · 확인"]);
+        let open = || BusinessFormTemplate::open(source.clone()).unwrap();
+        let values = BTreeMap::from([("department".to_owned(), "기록팀 = 값 $".to_owned())]);
+
+        assert_eq!(
+            form_copy::replacement_form(open(), "DEPT", "${department}", &BTreeMap::from([("1bad".to_owned(), String::new())])).err(),
+            Some(form_copy::ReplacementFormError::Variable("1bad".to_owned())),
+        );
+        assert_eq!(
+            form_copy::replacement_form(open(), "", "${department}", &values).err(),
+            Some(form_copy::ReplacementFormError::Replacement),
+        );
+        let form = form_copy::replacement_form(open(), "DEPT", "${department}", &values).unwrap();
+        form.verify_source().unwrap();
+        let review = form.preview(&values).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let expected = "부서: 기록팀 = 값 $ · 확인";
+        assert_eq!(review.paragraph(paragraph).unwrap(), expected);
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        let target = scratch.path().join(format!("copy.{extension}"));
+        let mut approved = review.approve();
+        assert_eq!(approved.save_new_file(source.clone()), Err(FileError::TargetExists));
+        assert_eq!(approved.save_new_file(target.clone()).unwrap().format, format);
+        let mut reopened = crate::open();
+        let version = reopened.open_file(target).unwrap();
+        assert_eq!(reopened.paragraph(version, paragraph).unwrap(), expected);
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        let missing = form_copy::replacement_form(open(), "없는 문구", "${department}", &values).unwrap();
+        assert_eq!(missing.preview(&values).err(), Some(crate::macro_replay::ReplayError::MissingMatch));
+    }
+}
+
+#[test]
 fn n040_template_kinds_are_read_only_from_their_exact_labels() {
     for kind in BusinessTemplateKind::ALL {
         assert_eq!(BusinessTemplateKind::parse_label(&format!(" {} ", kind.label())), Some(kind));

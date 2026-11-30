@@ -3,6 +3,9 @@ use crate::model::DocumentVersion;
 use crate::native_storage::{BoundDocumentSourceConflict, DocumentFile, UnverifiedDocumentCommit};
 #[cfg(windows)]
 use crate::native_storage::AtomicSaveUnavailable;
+// Format bytes of protected documents come from the engine adapter; this file owns only the file lifetime.
+#[cfg(windows)]
+use crate::adapters::protected_format;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -140,8 +143,7 @@ impl ProtectedFileOpen {
     /// Authenticates the selected file without consuming the selection or registering a document.
     pub fn verify_current_password(&self, password: &[u8]) -> Result<(), FileError> {
         let bytes = self.0.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        rhwp_wrap::verify_password_protected_copy(&bytes, protected_copy_format(self.0.format), password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        protected_format::verify_password(&bytes, self.0.format, password).map_err(FileError::Document)?;
         let _verified = self.0.hold_verified_source()?;
         Ok(())
     }
@@ -333,8 +335,7 @@ impl ProtectedCopyEditSession {
     fn reauthenticated_encrypted_bytes(&self, password: &[u8]) -> Result<Vec<u8>, FileError> {
         let source_bytes = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        rhwp_wrap::verify_password_protected_copy(&source_bytes, protected_copy_format(self.source.format), password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        protected_format::verify_password(&source_bytes, self.source.format, password).map_err(FileError::Document)?;
         self.document.encode_encrypted(password)
             .map_err(|error| FileError::Document(match error {
                 rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,

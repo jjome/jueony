@@ -25,6 +25,9 @@ pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
 #[path = "hwpx_rectangle_package.rs"]
 mod hwpx_rectangle_package;
+#[cfg(windows)]
+#[path = "protected_format.rs"]
+pub(crate) mod protected_format;
 
 pub(crate) struct RhwpWrap;
 

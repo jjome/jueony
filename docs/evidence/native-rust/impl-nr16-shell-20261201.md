@@ -119,12 +119,38 @@
 
 **합본 빌드에서 확인할 것.** 새 시험은 없다. 먼저 `--bin jueony-editor-native` 컴파일이 통과해야 한다. 그다음 옮긴 영역을 지나는 기존 시험으로 회귀를 확인한다. 예를 들어 `window.rs`의 `tests` 모듈, 찾기·바꾸기(`window_cell_find_test`), 문서 탭(`window_tabs_test`), 각주(`window_footnote_test`), 책갈피(`window_bookmark_test`), 문단 스타일 모달(`window_body_style`)과 복구(`recovery_process_test`)의 격리 데스크톱 시험이다.
 
-**남은 것.** 완료 기준인 “shell은 조립·화면 연결만 소유, UI의 DB·LLM·WASM 직접 호출 없음”에는 아직 이르지 못했다. 다음 부분은 다른 세션이 같은 시간에 고치고 있을 가능성이 커서 이번에 옮기지 않았다.
+### 2회차: 통합 브랜치를 먼저 합친 뒤 옮김
 
-- 메뉴 명령 분배 `menu_command`와 키 분배 `key`, `dispatch_message`
+통합 담당의 요청에 따라 추출마다 `git merge --no-edit claude/native-integration-20261201`을 먼저 실행했다. 첫 merge는 `449666f82`로 fast-forward였다. 그 뒤 일곱 번의 merge는 모두 “Already up to date”였다. 따라서 다른 세션이 이 구역에 넣은 변경은 모두 함께 옮겨졌다. 합친 시점에 `window.rs`는 9,820줄이었고 이번 회차 뒤 9,051줄이다. 옮기는 방식과 확인 방법은 1회차와 같다.
+
+`02cec60cb` 이후 다른 세션이 바꾼 메서드는 `menu_command`, `dispatch_message`, `prepare_edit_menu`, `run_file_command`, `paint`, `create_with_menu`, `capture_replace_primary_request`, `start_model_request`, `finish_model_if_ready`, `open_macro_library_in`이다. 이 메서드들은 이번에도 옮기지 않았다.
+
+| 커밋 | 새 파일 | `window.rs` 줄 수 | 옮긴 메서드 |
+| --- | --- | --- | --- |
+| `9d66f588d` | `window_view_profile.rs` | −88 | `load_view_profile`, `save_startup_view`, `transfer_startup_view`, `publish_settings_backup` |
+| `edfdcaf01` | `window_header_footer_agent.rs` | −68 | `capture_header_footer_alignment_request`, `capture_header_footer_bold_request`, `capture_header_footer_text_request`, `select_header_footer_review` |
+| `3e5b0c9ec` | `window_insert_commands.rs` | −74 | `insert_png`, `insert_table`, `insert_symbol`, `apply_png_path` |
+| `026e2531a` | `window_document_audit.rs` | −136 | `show_cell_audit`, `compare_document`, `show_open_document_comparison` |
+| `da9e70fff` | `window_document_save.rs` | −123 | `new_document`, `new_document_after_confirmation`, `save_file`, `confirm_document_change`, `ask_document_change`, `refresh_file_view` |
+| `7f7facc50` | `window_key_routes.rs` | −129 | `route_text_box_enter`, `route_object_properties_key`, `route_cell_block_edit_key`, `route_table_equal_size_shortcut`, `route_clipboard_alias_shortcut` |
+| `d0c9ff943` | `window_body_navigation_keys.rs` | −123 | `plain_body_line_key`, `route_canvas_page_shortcut`, `route_body_viewport_shortcut`, `route_body_navigation_shortcut` |
+| `e435ac541` | `window_edit_clipboard.rs` | −52 | `run_edit_key`, `run_clipboard`, `select_all_body` |
+
+`449666f82` 위에서 각 커밋을 단독으로 적용해 보면 6건은 깨끗하다. 나머지 2건은 같은 회차의 앞 추출과 문맥이 맞닿는다.
+
+| 커밋 | 먼저 있어야 하는 커밋 |
+| --- | --- |
+| `edfdcaf01` 머리말·꼬리말 Agent 캡처 | `9d66f588d` 보기 설정 |
+| `da9e70fff` 새 문서·저장·변경 확인 | `9d66f588d`, `edfdcaf01`, `3e5b0c9ec` (셋 모두) |
+
+이번 회차의 마지막 세 건은 고르기 전에, 기준에서 앞뒤에 있는 메서드가 다른 추출 대상이 아닌지 확인했다.
+
+**남은 것.** 완료 기준인 “shell은 조립·화면 연결만 소유, UI의 DB·LLM·WASM 직접 호출 없음”에는 아직 이르지 못했다. 다음 부분은 다른 세션이 같은 시간에 고치고 있을 가능성이 커서 옮기지 않았다.
+
+- 메뉴 명령 분배 `menu_command`, 키 분배 `key`, `dispatch_message`, 편집 메뉴 준비 `prepare_edit_menu`, 파일 명령 분배 `run_file_command`
 - 모델·Agent 요청과 완료(`start_model_request`, `finish_model_if_ready` 등 약 2,000줄): NR-21
 - 매크로 목록(`open_macro_library_in` 약 1,700줄): NR-23
 - 표 명령(`run_table_fill` 등): NR-12
-- 저장과 변경 확인(`save_file`, `confirm_document_change`), 그리기 `paint`
+- 그리기 `paint`
 
 또한 `.dosa/window.md`가 `window.rs` 함수로 소개하는 `route_find_dialog`, `find_notification`, `reveal_search_match`, `begin_text_drag`, `extend_text_drag`, `cancel_text_drag`, `drain_tsf`는 이제 위 하위 모듈에 있다. 다른 세션과의 충돌을 줄이려고 계약 문서는 고치지 않았다.

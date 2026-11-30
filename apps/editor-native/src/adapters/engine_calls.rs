@@ -336,6 +336,68 @@ impl RhwpWrap {
     }
 }
 
+/// What a same-format shadow copy proved before one floating PNG is placed like a character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct InlinePngPlacementProof {
+    /// UTF-8 byte of the picture's text anchor in its body paragraph.
+    pub(crate) anchor_byte: usize,
+    /// Stored width and height in HWPUNIT.
+    pub(crate) size: (u32, u32),
+}
+
+impl RhwpWrap {
+    /// Reopens `saved`, the encoded current document, and checks that its single page holds exactly the
+    /// floating PNG the editor showed, with the same bytes, bounds and anchor paragraph `text`. It then
+    /// places that PNG inline on the shadow copy, saves it in `format`, reopens it and checks that the page,
+    /// the picture, its anchor and the paragraph match. `None` when any step differs.
+    pub(crate) fn prove_inline_png_placement(
+        saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<InlinePngPlacementProof> {
+        use rhwp_wrap::{BodyPngPicture, PageRange};
+
+        let address = picture_address(owner);
+        let mut shadow = rhwp_wrap::open_document(saved).ok()?;
+        let original_layout = shadow.layout(PageRange(0..1)).ok()?;
+        let [saved_page] = original_layout.pages.as_slice() else { return None };
+        let [pictured] = saved_page.pictures.as_slice() else { return None };
+        let before = shadow.body_png_picture(address).ok()?;
+        let anchor = shadow.body_picture_anchor(address).ok()?;
+        let bounds = [pictured.bounds.x, pictured.bounds.y, pictured.bounds.width, pictured.bounds.height];
+        if original_layout.total_pages != 1 || pictured.address != address || pictured.inline || before.inline
+            || pictured.png != shown_png || before.png != shown_png || !text.is_char_boundary(anchor.byte)
+            || bounds != shown_bounds || shadow.paragraph_text(address.anchor).ok() != Some(text)
+        {
+            #[cfg(test)]
+            eprintln!("PNG placement {format:?}: floating image did not retain its exact owner, anchor or bounds after initial reopen");
+            return None;
+        }
+        let proof = InlinePngPlacementProof { anchor_byte: anchor.byte, size: (before.width.0, before.height.0) };
+
+        if !shadow.make_body_png_inline(address).ok()? { return None; }
+        let staged = shadow.layout(PageRange(0..1)).ok()?;
+        let wire = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let output = shadow.encode(wire).ok()?;
+        let reopened = rhwp_wrap::open_document(&output).ok()?;
+        let expected = BodyPngPicture { inline: true, ..before };
+        if staged.total_pages != 1 || reopened.layout(PageRange(0..1)).ok()? != staged
+            || shadow.body_png_picture(address).ok()? != expected
+            || reopened.body_png_picture(address).ok()? != expected
+            || shadow.body_picture_anchor(address).ok()? != anchor
+            || reopened.body_picture_anchor(address).ok()? != anchor
+            || reopened.paragraph_text(address.anchor).ok() != Some(text)
+        {
+            #[cfg(test)]
+            eprintln!("PNG placement {format:?}: inline image, anchor, or whole-page layout changed after same-format reopen");
+            return None;
+        }
+        Some(proof)
+    }
+}
+
 #[cfg(windows)]
 fn engine_format(format: crate::DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {

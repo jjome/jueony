@@ -148,4 +148,30 @@ impl WorkspaceSession {
     ) -> Result<R, jueony_editor_native::FileError> {
         WorkspaceStore::with_protected_original_policy(directory, operation)
     }
+
+    /// The macro store of a workspace profile area, creating its folder first.
+    pub(crate) fn macro_store(location: &ProfileDirectory) -> Result<MacroStore, Box<dyn Error>> {
+        Ok(MacroStore::open(&location.ensure()?)?)
+    }
+
+    /// Reads a manual recording exchange file for one workspace before the user approves it.
+    pub(crate) fn preview_manual_macro_import(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::manual_exchange::ManualImport, MacroStoreError> {
+        MacroStore::preview_manual_import(source, workspace)
+    }
+
+    /// Reads a final two-line recording exchange file for one workspace before the user approves it.
+    pub(crate) fn preview_final_two_line_import(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::final_two_line::FinalTwoLineImport, MacroStoreError> {
+        MacroStore::preview_final_two_line_import(source, workspace)
+    }
+
+    /// Reads an earlier replacement definition export for one workspace before the user approves it.
+    pub(crate) fn preview_macro_definition_export(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::MacroDefinitionImport, MacroStoreError> {
+        MacroStore::preview_definition_export(source, workspace)
+    }
 }

@@ -75,7 +75,7 @@ impl WindowState {
                 MacroLibraryAction::ImportManual => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
                     let Some(source) = file_dialog::manual_macro_exchange_path(hwnd, false).map_err(|error| error.to_string())? else { return Ok(None) };
-                    let approved = MacroStore::preview_manual_import(&source, workspace)?;
+                    let approved = crate::workspace_session::WorkspaceSession::preview_manual_macro_import(&source, workspace)?;
                     let definition = definitions.iter().find(|definition| definition.name() == approved.name())
                         .ok_or("같은 이름의 업무 정의를 찾을 수 없습니다. 목록을 다시 여세요.")?;
                     let body: Vec<_> = format!("업무: {}\n기록 이름: {}\n명령: {}\n\n같은 이름의 업무 정의에 기록을 추가할까요?",
@@ -161,7 +161,7 @@ impl WindowState {
                 MacroLibraryAction::ImportFinalTwoLine => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
                     let Some(source) = file_dialog::final_two_line_exchange_path(hwnd, false).map_err(|error| error.to_string())? else { return Ok(None) };
-                    let approved = MacroStore::preview_final_two_line_import(&source, workspace)?;
+                    let approved = crate::workspace_session::WorkspaceSession::preview_final_two_line_import(&source, workspace)?;
                     let format = match approved.recipe().format {
                         jueony_editor_native::macro_store::final_two_line::FinalTwoLineFormat::Hwp => "HWP",
                         jueony_editor_native::macro_store::final_two_line::FinalTwoLineFormat::Hwpx => "HWPX",
@@ -173,7 +173,7 @@ impl WindowState {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    MacroStore::open(&location.ensure()?)?.import_final_two_line_recording(&source, workspace, &approved)?;
+                    crate::workspace_session::WorkspaceSession::macro_store(&location)?.import_final_two_line_recording(&source, workspace, &approved)?;
                     Ok(Some("이 업무에 두 줄 기록을 가져왔습니다."))
                 }
                 MacroLibraryAction::RecordFinalTwoLine | MacroLibraryAction::RunFinalTwoLine(_) => {
@@ -212,7 +212,7 @@ impl WindowState {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let store = MacroStore::open(&location.ensure()?)?;
+                    let store = crate::workspace_session::WorkspaceSession::macro_store(&location)?;
                     self.preview.borrow_mut().apply_final_two_line_macro(
                         workspace, review.approve(), &store, &input.name, input.lines[1].len(),
                         recorded.map(|(_, recipe)| recipe),
@@ -226,7 +226,7 @@ impl WindowState {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
                     let Some(source) = file_dialog::open_macro_export(hwnd).map_err(|error| error.to_string())?
                         else { return Ok(None) };
-                    let preview = MacroStore::preview_definition_export(&source, workspace)?;
+                    let preview = crate::workspace_session::WorkspaceSession::preview_macro_definition_export(&source, workspace)?;
                     let count = preview.names().count();
                     let mut summary = format!("업무: {workspace_name}\n가져올 정의: {count}개");
                     for name in preview.names().take(8) {
@@ -244,13 +244,13 @@ impl WindowState {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    MacroStore::open(&location.ensure()?)?.import_definition_export(&source, workspace, &preview)?;
+                    crate::workspace_session::WorkspaceSession::macro_store(&location)?.import_definition_export(&source, workspace, &preview)?;
                     Ok(Some("이 업무의 이전 반복 치환 정의를 가져왔습니다."))
                 }
                 MacroLibraryAction::NewDefinition => {
                     let Some(definition) = read_macro_definition(hwnd)? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let store = MacroStore::open(&location.ensure()?)?;
+                    let store = crate::workspace_session::WorkspaceSession::macro_store(&location)?;
                     store.save(workspace, &definition.name, &definition.needle, &definition.replacement)?;
                     Ok(Some("이 업무의 반복 치환 정의를 저장했습니다."))
                 }

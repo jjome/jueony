@@ -168,6 +168,12 @@ impl Preview {
         Ok(SelectedDeepCell { page: focus.page, address, frames })
     }
 
+    /// The page and model address of a selected cell two or more tables deep, after the same
+    /// chain and painted-frame proof as a deep read.
+    pub(super) fn selected_deep_nested_address(&self) -> Result<(u32, NestedCellAddress), DocumentError> {
+        self.selected_deep_nested_cell().map(|cell| (cell.page, cell.address))
+    }
+
     pub(crate) fn capture_deep_nested_target(
         &self, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<DeepNestedTarget, DocumentError> {

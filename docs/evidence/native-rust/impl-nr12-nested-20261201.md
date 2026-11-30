@@ -170,3 +170,124 @@
 | `engine/rhwp-wrap/src/rhwp/table_spans.rs` | 병합 주 셀 경로 4곳, 파일 끝 모듈 선언 | N007(병합 행·열)과 같은 파일일 수 있음 |
 | `apps/editor-native/src/window_tabs_test.rs` | 248–266행 | 낮음 |
 | `apps/editor-native/src/window_agent_nested_top_caption_wire_test.rs` | 파일 끝 모듈 선언 2줄 | 낮음 |
+
+## 2차 (통합 담당 요청: 노트의 남은 항목 구현)
+
+이번에도 빌드·시험은 실행하지 않았다. 항목마다 시작 전에 `claude/native-integration-20261201`을 합쳤다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `1a1fa124b` | N004 길이 변경·여러 쪽·쪽을 넘는 병합 셀·세로 병합 누름틀, 저장 사본 비대상 레코드 계약 |
+| `736f92808` | N006 여러 쪽 문서의 캡션 추가·삭제 (엔진 패치 `…-n006-pages.patch`) |
+| `1336a41b3` | N006 깊이 2 이상 표의 캡션 추가·삭제 (엔진 패치 `…-n006-deep-captions.patch`) |
+
+### N004 2차
+
+**구현한 사용자 동작**
+
+- **길이가 바뀌는 세로·사각 병합 편집**
+  - 같은 길이 조건을 없앴다. 대신 모든 쪽의 렌더 프레임이 그대로인지 확인한다(대상 셀 내용만 제외).
+  - 대상 셀 글자가 칠해진 셀 조각 밖으로 나가면 거절한다.
+  - 행이 커지는 긴 문구는 원복·거절된다.
+  - 빈 문단으로 바꾸는 것은 계속 거절한다.
+- **여러 쪽 문서**
+  - 한 쪽 문서 조건을 없앴다. 64쪽 이하 문서에서 모든 쪽 렌더 프레임과 같은 형식 재열기의 모든 쪽 렌더를 비교한다.
+- **쪽을 넘는 병합 셀**
+  - 행을 걸치는 주 셀에 한해 표 쪽 나눔(셀·행 단위)을 허용한다.
+  - 여러 쪽에 걸친 표는 처음 그려진 쪽을 대표 쪽으로 쓴다.
+  - 셀의 모든 조각에서 내용을 뺀 프레임을 쪽마다 비교한다.
+- **복합 제어가 든 세로 병합 문단**
+  - 세로·사각 병합 주 셀의 누름틀 밖 문구 교체(1919·Agent)를 열었다.
+  - 탭·번호·누름틀이 든 형제 문단은 기존 형제 증거(`sibling_evidence`) 검사를 그대로 받는다.
+- **저장 사본 비대상 레코드 계약** (`saved_difference_is_target_only`)
+  - 편집 전·후 문서를 각각 같은 형식으로 저장·재열기한다.
+  - 두 사본은 다음만 달라야 한다.
+    - 대상 문단의 문자열과 그 파생 레코드(글자 수·오프셋·범위 태그·필드 범위).
+    - 대상 셀 문단들의 줄 배치.
+  - 다른 구역·자원·대상 표 밖 구역·다른 셀·다른 문단 레코드는 같아야 한다.
+  - 세로·사각 병합의 문단 교체와 누름틀 밖 교체에 적용했다.
+
+**바꾼 파일**
+
+| 파일 | 변경 |
+| --- | --- |
+| `engine/rhwp-wrap/src/rhwp/merged_primary_contract.rs` | 새 파일. 쪽 프레임, 같은 쪽 비교, 저장 사본 계약 |
+| `engine/rhwp-wrap/src/rhwp/table_spans.rs` | `merged_primary_source_for`, `replace_merged_primary_paragraph`, `replace_merged_primary_field_tail`. `vertical_primary_frame` 삭제 |
+| `engine/rhwp-wrap/src/rhwp/table_spans_followup_tests.rs` | 시험 갱신 |
+| `apps/editor-native/src/n004_spanning_primary_agent_test.rs` | 시험 추가 |
+| `apps/editor-native/src/window_tabs_test.rs` | 거절 입력을 행이 커지는 문구로 바꿈 |
+
+**작성·갱신한 시험**
+
+rhwp-wrap `rhwp::table_spans::followup_tests`:
+- `n004_vertical_primary_changes_length_within_its_rows_hwpx`, `…_hwp`
+- `n004_rectangle_primary_changes_length_within_its_rows_in_both_formats`
+- `n004_page_frames_refuse_text_outside_the_primary_and_cover_every_page`
+- 기존 다섯 개(행이 커지는 문구 거절과 저장 사본 계약 확인 추가)
+
+rhwp-wrap `rhwp::table_spans::tests`:
+- `n004_vertical_primary_hwpx_replaces_one_equal_length_paragraph`: 거절 입력을 행이 커지는 문구로 바꿈
+
+편집기 `agent_review::agent_split_primary::spanning_primary_agent_test`:
+- `n004_agent_vertical_primary_refuses_row_growth_before_approval_in_both_formats` (이름 변경)
+- `n004_agent_vertical_primary_changes_length_within_its_rows_in_both_formats`
+- `n004_agent_vertical_primary_in_a_two_page_document_keeps_the_next_page_in_both_formats`
+- `n004_agent_vertical_primary_across_a_page_break_in_both_formats`
+- `n004_agent_field_tail_in_a_vertical_primary_keeps_the_field_in_both_formats`: 필드 시료를 HWPX 수정으로 세로 병합으로 바꿈
+
+`window_tabs_test::native_merged_primary_paragraph_replacement_round_trips_both_formats`: 갱신
+
+**통합 때 확인할 것**
+
+- `saved_difference_is_target_only`는 실패하면 거절하는 쪽으로 동작한다. 저장 경로에 매번 달라지는 값이 있으면 정상 편집도 거절된다. 그러면 위 성공 시험들이 실패하니, 차이가 난 필드를 기록해 달라.
+- 쪽을 넘는 시험은 60행 표, 40행 세로 병합, 셀 단위 쪽 나눔이 실제로 두 쪽에 걸치는지를 먼저 단언한다. 전제가 실패하면 시료 크기 문제다.
+- 1차의 부수 효과(Agent 분할 1614 후보 확대)는 쪽을 넘는 병합 셀에도 이어진다.
+
+**남은 것**
+
+- 대상 문단 자체의 탭·번호 문단 편집. 가로 병합도 거절하는 범위다.
+- 64쪽을 넘는 문서.
+- 한글 2024 독립 비교: 외부 환경 필요.
+
+### N006 2차
+
+**구현한 사용자 동작**
+
+- **여러 쪽 문서의 캡션 추가·삭제**
+  - 코어는 소유 셀이 한 번만 그려진 쪽을 찾는다. 그 쪽의 글줄·개체·용지로 배치를 증명한다.
+  - 쪽 번호와 쪽 수를 배치 증거에 넣어, 편집 뒤 바뀌면 거절한다.
+  - 래퍼는 대상 쪽이 아닌 모든 쪽의 배치를 편집 전·후에 비교한다. 재열기에서도 모든 쪽의 배치·셀 투영을 비교한다.
+  - 수동 1932·1937·1933·1843과 AI 1961–1964가 같은 엔진 경로를 쓴다.
+- **깊이 2 이상 표의 캡션 추가·삭제**
+  - 코어의 2단계 고정 경로를 경로 순회로 바꿨다. 일반화한 것은 소유 표 경로·캡션 경로·이야기 경로·대상 셀 글줄 판별이다.
+  - 조상 표는 stableIndex 대신 "소유 셀을 감싸는 표 개체"로 식별해 장애물에서 뺀다.
+  - 래퍼는 경로를 따라 대상 표를 찾는다.
+  - AI 메뉴 1961–1964는 깊은 셀도 받는다. 대상은 1차의 경로·셀 위치·지문 식별로 묶는다.
+  - 승인 비교문에 "중첩 깊이 N · 부모 셀 경로"를 표시한다.
+- **엔진 패치**
+  - `engine/patches/` 끝에 두 개를 추가했다(z 220개·221개 접두).
+  - 패치가 적용된 원본(`source-d92435920afca0e9`) 사본에 `git -c core.autocrlf=true apply --check --whitespace=error-all`로 차례로 적용되는 것만 확인했다.
+
+**바꾼 파일**
+
+| 파일 | 변경 |
+| --- | --- |
+| `engine/patches/z…(220)-n006-pages.patch` | 새 파일 |
+| `engine/patches/z…(221)-n006-deep-captions.patch` | 새 파일 |
+| `engine/rhwp-wrap/src/rhwp/table_projection.rs` | 캡션 추가·삭제의 쪽·깊이 조건, 모든 쪽 비교, 경로 순회 보조 함수 |
+| `apps/editor-native/src/preview/nested_caption_lifecycle.rs` | 깊은 셀 수용, 시험 |
+| `apps/editor-native/src/preview/deep_nested_target.rs` | `selected_deep_nested_address` |
+| `apps/editor-native/src/preview/nested_table_read.rs` | 깊이 무관 비교문 |
+| `apps/editor-native/tests/support/nested_caption_audit_fixture.rs` | 여러 쪽 시료, 2단계 시료 |
+
+**작성한 시험** (편집기 `preview::nested_table_read::nested_caption_lifecycle::tests`)
+
+- `n006_agent_caption_lifecycle_keeps_later_pages_of_a_multi_page_document_in_both_formats`
+- `n006_agent_caption_lifecycle_on_a_two_level_nested_table_in_both_formats`
+
+**남은 것**
+
+- 수동 메뉴 1932·1937·1933·1843의 깊이 2 이상 진입. 창 쪽 대상 핸들이 아직 깊이 1이다. 엔진·AI 경로는 열렸다.
+- 표가 2쪽 이후에 있는 여러 쪽 시료. 코어는 쪽을 가리지 않지만 시험 시료가 첫 쪽만 다룬다.
+- 깊이 2 이상 캡션 문구 바꾸기(1826·1834·1839·1832·1835·1840). 기존 편집 증명이 깊이 1 전용이다.
+- 한글 2024 비교: 외부 환경 필요.

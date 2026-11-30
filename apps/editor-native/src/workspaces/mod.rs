@@ -1,5 +1,6 @@
 mod activity_record;
 pub use activity_record::{ActivityEditOutcome, ActivityEnd, ActivityRecord, ActivityRecordReview, ActivityRecordScope, ActivityRunId, ActivityUsage, ApprovedActivityRecord};
+pub use activity_record::{AgentRunActivity, AgentRunActivityReview, ApprovedAgentRunActivity};
 mod linked_folders;
 mod linked_observer;
 pub use linked_observer::{LinkedFolderObserver, LinkedFolderChangeHint};

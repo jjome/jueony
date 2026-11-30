@@ -166,3 +166,72 @@ impl ActivityRecordScope {
         Ok(())
     }
 }
+
+pub(super) const MAX_AGENT_RUNS_PER_THREAD: usize = 64;
+
+/// R10 — one finished N031 agent run as counts and outcomes, stored in its chat only after a
+/// separate recording approval. It holds no instruction, document text, reply, path or model name.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunActivity {
+    pub run: ActivityRunId,
+    pub record: crate::agent_run_record::AgentRunRecord,
+}
+
+impl AgentRunActivity {
+    pub(super) fn is_valid(&self) -> bool {
+        self.run.0 != [0; 16] && self.record.is_consistent()
+    }
+}
+
+/// Holds the exact agent run record presented by a separate recording review.
+pub struct AgentRunActivityReview {
+    scope: ActivityRecordScope,
+    entry: AgentRunActivity,
+}
+
+pub struct ApprovedAgentRunActivity(AgentRunActivityReview);
+
+impl AgentRunActivityReview {
+    pub fn entry(&self) -> &AgentRunActivity { &self.entry }
+
+    pub fn verify_current(&self, store: &WorkspaceStore) -> Result<(), WorkspaceStoreError> {
+        self.scope.verify_current(store)
+    }
+
+    /// Call only in response to the user's separate recording decision.
+    pub fn approve(self) -> ApprovedAgentRunActivity { ApprovedAgentRunActivity(self) }
+}
+
+impl ActivityRecordScope {
+    /// Pins an agent run record to the chat, revision and snapshot this scope captured.
+    pub fn review_agent_run(self, store: &WorkspaceStore, entry: AgentRunActivity)
+        -> Result<AgentRunActivityReview, WorkspaceStoreError>
+    {
+        if !entry.is_valid() {
+            return Err(WorkspaceStoreError::Command(WorkspaceError::InvalidActivity));
+        }
+        self.verify_current(store)?;
+        Ok(AgentRunActivityReview { scope: self, entry })
+    }
+}
+
+impl WorkspaceStore {
+    pub fn append_approved_agent_run(
+        &mut self, approved: ApprovedAgentRunActivity,
+    ) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        let AgentRunActivityReview { scope, entry } = approved.0;
+        let ActivityRecordScope { profile, workspace, thread, revision, snapshot } = scope;
+        if self.directory() != profile {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        self.update(|next| {
+            verify_activity_snapshot(&profile, snapshot)?;
+            if next.revision() != revision {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let change = next.append_agent_run(workspace, thread, entry).map_err(WorkspaceStoreError::Command)?;
+            Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+}

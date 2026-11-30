@@ -281,6 +281,7 @@ impl WindowState {
             MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
             MenuCommand::ApplyStyleGalleryShortcuts => self.apply_gallery_style_shortcuts(hwnd),
             MenuCommand::ParagraphBothMarginKeys => self.configure_both_margin_keys(hwnd),
+            MenuCommand::CharacterStyleDefinition => self.edit_character_style_definition(hwnd),
             MenuCommand::CharacterStyleCreate => self.create_body_character_style(hwnd),
             MenuCommand::CharacterStyleRename => self.rename_stored_character_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
@@ -488,7 +489,9 @@ impl WindowState {
             | MenuCommand::ExpandBlockSelection | MenuCommand::BodySuperscript | MenuCommand::BodySubscript
             | MenuCommand::BodySizeLarger | MenuCommand::BodySizeSmaller | MenuCommand::ZoomIn | MenuCommand::ZoomOut
             | MenuCommand::NextDocumentTab | MenuCommand::PreviousDocumentTab | MenuCommand::ShowShortcutMatrix
-            | MenuCommand::ShowHangulCommandMap => self.run_hangul_menu_command(hwnd, command),
+            | MenuCommand::ShowHangulCommandMap | MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows
+            | MenuCommand::QuickHangingIndent | MenuCommand::NormalCharacterShape | MenuCommand::InsertColumnBreak
+            | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition => self.run_hangul_menu_command(hwnd, command),
         }
         true
     }

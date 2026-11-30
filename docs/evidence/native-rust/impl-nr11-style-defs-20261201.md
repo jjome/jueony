@@ -135,3 +135,38 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `rhwp::paragraph_alignment::style_resource_copy::owned_character_style::tests::n012_created_character_style_owns_its_record_and_links_the_selection`
   - `...::n012_imported_character_styles_own_their_records_in_both_formats`
   - 앱 `--test n012_character_style_definition n012_owned_style_from_selection_is_linked_in_one_undo_step_in_both_formats`
+
+### N012-2b 이야기별 소유 범위 계약
+
+1차의 '본문·표 셀 밖의 연결 범위는 거절'을 대체한다.
+
+- **계약.** 소유 레코드(Owned)는 그 스타일의 글자만 참조한다. 글자가 어느 이야기에 있든 같다: 본문 문단, 표 셀, 머리말, 꼬리말, 각주, 미주, 숨은 설명과 필드 메모, 글상자, 표·그림·그리기 캡션, 바탕쪽. 문단 끝 표시와 겹친 글자의 참조도 포함한다.
+- **정의 변경.** 새 레코드를 추가한 뒤 모든 이야기에서 옛 레코드 참조를 새 레코드로 옮기고 문서를 한 번 다시 조판한다. 원문, 런 경계, 다른 레코드 ID는 바꾸지 않는다.
+- **거절 조건.** 옛 참조가 하나라도 남으면 거절한다. 순회가 닿지 않는 위치는 직렬화한 모델 전체를 세어 확인한다. 원래 저장 바이트를 모델에서 다시 만들 수 없는 구역이 있어도 거절한다.
+- **검증.**
+  - 바뀌지 않은 구역은 모델·원시 바이트·봉인이 같아야 한다.
+  - 바뀐 구역은 줄 배치 필드(`line_segs` 등)를 뺀 모델이 계획과 같아야 한다.
+  - 열린 형식으로 저장했다가 다시 열었을 때 연결 범위 목록과 새 레코드 내용이 같아야 한다.
+- **조회.** `CharacterStyleLinkedRange`에 `story`(Body·Header·Footer·Footnote·Endnote·Memo·TextBox·Caption·MasterPage)를 추가했다. `other_references`는 이제 '목록 밖 참조 수'(문단 끝 표시, 겹친 글자, 바탕쪽 중복 사본)를 뜻하며 정의 변경을 막지 않는다.
+- **바꾼 파일.**
+  - `engine/rhwp-wrap/src/rhwp/character_style_link.rs` 전면 개편. 범위별 setter 경로를 모델 단위 ID 이동으로 바꿨다.
+  - `engine/rhwp-wrap/src/lib.rs`: `CharacterStyleStory`, 필드와 문서 설명
+  - 앱 `domain/model.rs`(같은 타입과 필드), `lib.rs` 재노출 한 줄, `adapters/engine_calls.rs` 변환
+- **시험 표적**(`rhwp::character_style_link::tests::`): 기존 세 개(이름 하나는 `n012_definition_edit_refuses_shapes_shared_with_numbering_or_bullets`로 바뀜)와 새 `n012_definition_edit_reaches_a_linked_header_story_in_both_formats`
+- **위험.** `set_document`의 전체 재조판이 줄 배치 밖의 모델 필드를 고치면 안전하게 거절(EditFailed)된다. 그러면 시험이 실패하므로, 합본 실행에서 이 시험이 실패할 경우 먼저 이 원인을 확인한다.
+
+### N012-2c Agent 경로(검토 단계)
+
+- **사용자 동작.** 모델이 '글자 스타일 이름 + 바꿀 속성'(굵게·기울임·밑줄·취소선·크기·글자색)을 제안하면 다음 순서로 처리한다.
+  1. 앱이 스타일 ID, 연결 상태, 모든 이야기의 연결 범위를 고정한다.
+  2. 같은 형식 사본에 먼저 적용하고 저장·재열기로 대조한다.
+  3. 승인 창 비교문에 이야기별 범위(예: '본문 · 구역 1 문단 1: 나다')와 변경 요약을 보여준다.
+  4. 승인 뒤 문서·리비전·탭·스타일 이름·연결이 그대로일 때만 한 번 적용한다.
+  - 공유 레코드 스타일은 `ProtectedRange`, 없는 이름은 `OutsideScope`로 거절한다. 변경이 없는 요청은 사전 검증에서 거절한다.
+- **바꾼 파일.**
+  - `apps/editor-native/src/agent_review/character_style_definition.rs`(새 파일): 도구 스키마 `CHARACTER_STYLE_DEFINITION_TOOL`, 인자 해석 `CharacterStyleDefinitionCall::parse`, `CharacterStyleDefinitionReview::{capture, check, approve, structure_units}`, `ApprovedCharacterStyleDefinition::apply`
+  - `agent_review.rs` 모듈 선언 네 줄
+- **시험 표적**(앱 이진 크레이트 시험):
+  - `agent_review::character_style_definition::tests::n012_agent_call_parsing_refuses_unknown_or_empty_changes`
+  - `...::n012_agent_definition_edit_is_reviewed_preflighted_and_applied_once_in_both_formats`
+- **남은 연결.** 모델 런타임의 도구 등록, `model_job`의 작업 종류, `agent_edit_controller`의 준비·적용, 승인 창·메뉴 연결은 하지 않았다. Agent 루프 담당(nr21-agent-loop) 파일들이어서다. A009 이름 변경(`style_rename`)과 같은 모양이라, 위 공개 함수를 그 자리에 연결하면 된다.

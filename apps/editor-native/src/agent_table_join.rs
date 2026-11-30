@@ -63,6 +63,21 @@ impl JoinTablesTarget {
 
 impl JoinTablesReview {
     pub(crate) fn approve(self) -> ApprovedJoinTables { ApprovedJoinTables(self.0) }
+
+    /// The two tables that join and the empty separator paragraph removed, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let context = &self.0.context;
+        let front = context.cell.table.anchor;
+        let rear = context.next.anchor.index + 1;
+        let location = format!("{}쪽 · 구역 {}", u64::from(context.page) + 1, front.section + 1);
+        vec![
+            StructureUnit::replace(StructureKind::Table, &location,
+                &format!("문단 {}과 문단 {rear}: 1행 × 2열 표 2개", front.index + 1),
+                &format!("문단 {}: 2행 × 2열 표 1개", front.index + 1)),
+            StructureUnit::delete(StructureKind::Paragraph, &format!("빈 구분 문단 {}", rear - 1), "빈 문단"),
+        ]
+    }
 }
 
 impl ApprovedJoinTables {

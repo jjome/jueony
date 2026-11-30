@@ -51,4 +51,98 @@ impl Jueony {
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.host.replace_body_object_text_with_recording(request, publish)
     }
+
+    // NR-23 2차: G088 쪽·구역 구조와 N038 표·중첩 셀·수식 명령.
+
+    pub(crate) fn set_section_page_gradient_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>,
+        gradient: crate::PageGradient, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_page_gradient_with_recording(version, section, parity, gradient, publish)
+    }
+
+    pub(crate) fn set_section_png_background_with_recording<P>(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_section_png_background_with_recording(version, section, bytes, sha256, publish)
+    }
+
+    /// Applies one approved page hide setting and publishes its recording in the same edit.
+    pub(crate) fn set_page_hide_flags_with_recording<P>(
+        &mut self, version: DocumentVersion, page: u32, approved: PageHidePreview, flags: crate::PageHideFlags,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) || approved.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if approved.page != page {
+            return Err(DocumentError::InvalidRange);
+        }
+        if self.page_hide_source(version)? != approved.source {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.set_page_hide_flags_with_recording(version, page, &approved.target, flags, publish)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_page_number_placement_with_recording<P>(
+        &mut self, version: DocumentVersion, anchor: Paragraph, previous: Option<crate::PageNumberPlacement>,
+        position: crate::PageNumberLocation, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_page_number_placement_with_recording(version, anchor, previous, position, publish)
+    }
+
+    /// The fingerprint a reviewed section split at this caret is bound to.
+    pub(crate) fn section_break_fingerprint(&self, version: DocumentVersion, at: TextPosition) -> Result<[u8; 32], DocumentError> {
+        self.host.section_break_fingerprint(version, at)
+    }
+
+    /// The fingerprint a reviewed merge of `right` into the preceding section is bound to.
+    pub(crate) fn section_merge_fingerprint(&self, version: DocumentVersion, right: usize) -> Result<[u8; 32], DocumentError> {
+        self.host.section_merge_fingerprint(version, right)
+    }
+
+    /// Splits the section only while the reviewed fingerprint still matches.
+    pub(crate) fn insert_section_break_with_recording<P>(
+        &mut self, version: DocumentVersion, at: TextPosition, expected: [u8; 32], publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<EditReceipt, P>, DocumentError> {
+        if self.host.section_break_fingerprint(version, at)? != expected {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.insert_section_break_with_recording(version, at, publish)
+    }
+
+    /// Merges the sections only while the reviewed fingerprint still matches.
+    pub(crate) fn merge_section_boundary_with_recording<P>(
+        &mut self, version: DocumentVersion, right: usize, expected: [u8; 32], publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<EditReceipt, P>, DocumentError> {
+        if self.host.section_merge_fingerprint(version, right)? != expected {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.merge_section_boundary_with_recording(version, right, publish)
+    }
+
+    pub(crate) fn edit_table_span_with_recording<P>(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.edit_table_span_with_recording(version, table, edit, publish)
+    }
+
+    pub(crate) fn replace_nested_cell_match_with_recording<P>(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.replace_nested_cell_match_with_recording(found, needle, replacement, publish)
+    }
+
+    #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_inline_equation_script_with_recording<P>(
+        &mut self, version: DocumentVersion, format: DocumentFormat, page: u32, owner: BodyObjectAddress,
+        original: &str, script: Option<&str>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.replace_inline_equation_script_with_recording(version, format, page, owner, original, script, publish)
+    }
 }

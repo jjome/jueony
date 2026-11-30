@@ -145,6 +145,27 @@ impl RepeatTitlesTarget {
 
 impl RepeatTitlesReview {
     pub(crate) fn approve(self) -> ApprovedRepeatTitles { ApprovedRepeatTitles(self.0) }
+
+    /// Each title row and page break setting of the table that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let target = &self.0;
+        let (before, after) = (target.before, target.after());
+        let location = format!("{}쪽 · {}행 {}열", u64::from(target.context.page) + 1,
+            u32::from(target.context.cell.row) + 1, u32::from(target.context.cell.column) + 1);
+        let repeat = |enabled| format!("제목 반복 {}", if enabled { "켜짐" } else { "꺼짐" });
+        let page_break = |mode| format!("쪽 나눔 {}", crate::comparison_text::table_page_break_label(mode));
+        [
+            (before.header_rows != after.header_rows)
+                .then(|| (format!("제목행 {}개", before.header_rows), format!("제목행 {}개", after.header_rows))),
+            (before.repeat_header != after.repeat_header)
+                .then(|| (repeat(before.repeat_header), repeat(after.repeat_header))),
+            (before.page_break != after.page_break)
+                .then(|| (page_break(before.page_break), page_break(after.page_break))),
+        ].into_iter().flatten()
+            .map(|(old, new)| StructureUnit::replace(StructureKind::Table, &location, &old, &new))
+            .collect()
+    }
 }
 
 impl ApprovedRepeatTitles {

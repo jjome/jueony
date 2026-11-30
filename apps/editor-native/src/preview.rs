@@ -10,6 +10,10 @@ use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 mod rectangle_view;
 #[path = "preview/rectangle_set_view.rs"]
 mod rectangle_set_view;
+#[path = "preview/rectangle_object_mix.rs"]
+mod rectangle_object_mix;
+#[path = "preview/group_child_order.rs"]
+mod group_child_order;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -52,6 +56,10 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/cell_block_span.rs"]
+mod cell_block_span;
+#[path = "preview/hangul_editing.rs"]
+mod hangul_editing;
 #[path = "preview/body_size.rs"]
 mod body_size;
 #[path = "preview/agent_body_weight.rs"]
@@ -189,6 +197,10 @@ pub struct Preview {
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N015 click order over the page's mixed rectangle, picture and equation set.
+    rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N015 click points and hits of text-bearing children in one direct group.
+    group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
@@ -429,6 +441,8 @@ impl Preview {
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
+            rectangle_object_mix: None,
+            group_child_order: None,
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
@@ -3553,6 +3567,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.rectangle_focus = None;
         self.rectangle_pair_focus = None;
         self.clear_rectangle_triple_focus();
+        self.rectangle_object_mix = None;
+        self.group_child_order = None;
     }
 
     pub(crate) fn clear_pointer_object_focus(&mut self) {
@@ -4420,6 +4436,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if let Some((path, edit)) = self.nested_table_span_request(split) {
             return self.editor.can_edit_nested_table_span(self.version, path, edit);
         }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.editor.can_edit_table_span(self.version, path.root(), edit);
+        }
         self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
     }
 
@@ -4568,6 +4587,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let cell = CellCoordinate { row, column };
             self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell });
             return;
+        }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.apply_direct_block_span(path, edit);
         }
         let Some((table, edit)) = self.table_span_request(split) else {
             return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");

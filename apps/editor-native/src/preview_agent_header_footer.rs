@@ -449,6 +449,69 @@ impl Preview {
     }
 }
 
+/// Typed units of the header and footer approvals, for the approval window's structure list.
+mod structure_units {
+    use super::*;
+    use crate::review_structure::{StructureKind, StructureUnit};
+
+    fn kind_label(kind: HeaderFooterKind) -> &'static str {
+        match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" }
+    }
+
+    /// The address the approval text gives a direct header or footer of all pages.
+    fn all_pages(target: &HeaderFooterSelection) -> String {
+        format!("구역 {} · 전체 쪽 {}", target.address.anchor.section + 1, kind_label(target.address.kind))
+    }
+
+    impl HeaderFooterTextReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let location = all_pages(&self.target);
+            vec![match (self.target.original.is_empty(), self.replacement.is_empty()) {
+                (true, false) => StructureUnit::insert(StructureKind::HeaderFooter, &location, &self.replacement),
+                (false, true) => StructureUnit::delete(StructureKind::HeaderFooter, &location, &self.target.original),
+                _ => StructureUnit::replace(StructureKind::HeaderFooter, &location, &self.target.original, &self.replacement),
+            }]
+        }
+    }
+
+    impl HeaderFooterBoldReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            vec![StructureUnit::replace(StructureKind::HeaderFooter, &all_pages(&self.target), "보통", "굵게")]
+        }
+    }
+
+    impl HeaderFooterAlignmentReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let label = |alignment| format!("{} 정렬", crate::comparison_text::alignment_label(alignment));
+            vec![StructureUnit::replace(StructureKind::HeaderFooter, &all_pages(&self.target),
+                &label(self.before), &label(ParagraphAlignment::Center))]
+        }
+    }
+
+    impl HeaderFooterCreationReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let location = format!("{}구역", self.caret.paragraph.section + 1);
+            vec![StructureUnit::insert(StructureKind::HeaderFooter, &location,
+                &format!("전체 쪽 빈 {} 선언", kind_label(self.kind)))]
+        }
+    }
+
+    impl HeaderFooterDeletionReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let target = &self.target;
+            let pages = match target.address.pages {
+                HeaderFooterPages::All => "모든 쪽",
+                HeaderFooterPages::Odd => "홀수 쪽",
+                HeaderFooterPages::Even => "짝수 쪽",
+            };
+            let location = format!("{}구역 · {pages} {} · 현재 {}쪽", target.address.anchor.section + 1,
+                kind_label(target.address.kind), u64::from(target.page) + 1);
+            let original = if target.original.is_empty() { "(빈 내용)" } else { target.original.as_str() };
+            vec![StructureUnit::delete(StructureKind::HeaderFooter, &location, original)]
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

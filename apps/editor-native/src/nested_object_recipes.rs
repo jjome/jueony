@@ -1,0 +1,683 @@
+//! NR-23 N038 2차: 표 셀 병합·나누기, 중첩 표 셀 문구 치환, 본문 수식 스크립트 바꾸기 반복 작업.
+//!
+//! 표 명령은 표 주소, 앵커 문단 원문, 시작 셀 원문과 표 격자 지문을 저장한다. 중첩 셀 명령은 셀 경로,
+//! 셀 원문 전체와 바꿀 범위를 저장한다. 수식 명령은 쪽, 개체 주소, 앵커 문단과 원래 스크립트를 저장한다.
+//! 재생은 같은 값과 지문을 다시 읽고, 검토는 같은 형식 사본에 저장·재열기해 결과를 확인한다.
+use super::section_structure_recipes::RecordedTarget;
+use super::{BTreeMap, Command, DocumentMacro, ReplayError, cell_geometry, check_approval, document_error};
+use crate::{
+    BodyObjectAddress, CellParagraph, CellPathStep, DocumentError, DocumentFormat, DocumentVersion, Jueony,
+    NestedCellAddress, Paragraph, TableAddress,
+};
+use std::sync::Arc;
+
+const MAX_SCRIPT_BYTES: usize = 4096;
+const MAX_NESTED_TEXT_BYTES: usize = 16 * 1024;
+
+fn recipe_error(error: DocumentError) -> ReplayError {
+    ReplayError::Recipe(document_error(error))
+}
+
+fn plain_line(text: &str, limit: usize) -> bool {
+    text.len() <= limit && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
+/// A merge of a rectangular cell range, or a split of one merged cell, in a direct body table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct TableSpanChange {
+    table: TableAddress,
+    anchor_text: String,
+    start_text: String,
+    geometry: [u8; 32],
+    merge: bool,
+    start: (u16, u16),
+    end: (u16, u16),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct StoredPathStep {
+    control: usize,
+    row: u16,
+    column: u16,
+    paragraph: usize,
+}
+
+/// One literal range of a nested-table cell paragraph and its replacement.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct NestedCellTextChange {
+    anchor: Paragraph,
+    path: Vec<StoredPathStep>,
+    anchor_text: String,
+    before: String,
+    start: usize,
+    end: usize,
+    after: String,
+}
+
+/// The script of one direct inline equation on a recorded page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct EquationScriptChange {
+    page: u32,
+    anchor: Paragraph,
+    control: usize,
+    anchor_text: String,
+    hwpx: bool,
+    before: String,
+    after: String,
+}
+
+impl TableSpanChange {
+    fn edit(&self) -> crate::TableSpanEdit {
+        if self.merge {
+            crate::TableSpanEdit::Merge { start: self.start, end: self.end }
+        } else {
+            crate::TableSpanEdit::Split { cell: self.start }
+        }
+    }
+
+    fn start_cell(&self) -> CellParagraph {
+        CellParagraph { table: self.table, row: self.start.0, column: self.start.1, paragraph: 0 }
+    }
+}
+
+impl NestedCellTextChange {
+    fn address(&self) -> NestedCellAddress {
+        NestedCellAddress {
+            anchor: self.anchor,
+            path: self.path.iter().map(|step| CellPathStep {
+                control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+            }).collect(),
+        }
+    }
+
+    fn needle(&self) -> &str {
+        self.before.get(self.start..self.end).unwrap_or_default()
+    }
+}
+
+impl EquationScriptChange {
+    fn owner(&self) -> BodyObjectAddress {
+        BodyObjectAddress { anchor: self.anchor, control: self.control }
+    }
+
+    fn format(&self) -> DocumentFormat {
+        if self.hwpx { DocumentFormat::Hwpx } else { DocumentFormat::Hwp }
+    }
+}
+
+/// The value a table, nested-cell or equation command will set on its reviewed target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NestedObjectRequest<'a> {
+    TableSpan { table: TableAddress, edit: crate::TableSpanEdit },
+    NestedCellText { address: &'a NestedCellAddress, bytes: (usize, usize), replacement: &'a str },
+    Equation { page: u32, owner: BodyObjectAddress, script: &'a str },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum NestedObjectChange {
+    Span(TableSpanChange),
+    Nested(NestedCellTextChange),
+    Equation(EquationScriptChange),
+}
+
+fn equation_script(editor: &Jueony, version: DocumentVersion, page: u32, owner: BodyObjectAddress) -> Result<String, ReplayError> {
+    let layout = editor.page_layout(version, page..page + 1).map_err(recipe_error)?;
+    let page = layout.pages.first().ok_or(ReplayError::ChangedEquation)?;
+    let mut matches = page.equations.iter().filter(|equation| equation.owner == owner);
+    let found = matches.next().ok_or(ReplayError::ChangedEquation)?;
+    if matches.next().is_some() {
+        return Err(ReplayError::ChangedEquation);
+    }
+    Ok(found.script.clone())
+}
+
+#[cfg(windows)]
+fn replace_equation(editor: &mut Jueony, version: DocumentVersion, change: &EquationScriptChange) -> Result<DocumentVersion, ReplayError> {
+    editor.replace_inline_equation_script(version, change.format(), change.page, change.owner(), &change.before, Some(change.after.as_str()))
+        .map_err(recipe_error)
+}
+
+#[cfg(not(windows))]
+fn replace_equation(_: &mut Jueony, _: DocumentVersion, _: &EquationScriptChange) -> Result<DocumentVersion, ReplayError> {
+    Err(ReplayError::ChangedEquation)
+}
+
+#[cfg(windows)]
+fn record_equation<P>(
+    editor: &mut Jueony, version: DocumentVersion, change: &EquationScriptChange, commit: impl FnOnce() -> Result<(), P>,
+) -> Result<Result<DocumentVersion, P>, ReplayError> {
+    editor.replace_inline_equation_script_with_recording(
+        version, change.format(), change.page, change.owner(), &change.before, Some(change.after.as_str()), commit,
+    ).map_err(recipe_error)
+}
+
+#[cfg(not(windows))]
+fn record_equation<P>(
+    _: &mut Jueony, _: DocumentVersion, _: &EquationScriptChange, _: impl FnOnce() -> Result<(), P>,
+) -> Result<Result<DocumentVersion, P>, ReplayError> {
+    Err(ReplayError::ChangedEquation)
+}
+
+/// Finds the stored nested match at its exact path and byte range.
+fn nested_match(
+    editor: &Jueony, version: DocumentVersion, change: &NestedCellTextChange,
+) -> Result<crate::NestedCellTextMatch, ReplayError> {
+    let address = change.address();
+    if editor.nested_cell_text(version, &address).map_err(recipe_error)? != change.before {
+        return Err(ReplayError::ChangedNestedCellText);
+    }
+    let found = editor.find_nested_cell_text(version, change.needle()).map_err(recipe_error)?;
+    found.matches.into_iter()
+        .find(|candidate| *candidate.address() == address && candidate.bytes() == (change.start..change.end))
+        .ok_or(ReplayError::ChangedNestedCellText)
+}
+
+impl NestedObjectChange {
+    fn from_command(command: &Command) -> Option<Self> {
+        Some(match command {
+            Command::EditTableSpan(change) => Self::Span(change.clone()),
+            Command::ReplaceNestedCellText(change) => Self::Nested(change.clone()),
+            Command::ReplaceEquationScript(change) => Self::Equation(change.clone()),
+            _ => return None,
+        })
+    }
+
+    fn into_command(self) -> Command {
+        match self {
+            Self::Span(change) => Command::EditTableSpan(change),
+            Self::Nested(change) => Command::ReplaceNestedCellText(change),
+            Self::Equation(change) => Command::ReplaceEquationScript(change),
+        }
+    }
+
+    fn error(&self) -> ReplayError {
+        match self {
+            Self::Span(_) => ReplayError::ChangedTableSpan,
+            Self::Nested(_) => ReplayError::ChangedNestedCellText,
+            Self::Equation(_) => ReplayError::ChangedEquation,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Span(change) if change.merge => "표 셀 병합",
+            Self::Span(_) => "표 셀 나누기",
+            Self::Nested(_) => "중첩 표 셀 문구",
+            Self::Equation(_) => "본문 수식 스크립트",
+        }
+    }
+
+    fn target(&self) -> RecordedTarget {
+        match self {
+            Self::Span(change) => RecordedTarget::Table(change.table),
+            Self::Nested(change) => RecordedTarget::Paragraph(change.anchor),
+            Self::Equation(change) => RecordedTarget::Paragraph(change.anchor),
+        }
+    }
+
+    fn valid(&self) -> bool {
+        match self {
+            Self::Span(change) => if change.merge {
+                change.start.0 <= change.end.0 && change.start.1 <= change.end.1 && change.start != change.end
+            } else {
+                change.start == change.end
+            },
+            Self::Nested(change) => !change.path.is_empty() && change.before.len() <= MAX_NESTED_TEXT_BYTES
+                && change.start < change.end && change.before.get(change.start..change.end).is_some()
+                && change.needle() != change.after && plain_line(&change.after, MAX_NESTED_TEXT_BYTES),
+            Self::Equation(change) => !change.after.trim().is_empty() && change.after != change.before
+                && plain_line(&change.after, MAX_SCRIPT_BYTES) && change.before.len() <= MAX_SCRIPT_BYTES,
+        }
+    }
+
+    fn capture(
+        editor: &Jueony, version: DocumentVersion, format: DocumentFormat, request: &NestedObjectRequest<'_>,
+    ) -> Result<Self, ReplayError> {
+        let change = match *request {
+            NestedObjectRequest::TableSpan { table, edit } => {
+                let (merge, start, end) = match edit {
+                    crate::TableSpanEdit::Merge { start, end } => (true, start, end),
+                    crate::TableSpanEdit::Split { cell } => (false, cell, cell),
+                };
+                let cell = CellParagraph { table, row: start.0, column: start.1, paragraph: 0 };
+                if !editor.can_edit_table_span(version, table, edit) {
+                    return Err(ReplayError::ChangedTableSpan);
+                }
+                Self::Span(TableSpanChange {
+                    table,
+                    anchor_text: editor.paragraph(version, table.anchor).map_err(recipe_error)?.to_owned(),
+                    start_text: editor.cell_paragraph(version, cell).map_err(recipe_error)?.to_owned(),
+                    geometry: cell_geometry(editor, version, cell)?,
+                    merge,
+                    start,
+                    end,
+                })
+            }
+            NestedObjectRequest::NestedCellText { address, bytes: (start, end), replacement } => {
+                Self::Nested(NestedCellTextChange {
+                    anchor: address.anchor,
+                    path: address.path.iter().map(|step| StoredPathStep {
+                        control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+                    }).collect(),
+                    anchor_text: editor.paragraph(version, address.anchor).map_err(recipe_error)?.to_owned(),
+                    before: editor.nested_cell_text(version, address).map_err(recipe_error)?.to_owned(),
+                    start,
+                    end,
+                    after: replacement.to_owned(),
+                })
+            }
+            NestedObjectRequest::Equation { page, owner, script } => Self::Equation(EquationScriptChange {
+                page,
+                anchor: owner.anchor,
+                control: owner.control,
+                anchor_text: editor.paragraph(version, owner.anchor).map_err(recipe_error)?.to_owned(),
+                hwpx: format == DocumentFormat::Hwpx,
+                before: equation_script(editor, version, page, owner)?,
+                after: script.to_owned(),
+            }),
+        };
+        if !change.valid() {
+            return Err(change.error());
+        }
+        if let Self::Nested(nested) = &change {
+            nested_match(editor, version, nested)?;
+        }
+        Ok(change)
+    }
+
+    fn check(&self, editor: &Jueony, version: DocumentVersion, format: DocumentFormat) -> Result<(), ReplayError> {
+        if let Self::Equation(change) = self {
+            if change.hwpx != (format == DocumentFormat::Hwpx) {
+                return Err(ReplayError::ChangedEquation);
+            }
+        }
+        let recaptured = match self {
+            Self::Span(change) => Self::capture(editor, version, format, &NestedObjectRequest::TableSpan {
+                table: change.table, edit: change.edit(),
+            })?,
+            Self::Nested(change) => {
+                let address = change.address();
+                Self::capture(editor, version, format, &NestedObjectRequest::NestedCellText {
+                    address: &address, bytes: (change.start, change.end), replacement: &change.after,
+                })?
+            }
+            Self::Equation(change) => Self::capture(editor, version, format, &NestedObjectRequest::Equation {
+                page: change.page, owner: change.owner(), script: &change.after,
+            })?,
+        };
+        if recaptured != *self {
+            return Err(self.error());
+        }
+        Ok(())
+    }
+
+    fn readback(&self, editor: &Jueony, version: DocumentVersion) -> Result<String, ReplayError> {
+        Ok(match self {
+            Self::Span(change) => format!("{:?}", cell_geometry(editor, version, change.start_cell())?),
+            Self::Nested(change) => editor.nested_cell_text(version, &change.address()).map_err(recipe_error)?.to_owned(),
+            Self::Equation(change) => equation_script(editor, version, change.page, change.owner())?,
+        })
+    }
+
+    fn edit(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        match self {
+            Self::Span(change) => editor.edit_table_span(version, change.table, change.edit()).map_err(recipe_error),
+            Self::Nested(change) => {
+                let found = nested_match(editor, version, change)?;
+                editor.replace_nested_cell_match(found, change.needle(), &change.after)
+                    .map(|receipt| receipt.version).map_err(recipe_error)
+            }
+            Self::Equation(change) => replace_equation(editor, version, change),
+        }
+    }
+
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion, format: DocumentFormat) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version, format)?;
+        self.edit(editor, version)
+    }
+
+    /// Applies the change to a same-format copy and confirms the result survives a save and reopen.
+    fn preflight(&self, editor: &Jueony, version: DocumentVersion, format: DocumentFormat) -> Result<(), ReplayError> {
+        let bytes = editor.encode_document(version, format).map_err(recipe_error)?;
+        let mut copy = crate::open();
+        let source = copy.open_document(&bytes).map_err(recipe_error)?;
+        let before = self.readback(&copy, source)?;
+        let edited = self.edit(&mut copy, source)?;
+        let after = self.readback(&copy, edited)?;
+        if edited == source || after == before {
+            return Err(self.error());
+        }
+        let saved = copy.encode_document(edited, format).map_err(recipe_error)?;
+        let reopened = copy.open_document(&saved).map_err(recipe_error)?;
+        if self.readback(&copy, reopened)? != after {
+            return Err(self.error());
+        }
+        if let Self::Span(change) = self {
+            if copy.paragraph(reopened, change.table.anchor).map_err(recipe_error)? != change.anchor_text {
+                return Err(self.error());
+            }
+        }
+        Ok(())
+    }
+
+    fn review_text(&self) -> (String, String) {
+        match self {
+            Self::Span(change) => {
+                let table = change.table;
+                let label = format!("구역 {} · 문단 {} · 표 {}", table.anchor.section + 1, table.anchor.index + 1, table.control + 1);
+                let cell = |(row, column): (u16, u16)| format!("{}행 {}열", u32::from(row) + 1, u32::from(column) + 1);
+                if change.merge {
+                    (format!("{label}\n{}부터 {}까지 나뉜 셀\n{}", cell(change.start), cell(change.end), change.start_text),
+                        format!("{label}\n{}부터 {}까지 한 셀로 병합", cell(change.start), cell(change.end)))
+                } else {
+                    (format!("{label}\n{}의 병합 셀\n{}", cell(change.start), change.start_text),
+                        format!("{label}\n{}의 병합을 나눔", cell(change.start)))
+                }
+            }
+            Self::Nested(change) => {
+                let depth = change.path.len();
+                let label = format!("구역 {} · 문단 {} · 중첩 깊이 {depth}", change.anchor.section + 1, change.anchor.index + 1);
+                let mut after = change.before.clone();
+                after.replace_range(change.start..change.end, &change.after);
+                (format!("{label}\n{}", change.before), format!("{label}\n{after}"))
+            }
+            Self::Equation(change) => {
+                let kind = if change.hwpx { "HWPX" } else { "HWP" };
+                let label = format!("{}쪽 · 구역 {} · 문단 {} · 수식 {} · {kind}",
+                    change.page + 1, change.anchor.section + 1, change.anchor.index + 1, change.control + 1);
+                (format!("{label}\n{}", change.before), format!("{label}\n{}", change.after))
+            }
+        }
+    }
+
+    fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![self.clone().into_command()] };
+        let commit = || publish(&recipe);
+        match &self {
+            Self::Span(change) => editor.edit_table_span_with_recording(version, change.table, change.edit(), commit)
+                .map_err(recipe_error),
+            Self::Nested(change) => {
+                let found = nested_match(editor, version, change)?;
+                editor.replace_nested_cell_match_with_recording(found, change.needle(), &change.after, commit)
+                    .map_err(recipe_error)
+            }
+            Self::Equation(change) => record_equation(editor, version, change, commit),
+        }
+    }
+}
+
+pub struct NestedObjectProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    format: DocumentFormat,
+    change: NestedObjectChange,
+}
+
+impl NestedObjectProposal {
+    /// Reviews the request on the current document and on a saved private copy in `format`.
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, format: DocumentFormat, request: NestedObjectRequest<'_>,
+    ) -> Result<Self, ReplayError> {
+        let change = NestedObjectChange::capture(editor, version, format, &request)?;
+        change.preflight(editor, version, format)?;
+        Ok(Self { owner: editor.host_identity(), version, format, change })
+    }
+
+    pub fn target(&self) -> RecordedTarget {
+        self.change.target()
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.change.label()
+    }
+
+    /// The first cell of a merge or split, where the caret can stay after the table changes.
+    pub fn table_caret(&self) -> Option<crate::CellTextPosition> {
+        match &self.change {
+            NestedObjectChange::Span(change) => Some(crate::CellTextPosition { paragraph: change.start_cell(), byte: 0 }),
+            _ => None,
+        }
+    }
+
+    pub fn review_text(&self) -> (String, String) {
+        self.change.review_text()
+    }
+
+    pub fn approve(self) -> ApprovedNestedObjectEdit {
+        ApprovedNestedObjectEdit(self)
+    }
+}
+
+pub struct ApprovedNestedObjectEdit(NestedObjectProposal);
+
+impl ApprovedNestedObjectEdit {
+    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        check_approval(&self.0.owner, self.0.version, editor, version)?;
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        self.0.change.check(editor, version, self.0.format)
+    }
+
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version)?;
+        self.0.change.edit(editor, version)
+    }
+
+    pub fn record<P>(
+        self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        self.check(editor, version)?;
+        self.0.change.record(editor, version, publish)
+    }
+}
+
+pub(super) fn valid_command(command: &Command) -> bool {
+    NestedObjectChange::from_command(command).is_some_and(|change| change.valid())
+}
+
+pub(super) fn exchange_label(command: &Command) -> Option<&'static str> {
+    NestedObjectChange::from_command(command).filter(NestedObjectChange::valid).map(|change| change.label())
+}
+
+pub(super) fn recorded_target(command: &Command) -> Option<RecordedTarget> {
+    NestedObjectChange::from_command(command).map(|change| change.target())
+}
+
+/// Replays a stored command in a private copy, such as a reviewed business-form copy.
+pub(super) fn apply_command_to_copy(
+    command: &Command, editor: &mut Jueony, version: DocumentVersion,
+) -> Result<DocumentVersion, ReplayError> {
+    let change = NestedObjectChange::from_command(command).ok_or(ReplayError::ChangedTableSpan)?;
+    let format = match &change {
+        NestedObjectChange::Equation(equation) => equation.format(),
+        _ => DocumentFormat::Hwpx,
+    };
+    change.apply(editor, version, format)
+}
+
+impl DocumentMacro {
+    /// The Korean name of a single stored table-span, nested-cell or equation command, when this is one.
+    pub fn nested_object_recording_label(&self) -> Option<&'static str> {
+        let [command] = self.commands.as_slice() else { return None };
+        if !self.variables.is_empty() {
+            return None;
+        }
+        exchange_label(command)
+    }
+
+    /// Prepares a fresh approval of the stored command on its recorded target.
+    pub fn preview_recorded_nested_object(
+        &self, editor: &Jueony, version: DocumentVersion, format: DocumentFormat,
+    ) -> Result<NestedObjectProposal, ReplayError> {
+        let [command] = self.commands.as_slice() else { return Err(ReplayError::ChangedTableSpan) };
+        let stored = NestedObjectChange::from_command(command).ok_or(ReplayError::ChangedTableSpan)?;
+        if !self.variables.is_empty() || !stored.valid() {
+            return Err(stored.error());
+        }
+        // Re-read the recorded target and every stored value, then review the edit on a saved copy.
+        stored.check(editor, version, format)?;
+        stored.preflight(editor, version, format)?;
+        Ok(NestedObjectProposal { owner: editor.host_identity(), version, format, change: stored })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CellTextRange, PageLength, ReplaceCellText, TextPosition, open};
+
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    /// Records the request, checks the rollback of a failed publication, one undo step, the stored
+    /// schema, a refused second replay and a replay on a separate copy saved and reopened.
+    /// Returns `None` when this file format refuses the command before any edit.
+    fn record_and_replay(format: DocumentFormat, bytes: &[u8], request: NestedObjectRequest<'_>) -> Option<DocumentMacro> {
+        let mut editor = open();
+        let version = editor.open_document(bytes).unwrap();
+        let pristine = editor.encode_document(version, format).unwrap();
+        let Ok(proposal) = NestedObjectProposal::preview(&editor, version, format, request) else {
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
+            assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
+            return None;
+        };
+        let (before, after) = proposal.review_text();
+        assert_ne!(before, after, "{format:?}");
+        let rejected = proposal.approve().record(&mut editor, version, |_| Err::<(), &str>("publish")).unwrap();
+        assert_eq!(rejected, Err("publish"), "{format:?}");
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: rollback keeps history");
+        assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: rollback keeps bytes");
+
+        let mut saved = None;
+        let edited = NestedObjectProposal::preview(&editor, version, format, request).unwrap().approve()
+            .record(&mut editor, version, |recipe| {
+                saved = Some(recipe.clone());
+                Ok::<(), ()>(())
+            }).unwrap().unwrap();
+        let recipe = saved.unwrap();
+        assert!(recipe.nested_object_recording_label().is_some(), "{format:?}");
+        #[cfg(windows)]
+        {
+            assert!(recipe.is_valid_recording());
+            assert_eq!(recipe.recording_schema(), 41);
+            assert!(recipe.manual_exchange_label().is_some());
+            let json = serde_json::to_vec(&recipe).unwrap();
+            assert_eq!(serde_json::from_slice::<DocumentMacro>(&json).unwrap(), recipe);
+        }
+        assert!(recipe.preview_recorded_nested_object(&editor, edited, format).is_err(),
+            "{format:?}: an already changed target is refused");
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable), "{format:?}: one undo step");
+        assert!(recipe.preview_recorded_nested_object(&editor, undone, format).is_ok(),
+            "{format:?}: the restored target accepts the recipe again");
+
+        let mut copy = open();
+        let source = copy.open_document(bytes).unwrap();
+        let stale = recipe.preview_recorded_nested_object(&copy, source, format).unwrap().approve();
+        let replayed = recipe.preview_recorded_nested_object(&copy, source, format).unwrap().approve()
+            .apply(&mut copy, source).unwrap();
+        assert!(stale.apply(&mut copy, replayed).is_err(), "{format:?}: stale approval");
+        let reopened = copy.encode_document(replayed, format).unwrap();
+        let reopened = copy.open_document(&reopened).unwrap();
+        assert!(recipe.preview_recorded_nested_object(&copy, reopened, format).is_err(),
+            "{format:?}: the reopened copy keeps the replayed result");
+        Some(recipe)
+    }
+
+    fn table_fixture(format: DocumentFormat) -> (Vec<u8>, TableAddress) {
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let table = seed.insert_table_with_width(blank, at, 2, 3, PageLength(24000)).unwrap();
+        let cell = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
+        let version = seed.replace_cell_text(ReplaceCellText {
+            version: table.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "병합 대상",
+        }).unwrap().version;
+        (seed.encode_document(version, format).unwrap(), table.table)
+    }
+
+    #[test]
+    fn n038_table_merge_and_split_recipes_record_replay_and_roll_back() {
+        let (mut merges, mut splits) = (0, 0);
+        for format in FORMATS {
+            let (bytes, table) = table_fixture(format);
+            let merge = crate::TableSpanEdit::Merge { start: (0, 0), end: (0, 1) };
+            let Some(recipe) = record_and_replay(format, &bytes, NestedObjectRequest::TableSpan { table, edit: merge }) else { continue };
+            merges += 1;
+            assert_eq!(recipe.nested_object_recording_label(), Some("표 셀 병합"));
+            assert_eq!(recipe.recorded_extension_target(), Some(RecordedTarget::Table(table)));
+
+            let (staged, staged_version) = recipe.stage(&bytes, &BTreeMap::new()).unwrap();
+            let merged = staged.encode_document(staged_version, format).unwrap();
+            let split = crate::TableSpanEdit::Split { cell: (0, 0) };
+            if let Some(recipe) = record_and_replay(format, &merged, NestedObjectRequest::TableSpan { table, edit: split }) {
+                splits += 1;
+                assert_eq!(recipe.nested_object_recording_label(), Some("표 셀 나누기"));
+            }
+            let mut probe = open();
+            let version = probe.open_document(&bytes).unwrap();
+            let reversed = crate::TableSpanEdit::Merge { start: (0, 1), end: (0, 0) };
+            assert!(NestedObjectProposal::preview(&probe, version, format, NestedObjectRequest::TableSpan { table, edit: reversed })
+                .is_err(), "{format:?}: a reversed range is refused");
+        }
+        assert!(merges > 0, "a table merge must be recordable in at least one file format");
+        assert!(splits > 0, "a table split must be recordable in at least one file format");
+    }
+
+    #[test]
+    fn n038_nested_cell_text_recipe_records_replays_and_rolls_back() {
+        let source = include_bytes!("../tests/fixtures/nested-cell-search.hwpx");
+        let mut recorded = 0;
+        for format in FORMATS {
+            let mut seed = open();
+            let version = seed.open_document(source).unwrap();
+            let bytes = seed.encode_document(version, format).unwrap();
+            let version = seed.open_document(&bytes).unwrap();
+            let found = seed.find_nested_cell_text(version, "한").unwrap();
+            let first = found.matches.first().expect("fixture has a nested match").clone();
+            let address = first.address().clone();
+            let range = first.bytes();
+            let request = NestedObjectRequest::NestedCellText {
+                address: &address, bytes: (range.start, range.end), replacement: "漢",
+            };
+            let Some(recipe) = record_and_replay(format, &bytes, request) else { continue };
+            recorded += 1;
+            assert_eq!(recipe.nested_object_recording_label(), Some("중첩 표 셀 문구"));
+            assert_eq!(recipe.recorded_extension_target(), Some(RecordedTarget::Paragraph(address.anchor)));
+            let empty = NestedObjectRequest::NestedCellText { address: &address, bytes: (range.start, range.start), replacement: "x" };
+            assert!(NestedObjectProposal::preview(&seed, version, format, empty).is_err(), "{format:?}: an empty range is refused");
+        }
+        assert!(recorded > 0, "nested cell text must be recordable in at least one file format");
+    }
+
+    #[test]
+    fn n038_equation_script_recipe_records_replays_and_rolls_back() {
+        let source = include_bytes!("../tests/fixtures/equation-inspector.hwpx");
+        let mut recorded = 0;
+        for format in FORMATS {
+            let mut seed = open();
+            let version = seed.open_document(source).unwrap();
+            let bytes = seed.encode_document(version, format).unwrap();
+            let version = seed.open_document(&bytes).unwrap();
+            let page = seed.page_layout(version, 0..1).unwrap().pages.remove(0);
+            let Some(equation) = page.equations.first() else { panic!("{format:?}: fixture has an equation") };
+            let script = format!("{} + 1", equation.script);
+            let request = NestedObjectRequest::Equation { page: 0, owner: equation.owner, script: &script };
+            let Some(recipe) = record_and_replay(format, &bytes, request) else { continue };
+            recorded += 1;
+            assert_eq!(recipe.nested_object_recording_label(), Some("본문 수식 스크립트"));
+            let other = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            assert!(matches!(recipe.preview_recorded_nested_object(&seed, version, other), Err(ReplayError::ChangedEquation)),
+                "{format:?}: the other file format needs its own recording");
+            let blank = NestedObjectRequest::Equation { page: 0, owner: equation.owner, script: "  " };
+            assert!(NestedObjectProposal::preview(&seed, version, format, blank).is_err(), "{format:?}: a blank script is refused");
+        }
+        if cfg!(windows) {
+            assert!(recorded > 0, "an equation script must be recordable in at least one file format");
+        }
+    }
+}

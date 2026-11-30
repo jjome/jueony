@@ -91,4 +91,114 @@ impl<E: DocumentEngine> Editing<E> {
             engine.replace_body_object_text(doc, request)
         }, publish)
     }
+
+    // NR-23 2차: G088 쪽·구역 구조와 N038 표·중첩 셀 명령.
+
+    pub(crate) fn set_section_page_gradient_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_section_page_gradient(doc, section, parity, gradient)
+        }, publish)
+    }
+
+    pub(crate) fn set_section_png_background_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        bytes: &[u8], sha256: [u8; 32], publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_section_png_background(doc, section, bytes, sha256)
+        }, publish)
+    }
+
+    pub(crate) fn set_page_hide_flags_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, page: u32,
+        target: &E::PageHideTarget, flags: crate::PageHideFlags, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_page_hide_flags(doc, page, target, flags)
+        }, publish)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_page_number_placement_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, anchor: Paragraph,
+        previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_page_number_placement(doc, anchor, previous, position)
+        }, publish)
+    }
+
+    pub(crate) fn insert_section_break_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<EditReceipt, P>, DocumentError> {
+        if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let mut caret = None;
+        let published = self.publish_recorded_edit(document, version, |engine, doc| {
+            caret = Some(engine.insert_section_break(doc, at)?);
+            Ok(true)
+        }, publish)?;
+        let caret = caret.ok_or(DocumentError::EngineFailure)?;
+        Ok(published.map(|version| EditReceipt { version, caret }))
+    }
+
+    pub(crate) fn merge_section_boundary_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<EditReceipt, P>, DocumentError> {
+        let mut caret = None;
+        let published = self.publish_recorded_edit(document, version, |engine, doc| {
+            caret = Some(engine.merge_section_boundary(doc, right_section)?);
+            Ok(true)
+        }, publish)?;
+        let caret = caret.ok_or(DocumentError::EngineFailure)?;
+        Ok(published.map(|version| EditReceipt { version, caret }))
+    }
+
+    pub(crate) fn edit_table_span_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
+        edit: crate::model::TableSpanEdit, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.edit_table_span(doc, table, edit)?;
+            Ok(true)
+        }, publish)
+    }
+
+    /// Replaces one verified nested-cell match and publishes its recording in the same edit.
+    pub(crate) fn replace_nested_cell_match_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let version = found.version;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let current = self.nested_cell_text(document, found.address())?;
+        if needle.is_empty() || needle == replacement || current.get(found.bytes()) != Some(needle) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            Ok(engine.replace_nested_cell_matches(doc, std::slice::from_ref(&found), replacement)? != 0)
+        }, publish)
+    }
+}
+
+impl Editing<crate::adapters::RhwpWrap> {
+    #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_inline_equation_script_with_recording<P>(
+        &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, format: DocumentFormat,
+        page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |_, doc| {
+            crate::adapters::RhwpWrap::replace_inline_equation_script(doc, format, page, owner, original, script)
+        }, publish)
+    }
 }

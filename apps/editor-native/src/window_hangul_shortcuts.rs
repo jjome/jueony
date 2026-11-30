@@ -8,9 +8,10 @@ use super::window_equation_context::choose_canvas_context_command;
 use super::*;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_F4, VK_F10, VK_G, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
+    VK_F4, VK_F7, VK_F8, VK_F10, VK_G, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
+use jueony_editor_native::DocumentId;
 
 const CHORD_MS: u32 = 500;
 const LEAD_N: u16 = VK_N.0;
@@ -28,10 +29,18 @@ pub(super) enum HangulAlias {
     InsertStrip,
     /// 행·열 삭제 메뉴를 연다.
     DeleteStrip,
-    /// 같은 행의 셀 블록을 병합한다.
+    /// 셀 블록을 병합한다.
     BlockMerge,
-    /// 선택한 병합 셀을 나눈다.
+    /// 선택한 병합 셀이나 한 칸 블록의 병합 셀을 나눈다.
     BlockSplit,
+    /// 본문 첫 줄의 빠른 내어쓰기(Shift+Tab). 표 셀에서는 이전 셀 이동으로 남긴다.
+    QuickIndent,
+    /// 다단 구역의 단 나누기(Ctrl+Shift+Enter).
+    ColumnBreak,
+    /// 이전(`true`)·다음 커서 위치(Ctrl+= / Ctrl+Shift+=).
+    CaretHistory(bool),
+    /// 최상위 셀 블록을 칸 전체(`true`, F7)·줄 전체(F8)로 넓힌다.
+    BlockLine(bool),
 }
 
 pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shift: bool) -> Option<HangulAlias> {
@@ -53,8 +62,15 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_INSERT.0 => HangulAlias::InsertStrip,
         (false, true, false) if system && key == VK_DELETE.0 => HangulAlias::DeleteStrip,
         (false, true, true) if system && key == VK_RETURN.0 => HangulAlias::Menu(MenuCommand::InsertSectionBreak),
+        (false, true, true) if system && key == VK_C.0 => HangulAlias::Menu(MenuCommand::NormalCharacterShape),
+        (true, false, true) if key == VK_RETURN.0 => HangulAlias::ColumnBreak,
+        (true, false, false) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(true),
+        (true, false, true) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(false),
+        (false, false, true) if !system && key == VK_TAB.0 => HangulAlias::QuickIndent,
         (false, false, false) if !system && key == VK_M.0 => HangulAlias::BlockMerge,
         (false, false, false) if !system && key == VK_S.0 => HangulAlias::BlockSplit,
+        (false, false, false) if !system && key == VK_F7.0 => HangulAlias::BlockLine(true),
+        (false, false, false) if !system && key == VK_F8.0 => HangulAlias::BlockLine(false),
         _ => return None,
     })
 }
@@ -126,9 +142,77 @@ pub(super) fn cancel_hangul_chord() {
     HANGUL_CHORD.set(None);
 }
 
+/// 커서 위치 이력의 한 지점.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CaretMark {
+    owner: isize,
+    document: DocumentId,
+    position: TextPosition,
+}
+
+/// 한글의 이전·다음 커서 위치(B039). 두 문단 이상 떨어지거나 다른 구역으로 옮긴 캐럿만 기록한다.
+#[derive(Default)]
+pub(super) struct CaretHistory {
+    last: Option<CaretMark>,
+    back: Vec<CaretMark>,
+    forward: Vec<CaretMark>,
+}
+
+const CARET_HISTORY_LIMIT: usize = 32;
+
+impl CaretHistory {
+    fn is_jump(from: TextPosition, to: TextPosition) -> bool {
+        from.paragraph.section != to.paragraph.section || from.paragraph.index.abs_diff(to.paragraph.index) >= 2
+    }
+
+    /// 메시지를 처리하기 전의 캐럿을 본다. 앞 메시지가 캐럿을 멀리 옮겼으면 옮기기 전 위치를 쌓는다.
+    fn observe(&mut self, current: Option<CaretMark>) {
+        let Some(current) = current else { return };
+        if let Some(last) = self.last.filter(|last| {
+            last.owner == current.owner && last.document == current.document && Self::is_jump(last.position, current.position)
+        }) {
+            if self.back.last() != Some(&last) {
+                self.back.push(last);
+                if self.back.len() > CARET_HISTORY_LIMIT {
+                    self.back.remove(0);
+                }
+            }
+            self.forward.clear();
+        }
+        self.last = Some(current);
+    }
+
+    /// 같은 창·문서의 이전(`back`) 또는 다음 위치를 꺼내고 현재 위치를 반대쪽에 쌓는다.
+    fn step(&mut self, current: CaretMark, back: bool) -> Option<CaretMark> {
+        let (from, to) = if back { (&mut self.back, &mut self.forward) } else { (&mut self.forward, &mut self.back) };
+        let index = from.iter().rposition(|mark| mark.owner == current.owner && mark.document == current.document)?;
+        let target = from.remove(index);
+        to.push(current);
+        self.last = Some(target);
+        Some(target)
+    }
+
+}
+
+thread_local! {
+    static CARET_HISTORY: std::cell::RefCell<CaretHistory> = std::cell::RefCell::new(CaretHistory::default());
+}
+
+/// 같은 문서의 이전(`back`) 또는 다음 커서 위치가 있는지 본다. 메뉴 활성 상태에 쓴다.
+pub(super) fn caret_history_has(document: DocumentId, back: bool) -> bool {
+    CARET_HISTORY.with_borrow(|history| {
+        let marks = if back { &history.back } else { &history.forward };
+        marks.iter().any(|mark| mark.document == document)
+    })
+}
+
 impl WindowState {
     /// 메시지 루프가 다른 키 처리보다 먼저 부른다. 받은 키만 `true`를 돌려준다.
     pub(super) fn route_hangul_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd == hwnd && matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_COMMAND) {
+            let current = self.caret_mark(hwnd);
+            CARET_HISTORY.with_borrow_mut(|history| history.observe(current));
+        }
         if message.hwnd != hwnd || !matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) {
             return false;
         }
@@ -142,6 +226,48 @@ impl WindowState {
             }
         }
         handled
+    }
+
+    fn caret_mark(&self, hwnd: HWND) -> Option<CaretMark> {
+        let preview = self.preview.try_borrow().ok()?;
+        let (version, position) = preview.body_caret_mark()?;
+        Some(CaretMark { owner: hwnd.0 as isize, document: version.document, position })
+    }
+
+    /// Ctrl+= / Ctrl+Shift+=: 기록한 이전·다음 본문 위치로 캐럿을 옮기고 화면에 보인다.
+    pub(super) fn jump_caret_history(&self, hwnd: HWND, back: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(current) = self.caret_mark(hwnd) else {
+            return self.set_notice(hwnd, "본문에서 커서 위치 이력을 사용하세요.");
+        };
+        loop {
+            let Some(target) = CARET_HISTORY.with_borrow_mut(|history| history.step(current, back)) else {
+                return self.set_notice(hwnd, if back { "이전 커서 위치가 없습니다." } else { "다음 커서 위치가 없습니다." });
+            };
+            let destination = {
+                let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+                let destination = preview.move_body_caret_to(target.position);
+                if destination.is_some() {
+                    self.sync_active_tsf(&mut preview);
+                }
+                destination
+            };
+            // 문서가 바뀌어 사라진 위치는 건너뛴다.
+            let Some(destination) = destination else {
+                CARET_HISTORY.with_borrow_mut(|history| {
+                    let stack = if back { &mut history.forward } else { &mut history.back };
+                    stack.pop();
+                    history.last = Some(current);
+                });
+                continue;
+            };
+            self.cancel_text_drag(hwnd);
+            self.reveal_search_match(hwnd, destination.page_index, [destination; 2]);
+            invalidate(hwnd);
+            return;
+        }
     }
 
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {
@@ -266,13 +392,24 @@ impl WindowState {
             HangulAlias::InsertStrip if preview.cell_has_focus() => MenuCommand::InsertRowBelow,
             HangulAlias::DeleteStrip if preview.cell_has_focus() || preview.cell_view_active() => MenuCommand::DeleteTableRow,
             // 글자를 받는 셀 캐럿에서는 M과 S를 명령으로 받지 않는다. 병합은 캐럿이 없는 셀 블록,
-            // 나누기는 병합 셀 선택에서만 받는다.
+            // 나누기는 병합 셀 선택이나 최상위 한 칸 블록에서만 받는다.
             HangulAlias::BlockMerge
                 if preview.cell_view_active() && !preview.cell_has_focus() && preview.can_edit_table_span(false) =>
                     MenuCommand::MergeTableCells,
             HangulAlias::BlockSplit
-                if preview.selected_merged_cell().is_some() && !preview.cell_has_focus()
-                    && !preview.cell_view_active() && preview.can_edit_table_span(true) => MenuCommand::SplitTableCell,
+                if !preview.cell_has_focus()
+                    && ((preview.selected_merged_cell().is_some() && !preview.cell_view_active())
+                        || preview.direct_cell_block_for_size_shortcut())
+                    && preview.can_edit_table_span(true) => MenuCommand::SplitTableCell,
+            HangulAlias::QuickIndent if preview.can_quick_hanging_indent() => MenuCommand::QuickHangingIndent,
+            HangulAlias::ColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
+                MenuCommand::InsertColumnBreak,
+            HangulAlias::CaretHistory(back) if !read_only_view => {
+                if back { MenuCommand::PreviousCaretPosition } else { MenuCommand::NextCaretPosition }
+            }
+            HangulAlias::BlockLine(columns) if preview.direct_cell_block_for_size_shortcut() => {
+                if columns { MenuCommand::SelectBlockColumns } else { MenuCommand::SelectBlockRows }
+            }
             _ => return None,
         };
         // 읽기 선택에서는 선택과 무관한 명령만 받는다. 나머지 키는 기존 처리기가 막는다.
@@ -375,6 +512,19 @@ mod key_tests {
         assert_eq!(hangul_alias(system, VK_RETURN.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::InsertSectionBreak)));
         assert_eq!(hangul_alias(down, VK_M.0, false, false, false), Some(HangulAlias::BlockMerge));
         assert_eq!(hangul_alias(down, VK_S.0, false, false, false), Some(HangulAlias::BlockSplit));
+        // 2차: 빠른 내어쓰기, 보통 모양, 단 나누기, 커서 위치 이력, 칸·줄 전체 블록.
+        assert_eq!(hangul_alias(down, VK_TAB.0, false, false, true), Some(HangulAlias::QuickIndent));
+        assert_eq!(hangul_alias(system, VK_C.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::NormalCharacterShape)));
+        assert_eq!(hangul_alias(down, VK_RETURN.0, true, false, true), Some(HangulAlias::ColumnBreak));
+        assert_eq!(hangul_alias(down, VK_OEM_PLUS.0, true, false, false), Some(HangulAlias::CaretHistory(true)));
+        assert_eq!(hangul_alias(down, VK_OEM_PLUS.0, true, false, true), Some(HangulAlias::CaretHistory(false)));
+        assert_eq!(hangul_alias(down, VK_F7.0, false, false, false), Some(HangulAlias::BlockLine(true)));
+        assert_eq!(hangul_alias(down, VK_F8.0, false, false, false), Some(HangulAlias::BlockLine(false)));
+        assert_eq!(hangul_alias(down, VK_TAB.0, false, false, false), None, "plain Tab stays with the cell and text paths");
+        assert_eq!(hangul_alias(down, VK_TAB.0, true, false, true), None, "Ctrl+Shift+Tab switches document tabs");
+        assert_eq!(hangul_alias(down, VK_F7.0, true, false, false), None);
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD.0, true, false, false), None,
+            "numpad Ctrl++ keeps zooming");
 
         // 기존 단축키와 글자 입력은 그대로 둔다.
         assert_eq!(hangul_alias(down, VK_T.0, true, false, false), None);
@@ -401,6 +551,35 @@ mod key_tests {
         }
         assert_eq!(chord_action(LEAD_K, windows::Win32::UI::Input::KeyboardAndMouse::VK_D.0), None);
         assert_eq!(chord_action(LEAD_G, VK_S.0), None);
+    }
+
+    #[test]
+    fn n021_caret_history_records_only_jumps_and_walks_both_directions() {
+        let document = jueony_editor_native::open().create_document().unwrap().document;
+        let at = |section, index, byte| CaretMark {
+            owner: 1, document,
+            position: TextPosition { paragraph: jueony_editor_native::Paragraph { section, index }, byte },
+        };
+        let mut history = CaretHistory::default();
+        for mark in [at(0, 0, 0), at(0, 0, 3), at(0, 1, 0)] {
+            history.observe(Some(mark));
+        }
+        assert!(history.back.is_empty(), "typing and adjacent paragraphs are not jumps");
+        history.observe(Some(at(0, 9, 2)));
+        history.observe(Some(at(1, 0, 0)));
+        assert_eq!(history.back, [at(0, 1, 0), at(0, 9, 2)]);
+        let current = at(1, 0, 0);
+        assert_eq!(history.step(current, true), Some(at(0, 9, 2)));
+        assert_eq!(history.forward, [current]);
+        assert_eq!(history.step(at(0, 9, 2), false), Some(current));
+        let other = CaretMark { owner: 2, ..current };
+        assert_eq!(history.step(other, true), None, "another window has its own positions");
+        history.observe(Some(at(0, 20, 0)));
+        assert!(history.forward.is_empty(), "a new jump clears the forward list");
+        for index in 0..(CARET_HISTORY_LIMIT + 8) {
+            history.observe(Some(at(2, index * 3, 0)));
+        }
+        assert_eq!(history.back.len(), CARET_HISTORY_LIMIT);
     }
 
     #[test]

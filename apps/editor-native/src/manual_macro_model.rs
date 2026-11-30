@@ -104,6 +104,15 @@ enum Step {
     SetCellSize { slot: u8 },
     SetTableMargins { slot: u8 },
     ReplaceObjectText { slot: u8 },
+    SetPageNumberPosition { slot: u8 },
+    SetPageHide { slot: u8 },
+    SetSectionGradient { slot: u8 },
+    SetSectionPngBackground { slot: u8 },
+    InsertSectionBreak { slot: u8 },
+    MergeSections { slot: u8 },
+    EditTableSpan { slot: u8 },
+    ReplaceNestedCellText { slot: u8 },
+    ReplaceEquationScript { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]

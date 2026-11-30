@@ -66,7 +66,13 @@ impl Preview {
         if !mix.is_empty() {
             return mix;
         }
-        self.current_group_child_order().map(|picks| picks.iter().map(|(_, hit)| hit.bounds).collect()).unwrap_or_default()
+        let picks: Vec<PageRect> = self.current_group_child_order()
+            .map(|picks| picks.iter().map(|(_, hit)| hit.bounds).collect()).unwrap_or_default();
+        if !picks.is_empty() {
+            return picks;
+        }
+        // A selected rotated text box has no unrotated outline in the renderer's text box path.
+        self.selected_rotated_text_box_bounds().into_iter().collect()
     }
 
     pub(crate) fn capture_group_child_order(

@@ -277,7 +277,7 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
-        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+        if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return self.paired_two_paragraph_footnote_view(page, address).map(Some);
         }
         let marker = self.body_note_return_position(address)?;
@@ -331,12 +331,13 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let (source, _) = self.root_footnote_source(page, address, 1, 5..=8)?;
-        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
+        let (source, _) = self.root_footnote_source(page, address, number, 5..=8)?;
+        if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
         let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !footnote_paint_matches_models(&paint.root, [(&source, "1)")], true) {
+        if !footnote_paint_matches_models(&paint.root, [(&source, &format!("{number})"))], true) {
             return Err(unsupported);
         }
         Ok(source.join("\r\n"))
@@ -346,12 +347,13 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let (source, _) = self.exact_root_footnote_source::<N>(page, address, 1)?;
-        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
+        let (source, _) = self.exact_root_footnote_source::<N>(page, address, number)?;
+        if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
         let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !root_footnote_paint_matches_model(&paint.root, source, "1)") {
+        if !root_footnote_paint_matches_model(&paint.root, source, &format!("{number})")) {
             return Err(unsupported);
         }
         Ok(source.join("\r\n"))
@@ -638,7 +640,8 @@ const FOOTNOTE_PAINT_EPSILON: f64 = 1e-6;
 fn footnote_page_size(root: &::rhwp::renderer::render_tree::RenderNode) -> Option<(f64, f64)> {
     use ::rhwp::renderer::render_tree::RenderNodeType;
     let RenderNodeType::Page(page) = &root.node_type else { return None };
-    (page.page_index == 0 && page.width.is_finite() && page.height.is_finite()
+    // Callers build the tree for the page they check, so any page index is valid.
+    (page.width.is_finite() && page.height.is_finite()
         && page.width > 0.0 && page.height > 0.0).then_some((page.width, page.height))
 }
 
@@ -753,6 +756,23 @@ fn direct_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAdd
         return Err(UNSUPPORTED);
     }
     page_root_footnote_owner(core, page, 0)
+}
+
+/// The only root footnote rendered on `page`, on any page of the document.
+/// Read-only footnote views use this; editing paths keep the one-page rule.
+fn sole_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAddress, EditDocumentError> {
+    if core.get_page_footnote_info_native(page, 1).is_ok() {
+        return Err(UNSUPPORTED);
+    }
+    page_root_footnote_owner(core, page, 0)
+}
+
+/// The stored number of a root footnote, which its rendered marker must show.
+fn root_footnote_number(core: &DocumentCore, address: BodyNoteAddress) -> Option<u16> {
+    match body(core, address.anchor).ok()?.controls.get(address.control)? {
+        Control::Footnote(note) => Some(note.number),
+        _ => None,
+    }
 }
 
 fn page_root_footnote_owner(core: &DocumentCore, page: u32, slot: usize) -> Result<BodyNoteAddress, EditDocumentError> {

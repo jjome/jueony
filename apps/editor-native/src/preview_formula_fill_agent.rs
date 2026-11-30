@@ -35,6 +35,20 @@ impl FormulaFillReview {
         AgentReviewText { before, after: format!("원본 수식 · {}\n{}", self.template, after), changed: self.cells.len() }
     }
 
+    /// Each cell that receives a formula and its computed value, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        self.cells.iter().map(|item| {
+            let location = format!("{}행 {}열", u32::from(item.cell.row) + 1, u32::from(item.cell.column) + 1);
+            let formula = format!("{} → {}", item.expression, item.value);
+            if item.before.is_empty() {
+                StructureUnit::insert(StructureKind::TableCell, &location, &formula)
+            } else {
+                StructureUnit::replace(StructureKind::TableCell, &location, &item.before, &formula)
+            }
+        }).collect()
+    }
+
     fn verify_fields(&self, document: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
         for item in &self.cells {
             if document.stored_formula_parts(version, item.cell)

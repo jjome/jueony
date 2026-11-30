@@ -851,6 +851,15 @@ impl Jueony {
         self.host.insert_page_break(version, at)
     }
 
+    pub fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_column_break(version, at)
+    }
+
+    /// Starts the rest of a body paragraph in the next column of a multi-column region.
+    pub fn insert_column_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_column_break(version, at)
+    }
+
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
     }
@@ -1757,6 +1766,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
 
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         self.host.direct_story_form(version)
+    }
+
+    /// Proves on a same-format shadow copy that a floating PNG can be placed inline. `saved` is the
+    /// encoded revision and `text` its anchor paragraph, both read from this editor.
+    pub(crate) fn prove_inline_png_placement(
+        &self, saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<crate::contracts::InlinePngPlacementProof> {
+        self.host.prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
     }
 
     pub fn delete_header_footer(
@@ -2781,6 +2799,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         -> Result<DocumentVersion, DocumentError>
     {
         self.host.set_body_script(version, range, script)
+    }
+
+    /// Turns off bold, italic, underline, strikethrough and scripts in a UTF-8 body range.
+    pub fn set_plain_body_character_shape(&mut self, version: DocumentVersion, range: TextRange)
+        -> Result<DocumentVersion, DocumentError>
+    {
+        self.host.set_plain_body_character_shape(version, range)
     }
 
     pub fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {

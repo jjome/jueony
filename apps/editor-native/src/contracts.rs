@@ -16,6 +16,10 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 #[path = "contracts_queries.rs"]
 mod queries;
 pub(crate) use queries::*;
+// The verified file port's errors and receipts.
+#[path = "contracts_file.rs"]
+mod file;
+pub use file::{FileError, PdfReceipt, SaveReceipt};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
@@ -652,6 +656,14 @@ pub(crate) trait DocumentEngine {
     fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
 
     fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
+    fn can_insert_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_column_break(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn split_paragraph(
         &self,
@@ -1450,6 +1462,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_body_script(&self, _: &mut Self::Document, _: TextRange, _: crate::BodyScript) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_plain_body_character_shape(&self, _: &mut Self::Document, _: TextRange) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

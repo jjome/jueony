@@ -2063,3 +2063,6 @@ pub mod rectangle_set_view;
 
 #[path = "rectangle_object_mix.rs"]
 pub mod rectangle_object_mix;
+
+#[path = "group_child_order.rs"]
+pub mod group_child_order;

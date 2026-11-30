@@ -45,7 +45,7 @@ impl Preview {
 
     pub(crate) fn has_rectangle_focus(&self) -> bool {
         self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some() || self.has_rectangle_triple_focus()
-            || self.has_rectangle_object_mix()
+            || self.has_rectangle_object_mix() || self.has_group_child_order()
     }
 
     pub(crate) fn has_rectangle_triple_focus(&self) -> bool {

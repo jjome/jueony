@@ -171,3 +171,38 @@
 - **구형 열린 탭 세션 이관 — 미착수.** 네이티브 `DocumentTabSession`은 창의 메모리 상태이고 디스크에 저장하는 탭 목록이 없어 옮겨 놓을 대상이 없다. 구형 쪽에도 `activeDocumentId`·`documentOrder`와 문서 레코드를 내보내는 기능이 없고, 기존 가져오기는 이 필드를 거절하도록 이미 검증되어 있다(`tests/native_workspace_import.rs`). 탭 세션 저장 형식(업무·문서 소유, 순서, 활성 탭, 경로·내용 지문)을 먼저 정해야 하며 다른 세션의 탭·셸 작업과 겹치므로 여기서 스키마를 새로 만들지 않았다.
 - **구형 IndexedDB에서 직접 읽기 — 미착수.** 이전 편집기의 업무·채팅·설정은 Chrome/Edge 프로필의 IndexedDB·localStorage에 있어 네이티브가 직접 읽지 않는다. 기존 `jueony-webview-workspace-export` v1 파일 가져오기 경로는 바꾸지 않았다.
 - **Google 로그인 토큰 승계 — 하지 않음(설계상).** 이전 앱 등록에 묶인 갱신 토큰이며 네이티브 릴리스 빌드에는 Google 데스크톱 로그인 슬롯이 없다.
+
+## 2차
+
+통합 담당의 2차 요청(1차 노트의 남은 항목 중 코드로 할 수 있는 것)에 대한 기록이다. 항목마다 시작 전에 `claude/native-integration-20261201`을 합쳤다. 빌드·테스트는 여전히 실행하지 않았다.
+
+### G099 2차
+
+#### 구현한 사용자 동작
+
+- **같은 쪽 각주·머리말 여러 개의 기록 분리.** 본문 각주(한 문단·2–8문단)와 미주, 두 문단·여러 문단 머리말·꼬리말의 선택 기록을 소유자별 파일(`…footnote.s<구역>-p<문단>-c<컨트롤>.json`, `…header-two-paragraphs.s…-c…-<all|even|odd>.json` 등)에 둔다. 같은 쪽 두 각주나 홀수·짝수 머리말을 번갈아 열어도 서로의 선택을 덮어쓰지 않는다. 소유자 기록이 아직 없으면 1차까지의 단일 슬롯 기록을 그 소유자의 것일 때만 읽고, 저장은 소유자 파일에 한다(단일 슬롯 파일은 바꾸지 않음).
+- **5–8문단 머리말·꼬리말.** 엔진에 읽기 전용 투영 `header_footer_view`(2–8문단)를 추가했다. 편집 양식(`header_footer_form`)은 그대로 네 문단 한도다. 편집기의 머리말·꼬리말 편집 명령이 3–8문단 이야기를 읽기 전용 보기("여러 문단 보기")로 열고 선택을 복원한다. 3–8문단 기록은 문단별 서식 지문을 하나의 다이제스트와 문단 수로 줄여 2 KB 기록 한도 안에 둔다(1차에서 만든 미배포 형식을 바꿈).
+- **여러 쪽 문서의 다문단 각주.** 엔진의 3·4·5–8문단(및 두 문단 단독) 각주 보기가 한 쪽 문서·첫 쪽·번호 `1)`에만 묶여 있던 것을 "그 쪽에 렌더된 유일한 본문 각주"와 "각주 자신의 번호"로 바꿨다. 편집 경로(`direct_footnote_on_page`, 각주 스타일 정렬)는 한 쪽 규칙을 유지한다. 각주가 다음 쪽으로 이어져 그 쪽에서 전부 보이지 않으면 기존 렌더 대조가 거절한다. 같은 쪽 두 각주(쌍) 보기는 여전히 한 쪽 문서 첫 쪽만 받는다.
+
+#### 바꾼 파일
+
+- `apps/editor-native/src/footnote_view.rs`: 소유자별 `load/save_body_note_view_for`, `load/save_paragraph_footnote_for`, `owner_extension`
+- `apps/editor-native/src/header_footer_view_state.rs`: `load/save_two_paragraph_story_for`, 소유자별 3–8문단 기록, `STORY_VIEW_PARAGRAPHS = 3..=8`
+- `apps/editor-native/src/window_document_view.rs`: 네 흐름을 소유자별 기록으로 전환, 5–8문단 제목
+- `apps/editor-native/src/{adapters/rhwp_wrap.rs, host.rs, jueony.rs, preview.rs}`: `header_footer_view` 경로
+- `engine/rhwp-wrap/src/rhwp/header_footer_form.rs`: `story_paragraphs_within`, `header_footer_view`(편집 양식은 불변)
+- `engine/rhwp-wrap/src/lib.rs`: `Document::header_footer_view`
+- `engine/rhwp-wrap/src/rhwp/notes.rs`: `sole_footnote_on_page`, `root_footnote_number`, 읽기 전용 보기 세 곳, `footnote_page_size`의 첫 쪽 조건 제거
+- `engine/rhwp-wrap/src/rhwp/two_paragraph_footnote_view_test.rs`, `engine/rhwp-wrap/src/rhwp/story_evidence.rs`: 시험
+
+#### 작성·변경한 테스트(합본 빌드 표적)
+
+- 앱: `g099_footnotes_of_different_owners_keep_separate_records_and_read_the_earlier_slot`, `g099_paragraph_footnote_records_are_kept_per_owner`, `g099_two_paragraph_story_records_are_kept_per_declaration_and_read_the_earlier_slot`, `g099_three_and_four_paragraph_story_selection_is_bound_to_owner_page_text_and_formats`(8문단·9문단·기록 크기 추가)
+- 엔진: `g099_five_paragraph_header_is_viewable_while_the_editable_form_keeps_four`, `g099_multi_paragraph_root_footnote_on_a_later_page_in_both_formats`
+- **변경한 기존 단언:** `exercise_four_paragraph_note`(`g099_four_paragraph_root_footnote_hwp/hwpx`)의 두 쪽 문서 대조가 "첫 쪽도 거절"에서 "첫 쪽은 네 문단 원문, 둘째 쪽은 거절"로 바뀌었다. 이번 요청이 없앤 제한을 그대로 단언하던 부분이다.
+
+#### 남은 것
+
+- 5문단 머리말 엔진 시험은 머리말 여백을 14,000 HWPUNIT로 넓혀 다섯 줄이 머리말 영역 안에 그려지게 했다. 기본 여백에서는 영역 밖 글줄을 기존 규칙대로 거절하므로 보기가 열리지 않는다(실행으로 확인 필요).
+- 같은 쪽 두 각주(쌍)의 여러 쪽 문서, 9문단 이상 이야기, 표 셀 안 각주는 미착수다.
+- 3–8문단 머리말과 둘째 쪽 각주의 Win32 재시작 표적은 시료 생성기가 없어 쓰지 않았다.

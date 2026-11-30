@@ -58,6 +58,20 @@ impl MonthFillTarget {
             changed: self.changed,
         }
     }
+
+    /// Each filled cell whose value changes, for the structure list. Seed cells are context.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        self.targets.iter().zip(&self.proposal.values).filter(|((_, before), after)| before != *after)
+            .map(|((cell, before), after)| {
+                let location = format!("{}행 {}열", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+                if before.is_empty() {
+                    StructureUnit::insert(StructureKind::TableCell, &location, after)
+                } else {
+                    StructureUnit::replace(StructureKind::TableCell, &location, before, after)
+                }
+            }).collect()
+    }
 }
 
 impl Preview {

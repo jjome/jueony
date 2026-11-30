@@ -22,7 +22,7 @@ impl OAuthEndpoint {
         Self { host: GOOGLE_OAUTH_HOST, port: 443, secure: true, path: "/revoke" };
 
     /// A test-local stand-in for one of the two fixed routes.
-    #[cfg(all(test, feature = "model-loopback-tests"))]
+    #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
     pub(in crate::model_runtime) fn loopback(official: Self, port: u16) -> Self {
         Self { host: "127.0.0.1", port, secure: false, path: official.path }
     }

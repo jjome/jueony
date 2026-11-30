@@ -20,4 +20,4 @@
 3. 창 스레드가 소유 범위와 저장소 지문을 다시 확인한 뒤 DPAPI 기록을 원자적으로 게시한다.
 4. 해제는 Google 철회 응답을 확인한 뒤 기록을 지운다. 철회를 확인하지 못하면 사용자에게 이 PC의 기록만 지울지 묻는다.
 
-시험은 합성 등록과 합성 토큰만 쓴다. 저장소·기록·응답 해석 시험은 임시 폴더와 실제 DPAPI에서 돌고, 브라우저 복귀와 토큰 교환·갱신·철회는 `model-loopback-tests`의 127.0.0.1 모의 서버로 돈다. 실제 Google 계정 동의는 [검수 절차](../../../../docs/evidence/native-rust/impl-nr20-accounts-20261201.md)에 따라 사용자가 실행한다.
+시험은 합성 등록과 합성 토큰만 쓴다. 저장소·기록·응답 해석 시험은 임시 폴더와 실제 DPAPI에서 돌고, 브라우저 복귀와 토큰 교환·갱신·철회는 `model-loopback-tests`의 127.0.0.1 모의 서버로 돈다. 메뉴 흐름은 격리 Win32 데스크톱 시험(`native-isolated-desktop-tests`와 `model-loopback-tests`를 함께 켠 빌드)이 실제 메뉴 처리·메시지 상자·작업 스레드로 돌린다. 이 빌드에서만 `route_to_loopback_for_desktop_tests`가 토큰·철회 주소를 127.0.0.1로 바꾼다. 실제 Google 계정 동의는 [검수 절차](../../../../docs/evidence/native-rust/impl-nr20-accounts-20261201.md)에 따라 사용자가 실행한다.

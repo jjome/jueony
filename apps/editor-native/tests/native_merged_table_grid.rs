@@ -191,10 +191,23 @@ fn n007_vertical_merge_grows_and_shrinks_with_a_crossing_row_in_both_formats() {
 }
 
 #[test]
-fn n007_column_insert_extends_title_merge_and_reverses_in_both_formats() {
+fn n007_column_insert_extends_title_merge_and_reverses_hwp_and_refuses_converted_hwpx() {
     let mut editor = open();
-    let inputs = title_fixture(&mut editor);
-    for (format, input) in FORMATS.into_iter().zip(inputs) {
+    let [hwp, hwpx] = title_fixture(&mut editor);
+    // A document made from the blank template and saved as HWPX carries the HWP5 origin marker.
+    // The ID-preserving HWPX writer covers pure XML packages only, so this one is refused unchanged.
+    // The wrapper test `n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses`
+    // covers a pure XML package.
+    let converted = editor.open_document(&hwpx).unwrap();
+    let converted_table = editor.tables(converted, HOST).unwrap()[0];
+    let unchanged = encodings(&editor, converted);
+    assert!(matches!(
+        editor.edit_merged_table_grid(converted, converted_table, MergedTableEdit::InsertColumn { index: 1 }),
+        Err(DocumentError::Unsupported),
+    ));
+    assert_eq!(encodings(&editor, converted), unchanged);
+
+    for (format, input) in [(DocumentFormat::Hwp, hwp)] {
         let original = editor.open_document(&input).unwrap();
         let table = editor.tables(original, HOST).unwrap()[0];
         let before = encodings(&editor, original);

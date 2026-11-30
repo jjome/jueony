@@ -217,3 +217,12 @@
 
 - **병합 표 열 시험 두 건의 `UnsupportedContent`** (`n007_span_grid_hwp_column_insert_extends_title_merge_and_reverses`, `n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses`): 시험 표가 `create_table_native`로 본문 전체 너비를 차지했다. 같은 너비의 열을 하나 넣으면 표가 쪽 오른쪽 밖으로 나간다. 편집 뒤 배치 확인(`layout_state_for_owners`)이 이를 거절했다. 제품 동작은 맞고 시험 표가 잘못이었다. 시험 표를 6000·7000·8000 HWPUNIT 열로 만들어 열 하나를 더해도 본문 안에 들어가게 했다. 열 너비가 서로 달라서 삽입 열이 밀려난 열의 너비를 복사하는지도 함께 확인한다. 엔진 패치에는 의존하지 않는다.
 - **`table_dates.rs`의 `invalid_date_and_out_of_range_series_are_rejected`**: 제품 결함이 아니라 낡은 시험이었다. `248aca21a`는 `2024년 1월 31일 (수)`처럼 한 자리 월·일 한국어 날짜를 일부러 허용했다. 각 값은 시작값의 월·일 자릿수를 이어받는다. 증거 노트 `nr-12-n010-korean-weekday-8ffb019.md`와 171차 실창 실행, 앱 시험(`n010_date_fill_retains_seed_separator_in_both_formats`, `window_tabs_test.rs`의 `2024년 2월 07일 (수)`)이 이 규칙을 요구한다. 그때 래퍼 통합 시험의 거절 목록만 바뀌지 않아 `2024년 2월 29일`과 `2024년 02월 9일`이 거절 대상으로 남았다. 두 값을 정상 계열 시험으로 옮기고 기대값을 적었다. 한 자리 표기에서도 거절해야 할 값(`2024년 2월 30일`, `2023년 2월 29일`, `2024년 002월 29일`, 요일이 틀린 `2024년 2월 9일 (목)`)을 거절 목록에 더했다.
+
+## 5차 수정: HWPX 병합 표 열 시험의 `UnsupportedContent`
+
+통합 `97759b045`에서 HWP 열 시험은 통과했다. HWPX 열 시험 `n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses`만 `UnsupportedContent`로 실패했다.
+
+- **원인**: 시험 문서가 HWP5 변환본이었다. `EngineDocument::create`는 빈 HWP 서식(`saved/blank2010.hwp`)에서 시작해 `source_format = Hwp`가 된다. 이 문서를 `encode(Hwpx)`로 저장하면 고정 엔진이 HWP5 출처 표시 `META-INF/rhwp-hwp5-origin`을 패키지에 넣는다. HWPX 병합 열 경로는 첫 확인(`supports_bound_hwpx_aux`)에서 이 표시를 거절한다. 그래서 ID 보존 저장(`n007-span-grid-cell-ids` 패치)까지 가지 못했다. 지난 수정 전에는 쪽 너비 넘침이 먼저 거절해 이 원인이 가려져 있었다.
+- **적용 범위**: 거절은 의도한 동작이다. 이 표시가 있는 HWPX를 저장할 때 엔진은 문단 축 표시값을 쓰고, 빠진 줄 기록을 채우고, 표지를 낮추는 별도 경로를 탄다. 패치의 `serialize_hwpx_with_bound_table_cell_ids`는 그 경로를 거치지 않으므로 순수 XML HWPX만 맡는다. 한글에서 만든 HWPX가 여기에 해당한다.
+- **수정**: 래퍼 시험은 `::rhwp::serializer::hwpx::serialize_hwpx`로 시험 표를 순수 XML HWPX로 만들어 연다. 같은 방식을 `n021_native_blank_hwpx_page_number_roundtrip`도 쓴다. 거절 시험은 알 수 없는 패키지 부분이 있는 순수 HWPX와 HWP5 변환 HWPX를 각각 거절하고 바이트를 유지하는지 확인한다. 편집기 시험은 빈 문서에서 만든 HWPX가 늘 변환본이라 HWPX 열 삽입 성공을 만들 수 없다. 그래서 `n007_column_insert_extends_title_merge_and_reverses_hwp_and_refuses_converted_hwpx`로 이름을 바꿨다. HWP는 기존 왕복을 그대로 확인하고, 변환 HWPX는 `Unsupported`와 바이트 유지를 확인한다. 순수 HWPX의 성공 경로는 래퍼 시험이 맡는다.
+- **남은 것**: 편집기에서 새로 만들어 HWPX로 저장한 문서(HWP5 변환본)의 병합 표 열 편집은 지금 거절된다. 지원하려면 변환본 저장 경로에 ID 보존을 더하는 엔진 패치가 따로 필요하다. 이 경로의 실제 실행 확인은 통합 담당 시험이 처음이다(이 세션은 시험을 돌리지 않았다).

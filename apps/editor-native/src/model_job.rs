@@ -383,11 +383,15 @@ impl ModelJob {
         target: OpenAiEditRequest, selection: ModelSelection,
         prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing OpenAI edit loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        Self::spawn_openai_edit_with(ports::openai_strict("OpenAI edit")?, target, selection, prompt, consent, key, references)
+    }
+
+    /// G083: the structured edit menus keep their tool contracts but send through `port`.
+    pub(crate) fn spawn_openai_edit_with(
+        port: ports::StrictPort, target: OpenAiEditRequest, selection: ModelSelection,
+        prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+    ) -> io::Result<Self> {
+        let provider = OpenAiResponses::over_strict_port(port);
         Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
             match target {

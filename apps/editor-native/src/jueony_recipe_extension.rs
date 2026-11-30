@@ -152,4 +152,20 @@ impl Jueony {
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.host.replace_inline_equation_script_with_recording(version, format, page, owner, original, script, publish)
     }
+
+    /// NR-23 3차: the plain fill of one direct body rectangle; gradients, images and patterns are unsupported.
+    pub fn body_rectangle_fill(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.body_rectangle_fill(version, owner)
+    }
+
+    /// Sets or clears the reviewed rectangle fill only while `expected` is still current.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_body_rectangle_fill_with_recording<P>(
+        &mut self, version: DocumentVersion, format: DocumentFormat, owner: BodyObjectAddress,
+        expected: Option<[u8; 3]>, fill: Option<[u8; 3]>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_body_rectangle_fill_with_recording(version, format, owner, expected, fill, publish)
+    }
 }

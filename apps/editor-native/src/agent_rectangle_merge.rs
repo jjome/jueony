@@ -140,6 +140,14 @@ impl RectangleMergeTarget {
 
 impl RectangleMergeReview {
     pub(crate) fn approve(self) -> ApprovedRectangleMerge { ApprovedRectangleMerge(self.0) }
+
+    /// The four cells that become one merged cell, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let anchor = self.0.context.owner.table.anchor;
+        let location = format!("1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열", anchor.section + 1, anchor.index + 1);
+        vec![StructureUnit::replace(StructureKind::TableCell, &location, "개별 셀 4개", "병합 셀 1개 · 2행 × 2열")]
+    }
 }
 
 impl ApprovedRectangleMerge {

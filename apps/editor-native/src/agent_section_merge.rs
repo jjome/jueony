@@ -83,6 +83,19 @@ impl SectionMergeReview {
         }
     }
 
+    /// The removed empty section, or the section boundary removed by merging, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let right = self.context.caret.paragraph.section;
+        vec![if self.removes_empty_section() {
+            StructureUnit::delete(StructureKind::Section,
+                &format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1), "빈 구역과 빈 쪽")
+        } else {
+            StructureUnit::delete(StructureKind::Section,
+                &format!("{right}구역과 {}구역 사이 경계", right + 1), "구역 경계 · 쪽 나누기 보존")
+        }]
+    }
+
     pub(crate) fn check(&self, editor: &Jueony, live: SectionMergeContext) -> Result<(), AgentEditError> {
         if self.context != live {
             return Err(AgentEditError::ChangedContext);

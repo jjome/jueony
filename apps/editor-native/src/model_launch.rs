@@ -102,3 +102,11 @@ pub(crate) fn local_layout_audit(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_layout_audit(target, selection, prompt, consent)
 }
+
+/// A summary of the approved selection on the local model.
+pub(crate) fn local_selection_summary(
+    target: crate::window::LocalSelectionSummaryScope, selection: ModelSelection,
+    prompt: crate::model_job::LocalSelectionSummaryPrompt, consent: NetworkConsent,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_selection_summary(target, selection, prompt, consent)
+}

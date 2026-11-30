@@ -170,3 +170,25 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `agent_review::character_style_definition::tests::n012_agent_call_parsing_refuses_unknown_or_empty_changes`
   - `...::n012_agent_definition_edit_is_reviewed_preflighted_and_applied_once_in_both_formats`
 - **남은 연결.** 모델 런타임의 도구 등록, `model_job`의 작업 종류, `agent_edit_controller`의 준비·적용, 승인 창·메뉴 연결은 하지 않았다. Agent 루프 담당(nr21-agent-loop) 파일들이어서다. A009 이름 변경(`style_rename`)과 같은 모양이라, 위 공개 함수를 그 자리에 연결하면 된다.
+
+### N011-2a 고급 테두리·확인 글머리표·비기본 번호·없는 글꼴
+
+- **사용자 동작.** 자원 복사 가져오기(`import_*_style_with_resources`, 앱의 문서 간 가져오기와 스타일 사본 내보내기)가 다음 자원도 대상에 추가한다.
+  - 테두리: 실선 외의 선 종류(점선 등)와 굵기, 대각선, 가운데선, 3D, 단색·무늬·그러데이션 채우기
+  - 확인 글머리표: 체크 문자가 있는 글머리표
+  - 비기본 번호: 엔진 번호 목록이 '편집 가능'으로 인증한 번호 정의. 형식 문자열·시작값·머리 속성이 기본형과 달라도 된다.
+  - 글꼴: 대상 언어 슬롯에 없는 글꼴 선언(같은 이름이 이미 있으면 모호하므로 거절)
+  - 추가한 레코드는 형식별로 저장·재열기한 뒤 지문(교차 형식 정규화)이 같은지 대조한다.
+- **바꾼 파일.** `engine/rhwp-wrap/src/rhwp/style_resource_copy.rs`만 고쳤다.
+  - `copy_border`: 기본 실선 제한을 그림 채우기 제외로 바꿨다.
+  - `plan_copied_numbering`: 엔진 카탈로그의 편집 가능 정의를 받는다.
+  - `plan_copied_bullet`: 체크 문자 허용, 그림 글머리표 거절
+  - `copy_character_shape`: 없는 글꼴을 추가한다.
+  - `OriginalCounts`·설치·검증에 글꼴 슬롯을 더했다.
+  - 엄격 가져오기 함수(`paragraph_alignment.rs`)는 건드리지 않았다.
+- **시험 표적**(`rhwp::paragraph_alignment::style_resource_copy::tests::`):
+  - `n011_resource_copy_appends_dotted_patterned_borders_and_missing_fonts_in_four_transfers`
+  - `n011_resource_copy_carries_check_bullets_and_non_basic_numbering`
+- **못 한 것.**
+  - 그림 글머리표와 그림 채우기 테두리: 이진 자산(BinData) 복사 계약이 필요하다. 자산 목록, HWPX 매니페스트, 자산 ID 재배정을 함께 다뤄야 해서 거절로 남겼다.
+  - 엔진 카탈로그가 편집 불가로 표시하는 번호 정의: HWPX 확장 머리 8–10이 표준 표현과 다른 경우 등

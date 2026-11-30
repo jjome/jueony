@@ -5175,6 +5175,9 @@ const DRAFT_BOX_TWIN: &str = "JUEONY_G091_TWIN";
 #[path = "window_draft_chat_focus_test.rs"]
 mod draft_chat_focus_test;
 
+#[path = "window_story_draft_restart_test.rs"]
+mod story_draft_restart_test;
+
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
     exercise_draft_text_box_process("0");

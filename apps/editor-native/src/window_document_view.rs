@@ -1236,6 +1236,65 @@ impl WindowState {
         true
     }
 
+    /// Opens the footnote of a direct table cell drawn alone and whole on the
+    /// current page read-only, and keeps the confirmed selection for that cell
+    /// owner, page, drawn number, text and paragraph formats.
+    pub(super) fn view_cell_footnote(&self, hwnd: HWND) {
+        use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
+
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let (capture, preview_owner) = {
+            let preview = self.preview.borrow();
+            (preview.cell_footnote_view(), preview.story_view_owner())
+        };
+        let Some(capture) = capture else {
+            return self.set_notice(hwnd, "표 셀 각주 하나만 온전히 그려진 쪽에서 볼 수 있습니다.");
+        };
+        let (_, page, view) = &capture;
+        let tab = self.active_document_tab();
+        let source_scope = || self.verified_story_view_source();
+        let opened = source_scope().and_then(|scope| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_cell_footnote(view.cell, view.control).ok()?;
+            Some((scope, snapshot))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
+            snapshot.value()?.restore(*fingerprint, source.generation, *page, view)
+        });
+        self.file_prompt.set(true);
+        let result = crate::story_dialog::view_cell_footnote(hwnd, &view.text, view.style_fingerprints.len(), initial);
+        self.file_prompt.set(false);
+        let same_owner = |preview: &Preview| {
+            tab == self.active_document_tab() && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+        };
+        if !same_owner(&self.preview.borrow()) {
+            return;
+        }
+        restore_story_owner_focus(hwnd);
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let Some((opened_scope, snapshot)) = opened else { return };
+        let same_projection = {
+            let preview = self.preview.borrow();
+            same_owner(&preview) && preview.cell_footnote_view().as_ref() == Some(&capture)
+        };
+        if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
+            return;
+        }
+        let (_, source, fingerprint) = opened_scope;
+        let Some(selection) = CellFootnoteSelection::capture(fingerprint, source.generation, *page, view, range) else {
+            return;
+        };
+        if let Some(binding) = self.document_view.borrow().as_ref() {
+            let _ = binding.store.save_cell_footnote(&snapshot, selection);
+        }
+    }
+
     pub(super) fn persist_story_selection(
         &self, owner: jueony_editor_native::HeaderFooterAddress, range: (usize, usize),
         body_return: Option<TextPosition>,

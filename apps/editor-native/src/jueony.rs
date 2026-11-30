@@ -1602,6 +1602,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.extended_root_footnote_view(version, page, address)
     }
 
+    /// Reads the only footnote drawn on `page` when a paragraph of a direct,
+    /// unmerged, unprotected table cell owns it and the whole note is there.
+    pub fn page_cell_footnote_view(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError> {
+        self.host.page_cell_footnote_view(version, page)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<String, DocumentError> {

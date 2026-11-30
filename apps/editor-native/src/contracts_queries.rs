@@ -120,6 +120,14 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit>;
 
+    /// N015: a direct child of a root body group under the point, of any shape kind.
+    #[cfg(windows)]
+    fn direct_group_shape_hit(
+        &self, _document: &Self::Document, _page: u32, _x: f64, _y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        None
+    }
+
     #[cfg(windows)]
     fn nested_group_text_view(
         &self, document: &Self::Document, page: u32, x: f64, y: f64,

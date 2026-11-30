@@ -750,6 +750,14 @@ pub struct SectionPageSetup {
     pub margins: PageMargins,
 }
 
+/// N015: a direct child of a root body group under a point, of any shape kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DirectGroupShapeHit {
+    pub group: BodyObjectAddress,
+    pub child: usize,
+    pub bounds: PageRect,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectGroupTextHit {
     pub root_bounds: Option<PageRect>,

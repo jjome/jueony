@@ -202,3 +202,73 @@
 ### 3차에서 만진 공유 파일
 
 `engine/rhwp-wrap/src/lib.rs`(`Page` 필드 `rotated_text_boxes`·`cell_text_boxes`, 새 타입 `PageRotatedTextBox`·`CellTextBoxAddress`·`PageCellTextBox`, `Document` 메서드 3개, `PageRotatedTextBox::hits`), `engine/rhwp-wrap/src/rhwp.rs`(모듈 선언 2개, `Page` 리터럴, 수집 분기), `engine/rhwp-wrap/src/rhwp/objects.rs`(`story_paragraph_count`, `preview_rotated_text_box`), `apps/editor-native/src/domain/model.rs`(같은 필드·타입), `lib.rs`(내보내기), `adapters/rhwp_wrap.rs`, `adapters/engine_queries.rs`, `contracts.rs`(기본 메서드 2개), `contracts_queries.rs`(기본 메서드 1개), `domain/services/editing.rs`, `host.rs`, `jueony.rs`, `recovery.rs`, `preview.rs`(필드 `cell_text_box_focus`·`group_draft`·`restored_group_child`, 모듈 선언, 클릭 분기, 복구 스냅숏·복원 사슬), `preview/rectangle_view.rs`, `preview/group_child_order.rs`(마지막 대체 경계), `document_menu.rs`, `window_menu_dispatch.rs`, `window_object_commands.rs`(3줄), `window_document_view.rs`(모듈 선언·호출), `window_tabs_test.rs`(모듈 선언), `story_dialog.rs`, `view_preferences.rs`(모듈 선언), `agent_review.rs`, `Page`/`DocumentPage` 리터럴 파일(`accessibility.rs`, `layout_audit.rs`, `rectangle_object_mix.rs`, `render/text_formats.rs`). 쪽 구조체를 필드로 나열해 만드는 다른 세션 코드는 `rotated_text_boxes: Vec::new()`, `cell_text_boxes: Vec::new()`를 넣어야 한다.
+
+## 4차 (3차까지 '남은 것' 중 코드 항목)
+
+목록은 이 문서 맨 앞의 '4차 목록'이다. 각 항목 전에 `claude/native-integration-20261201`를 합쳤고 충돌은 없었다. 빌드·검사·시험은 이번에도 실행하지 않았다. 아래 시험 표적은 모두 작성만 했다.
+
+| 목록 | 커밋 | 상태 |
+| --- | --- | --- |
+| 1 | `36b270e44` | 완료(작성) — 표 셀 글상자 마지막 문단 편집, 미저장 복원 |
+| 2 | `d15f5b696` | 부분 — 줄 편집 대화상자가 기록된 캐럿을 연다. 복구 초안은 이름 없는 문서라 그룹 줄 편집 자체가 막혀 있다(아래) |
+| 3 | `fd7266297` | 완료(작성) — 회전 글상자 초안을 그 글상자가 보이는 쪽에서 다시 연다 |
+| 4 | `9680eb375` | 완료(작성) — 한 문단 캡션 글상자 |
+| 5 | `10b148c0d` | 완료(작성) — N015 순서 첫 그리기 뒤 재확인 |
+| 6 | `4097326d2` | 완료(작성) — 해제 실패 뒤 0바이트 클릭 |
+| 7 | `de83f9725` | 완료(작성) — 두 단계 중첩 그룹 자식의 순서 선택 |
+| 8 | `d88fad1c0`, `000f63e36` | 완료(작성) — 글 없는 직속 그룹 자식. 엔진 패치 1개 |
+| 9 | — | 미착수 — 회전 글상자 화면 캐럿(아래 이유) |
+| 10 | — | 미착수 — 세 단계 이상 중첩 그룹(아래 이유) |
+
+### 1. 표 셀 안 글상자 편집과 미저장 복원 (N014·G091)
+
+- **편집**: 셀 글상자가 선택된 상태에서 “글상자 마지막 문단 편집”(F2 포함)을 누르면 `window_cell_text_box_view.rs::edit_selected_cell_text_box`가 마지막 문단 편집 대화상자를 연다. 초기 선택은 미저장 초안 범위이고, 없으면 읽기 전용 보기 기록(`cell-text-box.json`)의 범위가 마지막 문단 안에 있을 때 그 범위를 옮겨 쓴다. 그대로 확인하면 보기 기록을 저장한다. 바꾸면 `Preview::apply_selected_cell_text_box_text`가 셀 경로 포트(`replace_cell_text_box_text`, 실행 취소 가능)로 적용한다. `window_object_commands.rs::edit_selected_text_box` 첫 줄에서 분기한다.
+- **복구 기록**: `DraftTextBoxSelection::capture_cell/restore_cell`. 소유자 칸은 표 주소이고, 영역 `jueony.draft.cell-text-box.v1` 지문에 셀·셀 문단·도형 컨트롤과 모든 문단을 묶는다. 52바이트 기록 형식은 그대로다. 본문·여러 문단·회전·그룹 판독기는 이 지문을 받지 않는다.
+- **복원**: `restore_untitled`의 검증 봉투 분기에서 여러 문단 → 회전 → 표 셀 → 그룹 순으로 판독한다. 표 셀 판독기는 복구 문서의 쪽(최대 64쪽, `preview/draft_pages.rs`)을 차례로 투영해 같은 표의 셀 글상자 중 지문이 맞는 것을 찾는다. 찾으면 그 쪽을 보여 주고(첫 쪽이 아니면 본문 캐럿을 그 표 문단 첫 위치로 옮김) 셀 글상자를 선택한다.
+- 시험 표적: `recovery.rs`의 `g091_cell_text_box_selection_binds_the_cell_path_and_story`, `preview::cell_text_box::tests::g091_cell_text_box_edit_range_is_recovered_after_an_unsaved_restart_in_both_formats`.
+
+### 2. 그룹 줄 편집 캐럿 (G091·N014)
+
+- 직속·중첩 그룹 줄 편집 대화상자를 새 `story_dialog::edit_tracked_group_line`으로 바꿨다. 편집된 줄 기준 선택을 돌려준다. 초기 선택은 중첩 보기 기록 범위, 없으면 `Preview::group_draft_range`(같은 자식·경로·줄일 때의 기록 캐럿)다. 적용 뒤 `set_group_draft_range`로 대화상자 선택을 기록한다.
+- `group_draft_range`는 문서 판 번호를 보지 않는다. 지문이 그룹·경로·줄을 묶으므로 저장이 판만 바꿔도 범위가 남는다.
+- **남은 제한**: 복구 초안은 이름 없는 문서다. 그룹 강조·줄 편집은 검증된 원본 파일(`view_source`, `hold_verified_source`)을 요구하므로, 복구 직후에는 윤곽만 보이고 캐럿 범위는 다른 이름으로 저장한 뒤 같은 자식을 편집할 때 제시된다. 이름 없는 문서에서 그룹 줄 편집을 허용하는 것은 원본 검증 규칙을 바꾸는 일이라 하지 않았다.
+- 시험 표적: `preview::group_draft::tests::g091_edited_group_child_is_recovered_after_an_unsaved_restart_in_both_formats`(범위 제시·이동 단언 추가).
+
+### 3. 회전 글상자의 둘째 쪽 이후 복원 (G091)
+
+- 회전 지문이 소유자·회전·모든 문단을 묶으므로 쪽 증거 없이 어느 쪽에서든 기억·제시·스냅숏을 허용했다. 복원은 `draft_pages.rs`로 쪽을 차례로 투영해 그 소유자의 회전 글상자가 한 번 보이는 첫 쪽을 연다.
+- 시험 표적: `preview::rotated_text_box::tests::g091_rotated_text_box_draft_reopens_on_its_second_page_in_both_formats`(시료는 회전 사각형을 쪽 나눔 문단으로 옮긴 `object-stories.hwpx`). 기존 첫 쪽 시험은 그대로다.
+
+### 4. 한 문단 캡션 글상자 (N014·G091)
+
+- 엔진 `captioned_story_paragraphs`를 1–16문단으로 넓혔다. 캡션 글상자는 `restorable_selection` 등 평문 플래그가 계속 거짓이라 F2 캐럿·TSF 경로는 바뀌지 않는다.
+- 앱 `preview/captioned_text_box.rs`: 같은 쪽에 한 번 보이는 한 문단 캡션 글상자면 편집 대화상자가 저장된 선택(`TextBoxView`)을 열고 저장한다. 미저장 범위는 한 문단 기록(`capture`)을 쓴다. 이전 실행기는 이 글상자를 지원하지 않으므로 문서만 연다. 첫 쪽만 지원한다.
+- 시험 표적: 엔진 `rhwp::objects::tests::captioned_text_box_story_reports_only_its_own_paragraph_count_in_both_formats`(1문단 추가), 앱 `preview::text_box_story_draft::tests::captioned_one_paragraph_text_box_keeps_its_edit_selection_and_draft_without_f2_in_both_formats`.
+
+### 5. N015 순서 첫 그리기 재확인
+
+- 열 때 사각형 4–32개·사각형 혼합·그룹 자식 순서가 복원되면 `DocumentViewBinding::ordered_restore`에 탭·업무·검증된 파일 세대를 남긴다. `paint`가 `EndPaint` 뒤 `recheck_ordered_restore_after_paint`를 한 번 불러, 첫 그림 뒤 범위가 달라졌으면(파일 교체·업무 전환) 순서를 지우고 다시 그린다.
+- 시험 표적은 새로 쓰지 않았다. 기존 `n015_mixed_restore_rejects_source_replacement_at_first_paint_in_both_formats`와 같은 방식의 창 시험이 필요하다.
+
+### 6. 해제 실패 뒤 0바이트 클릭 (N015)
+
+- `rectangle_set_view::persist`가 해제 쓰기에 실패한 기록을 `StaleOrders`로 돌려준다. 이어지는 본문 캐럿 저장에서 그 기록이 자기 캐럿으로 받아들일 캐럿(활성 사각형 기준 문단 0바이트)이면 캐럿을 저장하지 않는다. 다음 열기에는 본문 캐럿이 없어 순서를 복원하지 않는다. 그 캐럿 하나만 잃는다. 보기 기록 스키마는 바꾸지 않았다.
+- 시험 표적: `window::window_tabs_test::rectangle_set_test::n015_stale_rectangle_set_does_not_return_for_a_zero_byte_body_click`(기존 시험을 `exercise_stale_rectangle_set(head)`로 나눔).
+
+### 7·8. 그룹 자식 순서 확장 (N015)
+
+- 기록 `group-child-order.json`의 고르기 항목에 선택 필드 `nested`(중첩 그룹 안 자식), `shape`(도형으로 고른 자식)를 더했다. 둘 다 없을 때 직렬화하지 않아 직속 글 자식만 고른 기록은 이전 바이트와 같다. 새 필드가 있는 기록은 이전 실행기가 읽지 않는다(`deny_unknown_fields`). 같은 자식을 글과 도형으로 두 번 고르면 거절한다.
+- 미리보기 고르기는 `GroupChildHit { Text(GroupTextHit), Shape(DirectGroupShapeHit) }`로 바뀌었다. Ctrl+클릭은 글 런 적중을 먼저 보고, 없으면 도형 적중을 쓴다. 재열기 때 각 지점을 같은 방식으로 다시 적중한다.
+- **엔진 패치**: `engine/patches/z×226-n015-gchild.patch`. 고정 엔진은 글상자가 있는 직속 그룹 사각형에만 출처 표시를 달아 글 없는 도형을 적중할 수 없었다. 패치는 `RenderNode::direct_group_child_source`를 더하고 `shape_layout.rs`에서 루트 그룹의 모든 직속 자식(종류 무관)에 붙인다. `render_tree.rs`·`shape_layout.rs`를 고치는 기존 패치는 z가 168개 이하라 이 패치가 뒤에 적용된다. LF, 끝 공백 없음. `git apply --check`는 돌리지 않았다.
+- 래퍼 `rhwp/group_shape_hit.rs::direct_group_shape_hit`, 앱 사슬(`DocumentReads` 기본 `None` → `RhwpWrap` → `Host` → `Jueony`).
+- 시험 표적: `view_preferences::group_child_order::tests::n015_group_child_order_keeps_nested_children_apart_from_direct_ones`, `...::n015_group_child_order_keeps_shape_picked_children`, 엔진 `rhwp::group_shape_hit::tests::n015_direct_group_children_are_hit_with_or_without_text_in_both_formats`(패치 적용 필요). 기존 `n015_group_children_keep_ctrl_click_order_across_reopen` 회귀.
+
+### 9·10. 미착수와 이유
+
+- **회전 글상자 화면 캐럿(9)**: 래퍼의 쪽 글 런 투영이 `run.rotation == 0.0`만 받아 회전 글상자의 글 런이 쪽에 없다. 캐럿을 그리려면 회전 런 투영, 렌더러의 회전 캐럿, TSF 회전 기하, 회전 글상자 직접 입력이 함께 필요하다. 이번 차수에서는 하지 않았다.
+- **세 단계 이상 중첩 그룹(10)**: 고정 엔진의 중첩 출처 표시는 루트 그룹 바로 아래 그룹 하나와 그 안의 사각형 하나(`[child, 0]`, 그룹 수준 1·2)에만 붙는다. 더 깊은 경로를 표시하려면 `shape_layout.rs`의 재귀 그룹 배치에 경로를 전달하는 엔진 패치가 필요하다. 그 뒤에 래퍼 적중·보기 기록(현재 두 칸 경로)·대화상자를 늘려야 한다.
+- 외부 환경 항목(정규 설치본 게시 Win32 5, 한글 2024 비교)은 그대로 외부 환경이 필요하다.
+
+### 4차에서 만진 공유 파일
+
+`engine/rhwp-wrap/src/lib.rs`(`DirectGroupShapeHit`, `Document::direct_group_shape_hit`), `engine/rhwp-wrap/src/rhwp.rs`(모듈 선언 1줄), `engine/rhwp-wrap/src/rhwp/objects.rs`(캡션 문단 수 범위 1줄·시험), `engine/patches/`(새 패치 1개), `apps/editor-native/src/domain/model.rs`(`DirectGroupShapeHit`), `lib.rs`(내보내기 1줄), `contracts_queries.rs`(기본 메서드 1개), `adapters/rhwp_wrap.rs`, `adapters/engine_queries.rs`, `host.rs`, `jueony.rs`, `recovery.rs`, `story_dialog.rs`(함수 1개), `preview.rs`(필드 1개 추가·1개 형 변경, 모듈 선언 2개, 복구 사슬 2곳, 조건 2곳), `window_document_view.rs`(`DocumentViewBinding` 필드 1개와 리터럴 2곳, 저장 경로 2줄), `window_paint.rs`(1줄), `window_object_commands.rs`(직속 그룹 편집 대화상자, 셀 분기 3줄), `window_rectangle_set_test.rs`. `DocumentViewBinding`을 필드로 나열해 만드는 다른 코드는 `ordered_restore: RefCell::new(None)`을 넣어야 한다.

@@ -146,6 +146,13 @@ impl DocumentReads for RhwpWrap {
     }
 
     #[cfg(windows)]
+    fn direct_group_shape_hit(
+        &self, document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        RhwpWrap::direct_group_shape_hit(document, page, x, y)
+    }
+
+    #[cfg(windows)]
     fn nested_group_text_view(
         &self, document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)> {

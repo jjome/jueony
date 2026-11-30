@@ -1468,10 +1468,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.engine().extended_root_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
-    pub(crate) fn page_cell_footnote_view(
+    pub(crate) fn page_cell_footnote_views(
         &self, version: DocumentVersion, page: u32,
-    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError> {
-        self.engine().page_cell_footnote_view(self.current_document(version)?.document(), page)
+    ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError> {
+        self.engine().page_cell_footnote_views(self.current_document(version)?.document(), page)
     }
 
     pub(crate) fn four_paragraph_footnote_view(

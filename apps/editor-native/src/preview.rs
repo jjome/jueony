@@ -1437,14 +1437,18 @@ impl Preview {
             .then_some((self.version, page, owner, text, styles))
     }
 
-    /// Reads the only footnote drawn on the displayed page when a direct table
-    /// cell owns it, with its drawn number and each paragraph's format digest.
+    /// Reads a footnote of a direct table cell drawn on the displayed page,
+    /// with its drawn number and each paragraph's format digest: the one in
+    /// the caret's cell, otherwise the only cell footnote on the page. Every
+    /// footnote on the page must be drawn whole.
     pub(crate) fn cell_footnote_view(
         &self,
     ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        use jueony_editor_native::note_editing::CellFootnoteView;
         let page = self.page()?.index;
-        let view = self.editor.page_cell_footnote_view(self.version, page).ok()?;
-        Some((self.version, page, view))
+        let views = self.editor.page_cell_footnote_views(self.version, page).ok()?;
+        let caret = self.cell_focus.as_ref().map(|focus| focus.caret.paragraph);
+        Some((self.version, page, CellFootnoteView::choose(views, caret)?))
     }
 
     pub(crate) fn header_footer_for_deletion(

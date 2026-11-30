@@ -297,47 +297,10 @@ impl EngineDocument {
     fn grouped_root_footnote_view(
         &self, page: u32, address: BodyNoteAddress, counts: std::ops::RangeInclusive<usize>,
     ) -> Result<String, BodyNoteError> {
-        let unsupported = BodyNoteError::UnsupportedContent;
-        let core = &self.core;
-        let count = (0..=MAX_PAGE_FOOTNOTE_GROUP)
-            .find(|&slot| core.get_page_footnote_info_native(page, slot).is_err())
-            .ok_or(unsupported)?;
-        if count < 2 {
-            return Err(unsupported);
-        }
-        let owners = (0..count)
-            .map(|slot| page_root_footnote_owner(core, page, slot))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| unsupported)?;
-        if owners.iter().enumerate().any(|(index, owner)| owners[..index].contains(owner)) {
-            return Err(unsupported);
-        }
-        let selected = owners.iter().position(|&owner| owner == address).ok_or(unsupported)?;
-        let mut sources = Vec::with_capacity(count);
-        let mut numbers = Vec::with_capacity(count);
-        let mut markers = Vec::with_capacity(count);
-        for (slot, &owner) in owners.iter().enumerate() {
-            let range = if slot == selected { counts.clone() } else { 1..=MAX_FOOTNOTE_VIEW_PARAGRAPHS };
-            let (source, marker, number) = self.root_footnote_source(page, owner, None, range)
-                .map_err(|error| if slot == selected { error } else { unsupported })?;
-            if numbers.contains(&number) || markers.contains(&marker) {
-                return Err(unsupported);
-            }
-            sources.push(source);
-            numbers.push(number);
-            markers.push(marker);
-        }
-        let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        let labels: Vec<String> = numbers.iter().map(|number| format!("{number})")).collect();
-        let models: Vec<(&[&str], &str)> = sources.iter().zip(&labels)
-            .map(|(source, label)| (source.as_slice(), label.as_str()))
-            .collect();
-        if !root_body_note_markers_match_numbers(&paint.root, &owners, &numbers)
-            || !footnote_paint_matches_model_list(&paint.root, &models, true)
-        {
-            return Err(unsupported);
-        }
-        Ok(sources[selected].join("\r\n"))
+        self.page_footnotes(page, Some((address, counts)))?.iter().find_map(|note| match note {
+            PageFootnote::Body { owner, source, .. } if *owner == address => Some(source.join("\r\n")),
+            _ => None,
+        }).ok_or(BodyNoteError::UnsupportedContent)
     }
 
     pub(crate) fn three_paragraph_footnote_view(
@@ -373,12 +336,98 @@ impl EngineDocument {
     /// are joined by CRLF and each paragraph's format digest is returned.
     pub(crate) fn page_cell_footnote_view(&self, page: u32) -> Result<crate::CellFootnoteView, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let core = &self.core;
-        if core.get_page_footnote_info_native(page, 1).is_ok() {
+        if self.core.get_page_footnote_info_native(page, 1).is_ok() {
             return Err(unsupported);
         }
+        let Ok([view]) = <[_; 1]>::try_from(self.page_cell_footnote_views(page)?) else { return Err(unsupported) };
+        Ok(view)
+    }
+
+    /// Reads every footnote of a direct table cell drawn on `page`, in page
+    /// order, when the page's footnotes, of cells or of the body, are one to
+    /// sixteen plain notes drawn whole and in order with their own numbers.
+    pub(crate) fn page_cell_footnote_views(&self, page: u32) -> Result<Vec<crate::CellFootnoteView>, BodyNoteError> {
+        Ok(self.page_footnotes(page, None)?.into_iter().filter_map(|note| match note {
+            PageFootnote::Cell(cell) => Some(crate::CellFootnoteView {
+                cell: cell.cell, control: cell.control, number: cell.number,
+                text: cell.source.join("\r\n"), style_fingerprints: cell.styles,
+            }),
+            PageFootnote::Body { .. } => None,
+        }).collect())
+    }
+
+    /// Checks every footnote drawn on `page`: one to sixteen root footnotes or
+    /// footnotes of direct table cells, each a plain note of one to sixteen
+    /// paragraphs with its own number, its own owner and body marker, painted
+    /// whole and in page order. `selected` names a root footnote that must be
+    /// on the page with a paragraph count in its range; its own errors are kept.
+    fn page_footnotes(
+        &self, page: u32, selected: Option<(BodyNoteAddress, std::ops::RangeInclusive<usize>)>,
+    ) -> Result<Vec<PageFootnote<'_>>, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let core = &self.core;
+        let count = (0..=MAX_PAGE_FOOTNOTE_GROUP)
+            .find(|&slot| core.get_page_footnote_info_native(page, slot).is_err())
+            .ok_or(unsupported)?;
+        if count == 0 {
+            return Err(unsupported);
+        }
+        let mut notes = Vec::with_capacity(count);
+        for slot in 0..count {
+            let note = match page_root_footnote_owner(core, page, slot) {
+                Ok(owner) => {
+                    let chosen = selected.as_ref().filter(|(address, _)| *address == owner);
+                    let range = chosen.map_or(1..=MAX_FOOTNOTE_VIEW_PARAGRAPHS, |(_, counts)| counts.clone());
+                    let (source, marker, number) = self.root_footnote_source(page, owner, None, range)
+                        .map_err(|error| if chosen.is_some() { error } else { unsupported })?;
+                    PageFootnote::Body { owner, marker, source, number }
+                }
+                Err(_) => PageFootnote::Cell(self.page_cell_footnote_source(page, slot)?),
+            };
+            notes.push(note);
+        }
+        let numbers: Vec<u16> = notes.iter().map(PageFootnote::number).collect();
+        let mut owners = Vec::new();
+        let mut markers = Vec::new();
+        let mut body_numbers = Vec::new();
+        let mut cells = Vec::new();
+        for note in &notes {
+            match note {
+                PageFootnote::Body { owner, marker, number, .. } => {
+                    owners.push(*owner);
+                    markers.push(*marker);
+                    body_numbers.push(*number);
+                }
+                PageFootnote::Cell(cell) => cells.push((cell.cell, cell.control)),
+            }
+        }
+        if !distinct(&numbers) || !distinct(&owners) || !distinct(&markers) || !distinct(&cells)
+            || selected.as_ref().is_some_and(|(address, _)| !owners.contains(address))
+        {
+            return Err(unsupported);
+        }
+        let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        let labels: Vec<String> = numbers.iter().map(|number| format!("{number})")).collect();
+        let models: Vec<(&[&str], &str)> = notes.iter().zip(&labels)
+            .map(|(note, label)| (note.source(), label.as_str()))
+            .collect();
+        // Cell markers lie inside table nodes, which the body marker walk does not enter.
+        if (!owners.is_empty() && !root_body_note_markers_match_numbers(&paint.root, &owners, &body_numbers))
+            || !footnote_paint_matches_model_list(&paint.root, &models, true)
+        {
+            return Err(unsupported);
+        }
+        Ok(notes)
+    }
+
+    /// Checks the footnote in `slot` of `page` as a plain note of one to
+    /// sixteen paragraphs owned by a paragraph of a direct, unmerged,
+    /// unprotected table cell and drawn whole on that page.
+    fn page_cell_footnote_source(&self, page: u32, slot: usize) -> Result<CellNoteSource<'_>, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let core = &self.core;
         let Some((section, paragraph, control, cell_index, cell_paragraph, cell_control, number, whole)) =
-            core.page_cell_footnote_source_native(page, 0).map_err(|_| unsupported)?
+            core.page_cell_footnote_source_native(page, slot).map_err(|_| unsupported)?
         else {
             return Err(unsupported);
         };
@@ -419,16 +468,12 @@ impl EngineDocument {
         }
         let styles = paragraphs.iter().map(|paragraph| plain_style(paragraph, &model.doc_info))
             .collect::<Option<Vec<_>>>().ok_or(unsupported)?;
-        let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !footnote_paint_matches_models(&paint.root, [(&source, &format!("{number})"))], true) {
-            return Err(unsupported);
-        }
-        Ok(crate::CellFootnoteView {
+        Ok(CellNoteSource {
             cell: crate::CellParagraph { table: table_address, row: listed.row, column: listed.col, paragraph: cell_paragraph },
             control: cell_control,
             number,
-            text: source.join("\r\n"),
-            style_fingerprints: styles,
+            source,
+            styles,
         })
     }
 
@@ -631,8 +676,43 @@ const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
 const FOOTNOTE_VIEW_MAX_UTF16: usize = 4096;
 /// Most paragraphs a read-only root footnote view reads, as in text box stories.
 const MAX_FOOTNOTE_VIEW_PARAGRAPHS: usize = 16;
-/// Most root footnotes one page may carry when a note is read among others.
+/// Most footnotes one page may carry when a note is read among others.
 const MAX_PAGE_FOOTNOTE_GROUP: usize = 16;
+
+/// A plain footnote of a direct table cell drawn whole on a page.
+struct CellNoteSource<'a> {
+    cell: crate::CellParagraph,
+    control: usize,
+    number: u16,
+    source: Vec<&'a str>,
+    styles: Vec<[u8; 32]>,
+}
+
+/// One footnote drawn on a page, checked for a read-only view.
+enum PageFootnote<'a> {
+    Body { owner: BodyNoteAddress, marker: TextPosition, source: Vec<&'a str>, number: u16 },
+    Cell(CellNoteSource<'a>),
+}
+
+impl PageFootnote<'_> {
+    fn number(&self) -> u16 {
+        match self {
+            Self::Body { number, .. } => *number,
+            Self::Cell(cell) => cell.number,
+        }
+    }
+
+    fn source(&self) -> &[&str] {
+        match self {
+            Self::Body { source, .. } => source,
+            Self::Cell(cell) => &cell.source,
+        }
+    }
+}
+
+fn distinct<T: PartialEq>(keys: &[T]) -> bool {
+    keys.iter().enumerate().all(|(index, key)| !keys[..index].contains(key))
+}
 // The pinned renderer uses this base for the first paragraph of each footnote.
 const FIRST_FOOTNOTE_PARAGRAPH: usize = usize::MAX - 2000;
 

@@ -25,27 +25,72 @@ fn two_paragraph_footnote(format_seed: &[u8]) -> Control {
     core.document().sections[0].paragraphs[0].controls[control].clone()
 }
 
-/// A body table of one row whose cells each own a copy of `note`.
+/// A body table of one row whose cells each own a copy of `note`, numbered
+/// from 1 in cell order.
 fn table_with_cell_notes(format_seed: &[u8], note: &Control, columns: u16, protect_first: bool) -> (rhwp::model::document::Document, rhwp_wrap::TableAddress) {
     let mut document = open_document(format_seed).unwrap();
     let position = TextPosition { paragraph: BODY, byte: 0 };
     let table = document.insert_table_with_width(position, 1, columns, PageLength(20_000)).unwrap().table;
     let bytes = document.encode(DocumentFormat::Hwp).unwrap();
     let mut model = DocumentCore::from_bytes(&bytes).unwrap().document().clone();
-    let Control::Table(table_control) = &mut model.sections[0].paragraphs[0].controls[table.control]
+    put_cell_notes(&mut model, table, note, protect_first, 1);
+    (model, table)
+}
+
+/// Puts a copy of `note` in the first paragraph of each cell of `table`,
+/// numbered from `first_number` in cell order.
+fn put_cell_notes(
+    model: &mut rhwp::model::document::Document, table: rhwp_wrap::TableAddress, note: &Control, protect_first: bool,
+    first_number: u16,
+) {
+    let Control::Table(table_control) = &mut model.sections[0].paragraphs[table.anchor.paragraph].controls[table.control]
     else { panic!("table fixture") };
     if protect_first {
         table_control.cells[0].set_cell_protect(true);
     }
-    for cell in &mut table_control.cells {
+    for (index, cell) in table_control.cells.iter_mut().enumerate() {
+        let mut numbered = note.clone();
+        let Control::Footnote(footnote) = &mut numbered else { panic!("footnote fixture") };
+        footnote.number = first_number + u16::try_from(index).unwrap();
         let host = &mut cell.paragraphs[0];
-        host.controls.push(note.clone());
+        host.controls.push(numbered);
         host.ctrl_data_records.push(None);
         host.char_count += 8;
         host.control_mask |= 1 << 0x11;
         host.has_para_text = true;
     }
+}
+
+/// A body paragraph with a two-paragraph footnote numbered 1, followed by a
+/// paragraph holding a one-cell table whose cell owns a copy of `note` numbered 2.
+fn body_note_beside_cell_note(format_seed: &[u8], note: &Control) -> (rhwp::model::document::Document, rhwp_wrap::TableAddress) {
+    const TEXT: &str = "본문 표시 위치";
+    let mut core = DocumentCore::from_bytes(format_seed).unwrap();
+    core.insert_text_native(0, 0, 0, TEXT).unwrap();
+    core.split_paragraph_native(0, 0, TEXT.chars().count(), None).unwrap();
+    let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, 0, 2).unwrap()).unwrap();
+    let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+    core.insert_text_in_footnote_native(0, 0, control, 0, 2, "가🙂다").unwrap();
+    core.split_paragraph_in_footnote_native(0, 0, control, 0, NOTE_FIRST.chars().count() + 1, None).unwrap();
+    core.insert_text_in_footnote_native(0, 0, control, 1, 0, SECOND).unwrap();
+    let mut document = open_document(&serialize_hwp(core.document()).unwrap()).unwrap();
+    let position = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: 0 };
+    let table = document.insert_table_with_width(position, 1, 1, PageLength(20_000)).unwrap().table;
+    let bytes = document.encode(DocumentFormat::Hwp).unwrap();
+    let mut model = DocumentCore::from_bytes(&bytes).unwrap().document().clone();
+    put_cell_notes(&mut model, table, note, false, 2);
     (model, table)
+}
+
+/// Writes a fixture for the Win32 cell footnote tests when the export folder is named.
+fn export_fixture(name: &str, bytes: &[u8]) {
+    use std::io::Write;
+    let Some(directory) = std::env::var_os("JUEONY_G099_CELL_FOOTNOTE_FIXTURES") else { return };
+    let directory = std::path::PathBuf::from(directory);
+    assert!(directory.is_absolute() && directory.is_dir());
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(directory.join(name)).unwrap();
+    file.write_all(bytes).unwrap();
+    file.sync_all().unwrap();
 }
 
 fn saved(model: &rhwp::model::document::Document, format: DocumentFormat) -> Vec<u8> {
@@ -72,6 +117,45 @@ fn g099_two_paragraph_footnote_in_a_direct_cell_is_read_with_its_cell_in_both_fo
         assert_eq!(view.style_fingerprints.len(), 2);
         assert_eq!(reopened.page_cell_footnote_view(1), Err(BodyNoteError::UnsupportedContent));
         assert_eq!(reopened.encode(format).unwrap(), before);
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        export_fixture(&format!("cell-two-paragraph-note.{extension}"), &before);
+    }
+}
+
+/// Footnotes of two cells on one page, and a cell footnote beside a body
+/// footnote, are read by owner in page order; the sole-note read refuses both.
+#[test]
+fn g099_cell_footnotes_sharing_a_page_are_read_by_owner_in_both_formats() {
+    let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
+    let note = two_paragraph_footnote(&format_seed);
+    let text = [NOTE_FIRST, SECOND].join("\r\n");
+    let (pair, pair_table) = table_with_cell_notes(&format_seed, &note, 2, false);
+    let (mixed, mixed_table) = body_note_beside_cell_note(&format_seed, &note);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let document = open_document(&saved(&pair, format)).unwrap();
+        let before = document.encode(format).unwrap();
+        let views = document.page_cell_footnote_views(0).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        assert_eq!(views.iter().map(|view| (view.cell, view.control, view.number)).collect::<Vec<_>>(), vec![
+            (CellParagraph { table: pair_table, row: 0, column: 0, paragraph: 0 }, 0, 1),
+            (CellParagraph { table: pair_table, row: 0, column: 1, paragraph: 0 }, 0, 2),
+        ]);
+        assert!(views.iter().all(|view| view.text == text && view.style_fingerprints.len() == 2));
+        assert_eq!(document.page_cell_footnote_view(0), Err(BodyNoteError::UnsupportedContent));
+        assert_eq!(document.page_cell_footnote_views(1), Err(BodyNoteError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), before);
+        export_fixture(&format!("cell-pair-notes.{extension}"), &before);
+
+        let document = open_document(&saved(&mixed, format)).unwrap();
+        let before = document.encode(format).unwrap();
+        let [view] = <[_; 1]>::try_from(document.page_cell_footnote_views(0).unwrap()).unwrap();
+        assert_eq!((view.cell, view.control, view.number, view.text.as_str()),
+            (CellParagraph { table: mixed_table, row: 0, column: 0, paragraph: 0 }, 0, 2, text.as_str()));
+        let body = document.body_notes(BODY).unwrap().into_iter()
+            .find(|note| note.kind == BodyNoteKind::Footnote && note.paragraph == 0).unwrap();
+        assert_eq!(document.two_paragraph_footnote_view(0, body), Ok(Some(text.clone())));
+        assert_eq!(document.page_cell_footnote_view(0), Err(BodyNoteError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), before);
     }
 }
 

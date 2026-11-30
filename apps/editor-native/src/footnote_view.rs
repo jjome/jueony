@@ -1129,6 +1129,26 @@ mod tests {
     }
 
     #[test]
+    fn g099_cell_footnote_view_opens_the_caret_cell_note_or_the_only_one() {
+        use crate::note_editing::CellFootnoteView;
+        let (left, right) = (cell_footnote(0, 0, " 왼쪽"), cell_footnote(1, 0, " 오른쪽"));
+        let lower = CellFootnoteView { cell: crate::CellParagraph { paragraph: 2, ..left.cell }, ..left.clone() };
+        let all = || vec![left.clone(), right.clone(), lower.clone()];
+        // Without a caret in a cell, several cell notes leave the choice open.
+        assert_eq!(CellFootnoteView::choose(all(), None), None);
+        assert_eq!(CellFootnoteView::choose(all(), Some(right.cell)), Some(right.clone()));
+        // The caret's own paragraph wins over an earlier note in the same cell.
+        assert_eq!(CellFootnoteView::choose(all(), Some(lower.cell)), Some(lower.clone()));
+        let empty_paragraph = crate::CellParagraph { paragraph: 1, ..left.cell };
+        assert_eq!(CellFootnoteView::choose(all(), Some(empty_paragraph)), Some(left.clone()));
+        let elsewhere = crate::CellParagraph { column: 5, ..left.cell };
+        assert_eq!(CellFootnoteView::choose(all(), Some(elsewhere)), None);
+        assert_eq!(CellFootnoteView::choose(vec![right.clone()], Some(elsewhere)), Some(right.clone()));
+        assert_eq!(CellFootnoteView::choose(vec![right.clone()], None), Some(right));
+        assert_eq!(CellFootnoteView::choose(Vec::new(), None), None);
+    }
+
+    #[test]
     fn g099_cell_footnote_records_are_kept_per_cell_owner_and_scope() {
         let root = tempfile::tempdir().unwrap();
         let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();

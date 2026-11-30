@@ -361,3 +361,44 @@
 - 표 셀 각주는 그 쪽의 유일한 각주일 때만 읽는다. 한 쪽에 셀 각주가 여럿이거나 셀 각주와 본문 각주가 섞이면 읽지 않는다.
 - 한 쪽에 각주가 17개 이상이거나 다음 쪽으로 이어지는 각주(조각)가 있으면 읽지 않는다.
 - `hangul_command_map.rs`의 "각주" 행에는 새 명령을 넣지 않았다. 공유 표이고, 그 행의 활성 조건(본문 캐럿)이 쪽 단위 보기와 맞지 않는다.
+
+## 5차
+
+통합 담당의 5차 요청에 대한 기록이다. 시작 전에 `claude/native-integration-20261201`을 합쳤다(`92963ad0e`까지). 빌드·테스트는 실행하지 않았다.
+
+### 표 셀 각주의 앱 연결 위치(4차 `6d9cb3d8a`에서 이미 끝남)
+
+4차에서 엔진 읽기(`f23c92a64`) 위에 앱 쪽 연결까지 마쳤고, 통합 브랜치에 들어가 있다. 연결 위치는 다음과 같다(5차에서 바뀐 이름 반영).
+
+- 계약과 어댑터: `contracts_queries.rs`의 `DocumentReads::page_cell_footnote_views` → `adapters/engine_queries.rs` → `adapters/rhwp_wrap.rs`의 `RhwpWrap::page_cell_footnote_views` → `host.rs` → `jueony.rs`의 `Jueony::page_cell_footnote_views`. 앱 값은 `note_editing::CellFootnoteView`다.
+- 미리보기: `preview.rs`의 `Preview::cell_footnote_view`가 지금 쪽의 셀 각주 하나를 고른다(아래 선택 규칙).
+- 메뉴: `document_menu.rs`의 `MenuCommand::ViewCellFootnote = 1973`("표 셀 각주 보기", "표 셀 미주 읽기" 다음). `window_menu_dispatch.rs`에서 `view_cell_footnote`로 보낸다.
+- 보기 흐름: `window_document_view.rs`의 `WindowState::view_cell_footnote`. 대화상자는 `story_dialog.rs`의 `view_cell_footnote`(한 문단은 확인 창, 2–16문단은 문단 선택 창)다.
+- 기록·재시작 복원: `footnote_view.rs`의 `CellFootnoteSelection`과 `ViewPreferencesStore::load_cell_footnote`/`save_cell_footnote`. 셀 소유자마다 `…cell-footnote.s…-p…-t…-r…-c…-q…-n….json`에 저장한다.
+
+### 구현한 것
+
+- **같은 쪽의 다른 각주와 함께 있는 표 셀 각주(`dfb2616a8`).** 엔진 패치는 새로 만들지 않았다. 3차 패치의 `page_cell_footnote_source_native(page, footnote_index)`가 이미 쪽의 아무 각주 칸이나 받기 때문이다.
+  - 래퍼 `notes.rs`에서 4차의 본문 각주 묶음 검사와 셀 각주 검사를 `page_footnotes` 하나로 합쳤다. 한 쪽의 각주 1–16개가 본문 각주이거나 직접 표 셀 각주이고, 저마다 1–16문단의 평문이고, 번호·소유자·본문 표시 위치가 서로 다르고, 각주 영역에 쪽 순서대로 온전히 그려졌을 때만 읽는다.
+  - 셀 각주의 본문 표시는 표 노드 안에 있어 본문 표시 대조가 들어가지 않는다. 그래서 셀 각주만 있는 쪽은 4차와 같이 각주 영역 대조만 한다.
+  - 새 엔진 함수 `Document::page_cell_footnote_views(page)`가 그 쪽의 셀 각주를 쪽 순서대로 모두 돌려준다. 기존 `page_cell_footnote_view(page)`(그 쪽의 유일한 각주)는 그대로 두고 새 함수 위에 얹었다.
+  - 본문 각주 보기(두·세·네·5–16문단)도 같은 쪽에 셀 각주가 있으면 이제 읽는다.
+  - 앱 계약은 4차의 `page_cell_footnote_view`(유일한 각주)를 `page_cell_footnote_views`(목록)로 **바꿨다**. 이 세션이 4차에 추가한 메서드이고 구현체는 `RhwpWrap` 하나다.
+- **선택 규칙(`41f0d7db0`).** `CellFootnoteView::choose`는 캐럿이 든 셀 문단의 각주를 먼저 고르고, 없으면 캐럿이 든 셀의 첫 각주, 그것도 없으면 그 쪽의 유일한 셀 각주를 고른다. 캐럿 없이 셀 각주가 여럿이면 열지 않고 안내한다. 각주만 든 셀 문단에는 캐럿이 들어가지 못할 수 있어 같은 셀의 다른 문단도 받도록 했다.
+- **Win32 메뉴 시험(`6c1ca102e`).** `window_cell_footnote_view_test.rs`(`window_footnote_test`의 하위 모듈, 선언 한 줄)를 추가했다. 엔진 시험이 `JUEONY_G099_CELL_FOOTNOTE_FIXTURES` 폴더에 `cell-two-paragraph-note.{hwp,hwpx}`와 `cell-pair-notes.{hwp,hwpx}`를 내보내면, 앱 시험이 다음을 확인한다.
+  - 메뉴로 연 대화상자에서 고른 방향 있는 범위가 저장되고, 취소는 기록을 바꾸지 않는다.
+  - 프로세스를 다시 띄운 뒤 같은 범위가 복원되고, 같은 바이트의 다른 파일은 기록을 물려받지 않는다.
+  - 셀 각주 둘이 있는 쪽에서 캐럿이 셀에 없으면 대화상자를 열지 않는다.
+  - 원본 파일은 바뀌지 않는다.
+
+### 작성·변경한 테스트(합본 빌드 표적)
+
+- 엔진(`tests/cell_footnote_view.rs`): `g099_cell_footnotes_sharing_a_page_are_read_by_owner_in_both_formats`(셀 둘, 본문 각주 + 셀 각주). 기존 두 시험에는 원본 내보내기와 셀별 번호(1, 2) 부여를 붙였다. 셀 둘 거부 단언은 유일한 각주 함수에 대해서는 그대로다.
+- 앱(footnote_view.rs): `g099_cell_footnote_view_opens_the_caret_cell_note_or_the_only_one`
+- 앱(Win32, `#[ignore]`): `g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats`와 자식 프로세스용 `g099_cell_footnote_restart_probe`. 실행 순서는 엔진 시험을 `JUEONY_G099_CELL_FOOTNOTE_FIXTURES`(빈 절대 경로 폴더)와 함께 먼저 돌리고, 같은 변수로 앱 시험을 `--ignored`로 돌리는 것이다.
+
+### 남은 것
+
+- 캐럿을 셀 각주가 있는 셀에 둔 상태의 Win32 시험은 쓰지 않았다. 각주만 든 셀 문단에 시험용으로 캐럿을 넣는 공개 훅이 `model-loopback-tests` 기능에만 있다. 선택 규칙 자체는 단위 시험으로 확인한다.
+- 한 쪽에 각주가 17개 이상이거나, 다음 쪽으로 이어지는 각주(조각)나 글상자 안 각주가 있으면 읽지 않는다.
+- `hangul_command_map.rs`의 "각주" 행에는 새 명령을 넣지 않았다(4차와 같은 이유).

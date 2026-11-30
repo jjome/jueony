@@ -47,8 +47,8 @@ impl Editing<RhwpWrap> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |_, document| {
-            RhwpWrap::create_owned_body_character_style(document, range, name, link_selection)
+        self.record_change(document, |engine, document| {
+            crate::contracts::DocumentApprovals::create_owned_body_character_style(engine, document, range, name, link_selection)
         })
     }
 
@@ -62,8 +62,8 @@ impl Editing<RhwpWrap> {
             return Err(DocumentError::StaleVersion);
         }
         let source = self.engine.open(source_bytes)?;
-        self.record_change(document, |_, document| {
-            RhwpWrap::import_owned_character_style(document, &source, style, name)
+        self.record_change(document, |engine, document| {
+            crate::contracts::DocumentApprovals::import_owned_character_style(engine, document, &source, style, name)
         })
     }
 
@@ -76,8 +76,8 @@ impl Editing<RhwpWrap> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |_, document| {
-            RhwpWrap::import_owned_portable_character_style(document, styles, saved_format)
+        self.record_change(document, |engine, document| {
+            crate::contracts::DocumentApprovals::import_owned_portable_character_style(engine, document, styles, saved_format)
         })
     }
 }

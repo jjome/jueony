@@ -1598,7 +1598,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn header_footer_view(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
-        RhwpWrap::header_footer_view(self.current_document(version).ok()?.document(), page, address)
+        self.engine().header_footer_view(self.current_document(version).ok()?.document(), page, address)
     }
 
     #[cfg(windows)]

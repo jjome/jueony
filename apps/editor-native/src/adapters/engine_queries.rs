@@ -89,6 +89,12 @@ impl DocumentReads for RhwpWrap {
         RhwpWrap::header_footer_form(document, page, address)
     }
 
+    fn header_footer_view(
+        &self, document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        RhwpWrap::header_footer_view(document, page, address)
+    }
+
     fn comparison_source_sum_table<'a>(
         &self, document: &'a Document, max_cells: usize,
     ) -> Option<crate::model::ComparisonSumTable<'a>> {
@@ -346,6 +352,25 @@ impl crate::contracts::DocumentApprovals for RhwpWrap {
         shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
     ) -> Option<crate::contracts::InlinePngPlacementProof> {
         RhwpWrap::prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
+    }
+
+    fn create_owned_body_character_style(
+        &self, document: &mut Document, range: TextRange, name: &str, link_selection: bool,
+    ) -> Result<u8, DocumentError> {
+        RhwpWrap::create_owned_body_character_style(document, range, name, link_selection)
+    }
+
+    fn import_owned_character_style(
+        &self, document: &mut Document, source: &Document, style: u8, name: &str,
+    ) -> Result<u8, DocumentError> {
+        RhwpWrap::import_owned_character_style(document, source, style, name)
+    }
+
+    #[cfg(windows)]
+    fn import_owned_portable_character_style(
+        &self, document: &mut Document, styles: &crate::model::PortableStyles, saved_format: Option<DocumentFormat>,
+    ) -> Result<u8, DocumentError> {
+        RhwpWrap::import_owned_portable_character_style(document, styles, saved_format)
     }
 
     fn set_character_style_definition(

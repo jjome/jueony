@@ -76,6 +76,11 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)>;
 
+    /// The text and paragraph style fingerprints of a header or footer shown on a page.
+    fn header_footer_view(
+        &self, document: &Self::Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)>;
+
     /// The single direct table and its stored SUM fields, read for a version comparison.
     fn comparison_source_sum_table<'a>(
         &self, document: &'a Self::Document, max_cells: usize,
@@ -294,6 +299,23 @@ pub(crate) trait DocumentApprovals: DocumentEngine {
         &self, saved: &[u8], format: super::DocumentFormat, owner: crate::BodyObjectAddress,
         shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
     ) -> Option<InlinePngPlacementProof>;
+
+    /// Creates a character style from a uniform body selection on a character-shape record of its own.
+    fn create_owned_body_character_style(
+        &self, document: &mut Self::Document, range: crate::TextRange, name: &str, link_selection: bool,
+    ) -> Result<u8, DocumentError>;
+
+    /// Imports a character style from another open document onto a record of its own.
+    fn import_owned_character_style(
+        &self, document: &mut Self::Document, source: &Self::Document, style: u8, name: &str,
+    ) -> Result<u8, DocumentError>;
+
+    /// Imports a checked portable character style onto a record of its own.
+    #[cfg(windows)]
+    fn import_owned_portable_character_style(
+        &self, document: &mut Self::Document, styles: &crate::model::PortableStyles,
+        saved_format: Option<super::DocumentFormat>,
+    ) -> Result<u8, DocumentError>;
 
     /// Changes an owned character style definition and its linked text in one engine edit.
     fn set_character_style_definition(

@@ -44,7 +44,7 @@ impl TemplateScope {
             Some(directory) => directory,
             None => profile.existing()?.ok_or(missing)?,
         };
-        let workspaces = WorkspaceStore::open(&directory)?;
+        let workspaces = WorkspaceSession::store_at(&directory)?;
         let state = workspaces.state();
         let workspace = state.active_workspace().ok_or(missing)?;
         let workspace_name = state.workspace(workspace).ok_or(missing)?.name().to_owned();
@@ -57,7 +57,7 @@ impl TemplateScope {
 
     fn templates(&self) -> std::result::Result<Vec<BusinessTemplate>, TemplateError> {
         Ok(match self.location.existing()? {
-            Some(directory) => BusinessTemplateStore::open(&directory)?.list(self.workspace)?,
+            Some(directory) => WorkspaceSession::business_template_store_at(&directory)?.list(self.workspace)?,
             None => Vec::new(),
         })
     }
@@ -84,7 +84,7 @@ impl TemplateScope {
     fn publish<T>(
         &mut self, change: impl FnOnce(&BusinessTemplateStore) -> std::result::Result<T, BusinessTemplateError>,
     ) -> std::result::Result<T, TemplateError> {
-        let store = BusinessTemplateStore::open(&self.location.ensure()?)?;
+        let store = WorkspaceSession::business_template_store_at(&self.location.ensure()?)?;
         self.guarded(|| Ok(change(&store)?))
     }
 }
@@ -293,8 +293,8 @@ impl WindowState {
         let Some(macro_directory) = scope.location.with_area(ProfileArea::MacroDefinitions).existing()? else {
             return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));
         };
-        let macros = jueony_editor_native::macro_store::MacroStore::open(&macro_directory)?;
-        let templates = BusinessTemplateStore::open(&scope.location.ensure()?)?;
+        let macros = WorkspaceSession::macro_store_at(&macro_directory)?;
+        let templates = WorkspaceSession::business_template_store_at(&scope.location.ensure()?)?;
         let import = MacroFormImport::preview(&templates, &macros, scope.workspace)?;
         if import.rows().is_empty() {
             return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));

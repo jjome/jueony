@@ -9,7 +9,7 @@ use std::{cell::Cell, path::Path};
 
 use super::{HWND, ProfileArea, WindowState};
 use crate::document_tabs::DocumentTabId;
-use jueony_editor_native::workspaces::{MAX_OPEN_TABS, OpenTabList, OpenTabStore, WorkspaceId, WorkspaceStore};
+use jueony_editor_native::workspaces::{MAX_OPEN_TABS, OpenTabList, OpenTabStore, WorkspaceId};
 
 thread_local! {
     /// Tab changes made while reopening are recorded once, at the end.
@@ -20,8 +20,8 @@ impl WindowState {
     fn open_tabs_store(&self) -> Option<(OpenTabStore, WorkspaceId)> {
         let profile = self.view_profile.try_borrow().ok()?.clone()?;
         let directory = profile.with_area(ProfileArea::Workspaces).existing().ok().flatten()?;
-        let workspace = WorkspaceStore::open(&directory).ok()?.state().active_workspace()?;
-        Some((OpenTabStore::open(&directory, workspace).ok()?, workspace))
+        let workspace = crate::workspace_session::WorkspaceSession::store_at(&directory).ok()?.state().active_workspace()?;
+        Some((crate::workspace_session::WorkspaceSession::open_tab_store_at(&directory, workspace).ok()?, workspace))
     }
 
     /// Saved documents of `workspace` in tab order, and the active one.

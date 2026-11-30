@@ -154,6 +154,25 @@ impl WorkspaceSession {
         Ok(MacroStore::open(&location.ensure()?)?)
     }
 
+    /// The macro store in a macro definition folder that the caller already resolved.
+    pub(crate) fn macro_store_at(directory: &std::path::Path) -> Result<MacroStore, MacroStoreError> {
+        MacroStore::open(directory)
+    }
+
+    /// The business template store in a template folder that the caller already resolved.
+    pub(crate) fn business_template_store_at(
+        directory: &std::path::Path,
+    ) -> Result<jueony_editor_native::business_template::BusinessTemplateStore, jueony_editor_native::business_template::BusinessTemplateError> {
+        jueony_editor_native::business_template::BusinessTemplateStore::open(directory)
+    }
+
+    /// The reopen list of one workspace in a workspace folder that the caller already resolved.
+    pub(crate) fn open_tab_store_at(
+        directory: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::workspaces::OpenTabStore, jueony_editor_native::workspaces::OpenTabsError> {
+        jueony_editor_native::workspaces::OpenTabStore::open(directory, workspace)
+    }
+
     /// Reads a manual recording exchange file for one workspace before the user approves it.
     pub(crate) fn preview_manual_macro_import(
         source: &std::path::Path, workspace: WorkspaceId,

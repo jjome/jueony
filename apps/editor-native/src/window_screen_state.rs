@@ -17,7 +17,7 @@ impl WindowState {
     fn screen_state_store(&self, create: bool) -> Option<ScreenStateStore> {
         let profile = self.view_profile.try_borrow().ok()?.clone()?;
         let directory = if create { profile.ensure().ok()? } else { profile.existing().ok().flatten()? };
-        ScreenStateStore::open(&directory).ok()
+        crate::preference_session::screen_state_at(&directory).ok()
     }
 
     /// Records the normal frame and maximized state when the window closes.

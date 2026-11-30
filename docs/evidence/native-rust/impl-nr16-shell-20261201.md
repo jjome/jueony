@@ -186,3 +186,63 @@
 
 - 셸 파일은 조립·화면 연결만 갖게 되었다. 하지만 완료 기준의 “UI의 DB·LLM·WASM 직접 호출 없음”은 코드를 옮기는 것만으로는 바뀌지 않는다. `window*.rs`에서 시험 파일만 빼고 파일 안의 시험 모듈은 포함해 세면, `WorkspaceStore::open` 63곳(18개 파일), `ViewPreferencesStore::open` 34곳, `ModelJob::` 18곳, `MacroStore::` 9곳에서 여전히 직접 호출한다. 이 호출들을 기존 `WorkspaceSession`·`ModelSession`·문서 세션 뒤로 옮기는 일이 R12의 다음 단계다. 각 영역 세션(NR-18, NR-21, NR-23)과 동시에 바꾸면 충돌이 크다.
 - 업무 전환·닫기·복구·포커스 흐름 유지는 합본 빌드에서 기존 시험으로 확인해야 한다. 이번에는 컴파일도 하지 않았다.
+
+위 2차 남은 것의 숫자는 3차에서 다시 셌다. 그때 쓴 줄 단위 검색은 파일 안 시험 모듈과 제품 코드를 가르지 못했다. 3차 절의 숫자가 제품 코드 기준이다.
+
+### 3차: 창 모듈의 저장소·모델 직접 호출을 세션 경계 뒤로
+
+통합 담당의 요청에 따라, 창 모듈이 저장소를 직접 열거나 AI 공급자 어댑터를 직접 만드는 곳을 세션 뒤로 옮겼다. 커밋은 호출 지점 하나 또는 모듈 하나씩 나누었다. 커밋마다 바로 앞에서 `claude/native-integration-20261201`을 합쳤다. 빌드·시험은 하지 않았다.
+
+**셈 방법.** 줄 단위 검색은 파일 안 시험 모듈의 호출까지 세었다. 그래서 `#[cfg(...test...)]` 바로 다음 항목(`mod`·`fn` 등)을 중괄호 깊이로 따라가 시험 구간에서 빼는 검사로 바꾸었다. 문장에 붙은 `#[cfg(test)]`와 `not(...)`은 시험 구간으로 보지 않는다. 이 방법으로 3차 시작 커밋 `dc9108805`의 창 모듈(시험 파일 제외) 250개를 세었다. 제품 코드에는 저장소 직접 호출(`*Store::open`·`open_document`·`with_protected_original_policy`·`preview_*`) 63곳, `ModelJob::spawn_*` 19곳, 공급자 어댑터 생성 4곳이 있었다. 어댑터 4곳 중 1곳은 문장에 붙은 시험 설정 안의 시험용 전송이다. 2차에서 적은 숫자는 시험 코드가 섞인 값이다. 3차를 마친 뒤 같은 방법으로 세면 저장소 직접 호출은 5곳이다.
+
+**경계.**
+
+- [preference_session.rs](../../../apps/editor-native/src/preference_session.rs)(새 파일)이 보기 설정 저장소를 여는 유일한 곳이다. 저장소에는 보기 설정, 문서별 보기 상태, 창 위치가 있다. 한 번에 끝나는 읽기·저장은 값을 돌려준다(시작 보기, 새 문서 기본값, 자동 복구 일정, 채팅 영역 너비·표시, 최근·대표 글꼴, 날짜·시간 형식). 예상 개정을 읽고 대화상자를 거쳐 저장하는 흐름은 세션이 연 저장소를 받는다(`at`, `ensure`, `document`, `new_document_defaults_setting`, `common_snippets`, `screen_state_at`).
+- [workspace_session.rs](../../../apps/editor-native/src/workspace_session.rs)의 두 번째 `impl WorkspaceSession`이 업무 저장소와 업무에 딸린 저장소를 연다. 업무에 딸린 저장소는 매크로, 업무 양식, 다시 열 탭이다. 함수는 `store_at`, `existing_store`, `existing_active_workspace`, `ensured_active_workspace`, `guard_activation_snapshot`, `with_protected_original_policy`, `macro_store`, `macro_store_at`, `preview_manual_macro_import`, `preview_final_two_line_import`, `preview_macro_definition_export`, `business_template_store_at`, `open_tab_store_at`이다. 오류 타입은 원래 저장소 함수와 같아서 호출부의 `?`·`map_err`·`ok()`는 그대로다.
+- [model_port_router.rs](../../../apps/editor-native/src/model_port_router.rs)에 `hosted_text`를 더했다. Agent 루프가 창 코드에서 Anthropic·Gemini·HyperCLOVA X 어댑터를 만들던 것을 라우터에서 받게 했다.
+- 한 번에 끝나는 읽기·저장 함수는 원래 메서드 본문의 줄을 그대로 옮겼다. 바뀐 것은 `self.view_profile` 빌림 대신 프로필 인자를 받는 첫 줄뿐이다. 자유 함수 `window_recovery_preferences::load`는 본문을 그대로 두고 세션에서 `auto_recovery_schedule`로 이름을 붙였다.
+
+**옮긴 지점(61곳: 저장소 58곳, 공급자 어댑터 3곳, 커밋 27개).**
+
+| 커밋 | 모듈 | 옮긴 지점 |
+| --- | --- | --- |
+| `2893da2d8` | `window_view_profile` | 시작 보기 읽기·저장, 백업 내보내기·가져오기의 저장소 열기 2 (4곳) |
+| `fc8cb5885` | `window_new_document_defaults` | 기본값 읽기, 대화상자용 개정·저장소, 백업 저장소 열기 (3곳) |
+| `784e03b6a` | `window_recovery_preferences` | 일정 읽기(`load`), 설정 대화상자 저장소 열기 (2곳) |
+| `5b5945f8e` | `window_chat_pane` | 너비 개정 읽기·저장, 표시 상태 읽기·저장 (4곳) |
+| `c985f7de3` | `window_body_font` | 최근 글꼴, 대표 글꼴, 글꼴 설정 저장소 (3곳) |
+| `c83bc0fc0` | `window_calendar_stamp` | 날짜·시간 형식 읽기·저장 (2곳) |
+| `17776dcf2` | `window_common_snippets` | 상용구 저장소와 개정 (1곳) |
+| `901f05da8` | `window_document_view` | 업무 저장소 8, 보호 원본 정책 2, 문서별 보기 저장소 1 (11곳) |
+| `866ed234a` | `window_tabs` | 탭 보호 업무 저장소 (1곳) |
+| `f6f16c1e8` | `window_history_summary` | 이력 요약 업무 확인 (1곳) |
+| `abda9e6cd` | `window_candidate_activity` | 후보 실행 기록 (1곳) |
+| `8db272ef8` | `window_paragraph_tabs` | 서식 대상 업무 (1곳) |
+| `24e38b91d` | `window_reference_requests` | 참고 자료 검색 재개 (1곳) |
+| `3a1a916d6` | `window_manual_macro_model` | 수동 매크로 모델 요청·완료의 업무 재확인 (4곳) |
+| `e6661cd38` | `window_body_style` | 사용자 스타일 번호키의 문서별 보기 저장소, 업무 저장소 (2곳) |
+| `aac9f02a5` | `window_macro_library` | 매크로 저장소 열기 4, 가져오기 미리 보기 3 (7곳) |
+| `8ba0cd85c`, `5d8126927` | `window_agent_loop` | 실행 기록 업무 저장소 (1곳), 쓰지 않게 된 import 정리 |
+| `1e200b5a5` | `window_agent_loop` | 호스트형 공급자 어댑터 생성 (3곳) |
+| `26315283e` | `window_body_form_fields` | 양식 사본의 업무 활성화 스냅샷 보류 (1곳) |
+| `22d1c6ad8` | `window_business_templates` | 업무 저장소, 매크로 저장소 (2곳) |
+| `8f6750749` | `window_business_templates` | 업무 양식 저장소 (3곳) |
+| `7d650bfe6` | `window_open_tabs` | 다시 열 탭의 활성 업무 (1곳) |
+| `25902ea09` | `window_open_tabs` | 다시 열 탭 저장소 (1곳) |
+| `778aea8e0` | `window_screen_state` | 창 위치 저장소 (1곳) |
+| `3a4649c3a`, `2b3447460` | `reference_selection_dialog` | 옮겼다가 되돌림(아래 남은 것) |
+
+`5b6d124cb`에서 `.dosa/window.md`의 코드 위치 표에 세션 경계 행과 설명을 더했다.
+
+**가져갈 때.** 세션 파일에 함수를 차례로 더했으므로 이 회차의 커밋은 앞에서부터 순서대로 가져가야 한다. 세션 함수를 더한 커밋이 그 함수를 쓰는 창 모듈 커밋보다 앞에 있다. 창 모듈 쪽 변경은 모두 한두 줄 교체라, 같은 줄을 다른 세션이 고쳤을 때만 충돌한다.
+
+**합본 빌드에서 볼 것.** 새 시험은 없다. 먼저 `--bin jueony-editor-native`와 시험 대상(`--features native-isolated-desktop-tests,model-loopback-tests`)이 컴파일되어야 한다. 쓰지 않게 된 import를 지운 파일은 `window_calendar_stamp`, `window_candidate_activity`, `window_paragraph_tabs`, `window_open_tabs`, `window_agent_loop`이다. `window_recovery_preferences`는 시험 모듈에 `ViewPreferencesStore` import를 직접 넣었다. 동작 회귀는 보기 설정(채팅 너비·집중 보기 재시작, 글꼴 팝업, 날짜·시간, 상용구), 문서 보기 복원, 보호 원본 저장, 매크로 목록 가져오기, Agent 루프 공급자 선택을 지나는 기존 격리 시험으로 확인한다.
+
+**남은 것.**
+
+- `window_google_account.rs`의 `GoogleAccountStore::open` 3곳(NR-20)과 `window_legacy_model_keys.rs`의 `CredentialStore::open` 2곳(NR-18)은 자격 증명 저장소다. 업무·보기 설정 세션에 넣을 성격이 아니어서 계정·자격 증명 세션을 따로 설계해야 한다. 두 세션이 지금 만들고 있는 모듈이라 손대지 않았다.
+- `reference_selection_dialog.rs`의 업무 저장소 열기 1곳은 옮겼다가 되돌렸다. 이 파일은 `tests/win32_pdf_reference_dialog.rs` 시험 크레이트에도 `#[path]`로 포함되는데, 그 크레이트에는 `workspace_session`이 없다. 옮기려면 창이 저장소 열기 함수를 대화상자에 넘기거나, 시험 크레이트에 작은 세션 대역을 두어야 한다.
+- `ModelJob::spawn_*` 19곳은 옮기지 않았다. 이 호출은 `ModelSession::start`에 넘기는 작업 시작 클로저 안에 있다. 실제 공급자 호출은 `ModelJob`의 작업 스레드가 `model_port_router`가 고른 포트로 한다. 따라서 창 코드가 직접 하는 LLM 네트워크 호출은 아니다. 다만 작업 종류와 키·동의를 창 코드가 고르는 구조는 그대로다. NR-21(G083)이 같은 호출을 포트로 바꾸는 중이라, 지금 감싸면 그 작업과 같은 줄이 부딪친다. 위치는 `window_model_requests` 6, `window_read_requests` 4, `window_local_audit` 2, `window_local_model` 2, `window_manual_macro_model` 2, `window_agent_loop`·`window_character_style_agent`·`window_body_form_fields` 각 1이다.
+- `window_manual_macro_model.rs`의 `OpenAiResponses::loopback`은 `#[cfg(all(test, …, model-loopback-tests))]` 안의 시험용 전송이라 남겼다.
+- 엔진(WASM 시절의 엔진 직접 호출에 해당하는 `rhwp_wrap`) 호출은 창 모듈에 없다.
+- 위 남은 지점과 합본 빌드·흐름 회귀 확인이 끝나기 전까지 R12는 부분이다.

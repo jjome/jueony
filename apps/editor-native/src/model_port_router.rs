@@ -63,3 +63,16 @@ pub(crate) fn body_tools(provider: ProviderId) -> io::Result<BodyToolsPort> {
         }
     })
 }
+
+/// Plain text over the hosted providers other than OpenAI (agent loop turns). OpenAI text goes
+/// through `openai_text`, and the local model through its own loopback port.
+pub(crate) fn hosted_text(provider: ProviderId) -> io::Result<TextPort> {
+    Ok(match provider {
+        ProviderId::AnthropicMessages => Arc::new(AnthropicMessages::new()) as TextPort,
+        ProviderId::GeminiGenerateContent => Arc::new(GeminiGenerateContent::new()) as TextPort,
+        ProviderId::HyperClovaChatCompletions => Arc::new(HyperClovaChatCompletions::new()) as TextPort,
+        ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_) => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "OpenAI and the local model have their own text ports"));
+        }
+    })
+}

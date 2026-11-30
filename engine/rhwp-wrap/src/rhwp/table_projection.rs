@@ -6,6 +6,25 @@ use std::sync::Arc;
 /// The most pages a nested caption creation or removal renders and compares.
 const MAX_CAPTION_PAGES: u32 = 64;
 
+/// The table at the end of a nested control path below one body paragraph.
+fn path_table_mut<'a>(paragraph: &'a mut Paragraph, path: &[(usize, usize, usize)]) -> Option<&'a mut Table> {
+    let (&(control, cell, index), rest) = path.split_first()?;
+    let Control::Table(table) = paragraph.controls.get_mut(control)? else { return None; };
+    if rest.is_empty() {
+        return Some(&mut **table);
+    }
+    path_table_mut(table.cells.get_mut(cell)?.paragraphs.get_mut(index)?, rest)
+}
+
+fn path_table<'a>(paragraph: &'a Paragraph, path: &[(usize, usize, usize)]) -> Option<&'a Table> {
+    let (&(control, cell, index), rest) = path.split_first()?;
+    let Control::Table(table) = paragraph.controls.get(control)? else { return None; };
+    if rest.is_empty() {
+        return Some(&**table);
+    }
+    path_table(table.cells.get(cell)?.paragraphs.get(index)?, rest)
+}
+
 /// Binds creation to the inspected document and selected nested table.
 pub struct NestedVerticalCaptionCreation {
     direction: crate::NestedVerticalCaption,
@@ -296,7 +315,7 @@ impl EngineDocument {
     ) -> Result<NestedVerticalCaptionCreation, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
-        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() != 2 {
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() < 2 {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
@@ -327,7 +346,6 @@ impl EngineDocument {
         let current = self.prepare_nested_vertical_caption_creation(page, address, approval.direction)?;
         if current.token != approval.token || current.format != approval.format { return Err(InvalidRange); }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [outer, inner] = path.as_slice() else { return Err(InvalidRange); };
         let anchor = address.anchor;
         let document = self.core.document();
         let section = &document.sections[anchor.section];
@@ -345,10 +363,7 @@ impl EngineDocument {
         let others_before = other_pages(self)?;
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
-            let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
-                else { return Err(UnsupportedContent); };
-            let Control::Table(target) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
-                else { return Err(UnsupportedContent); };
+            let target = path_table_mut(&mut expected.paragraphs[anchor.paragraph], &path).ok_or(UnsupportedContent)?;
             let hwp = approval.format == crate::DocumentFormat::Hwp;
             let flags = target.common.attr;
             if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
@@ -361,10 +376,7 @@ impl EngineDocument {
                 .map_err(|_| EditFailed)?;
             let live = self.core.document();
             let live_section = &live.sections[anchor.section];
-            let Control::Table(parent) = &live_section.paragraphs[anchor.paragraph].controls[outer.0]
-                else { return Err(EditFailed); };
-            let Control::Table(table) = &parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
-                else { return Err(EditFailed); };
+            let table = path_table(&live_section.paragraphs[anchor.paragraph], &path).ok_or(EditFailed)?;
             let caption = table.caption.as_ref().ok_or(EditFailed)?;
             let [paragraph] = caption.paragraphs.as_slice() else { return Err(EditFailed); };
             if caption.direction != direction || caption.spacing != 283
@@ -412,7 +424,7 @@ impl EngineDocument {
     ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
-        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() != 2 {
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() < 2 {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
@@ -443,7 +455,6 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [outer, inner] = path.as_slice() else { return Err(InvalidRange); };
         let anchor = address.anchor;
         let document = self.core.document();
         let section = &document.sections[anchor.section];
@@ -451,10 +462,7 @@ impl EngineDocument {
         if !raw_section_can_rebuild(section, &expected) {
             return Err(UnsupportedContent);
         }
-        let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
-            else { return Err(UnsupportedContent); };
-        let Control::Table(table) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
-            else { return Err(UnsupportedContent); };
+        let table = path_table_mut(&mut expected.paragraphs[anchor.paragraph], &path).ok_or(UnsupportedContent)?;
         const CAPTION_FLAG: u32 = 1 << 29;
         let original_attr = table.common.attr;
         let hwp = approval.format == crate::DocumentFormat::Hwp;

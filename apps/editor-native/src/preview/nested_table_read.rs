@@ -75,11 +75,20 @@ impl PositionedNestedCaptionReview {
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let target = &self.target;
-        let [parent, cell] = target.address.path.as_slice() else { unreachable!("sealed depth-one path") };
         let side = nested_caption_label(target.direction);
-        let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
-            target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
-            u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let anchor = target.address.anchor;
+        let owner = match target.address.path.as_slice() {
+            [parent, cell] => format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
+                target.page + 1, anchor.section + 1, anchor.index + 1,
+                u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
+            steps => {
+                // Deeper captions name every owner cell from the body table to the selected cell.
+                let chain = steps.iter().map(|step| format!("{}행 {}열", u32::from(step.row) + 1, u32::from(step.column) + 1))
+                    .collect::<Vec<_>>().join(" › ");
+                format!("{}쪽 · 구역 {} · 본문 문단 {} · 중첩 깊이 {} · 부모 셀 경로 {chain} · {side} 캡션",
+                    target.page + 1, anchor.section + 1, anchor.index + 1, steps.len().saturating_sub(1))
+            }
+        };
         let describe = |text: &str| {
             if text.is_empty() { return format!("{owner}\n캡션 없음"); }
             let lines = text.split('\n').count();

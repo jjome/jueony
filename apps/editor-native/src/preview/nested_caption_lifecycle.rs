@@ -72,7 +72,11 @@ impl Preview {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
-        let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
+        // A cell two or more tables deep is bound by its whole owner chain and painted frames.
+        let (page, address) = match self.selected_single_nested_read_address() {
+            Ok(found) => found,
+            Err(_) => self.selected_deep_nested_address().map_err(document_error)?,
+        };
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location)
             .ok_or(AgentEditError::ChangedContext)?;
@@ -341,6 +345,67 @@ mod tests {
                 assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).is_err());
                 assert_eq!(reader.page_layout(reopened, 1..pages).unwrap().pages, later,
                     "{direction:?}/{format:?}: later pages after removal");
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            }
+        }
+    }
+
+    /// Selects the painted "왼쪽" furthest to the right: the cell of the copy two tables deep.
+    fn open_deep_selected(path: std::path::PathBuf) -> Preview {
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(path).unwrap();
+        let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
+            .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
+        assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
+        preview
+    }
+
+    #[test]
+    fn n006_agent_caption_lifecycle_on_a_two_level_nested_table_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_two_level_nested_table()).unwrap();
+        let scope = agent_scope();
+        let caption = "Nested note";
+        for direction in [NestedVerticalCaption::Bottom, NestedVerticalCaption::Top] {
+            for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+                let input = folder.path().join(format!("{direction:?}-deep.{ext}"));
+                let bytes = reader.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                let mut preview = open_deep_selected(input.clone());
+                assert!(preview.has_deep_nested_selection(), "{format:?}: the copy must be two tables deep");
+                let original_bytes = preview.editor.encode_document(preview.version, format).unwrap();
+                let before = preview.editor.page_layout(preview.version, 0..1).unwrap();
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep creation target: {error:?}"));
+                assert_eq!(target.address.path.len(), 3);
+                let address = target.address.clone();
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(caption.into()))
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep creation copy: {error:?}"));
+                let comparison = review.comparison();
+                assert!(comparison.after.contains("중첩 깊이 2") && comparison.after.contains(caption), "{}", comparison.after);
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let created = folder.path().join(format!("{direction:?}-deep-created.{ext}"));
+                preview.save_new_file(created.clone()).unwrap();
+                let reopened = reader.open_file(created.clone()).unwrap();
+                assert_eq!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).as_deref(), Ok(caption));
+                assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+                let after = reader.page_layout(reopened, 0..1).unwrap();
+                assert!(only_caption_differs(&before.pages[0], &after.pages[0], caption), "{direction:?}/{format:?}");
+                preview.restore_history(false);
+                assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+
+                let mut preview = open_deep_selected(created);
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, false)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep removal target: {error:?}"));
+                assert_eq!(target.source(), caption);
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let removed = folder.path().join(format!("{direction:?}-deep-removed.{ext}"));
+                preview.save_new_file(removed.clone()).unwrap();
+                let reopened = reader.open_file(removed).unwrap();
+                assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).is_err());
+                assert!(reader.inspect_nested_vertical_caption_creation(reopened, 0, &address, direction).is_ok());
                 assert_eq!(std::fs::read(&input).unwrap(), bytes);
             }
         }

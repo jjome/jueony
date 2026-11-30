@@ -30,6 +30,62 @@ pub fn isolated_captionless_nested_table() -> Vec<u8> {
     nested_caption_fixture("NONE", 283, false, true, false, "", true)
 }
 
+/// The isolated captionless nested table with a copy of itself, a third as wide, in its "오른쪽" cell.
+/// The copy is two tables deep. The first nested table's rows keep fixed room at the top for the
+/// copy and a caption, so a caption edit never changes the owner rows.
+pub fn isolated_two_level_nested_table() -> Vec<u8> {
+    let seed = isolated_captionless_nested_table();
+    let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let mut tables = tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/paragraph", "tbl")));
+        let _outer = tables.next().unwrap();
+        let nested = tables.next().unwrap();
+        let host = nested.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+        let child = |node: roxmltree::Node<'_, '_>, name: &str| node.children().find(|child| child.tag_name().name() == name).unwrap();
+        let cells: Vec<_> = nested.children().filter(|node| node.tag_name().name() == "tr")
+            .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc")).collect();
+        let right = cells.iter().copied().find(|cell| cell.descendants().any(|node| node.text() == Some("오른쪽"))).unwrap();
+        let right_paragraph = child(child(right, "subList"), "p").range();
+        // The copy of the host paragraph holds the same table, a third as wide, with a new id.
+        let base = host.range().start;
+        let mut copy = xml[host.range()].to_owned();
+        let mut copy_edits: Vec<(std::ops::Range<usize>, String)> = nested.descendants()
+            .filter(|node| matches!(node.tag_name().name(), "sz" | "cellSz"))
+            .filter_map(|node| node.attribute_node("width"))
+            .map(|width| {
+                let range = width.range_value();
+                (range.start - base..range.end - base, (width.value().parse::<u32>().unwrap() / 3).to_string())
+            })
+            .collect();
+        let id = nested.attribute_node("id").unwrap().range_value();
+        copy_edits.push((id.start - base..id.end - base, "2001".into()));
+        copy_edits.sort_by_key(|(range, _)| range.start);
+        for (range, value) in copy_edits.into_iter().rev() { copy.replace_range(range, &value); }
+        // The first nested table keeps fixed, top-aligned rows with room for the copy and a caption.
+        let mut edits = vec![(right_paragraph, copy)];
+        edits.push((child(nested, "sz").attribute_node("height").unwrap().range_value(), "6000".into()));
+        for cell in &cells {
+            edits.push((child(*cell, "cellSz").attribute_node("height").unwrap().range_value(), "3000".into()));
+            edits.push((child(*cell, "subList").attribute_node("vertAlign").unwrap().range_value(), "TOP".into()));
+        }
+        edits.sort_by_key(|(range, _)| range.start);
+        for (range, value) in edits.into_iter().rev() { xml.replace_range(range, &value); }
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
 /// The isolated captionless nested table followed by `paragraphs` plain body paragraphs,
 /// so that the document continues on later pages.
 pub fn isolated_captionless_nested_table_with_following_body(paragraphs: usize) -> Vec<u8> {

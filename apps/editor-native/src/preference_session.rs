@@ -23,6 +23,13 @@ pub(crate) fn document(
     ViewPreferencesStore::open_document(directory, workspace, canonical_document)
 }
 
+/// The window placement store in a resolved profile folder.
+pub(crate) fn screen_state_at(
+    directory: &Path,
+) -> Result<jueony_editor_native::screen_state::ScreenStateStore, jueony_editor_native::screen_state::ScreenStateError> {
+    jueony_editor_native::screen_state::ScreenStateStore::open(directory)
+}
+
 /// The store in the profile folder, creating the folder first.
 pub(crate) fn ensure(profile: &ProfileDirectory) -> Result<ViewPreferencesStore, Box<dyn Error>> {
     Ok(ViewPreferencesStore::open(&profile.ensure()?)?)

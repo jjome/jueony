@@ -28,7 +28,8 @@ fn round_two(step: Step) -> bool {
         Step::SetPageNumberPosition { .. } | Step::SetPageHide { .. } | Step::SetSectionGradient { .. }
         | Step::SetSectionPngBackground { .. } | Step::InsertSectionBreak { .. } | Step::MergeSections { .. }
         | Step::EditTableSpan { .. } | Step::ReplaceNestedCellText { .. } | Step::ReplaceEquationScript { .. }
-        | Step::EditNestedTableSpan { .. } | Step::SetRectangleFill { .. })
+        | Step::EditNestedTableSpan { .. } | Step::SetRectangleFill { .. }
+        | Step::ResizeInlinePicture { .. })
 }
 
 fn round_two_step(command: &Command, target: &ManualTarget, slot: u8) -> Option<Step> {
@@ -44,6 +45,7 @@ fn round_two_step(command: &Command, target: &ManualTarget, slot: u8) -> Option<
         (Command::ReplaceEquationScript(_), ManualTarget::Alignment(_)) => Step::ReplaceEquationScript { slot },
         (Command::EditNestedTableSpan(_), ManualTarget::Alignment(_)) => Step::EditNestedTableSpan { slot },
         (Command::SetRectangleFill(_), ManualTarget::Alignment(_)) => Step::SetRectangleFill { slot },
+        (Command::ResizeInlinePicture(_), ManualTarget::Alignment(_)) => Step::ResizeInlinePicture { slot },
         _ => return None,
     })
 }
@@ -218,6 +220,7 @@ mod tests {
             (Step::ReplaceEquationScript { slot: 1 }, "replace_equation_script"),
             (Step::EditNestedTableSpan { slot: 1 }, "edit_nested_table_span"),
             (Step::SetRectangleFill { slot: 1 }, "set_rectangle_fill"),
+            (Step::ResizeInlinePicture { slot: 1 }, "resize_inline_picture"),
         ];
         for (step, command) in steps {
             assert!(owns(step), "{command}");

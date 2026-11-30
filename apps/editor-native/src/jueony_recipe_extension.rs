@@ -168,4 +168,31 @@ impl Jueony {
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.host.set_body_rectangle_fill_with_recording(version, format, owner, expected, fill, publish)
     }
+
+    /// NR-23 3차: the stored extension (`png`, `jpg` or `bmp`), embedded-byte digest and size of one inline picture.
+    pub(crate) fn inline_picture(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
+        self.host.inline_picture(version, owner)
+    }
+
+    /// The size of one inline PNG, JPEG or BMP picture.
+    pub fn inline_picture_size(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.host.inline_picture(version, owner).map(|(_, _, size)| size)
+    }
+
+    /// The direct pictures anchored in one body paragraph, in control order.
+    pub fn body_pictures(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.host.body_pictures(version, paragraph)
+    }
+
+    /// Resizes one inline picture of any supported format only after its recording is published.
+    pub(crate) fn resize_inline_picture_with_recording<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.resize_inline_picture_with_recording(version, owner, size, publish)
+    }
 }

@@ -75,7 +75,9 @@ use section_structure_recipes::{
 #[path = "nested_object_recipes.rs"]
 mod nested_object_recipes;
 pub use nested_object_recipes::{ApprovedNestedObjectEdit, NestedObjectProposal, NestedObjectRequest};
-use nested_object_recipes::{EquationScriptChange, NestedCellTextChange, NestedTableSpanChange, RectangleFillChange, TableSpanChange};
+use nested_object_recipes::{
+    EquationScriptChange, InlinePictureResizeChange, NestedCellTextChange, NestedTableSpanChange, RectangleFillChange, TableSpanChange,
+};
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -205,6 +207,8 @@ enum Command {
     EditNestedTableSpan(NestedTableSpanChange),
     // NR-23 3차 N038: the plain fill of one direct body rectangle.
     SetRectangleFill(RectangleFillChange),
+    // NR-23 3차 N038: the size of one inline PNG, JPEG or BMP picture.
+    ResizeInlinePicture(InlinePictureResizeChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1512,7 +1516,7 @@ impl DocumentMacro {
             | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) => 40,
             Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) => 41,
             Command::EditNestedTableSpan(_) => 42,
-            Command::SetRectangleFill(_) => 43,
+            Command::SetRectangleFill(_) | Command::ResizeInlinePicture(_) => 43,
         }).max().unwrap_or(1)
     }
 
@@ -1654,7 +1658,8 @@ impl DocumentMacro {
                 | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
                     self.commands.len() == 1 && self.variables.is_empty() && section_structure_recipes::valid_command(command),
                 Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
-                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_) =>
+                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_)
+                | Command::ResizeInlinePicture(_) =>
                     self.commands.len() == 1 && self.variables.is_empty() && nested_object_recipes::valid_command(command),
             })
     }
@@ -1759,7 +1764,8 @@ impl DocumentMacro {
                 | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
                     section_structure_recipes::apply_command_to_copy(command, &mut editor, version)?,
                 Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
-                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_) =>
+                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_)
+                | Command::ResizeInlinePicture(_) =>
                     nested_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
             };
         }

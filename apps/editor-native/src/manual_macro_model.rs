@@ -115,6 +115,7 @@ enum Step {
     ReplaceEquationScript { slot: u8 },
     EditNestedTableSpan { slot: u8 },
     SetRectangleFill { slot: u8 },
+    ResizeInlinePicture { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "kind": "n042-print-tolerances",
+  "description": "Acceptance tolerances for Compare-HancomPrintLayout.ps1. The values under defaults equal the strict baseline built into the script. Loosening a default needs defaultsApproval; a per-case change goes in overrides with its own approval. See tolerance-record.template.md.",
+  "defaults": {
+    "paperSizePt": 0.05,
+    "markerPositionPt": 0.5,
+    "lineCountDelta": 0,
+    "lineBoundaryDelta": 0,
+    "pageCountDelta": 0,
+    "pageBreakShiftChars": 0,
+    "rasterDiffRatio": null
+  },
+  "defaultsApproval": null,
+  "analysis": {
+    "rowGroupingPt": 2.0,
+    "rasterDpi": 96,
+    "rasterChannelThreshold": 32
+  },
+  "producers": {
+    "jueony": [
+      { "field": "Producer", "pattern": "^svg2pdf" }
+    ],
+    "hancom": [
+      { "field": "Producer", "pattern": "^Hancom PDF " },
+      { "field": "Creator", "pattern": "^Hwp 20[0-9][0-9] " }
+    ],
+    "hancomPrint": [
+      { "field": "Producer", "pattern": "^Hancom PDF " },
+      { "field": "Producer", "pattern": "^Microsoft: Print To PDF$" }
+    ]
+  },
+  "approvedFontSubstitutions": [],
+  "overrides": []
+}

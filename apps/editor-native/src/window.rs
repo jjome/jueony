@@ -939,11 +939,14 @@ impl Window {
             state.set_notice(hwnd, error.to_string());
         }
         crate::screen_fit::fit_startup_window(hwnd, dpi(hwnd));
-        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let maximized = state.restore_window_placement(hwnd);
+        let show = if maximized { windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED } else { SW_SHOW };
+        unsafe { let _ = ShowWindow(hwnd, show); }
         // Keep the window and its services inside startup until the first frame succeeds.
         draw_first_frame(&window)?;
         window.open_initial_document(launch);
         state.restore_chat_pane_view(hwnd);
+        state.restore_workspace_pane(hwnd);
         Ok(window)
     }
 
@@ -1284,6 +1287,7 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             // Failed startup and owner teardown already return to their caller.
             if !state.dropping_window.get() {
+                state.persist_window_placement(hwnd);
                 unsafe { PostQuitMessage(0) };
             }
         }
@@ -2552,6 +2556,8 @@ mod window_recovery_preferences;
 mod window_legacy_model_keys;
 #[path = "window_open_tabs.rs"]
 mod window_open_tabs;
+#[path = "window_screen_state.rs"]
+mod window_screen_state;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

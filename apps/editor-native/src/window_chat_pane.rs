@@ -188,6 +188,11 @@ impl WindowState {
         self.cancel_text_drag(owner);
         self.clear_tsf_viewport();
         self.layout_chat_pane(owner);
+        self.save_workspace_pane_view();
+    }
+
+    pub(super) fn workspace_pane_shown(&self) -> bool {
+        self.chat_pane.workspace_button.get().is_some()
     }
 
     pub(super) fn workspace_pane_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {

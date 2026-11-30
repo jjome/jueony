@@ -246,3 +246,43 @@
 - 탭 기록과 다시 열기의 Win32 시험은 쓰지 않았다(합본에서 기존 탭 시험 패턴으로 추가해야 한다).
 - 이전 편집기에서 버전 2 파일을 만드는 내보내기: 외부 환경 필요.
 - 복구 관리자가 기록 시각 순서로 보여 주는지는 확인하지 않았다.
+
+### N017 2차
+
+#### 대상 판단
+
+목록 밖 화면 상태 가운데 네이티브에 화면이 이미 있는 것만 다뤘다.
+
+| 상태 | 네이티브 화면 | 처리 |
+| --- | --- | --- |
+| 편집 창 위치·크기·최대화(창 위치·DPI) | 있음. 시작 맞춤만 있고 저장은 없었다. | 이번에 저장·복원 |
+| 왼쪽 업무 패널 표시 | 있음(`업무 → 업무 패널`). 저장은 없었다. | 이번에 저장·복원 |
+| 문서 옆 채팅 기록·집중 보기·채팅 너비 | 있음 | 이미 저장됨(`chat-pane-view-v1.txt`, `chat-pane-width-v1.txt`) |
+| 리본, 스타일 작업 창, 문단 부호·조판 부호, 격자·눈금자, 테마 | 없음(`hangul_command_map.rs`에 미구현 또는 부분으로 표시) | 화면이 생긴 뒤 다룰 일이다 |
+| 상황선 | 페이지 아래 상태 표시만 있고 켜고 끄는 기능이 없다 | 저장할 상태가 없다 |
+
+#### 구현한 사용자 동작
+
+- 편집 창을 닫으면 보통 위치·크기와 최대화 여부를 프로필에 기록하고, 다음 시작 때 숨긴 창에 적용한 뒤 보통 크기 또는 최대화로 표시한다. 기록된 틀이 어느 모니터에도 걸치지 않으면(모니터를 뺀 경우 등) 무시하고 기존 시작 맞춤을 쓴다. 크기 200×160 미만, 32,767 초과, DPI 48–960 밖의 값은 저장하지도 읽지도 않는다.
+- 업무 패널을 열거나 닫으면 그 상태를 기록하고, 다음 시작 때 열린 상태였으면 다시 연다.
+- 두 값 모두 환경 목록(`environment_defaults.rs`)과 측정 시트에 "미측정" 항목으로 추가했다.
+
+#### 바꾼 파일
+
+- `apps/editor-native/src/screen_state.rs`(새 파일), `lib.rs`: `ScreenStateStore`, `WindowPlacementState`
+- `apps/editor-native/src/window_screen_state.rs`(새 파일)
+- `apps/editor-native/src/window.rs`: 모듈 한 줄, 시작 때 창 위치 적용(두 줄 추가, `ShowWindow` 인수 한 줄 변경), 업무 패널 복원 한 줄, `WM_DESTROY`에 기록 한 줄
+- `apps/editor-native/src/window_chat_pane.rs`: `toggle_workspace_pane` 끝에 저장 한 줄, `workspace_pane_shown`
+- `apps/editor-native/src/environment_defaults.rs`, `.dosa/environment_defaults.md`
+
+#### 작성한 테스트(합본 빌드 표적)
+
+- `n017_window_placement_and_workspace_pane_survive_a_new_store_and_default_when_absent`
+- `n017_invalid_frames_and_newer_or_damaged_files_are_refused_without_rewrite`
+- 기존 `n017_settings_are_unique_and_name_a_measurement_transition`가 새 항목 두 개도 검사한다.
+
+#### 남은 것
+
+- 실제 창 닫기와 재시작에서 위치·최대화·업무 패널이 돌아오는지 보는 Win32 시험은 쓰지 않았다. 창을 닫을 때 기록하므로 프로세스를 다시 띄우는 시험이 필요하다.
+- 다른 DPI 모니터로 옮겨진 창의 복원은 Windows의 `WM_DPICHANGED` 처리에 맡겼고, 물리 다중 모니터 확인은 외부 환경이 필요하다.
+- 한글 2024의 같은 상태 수명은 미측정이다(측정 시트에 추가).

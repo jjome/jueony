@@ -842,8 +842,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = confirm_structured_agent_edit(
-            hwnd, Some(crate::review_structure::StructureKind::TableCell), &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

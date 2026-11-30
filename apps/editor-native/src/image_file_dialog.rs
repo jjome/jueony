@@ -18,6 +18,12 @@ const IMAGE_PICKER_CLIENT: GUID = GUID::from_u128(0x7414bf74_1e44_45c1_8a83_683b
 const PNG_FILTER: [COMDLG_FILTERSPEC; 1] = [
     COMDLG_FILTERSPEC { pszName: w!("PNG 그림 (*.png)"), pszSpec: w!("*.png") },
 ];
+// NR-23 4차: the inline picture command also takes the formats the engine paints.
+const PICTURE_FILTER: [COMDLG_FILTERSPEC; 1] = [COMDLG_FILTERSPEC {
+    pszName: w!("그림 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff)"),
+    pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff"),
+}];
+const PICTURE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tif", "tiff"];
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 const DRIVE_CDROM: u32 = 5;
@@ -29,6 +35,7 @@ pub(crate) enum ImageFileDialogError {
     NonLocalPath,
     UnsupportedExtension,
     Dialog(FileDialogError),
+    UnsupportedPictureExtension,
 }
 
 impl From<FileDialogError> for ImageFileDialogError {
@@ -50,6 +57,7 @@ impl fmt::Display for ImageFileDialogError {
             Self::NonLocalPath => output.write_str("로컬 Windows 드라이브에 있는 PNG 그림을 선택하세요."),
             Self::UnsupportedExtension => output.write_str("확장자가 .png인 그림을 선택하세요."),
             Self::Dialog(error) => write!(output, "{error}"),
+            Self::UnsupportedPictureExtension => output.write_str("확장자가 .png·.jpg·.jpeg·.bmp·.tif·.tiff인 그림을 선택하세요."),
         }
     }
 }
@@ -60,8 +68,21 @@ impl std::error::Error for ImageFileDialogError {}
 pub(crate) fn open_png(owner: HWND) -> Result<Option<PathBuf>, ImageFileDialogError> {
     validate_owner(owner)?;
     let _apartment = DialogApartment::enter()?;
-    let dialog = configured_picker()?;
+    let dialog = configured_picker(&PNG_FILTER, w!("삽입할 PNG 그림 선택"))?;
     selected_png(&dialog, owner)
+}
+
+/// NR-23 4차: chooses one existing local PNG, JPEG, BMP or TIFF path for an inline picture.
+/// Cancelling returns `None`.
+pub(crate) fn open_picture(owner: HWND) -> Result<Option<PathBuf>, ImageFileDialogError> {
+    validate_owner(owner)?;
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_picker(&PICTURE_FILTER, w!("삽입할 그림 선택"))?;
+    let path = selected_filesystem_path(&dialog, owner)?;
+    if let Some(path) = &path {
+        validate_picture_path(path)?;
+    }
+    Ok(path)
 }
 
 fn validate_owner(owner: HWND) -> Result<(), ImageFileDialogError> {
@@ -75,7 +96,7 @@ fn validate_owner(owner: HWND) -> Result<(), ImageFileDialogError> {
     }
 }
 
-fn configured_picker() -> Result<IFileOpenDialog, ImageFileDialogError> {
+fn configured_picker(filter: &[COMDLG_FILTERSPEC], title: PCWSTR) -> Result<IFileOpenDialog, ImageFileDialogError> {
     let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
     unsafe {
         dialog.SetClientGuid(&IMAGE_PICKER_CLIENT)?;
@@ -83,9 +104,9 @@ fn configured_picker() -> Result<IFileOpenDialog, ImageFileDialogError> {
             & !(FOS_ALLOWMULTISELECT | FOS_ALLNONSTORAGEITEMS | FOS_CREATEPROMPT | FOS_NOVALIDATE | FOS_PICKFOLDERS);
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST
             | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | FOS_NODEREFERENCELINKS)?;
-        dialog.SetFileTypes(&PNG_FILTER)?;
+        dialog.SetFileTypes(filter)?;
         dialog.SetFileTypeIndex(1)?;
-        dialog.SetTitle(w!("삽입할 PNG 그림 선택"))?;
+        dialog.SetTitle(title)?;
         dialog.SetOkButtonLabel(w!("선택"))?;
     }
     Ok(dialog)
@@ -100,10 +121,23 @@ fn selected_png(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, Im
 }
 
 fn validate_png_path(path: &Path) -> Result<(), ImageFileDialogError> {
-    let Some(drive) = drive_letter(path) else { return Err(ImageFileDialogError::NonLocalPath) };
-    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png")) {
+    if drive_letter(path).is_some() && !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png")) {
         return Err(ImageFileDialogError::UnsupportedExtension);
     }
+    validate_local_drive(path)
+}
+
+fn validate_picture_path(path: &Path) -> Result<(), ImageFileDialogError> {
+    let supported = path.extension().and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PICTURE_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)));
+    if drive_letter(path).is_some() && !supported {
+        return Err(ImageFileDialogError::UnsupportedPictureExtension);
+    }
+    validate_local_drive(path)
+}
+
+fn validate_local_drive(path: &Path) -> Result<(), ImageFileDialogError> {
+    let Some(drive) = drive_letter(path) else { return Err(ImageFileDialogError::NonLocalPath) };
     windows::core::link!("kernel32.dll" "system" fn GetDriveTypeW(root: PCWSTR) -> u32);
     let root = [u16::from(drive), u16::from(b':'), u16::from(b'\\'), 0];
     // Query the volume kind without reading or opening the selected image.
@@ -172,6 +206,24 @@ pub(crate) mod tests {
             assert!(matches!(validate_png_path(Path::new(value)), Err(ImageFileDialogError::NonLocalPath)), "{value:?}");
         }
         assert!(matches!(open_png(HWND::default()), Err(ImageFileDialogError::InvalidOwner)));
+    }
+
+    /// NR-23 4차: the picture command takes PNG, JPEG, BMP and TIFF names in any letter case.
+    #[test]
+    fn validates_local_absolute_paths_and_picture_extensions() {
+        let scratch = tempfile::tempdir().unwrap();
+        for name in [IMAGE, "사진.JPG", "사진.jpeg", "도면.bmp", "스캔.TIF", "스캔.tiff"] {
+            assert!(validate_picture_path(&scratch.path().join(name)).is_ok(), "{name}");
+        }
+        for name in [OTHER, "움직임.gif", "사진.jpg.txt", "확장자 없음"] {
+            assert!(matches!(
+                validate_picture_path(&scratch.path().join(name)), Err(ImageFileDialogError::UnsupportedPictureExtension)
+            ), "{name}");
+        }
+        for value in [r"\server\shared\image.jpg", r"C:image.bmp", "image.tif"] {
+            assert!(matches!(validate_picture_path(Path::new(value)), Err(ImageFileDialogError::NonLocalPath)), "{value:?}");
+        }
+        assert!(matches!(open_picture(HWND::default()), Err(ImageFileDialogError::InvalidOwner)));
     }
 
     #[test]

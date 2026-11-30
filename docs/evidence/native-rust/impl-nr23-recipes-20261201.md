@@ -2,6 +2,17 @@
 
 브랜치 `claude/nr23-recipes-8cd1e0`(기준 `e9481b385`). 이 세션은 구현만 했다. `cargo` 빌드·체크·시험, `scripts/Build-RhwpWrap.ps1`, Windows GUI 시험은 실행하지 않았다. 아래 시험은 합본 빌드에서 실행할 표적이다. 계약은 [구역·쪽·바탕쪽·표·개체 반복 작업 명령](../../../apps/editor-native/.dosa/macro_recipe_extension.md)에 적었다.
 
+## 4차 목록 (통합 담당 4차 요청, 진행 순서)
+
+3차까지의 '남은 것' 가운데 외부 환경이 아닌 코드 항목이다. 결과는 맨 아래 '4차' 절에 적는다.
+
+1. N038 · TIFF 그림 형식: 래퍼 머리글 크기 읽기와 삽입·크기 조절·`ResizeInlinePicture` 기록에 `tif` 추가.
+2. N038 · 앱 그림 넣기 메뉴가 PNG 외에 JPEG·BMP·TIFF를 받는다(파일 선택 필터, 크기 계산, `Jueony::insert_inline_picture`).
+3. N038 · 네이티브 미리보기 그림 층에 JPEG·BMP·TIFF 그림을 PNG로 바꿔 표시하고 클릭으로 고를 수 있게 한다. 엔진의 BMP·TIFF→PNG 변환 함수를 공개하는 새 엔진 패치(z 228개)와, 고른 그림의 크기 조절이 형식과 무관하게 동작하도록 앱 크기 조절 경로를 바꾼다.
+4. N038 · 글상자·캡션 문구 기록의 업무 메뉴 입력에서 문단 번호를 고를 수 있게 한다(지금은 첫 문단만).
+5. 이미 끝난 항목 확인: 중첩 표 셀 병합·나누기 recipe(3차 `82be8a564`), AI 재생으로 구역을 합칠 때의 캐럿(3차 `55b12ffda`), 새 명령의 AI 재생 단계(3차까지 모든 명령에 있음).
+6. 코드만으로 끝낼 수 없는 것: GIF(엔진 `image` crate에 `gif` 기능이 꺼져 있어 엔진 의존성 변경이 필요), 빌드·시험·Windows 창 검증, 그림 통합 시험 실패의 추적 출력.
+
 ## 공통 구조
 
 - 기존 `Command` 열거형에 변형 여덟 개, `ReplayError`에 변형 일곱 개, AI 계획 `Step`에 변형 여덟 개를 끝에 추가했다. 기존 변형의 이름·순서·직렬화 형식은 바꾸지 않았다.
@@ -191,3 +202,38 @@
 - `macro_replay.rs`: `Command` 끝 변형 `EditNestedTableSpan`, `SetRectangleFill`, `ResizeInlinePicture`와 `recording_schema`·`is_valid_recording`·`stage` 분기, `use` 한 줄.
 - `manual_macro_model.rs`: `Step` 끝 변형 3개. `preview.rs`: `apply_manual_model`의 구조 캐럿 블록.
 - 나머지는 이 세션의 파일이다(`nested_object_recipes.rs`, `section_structure_recipes.rs`, `manual_recipe_extension.rs`, `preview_recipe_extension.rs`, `preview_recipe_round_two.rs`, `recipe_extension_edits.rs`, `host_recipe_extension.rs`, `jueony_recipe_extension.rs`). `window.rs`, `macro_library_dialog.rs`, `macro_dialog.rs`는 3차에서 바꾸지 않았다.
+
+## 4차 (통합 담당 4차 요청)
+
+맨 앞의 '4차 목록' 순서로 진행했다. 항목마다 통합 브랜치를 합친 뒤 작업하고 커밋했다. 빌드·시험은 실행하지 않았다(아래 시험은 작성만 했다).
+
+1. TIFF 그림 형식 — `6ebdc0e76`, 구현 완료(검증 대기)
+   - 래퍼 `picture_formats.rs::tiff_size`: 첫 이미지 디렉터리의 너비(256)·길이(257) 태그를 SHORT 또는 LONG 한 값으로 읽는다(리틀·빅 엔디언). `PictureImageFormat::Tiff`(`lib.rs`), 저장 확장자 `tif`, `tif`·`tiff` 인식.
+   - 앱: `ResizeInlinePicture` 기록의 허용 확장자에 `tif`, 업무 메뉴 이름 "문단 그림 크기 (PNG·JPEG·BMP·TIFF)". 기록 스키마는 그대로 43.
+   - 시험: fixture `engine/rhwp-wrap/tests/fixtures/two-by-one.tif`(2×1 LZW, Windows `System.Drawing`으로 생성). 래퍼 `picture_headers_measure_jpeg_and_bmp_and_refuse_other_bytes`에 TIFF(리틀·빅 엔디언, 잘린 디렉터리 거절) 추가, `jpeg_bmp_and_tiff_inline_pictures_insert_resize_and_reopen_in_both_formats`, recipe `n038_inline_jpeg_and_bmp_resize_recipes_record_replay_and_roll_back`에 TIFF 추가.
+2. 앱 그림 넣기 메뉴의 JPEG·BMP·TIFF — `71dde067a`, 구현 완료(검증 대기)
+   - `image_file_dialog.rs::open_picture`: 그림 필터(`*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff`)와 확장자 검사, 로컬 드라이브 검사는 PNG 선택과 같다. PNG 전용 선택(`open_png`, 쪽 배경 PNG 등)은 그대로다.
+   - `window_insert_commands.rs::insert_png`가 새 선택 창을 쓴다. PNG는 기존 머리글 크기 계산(`inline_dimensions`)을 그대로 쓰고, 다른 형식은 `picture_input::picture_dimensions`가 `Jueony::inline_picture_pixels`(래퍼 `PictureImageFormat::measure`)로 픽셀 크기를 읽는다. 알림 문구를 "그림"으로 바꿨다.
+   - `preview.rs::insert_picture`가 `Jueony::insert_inline_picture`를 부른다. PNG는 래퍼에서 기존 `insert_inline_png`와 같은 검사(`insert_inline_image(…, "png", validate_static_png)`)를 거치므로 동작이 같다. 붙여넣기(클립보드 PNG) 경로는 바꾸지 않았다.
+   - 시험: `image_file_dialog::tests::validates_local_absolute_paths_and_picture_extensions`. 기존 `window.rs`의 `verify_picture_input`(PNG 넣기·Undo·Redo)이 바뀐 경로를 지난다.
+3. 네이티브 미리보기의 JPEG·BMP·TIFF 표시와 선택 — `db67b3cbd`, 구현 완료(검증 대기)
+   - 새 엔진 패치 `engine/patches/` + z 228개 + `-nr23-image-png.patch`(파일 이름 249자): 엔진 `renderer/image_resolver.rs`의 `bmp_bytes_to_png_bytes`, `tiff_bytes_to_png_bytes`를 `pub(crate)`에서 `pub`으로만 바꾼다. JPEG 변환 `cmyk_jpeg_bytes_to_png_bytes`는 이미 `pub`이고 모든 JPEG을 RGB PNG로 바꾼다. 패치는 LF, 추가 줄에 줄 끝 공백 없음.
+   - 래퍼 `preview_picture`: PNG가 아니면 `picture_formats::preview_png`가 엔진 변환 PNG를 만들고, 변환 결과의 IHDR 크기가 원본 머리글 크기와 같을 때만 그림 층(`PagePicture.png`)에 넣는다. 쪽 그림 바이트 한도는 원본과 변환 크기 중 큰 값으로 뺀다.
+   - 앱 어댑터 `inline_png_size`·`resize_inline_png`: PNG는 기존 `body_png_picture`·`resize_inline_png`를 그대로 쓰고, PNG가 아닐 때(`InvalidPng`)만 `body_picture_image`·`resize_inline_picture`로 넘어간다. 그래서 미리보기에서 고른 JPEG·BMP·TIFF 그림도 기존 크기 조절 명령이 동작한다. 잘라내기·복제·문서 비교처럼 PNG 바이트(`inline_png_for_cut`)가 필요한 기능은 지금처럼 거절한다.
+   - 시험: `jpeg_bmp_and_tiff_inline_pictures_insert_resize_and_reopen_in_both_formats`에 그림 층 확인(주소·글자처럼 취급·변환 PNG 2×1) 추가.
+   - 영향 확인: 저장소의 HWP·HWPX fixture 중 JPEG·BMP·TIFF·GIF를 담은 것은 없어, 기존 그림 층 시험의 기대값은 바뀌지 않는다.
+4. 글상자·캡션 문구 기록의 문단 선택 — `f2280340e`, 구현 완료(검증 대기)
+   - 업무 메뉴 입력이 `문단 N: 문구`(1부터, 64까지)이면 그 문단을, 그 밖의 입력은 첫 문단을 바꾼다. 기록 형식(`ReplaceObjectText`, 스키마 39)은 원래 문단 번호를 저장하므로 바뀌지 않았다. 메뉴 이름을 "글상자 문단", "개체 캡션 문단"으로 바꿨다.
+   - 시험: `preview::recipe_extension::tests::nr23_object_text_input_chooses_a_paragraph_only_with_the_documented_prefix`.
+5. 이미 끝난 항목: 중첩 표 셀 병합·나누기 recipe(3차 `82be8a564`, 스키마 42), AI 재생 구역 합치기 캐럿(3차 `55b12ffda`). 모든 NR-23 명령(스키마 38–43)에 마스킹 AI 재생 단계가 있다.
+6. 코드만으로 끝낼 수 없는 것
+   - GIF: 엔진 `Cargo.toml`의 `image` 기능이 `bmp`, `jpeg`, `png`, `tiff`뿐이라 GIF를 그릴 수 없다. 엔진 의존성 기능을 바꾸는 결정과 빌드가 필요해 넣지 않았다.
+   - 빌드·시험·Windows 실제 창 검증(특히 새 그림 선택 창과 미리보기의 JPEG·BMP·TIFF 표시): 외부 환경 필요.
+   - 그림 통합 시험 `inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles`: 추적 출력 대기. 원인을 고칠 때 `picture_formats.rs::resize_inline_picture`도 같이 고쳐야 한다.
+
+### 4차에서 바꾼 공유 파일
+
+- 엔진 패치 새 파일 `engine/patches/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-nr23-image-png.patch`.
+- 래퍼: `lib.rs`(`PictureImageFormat::Tiff` 한 줄), `rhwp/pictures.rs`(`preview_picture`의 PNG 판정 블록).
+- 앱: `image_file_dialog.rs`(그림 필터·`open_picture`·확장자 검사 분리, 오류 변형 `UnsupportedPictureExtension`), `picture_input.rs`(`pixel_dimensions` 분리, `picture_dimensions` 추가), `window_insert_commands.rs`(선택 창·크기 계산·알림 문구), `preview.rs`(`insert_picture` 한 줄), `adapters/rhwp_wrap.rs`(`inline_png_size`·`resize_inline_png`), `preview_recipe_extension.rs`(이 세션 파일).
+- `window.rs`, `macro_replay.rs`, `macro_store.rs`, `manual_macro_model.rs`는 4차에서 바꾸지 않았다. 기록 스키마는 43 그대로다.

@@ -254,7 +254,7 @@ fn rectangle_fill_error(error: rhwp_wrap::EditDocumentError) -> DocumentError {
 }
 
 impl Editing<crate::adapters::RhwpWrap> {
-    /// NR-23 3차: the stored extension, embedded-byte digest and size of one inline PNG, JPEG or BMP picture.
+    /// NR-23 3차: the stored extension, embedded-byte digest and size of one inline PNG, JPEG, BMP or TIFF picture.
     pub(crate) fn inline_picture(
         &self, document: &EngineDocument<crate::adapters::RhwpWrap>, owner: BodyObjectAddress,
     ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
@@ -266,6 +266,7 @@ impl Editing<crate::adapters::RhwpWrap> {
             rhwp_wrap::PictureImageFormat::Png => "png",
             rhwp_wrap::PictureImageFormat::Jpeg => "jpg",
             rhwp_wrap::PictureImageFormat::Bmp => "bmp",
+            rhwp_wrap::PictureImageFormat::Tiff => "tif",
         };
         Ok((extension, image.digest, (PageLength(image.width.0), PageLength(image.height.0))))
     }
@@ -293,6 +294,26 @@ impl Editing<crate::adapters::RhwpWrap> {
                 .map_err(picture_edit_error)?;
             Ok(true)
         }, publish)
+    }
+}
+
+impl Editing<crate::adapters::RhwpWrap> {
+    /// NR-23 4차: inserts a PNG, JPEG, BMP or TIFF as one undoable inline picture.
+    pub(crate) fn insert_inline_picture(
+        &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, at: TextPosition,
+        size: (PageLength, PageLength), bytes: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let position = rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+            byte: at.byte,
+        };
+        self.record_change(document, |_, doc| {
+            doc.insert_inline_picture(position, rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0), bytes)
+                .map(|_| ()).map_err(picture_edit_error)
+        }).map(|(version, ())| version)
     }
 }
 

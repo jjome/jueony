@@ -3288,7 +3288,8 @@ impl Preview {
         if self.body_insertion()? != (version, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
+        // NR-23 4차: PNG keeps the PNG checks; JPEG, BMP and TIFF use the same insertion checks.
+        let version = self.editor.insert_inline_picture(version, at, size.0, size.1, png)?;
         self.apply_edit(Ok(EditReceipt { version, caret: at }));
         Ok(())
     }

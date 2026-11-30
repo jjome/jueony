@@ -621,12 +621,7 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         tab: Option<u64>, retry: bool,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing N032 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
-        Self::spawn_read_suggestion_with(provider, selection, prompt, consent, key, tab, retry)
+        Self::spawn_read_suggestion_with(ports::openai_text("N032")?, selection, prompt, consent, key, tab, retry)
     }
 
     fn spawn_read_suggestion_with(
@@ -1598,6 +1593,19 @@ mod tests {
                 else { panic!("an agent turn publishes only its own output") };
             assert_eq!(result, reply.map(str::to_owned));
         }
+    }
+
+    #[test]
+    fn g083_read_suggestion_accepts_a_shared_router_port() {
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let port: ports::TextPort = Arc::new(SyntheticProvider(thread::current().id()));
+        let job = ModelJob::spawn_read_suggestion_with(
+            port, model.clone(), "사용자가 입력한 문장".into(), NetworkConsent::from_user_approval(&model),
+            Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), Some(42), false,
+        ).unwrap();
+        let ModelOutput::ReadSuggestion { retry: false, result } = job.finish().unwrap().unwrap()
+            else { panic!("expected a read-only suggestion") };
+        assert_eq!(result.unwrap().text, "합성 결과");
     }
 
     #[test]

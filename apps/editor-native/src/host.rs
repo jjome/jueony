@@ -1643,6 +1643,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn root_footnote_format_evidence(
+        &self, version: DocumentVersion, address: BodyNoteAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        RhwpWrap::root_footnote_format_evidence(self.current_document(version).ok()?.document(), address)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn header_footer_format_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        RhwpWrap::header_footer_format_evidence(self.current_document(version).ok()?.document(), address)
+    }
+
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
         RhwpWrap::direct_story_form(self.current_document(version)?.document())
     }

@@ -3267,6 +3267,20 @@ impl RhwpWrap {
         Some((form.text, form.style_fingerprints))
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn root_footnote_format_evidence(
+        document: &Document, address: BodyNoteAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        document.root_footnote_format_evidence(engine_note(address))
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn header_footer_format_evidence(
+        document: &Document, address: HeaderFooterAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        document.header_footer_format_evidence(engine_footer(address))
+    }
+
     pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
         document.direct_story_form().map_err(edit_error)
     }

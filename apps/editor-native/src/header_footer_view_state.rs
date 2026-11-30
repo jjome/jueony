@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{DocumentVersion, HeaderFooterAddress, HeaderFooterKind, Jueony, TextPosition};
+use crate::story_evidence::StoryEvidenceFingerprint;
 
 use std::{io::Write, path::PathBuf};
 
@@ -22,9 +23,26 @@ pub struct TwoParagraphStorySelection {
     text: DocumentContentFingerprint,
     styles: [[u8; 32]; 2],
     range: (usize, usize),
+    /// Owner, host context, text and per-paragraph format digest of the story.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<StoryEvidenceFingerprint>,
 }
 
 impl TwoParagraphStorySelection {
+    /// Binds the selection to the story evidence read when it was made.
+    pub fn bind_evidence(mut self, evidence: StoryEvidenceFingerprint) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    /// Hands the record on to `restore` only while the story evidence matches.
+    /// A record written before story evidence existed carries none and passes.
+    /// `restore` itself rejects a record that still carries evidence.
+    pub fn for_evidence(mut self, current: Option<StoryEvidenceFingerprint>) -> Option<Self> {
+        let stored = self.evidence.take();
+        stored.is_none_or(|stored| current == Some(stored)).then_some(self)
+    }
+
     pub fn capture(
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
         owner: HeaderFooterAddress, page: u32, text: &str, styles: [[u8; 32]; 2],
@@ -35,7 +53,7 @@ impl TwoParagraphStorySelection {
         }
         Some(Self {
             fingerprint, generation, owner: owner.try_into().ok()?, page,
-            text: DocumentContentFingerprint::of(text.as_bytes()), styles, range,
+            text: DocumentContentFingerprint::of(text.as_bytes()), styles, range, evidence: None,
         })
     }
 
@@ -207,6 +225,17 @@ pub struct StoredHeaderFooterSelection {
     anchor: u32,
     focus: u32,
     body_return: StoredBodySelection,
+    /// Owner, host context, text and format digest of the story. Records
+    /// written before story evidence existed carry none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<StoryEvidenceFingerprint>,
+}
+
+/// Story evidence of an editable header or footer as the selection addresses it.
+fn header_footer_evidence(
+    editor: &Jueony, version: DocumentVersion, owner: HeaderFooterAddress, text: &str,
+) -> Option<StoryEvidenceFingerprint> {
+    editor.header_footer_story_evidence(version, owner)?.fingerprint(text)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,9 +260,11 @@ impl StoredHeaderFooterSelection {
             fingerprint.content, selection.body_return, selection.body_return,
             |paragraph| editor.paragraph(version, paragraph).ok(),
         )?;
+        let text = editor.header_footer_text(version, selection.owner).map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let saved = Self {
             fingerprint, page: selection.page, owner: selection.owner.try_into()?,
             anchor: narrow(selection.anchor)?, focus: narrow(selection.focus)?, body_return,
+            evidence: header_footer_evidence(editor, version, selection.owner, text),
         };
         saved.restore(fingerprint, editor, version)?;
         Ok(saved)
@@ -255,6 +286,11 @@ impl StoredHeaderFooterSelection {
         let (anchor, focus) = (self.anchor as usize, self.focus as usize);
         if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
             return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if let Some(stored) = self.evidence {
+            if header_footer_evidence(editor, version, owner, text) != Some(stored) {
+                return Err(ViewPreferencesError::DocumentChanged);
+            }
         }
         let (body_return, return_focus) = self.body_return.restore(
             fingerprint.content, |paragraph| editor.paragraph(version, paragraph).ok(),

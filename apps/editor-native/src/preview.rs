@@ -2107,6 +2107,19 @@ impl Preview {
         }
     }
 
+    /// Story evidence of a root footnote or header/footer, for the text a saved
+    /// selection addresses. Regenerated paragraph identities are not part of it.
+    pub(crate) fn story_evidence(
+        &self, version: DocumentVersion, owner: jueony_editor_native::story_evidence::StoryOwner, text: &str,
+    ) -> Option<jueony_editor_native::story_evidence::StoryEvidenceFingerprint> {
+        use jueony_editor_native::story_evidence::StoryOwner;
+        let evidence = match owner {
+            StoryOwner::HeaderFooter(address) => self.editor.header_footer_story_evidence(version, address),
+            StoryOwner::RootFootnote(address) => self.editor.root_footnote_story_evidence(version, address),
+        }?;
+        evidence.fingerprint(text)
+    }
+
     pub(crate) fn read_only_footnote_dialog_text(
         &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
     ) -> Option<ReadOnlyFootnoteDialog> {

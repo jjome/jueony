@@ -21,6 +21,7 @@ mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
+pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 

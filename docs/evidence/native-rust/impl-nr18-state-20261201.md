@@ -2,6 +2,51 @@
 
 기준 `e9481b385` · 브랜치 `claude/nr18-state-c7e606` · 2026-12-01. 이 노트는 구현만 기록한다. 이 worktree에는 `build/`·`upstream/`·`.tools/`가 없어 `cargo` 빌드·검사·테스트와 Windows 실행을 하지 않았다. 아래 테스트 이름은 합본 빌드에서 실행할 표적이며 **아직 한 번도 컴파일·실행되지 않았다.**
 
+## G099 머리말·본문 각주의 소유·서식 지문과 재시작 복원
+
+### 구현한 사용자 동작
+
+머리말·꼬리말이나 본문 각주에서 선택한 범위를 기억했다가 다시 열 때(같은 창, 새 프로세스 모두), 이야기의 **문단별 서식**이나 **소유 본문 문단의 문맥**이 바뀌었으면 이전 선택을 적용하지 않는다. 글자가 같아도 굵기·스타일·문단 모양이 바뀐 이야기는 다른 이야기로 본다. 반대로 같은 문서를 다시 저장해 문단 레코드 번호(HWP 인스턴스 번호, HWPX 문단 ID)만 새로 매겨진 경우에는 선택을 그대로 복원한다.
+
+- 편집 가능한 한 문단 머리말·꼬리말: 기록 생성과 복원에서 같은 증거를 계산한다. 다르면 `DocumentChanged`로 거절한다.
+- 읽기 전용 두 문단 머리말·꼬리말, 본문 각주 2·3·4·5–8문단 보기: 열 때 증거를 읽어 저장 기록과 맞을 때만 처음 선택을 복원하고, 확인할 때 투영·원본과 함께 증거를 다시 대조한 뒤 기록에 묶는다.
+- 한 문단 본문 각주(편집 대화상자): 기록에 증거를 넣고 복원에서 대조한다. 미주는 G099 범위 밖이라 증거를 쓰지 않는다.
+- 두 문단 머리말·꼬리말 보기를 닫은 뒤 같은 탭·같은 미리 보기일 때 편집 창 포커스를 채운다(각주 보기와 같은 규칙).
+
+증거 구성과 출처 분리: 논리 소유자, 소유 본문 문단 텍스트, 이야기 각 문단의 텍스트와 서식 다이제스트(기존 `plain_style`과 같은 스타일·문단 모양·글자 모양 구간)를 SHA-256으로 묶는다. 재생성되는 문단 레코드 번호는 `GeneratedParagraphIdentities`라는 별도 형식으로만 전달하며 지문 계산과 저장 기록에 들어가지 않는다([계약](../../../apps/editor-native/.dosa/story_evidence.md)).
+
+호환: 모든 기록의 `evidence` 필드는 `serde(default)` 선택 필드다. 이전 기록은 기존 검사만으로 복원되고 기존 스키마 번호와 필드 순서는 바꾸지 않았다. 스키마 5 문서 보기 기록에 약 120바이트가 늘어나며 크기 한도(2,048바이트) 안이다.
+
+### 바꾼 파일
+
+| 파일 | 내용 |
+| --- | --- |
+| `engine/rhwp-wrap/src/rhwp/story_evidence.rs` (새 파일) | 루트 각주·머리말·꼬리말의 문단별 서식 다이제스트, 소유 문단 텍스트, 문단 레코드 번호 읽기 |
+| `engine/rhwp-wrap/src/rhwp.rs`, `engine/rhwp-wrap/src/lib.rs` | 모듈 선언·공개 형식 한 줄씩 |
+| `apps/editor-native/src/story_evidence.rs` (새 파일) | `StoryEvidence`, `StoryEvidenceFingerprint`, `GeneratedParagraphIdentities` |
+| `apps/editor-native/src/lib.rs` | `pub mod story_evidence;` |
+| `apps/editor-native/src/adapters/rhwp_wrap.rs`, `host.rs`, `jueony.rs` | 증거 조회 경로(`root_footnote_story_evidence`, `header_footer_story_evidence`) |
+| `apps/editor-native/src/footnote_view.rs` | `BodyNoteView`·`ParagraphFootnoteSelection`에 선택 필드 `evidence` |
+| `apps/editor-native/src/header_footer_view_state.rs` | `TwoParagraphStorySelection`·`StoredHeaderFooterSelection`에 선택 필드 `evidence` |
+| `apps/editor-native/src/preview.rs` | `Preview::story_evidence` 도우미 한 개 |
+| `apps/editor-native/src/window_document_view.rs` | 각주·두 문단 머리말 보기의 증거 대조·저장, 포커스 |
+| `apps/editor-native/tests/native_g099_story_evidence.rs` (새 파일) | 통합 테스트 |
+| `apps/editor-native/.dosa/story_evidence.md` (새 파일) | 계약 |
+
+### 작성한 테스트(합본 빌드 표적)
+
+- 엔진 `rhwp-wrap`: `g099_story_evidence_rejects_other_owners_and_empty_stories`, `g099_root_footnote_formats_survive_reopening_while_record_identities_stay_apart`(ignored, `JUEONY_G099_EVIDENCE_FIXTURES`에 기존 `JUEONY_G099_EXPORT_TWO_PARAGRAPH_FOOTNOTES`·`..._FOUR_...` 내보내기 시료를 둔다)
+- 앱 라이브러리: `g099_regenerated_paragraph_identities_do_not_change_the_story_fingerprint`, `g099_owner_context_text_and_each_paragraph_format_change_the_story_fingerprint`, `g099_incomplete_story_evidence_is_not_accepted`
+- 통합(`--test native_g099_story_evidence`): `g099_header_format_change_with_the_same_text_rejects_the_saved_selection_in_both_formats`, `g099_root_footnote_selection_carries_story_evidence_and_reads_earlier_records_in_both_formats`
+- 회귀로 다시 돌릴 기존 Win32 표적(증거 경로를 그대로 지난다): `g099_footnote_selection_restart` 계열, `g099_two_paragraph_header_footer` 계열, `g099_story_boundary` 계열, `g099_mixed_footnote` 계열, `g099_extended_footnote_selection_restarts_in_both_formats`, 상속 두 문단 머리말 시험, `native_header_footer` 통합 시험 두 건
+
+### 못 끝낸 것과 이유
+
+- **3–8문단 머리말·꼬리말 선택 — 미착수.** 엔진 투영이 정확히 두 문단만 지원한다(`two_paragraph_header_footer`). 3문단 이상은 기존처럼 "구조를 편집할 수 없습니다" 안내로 끝난다.
+- **여러 쪽 문서의 다문단 각주 — 미착수.** 엔진 투영이 한 쪽 문서의 첫 쪽만 받는다. 같은 쪽 각주 여러 개의 기록 덮어쓰기(문서당 한 슬롯)도 그대로다.
+- **혼합 서식 다문단 각주 전용 시료 — 미작성.** 서식 차이를 다른 이야기로 보는 동작은 머리말 굵기 변경 통합 테스트와 지문 단위 테스트로 대신 확인하게 했다.
+- **한글 2024 직접 비교 — 외부 환경 필요.**
+
 ## R14 기존 상태와 자격증명 호환
 
 ### 구현한 사용자 동작

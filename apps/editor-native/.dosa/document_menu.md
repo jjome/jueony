@@ -29,3 +29,7 @@
 [명령 선언](../src/document_menu.rs#L189)과 [Win32 메뉴 ID 검증 목록](../src/document_menu.rs#L532)은 A043 줄 번호 제안 1639, A049 다음 표 붙이기 제안 1798, 수동 줄 번호 1566, 선택 읽기 1700, 사용자 스타일 번호 배정 1637을 확인한다. [창 디스패치](../src/window.rs#L893)는 두 OpenAI 명령을 공용 모델 요청에 연결하고, 적용은 별도의 [Agent 승인 계약](agent_review.md)을 따른다.
 
 ff477bdc 기준의 일반 검수는 선택 읽기·스타일의 소스 매핑과 패키지 PE에 한정했다. 같은 기준에 A043을 추가한 제품 소스 1bbdbbd3에서는 일반 오프라인 릴리스 빌드와 실제 HWND의 1639·1566·1700·1637 등록을 확인했다. 해당 실행의 로컬 근거는 작업트리의 build/rhwp-wrap/a043-release/audit-release.ps1 및 release-final.log다. A043과 A049를 합친 dd2b6e79 기준의 검증 소스 67fe7ec9에서는 고정 엔진 14adbbf83c779371과 255개 패치로 합성 격리 Win32 표적 7개가 통과했다. 해당 검증은 두 기능의 실제 메뉴, 엄격한 슬롯, N045, 전송·편집 승인, 재열기·Undo와 메뉴 ID를 포함한다. dd2b6e79 및 문서 기준 87e666c8에서는 일반 릴리스를 다시 빌드하지 않았다. [ff477bdc 일반 검수](../../../docs/evidence/native-rust/native-validation-ff477bdc.md) · [합류 표적 목록과 재현 명령](../../../docs/evidence/native-rust/nr-21-a043-dd2b6e79-integration.md)
+
+### N019·N021 한글 명령 대응과 빠른 메뉴
+
+[한글 명령 대응표](../src/hangul_command_map.rs)는 한글 2024 명령 B001~B182마다 네이티브 메뉴 명령, 키 경로, 실행 조건(`Activation`)과 대응 범위를 둔다. 표에 적은 명령은 메뉴 줄에 설치된 것만 쓴다. [빠른 메뉴](../src/window_quick_menu.rs)는 수식·그림·글상자·한 셀 크기 메뉴가 받지 않은 `WM_CONTEXTMENU`를 받아 본문·표 셀·셀 블록·읽기 선택별 항목을 연다. 항목 상태는 편집 메뉴의 판정과 대응표의 실행 조건을 함께 쓰고, 고른 명령은 탭·개정·문맥이 그대로일 때만 `menu_command`로 보낸다. 키로만 실행하던 기능은 2160~2174 명령으로 편집·보기 메뉴에 둔다. [단축키 라우터](../src/window_hangul_shortcuts.rs)는 메시지 루프 맨 앞에서 한글 단축키와 연속키를 같은 메뉴 명령으로 보내고, 영역별 동작은 [단축키 매트릭스](../src/shortcut_matrix.rs)와 같다. [구현 기록](../../../docs/evidence/native-rust/impl-nr16-commands-20261201.md)

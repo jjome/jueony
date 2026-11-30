@@ -61,6 +61,8 @@ mod picture_input;
 #[cfg(windows)]
 mod pointer;
 #[cfg(windows)]
+mod preference_session;
+#[cfg(windows)]
 mod preview;
 #[cfg(windows)]
 mod print_dialog;

@@ -716,6 +716,27 @@ pub struct BodyPngPicture {
     pub png: Vec<u8>,
 }
 
+/// [NR-23 N038] An embedded picture format that the engine decodes for painting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureImageFormat {
+    Png,
+    Jpeg,
+    Bmp,
+}
+
+/// [NR-23 N038] One embedded PNG, JPEG or BMP body picture, identified by its format,
+/// pixel size and a digest of the embedded bytes that a resize must keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyPictureImage {
+    pub width: PageLength,
+    pub height: PageLength,
+    pub natural_width_px: u32,
+    pub natural_height_px: u32,
+    pub inline: bool,
+    pub format: PictureImageFormat,
+    pub digest: [u8; 32],
+}
+
 /// A paragraph inside an unmerged cell of a top-level table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellVerticalAlignment {

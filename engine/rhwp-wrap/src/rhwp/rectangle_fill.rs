@@ -8,6 +8,7 @@
 use ::rhwp::model::{
     control::Control,
     document::{Document as EngineModel, Section},
+    paragraph::Paragraph,
     raw_provenance::section_model_digest,
     shape::ShapeObject,
     style::{Fill, FillType, SolidFill},
@@ -50,13 +51,41 @@ fn rectangle_fill_mut(section: &mut Section, owner: BodyObjectAddress) -> Option
     Some(&mut rectangle.drawing.fill)
 }
 
-/// Snapshot of everything the fill edit must leave as it was, plus the predicted target section.
+fn rectangle_story(section: &Section, owner: BodyObjectAddress) -> Option<&[Paragraph]> {
+    let paragraph = section.paragraphs.get(owner.anchor.paragraph)?;
+    let Some(Control::Shape(shape)) = paragraph.controls.get(owner.control) else { return None; };
+    let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { return None; };
+    rectangle.drawing.text_box.as_ref().map(|story| story.paragraphs.as_slice())
+}
+
+fn rectangle_story_mut(section: &mut Section, owner: BodyObjectAddress) -> Option<&mut [Paragraph]> {
+    let paragraph = section.paragraphs.get_mut(owner.anchor.paragraph)?;
+    let Some(Control::Shape(shape)) = paragraph.controls.get_mut(owner.control) else { return None; };
+    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { return None; };
+    rectangle.drawing.text_box.as_mut().map(|story| story.paragraphs.as_mut_slice())
+}
+
+/// Recomposition may store new line layout; a fill change must leave every other field.
+fn copy_line_layout(predicted: &mut [Paragraph], actual: &[Paragraph]) {
+    for (before, after) in predicted.iter_mut().zip(actual) {
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+}
+
+/// Everything outside the edited section that the fill edit must leave as it was.
 #[derive(PartialEq)]
 struct FillEditState {
-    section: Digest,
     resources: ResourceState,
     others: Vec<(Digest, Option<Digest>, Option<::rhwp::model::raw_provenance::SectionSeal>)>,
     pages: u32,
+}
+
+/// The section model the fill edit must produce, and the state around it.
+struct FillPrediction {
+    section: Section,
+    state: FillEditState,
 }
 
 impl EngineDocument {
@@ -67,9 +96,18 @@ impl EngineDocument {
             .map_err(|_| EditDocumentError::UnsupportedContent)
     }
 
-    fn rectangle_fill_state(
+    fn fill_edit_state(&self, section: usize) -> FillEditState {
+        let document: &EngineModel = self.core.document();
+        FillEditState {
+            resources: document_resource_state(document),
+            others: other_section_state(document, section),
+            pages: self.core.page_count(),
+        }
+    }
+
+    fn predict_rectangle_fill(
         &self, owner: BodyObjectAddress, color: Option<u32>,
-    ) -> Result<FillEditState, EditDocumentError> {
+    ) -> Result<FillPrediction, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let document: &EngineModel = self.core.document();
         if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
@@ -81,26 +119,22 @@ impl EngineDocument {
             return Err(unsupported);
         }
         write_plain_fill(rectangle_fill_mut(&mut predicted, owner).ok_or(unsupported)?, color);
-        Ok(FillEditState {
-            section: section_model_digest(&predicted),
-            resources: document_resource_state(document),
-            others: other_section_state(document, owner.anchor.section),
-            pages: self.core.page_count(),
-        })
+        Ok(FillPrediction { section: predicted, state: self.fill_edit_state(owner.anchor.section) })
     }
 
-    fn rectangle_fill_result(
-        &self, owner: BodyObjectAddress,
-    ) -> Result<FillEditState, EditDocumentError> {
-        let failed = EditDocumentError::EditFailed;
-        let document: &EngineModel = self.core.document();
-        let section = document.sections.get(owner.anchor.section).ok_or(failed)?;
-        Ok(FillEditState {
-            section: section_model_digest(section),
-            resources: document_resource_state(document),
-            others: other_section_state(document, owner.anchor.section),
-            pages: self.core.page_count(),
-        })
+    /// Whether the current model is the predicted one, apart from recomposed line layout.
+    fn matches_fill_prediction(
+        &self, owner: BodyObjectAddress, prediction: &FillPrediction,
+    ) -> Result<bool, EditDocumentError> {
+        let section = self.core.document().sections.get(owner.anchor.section).ok_or(EditDocumentError::EditFailed)?;
+        let actual = copy_section_model(section);
+        let mut predicted = copy_section_model(&prediction.section);
+        copy_line_layout(&mut predicted.paragraphs, &actual.paragraphs);
+        if let (Some(story), Some(edited)) = (rectangle_story(&actual, owner), rectangle_story_mut(&mut predicted, owner)) {
+            copy_line_layout(edited, story);
+        }
+        Ok(section_model_digest(&predicted) == section_model_digest(&actual)
+            && self.fill_edit_state(owner.anchor.section) == prediction.state)
     }
 
     /// Set or clear the plain solid fill of one direct body rectangle.
@@ -119,7 +153,7 @@ impl EngineDocument {
             return Ok(false);
         }
         let (old, new) = (expected.map(engine_color), fill.map(engine_color));
-        let live_expected = self.rectangle_fill_state(owner, new)?;
+        let live_expected = self.predict_rectangle_fill(owner, new)?;
 
         let reopen = |document: &Self| {
             let bytes = document.encode(format).map_err(|_| failed)?;
@@ -129,7 +163,7 @@ impl EngineDocument {
         if saved_before.inner.body_rectangle_fill(owner)? != expected {
             return Err(unsupported);
         }
-        let saved_expected = saved_before.inner.rectangle_fill_state(owner, new)?;
+        let saved_expected = saved_before.inner.predict_rectangle_fill(owner, new)?;
 
         let checkpoint = self.checkpoint().map_err(|_| failed)?;
         let result = (|| {
@@ -137,13 +171,13 @@ impl EngineDocument {
             let changed = self.core
                 .set_direct_rectangle_solid_fill_native(anchor.section, anchor.paragraph, control, old, new)
                 .map_err(|_| failed)?;
-            if !changed || self.rectangle_fill_result(owner)? != live_expected
+            if !changed || !self.matches_fill_prediction(owner, &live_expected)?
                 || self.body_rectangle_fill(owner) != Ok(fill)
             {
                 return Err(failed);
             }
             let saved = reopen(self)?;
-            if saved.inner.rectangle_fill_result(owner)? != saved_expected
+            if !saved.inner.matches_fill_prediction(owner, &saved_expected)?
                 || saved.inner.body_rectangle_fill(owner) != Ok(fill)
             {
                 return Err(failed);

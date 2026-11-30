@@ -154,7 +154,11 @@ impl RepeatTitlesReview {
         let location = format!("{}쪽 · {}행 {}열", u64::from(target.context.page) + 1,
             u32::from(target.context.cell.row) + 1, u32::from(target.context.cell.column) + 1);
         let repeat = |enabled| format!("제목 반복 {}", if enabled { "켜짐" } else { "꺼짐" });
-        let page_break = |mode| format!("쪽 나눔 {}", crate::comparison_text::table_page_break_label(mode));
+        let page_break = |mode: TablePageBreak| format!("쪽 나눔 {}", match mode {
+            TablePageBreak::None => "나누지 않음",
+            TablePageBreak::Cell => "셀 단위",
+            TablePageBreak::Row => "행 단위",
+        });
         [
             (before.header_rows != after.header_rows)
                 .then(|| (format!("제목행 {}개", before.header_rows), format!("제목행 {}개", after.header_rows))),

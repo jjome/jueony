@@ -2060,3 +2060,6 @@ pub mod rectangle_view;
 
 #[path = "rectangle_set_view.rs"]
 pub mod rectangle_set_view;
+
+#[path = "rectangle_object_mix.rs"]
+pub mod rectangle_object_mix;

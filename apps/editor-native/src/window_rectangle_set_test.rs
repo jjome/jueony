@@ -227,3 +227,118 @@ fn n015_stale_rectangle_set_does_not_override_a_later_body_caret() {
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
+
+/// Three direct rectangles with a plain paragraph after their anchor paragraph,
+/// so an inline PNG can be inserted on the same page without touching them.
+fn triple_with_plain_paragraph() -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let fixture = include_bytes!("../tests/fixtures/direct-body-rectangle-triple.hwpx");
+    let mut input = zip::ZipArchive::new(Cursor::new(fixture.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let end = xml.find("</hp:p>").unwrap() + "</hp:p>".len();
+            xml.insert_str(end, r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>그림 자리</hp:t></hp:run></hp:p>"#);
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(entry).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+fn mix_png(pixel: [u8; 4]) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut encoder = png::Encoder::new(&mut data, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().unwrap().write_image_data(&pixel).unwrap();
+    data
+}
+
+#[test]
+fn n015_rectangles_and_inline_png_keep_one_click_order_across_reopen() {
+    on_worker_desktop("n015_rectangles_and_inline_png_keep_one_click_order_across_reopen", || {
+        use jueony_editor_native::view_preferences::rectangle_object_mix::{MixedObjectKind, mixed_page_objects};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "사각형과 그림" }).unwrap();
+        let mut editor = open();
+        let base = editor.open_document(&triple_with_plain_paragraph()).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        let seed = editor.insert_inline_png(base, at, PageLength(2400), PageLength(1200), &mix_png([40, 90, 200, 255])).unwrap();
+        // Separate documents keep each variant independent of the edited version above.
+        let other_base = editor.open_document(&triple_with_plain_paragraph()).unwrap();
+        let blank_base = editor.open_document(&triple_with_plain_paragraph()).unwrap();
+        let other_picture = editor.insert_inline_png(other_base, at, PageLength(2400), PageLength(1200), &mix_png([200, 40, 40, 255])).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mixed = |window: &Window| window.state.preview.borrow().rectangle_object_mix_owners();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("mix.{extension}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let objects = mixed_page_objects(state.preview.borrow().page().unwrap()).unwrap();
+            let rectangles: Vec<_> = objects.iter().filter(|object| object.kind == MixedObjectKind::Rectangle).copied().collect();
+            let pictures: Vec<_> = objects.iter().filter(|object| object.kind == MixedObjectKind::Picture).copied().collect();
+            let [picture] = pictures.as_slice() else { panic!("{format:?}: one inline PNG") };
+            let picture = *picture;
+            assert_eq!(rectangles.len(), 3, "{format:?}");
+
+            // A Ctrl+click on a picture without a rectangle selection keeps the single-picture path.
+            picture_boundary_click(&window, picture.bounds, true);
+            assert!(mixed(&window).is_empty(), "{format:?}");
+            picture_boundary_click(&window, rectangles[2].bounds, false);
+            picture_boundary_click(&window, picture.bounds, true);
+            picture_boundary_click(&window, rectangles[0].bounds, true);
+            let order = vec![
+                (MixedObjectKind::Rectangle, rectangles[2].owner), (MixedObjectKind::Picture, picture.owner),
+                (MixedObjectKind::Rectangle, rectangles[0].owner),
+            ];
+            assert_eq!(mixed(&window), order, "{format:?}");
+            assert_eq!(state.preview.borrow().rectangle_triple_highlights(), [None; 3], "{format:?}");
+            assert!(state.preview.borrow().has_rectangle_focus(), "{format:?}");
+            assert!(state.preview.borrow().picture_selection_bounds().is_none(), "{format:?}");
+
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(mixed(&window), order, "{format:?}: reopened order");
+            assert!(!state.preview.borrow().has_unsaved_changes(), "{format:?}");
+
+            // Removing the picture leaves rectangles only, which this record does not keep.
+            picture_boundary_click(&window, picture.bounds, true);
+            assert_eq!(mixed(&window), [order[0], order[2]], "{format:?}");
+            state.open_document_path(hwnd, path.clone());
+            assert!(mixed(&window).is_empty(), "{format:?}");
+
+            // The same order over a file whose picture changed is not applied.
+            picture_boundary_click(&window, rectangles[2].bounds, false);
+            picture_boundary_click(&window, picture.bounds, true);
+            assert_eq!(mixed(&window).len(), 2, "{format:?}");
+            let blank = scratch.path().join(format!("blank.{extension}"));
+            std::fs::write(&blank, editor.encode_document(blank_base, format).unwrap()).unwrap();
+            state.open_document_path(hwnd, blank);
+            let replaced = editor.encode_document(other_picture, format).unwrap();
+            std::fs::write(&path, &replaced).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert!(mixed(&window).is_empty(), "{format:?}");
+            assert!(!state.preview.borrow().has_rectangle_focus(), "{format:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), replaced);
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}

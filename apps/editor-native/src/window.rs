@@ -5087,6 +5087,7 @@ impl WindowState {
                 let group_bounds = group.as_ref().and_then(GroupTextHighlight::bounds);
                 drop(group);
                 let rectangle_set = preview.rectangle_set_highlights();
+                let object_mix = preview.rectangle_object_mix_bounds();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -5112,6 +5113,7 @@ impl WindowState {
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
                     selected_rectangle_set: &rectangle_set,
+                    selected_object_bounds: &object_mix,
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                     selected_text_box,
                     text_box_caret: text_box_caret.map(|scope| (scope, self.rectangle_caret_acp.get())),

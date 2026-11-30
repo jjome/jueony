@@ -1124,7 +1124,33 @@ mod tests {
         }
         let mut other = open_document(&fixture().encode(format).unwrap()).unwrap();
         let before = other.encode(format).unwrap();
-        assert_eq!(other.move_paragraph_style(1, 2), Err(EditDocumentError::UnsupportedContent));
+        if format == DocumentFormat::Hwp {
+            // This two-section HWP input still fails the all-owner preflight; nothing changes.
+            assert_eq!(other.move_paragraph_style(1, 2), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(other.encode(format).unwrap(), before);
+            return;
+        }
+        // G038 all-owner path: both sections, the odd header, the even footer and the
+        // second section's header move together as one edit.
+        let names = other.paragraph_style_declarations();
+        let name = |id: u8| names.iter().find(|(candidate, _)| *candidate == id).unwrap().1.clone();
+        let swap = |id: u8| match id { 1 => 2, 2 => 1, id => id };
+        let next = [other.next_paragraph_style(1).unwrap(), other.next_paragraph_style(2).unwrap()];
+        let pages = 0..other.inner.core.page_count();
+        let layout = other.inner.layout(crate::PageRange(pages.clone())).unwrap();
+        let addresses = assert_current_declarations(&other);
+        let undo = other.checkpoint().unwrap();
+        assert_eq!(other.move_paragraph_style(1, 2), Ok(true), "{format:?} {kind:?}");
+        let saved = open_document(&other.encode(format).unwrap()).unwrap();
+        let moved = saved.paragraph_style_declarations();
+        assert!(moved.contains(&(1, name(2))) && moved.contains(&(2, name(1))), "{moved:?}");
+        assert_eq!(saved.next_paragraph_style(2), Ok(next[0].map(swap)));
+        assert_eq!(saved.next_paragraph_style(1), Ok(next[1].map(swap)));
+        assert_eq!(assert_current_declarations(&saved), addresses);
+        assert_eq!(saved.header_footer_text(addresses.0).unwrap(), "가🙂다");
+        assert_eq!(saved.inner.layout(crate::PageRange(pages)).unwrap(), layout);
+        // One undo step restores the document byte for byte.
+        other.restore_checkpoint(&undo).unwrap();
         assert_eq!(other.encode(format).unwrap(), before);
     }
 

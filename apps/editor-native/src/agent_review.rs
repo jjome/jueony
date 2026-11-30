@@ -162,6 +162,9 @@ pub(crate) mod style_rename;
 #[cfg(windows)]
 #[path = "agent_review/character_style_definition.rs"]
 pub(crate) mod character_style_definition;
+// N031: one body review over a selection across paragraphs.
+#[path = "agent_review/multi_range.rs"]
+mod multi_range;
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) use style_rename_tests::exercise_style_rename;
 
@@ -711,7 +714,10 @@ pub(crate) struct WindowAgentReview {
     selection: TextRange,
     slots: Vec<TextRange>,
     text: String,
-    caret_byte: usize,
+    /// Where the caret goes after the batch: the end of the last edited text in the selection.
+    caret: TextPosition,
+    /// The review stands for a selection across paragraphs, one slot per paragraph (N031).
+    span: bool,
 }
 
 pub(crate) struct AgentReviewText {
@@ -739,8 +745,8 @@ impl WindowAgentReview {
         }
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
-        let caret_byte = selection.bytes.start;
-        Ok(Self { citation: None, read_range_guard: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+        let caret = TextPosition { paragraph: selection.paragraph, byte: selection.bytes.start };
+        Ok(Self { citation: None, read_range_guard: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret, span: false })
     }
 
     pub(crate) fn bind_rewrite_scope(&mut self, scope: next_paragraph_style::NextStyleScope) {
@@ -868,8 +874,9 @@ impl WindowAgentReview {
         let mut changed = 0;
         let single = previews.len() == 1;
         for edit in previews {
-            if single {
-                self.caret_byte = edit.range.bytes.start + edit.after.len();
+            // A span review moves the caret only for the edit in its last paragraph.
+            if single || (self.span && edit.range.paragraph == self.caret.paragraph) {
+                self.caret = TextPosition { paragraph: edit.range.paragraph, byte: edit.range.bytes.start + edit.after.len() };
             }
             let operation = match (edit.before, edit.after) {
                 (before, after) if before == after => "미변경",
@@ -920,7 +927,7 @@ impl WindowAgentReview {
             .transpose().map_err(|_| AgentToolPortError::StaleCitation)?;
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
         let approval = self.port.take_confirmation(&self.round)?;
-        let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
+        let caret = self.caret;
         let (version, page) = approval.apply_checked_with(editor, version, scope, |editor, version, requests| {
             preflight_copy(editor, version, requests, format, |copy, edited, path| {
                 copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)

@@ -213,3 +213,162 @@ fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
         }
     });
 }
+
+const SPAN_FIRST: &str = "뷁ABCD";
+const SPAN_SECOND: &str = "EFGH꿻";
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n031_agent_loop_menu_edits_a_selection_across_paragraphs_once_in_both_formats() {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    use crate::selection::Direction::{Left, Right};
+    on_test_desktop("N031AgentLoopSpan", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = crate::profile_directory::ProfileDirectory::for_current_user(
+            crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 여러 문단 AI 실행 업무" }).unwrap() else { panic!("workspace") };
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(selection.clone())).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("allow.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"]
+        }]}).to_string()).unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let second = Paragraph { section: 0, index: 1 };
+        let at = TextPosition { paragraph: first, byte: 0 };
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let filled = seed.paste_body(blank, at, at, &format!("{SPAN_FIRST}\n{SPAN_SECOND}")).unwrap().version;
+        let blank_nine = seed.create_document().unwrap();
+        let nine = seed.paste_body(blank_nine, at, at, "가\n나\n다\n라\n마\n바\n사\n아\n자").unwrap().version;
+
+        let read_first = step("span-read-0", json!({"action":"read","paragraph":{"section":0,"index":0},"start":1,"count":4}));
+        let read_second = step("span-read-1", json!({"action":"read","paragraph":{"section":0,"index":1},"start":0,"count":4}));
+        let propose = step("span-edit", json!({"action":"propose_edit","edits":[
+            {"slot":0,"replacement":"WXYZ"}, {"slot":1,"replacement":"QRST"},
+        ]}));
+        let complete = step("span-done", json!({"action":"complete","answer":"두 문단을 한 번에 고쳤습니다."}));
+        let edited_pair = ("뷁WXYZ".to_owned(), "QRST꿻".to_owned());
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = seed.encode_document(filled, format).unwrap();
+            let file = scratch.path().join(format!("agent-loop-span.{ext}"));
+            std::fs::write(&file, &original).unwrap();
+            assert!(state.create_document_tab(owner, Some(file.clone())));
+            {
+                // From after '뷁' in the first paragraph to before '꿻' in the second.
+                let mut preview = state.preview.borrow_mut();
+                for _ in 0..12 { preview.move_horizontal(Left, false); }
+                preview.move_horizontal(Right, false);
+                for _ in 0..9 { preview.move_horizontal(Right, true); }
+                assert_eq!(preview.agent_selection_ranges().unwrap(), [
+                    TextRange { paragraph: first, bytes: "뷁".len()..SPAN_FIRST.len() },
+                    TextRange { paragraph: second, bytes: 0..4 },
+                ]);
+            }
+            let responses = vec![read_first.clone(), read_second.clone(), propose.clone(), complete.clone()];
+            let rounds = responses.len();
+            LOOP_DIALOGS.set([0; 5]);
+            DECLINE_EDIT.set(false);
+            KEEP_RECORD.set(false);
+            let timer = unsafe { SetTimer(Some(owner), 774, 20, Some(answer_agent_loop_dialog)) };
+            assert_ne!(timer, 0);
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            let (port, wire, server) = openai_server_with_statuses(responses, false, None);
+            OPENAI_WIRE.set(Some(port));
+            with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelAgentLoop));
+            assert!(state.has_active_agent_run(), "{ext}: {:?}", state.preview.borrow().notice());
+            let mut payloads = Vec::new();
+            for round in 0..rounds {
+                let body: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                assert_eq!(body["tool_choice"], json!({"type":"function","name":"agent_step"}), "{ext}/{round}");
+                payloads.push(body["input"].as_str().unwrap().to_owned());
+                wait_for_worker(state);
+                let id = state.model_session.test_worker().unwrap().id;
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                if round == 2 {
+                    // One review window for both ranges, then one queued apply.
+                    let mut msg = MSG::default();
+                    assert!(unsafe {
+                        PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                    }.as_bool(), "{ext}: apply queue");
+                    unsafe { DispatchMessageW(&msg); }
+                }
+            }
+            server.join().unwrap();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            set_institutional_policy_fixture(None);
+
+            // Both ranges are disclosed by address first, then only their read text is sent.
+            assert!(payloads[0].contains(r#""scopes""#) && !payloads[0].contains("ABCD") && !payloads[0].contains("EFGH"));
+            assert!(payloads[1].contains("ABCD") && payloads[2].contains("EFGH"));
+            for payload in &payloads {
+                assert!(!payload.contains('뷁') && !payload.contains('꿻') && !payload.contains("agent-loop-"), "{payload}");
+            }
+            let last = payloads.last().unwrap();
+            assert!(last.contains(r#""kind":"applied""#) && last.contains(r#""verified":true"#));
+            let record = state.last_agent_run_record().unwrap();
+            assert!(record.is_consistent(), "{record:?}");
+            assert_eq!((record.end, record.edit, record.model_turns), (RunEnd::Completed, RunEdit::AppliedVerified, rounds));
+            assert_eq!(record.tools, [ToolKind::Read, ToolKind::Read, ToolKind::ProposeEdit]);
+            assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 1, 1]);
+            assert!(!state.has_active_agent_run());
+            assert!(!state.model_session.has_request() && !state.model_session.has_review());
+
+            let applied = state.preview.borrow().document_version();
+            let pair = |editor: &jueony_editor_native::Jueony, version| (
+                editor.paragraph(version, first).unwrap().to_owned(), editor.paragraph(version, second).unwrap().to_owned(),
+            );
+            assert_eq!(pair(state.preview.borrow().reference_editor(), applied), edited_pair);
+            // Both ranges' receipts re-read the live revision.
+            assert_eq!(state.last_agent_run_receipt().unwrap().matches("승인한 문구 그대로 확인됨").count(), 2);
+            // The committed revision saves and reopens in the same format with both edits.
+            let saved = state.preview.borrow().reference_editor().encode_document(applied, format).unwrap();
+            let reopened_file = scratch.path().join(format!("agent-loop-span-reopened.{ext}"));
+            std::fs::write(&reopened_file, &saved).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let reopened_version = reopened.open_file(reopened_file).unwrap();
+            assert_eq!(pair(&reopened, reopened_version), edited_pair);
+            // One Undo restores both paragraphs.
+            menu(owner, MenuCommand::Undo);
+            let undone = state.preview.borrow().document_version();
+            assert_eq!(pair(state.preview.borrow().reference_editor(), undone), (SPAN_FIRST.to_owned(), SPAN_SECOND.to_owned()));
+            assert_eq!(std::fs::read(&file).unwrap(), original);
+            println!("{ext}: two paragraphs, one review window, one commit, reopened, one undo: {record:?}");
+        }
+
+        // More than eight paragraphs with selected text never start a run or a request.
+        let nine_file = scratch.path().join("agent-loop-nine.hwpx");
+        std::fs::write(&nine_file, seed.encode_document(nine, DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert!(state.create_document_tab(owner, Some(nine_file)));
+        {
+            let mut preview = state.preview.borrow_mut();
+            for _ in 0..20 { preview.move_horizontal(Left, false); }
+            for _ in 0..17 { preview.move_horizontal(Right, true); }
+            assert_eq!(preview.agent_selection_ranges(), Err(jueony_editor_native::agent_scope::SpanError::TooManyRanges));
+        }
+        LOOP_DIALOGS.set([0; 5]);
+        // The dialog driver only counts here: a dialog opening at all is the failure.
+        let timer = unsafe { SetTimer(Some(owner), 775, 20, Some(answer_agent_loop_dialog)) };
+        menu(owner, MenuCommand::ModelAgentLoop);
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        assert!(!state.has_active_agent_run() && !state.model_session.has_request());
+        assert_eq!(LOOP_DIALOGS.get(), [0; 5]);
+        assert!(state.preview.borrow().notice().is_some_and(|notice| notice.contains("최대 8개")));
+    });
+}

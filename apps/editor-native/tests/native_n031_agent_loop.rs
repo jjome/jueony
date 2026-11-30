@@ -521,3 +521,49 @@ fn n031_agent_loop_refuses_unsafe_multi_range_proposals_in_both_formats() {
         println!("{format:?}: unread slot, foreign slot, repeated slot, unnamed single form and a declined batch changed nothing");
     }
 }
+
+fn pasted(text: &str) -> (Jueony, DocumentVersion) {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    let version = editor.paste_body(blank, at, at, text).unwrap().version;
+    (editor, version)
+}
+
+#[test]
+fn n031_window_span_cuts_into_the_ranges_a_run_can_start_with() {
+    use jueony_editor_native::agent_scope::{SpanError, span_ranges};
+    let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+
+    // A span over three paragraphs: the empty middle one contributes no range.
+    let (editor, version) = pasted("앞 문장 끝\n\n뒤 문장 끝");
+    let ranges = span_ranges(&editor, version, at(0, "앞 ".len()), at(2, "뒤 문장".len())).unwrap();
+    assert_eq!(ranges, [
+        TextRange { paragraph: FIRST, bytes: "앞 ".len().."앞 문장 끝".len() },
+        TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0.."뒤 문장".len() },
+    ]);
+    // The same ranges start a run, so the window and the run agree on the limits.
+    let texts = ["앞 문장 끝", "뒤 문장 끝"];
+    let targets: Vec<(&str, TextRange)> = texts.into_iter().zip(ranges.iter().cloned()).collect();
+    assert!(AgentLoop::with_ranges(AgentInstruction::new("요청").unwrap(), &targets, RunLimits::DEFAULT, TAB).is_ok());
+    // A span that starts at a paragraph end skips that paragraph; a span inside one paragraph is one range.
+    assert_eq!(span_ranges(&editor, version, at(0, "앞 문장 끝".len()), at(2, 3)).unwrap(),
+        [TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..3 }]);
+    assert_eq!(span_ranges(&editor, version, at(0, 0), at(0, 3)).unwrap(), [TextRange { paragraph: FIRST, bytes: 0..3 }]);
+
+    // Refusals happen before a run, a request or a dialog.
+    assert_eq!(span_ranges(&editor, version, at(0, 3), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(2, 0), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(0, 1), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(0, 0),
+        TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 }), Err(SpanError::OtherSection));
+    assert_eq!(span_ranges(&editor, version, at(0, 0), at(40, 0)), Err(SpanError::TooManyParagraphs));
+    let (nine, nine_version) = pasted("가\n나\n다\n라\n마\n바\n사\n아\n자");
+    let nine_end = at(8, "자".len());
+    assert_eq!(span_ranges(&nine, nine_version, at(0, 0), at(7, "아".len())).unwrap().len(), 8);
+    assert_eq!(span_ranges(&nine, nine_version, at(0, 0), nine_end), Err(SpanError::TooManyRanges));
+    let long = format!("{}\n{}", "가".repeat(2_001), "나".repeat(2_000));
+    let (long_editor, long_version) = pasted(&long);
+    assert_eq!(span_ranges(&long_editor, long_version, at(0, 0), at(1, "나".len() * 2_000)), Err(SpanError::TooManyCharacters));
+    assert_eq!(span_ranges(&long_editor, long_version, at(0, "가".len()), at(1, "나".len() * 2_000)).unwrap().len(), 2);
+}

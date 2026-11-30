@@ -78,6 +78,8 @@ pub(crate) mod body_style_selection;
 mod nested_table_fill;
 #[path = "preview/character_style_agent.rs"]
 mod character_style_agent;
+#[path = "preview/agent_multi_range.rs"]
+mod agent_multi_range;
 #[path = "preview/nested_table_read.rs"]
 pub(crate) mod nested_table_read;
 
@@ -6535,6 +6537,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn matches_agent_review_selection(&self, review: &WindowAgentReview) -> bool {
+        if review.spans_paragraphs() {
+            return self.matches_agent_span(review);
+        }
         review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
     }
 
@@ -6788,7 +6793,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         &mut self, review: WindowAgentReview,
         validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
     ) -> Result<bool, AgentToolPortError> {
-        let selection = self.agent_selection().ok().flatten();
+        let selection = self.agent_review_apply_selection(&review);
         let format = self.preferred_format();
         let displayed = self.page().map_or(0, |page| page.index);
         let (receipt, page) = review.apply(&mut self.editor, self.version, selection, format, displayed, validate)?;

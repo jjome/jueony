@@ -277,6 +277,14 @@ impl Document {
         self.inner.replace_direct_group_text_line(format, point, hit, original, replacement)
     }
 
+    /// Replaces one verified line two group levels below a root body group, with same-format readback.
+    pub fn replace_nested_group_text_line(
+        &mut self, format: DocumentFormat, point: (f64, f64), hit: &NestedGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_nested_group_text_line(format, point, hit, original, replacement)
+    }
+
     /// Resolves a verified two-level group hit in this document's current Screen render.
     /// Reads one fully visible plain paragraph from the verified nested child.
     pub fn nested_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(NestedGroupTextHit, String)> {

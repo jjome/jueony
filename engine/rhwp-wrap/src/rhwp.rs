@@ -42,6 +42,7 @@ mod pictures;
 mod section_break;
 mod objects;
 mod cell_text_box;
+mod nested_group_edit;
 mod rectangle_fill;
 pub(super) mod page_number_position;
 pub(super) mod rectangle_fragment;

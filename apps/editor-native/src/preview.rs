@@ -14,6 +14,8 @@ mod rectangle_set_view;
 mod rectangle_object_mix;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
+#[path = "preview/group_draft.rs"]
+mod group_draft;
 #[path = "preview/cell_text_box.rs"]
 mod cell_text_box;
 #[path = "preview/rotated_text_box.rs"]
@@ -211,6 +213,9 @@ pub struct Preview {
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
     /// N015 click points and hits of text-bearing children in one direct group.
     group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
+    /// N014·G091 the group child edited last, published with unsaved recovery drafts.
+    group_draft: Option<group_draft::GroupDraft>,
+    restored_group_child: Option<(DocumentVersion, u32, jueony_editor_native::PageRect)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
@@ -456,6 +461,8 @@ impl Preview {
             rectangle_object_mix: None,
             cell_text_box_focus: None,
             group_child_order: None,
+            group_draft: None,
+            restored_group_child: None,
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
@@ -545,6 +552,9 @@ impl Preview {
         )?;
         if updated != self.version {
             self.refresh_story_page(updated);
+        }
+        if changed && !preflight {
+            self.remember_group_draft(point, group_draft::GroupDraftChild::Direct(hit.clone()), replacement);
         }
         Ok(changed)
     }
@@ -3601,6 +3611,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.rectangle_object_mix = None;
         self.cell_text_box_focus = None;
         self.group_child_order = None;
+        self.restored_group_child = None;
     }
 
     pub(crate) fn clear_pointer_object_focus(&mut self) {
@@ -6917,7 +6928,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             captured_at_ms,
         };
         let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
-            .with_text_box_selection(selection).with_metadata(metadata);
+            .with_text_box_selection(selection.or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
         if let Some((captured, page, selection)) = self.draft_text_box
             && self.has_unsaved_changes() && self.version == version && captured == version
             && page >= 2 && self.page().is_some_and(|current| current.index == page)
@@ -7130,8 +7141,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             } else if snapshot.has_verified_integrity_envelope() {
                 // A multi-paragraph story binds its range to every paragraph of the same owner.
                 if !self.restore_story_draft(version, selection) {
-                    // A rotated box binds its range to the painted rotation as well.
-                    self.restore_rotated_draft(version, selection);
+                    // A rotated box binds its range to the painted rotation as well; a group
+                    // child binds it to its child path. Each reader rejects the others' digests.
+                    if !self.restore_rotated_draft(version, selection) {
+                        self.restore_group_draft(version, selection);
+                    }
                 }
             }
         }
@@ -7154,6 +7168,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.linked_original_name = None;
         self.release_recovery_claim();
         self.draft_text_box = None;
+        self.group_draft = None;
+        self.restored_group_child = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();

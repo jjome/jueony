@@ -72,7 +72,8 @@ impl Preview {
             return picks;
         }
         // A selected rotated text box has no unrotated outline in the renderer's text box path.
-        self.selected_rotated_text_box_bounds().or_else(|| self.selected_cell_text_box_bounds()).into_iter().collect()
+        self.selected_rotated_text_box_bounds().or_else(|| self.selected_cell_text_box_bounds())
+            .or_else(|| self.restored_group_child_bounds()).into_iter().collect()
     }
 
     pub(crate) fn capture_group_child_order(

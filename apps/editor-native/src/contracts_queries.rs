@@ -361,6 +361,15 @@ pub(crate) trait DocumentApprovals: DocumentEngine {
         hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
     ) -> Result<bool, DocumentError>;
 
+    /// One verified line two group levels below a root body group.
+    #[cfg(windows)]
+    fn replace_nested_group_text_line(
+        &self, _document: &mut Self::Document, _format: super::DocumentFormat, _point: (f64, f64),
+        _hit: &crate::NestedGroupTextHit, _original: &str, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// A detached HWPX review copy with one blank direct story in its second section.
     #[cfg(windows)]
     fn encode_blank_story_review_copy(

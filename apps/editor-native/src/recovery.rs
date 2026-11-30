@@ -174,6 +174,33 @@ impl DraftTextBoxSelection {
         (Self::capture_rotated(owner, rotation, paragraphs, self.range)? == self).then_some(self.range)
     }
 
+    /// A range in the one-line text box of a group child. `group` is the root body group and
+    /// `path` the child index at each group level (one for a direct child, two for a nested one).
+    /// The digest binds the path and the line, so text box readers never accept it.
+    pub fn capture_group(group: BodyObjectAddress, path: &[usize], text: &str, range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        if !(1..=2).contains(&path.len()) || text.is_empty() || text.chars().any(char::is_control)
+            || !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.group-child.v1\0");
+        digest.update((path.len() as u32).to_le_bytes());
+        for &child in path {
+            digest.update(u32::try_from(child).ok()?.to_le_bytes());
+        }
+        digest.update((text.len() as u64).to_le_bytes());
+        digest.update(text.as_bytes());
+        let selection = Self { owner: group, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_group(self, group: BodyObjectAddress, path: &[usize], text: &str) -> Option<(usize, usize)> {
+        (Self::capture_group(group, path, text, self.range)? == self).then_some(self.range)
+    }
+
     pub(crate) const LENGTH: usize = 52;
 
     pub(crate) fn encode(self) -> Option<[u8; Self::LENGTH]> {
@@ -505,4 +532,29 @@ fn g091_rotated_selection_binds_rotation_and_rejects_other_record_kinds() {
     assert_eq!(single.restore(owner, "가😀다"), None);
     assert_eq!(DraftTextBoxSelection::capture(owner, "가😀다", (3, 0)).unwrap().restore_rotated(owner, 15.0, &["가😀다"]), None);
     assert_eq!(DraftTextBoxSelection::decode(rotated.encode().unwrap()), rotated);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_group_child_selection_binds_the_child_path_and_line() {
+    let group = BodyObjectAddress { anchor: Paragraph { section: 0, index: 1 }, control: 0 };
+    let range = ("둘째".len(), "둘째".len());
+    let direct = DraftTextBoxSelection::capture_group(group, &[1], "둘째 칸", range).unwrap();
+    assert_eq!(direct.owner(), group);
+    assert_eq!(direct.restore_group(group, &[1], "둘째 칸"), Some(range));
+    assert_eq!(direct.restore_group(group, &[0], "둘째 칸"), None, "another child");
+    assert_eq!(direct.restore_group(group, &[1, 0], "둘째 칸"), None, "a nested path");
+    assert_eq!(direct.restore_group(group, &[1], "둘째 칠"), None, "another line");
+    assert_eq!(direct.restore_group(BodyObjectAddress { control: 1, ..group }, &[1], "둘째 칸"), None);
+    assert_eq!(direct.restore(group, "둘째 칸"), None, "text box records never match");
+    assert_eq!(direct.restore_story(group, &["둘째 칸", "x"]), None);
+    let nested = DraftTextBoxSelection::capture_group(group, &[1, 0], "둘째 칸", range).unwrap();
+    assert_ne!(nested, direct);
+    assert_eq!(nested.restore_group(group, &[1, 0], "둘째 칸"), Some(range));
+    for invalid in [&[][..], &[0, 0, 0][..]] {
+        assert!(DraftTextBoxSelection::capture_group(group, invalid, "둘째 칸", range).is_none());
+    }
+    assert!(DraftTextBoxSelection::capture_group(group, &[1], "", (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_group(group, &[1], "둘째 칸", (1, 1)).is_none());
+    assert_eq!(DraftTextBoxSelection::decode(nested.encode().unwrap()), nested);
 }

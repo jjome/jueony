@@ -1,0 +1,203 @@
+//! N014·G091: nested group line edits, and the unsaved-restart recovery of the group child
+//! last edited through the direct or nested group line edit.
+use super::Preview;
+use jueony_editor_native::{
+    BodyObjectAddress, DirectGroupTextHit, DocumentError, DocumentVersion, DraftTextBoxSelection, GroupTextHit,
+    NestedGroupTextHit, PageRect,
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum GroupDraftChild {
+    Direct(DirectGroupTextHit),
+    Nested(NestedGroupTextHit),
+}
+
+impl GroupDraftChild {
+    fn group(&self) -> BodyObjectAddress {
+        match self {
+            Self::Direct(hit) => hit.group,
+            Self::Nested(hit) => hit.group,
+        }
+    }
+
+    fn path(&self) -> Vec<usize> {
+        match self {
+            Self::Direct(hit) => vec![hit.child],
+            Self::Nested(hit) => hit.children.to_vec(),
+        }
+    }
+
+    fn bounds(&self) -> PageRect {
+        match self {
+            Self::Direct(hit) => hit.bounds,
+            Self::Nested(hit) => hit.bounds,
+        }
+    }
+}
+
+/// The group child edited last in this document revision, with the point that hits it.
+#[derive(Clone, Debug)]
+pub(super) struct GroupDraft {
+    version: DocumentVersion,
+    page: u32,
+    point: (f64, f64),
+    child: GroupDraftChild,
+    selection: DraftTextBoxSelection,
+}
+
+impl Preview {
+    pub(crate) fn replace_nested_group_text_line(
+        &mut self, point: (f64, f64), hit: &NestedGroupTextHit, original: &str, replacement: &str, preflight: bool,
+    ) -> Result<bool, DocumentError> {
+        if self.content_read_only() || self.page().map(|page| page.index) != Some(0) {
+            return Err(DocumentError::Unsupported);
+        }
+        let (updated, changed) = self.editor.replace_nested_group_text_line(
+            self.version, point, hit, original, replacement, preflight,
+        )?;
+        if updated != self.version {
+            self.refresh_story_page(updated);
+        }
+        if changed && !preflight {
+            self.remember_group_draft(point, GroupDraftChild::Nested(hit.clone()), replacement);
+        }
+        Ok(changed)
+    }
+
+    /// The text the displayed page shows for `child` at `point`, when it still hits the same child.
+    fn group_child_text(&self, point: (f64, f64), child: &GroupDraftChild) -> Option<String> {
+        match child {
+            GroupDraftChild::Direct(expected) => self.direct_group_text_view(point.0, point.1)
+                .filter(|(hit, _)| hit == expected).map(|(_, text)| text),
+            GroupDraftChild::Nested(expected) => self.nested_group_text_view(point.0, point.1)
+                .filter(|(hit, _)| hit == expected).map(|(_, text)| text),
+        }
+    }
+
+    /// Records the edited child with a caret after its new line; the line edit keeps the same run.
+    pub(super) fn remember_group_draft(&mut self, point: (f64, f64), child: GroupDraftChild, line: &str) {
+        let Some(page) = self.page().map(|page| page.index) else { return };
+        self.group_draft = self.group_child_text(point, &child).filter(|text| text == line)
+            .and_then(|text| DraftTextBoxSelection::capture_group(child.group(), &child.path(), &text, (text.len(), text.len())))
+            .map(|selection| GroupDraft { version: self.version, page, point, child, selection });
+    }
+
+    /// The group child selection a recovery snapshot of `version` may carry.
+    pub(super) fn group_draft_selection(&self, version: DocumentVersion) -> Option<DraftTextBoxSelection> {
+        let draft = self.group_draft.as_ref()?;
+        if draft.version != version || self.version != version || !self.has_unsaved_changes()
+            || self.page()?.index != draft.page
+        {
+            return None;
+        }
+        let text = self.group_child_text(draft.point, &draft.child)?;
+        draft.selection.restore_group(draft.child.group(), &draft.child.path(), &text).map(|_| draft.selection)
+    }
+
+    /// Finds the recorded group child among the visible group runs of the restored first page.
+    pub(super) fn restore_group_draft(&mut self, version: DocumentVersion, selection: DraftTextBoxSelection) -> bool {
+        let Some(page) = self.page().filter(|page| page.index == 0 && self.version == version) else { return false };
+        let points: Vec<(f64, f64)> = page.text.iter()
+            .map(|run| (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0)).collect();
+        let found = points.into_iter().find_map(|point| {
+            let child = match self.group_text_hit(point.0, point.1)? {
+                GroupTextHit::Direct(hit) => GroupDraftChild::Direct(hit),
+                GroupTextHit::Nested(hit) => GroupDraftChild::Nested(hit),
+            };
+            if child.group() != selection.owner() {
+                return None;
+            }
+            let text = self.group_child_text(point, &child)?;
+            selection.restore_group(child.group(), &child.path(), &text).map(|_| (point, child))
+        });
+        let Some((point, child)) = found else { return false };
+        self.restored_group_child = Some((version, 0, child.bounds()));
+        self.group_draft = Some(GroupDraft { version, page: 0, point, child, selection });
+        true
+    }
+
+    /// Outline of the restored group child until another object or the body is clicked.
+    pub(crate) fn restored_group_child_bounds(&self) -> Option<PageRect> {
+        let (version, page, bounds) = self.restored_group_child?;
+        (version == self.version && self.page()?.index == page).then_some(bounds)
+    }
+
+    #[cfg_attr(not(all(test, feature = "native-isolated-desktop-tests")), allow(dead_code))]
+    pub(crate) fn group_draft_child(&self) -> Option<GroupDraftChild> {
+        self.group_draft.as_ref().filter(|draft| draft.version == self.version).map(|draft| draft.child.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftSnapshot};
+
+    #[test]
+    fn g091_edited_group_child_is_recovered_after_an_unsaved_restart_in_both_formats() {
+        const LINE: &str = "그룹 표시";
+        const EDITED: &str = "그룹 변경";
+        let fixture = include_bytes!("../../tests/fixtures/grouped-textbox.hwpx");
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("grouped.{extension}"));
+            let drafts = scratch.path().join("drafts");
+            std::fs::create_dir(&drafts).unwrap();
+            let mut writer = jueony_editor_native::open();
+            let seed = writer.open_document(fixture).unwrap();
+            let bytes = writer.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let point = {
+                let ink = preview.page().unwrap().text.iter().find(|run| run.text.contains(LINE))
+                    .expect("visible group child run").bounds;
+                (ink.x + ink.width / 2.0, ink.y + ink.height / 2.0)
+            };
+            let (hit, text) = preview.direct_group_text_view(point.0, point.1).expect("direct group child line");
+            assert_eq!(text, LINE, "{format:?}");
+            assert!(preview.group_draft_selection(preview.version).is_none(), "{format:?}: nothing edited yet");
+            assert_eq!(preview.replace_group_text_line(point, &hit, LINE, EDITED, true), Ok(true), "{format:?}");
+            assert!(preview.group_draft_child().is_none(), "{format:?}: a preflight leaves no draft");
+            assert_eq!(preview.replace_group_text_line(point, &hit, LINE, EDITED, false), Ok(true), "{format:?}");
+            assert_eq!(preview.group_draft_child(), Some(GroupDraftChild::Direct(hit.clone())), "{format:?}");
+
+            // The record binds the root group, the child path and the edited line, caret after the line.
+            let range = (EDITED.len(), EDITED.len());
+            let selection = preview.group_draft_selection(preview.version).expect("group child draft selection");
+            assert_eq!(selection.restore_group(hit.group, &[hit.child], EDITED), Some(range), "{format:?}");
+            assert!(selection.restore_group(hit.group, &[hit.child], LINE).is_none(), "{format:?}");
+            assert!(selection.restore_group(hit.group, &[hit.child, 0], EDITED).is_none(), "{format:?}");
+            assert!(selection.restore(hit.group, EDITED).is_none(), "{format:?}: not a text box record");
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            assert_eq!(snapshot.text_box_selection(), Some(selection), "{format:?}");
+
+            let store = DraftRecovery::open(&drafts).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let read = DraftRecovery::open(&drafts).unwrap().read(&id).unwrap().unwrap();
+            let mut restored = Preview::new().unwrap();
+            restored.restore_untitled(&read).unwrap();
+            assert_eq!(restored.group_draft_child(), Some(GroupDraftChild::Direct(hit.clone())), "{format:?}");
+            assert_eq!(restored.restored_group_child_bounds(), Some(hit.bounds), "{format:?}");
+            assert_eq!(restored.ordered_object_bounds(), vec![hit.bounds], "{format:?}");
+            assert_eq!(restored.group_draft_selection(restored.version), Some(selection), "{format:?}");
+            assert!(restored.selected_text_box_for_edit().is_err(), "{format:?}: no text box caret on a group child");
+
+            // Another child path, a nested path or a text box digest over the same line is not applied.
+            for forged in [
+                DraftTextBoxSelection::capture_group(hit.group, &[hit.child + 1], EDITED, range).unwrap(),
+                DraftTextBoxSelection::capture_group(hit.group, &[hit.child, 0], EDITED, range).unwrap(),
+                DraftTextBoxSelection::capture(hit.group, EDITED, range).unwrap(),
+            ] {
+                let forged = DraftSnapshot::capture(&restored.editor, restored.version, format).unwrap()
+                    .with_text_box_selection(Some(forged));
+                let forged_id = store.publish(None, &forged).unwrap();
+                let mut rejected = Preview::new().unwrap();
+                rejected.restore_untitled(&store.read(&forged_id).unwrap().unwrap()).unwrap();
+                assert!(rejected.group_draft_child().is_none(), "{format:?}");
+                assert!(rejected.restored_group_child_bounds().is_none(), "{format:?}");
+            }
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
+        }
+    }
+}

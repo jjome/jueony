@@ -429,6 +429,14 @@ impl crate::contracts::DocumentApprovals for RhwpWrap {
     }
 
     #[cfg(windows)]
+    fn replace_nested_group_text_line(
+        &self, document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::NestedGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        RhwpWrap::replace_nested_group_text_line(document, format, point, hit, original, replacement)
+    }
+
+    #[cfg(windows)]
     fn encode_blank_story_review_copy(&self, source: &[u8], kind: HeaderFooterKind) -> Result<Option<Vec<u8>>, DocumentError> {
         RhwpWrap::encode_blank_story_review_copy(source, kind)
     }

@@ -1614,8 +1614,8 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let cross_format = source.opened_format.zip(self.opened_format).is_some_and(|(from, to)| from != to);
-        let chars = imported_character_shape(from, to, declaration.char_shape_id, cross_format)?;
+        let formats = source.opened_format.zip(self.opened_format);
+        let chars = imported_character_shape(from, to, declaration.char_shape_id, formats)?;
         self.add_style_definition(name, 1, 0, chars, Some(0), None)
     }
 
@@ -1657,8 +1657,8 @@ impl EngineDocument {
     ) -> Result<(ImportedParagraphShape, u16), EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
-        let cross_format = source.opened_format.zip(self.opened_format)
-            .is_some_and(|(from, to)| from != to);
+        let formats = source.opened_format.zip(self.opened_format);
+        let cross_format = formats.is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
         let can_rebuild_source = raw_shape_can_rebuild(&para);
@@ -1675,7 +1675,7 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::UnsupportedContent);
             }
-            para.border_fill_id = remap_basic_paragraph_border(from, to, original_border)?;
+            para.border_fill_id = remap_basic_border(from, to, original_border)?;
             para.raw_data = None;
         }
         match para.head_type {
@@ -1726,7 +1726,7 @@ impl EngineDocument {
                 shape.break_latin_word = Some("KEEP_WORD".to_owned());
             }
         });
-        let chars = imported_character_shape(from, to, chars, cross_format)?;
+        let chars = imported_character_shape(from, to, chars, formats)?;
         let para = match existing_para {
             Ok(id) => ImportedParagraphShape::Existing(id),
             Err(_) if allow_plain_append && self.opened_format.is_some() && self.opened_format == source.opened_format
@@ -1839,7 +1839,7 @@ impl EngineDocument {
                 added.raw_data = None;
                 let mut expected_shape = original.doc_info.para_shapes[usize::from(para_shape_id)].clone();
                 expected_shape.raw_data = None;
-                let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, false)?;
+                let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, None)?;
                 if record_digest(&added) != added_digest
                     || !same_target_shape(declared, &expected_shape)
                     || added.char_shape_id != expected_chars
@@ -2712,16 +2712,24 @@ fn same_outline_definition(a: &Numbering, b: &Numbering) -> bool {
         && a.raw_para_heads == b.raw_para_heads && a.raw_para_heads_namespaces == b.raw_para_heads_namespaces
 }
 
-fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
+fn imported_character_shape(
+    from: &DocInfo, to: &DocInfo, shape: u16,
+    formats: Option<(crate::DocumentFormat, crate::DocumentFormat)>,
+) -> Result<u16, EditDocumentError> {
+    let cross_format = formats.is_some_and(|(from, to)| from != to);
     let mut chars = from.char_shapes.get(usize::from(shape)).ok_or(EditDocumentError::UnsupportedContent)?.clone();
-    if !matching_border(from, to, chars.border_fill_id, cross_format) {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    if cross_format {
+    let remap_border = !matching_border(from, to, chars.border_fill_id, cross_format);
+    if cross_format || remap_border {
         if chars.raw_data.as_ref().is_some_and(|raw| *raw != serialize_char_shape(&chars)) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         chars.raw_data = None;
+    }
+    if remap_border {
+        if !formats.is_some_and(|(from, to)| from == to) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        chars.border_fill_id = remap_basic_border(from, to, chars.border_fill_id)?;
     }
     for (slot, id) in chars.font_ids.iter_mut().enumerate() {
         let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
@@ -2740,7 +2748,7 @@ fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_form
         })?;
     }
     existing_shape(&to.char_shapes, &chars, |shape| {
-        if !cross_format || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
+        if (!cross_format && !remap_border) || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
             shape.raw_data = None;
         }
     })
@@ -2786,7 +2794,7 @@ fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) ->
     })
 }
 
-fn remap_basic_paragraph_border(from: &DocInfo, to: &DocInfo, id: u16) -> Result<u16, EditDocumentError> {
+fn remap_basic_border(from: &DocInfo, to: &DocInfo, id: u16) -> Result<u16, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
     let border = from.border_fills.get(index).ok_or(unsupported)?;
@@ -3279,7 +3287,7 @@ mod tests {
             "N011 HWPX->HWP: paragraph border={} character border={} tab={tab_match:?} font slots={font_matches:?} character={:?} combined={:?} next={:?} target rebuild={}",
             matching_border(from, to, para_shape.border_fill_id, true),
             matching_border(from, to, char_shape.border_fill_id, true),
-            imported_character_shape(from, to, chars, true),
+            imported_character_shape(from, to, chars, Some((DocumentFormat::Hwpx, DocumentFormat::Hwp))),
             target.inner.imported_style_shapes(&copy.inner, copy_id),
             (declaration.next_style_id != copy_id)
                 .then(|| target.inner.resolve_imported_next_style(&copy.inner, declaration.next_style_id)),
@@ -3599,18 +3607,95 @@ mod tests {
         n011_style_reuses_paragraph_border_at_a_different_id(DocumentFormat::Hwpx);
     }
 
+    fn append_test_borders(info: &mut DocInfo, colors: &[u32], selected: usize) -> u16 {
+        let first = info.border_fills.len();
+        for &color in colors {
+            let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color };
+            info.border_fills.push(BorderFill { borders: [line; 4], ..BorderFill::default() });
+        }
+        u16::try_from(first + selected + 1).unwrap()
+    }
+
+    #[test]
+    fn n011_styles_reuse_a_uniquely_matching_character_border_in_both_formats() {
+        fn fixture(format: DocumentFormat, colors: &[u32], selected: usize) -> (Vec<u8>, u8, u8) {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "유🙂지").unwrap();
+            let character = seed.create_body_character_style(crate::TextRange {
+                paragraph: BODY, bytes: 0.."유".len(),
+            }, "기존 글자 모양").unwrap();
+            let paragraph = seed.create_paragraph_style(0, "기존 문단 모양").unwrap();
+            let info = &mut seed.inner.core.document_mut().doc_info;
+            let border = append_test_borders(info, colors, selected);
+            let mut shape = info.char_shapes[usize::from(info.styles[usize::from(character)].char_shape_id)].clone();
+            shape.raw_data = None;
+            shape.border_fill_id = border;
+            let shape_id = u16::try_from(info.char_shapes.len()).unwrap();
+            info.char_shapes.push(shape);
+            for id in [character, paragraph] {
+                info.styles[usize::from(id)].char_shape_id = shape_id;
+                info.styles[usize::from(id)].raw_data = None;
+            }
+            info.raw_stream_dirty = true;
+            (seed.encode(format).unwrap(), character, paragraph)
+        }
+
+        const WANTED: u32 = 0x0012_3456;
+        const OTHER: u32 = 0x0065_4321;
+        for format in FORMATS {
+            let (source_bytes, character, paragraph) = fixture(format, &[WANTED], 0);
+            let source = crate::open_document(&source_bytes).unwrap();
+            let original_source = source.encode(format).unwrap();
+            for colors in [&[OTHER, OTHER][..], &[OTHER, WANTED, WANTED][..]] {
+                let (bytes, _, _) = fixture(format, colors, 1);
+                let mut target = crate::open_document(&bytes).unwrap();
+                let before = target.encode(format).unwrap();
+                assert_eq!(target.import_character_style(&source, character, "글자"), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(target.import_paragraph_style(&source, paragraph, "문단"), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(target.encode(format).unwrap(), before);
+            }
+
+            let (bytes, existing, _) = fixture(format, &[OTHER, WANTED], 1);
+            let mut target = crate::open_document(&bytes).unwrap();
+            let before = target.encode(format).unwrap();
+            let checkpoint = target.checkpoint().unwrap();
+            let info = &target.inner.core.document().doc_info;
+            let expected = info.styles[usize::from(existing)].char_shape_id;
+            let border = info.char_shapes[usize::from(expected)].border_fill_id;
+            let source_info = &source.inner.core.document().doc_info;
+            let source_shape = source_info.styles[usize::from(character)].char_shape_id;
+            assert_ne!(border, source_info.char_shapes[usize::from(source_shape)].border_fill_id);
+            let shapes = record_digest(&(&info.char_shapes, &info.border_fills, &info.font_faces, &info.para_shapes));
+            let c = target.import_character_style(&source, character, "글자").unwrap();
+            let p = target.import_paragraph_style(&source, paragraph, "문단").unwrap();
+            let range = crate::TextRange { paragraph: BODY, bytes: "유".len().."유🙂".len() };
+            assert_eq!(target.apply_character_style(crate::CharacterStyleRange::Body(range), c), Ok(true));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let doc = reopened.inner.core.document();
+            let info = &doc.doc_info;
+            assert_eq!(record_digest(&(&info.char_shapes, &info.border_fills, &info.font_faces, &info.para_shapes)), shapes);
+            assert_eq!(info.styles[usize::from(c)].char_shape_id, expected);
+            assert_eq!(info.styles[usize::from(p)].char_shape_id, expected);
+            let body = &doc.sections[0].paragraphs[0];
+            assert_eq!(body.text, "유🙂지");
+            let ids: Vec<_> = super::super::body_fonts::effective_shape_ids(body).collect();
+            assert_eq!(ids.len(), 3);
+            assert_eq!(ids[1], u32::from(expected));
+            assert_eq!(ids[0], ids[2]);
+            assert_ne!(ids[0], ids[1]);
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(target.encode(format).unwrap(), before);
+            assert_eq!(source.encode(format).unwrap(), original_source);
+        }
+    }
+
     fn n011_style_reuses_paragraph_border_at_a_different_id(format: DocumentFormat) {
         fn fixture(format: DocumentFormat, name: &str, colors: &[u32], selected: usize) -> (Vec<u8>, u8, u16, u16) {
             let mut seed = crate::new_document(NewDocument::default()).unwrap();
             seed.inner.core.insert_text_native(0, 0, 0, "기존 본문 📝").unwrap();
             let style = seed.create_paragraph_style(0, name).unwrap();
             let info = &mut seed.inner.core.document_mut().doc_info;
-            let first = info.border_fills.len();
-            for &color in colors {
-                let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color };
-                info.border_fills.push(BorderFill { borders: [line; 4], ..BorderFill::default() });
-            }
-            let border = u16::try_from(first + selected + 1).unwrap();
+            let border = append_test_borders(info, colors, selected);
             let declaration = &mut info.styles[usize::from(style)];
             let mut shape = info.para_shapes[usize::from(declaration.para_shape_id)].clone();
             shape.border_fill_id = border;
@@ -3967,7 +4052,7 @@ mod tests {
             let mapped_para = existing_shape(&target_info.para_shapes, &mapped_shape, |shape| shape.raw_data = None)
                 .unwrap_or_else(|error| panic!("{format:?}: target paragraph shape after tab mapping: {error:?}"));
             eprintln!("{format:?}: paragraph shape mapping {source_para} -> {mapped_para}");
-            assert!(imported_character_shape(source_info, target_info, source_chars, false).is_ok(),
+            assert!(imported_character_shape(source_info, target_info, source_chars, Some((format, format))).is_ok(),
                 "{format:?}: style character shape");
             let (actual_para, _) = target.imported_style_shapes(&source, style)
                 .unwrap_or_else(|error| panic!("{format:?}: complete import resource check: {error:?}"));

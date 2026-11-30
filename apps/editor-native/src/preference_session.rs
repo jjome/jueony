@@ -120,3 +120,22 @@ pub(crate) fn representative_fonts(
     let Some(directory) = profile.existing()? else { return Ok(None) };
     Ok(ViewPreferencesStore::open(&directory)?.load_representative_fonts()?)
 }
+
+/// The last date and time stamp format, or the default before the profile folder exists.
+pub(crate) fn calendar_format(
+    profile: &ProfileDirectory,
+) -> Option<jueony_editor_native::view_preferences::CalendarStampFormat> {
+    use jueony_editor_native::view_preferences::CalendarStampFormat;
+    match profile.existing().ok()? {
+        Some(directory) => ViewPreferencesStore::open(&directory).ok()?.load_calendar_format().ok(),
+        None => Some(CalendarStampFormat::default()),
+    }
+}
+
+/// Saves the last date and time stamp format. False when it could not be saved.
+pub(crate) fn save_calendar_format(
+    profile: &ProfileDirectory, format: jueony_editor_native::view_preferences::CalendarStampFormat,
+) -> bool {
+    profile.ensure().ok().and_then(|directory| ViewPreferencesStore::open(&directory).ok())
+        .is_some_and(|store| store.save_calendar_format(format).is_ok())
+}

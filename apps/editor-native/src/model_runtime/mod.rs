@@ -282,6 +282,29 @@ pub trait ProviderPort {
     }
 }
 
+/// One function the provider must call exactly once, with arguments matching `parameters`.
+#[cfg(windows)]
+pub struct StrictTool<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub parameters: serde_json::Value,
+}
+
+/// A provider request whose only accepted reply is one completed call of the given tool.
+/// The caller decodes and validates the returned JSON arguments before any local use.
+#[cfg(windows)]
+pub trait StrictToolPort {
+    fn call_strict_tool(
+        &self,
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        tool: StrictTool<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<String, ModelFailure>;
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModelFailure {
     InvalidModel,

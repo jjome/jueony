@@ -932,6 +932,15 @@ impl OpenAiResponses {
     }
 }
 
+impl crate::model_runtime::StrictToolPort for OpenAiResponses {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>,
+        tool: crate::model_runtime::StrictTool<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.send_strict_tool(request, key, cancellation, timeout, references, tool.name, tool.description, tool.parameters)
+    }
+}
+
 fn completed_arguments(bytes: &[u8], tool: &str) -> Result<String, ModelFailure> {
     let response: BookmarkResponse = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
     complete(&response.status)?;

@@ -198,6 +198,26 @@ impl RhwpWrap {
 }
 
 impl RhwpWrap {
+    /// Fingerprint of the body section and caret that a section break approval was shown for.
+    pub(crate) fn section_break_fingerprint(document: &Document, at: TextPosition) -> Result<[u8; 32], DocumentError> {
+        document.section_break_fingerprint(engine_position(at)).map_err(section_boundary_error)
+    }
+
+    /// Fingerprint of two adjacent sections and their boundary, addressed by the right section.
+    pub(crate) fn section_merge_fingerprint(document: &Document, right: usize) -> Result<[u8; 32], DocumentError> {
+        document.section_merge_fingerprint(right).map_err(section_boundary_error)
+    }
+}
+
+fn section_boundary_error(error: EditDocumentError) -> DocumentError {
+    match error {
+        EditDocumentError::InvalidRange | EditDocumentError::ParagraphNotFound => DocumentError::InvalidRange,
+        EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+        _ => DocumentError::EngineFailure,
+    }
+}
+
+impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
         rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)

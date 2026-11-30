@@ -945,15 +945,7 @@ impl Host {
     pub(crate) fn section_break_fingerprint(
         &self, version: DocumentVersion, at: TextPosition,
     ) -> Result<[u8; 32], DocumentError> {
-        self.current_document(version)?.engine_document().section_break_fingerprint(rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        }).map_err(|error| match error {
-            rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
-                DocumentError::InvalidRange,
-            rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-            _ => DocumentError::EngineFailure,
-        })
+        RhwpWrap::section_break_fingerprint(self.current_document(version)?.engine_document(), at)
     }
 
     pub(crate) fn insert_section_break(
@@ -1068,13 +1060,7 @@ impl Host {
     pub(crate) fn section_merge_fingerprint(
         &self, version: DocumentVersion, right: usize,
     ) -> Result<[u8; 32], DocumentError> {
-        self.current_document(version)?.engine_document().section_merge_fingerprint(right)
-            .map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
-                    DocumentError::InvalidRange,
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                _ => DocumentError::EngineFailure,
-            })
+        RhwpWrap::section_merge_fingerprint(self.current_document(version)?.engine_document(), right)
     }
 
     pub(crate) fn merge_section_boundary(

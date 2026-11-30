@@ -25,7 +25,7 @@
 | `apps/editor-native/src/model_dialog_change_outline_test.rs` (새 파일) | 비활성 Win32 데스크톱 시험 2개 |
 | `apps/editor-native/src/model_dialog.rs` | 하위 모듈 선언, `confirm_structured_agent_edit` 추가, 표·셀·바탕쪽 승인 7곳을 목록 창으로 연결, `DialogState.outline` 필드, WM_INITDIALOG·WM_COMMAND 연결 각 한 줄 |
 | `apps/editor-native/src/model_session.rs` | `review_structure_kind(id)` 접근자 |
-| `apps/editor-native/src/window_agent_review.rs` | `confirm_staged_review`가 스테이징된 편집 종류를 넘기도록 호출 한 곳과 import 한 줄 |
+| `apps/editor-native/src/window_agent_review.rs` | `confirm_staged_review`가 스테이징된 편집 종류를 넘기도록 호출 한 곳과 import 한 줄, 셀 서식 직접 승인 4곳에 표 셀 종류 |
 | `apps/editor-native/src/main.rs` | `mod review_structure;` |
 | `apps/editor-native/src/comparison_text.rs` | 변경 없음 문구 조건에 쪽 설정 3종 추가와 시험 1개 |
 | `apps/editor-native/.dosa/agent_review.md` | `변경 구조 목록 · N029` 계약 절 |
@@ -56,7 +56,7 @@
 
 - 빌드·시험 미실행: 세션 규칙과 작업 트리에 빌드 의존성이 없어서다. 컴파일 오류가 나오면 통합 담당 메시지로 받아 먼저 고친다.
 - 구조 종류는 대부분 승인 문자열에서 읽는다. 생산자(각 `comparison()`)가 형식화된 단위를 직접 넘기도록 바꾸지 않았다. 생산자 파일이 30여 개이고 다른 세션 영역과 겹친다. `StructureUnit::new`·`ReviewStructure::from_units`를 준비해 두었다.
-- `window_agent_review.rs`의 셀 굵기·정렬·채우기·세로 정렬 직접 승인 4곳은 종류 힌트 없이 문자열로 판정한다(주소의 `셀`로 표 셀). 허브에 가까운 파일이라 호출부를 더 바꾸지 않았다.
+- `window_agent_review.rs`의 셀 굵기·정렬·채우기·세로 정렬 직접 승인 4곳은 통합 브랜치 `449666f82`를 합친 뒤 표 셀 종류를 넘기도록 바꿨다. Agent loop 세션 영역인 `window_agent_loop.rs`의 승인 호출은 힌트 없이 문자열로 판정한다.
 - G086 후보 검토(`inspect_agent_candidate`)는 최종 승인 전 중간 단계라 목록을 붙이지 않았다. 최종 편집 승인에는 목록이 있다.
 - 두 문서 본문 비교(B135) 창에는 구조 목록을 추가하지 않았다. 이미 구조별 절과 이동 목록이 있고, 이동 목록은 이동 가능한 종류만 담는다. 문구 누락 한 가지만 고쳤다.
 - 문서에 아직 AI 편집 생산자가 없는 복합 개체(묶음 개체 등)는 승인 문자열이 없어 실제 대조를 못 했다. 단어 판정만 있다.

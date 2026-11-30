@@ -63,3 +63,11 @@ pub(crate) fn chat_or_rewrite(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, references, rewrite)
 }
+
+/// A read seed on the local model chosen in the chat settings.
+pub(crate) fn local_read_seed(
+    current: &jueony_editor_native::model_runtime::ChatModelSettings,
+    approval: jueony_editor_native::model_runtime::ChatModelApproval, payload: String,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_read_seed(current, approval, payload)
+}

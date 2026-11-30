@@ -70,7 +70,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_read_seed(&current.chat, approval, review).map_err(|error| {
+            crate::model_launch::local_read_seed(&current.chat, approval, review).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "본문 주소 요청 작업을 시작할 수 없습니다."

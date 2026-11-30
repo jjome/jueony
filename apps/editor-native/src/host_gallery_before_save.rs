@@ -39,4 +39,31 @@ impl Host {
             _ => DocumentError::Unsupported,
         })?
     }
+
+    /// Reads one stored paragraph style of a never-saved document as canonical
+    /// portable shapes. Either format may be chosen at the first save, so an HWP
+    /// and an HWPX copy of this revision must both export it, and the same.
+    #[cfg(windows)]
+    pub(crate) fn stored_portable_paragraph_shapes_before_first_save(
+        &self, version: DocumentVersion, style: u8,
+    ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
+        use crate::contracts::DocumentStyleReads;
+        if self.files.contains_key(&version.document) {
+            return Err(DocumentError::Unsupported);
+        }
+        let engine = self.engine();
+        let mut read = None;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = <RhwpWrap as DocumentEngine>::encode(engine, self.current_document(version)?.engine_document(), format)?;
+            let copy = <RhwpWrap as DocumentEngine>::open(engine, &bytes)?;
+            let exported = engine.export_portable_paragraph_styles(&copy, &[style], false, Some(format))?;
+            let shapes = crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)?;
+            match &read {
+                None => read = Some(shapes),
+                Some(first) if *first == shapes => {}
+                Some(_) => return Err(DocumentError::Unsupported),
+            }
+        }
+        read.ok_or(DocumentError::Unsupported)
+    }
 }

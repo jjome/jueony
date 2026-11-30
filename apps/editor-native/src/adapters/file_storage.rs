@@ -226,16 +226,11 @@ impl PreparedUnprotectedCopy {
 
     /// Authenticates the bound source and publishes a new plain file without replacing any target.
     pub fn publish_approved(mut self, password: &[u8]) -> Result<PathBuf, FileError> {
-        use rhwp_wrap::UnprotectedCopyEncodingError;
         let encrypted = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let plaintext = zeroize::Zeroizing::new(rhwp_wrap::encode_unprotected_document_copy(
-            &encrypted, protected_copy_format(self.source.format), password,
-        ).map_err(|error| FileError::Document(match error {
-            UnprotectedCopyEncodingError::AuthenticationFailed => DocumentError::ProtectedDocument,
-            UnprotectedCopyEncodingError::ContentLoss => DocumentError::ContentLoss,
-            UnprotectedCopyEncodingError::VerificationFailed => DocumentError::EngineFailure,
-        }))?);
+        let plaintext = zeroize::Zeroizing::new(
+            protected_format::unprotected_copy(&encrypted, self.source.format, password).map_err(FileError::Document)?,
+        );
         let _source = self.source.hold_verified_source()?;
         self.target.write_verified(plaintext.as_slice(), DocumentFile::write).map_err(|error| match error {
             // A no-clobber target was absent when the approval was prepared.

@@ -43,6 +43,19 @@ pub(crate) fn change_password(
         })
 }
 
+/// Authenticates protected bytes and returns a same-format plain copy that was reopened in memory.
+/// The result is plaintext: the caller decides where it may be published and wipes it afterwards.
+pub(crate) fn unprotected_copy(bytes: &[u8], format: DocumentFormat, password: &[u8]) -> Result<Vec<u8>, DocumentError> {
+    use rhwp_wrap::UnprotectedCopyEncodingError;
+
+    rhwp_wrap::encode_unprotected_document_copy(bytes, engine_format(format), password)
+        .map_err(|error| match error {
+            UnprotectedCopyEncodingError::AuthenticationFailed => DocumentError::ProtectedDocument,
+            UnprotectedCopyEncodingError::ContentLoss => DocumentError::ContentLoss,
+            UnprotectedCopyEncodingError::VerificationFailed => DocumentError::EngineFailure,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +91,19 @@ mod tests {
             assert_eq!(verify_password(&changed, format, &PASSWORD), Err(DocumentError::ProtectedDocument));
             // The input stays valid under its old password: the caller alone decides what reaches disk.
             assert_eq!(verify_password(&bytes, format, &PASSWORD), Ok(()));
+        }
+    }
+
+    #[test]
+    fn unprotected_copy_is_plain_same_format_bytes_only_after_authentication_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = cipher(format);
+            assert_eq!(unprotected_copy(&bytes, format, &WRONG), Err(DocumentError::ProtectedDocument));
+            let plain = unprotected_copy(&bytes, format, &PASSWORD).unwrap();
+            assert!(!rhwp_wrap::is_password_protected(&plain));
+            let reopened = rhwp_wrap::open_document(&plain).unwrap();
+            assert!(!reopened.encode(engine_format(format)).unwrap().is_empty());
+            assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
         }
     }
 }

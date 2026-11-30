@@ -1,10 +1,11 @@
 //! N015: ordered selections that do not fit the ordinary view record live in their own
-//! scoped records beside it: four to thirty-two direct rectangles, and rectangles mixed
-//! with inline PNGs and equations.
+//! scoped records beside it: four to thirty-two direct rectangles, rectangles mixed
+//! with inline PNGs and equations, and text-bearing children of one direct group.
 use super::*;
 use jueony_editor_native::view_preferences::{
     CellDocumentFingerprint, DocumentContentFingerprint, StoredBodySelection,
-    rectangle_object_mix::StoredRectangleObjectMix, rectangle_set_view::StoredRectangleSet,
+    group_child_order::StoredGroupChildOrder, rectangle_object_mix::StoredRectangleObjectMix,
+    rectangle_set_view::StoredRectangleSet,
 };
 
 /// Runs after the ordinary view restore. An object selection restored there wins.
@@ -20,8 +21,17 @@ pub(super) fn restore(
     {
         return;
     }
-    let Some(body) = body else { return };
     let Ok(fingerprint) = store.cell_fingerprint_for_content(content) else { return };
+    // Group picks do not move the body caret; they are bound to the physical file generation.
+    if let Ok(source) = preview.verified_view_source()
+        && source.content == content
+        && let Ok(snapshot) = store.load_group_child_order()
+        && let Some(saved) = snapshot.value().filter(StoredGroupChildOrder::has_target)
+        && preview.restore_group_child_order(fingerprint, source.generation, &saved)
+    {
+        return;
+    }
+    let Some(body) = body else { return };
     if let Ok(snapshot) = store.load_rectangle_set_view()
         && let Some(saved) = snapshot.value().filter(StoredRectangleSet::has_target)
         && saved.matches_body_caret(&body)
@@ -46,6 +56,7 @@ pub(super) fn persist(
         else { return };
     persist_set(binding, preview, fingerprint);
     persist_mix(binding, preview, fingerprint);
+    persist_group(binding, preview, fingerprint);
 }
 
 fn persist_set(binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint) {
@@ -87,5 +98,31 @@ fn persist_mix(binding: &DocumentViewBinding, preview: &Preview, fingerprint: Ce
     };
     if let Err(error) = binding.store.save_rectangle_object_mix(&snapshot, record) {
         report_view_preferences_error("N015 rectangle object mix", "save", &error);
+    }
+}
+
+fn persist_group(binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint) {
+    let Ok(source) = preview.verified_view_source() else { return };
+    if source.path != binding.canonical {
+        return;
+    }
+    let selection = preview.capture_group_child_order(fingerprint, source.generation);
+    let snapshot = match binding.store.load_group_child_order() {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            if selection.is_some() {
+                report_view_preferences_error("N015 group child order", "load", &error);
+            }
+            return;
+        }
+    };
+    let record = match selection {
+        Some(selection) => selection,
+        None if snapshot.value().is_some_and(|saved| saved.has_target()) =>
+            StoredGroupChildOrder::cleared(fingerprint, source.generation),
+        None => return,
+    };
+    if let Err(error) = binding.store.save_group_child_order(&snapshot, record) {
+        report_view_preferences_error("N015 group child order", "save", &error);
     }
 }

@@ -27,6 +27,20 @@ impl SolidBackgroundAgentReview {
             captured: self.captured, proposal: self.proposal.approve(),
         })
     }
+
+    /// The solid background colour of the current section, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let change = self.review();
+        let location = format!("구역 {}", change.section + 1);
+        let color = |[r, g, b]: [u8; 3]| format!("단색 배경 #{r:02X}{g:02X}{b:02X}");
+        vec![match (change.before, change.after) {
+            (None, Some(after)) => StructureUnit::insert(StructureKind::Section, &location, &color(after)),
+            (Some(before), None) => StructureUnit::delete(StructureKind::Section, &location, &color(before)),
+            (before, after) => StructureUnit::replace(StructureKind::Section, &location,
+                &before.map(color).unwrap_or_default(), &after.map(color).unwrap_or_default()),
+        }]
+    }
 }
 
 impl Preview {

@@ -155,6 +155,16 @@ impl SubdivisionSelection {
 impl SubdivisionReview {
     pub(crate) fn scope(&self) -> Option<&SubdivisionScope> { self.0.scope() }
     pub(crate) fn approve(self) -> ApprovedSubdivision { ApprovedSubdivision(self.0) }
+
+    /// The unmerged cell that splits into a grid, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let target = &self.0;
+        let cell = target.selection.caret.paragraph;
+        let location = format!("{}행 {}열의 비병합 셀", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        vec![StructureUnit::replace(StructureKind::TableCell, &location, "셀 1개",
+            &format!("{}행 × {}열 셀 · 내용은 왼쪽 위", target.rows, target.columns))]
+    }
 }
 
 impl ApprovedSubdivision {

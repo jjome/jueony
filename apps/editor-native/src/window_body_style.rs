@@ -86,6 +86,8 @@ impl super::WindowState {
 
 #[path = "window_gallery_style_shortcuts.rs"]
 mod gallery_style_shortcuts;
+#[path = "window_character_style_definition.rs"]
+mod character_style_definition;
 
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";
@@ -3648,6 +3650,82 @@ mod tests {
                 verify("redo-twice", 2);
                 assert_eq!(std::fs::read(&input).unwrap(), bytes);
                 println!("G038 {ext}: manager reopened on the moved style for two consecutive moves");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "requires JUEONY_G038_OWNER_FIXTURES from rhwp-wrap g038_export_all_owner_order_fixtures"]
+    fn g038_native_all_owner_style_order_in_both_formats() {
+        use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, story_dialog::STYLE_DOWN};
+        on_test_desktop("G038AllOwners", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let fixtures = PathBuf::from(std::env::var_os("JUEONY_G038_OWNER_FIXTURES").unwrap());
+            let scratch = tempfile::tempdir().unwrap();
+            let body = Paragraph { section: 0, index: 0 };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                // A body table with a caption and a rectangle text box; every paragraph
+                // list references the two last paragraph styles in turn.
+                let source = fixtures.join(format!("owner-order.{ext}"));
+                let bytes = std::fs::read(&source).unwrap();
+                let input = scratch.path().join(format!("owner-order.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                let styles = state.preview.borrow().stored_body_styles().unwrap().1;
+                let id = |name: &str| styles.iter().find(|(_, label)| label == name).unwrap().0;
+                let (first, second) = (id("G038 소유 앞"), id("G038 소유 뒤"));
+                assert_eq!(second, first + 1, "{format:?}");
+                let reference = |label: &str, moved: bool| {
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut reader = jueony_editor_native::open();
+                    let saved = reader.open_file(path).unwrap();
+                    let (front, back) = if moved { (second, first) } else { (first, second) };
+                    let declarations = reader.paragraph_style_declarations(saved).unwrap();
+                    assert!(declarations.contains(&(front, "G038 소유 앞".into())), "{format:?} {label}: {declarations:?}");
+                    assert!(declarations.contains(&(back, "G038 소유 뒤".into())), "{format:?} {label}: {declarations:?}");
+                    assert_eq!(reader.next_paragraph_style(saved, front), Ok(Some(back)), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, body), Ok(front), "{format:?} {label}");
+                };
+                reference("opened", false);
+                state.open_document_path(hwnd, input.clone());
+                let before = version();
+                let unchanged = state.preview.borrow().serialize_for_page_approval_test(format);
+
+                STYLE_ORDER_REOPENED.take();
+                STYLE_ORDER_BUTTON.set(Some(STYLE_DOWN));
+                // The two fixture styles close the paragraph style list.
+                STYLE_ORDER_ROWS_FROM_END.set(2);
+                drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                    path: None, name: None, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert!(!STYLE_ORDER_REJECTED.take(), "{format:?}: {:?}", state.preview.borrow().notice());
+                assert_eq!(version().revision, before.revision + 1, "{format:?}: {:?}", state.preview.borrow().notice());
+                assert_eq!(STYLE_ORDER_REOPENED.take().len(), 1, "{format:?}: the manager reopens once and is closed");
+                let moved = state.preview.borrow().serialize_for_page_approval_test(format);
+                assert_ne!(moved, unchanged);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), unchanged, "{format:?} Undo");
+                send_command(hwnd, MenuCommand::Redo);
+                assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), moved, "{format:?} Redo");
+
+                let copy = scratch.path().join(format!("saved-as.{ext}"));
+                FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+                send_command(hwnd, MenuCommand::SaveAs);
+                assert!(FORM_SAVE_REQUEST.take().is_none());
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(copy).unwrap();
+                assert_eq!(reader.paragraph_style(saved, body), Ok(second), "{format:?} SaveAs");
+                assert!(reader.paragraph_style_declarations(saved).unwrap().contains(&(second, "G038 소유 앞".into())));
+                reference("moved", true);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes, "{format:?}: the opened file is not rewritten");
+                println!("G038 {ext}: caption, text box and body references moved with one Undo and SaveAs");
             }
         });
     }

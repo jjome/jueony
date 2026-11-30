@@ -46,9 +46,11 @@ const BODY_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::ParagraphNumbering, w!("문단 번호 설정…\tCtrl+K,N"))),
     Some((MenuCommand::ParagraphBullet, w!("문단 글머리표…"))),
     Some((MenuCommand::ParagraphTabs, w!("문단 탭 위치…"))),
+    Some((MenuCommand::QuickHangingIndent, w!("빠른 내어쓰기\tShift+Tab"))),
     None,
     Some((MenuCommand::CaptureBodyFormat, w!("본문 모양 복사\tAlt+C"))),
     Some((MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용…"))),
+    Some((MenuCommand::NormalCharacterShape, w!("보통 모양\tAlt+Shift+C"))),
     None,
     Some((MenuCommand::InsertTable, w!("표 만들기…\tCtrl+N,T"))),
     Some((MenuCommand::InsertSymbol, w!("문자표…\tCtrl+F10"))),
@@ -98,7 +100,11 @@ const BLOCK_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::Cut, w!("잘라내기\tCtrl+X"))),
     Some((MenuCommand::Copy, w!("복사\tCtrl+C"))),
     Some((MenuCommand::EditCellBlockFocus, w!("현재 셀 편집\tEnter"))),
+    Some((MenuCommand::SelectBlockColumns, w!("칸 전체 블록\tF7"))),
+    Some((MenuCommand::SelectBlockRows, w!("줄 전체 블록\tF8"))),
     None,
+    Some((MenuCommand::MergeTableCells, w!("셀 병합\tM"))),
+    Some((MenuCommand::SplitTableCell, w!("셀 나누기\tS"))),
     Some((MenuCommand::EqualTableRows, w!("선택한 행 높이 같게\tH"))),
     Some((MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게\tW"))),
     None,
@@ -342,8 +348,37 @@ impl WindowState {
                 hwnd, "한글 명령 대응표", "한글 2024 명령과 Jueony 명령의 대응입니다. 방향키로 넘겨 읽습니다.",
                 &crate::hangul_command_map::command_map_text(),
             ),
+            MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows => {
+                if !self.tsf_is_composing() {
+                    let columns = command == MenuCommand::SelectBlockColumns;
+                    self.run_edit_key(hwnd, |preview| { preview.extend_direct_cell_block_line(columns); });
+                }
+            }
+            MenuCommand::QuickHangingIndent => self.run_body_format_shortcut(hwnd, Preview::quick_hanging_indent),
+            MenuCommand::NormalCharacterShape => self.run_body_format_shortcut(hwnd, Preview::set_plain_selected_character_shape),
+            MenuCommand::InsertColumnBreak => self.insert_column_break(hwnd),
+            MenuCommand::PreviousCaretPosition => self.jump_caret_history(hwnd, true),
+            MenuCommand::NextCaretPosition => self.jump_caret_history(hwnd, false),
             _ => {}
         }
+    }
+
+    /// Ctrl+Shift+Enter: 쪽 나누기와 같은 보호·조합·대상 검사를 거친 단 나누기.
+    fn insert_column_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 나누세요.");
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 단을 나눌 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_body_format_shortcut(hwnd, |preview| {
+            if preview.insert_column_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
     }
 
     fn show_reference_table(&self, hwnd: HWND, title: &str, label: &str, text: &str) {
@@ -362,39 +397,48 @@ impl WindowState {
 
     /// 편집 메뉴에 새로 넣은 키 전용 기능의 활성 상태. `prepare_edit_menu`가 부른다.
     pub(super) fn refresh_hangul_edit_items(&self, menu: HMENU, preview: Option<&Preview>) {
-        let Some(preview) = preview else {
-            for command in [
-                MenuCommand::PasteChoice, MenuCommand::DeleteSelection, MenuCommand::FindNext, MenuCommand::ToggleCellBlock,
-                MenuCommand::ExpandBlockSelection, MenuCommand::BodySuperscript, MenuCommand::BodySubscript,
-                MenuCommand::BodySizeLarger, MenuCommand::BodySizeSmaller,
-            ] {
-                command.set_available(menu, false);
-            }
-            return;
-        };
-        let facts = CommandFacts { modal: false, ..self.command_facts(preview) };
-        let holds = |command: MenuCommand| activation_for(command).is_none_or(|activation| activation.holds(facts));
-        let searched = self.find_inputs.try_borrow().is_ok_and(|inputs| {
-            !inputs.query.is_empty() && inputs.last_search.is_some_and(|(document, _)| {
-                document == preview.document_version().document
-            })
-        });
-        let format = holds(MenuCommand::BodySuperscript);
-        for (command, available) in [
-            (MenuCommand::PasteChoice, holds(MenuCommand::PasteChoice) && preview.can_paste_choice()),
-            (MenuCommand::DeleteSelection, holds(MenuCommand::DeleteSelection)),
-            (MenuCommand::FindNext, searched && !facts.read_only_view),
-            (MenuCommand::ToggleCellBlock, holds(MenuCommand::ToggleCellBlock)
-                && (preview.cell_has_focus() || preview.cell_view_active())),
-            (MenuCommand::ExpandBlockSelection, holds(MenuCommand::ExpandBlockSelection)
-                && !preview.cell_view_active() && preview.text_snapshot().is_ok()),
-            (MenuCommand::BodySuperscript, format),
-            (MenuCommand::BodySubscript, format),
-            (MenuCommand::BodySizeLarger, format),
-            (MenuCommand::BodySizeSmaller, format),
-        ] {
+        for (command, available) in self.hangul_edit_item_states(preview) {
             command.set_available(menu, available);
         }
+    }
+
+    /// 편집 메뉴와 빠른 메뉴가 함께 쓰는 새 항목의 활성 상태.
+    pub(super) fn hangul_edit_item_states(&self, preview: Option<&Preview>) -> [(MenuCommand, bool); 16] {
+        let mut states = [
+            MenuCommand::PasteChoice, MenuCommand::DeleteSelection, MenuCommand::FindNext, MenuCommand::ToggleCellBlock,
+            MenuCommand::ExpandBlockSelection, MenuCommand::BodySuperscript, MenuCommand::BodySubscript,
+            MenuCommand::BodySizeLarger, MenuCommand::BodySizeSmaller, MenuCommand::SelectBlockColumns,
+            MenuCommand::SelectBlockRows, MenuCommand::QuickHangingIndent, MenuCommand::NormalCharacterShape,
+            MenuCommand::InsertColumnBreak, MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition,
+        ].map(|command| (command, false));
+        let Some(preview) = preview else { return states };
+        let facts = CommandFacts { modal: false, ..self.command_facts(preview) };
+        let holds = |command: MenuCommand| activation_for(command).is_none_or(|activation| activation.holds(facts));
+        let document = preview.document_version().document;
+        let searched = self.find_inputs.try_borrow().is_ok_and(|inputs| {
+            !inputs.query.is_empty() && inputs.last_search.is_some_and(|(searched, _)| searched == document)
+        });
+        let format = holds(MenuCommand::BodySuperscript);
+        let block = facts.editable && !facts.composing && preview.direct_cell_block_for_size_shortcut();
+        let history = |back| !facts.read_only_view && super::window_hangul_shortcuts::caret_history_has(document, back);
+        for (command, available) in &mut states {
+            *available = match *command {
+                MenuCommand::PasteChoice => holds(*command) && preview.can_paste_choice(),
+                MenuCommand::FindNext => searched && !facts.read_only_view,
+                MenuCommand::ToggleCellBlock => holds(*command) && (preview.cell_has_focus() || preview.cell_view_active()),
+                MenuCommand::ExpandBlockSelection => holds(*command) && !preview.cell_view_active() && preview.text_snapshot().is_ok(),
+                MenuCommand::BodySuperscript | MenuCommand::BodySubscript | MenuCommand::BodySizeLarger
+                | MenuCommand::BodySizeSmaller => format,
+                MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows => block,
+                MenuCommand::QuickHangingIndent => holds(*command) && preview.can_quick_hanging_indent(),
+                MenuCommand::NormalCharacterShape => holds(*command),
+                MenuCommand::InsertColumnBreak => holds(*command) && preview.can_insert_column_break(),
+                MenuCommand::PreviousCaretPosition => history(true),
+                MenuCommand::NextCaretPosition => history(false),
+                _ => holds(*command),
+            };
+        }
+        states
     }
 
     /// 메뉴 줄의 편집 메뉴와 같은 판정으로 항목을 켜고 끈다.
@@ -414,6 +458,11 @@ impl WindowState {
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
+        }
+        for (command, available) in self.hangul_edit_item_states(Some(&*preview)) {
+            if !available {
+                command.set_available(popup.0, false);
+            }
         }
         for (command, _) in items.iter().flatten() {
             let allowed = match context {

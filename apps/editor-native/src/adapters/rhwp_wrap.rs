@@ -2376,6 +2376,15 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
+    fn can_insert_column_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_column_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_column_break(at).map_err(edit_error)?)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Document,
@@ -3104,6 +3113,11 @@ impl DocumentEngine for RhwpWrap {
             crate::BodyScript::Subscript => rhwp_wrap::BodyScript::Subscript,
         };
         document.set_body_script(range, script).map(|result| result.changed).map_err(edit_error)
+    }
+
+    fn set_plain_body_character_shape(&self, document: &mut Document, range: TextRange) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_plain_body_character_shape(range).map(|result| result.changed).map_err(edit_error)
     }
 
     fn body_font_size_at(&self, document: &Document, at: TextPosition) -> Result<i32, DocumentError> {

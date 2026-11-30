@@ -20,6 +20,8 @@ use crate::FileError;
 
 const LEGACY_SCHEMA_VERSION: u32 = 1;
 const ACTIVITY_SCHEMA_VERSION: u32 = 2;
+/// Snapshots with recorded N031 agent runs. Earlier readers refuse them instead of misreading.
+const AGENT_RUN_SCHEMA_VERSION: u32 = 3;
 const SNAPSHOT_FILE: &str = "workspaces.json";
 const LOCK_FILE: &str = "workspaces.lock";
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -682,7 +684,8 @@ fn encode_snapshot(state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreErro
     if !state.is_valid() {
         return Err(WorkspaceStoreError::CorruptSnapshot);
     }
-    let schema = if state.has_activity() { ACTIVITY_SCHEMA_VERSION } else { LEGACY_SCHEMA_VERSION };
+    let schema = if state.has_agent_runs() { AGENT_RUN_SCHEMA_VERSION }
+        else if state.has_activity() { ACTIVITY_SCHEMA_VERSION } else { LEGACY_SCHEMA_VERSION };
     let data = serde_json::to_vec(&Snapshot { schema, state })
         .map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
     if data.len() > MAX_SNAPSHOT_BYTES {
@@ -799,12 +802,14 @@ fn read_snapshot_bytes(read: impl Read) -> Result<Vec<u8>, WorkspaceStoreError> 
 
 fn decode_snapshot(data: &[u8]) -> Result<WorkspaceState, WorkspaceStoreError> {
     let header: SnapshotHeader = serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
-    if !matches!(header.schema, LEGACY_SCHEMA_VERSION | ACTIVITY_SCHEMA_VERSION) {
+    if !matches!(header.schema, LEGACY_SCHEMA_VERSION | ACTIVITY_SCHEMA_VERSION | AGENT_RUN_SCHEMA_VERSION) {
         return Err(WorkspaceStoreError::UnsupportedSchema(header.schema));
     }
     let Snapshot { schema, state }: Snapshot<WorkspaceState> =
         serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
-    if !state.is_valid() || (schema == LEGACY_SCHEMA_VERSION && state.has_activity()) {
+    if !state.is_valid() || (schema == LEGACY_SCHEMA_VERSION && state.has_activity())
+        || (schema != AGENT_RUN_SCHEMA_VERSION && state.has_agent_runs())
+    {
         return Err(WorkspaceStoreError::CorruptSnapshot);
     }
     Ok(state)

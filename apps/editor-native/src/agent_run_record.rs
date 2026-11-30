@@ -3,9 +3,12 @@
 //! A record holds counts and outcomes only. It never contains the instruction, document text,
 //! a model reply, a file path or a model name, so storing it needs no new upload approval.
 
+use serde::{Deserialize, Serialize};
+
 use crate::agent_context::RunLimits;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     List,
     Read,
@@ -13,7 +16,8 @@ pub enum ToolKind {
 }
 
 /// What happened to the document during the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunEdit {
     /// No edit was proposed.
     None,
@@ -34,7 +38,8 @@ impl RunEdit {
 }
 
 /// Why the run stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunEnd {
     Completed,
     Cancelled,
@@ -91,7 +96,8 @@ impl RunEnd {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentRunRecord {
     pub limits: RunLimits,
     /// Turns the run started, including one cancelled, failed or blocked before sending.

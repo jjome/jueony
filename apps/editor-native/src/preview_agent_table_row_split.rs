@@ -22,6 +22,20 @@ impl TableRowSplitReview {
             changed: 1,
         }
     }
+
+    /// The table that splits into two and the row the new rear table takes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let target = &self.target;
+        let place = format!("{}쪽 · {}구역 · 본문 {}문단의 표", target.page + 1,
+            target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
+        let merge = if self.upper_span.is_some() { " · 앞 표 가로 병합 유지" } else { "" };
+        vec![
+            StructureUnit::replace(StructureKind::Table, &place, "2행 × 2열 표 1개", &format!("1행 × 2열 표 2개{merge}")),
+            StructureUnit::insert(StructureKind::Table, &format!("본문 {}문단의 뒤 표", self.rear_anchor.index + 1),
+                &format!("원래 {}행 이동", target.cell.row + 1)),
+        ]
+    }
 }
 
 impl Preview {

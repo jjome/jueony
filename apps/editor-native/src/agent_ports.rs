@@ -137,12 +137,23 @@ pub enum EditResolution {
     Unchanged,
     /// Exactly one undo unit was committed.
     Applied(AppliedEdit),
+    /// Several ranges were committed together as exactly one undo unit, in proposal order.
+    AppliedBatch(Vec<AppliedEdit>),
 }
 
 /// Routes one proposal through local review. Only an explicit approval may change the document,
 /// and one approval is at most one undo unit.
 pub trait DocumentEditFacade {
     fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution;
+
+    /// Several non-overlapping ranges approved and committed together as one undo unit.
+    /// Hosts without batch support refuse anything but a single edit.
+    fn resolve_batch(&mut self, edits: &[ProposedEdit]) -> EditResolution {
+        match edits {
+            [edit] => self.resolve(edit),
+            _ => EditResolution::Rejected,
+        }
+    }
 }
 
 /// The exact text a reviewer sees before deciding.
@@ -234,6 +245,74 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
             before: TextStamp::of(&before), approved, read_back,
         })
     }
+
+    fn resolve_batch(&mut self, edits: &[ProposedEdit]) -> EditResolution {
+        if let [edit] = edits {
+            return self.resolve(edit);
+        }
+        if self.committed || edits.is_empty() || !Arc::ptr_eq(&self.identity, &self.editor.review_identity()) {
+            return EditResolution::Rejected;
+        }
+        // Ranges may share a paragraph but never overlap or touch the same insertion point.
+        for (index, edit) in edits.iter().enumerate() {
+            if edits[..index].iter().any(|other| other.range.paragraph == edit.range.paragraph
+                && (other.range.bytes.start == edit.range.bytes.start
+                    || (other.range.bytes.start < edit.range.bytes.end && edit.range.bytes.start < other.range.bytes.end)))
+            {
+                return EditResolution::Rejected;
+            }
+        }
+        let mut captured = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let Ok(capture) = self.capture(edit) else { return EditResolution::Rejected };
+            captured.push(capture);
+        }
+        // The reviewer sees every range. Declining any one declines the batch.
+        for (edit, (before, _)) in edits.iter().zip(&captured) {
+            let preview = EditPreview { version: self.version, range: &edit.range, before, after: &edit.replacement };
+            if !(self.approve)(preview) {
+                return EditResolution::Declined;
+            }
+        }
+        for (edit, (before, digest)) in edits.iter().zip(&captured) {
+            let unchanged = self.editor.paragraph(self.version, edit.range.paragraph).is_ok_and(|paragraph| {
+                <[u8; 32]>::from(Sha256::digest(paragraph.as_bytes())) == *digest
+                    && paragraph.get(edit.range.bytes.clone()) == Some(before.as_str())
+            });
+            if !unchanged {
+                return EditResolution::Rejected;
+            }
+        }
+        let requests: Vec<_> = edits.iter().zip(&captured).filter(|(edit, (before, _))| *before != edit.replacement)
+            .map(|(edit, _)| ReplaceText { version: self.version, range: edit.range.clone(), replacement: &edit.replacement })
+            .collect();
+        if requests.is_empty() {
+            return EditResolution::Unchanged;
+        }
+        let applied = match self.editor.replace_text_batch(self.version, requests) {
+            Ok(applied) if applied != self.version => applied,
+            Ok(_) => return EditResolution::Unchanged,
+            Err(_) => return EditResolution::Rejected,
+        };
+        self.committed = true;
+        let receipts = edits.iter().zip(&captured).map(|(edit, (before, _))| {
+            // Earlier ranges of the same paragraph shift this one by their change in length.
+            let shift = edits.iter().zip(&captured)
+                .filter(|(other, _)| other.range.paragraph == edit.range.paragraph && other.range.bytes.start < edit.range.bytes.start)
+                .map(|(other, (other_before, _))| other.replacement.len() as isize - other_before.len() as isize)
+                .sum::<isize>();
+            let approved = TextStamp::of(&edit.replacement);
+            let read_back = edit.range.bytes.start.checked_add_signed(shift).and_then(|start| {
+                let end = start.checked_add(approved.bytes)?;
+                self.editor.paragraph(applied, edit.range.paragraph).ok()?.get(start..end)
+            }).map(TextStamp::of);
+            AppliedEdit {
+                original: self.version, applied, range: edit.range.clone(),
+                before: TextStamp::of(before), approved, read_back,
+            }
+        }).collect();
+        EditResolution::AppliedBatch(receipts)
+    }
 }
 
 /// Both document facades over one exclusively borrowed editor, for a host that runs a whole
@@ -281,6 +360,10 @@ impl<F> DocumentReadFacade for ApprovedDocumentSession<'_, F> {
 impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedDocumentSession<'_, F> {
     fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution {
         self.edits.resolve(edit)
+    }
+
+    fn resolve_batch(&mut self, edits: &[ProposedEdit]) -> EditResolution {
+        self.edits.resolve_batch(edits)
     }
 }
 

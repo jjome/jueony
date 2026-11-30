@@ -342,3 +342,94 @@ fn n015_rectangles_and_inline_png_keep_one_click_order_across_reopen() {
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
+
+/// `grouped-textbox.hwpx` with a one-paragraph text box added to its second, plain group child.
+fn group_with_two_text_children() -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let fixture = include_bytes!("../tests/fixtures/grouped-textbox.hwpx");
+    let mut input = zip::ZipArchive::new(Cursor::new(fixture.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let start = xml.find("<hp:drawText").unwrap();
+            let end = xml.find("</hp:drawText>").unwrap() + "</hp:drawText>".len();
+            let story = xml[start..end].replace("그룹 표시", "둘째 칸");
+            let second = xml.find(r#"<hp:rect id="2112246928""#).unwrap();
+            let at = second + xml[second..].find("<hc:pt0").unwrap();
+            xml.insert_str(at, &story);
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(entry).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn n015_group_children_keep_ctrl_click_order_across_reopen() {
+    on_worker_desktop("n015_group_children_keep_ctrl_click_order_across_reopen", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "그룹 다중 선택" }).unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(&group_with_two_text_children()).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let children = |window: &Window| window.state.preview.borrow().group_child_order_children();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("group.{extension}"));
+            let neighbor = scratch.path().join(format!("neighbor.{extension}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::write(&neighbor, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let run = |text: &str| state.preview.borrow().page().unwrap().text.iter()
+                .find(|run| run.text.contains(text)).unwrap_or_else(|| panic!("{format:?}: {text}")).bounds;
+            let (first, second) = (run("그룹"), run("둘째"));
+
+            picture_boundary_click(&window, second, true);
+            picture_boundary_click(&window, first, true);
+            assert_eq!(children(&window), [1, 0], "{format:?}");
+            assert!(state.preview.borrow().has_rectangle_focus(), "{format:?}: picks are read-only");
+            assert!(state.group_text_highlight.borrow().is_none(), "{format:?}");
+
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(children(&window), [1, 0], "{format:?}: reopened order");
+            // The same bytes at another path have their own record.
+            state.open_document_path(hwnd, neighbor.clone());
+            assert!(children(&window).is_empty(), "{format:?}");
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(children(&window), [1, 0], "{format:?}");
+
+            // Ctrl+click on a picked child removes it; one child is not kept as an order.
+            picture_boundary_click(&window, first, true);
+            assert_eq!(children(&window), [1], "{format:?}");
+            state.open_document_path(hwnd, path.clone());
+            assert!(children(&window).is_empty(), "{format:?}");
+
+            // A plain click leaves the ordered picks for the single-highlight path.
+            picture_boundary_click(&window, second, true);
+            picture_boundary_click(&window, first, true);
+            picture_boundary_click(&window, first, false);
+            assert!(children(&window).is_empty(), "{format:?}");
+            assert!(!state.preview.borrow().has_unsaved_changes(), "{format:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}

@@ -256,7 +256,19 @@ impl RhwpWrap {
                     crate::CharacterStyleOwnership::ReferencedByResources,
             },
             linked: link.linked.into_iter().map(|range| crate::CharacterStyleLinkedRange {
-                anchor: app_paragraph(range.anchor), in_table: range.in_table, bytes: range.bytes, text: range.text,
+                anchor: app_paragraph(range.anchor),
+                story: match range.story {
+                    rhwp_wrap::CharacterStyleStory::Body => crate::CharacterStyleStory::Body,
+                    rhwp_wrap::CharacterStyleStory::Header => crate::CharacterStyleStory::Header,
+                    rhwp_wrap::CharacterStyleStory::Footer => crate::CharacterStyleStory::Footer,
+                    rhwp_wrap::CharacterStyleStory::Footnote => crate::CharacterStyleStory::Footnote,
+                    rhwp_wrap::CharacterStyleStory::Endnote => crate::CharacterStyleStory::Endnote,
+                    rhwp_wrap::CharacterStyleStory::Memo => crate::CharacterStyleStory::Memo,
+                    rhwp_wrap::CharacterStyleStory::TextBox => crate::CharacterStyleStory::TextBox,
+                    rhwp_wrap::CharacterStyleStory::Caption => crate::CharacterStyleStory::Caption,
+                    rhwp_wrap::CharacterStyleStory::MasterPage => crate::CharacterStyleStory::MasterPage,
+                },
+                in_table: range.in_table, bytes: range.bytes, text: range.text,
             }).collect(),
             other_references: link.other_references,
         })
@@ -336,14 +348,8 @@ impl RhwpWrap {
     }
 }
 
-/// What a same-format shadow copy proved before one floating PNG is placed like a character.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct InlinePngPlacementProof {
-    /// UTF-8 byte of the picture's text anchor in its body paragraph.
-    pub(crate) anchor_byte: usize,
-    /// Stored width and height in HWPUNIT.
-    pub(crate) size: (u32, u32),
-}
+// The proof is a contract value so the facade can return it without naming the adapter.
+use crate::contracts::InlinePngPlacementProof;
 
 impl RhwpWrap {
     /// Reopens `saved`, the encoded current document, and checks that its single page holds exactly the

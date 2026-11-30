@@ -588,22 +588,4 @@ mod tests {
             assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
         }
     }
-
-    #[test]
-    #[ignore = "exports the G038 all-owner inputs for the isolated HWND checks"]
-    fn g038_export_all_owner_order_fixtures() {
-        use std::io::Write;
-        let folder = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_OWNER_FIXTURES").unwrap());
-        let (_, source) = OWNER_FIXTURES[0];
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let (mut document, first, second) = owner_fixture(source, format);
-            let bytes = document.encode(format).unwrap();
-            assert_eq!(document.move_paragraph_style(first, second), Ok(true), "{format:?}");
-            let mut file = std::fs::File::create_new(folder.join(format!("owner-order.{ext}"))).unwrap();
-            file.write_all(&bytes).unwrap();
-            let mut permissions = file.metadata().unwrap().permissions();
-            permissions.set_readonly(true);
-            file.set_permissions(permissions).unwrap();
-        }
-    }
 }

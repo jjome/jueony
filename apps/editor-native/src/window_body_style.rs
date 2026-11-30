@@ -3662,8 +3662,61 @@ mod tests {
         });
     }
 
+    /// The G038 all-owner input: the object-stories fixture (a body table with
+    /// a caption and a rectangle text box) with two adjacent paragraph styles
+    /// that every paragraph outside a locked object references in turn, in
+    /// document order. The HWP input is the same document saved by the editor.
+    fn g038_owner_order_fixture(format: DocumentFormat) -> Vec<u8> {
+        use std::io::{Cursor, Read};
+        const SOURCE: &[u8] = include_bytes!("../tests/fixtures/object-stories.hwpx");
+        let mut header = String::new();
+        zip::ZipArchive::new(Cursor::new(SOURCE)).unwrap()
+            .by_name("Contents/header.xml").unwrap().read_to_string(&mut header).unwrap();
+        let count = {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let styles = xml.descendants().find(|node| node.has_tag_name("styles")).unwrap();
+            styles.children().filter(|node| node.has_tag_name("style")).count()
+        };
+        let first = u8::try_from(count).unwrap();
+        let second = first + 1;
+        let with_styles = rewrite_style_header(SOURCE, |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let styles = xml.descendants().find(|node| node.has_tag_name("styles")).unwrap();
+            let base = styles.children().find(|node| node.has_tag_name("style") && node.attribute("id") == Some("0")).unwrap();
+            let (para, character, language) = (
+                base.attribute("paraPrIDRef").unwrap(), base.attribute("charPrIDRef").unwrap(), base.attribute("langID").unwrap(),
+            );
+            let added: String = [(first, "G038 소유 앞", second), (second, "G038 소유 뒤", first)].iter()
+                .map(|(id, name, next)| format!(concat!(
+                    r#"<hh:style id="{id}" type="PARA" name="{name}" engName="" paraPrIDRef="{para}" "#,
+                    r#"charPrIDRef="{character}" nextStyleIDRef="{next}" langID="{language}" lockForm="0"/>"#,
+                ), id = id, name = name, para = para, character = character, next = next, language = language))
+                .collect();
+            let end = styles.children().filter(|node| node.has_tag_name("style")).last().unwrap().range().end;
+            let item_count = styles.attribute_node("itemCnt").unwrap().range_value();
+            header.insert_str(end, &added);
+            header.replace_range(item_count, &(count + 2).to_string());
+            header
+        });
+        let rewritten = rewrite_style_xml(&with_styles, "Contents/section0.xml", |mut section| {
+            let xml = roxmltree::Document::parse(&section).unwrap();
+            let references: Vec<_> = xml.descendants()
+                .filter(|node| node.has_tag_name("p"))
+                .filter(|node| !node.ancestors().any(|owner| owner.attribute("lock") == Some("1")))
+                .filter_map(|node| node.attribute_node("styleIDRef").map(|attribute| attribute.range_value()))
+                .collect();
+            assert!(references.len() > 2, "object-stories has nested paragraph lists");
+            for (index, range) in references.into_iter().enumerate().rev() {
+                section.replace_range(range, &(if index % 2 == 0 { first } else { second }).to_string());
+            }
+            section
+        });
+        let mut editor = jueony_editor_native::open();
+        let version = editor.open_document(&rewritten).unwrap();
+        editor.encode_document(version, format).unwrap()
+    }
+
     #[test]
-    #[ignore = "requires JUEONY_G038_OWNER_FIXTURES from rhwp-wrap g038_export_all_owner_order_fixtures"]
     fn g038_native_all_owner_style_order_in_both_formats() {
         use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, story_dialog::STYLE_DOWN};
         on_test_desktop("G038AllOwners", |_| {
@@ -3673,14 +3726,12 @@ mod tests {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let fixtures = PathBuf::from(std::env::var_os("JUEONY_G038_OWNER_FIXTURES").unwrap());
             let scratch = tempfile::tempdir().unwrap();
             let body = Paragraph { section: 0, index: 0 };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 // A body table with a caption and a rectangle text box; every paragraph
                 // list references the two last paragraph styles in turn.
-                let source = fixtures.join(format!("owner-order.{ext}"));
-                let bytes = std::fs::read(&source).unwrap();
+                let bytes = g038_owner_order_fixture(format);
                 let input = scratch.path().join(format!("owner-order.{ext}"));
                 std::fs::write(&input, &bytes).unwrap();
                 state.open_document_path(hwnd, input.clone());

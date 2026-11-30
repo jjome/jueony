@@ -8,6 +8,8 @@ pub(crate) struct RowHeightReview {
     owner: SplitPrimaryTarget,
     height: PageLength,
     width: PageLength,
+    /// The structure list rows, recorded while the previous height and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedRowHeight(RowHeightReview);
@@ -50,7 +52,15 @@ impl RowHeightReview {
             after: format!("{location} · 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0),
             changed: 2,
         };
-        Ok((Self { owner, height, width }, review))
+        let millimetres = |length: PageLength| format!("높이 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
+        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::Table,
+            &location, &millimetres(original), &millimetres(height))];
+        Ok((Self { owner, height, width, units }, review))
+    }
+
+    /// The height of the selected row, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

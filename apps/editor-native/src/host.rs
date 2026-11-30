@@ -33,6 +33,9 @@ mod recipe_extension;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;
+// R05: encode, verified publication and follow-up in one save order.
+#[path = "host_save.rs"]
+pub(crate) mod save;
 
 #[cfg(windows)]
 pub enum PreparedFileOpen {
@@ -3042,16 +3045,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         Ok((target.save(version, &bytes)?, id))
     }
 
-    fn encode_bound_save(&self, version: DocumentVersion) -> Result<Vec<u8>, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();
-        self.editing.encode(document, format).map_err(FileError::Document)
-    }
-
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save(version, &bytes)
+        self.save_bound_in_order(version, |_, _, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]
@@ -3085,9 +3080,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion,
         record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,
     ) -> Result<(SaveReceipt, Result<(), E>), FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save_with_history(version, &bytes, record)
+        self.save_bound_in_order(version, |receipt, bytes, _, _| record(receipt, bytes))
     }
 
     #[cfg(windows)]
@@ -3152,24 +3145,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
         record: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
-        if let Some(path) = new_path {
-            let document = self.current_document(version).map_err(FileError::Document)?;
-            if document.content_read_only() {
-                return Err(FileError::Document(DocumentError::ProtectedDocument));
-            }
-            let mut target = FileBinding::new_target(path)?;
-            let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-            let receipt = target.save(version, &bytes)?;
-            let result = record(&receipt, &bytes, None, target.history_stamp());
-            self.files.insert(version.document, target);
-            return Ok((receipt, result));
+        match new_path {
+            Some(path) => self.save_new_in_order(version, path, |receipt, bytes, after| record(receipt, bytes, None, after)),
+            None => self.save_bound_in_order(version, record),
         }
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        let before = file.history_stamp();
-        let receipt = file.save(version, &bytes)?;
-        let result = record(&receipt, &bytes, before, file.history_stamp());
-        Ok((receipt, result))
     }
 
     /// Writes an isolated A021 review copy without rebinding the source document.
@@ -3205,14 +3184,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        #[cfg(windows)]
-        if document.content_read_only() { return Err(FileError::Document(DocumentError::ProtectedDocument)); }
-        let mut target = FileBinding::new_target(path)?;
-        let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-        let receipt = target.save(version, &bytes)?;
-        self.files.insert(version.document, target);
-        Ok(receipt)
+        self.save_new_in_order(version, path, |_, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]

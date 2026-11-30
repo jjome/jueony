@@ -146,6 +146,10 @@ impl WindowState {
 }
 
 #[cfg(test)]
+#[path = "window_paragraph_margin_hancom_test.rs"]
+mod hancom;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -154,3 +154,19 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 앱 `domain/model.rs`(같은 타입과 필드), `lib.rs` 재노출 한 줄, `adapters/engine_calls.rs` 변환
 - **시험 표적**(`rhwp::character_style_link::tests::`): 기존 세 개(이름 하나는 `n012_definition_edit_refuses_shapes_shared_with_numbering_or_bullets`로 바뀜)와 새 `n012_definition_edit_reaches_a_linked_header_story_in_both_formats`
 - **위험.** `set_document`의 전체 재조판이 줄 배치 밖의 모델 필드를 고치면 안전하게 거절(EditFailed)된다. 그러면 시험이 실패하므로, 합본 실행에서 이 시험이 실패할 경우 먼저 이 원인을 확인한다.
+
+### N012-2c Agent 경로(검토 단계)
+
+- **사용자 동작.** 모델이 '글자 스타일 이름 + 바꿀 속성'(굵게·기울임·밑줄·취소선·크기·글자색)을 제안하면 다음 순서로 처리한다.
+  1. 앱이 스타일 ID, 연결 상태, 모든 이야기의 연결 범위를 고정한다.
+  2. 같은 형식 사본에 먼저 적용하고 저장·재열기로 대조한다.
+  3. 승인 창 비교문에 이야기별 범위(예: '본문 · 구역 1 문단 1: 나다')와 변경 요약을 보여준다.
+  4. 승인 뒤 문서·리비전·탭·스타일 이름·연결이 그대로일 때만 한 번 적용한다.
+  - 공유 레코드 스타일은 `ProtectedRange`, 없는 이름은 `OutsideScope`로 거절한다. 변경이 없는 요청은 사전 검증에서 거절한다.
+- **바꾼 파일.**
+  - `apps/editor-native/src/agent_review/character_style_definition.rs`(새 파일): 도구 스키마 `CHARACTER_STYLE_DEFINITION_TOOL`, 인자 해석 `CharacterStyleDefinitionCall::parse`, `CharacterStyleDefinitionReview::{capture, check, approve, structure_units}`, `ApprovedCharacterStyleDefinition::apply`
+  - `agent_review.rs` 모듈 선언 네 줄
+- **시험 표적**(앱 이진 크레이트 시험):
+  - `agent_review::character_style_definition::tests::n012_agent_call_parsing_refuses_unknown_or_empty_changes`
+  - `...::n012_agent_definition_edit_is_reviewed_preflighted_and_applied_once_in_both_formats`
+- **남은 연결.** 모델 런타임의 도구 등록, `model_job`의 작업 종류, `agent_edit_controller`의 준비·적용, 승인 창·메뉴 연결은 하지 않았다. Agent 루프 담당(nr21-agent-loop) 파일들이어서다. A009 이름 변경(`style_rename`)과 같은 모양이라, 위 공개 함수를 그 자리에 연결하면 된다.

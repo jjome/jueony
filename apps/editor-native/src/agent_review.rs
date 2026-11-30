@@ -130,6 +130,10 @@ pub(crate) mod style_apply;
 #[cfg(windows)]
 #[path = "agent_review/style_rename.rs"]
 pub(crate) mod style_rename;
+// N012: Agent review of a character style definition edit.
+#[cfg(windows)]
+#[path = "agent_review/character_style_definition.rs"]
+pub(crate) mod character_style_definition;
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) use style_rename_tests::exercise_style_rename;
 

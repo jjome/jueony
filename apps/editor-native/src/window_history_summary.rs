@@ -47,7 +47,7 @@ impl SummaryScope {
     }
 
     fn workspace_is_current(&self) -> bool {
-        WorkspaceStore::open(&self.directory).is_ok_and(|store| {
+        crate::workspace_session::WorkspaceSession::store_at(&self.directory).is_ok_and(|store| {
             store.state().active_workspace() == Some(self.workspace) && store.state().revision() == self.revision
         })
     }

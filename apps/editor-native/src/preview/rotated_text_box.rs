@@ -107,6 +107,20 @@ impl Preview {
         false
     }
 
+    /// N014: the restored caret of a selected one-paragraph rotated box, as its owner and UTF-16
+    /// offset. It is drawn on the box's page runs, which the editor paints unrotated like every
+    /// page run, and it never enables text input: F2 and TSF stay with unrotated boxes.
+    pub(crate) fn rotated_text_box_caret(&self) -> Option<(BodyObjectAddress, u32)> {
+        let capture = self.selected_text_box_for_edit().ok()?;
+        let story = self.displayed_rotated_text_box(capture.owner)?.story_runs.filter(|_| capture.paragraph == 0)?;
+        let (anchor, focus) = self.draft_text_box_range(&capture)?;
+        if anchor != focus {
+            return None;
+        }
+        let acp = u32::try_from(capture.original.get(..focus)?.encode_utf16().count()).ok()?;
+        crate::render::rectangle_story_caret_run(self.page()?, story, acp).map(|_| (capture.owner, acp))
+    }
+
     /// Outline of the selected rotated box: its rotated frame's axis-aligned bounds.
     pub(crate) fn selected_rotated_text_box_bounds(&self) -> Option<PageRect> {
         let (version, page, owner) = self.text_box_focus?;
@@ -279,6 +293,49 @@ mod tests {
             assert_eq!(restored.draft_text_box_range(&capture), Some(range), "{format:?}");
             assert_eq!(restored.selected_rotated_text_box_bounds(), Some(item.bounds), "{format:?}");
             assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn n014_rotated_one_line_box_shows_its_restored_caret_in_both_formats() {
+        let fixture = rotated_fixture(&[], false);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("rotated-caret.{extension}"));
+            let drafts = scratch.path().join("drafts");
+            std::fs::create_dir(&drafts).unwrap();
+            let mut writer = jueony_editor_native::open();
+            let seed = writer.open_document(&fixture).unwrap();
+            std::fs::write(&source, writer.encode_document(seed, format).unwrap()).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let item = {
+                let [item] = preview.page().unwrap().rotated_text_boxes.as_slice() else { panic!("{format:?}: one rotated box") };
+                *item
+            };
+            assert!(item.story_runs.is_some(), "{format:?}: a one-line rotated box proves its runs");
+            let center = (item.frame.x + item.frame.width / 2.0, item.frame.y + item.frame.height / 2.0);
+            assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{format:?}");
+            assert_eq!(preview.rotated_text_box_caret(), None, "{format:?}: no caret before an edit range exists");
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            let owner = capture.owner();
+            let edited = "가😀다!";
+            assert_eq!(preview.apply_selected_text_box_text(capture, edited), Ok(true), "{format:?}");
+            let caret = "가😀".len();
+            preview.remember_draft_text_box(owner, (caret, caret));
+            let acp = "가😀".encode_utf16().count() as u32;
+            assert_eq!(preview.rotated_text_box_caret(), Some((owner, acp)), "{format:?}");
+            assert!(preview.visible_selected_text_box().is_none(), "{format:?}: still no F2 input on a rotated box");
+
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            let store = DraftRecovery::open(&drafts).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let mut restored = Preview::new().unwrap();
+            restored.restore_untitled(&store.read(&id).unwrap().unwrap()).unwrap();
+            assert_eq!(restored.rotated_text_box_caret(), Some((owner, acp)), "{format:?}: the caret returns with the draft");
+            // A selection range is not a caret.
+            preview.remember_draft_text_box(owner, (0, caret));
+            assert_eq!(preview.rotated_text_box_caret(), None, "{format:?}");
         }
     }
 

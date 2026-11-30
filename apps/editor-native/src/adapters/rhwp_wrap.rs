@@ -3405,6 +3405,9 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 rotation: item.rotation,
                 bounds: page_rect(item.bounds),
                 story_paragraphs: item.story_paragraphs,
+                story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
+                    first: runs.first, count: runs.count, utf16_len: runs.utf16_len,
+                }),
             }).collect(),
             cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
                 owner: crate::CellTextBoxAddress {

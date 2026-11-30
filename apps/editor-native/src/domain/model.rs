@@ -963,6 +963,8 @@ pub struct PageRotatedTextBox {
     pub bounds: PageRect,
     /// One to sixteen paragraphs whose last paragraph is a supported edit target.
     pub story_paragraphs: Option<usize>,
+    /// The page runs of a one-paragraph box on one line, inside its unrotated frame.
+    pub story_runs: Option<TextBoxStoryRuns>,
 }
 
 impl PageRotatedTextBox {

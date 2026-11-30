@@ -1066,6 +1066,7 @@ pub(super) fn preview_rotated_text_box(
     let story_paragraphs = story_paragraph_count(&text_box.paragraphs);
     Some(crate::PageRotatedTextBox {
         owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
+        story_runs: None,
     })
 }
 
@@ -1588,7 +1589,7 @@ mod tests {
         let frame = Rect { x: -50.0, y: -10.0, width: 100.0, height: 20.0 };
         let rotated = |rotation| crate::PageRotatedTextBox {
             owner: BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control: 0 },
-            frame, rotation, bounds: frame, story_paragraphs: Some(1),
+            frame, rotation, bounds: frame, story_paragraphs: Some(1), story_runs: None,
         };
         // Clockwise on a y-down page turns the right end of a horizontal bar downward.
         assert!(rotated(45.0).hits(30.0, 30.0) && !rotated(45.0).hits(30.0, -30.0));

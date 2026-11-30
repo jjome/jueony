@@ -2004,6 +2004,7 @@ fn collect_preview(
         return;
     }
     let mut story = None;
+    let mut rotated_story = None;
     match &node.node_type {
         RenderNodeType::TextRun(run) if include_content && !run.is_vertical && run.rotation == 0.0 => {
             let text = run.display_or_text();
@@ -2043,6 +2044,11 @@ fn collect_preview(
                 }
                 page.text_boxes.push(text_box);
             } else if let Some(rotated) = hit_clip.and_then(|clip| objects::preview_rotated_text_box(core, node, rectangle, clip)) {
+                // A one-paragraph rotated box proves its runs like an unrotated box, inside its
+                // unrotated frame, so a restored caret can be placed on them.
+                if rotated.story_paragraphs == Some(1) {
+                    rotated_story = Some((page.rotated_text_boxes.len(), page.text.len()));
+                }
                 page.rotated_text_boxes.push(rotated);
             } else if let Some(boxed) = hit_clip.and_then(|clip| cell_text_box::preview_cell_text_box(core, node, rectangle, clip)) {
                 page.cell_text_boxes.push(boxed);
@@ -2093,7 +2099,13 @@ fn collect_preview(
     if let Some((item, first)) = story {
         let textbox = page.text_boxes[item];
         page.text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
-            core, node, page.index, textbox, first, &page.text[first..],
+            core, node, page.index, textbox.owner, textbox.bounds, first, &page.text[first..],
+        );
+    }
+    if let Some((item, first)) = rotated_story {
+        let rotated = page.rotated_text_boxes[item];
+        page.rotated_text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
+            core, node, page.index, rotated.owner, rotated.frame, first, &page.text[first..],
         );
     }
 }

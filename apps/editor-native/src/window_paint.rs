@@ -93,13 +93,19 @@ impl WindowState {
                     Some(notice) => format!("{label} · {notice}"),
                     None => label.to_owned(),
                 });
+                // N014: a selected rotated one-line box shows its restored caret without input.
+                let rotated_caret = (focused && !composing && !self.file_prompt.get())
+                    .then(|| preview.rotated_text_box_caret()).flatten();
                 let selected_text_box = (focused && !composing && !self.file_prompt.get())
-                    .then(|| preview.visible_selected_text_box()).flatten().map(|owner| crate::render::SelectedTextBoxFrame {
+                    .then(|| preview.visible_selected_text_box()).flatten()
+                    .or_else(|| rotated_caret.map(|(owner, _)| owner))
+                    .map(|owner| crate::render::SelectedTextBoxFrame {
                         owner,
                         version: preview.document_version(),
                         tab: self.active_document_tab(),
                     });
                 let text_box_caret = self.rectangle_caret.get().filter(|scope| Some(*scope) == selected_text_box);
+                let rotated_caret = rotated_caret.zip(selected_text_box).map(|((_, acp), scope)| (scope, acp));
                 let group_frame = self.current_group_frame(hwnd, &preview);
                 let mut group = self.group_text_highlight.borrow_mut();
                 let reprojected = group.as_ref().and_then(|selection| {
@@ -149,7 +155,7 @@ impl WindowState {
                     selected_object_bounds: &object_mix,
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                     selected_text_box,
-                    text_box_caret: text_box_caret.map(|scope| (scope, self.rectangle_caret_acp.get())),
+                    text_box_caret: text_box_caret.map(|scope| (scope, self.rectangle_caret_acp.get())).or(rotated_caret),
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };

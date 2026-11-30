@@ -1242,9 +1242,10 @@ impl WindowState {
         true
     }
 
-    /// Opens the footnote of a direct table cell drawn alone and whole on the
-    /// current page read-only, and keeps the confirmed selection for that cell
-    /// owner, page, drawn number, text and paragraph formats.
+    /// Opens a footnote of a direct table cell on the current page read-only
+    /// (the one in the caret's cell, or the page's only cell footnote) and
+    /// keeps the confirmed selection for that cell owner, page, drawn number,
+    /// text and paragraph formats.
     pub(super) fn view_cell_footnote(&self, hwnd: HWND) {
         use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
 
@@ -1256,7 +1257,7 @@ impl WindowState {
             (preview.cell_footnote_view(), preview.story_view_owner())
         };
         let Some(capture) = capture else {
-            return self.set_notice(hwnd, "표 셀 각주 하나만 온전히 그려진 쪽에서 볼 수 있습니다.");
+            return self.set_notice(hwnd, "각주가 모두 온전히 그려진 쪽에서 볼 수 있습니다. 표 셀 각주가 여럿이면 그 셀에 캐럿을 두세요.");
         };
         let (_, page, view) = &capture;
         let tab = self.active_document_tab();

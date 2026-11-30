@@ -2057,6 +2057,13 @@ impl Document {
         self.inner.page_cell_footnote_view(page)
     }
 
+    /// Read every footnote of a direct table cell drawn on `page`, in page
+    /// order, when all footnotes on the page, of cells or of the body, are one
+    /// to sixteen plain notes drawn whole and in order with their own numbers.
+    pub fn page_cell_footnote_views(&self, page: u32) -> Result<Vec<CellFootnoteView>, BodyNoteError> {
+        self.inner.page_cell_footnote_views(page)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {

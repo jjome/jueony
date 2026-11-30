@@ -384,6 +384,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::ReplacePrimary(review) => review.structure_units(),
             Self::SimpleCellText(review) => review.structure_units(),
             Self::RectangleMerge(_, review) => review.structure_units(),
+            Self::RepeatTitles(_, review) => review.structure_units(),
             _ => return None,
         })
     }

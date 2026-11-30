@@ -1,0 +1,357 @@
+{
+  "schema": 1,
+  "kind": "hancom-audit-corpus",
+  "corpusId": "n041-native-composite-corpus-v1",
+  "target": "한글 2024",
+  "toleranceDefaultsRef": "tolerances.json",
+  "notes": [
+    "expected 값은 저장소의 생성기·검수 스크립트·증거 문서에서 확인한 숫자만 적었다. null 항목은 묶음을 만들 때 jueony-doc inspect 관측값으로 봉인한다(expectedSource = sealed-at-bundle).",
+    "generator.kind 가 MISSING_GENERATOR 인 사례는 저장소에 재현 가능한 생성기가 없다. 해당 파일을 -CorpusDirectory 에 직접 넣지 않으면 묶음에서 빠지고 bundle.json 의 missingCases 에 남는다.",
+    "wrapperSaved 는 그 형식의 파일이 Jueony/rhwp-wrap 저장 경로를 거쳤는지 나타낸다. fixture-as-is 는 저장 경로를 거친 근거가 저장소에 없다는 뜻이다."
+  ],
+  "fonts": [
+    {
+      "family": "함초롬바탕",
+      "role": "본문 기본 글꼴 (합성 문서와 시험 원본의 선언 글꼴)",
+      "registryNamePrefixes": ["함초롬바탕", "HCR Batang"],
+      "fileNameHints": ["HANBatang.ttf", "HANBatangB.ttf", "HANBatang-LVT.ttf"]
+    },
+    {
+      "family": "함초롬돋움",
+      "role": "선언 글꼴 (시험 원본의 0번 글꼴)",
+      "registryNamePrefixes": ["함초롬돋움", "HCR Dotum"],
+      "fileNameHints": ["HANDotum.ttf", "HANDotumB.ttf", "HANDotum-LVT.ttf"]
+    },
+    {
+      "family": "D2Coding",
+      "role": "Jueony PDF 변환기의 고정폭 대체 글꼴 (없으면 경고가 남는다)",
+      "registryNamePrefixes": ["D2Coding"],
+      "fileNameHints": ["D2Coding.ttf", "D2Coding.ttc", "D2CodingBold.ttf"]
+    }
+  ],
+  "cases": [
+    {
+      "id": "body-table-header",
+      "title": "본문 44문단·2×2 표·모든 쪽 머리말 (A4 두 쪽)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["synthetic-body", "page-boundary", "table", "running-header"],
+      "generator": {
+        "kind": "cargo-example",
+        "command": "cargo run --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --example verify_authoring_pair -- <new-directory>",
+        "path": "apps/editor-native/examples/verify_authoring_pair.rs",
+        "note": "새 폴더에 a4.hwp, a4.hwpx, a4-hwp.pdf, a4-hwpx.pdf 를 쓴다."
+      },
+      "fileNames": { "hwp": "a4.hwp", "hwpx": "a4.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "save_new_file", "hwpx": "save_new_file" },
+      "expected": {
+        "pageCount": 2,
+        "tableCounts": [0, 1],
+        "cellCounts": [0, 4],
+        "textMarkers": ["출시 검수 본문 Alpha", "출시 검수 머리말 Bravo", "항목 Charlie", "결과 Delta", "저장 Echo", "확인 Foxtrot", "본문 44 문서 배치 확인"],
+        "toBeSealedAtBundleTime": false,
+        "source": "apps/editor-native/examples/verify_authoring_pair.rs, scripts/Verify-NativeAuthoringPair.ps1"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-body-table-header 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "running-header-on-every-page", "table-on-second-page"]
+      },
+      "printChecks": {
+        "pages": [
+          { "page": 1, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 },
+          { "page": 2, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 }
+        ],
+        "toBeSealedAtBundleTime": false
+      }
+    },
+    {
+      "id": "blank",
+      "title": "빈 새 문서 (A4 한 쪽)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["blank-page"],
+      "generator": {
+        "kind": "cargo-example",
+        "command": "cargo run --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --example release_fixture_assets -- <new-directory> <indent.hwpx>",
+        "path": "apps/editor-native/examples/release_fixture_assets.rs",
+        "note": "같은 실행이 blank.*, picture.*, indent.hwp 를 함께 쓴다. 둘째 인수는 indent 사례의 indent.hwpx 다."
+      },
+      "fileNames": { "hwp": "blank.hwp", "hwpx": "blank.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "save_new_file", "hwpx": "save_new_file" },
+      "expected": {
+        "pageCount": 1,
+        "tableCounts": [0],
+        "cellCounts": [0],
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": false,
+        "source": "scripts/Verify-NativeReleaseCorpus.ps1"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-blank 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded"]
+      },
+      "printChecks": {
+        "pages": [{ "page": 1, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 }],
+        "toBeSealedAtBundleTime": false
+      }
+    },
+    {
+      "id": "picture",
+      "title": "글자처럼 취급한 PNG 그림 한 개 (64×32 DIP)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["inline-picture"],
+      "generator": {
+        "kind": "cargo-example",
+        "command": "cargo run --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --example release_fixture_assets -- <new-directory> <indent.hwpx>",
+        "path": "apps/editor-native/examples/release_fixture_assets.rs",
+        "note": "2×1 픽셀 빨강·파랑 PNG 를 4800×2400 HWPUNIT 으로 넣는다."
+      },
+      "fileNames": { "hwp": "picture.hwp", "hwpx": "picture.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "save_new_file", "hwpx": "save_new_file" },
+      "expected": {
+        "pageCount": 1,
+        "tableCounts": [0],
+        "cellCounts": [0],
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": false,
+        "source": "scripts/Verify-NativeReleaseCorpus.ps1, apps/editor-native/examples/release_fixture_assets.rs"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-picture 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "picture-visible-red-left-blue-right"]
+      },
+      "printChecks": {
+        "pages": [{ "page": 1, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 }],
+        "toBeSealedAtBundleTime": false
+      }
+    },
+    {
+      "id": "indent",
+      "title": "제목 문단 첫 줄 들여쓰기 24pt (A4 두 쪽, 표 포함)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["first-line-indent", "synthetic-body", "page-boundary", "table", "running-header"],
+      "generator": {
+        "kind": "script",
+        "command": "pwsh -NoProfile -File scripts/New-NativeIndentFixture.ps1 -SourceHwpx <a4.hwpx> -NewHwpx <indent.hwpx>",
+        "path": "scripts/New-NativeIndentFixture.ps1",
+        "note": "indent.hwpx 는 a4.hwpx 의 XML 을 고친 사본이다(PowerShell 7 필요). indent.hwp 는 release_fixture_assets 예제가 그 HWPX 를 열어 저장한다."
+      },
+      "fileNames": { "hwp": "indent.hwp", "hwpx": "indent.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": "hwpx", "hwpx": null },
+      "wrapperSaved": { "hwp": "save_new_file", "hwpx": "fixture-as-is" },
+      "expected": {
+        "pageCount": 2,
+        "tableCounts": [0, 1],
+        "cellCounts": [0, 4],
+        "textMarkers": ["출시 검수 본문 Alpha", "출시 검수 머리말 Bravo", "항목 Charlie", "확인 Foxtrot"],
+        "toBeSealedAtBundleTime": false,
+        "source": "scripts/Verify-NativeReleaseCorpus.ps1"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-indent 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "title-first-line-indent-24pt"]
+      },
+      "printChecks": {
+        "pages": [
+          { "page": 1, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 },
+          { "page": 2, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 }
+        ],
+        "toBeSealedAtBundleTime": false
+      }
+    },
+    {
+      "id": "mixed-paper-sections",
+      "title": "A4 세로 구역 다음 Letter 가로 구역 (두 쪽, 네 문단)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["section-break", "mixed-paper-size", "landscape", "page-boundary"],
+      "generator": {
+        "kind": "MISSING_GENERATOR",
+        "command": null,
+        "path": null,
+        "note": "생성 절차와 원본 SHA-256 은 docs/evidence/native-rust/nr-07-cli-pdf-poppler.md 에 있으나 생성기 소스는 gitignore 된 build/rhwp-wrap/native-cli-pdf-poppler-probe 에만 있었다. 그 절차로 다시 만든 sections.hwp, sections.hwpx 를 -CorpusDirectory 에 넣어야 한다."
+      },
+      "fileNames": { "hwp": "sections.hwp", "hwpx": "sections.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "engine-export", "hwpx": "engine-export" },
+      "expected": {
+        "pageCount": 2,
+        "tableCounts": [0, 0],
+        "cellCounts": [0, 0],
+        "textMarkers": ["첫째 쪽 한글 Alpha One", "첫째 본문 확인 Beta Two", "둘째 쪽 한글 Gamma Three", "둘째 본문 확인 Delta Four"],
+        "toBeSealedAtBundleTime": false,
+        "source": "docs/evidence/native-rust/nr-07-cli-pdf-poppler.md"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-mixed-paper-sections 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "second-section-letter-landscape"]
+      },
+      "printChecks": {
+        "pages": [
+          { "page": 1, "paper": "A4", "orientation": "portrait", "widthPt": 595.28, "heightPt": 841.86 },
+          { "page": 2, "paper": "Letter", "orientation": "landscape", "widthPt": 792.0, "heightPt": 612.0 }
+        ],
+        "toBeSealedAtBundleTime": false
+      }
+    },
+    {
+      "id": "field-click-here",
+      "title": "누름틀(CLICK_HERE) 한 개가 있는 본문",
+      "formats": ["hwp", "hwpx"],
+      "features": ["field", "click-here"],
+      "generator": {
+        "kind": "existing-fixture",
+        "command": null,
+        "path": "apps/editor-native/tests/fixtures/win32-input-field.hwpx",
+        "note": "저장소 시험 원본을 그대로 쓴다. HWPX 의 section0.xml 에 fieldBegin type=CLICK_HERE 가 한 개 있다. 쪽·표 수는 묶음 생성 때 봉인한다."
+      },
+      "fileNames": { "hwp": "win32-input-field.hwp", "hwpx": "win32-input-field.hwpx" },
+      "repoFallback": {
+        "hwp": "apps/editor-native/tests/fixtures/win32-input-field.hwp",
+        "hwpx": "apps/editor-native/tests/fixtures/win32-input-field.hwpx"
+      },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "fixture-as-is", "hwpx": "fixture-as-is" },
+      "expected": {
+        "pageCount": null,
+        "tableCounts": null,
+        "cellCounts": null,
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": true,
+        "source": null
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-field-click-here 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "click-here-field-still-editable"]
+      },
+      "printChecks": { "pages": null, "toBeSealedAtBundleTime": true }
+    },
+    {
+      "id": "picture-caption",
+      "title": "캡션이 붙은 그림",
+      "formats": ["hwp", "hwpx"],
+      "features": ["picture", "caption"],
+      "generator": {
+        "kind": "existing-fixture",
+        "command": null,
+        "path": "apps/editor-native/tests/fixtures/picture-caption.hwpx",
+        "note": "저장소 시험 원본을 그대로 쓴다. 쪽·표 수는 묶음 생성 때 봉인한다."
+      },
+      "fileNames": { "hwp": "picture-caption.hwp", "hwpx": "picture-caption.hwpx" },
+      "repoFallback": {
+        "hwp": "apps/editor-native/tests/fixtures/picture-caption.hwp",
+        "hwpx": "apps/editor-native/tests/fixtures/picture-caption.hwpx"
+      },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "fixture-as-is", "hwpx": "fixture-as-is" },
+      "expected": {
+        "pageCount": null,
+        "tableCounts": null,
+        "cellCounts": null,
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": true,
+        "source": null
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-picture-caption 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "caption-stays-with-picture"]
+      },
+      "printChecks": { "pages": null, "toBeSealedAtBundleTime": true }
+    },
+    {
+      "id": "nested-table-pictures",
+      "title": "여러 쪽에 걸친 중첩 표와 그림 (선언 글꼴 함초롬돋움·함초롬바탕)",
+      "formats": ["hwp", "hwpx"],
+      "features": ["nested-table", "picture", "page-boundary", "declared-fonts"],
+      "generator": {
+        "kind": "existing-fixture",
+        "command": "jueony-doc convert apps/editor-native/tests/fixtures/nr17-multipage-nested.hwpx <new>.hwp",
+        "path": "apps/editor-native/tests/fixtures/nr17-multipage-nested.hwpx",
+        "note": "HWPX 는 저장소 시험 원본이고 HWP 는 묶음 스크립트가 패키지의 jueony-doc convert 로 만든다(래퍼 저장). 두 쪽이라는 숫자는 apps/editor-native/examples/verify_administrative_audit.rs 에서 왔다."
+      },
+      "fileNames": { "hwp": "nr17-multipage-nested.hwp", "hwpx": "nr17-multipage-nested.hwpx" },
+      "repoFallback": {
+        "hwp": null,
+        "hwpx": "apps/editor-native/tests/fixtures/nr17-multipage-nested.hwpx"
+      },
+      "convertFallback": { "hwp": "hwpx", "hwpx": null },
+      "wrapperSaved": { "hwp": "jueony-doc-convert", "hwpx": "fixture-as-is" },
+      "expected": {
+        "pageCount": 2,
+        "tableCounts": null,
+        "cellCounts": null,
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": true,
+        "source": "apps/editor-native/examples/verify_administrative_audit.rs"
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-nested-table-pictures 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "nested-table-on-both-pages", "pictures-visible"]
+      },
+      "printChecks": { "pages": null, "toBeSealedAtBundleTime": true }
+    },
+    {
+      "id": "explicit-font-runs",
+      "title": "글자 런마다 다른 글꼴을 명시한 본문",
+      "formats": ["hwp", "hwpx"],
+      "features": ["explicit-fonts"],
+      "generator": {
+        "kind": "MISSING_GENERATOR",
+        "command": null,
+        "path": null,
+        "note": "저장소의 합성 문서는 기본 선언 글꼴(함초롬돋움·함초롬바탕)만 쓴다. 서로 다른 글꼴을 런에 지정해 저장하는 생성기가 없다. 통합 빌드에서 글꼴 지정 API 로 explicit-fonts.hwp/.hwpx 를 만들어 넣고, 쓴 글꼴을 이 파일의 fonts 에 추가해야 한다."
+      },
+      "fileNames": { "hwp": "explicit-fonts.hwp", "hwpx": "explicit-fonts.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "unknown", "hwpx": "unknown" },
+      "expected": {
+        "pageCount": null,
+        "tableCounts": null,
+        "cellCounts": null,
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": true,
+        "source": null
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-explicit-font-runs 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "each-run-keeps-its-font"]
+      },
+      "printChecks": { "pages": null, "toBeSealedAtBundleTime": true }
+    },
+    {
+      "id": "composite-body-field-table-picture",
+      "title": "두 쪽에 본문·누름틀·표·그림이 함께 있는 복합 원본",
+      "formats": ["hwp", "hwpx"],
+      "features": ["synthetic-body", "page-boundary", "table", "picture", "field"],
+      "generator": {
+        "kind": "MISSING_GENERATOR",
+        "command": null,
+        "path": null,
+        "note": "예전 WebView 엔진 코퍼스(docs/evidence/parallel-implementation-2026-11-22/combined-engine-corpus-236.json)의 복합 원본에 대응하는 네이티브 생성기가 없다. 통합 빌드에서 composite.hwp/.hwpx 를 만들어 넣어야 한다."
+      },
+      "fileNames": { "hwp": "composite.hwp", "hwpx": "composite.hwpx" },
+      "repoFallback": { "hwp": null, "hwpx": null },
+      "convertFallback": { "hwp": null, "hwpx": null },
+      "wrapperSaved": { "hwp": "unknown", "hwpx": "unknown" },
+      "expected": {
+        "pageCount": null,
+        "tableCounts": null,
+        "cellCounts": null,
+        "textMarkers": [],
+        "toBeSealedAtBundleTime": true,
+        "source": null
+      },
+      "hancomEdit": {
+        "endMarker": "HANCOM-N041-composite-body-field-table-picture 한글검수",
+        "reopenChecks": ["marker-present", "page-count-recorded", "field-table-picture-all-present"]
+      },
+      "printChecks": { "pages": null, "toBeSealedAtBundleTime": true }
+    }
+  ]
+}

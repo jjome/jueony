@@ -15,6 +15,14 @@ pub mod document_compare;
 pub mod document_context;
 pub mod document_read_loop;
 #[cfg(windows)]
+pub mod agent_ports;
+#[cfg(windows)]
+pub mod agent_context;
+#[cfg(windows)]
+pub mod agent_run_record;
+#[cfg(windows)]
+pub mod agent_loop;
+#[cfg(windows)]
 pub mod document_read_seed;
 pub mod selection_read;
 #[path = "domain/services/editing.rs"]
@@ -32,6 +40,8 @@ pub mod layout_audit;
 pub mod macro_recipe;
 pub mod macro_replay;
 pub mod business_form;
+#[cfg(windows)]
+pub mod business_template;
 #[cfg(windows)]
 pub mod business_review_bundle;
 #[cfg(windows)]
@@ -65,6 +75,10 @@ pub use protected_page::ProtectedFirstPage;
 mod recovery_store;
 #[cfg(windows)]
 pub mod view_preferences;
+#[cfg(windows)]
+pub mod story_evidence;
+#[cfg(windows)]
+pub mod environment_defaults;
 #[cfg(windows)]
 pub mod workspaces;
 #[allow(dead_code)]
@@ -115,6 +129,7 @@ pub use model::{
     SectionLineNumbers, SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
+pub use model::MergedTableEdit;
 /// Whether the edit adds or removes one trailing ASCII letter.
 pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)
@@ -133,6 +148,16 @@ pub fn is_manual_nested_hangul_caption_end_change(source: &str, replacement: &st
 pub(crate) fn supports_nested_hangul_caption_text(text: &str) -> bool {
     adapters::RhwpWrap::supports_nested_hangul_caption_text(text)
 }
+
+/// Whether one body cell can be split into this many rows and columns.
+pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
+    adapters::RhwpWrap::supports_body_cell_subdivision_dimensions(rows, columns)
+}
+
+pub use model::{
+    CharacterStyleDefinitionChange, CharacterStyleDefinitionEdit, CharacterStyleLink, CharacterStyleLinkedRange,
+    CharacterStyleOwnership,
+};
 
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
 pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};

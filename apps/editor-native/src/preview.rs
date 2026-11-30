@@ -8,6 +8,10 @@ use jueony_editor_native::macro_replay::manual_model::{
 use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
+#[path = "preview/rectangle_set_view.rs"]
+mod rectangle_set_view;
+#[path = "preview/text_box_story_draft.rs"]
+mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
 pub(crate) use picture_pair_view::MixedObjectOwner;
@@ -211,6 +215,8 @@ mod agent_blank_table;
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
 mod history_restore;
+#[path = "preview_recipe_extension.rs"]
+pub(crate) mod recipe_extension;
 
 pub(crate) enum ReadOnlyFootnoteDialog {
     Two(String),
@@ -324,13 +330,15 @@ pub(crate) struct TableFillSelection {
 pub(crate) enum TableFillKind {
     Integers,
     Dates(TableDateStep),
+    /// Copy the first cell's text, or each row's left cell across a rectangle.
+    Copies,
 }
 
 impl TableFillKind {
     fn minimum_distance(self) -> u16 {
         match self {
             Self::Integers => 2,
-            Self::Dates(_) => 1,
+            Self::Dates(_) | Self::Copies => 1,
         }
     }
 }
@@ -1361,6 +1369,18 @@ impl Preview {
         Some((self.version, page, owner, text, styles))
     }
 
+    /// Reads the displayed header or footer when it is a fully rendered plain
+    /// story of three or four paragraphs, with each paragraph's format digest.
+    pub(crate) fn paragraph_header_footer(
+        &self, kind: HeaderFooterKind,
+    ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, Vec<[u8; 32]>)> {
+        let page = self.page()?.index;
+        let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
+        let (text, styles) = self.editor.header_footer_form(self.version, page, owner)?;
+        jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
+            .then_some((self.version, page, owner, text, styles))
+    }
+
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
@@ -1504,7 +1524,7 @@ impl Preview {
             match captured.paragraph {
                 1 => item.restorable_second_paragraph,
                 2 => item.restorable_middle_paragraph,
-                3..=7 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
+                3..=15 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
                 _ => false,
             }
         })
@@ -1519,7 +1539,7 @@ impl Preview {
         if matching.next().is_some() || !match capture.paragraph {
             1 => item.restorable_second_paragraph,
             2 => item.restorable_middle_paragraph,
-            3..=7 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
+            3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
             _ => false,
         } {
             return None;
@@ -1629,7 +1649,8 @@ impl Preview {
                 || self.page().is_some_and(|page| page.index >= 2 && matches!(page.text_boxes.as_slice(), [_]))
                     && self.text_box_view_matches(current)))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
-            .and_then(|selection| Some((self.version, self.page()?.index, selection)));
+            .and_then(|selection| Some((self.version, self.page()?.index, selection)))
+            .or_else(|| self.story_draft_selection(owner, range));
     }
 
     pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
@@ -1639,6 +1660,7 @@ impl Preview {
             && (self.supports_draft_text_box(captured.owner)
                 || (page >= 2 && self.text_box_view_matches(captured))))
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
+            .or_else(|| self.story_draft_range(captured))
     }
 
     pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
@@ -2107,6 +2129,19 @@ impl Preview {
         }
     }
 
+    /// Story evidence of a root footnote or header/footer, for the text a saved
+    /// selection addresses. Regenerated paragraph identities are not part of it.
+    pub(crate) fn story_evidence(
+        &self, version: DocumentVersion, owner: jueony_editor_native::story_evidence::StoryOwner, text: &str,
+    ) -> Option<jueony_editor_native::story_evidence::StoryEvidenceFingerprint> {
+        use jueony_editor_native::story_evidence::StoryOwner;
+        let evidence = match owner {
+            StoryOwner::HeaderFooter(address) => self.editor.header_footer_story_evidence(version, address),
+            StoryOwner::RootFootnote(address) => self.editor.root_footnote_story_evidence(version, address),
+        }?;
+        evidence.fingerprint(text)
+    }
+
     pub(crate) fn read_only_footnote_dialog_text(
         &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
     ) -> Option<ReadOnlyFootnoteDialog> {
@@ -2512,6 +2547,7 @@ impl Preview {
         if displayed.pictures.len() != 1 || displayed.pictures[0].owner != Some(owner)
             || !displayed.tables.is_empty() || !displayed.text_boxes.is_empty() || !displayed.equations.is_empty()
             || displayed.basic_rectangle.is_some() || displayed.basic_rectangle_pair.is_some() || displayed.basic_rectangle_triple.is_some()
+            || !displayed.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -4250,6 +4286,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(selection.version, selection.first, selection.through),
             TableFillKind::Dates(step) => self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step),
+            TableFillKind::Copies => self.editor.preview_table_copies(selection.version, selection.first, selection.through),
         }?;
         Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
@@ -4260,6 +4297,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
+            TableFillKind::Copies => self.editor.preview_table_copies(version, first, through),
         }?;
         Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
@@ -4288,6 +4326,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 };
                 let receipt = self.editor.edit_table_values(version, edit)?;
                 let TableValueOutcome::DatesFilled(changed) = receipt.outcome else {
+                    return Err(DocumentError::EngineFailure);
+                };
+                (receipt.version, changed)
+            }
+            TableFillKind::Copies => {
+                let receipt = self.editor.edit_table_values(version, TableValueEdit::FillCopies { first, through })?;
+                let TableValueOutcome::CopiesFilled(changed) = receipt.outcome else {
                     return Err(DocumentError::EngineFailure);
                 };
                 (receipt.version, changed)
@@ -4596,13 +4641,21 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 행을 넣지 않았습니다.");
         }
-        let Ok(receipt) = self.editor.insert_table_row(self.version, address.table, row) else {
-            return self.show_notice("현재 표에 행을 넣을 수 없습니다.");
+        let (version, table) = match self.editor.insert_table_row(self.version, address.table, row) {
+            Ok(receipt) => (receipt.version, receipt.table),
+            // A merged table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => match self.editor.edit_merged_table_grid(
+                self.version, address.table, jueony_editor_native::MergedTableEdit::InsertRow { index: row },
+            ) {
+                Ok((version, _)) => (version, address.table),
+                Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+            },
+            Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table, row: if below { address.row } else { next_row }, ..address
+            table, row: if below { address.row } else { next_row }, ..address
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
     }
 
     pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
@@ -4613,19 +4666,29 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 열을 넣지 않았습니다.");
         }
-        let receipt = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
-            Ok(receipt) => receipt,
+        let (version, table, inserted_column) = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
+            Ok(receipt) => (receipt.version, receipt.table, receipt.inserted_column),
             Err(DocumentError::TableColumnWouldChangeLayout) => {
                 return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+            }
+            // A merged HWP table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => {
+                let index = source.column.saturating_add(u16::from(side == TableColumnSide::Right));
+                match self.editor.edit_merged_table_grid(
+                    self.version, source.table, jueony_editor_native::MergedTableEdit::InsertColumn { index },
+                ) {
+                    Ok((version, _)) => (version, source.table, index),
+                    Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+                }
             }
             Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table,
-            column: source.column + u16::from(receipt.inserted_column <= source.column),
+            table,
+            column: source.column + u16::from(inserted_column <= source.column),
             ..source
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
     }
 
     fn finish_table_structure(&mut self, version: DocumentVersion, caret: CellTextPosition, notice: &str) {
@@ -6750,7 +6813,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
-                && self.supports_draft_text_box(selection.owner())
+                && (self.supports_draft_text_box(selection.owner()) || self.holds_story_draft(*selection))
         }).map(|(_, _, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
             .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
@@ -6973,6 +7036,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.page = Some(page);
                 self.text_box_focus = Some((version, index, owner));
                 self.draft_text_box = Some((version, index, selection));
+            } else if snapshot.has_verified_integrity_envelope() {
+                // A multi-paragraph story binds its range to every paragraph of the same owner.
+                self.restore_story_draft(version, selection);
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");

@@ -23,7 +23,15 @@ impl RowInsertion {
         table: jueony_editor_native::TableAddress, row: u16,
     ) -> Result<DocumentVersion, AgentEditError> {
         let result = match self {
-            Self::BelowSelection => editor.insert_simple_table_row(version, table, row),
+            Self::BelowSelection => match editor.insert_simple_table_row(version, table, row) {
+                // A merged table is outside the simple port. Its verified grid edit keeps every span.
+                Err(jueony_editor_native::DocumentError::Unsupported) => {
+                    let edit = jueony_editor_native::MergedTableEdit::InsertRow { index: row };
+                    return editor.edit_merged_table_grid(version, table, edit)
+                        .map(|(version, _)| version).map_err(document_error);
+                }
+                result => result,
+            },
             Self::BeforeFirstRepeatedTableBodyRow => editor.insert_repeated_first_body_row(version, table, row),
             Self::InsideVerticalMerge => editor.insert_table_row(version, table, row),
             Self::BeforeFirstRepeatedTitleRow => editor.insert_first_repeated_title_row(version, table),
@@ -32,6 +40,14 @@ impl RowInsertion {
         };
         result.map(|receipt| receipt.version).map_err(document_error)
     }
+}
+
+/// Whether the selected table shows at least one merged cell on the selected page.
+pub(super) fn table_has_merged_cells(editor: &Jueony, selection: Selection) -> Result<bool, AgentEditError> {
+    let Selection { version, page, cell, .. } = selection;
+    let end = page.checked_add(1).ok_or(AgentEditError::InvalidRange)?;
+    let layout = editor.page_layout(version, page..end).map_err(document_error)?;
+    Ok(layout.pages.first().is_some_and(|shown| shown.merged_cells.iter().any(|region| region.table == cell.table)))
 }
 
 pub(crate) struct SimpleRowReview {
@@ -178,6 +194,9 @@ impl SimpleRowReview {
             },
             changed: 1,
         };
+        if insertion == RowInsertion::BelowSelection && table_has_merged_cells(editor, selection)? {
+            review.after.push_str("\r\n병합 셀 구조 유지 · 삽입 위치를 지나는 세로 병합은 한 행 늘어남");
+        }
         if insertion.is_title() {
             let body_rows = body_rows.filter(|count| *count > 0).ok_or(AgentEditError::PreflightReadback)?;
             review.before.push_str(&format!("\r\n반복 제목 {heading_rows}행 · 본문 {body_rows}행"));

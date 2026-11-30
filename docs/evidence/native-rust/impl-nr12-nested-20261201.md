@@ -1,0 +1,172 @@
+# NR-12 중첩 표·병합 셀 Agent 구현 노트 (N006·N004)
+
+2026-12-01 · 브랜치 `claude/nr12-nested-c500a2` (기준 `e9481b385`) · **빌드·시험 미실행**
+
+규칙에 따라 이 세션에서는 `cargo` 빌드·검사·시험, 래퍼 빌드, Windows GUI 시험을 실행하지 않았다. 아래 시험은 작성만 했다. 합본 빌드에서 처음 실행되므로 컴파일 오류나 실패가 나올 수 있다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `60ef74ae1` | N006 Agent 캡션 추가·삭제, 깊이 2 이상 대상 식별 |
+| `5fe6f8eab` | N006 시험 보정: 새 사본에서 시작하고 한 글줄 캡션 사용 |
+| `c94d03903` | N004 세로·사각 병합 주 셀의 같은 길이 Agent 편집, 승인 전 사본 시도 |
+| `d36d4ba16` | N004 수동 1753 기존 시험을 두 행 병합 주 셀 편집으로 갱신 |
+
+## N006 중첩 표 Agent 조회·경로·편집
+
+### 구현한 사용자 동작
+
+1. **AI 메뉴로 깊이 1 중첩 표의 위·아래 캡션 추가**
+   - 메뉴: 1961 `OpenAI 중첩 표 위쪽 캡션 추가 제안…`, 1962 `…아래쪽 캡션 추가 제안…`.
+   - 사용자가 셀을 선택하고 캡션 한 줄을 이 장치에서 입력한다. 입력 규칙은 앞뒤 공백 없음, 160자 이하, 제어문자·개체문자 없음이다.
+   - 모델에는 고정 문구와 슬롯 0 도구(`create_nested_top_caption`, `create_nested_bottom_caption`)만 보낸다. 캡션·파일명·표 주소는 보내지 않는다.
+   - 응답 뒤 편집 승인 창에서 "캡션 없음 → 새 캡션"을 비교한 뒤 적용한다.
+2. **AI 메뉴로 기존 위·아래 캡션 삭제**
+   - 메뉴: 1963 `…위쪽 캡션 삭제 제안…`, 1964 `…아래쪽 캡션 삭제 제안…`.
+   - 입력 없이 저장된 캡션을 확인하고 같은 방식으로 승인한다.
+3. **승인 묶기와 거절**
+   - 승인은 문서 탭·업무 범위·리비전·편집기·선택 셀·바이트 위치·쪽 배치·원본 지문에 묶인다.
+   - 다른 업무, 다른 셀로 이동한 캐럿, 원본 교체, 이미 적용한 승인의 재사용은 거절하고 문서와 이력을 그대로 둔다.
+   - 반대 상태(캡션이 이미 있는데 추가, 없는데 삭제)와 잘못된 입력은 요청 전에 막는다.
+4. **승인 전 사본 시도**
+   - 승인 전에 현재 문서를 같은 형식으로 인코딩·재열기한 사본에서 같은 작업을 실행한다.
+   - 쪽 수, 선택 셀 문구, 캡션 외 모든 글줄·셀이 그대로인지 확인한다. 엔진 쪽은 기존 `create/remove_nested_vertical_caption`이 같은 형식 재열기와 배치를 다시 검증한다.
+5. **깊이 2 이상 중첩 셀의 대상 식별(새 설계)**
+   - 메뉴: 1965 `깊은 중첩 셀 경로 확인·읽기…`, 1966 `깊은 중첩 셀 한 줄 바꾸기…`. 기존 1700은 깊은 셀에서 이 읽기로 연결된다.
+   - 식별 근거는 세 가지다.
+     - 본문 문단부터 선택 셀까지의 전체 소유 경로(단계마다 컨트롤·행·열·문단).
+     - 현재 쪽에서 단계마다 칠해진 셀 사각형 하나씩, 그리고 주소에서 다시 계산한 캐럿이 클릭 위치·선택 셀 안에 있는지.
+     - 경로와 셀 문구의 SHA-256 식별 지문.
+   - 확인 창에는 단계별 경로와 지문 12자리를 표시한다. 읽기·변경 직전에 세 근거를 모두 다시 계산한다.
+   - 같은 행·열·문구가 위아래 단계에 반복돼도 다른 대상으로 구별한다.
+   - 한 줄 바꾸기는 기존 깊이 1 단어 교체와 같은 사본 저장·재열기 검증(HWP 300 HWPUNIT 이동 보정 포함)을 거친다.
+   - 깊이 2 이상의 캡션 편집은 열지 않았다. 엔진의 캡션 배치 증명이 깊이 1 경로만 지원한다.
+6. **수동 1937·1933**
+   - 기존 구현에 같은 표의 추가 → 취소 → 승인 → 저장·재열기 → Undo/Redo → 같은 표에서 삭제 → Undo를 확인하는 실창 시험을 추가했다.
+
+### 바꾼 파일
+
+| 파일 | 변경 |
+| --- | --- |
+| `apps/editor-native/src/preview/nested_caption_lifecycle.rs` | 새 파일. 캡션 추가·삭제 대상과 사본 시도 |
+| `apps/editor-native/src/preview/deep_nested_target.rs` | 새 파일. 깊이 2 이상 대상 식별·읽기·한 줄 바꾸기 |
+| `apps/editor-native/src/window_nested_caption_lifecycle.rs` | 새 파일. Agent 캡션 추가 입력 |
+| `apps/editor-native/src/window_deep_nested_cell.rs` | 새 파일. 깊은 셀 확인 창 |
+| `apps/editor-native/src/preview/nested_table_read.rs` | `Create`·`Remove` 연산, 모듈 선언, "캡션 없음" 비교문 |
+| `apps/editor-native/src/window_selection_read.rs` | Agent 요청 분기, 1700의 깊은 셀 분기, 모듈 선언 |
+| `apps/editor-native/src/window.rs` | `ModelCommand::PositionedNestedCaption` 페이로드 타입, 메뉴 분기 6줄 |
+| `apps/editor-native/src/document_menu.rs` | `MenuCommand` 1961–1966, 메뉴 항목, ID 시험표(1932·1933·1937 포함) |
+| `apps/editor-native/src/model_job.rs` | 생성·삭제 요청의 고정 문구와 공급자 호출 분기 |
+| `apps/editor-native/src/model_runtime/openai_bookmark.rs` | 고정 문구 4개, `nested_caption_lifecycle_wire`, `generate_nested_caption_lifecycle` |
+| `apps/editor-native/tests/support/nested_caption_audit_fixture.rs` | `isolated_captionless_nested_table`, `isolated_removable_bottom_caption` |
+
+### 작성한 시험 (합본 빌드 표적)
+
+**`preview::nested_table_read::nested_caption_lifecycle::tests`** (기본 `cfg(test)`)
+- `n006_new_caption_line_rejects_blank_long_and_control_text`
+- `n006_caption_difference_requires_every_other_run_and_cell`
+- `n006_agent_bottom_caption_creation_and_removal_round_trip_in_both_formats`
+- `n006_agent_top_caption_creation_and_removal_round_trip_in_both_formats`
+- `n006_agent_bottom_caption_removal_rejects_a_moved_caret_and_keeps_neighbor_cells_in_both_formats`
+
+**`preview::nested_table_read::deep_nested_target::tests`** (기본, 픽스처 `nested-cell-state.hwpx`)
+- `n006_chain_fingerprint_separates_levels_cells_and_text`
+- `n006_deep_target_binds_chain_frames_and_fingerprint_in_both_formats`
+- `n006_deep_word_replacement_changes_only_the_selected_level_in_both_formats`
+
+**`native-isolated-desktop-tests` 기능**
+- `window_selection_read::window_nested_caption_lifecycle_test::native_n006_creates_and_deletes_bottom_caption_on_one_nested_table`
+- `window_selection_read::window_nested_caption_lifecycle_test::native_n006_creates_and_deletes_top_caption_on_one_nested_table`
+
+**`model-loopback-tests` 기능**
+- `…::nested_top_caption_wire::lifecycle::native_openai_n006_nested_caption_creation_and_removal`
+- 합성 WinHTTP 시험이다. HWP·HWPX × 추가·삭제 × 위·아래를 모두 실행한다.
+- 다루는 경우: 반대 상태, 잘못된 입력, 전송 거절, 잘못된 도구, 인자 주입, 중복 호출, 승인 거절, 셀 이동, 원본 교체, 적용·재사용 거절·Undo/Redo·재열기.
+
+### 남은 것
+
+- 위 시험의 첫 실행(합본 빌드).
+- 실제 OpenAI·로컬 Qwen 호출: 외부 환경 필요.
+- 깊이 2 이상 캡션의 배치 증명(엔진 작업).
+- 여러 쪽 문서의 캡션 추가·삭제(엔진이 한 쪽만 허용).
+- 한글 2024와의 독립 비교: 외부 환경 필요.
+
+## N004 기존 병합 원본의 후속 Agent 셀 편집
+
+### 구현한 사용자 동작
+
+1. **세로·사각 병합 주 셀의 같은 길이 편집 확대**
+   - 이전 범위: HWPX, 정확한 2×2, 주 셀 문단 하나.
+   - 새 범위: 행을 둘 이상 걸치는 모든 주 셀(세로·사각 병합)의 지정 문단. HWP·HWPX 모두, 한 쪽 문서에 한한다.
+   - 같은 글자 수·UTF-16 길이일 때만 바꾼다. 다음을 모두 확인하지 못하면 원복한다.
+     - 대상 셀 내용을 뺀 쪽 렌더 프레임이 그대로일 것.
+     - 같은 형식으로 저장·재열기한 뒤 문구·모양 ID·쪽 렌더·자원이 같을 것.
+   - 수동 1753과 Agent 1615·1649가 같은 엔진 경로를 쓴다.
+2. **승인 전 거절**
+   - Agent 병합 셀 교체 제안을 검토 창에 띄우기 전에 버리는 사본에서 시도한다.
+   - 기존 병합이 지킬 수 없는 제안(예: 세로 병합 주 셀의 길이 변경)은 승인 창 없이 거절하고 원본·이력을 보존한다. 이전에는 승인 뒤 적용 단계에서야 실패했다.
+3. **안내 문구**
+   - "가로 병합 셀" 안내와 메뉴 이름을 "병합 셀"로 바꿨다.
+4. **병합 표의 다른 셀 편집과 후속 편집(시험으로 고정)**
+   - 기존 가로 병합이 있는 표의 일반 셀을 Agent(1811 경로)로 바꾼 뒤, 같은 병합 주 셀을 다시 Agent로 편집한다.
+   - 병합 구조, 이전 리비전 대상 거절, 두 단계 Undo를 확인한다.
+
+### 바꾼 파일
+
+| 파일 | 변경 |
+| --- | --- |
+| `engine/rhwp-wrap/src/rhwp/table_spans.rs` | `vertical_primary_shape` 일반화, HWP 재열기 분기, 프레임 대상 셀 일반화, 시험 모듈 선언 |
+| `engine/rhwp-wrap/src/rhwp/table_spans_followup_tests.rs` | 새 파일 |
+| `apps/editor-native/src/agent_split_primary.rs` | `ReplacePrimaryTarget::propose`의 사본 시도, 시험 모듈 선언 |
+| `apps/editor-native/src/n004_spanning_primary_agent_test.rs` | 새 파일 |
+| `apps/editor-native/src/window_tabs_test.rs` | 기존 1753 시험의 세로 병합 부분을 거절 대조에서 같은 길이 편집 성공으로 바꿈 |
+| `apps/editor-native/src/window.rs` | 안내 문구 1줄 |
+| `apps/editor-native/src/document_menu.rs` | 메뉴 이름 1줄 |
+
+### 작성한 시험
+
+**rhwp-wrap `rhwp::table_spans::followup_tests`**
+- `n004_vertical_primary_in_three_rows_hwpx`
+- `n004_vertical_primary_in_three_rows_hwp`
+- `n004_rectangle_primary_in_three_by_three_hwpx`
+- `n004_rectangle_primary_in_three_by_three_hwp`
+- `n004_spanning_primary_is_refused_in_a_new_unsaved_document`
+
+**편집기 `agent_review::agent_split_primary::spanning_primary_agent_test`**
+- `n004_agent_vertical_primary_refuses_length_change_before_approval_in_both_formats`
+- `n004_agent_cell_beside_existing_merge_keeps_the_merge_in_both_formats`
+
+**편집기 `window_tabs_test`** (`native-isolated-desktop-tests`)
+- `native_merged_primary_paragraph_replacement_round_trips_both_formats`: 갱신
+
+### 통합 담당 확인 사항
+
+- **HWP 세로·사각 병합의 재열기 렌더 비교가 실제로 같은지 확인되지 않았다.**
+  - 다르면 엔진이 원복하며 거절한다. 이 경우 `_hwp` 시험 두 개, 앱 시험의 HWP 분기, `window_tabs_test` 갱신분의 HWP 분기가 실패한다.
+  - 실패하면 HWP 분기를 되돌리지 말고 차이 원인을 기록해 달라. 이전 HWP 병합 셀 줄 위치 문제와 같은 종류일 수 있다.
+- **부수 효과: Agent 분할(1614) 후보가 넓어진다.**
+  - `SplitPrimaryTarget::capture`는 정확한 2×2 HWPX가 아니면 `merged_primary_paragraph`로 대상을 거르고 있었다.
+  - 이제 세로·사각 병합 주 셀도 그 검사를 통과한다. 실제 분할 여부는 기존 `can_edit_table_span`과 사본 검증이 결정한다.
+  - 수동 분할이 이미 허용하는 범위만 열리지만, N003 회귀 시험이 이 변화로 바뀌는지 확인해 달라.
+  - 이때 분할 비교문은 정확한 2×2 HWPX가 아니면 "가로 병합 셀"로 표시된다.
+- **`ReplacePrimaryTarget::propose` 시점 변경**
+  - 이제 문서를 한 번 인코딩해 사본에서 편집을 시도한다.
+  - 이전에 적용 단계에서 실패하던 제안이 제안 단계 `InvalidReplacement`로 바뀐다.
+
+### 남은 것
+
+- 여러 쪽 문서와 여러 쪽에 걸친 병합 셀.
+- 길이가 바뀌는 세로·사각 병합 편집.
+- 누름틀·탭·번호 등 복합 제어가 든 세로 병합 문단. 비대상 레코드 저장 보존 계약이 먼저 필요하다.
+- 한글 2024 독립 비교: 외부 환경 필요.
+
+## 통합 때 충돌 가능성이 있는 공유 파일
+
+| 파일 | 이 브랜치의 변경 | 충돌 가능성 |
+| --- | --- | --- |
+| `apps/editor-native/src/window.rs` | 447행 페이로드 타입, 1695행 부근 메뉴 분기, 1549행 부근 2줄, 1930행 안내 1줄 | 모든 메뉴 분기 추가와 근접 |
+| `apps/editor-native/src/document_menu.rs` | 열거값 6개, 메뉴 항목 6개, ID 시험표 9줄, 메뉴 이름 1줄 | ID 1961–1966을 다른 세션이 쓰지 않는지 확인. 예약 내용은 공유 노트 `nr12-nested-menu-ids.md` |
+| `apps/editor-native/src/model_job.rs` | `PositionedNestedCaption` 분기 앞 가드 2곳 | 낮음 |
+| `apps/editor-native/src/model_runtime/openai_bookmark.rs` | `generate_nested_top_caption` 아래 함수 추가 | 낮음 |
+| `engine/rhwp-wrap/src/rhwp/table_spans.rs` | 병합 주 셀 경로 4곳, 파일 끝 모듈 선언 | N007(병합 행·열)과 같은 파일일 수 있음 |
+| `apps/editor-native/src/window_tabs_test.rs` | 248–266행 | 낮음 |
+| `apps/editor-native/src/window_agent_nested_top_caption_wire_test.rs` | 파일 끝 모듈 선언 2줄 | 낮음 |

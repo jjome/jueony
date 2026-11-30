@@ -20,6 +20,16 @@ pub fn isolated_removable_top_caption() -> Vec<u8> {
     nested_caption_fixture("TOP", 283, false, true, false, "Nested proof", true)
 }
 
+/// The isolated parent cell with a stored lower caption of the nested table's own width.
+pub fn isolated_removable_bottom_caption() -> Vec<u8> {
+    nested_caption_fixture("BOTTOM", 283, false, true, false, "Nested proof", true)
+}
+
+/// The isolated parent cell whose nested table has no caption yet.
+pub fn isolated_captionless_nested_table() -> Vec<u8> {
+    nested_caption_fixture("NONE", 283, false, true, false, "", true)
+}
+
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }
@@ -78,7 +88,7 @@ fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twi
         let outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let before = nested.first_element_child().unwrap().range().start;
-        let (width, last_width) = if side == "TOP" && gap == 283 {
+        let (width, last_width) = if matches!(side, "TOP" | "BOTTOM") && gap == 283 {
             let width = nested.children().find(|node| node.tag_name().name() == "sz")
                 .and_then(|node| node.attribute("width")).unwrap();
             (width, width)
@@ -121,7 +131,9 @@ fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twi
             sibling.insert_str(before - source.start, &caption);
             edits.push((target, sibling));
         }
-        edits.push((before..before, caption));
+        if side != "NONE" {
+            edits.push((before..before, caption));
+        }
         if split {
             edits.push((outer.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()));
             for size in outer.children().filter(|node| node.tag_name().name() == "sz")

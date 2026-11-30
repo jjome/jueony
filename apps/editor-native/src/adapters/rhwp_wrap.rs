@@ -25,6 +25,13 @@ pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
 #[path = "hwpx_rectangle_package.rs"]
 mod hwpx_rectangle_package;
+#[cfg(windows)]
+#[path = "protected_format.rs"]
+pub(crate) mod protected_format;
+#[path = "engine_calls.rs"]
+pub(crate) mod engine_calls;
+#[path = "form_projection.rs"]
+pub(crate) mod form_projection;
 
 pub(crate) struct RhwpWrap;
 
@@ -103,8 +110,8 @@ impl RhwpWrap {
         document.commit_bound_hwpx_table_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
     }
 
-    pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
-        document.flat_table_form().map_err(edit_error)
+    pub(crate) fn flat_table_form(document: &Document) -> Result<form_projection::TableFormProjection, DocumentError> {
+        document.flat_table_form().map(form_projection::TableFormProjection).map_err(edit_error)
     }
 
     #[cfg(windows)]
@@ -1088,27 +1095,31 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, document: &mut Document, styles: &rhwp_wrap::PortableStylePackage,
+        &self, document: &mut Document, styles: &crate::model::PortableStyles,
         saved_format: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         let saved_format = saved_format.map(|format| match format {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         });
-        document.import_portable_styles_with_validation_format(styles, saved_format).map_err(edit_error)
+        let styles = engine_calls::engine_portable_styles(styles);
+        document.import_portable_styles_with_validation_format(&styles, saved_format).map_err(edit_error)
     }
 
     fn import_paragraph_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_paragraph_style(source, style, name).map_err(edit_error)
+        // N011: reuse exact target resources first, then append the missing
+        // basic border, tab, numbering, bullet and shape records.
+        document.import_paragraph_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn import_character_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_character_style(source, style, name).map_err(edit_error)
+        document.import_character_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn set_paragraph_style(
@@ -1390,6 +1401,21 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn edit_merged_table_grid(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        use crate::model::MergedTableEdit;
+        use rhwp_wrap::SpanGridEdit;
+        let edit = match edit {
+            MergedTableEdit::InsertRow { index } => SpanGridEdit::InsertRow { index },
+            MergedTableEdit::DeleteRow { row, empty_only } => SpanGridEdit::DeleteRow { row, empty_only },
+            MergedTableEdit::InsertColumn { index } => SpanGridEdit::InsertColumn { index },
+            MergedTableEdit::DeleteColumn { column, empty_only } => SpanGridEdit::DeleteColumn { column, empty_only },
+        };
+        document.edit_span_grid(engine_table(table), edit)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn can_join_table_with_next(&self, document: &Document, front: TableAddress, rear: TableAddress) -> bool {
         document.can_join_table_with_next(engine_table(front), engine_table(rear))
     }
@@ -1486,6 +1512,12 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
     }
 
+    fn preview_table_copies(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_copies(engine_cell(first), through).map_err(edit_error)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError> {
@@ -1528,6 +1560,10 @@ impl DocumentEngine for RhwpWrap {
                 let changed = document.fill_table_date_grid(engine_cell(top_left), bottom_right, engine_table_date_step(step))
                     .map_err(table_date_error)?;
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillCopies { first, through } => {
+                let changed = document.fill_table_copies(engine_cell(first), through).map_err(edit_error)?;
+                Ok((TableValueOutcome::CopiesFilled(changed), changed != 0))
             }
         }
     }
@@ -3193,6 +3229,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 fill: item.fill,
                 stroke: item.stroke,
             })),
+            basic_rectangle_set: page.basic_rectangle_set.into_iter().map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
@@ -3267,8 +3312,24 @@ impl RhwpWrap {
         Some((form.text, form.style_fingerprints))
     }
 
-    pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
-        document.direct_story_form().map_err(edit_error)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn root_footnote_story_evidence(
+        document: &Document, address: BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.root_footnote_format_evidence(engine_note(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn header_footer_story_evidence(
+        document: &Document, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.header_footer_format_evidence(engine_footer(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
+    }
+
+    pub(crate) fn direct_story_form(document: &Document) -> Result<form_projection::StoryFormProjection, DocumentError> {
+        document.direct_story_form().map(form_projection::StoryFormProjection).map_err(edit_error)
     }
 
     pub(crate) fn page_after_caret(

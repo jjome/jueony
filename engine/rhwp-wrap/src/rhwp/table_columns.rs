@@ -20,6 +20,8 @@ use crate::{
     TableColumnSide,
 };
 
+mod span_grid;
+
 // The pinned CommonObjAttr header stores width as a little-endian DWORD.
 const RAW_WIDTH: Range<usize> = 12..16;
 

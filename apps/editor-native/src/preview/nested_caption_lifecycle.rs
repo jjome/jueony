@@ -1,0 +1,341 @@
+//! Agent approval for adding or deleting one plain vertical caption of a depth-one nested table.
+//!
+//! The request reuses the positioned caption review. The model never receives the caption,
+//! the table address, or the file name; it only confirms slot 0 of a fixed tool.
+
+use jueony_editor_native::{DocumentPage, NestedCaptionDirection, NestedVerticalCaption};
+
+use crate::agent_review::{AgentEditError, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
+
+use super::{PositionedNestedCaptionOperation, PositionedNestedCaptionReview, PositionedNestedCaptionTarget, Preview,
+    body_style_selection};
+
+/// What an AI menu command asks of the selected nested table caption.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NestedCaptionCommand {
+    /// Replace an existing caption. `None` selects the visible left or right caption.
+    Replace(Option<NestedVerticalCaption>),
+    Create(NestedVerticalCaption),
+    Remove(NestedVerticalCaption),
+}
+
+/// A new caption is one trimmed line of at most 160 characters without control or object characters.
+pub(crate) fn is_new_nested_caption_line(text: &str) -> bool {
+    !text.is_empty() && text.trim() == text && text.chars().take(161).count() <= 160
+        && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}'))
+}
+
+/// Every run and cell that existed on the smaller page must still exist on the larger one,
+/// and the runs that only the larger page has must spell the caption in paint order.
+fn only_caption_differs(without: &DocumentPage, with: &DocumentPage, caption: &str) -> bool {
+    let cells = |page: &DocumentPage| page.table_cells.iter().map(|cell| (cell.table, cell.row, cell.column)).collect::<Vec<_>>();
+    if cells(without) != cells(with) || without.tables.len() != with.tables.len() {
+        return false;
+    }
+    let mut kept: Vec<&str> = without.text.iter().map(|run| run.text.as_str()).filter(|text| !text.is_empty()).collect();
+    let mut extra = String::new();
+    for run in with.text.iter().filter(|run| !run.text.is_empty()) {
+        match kept.iter().position(|text| *text == run.text) {
+            Some(index) => { kept.swap_remove(index); }
+            None => extra.push_str(&run.text),
+        }
+    }
+    let visible = |text: &str| text.chars().filter(|ch| !ch.is_whitespace()).collect::<String>();
+    kept.is_empty() && visible(&extra) == visible(caption)
+}
+
+impl PositionedNestedCaptionReview {
+    /// The direction and whether the review creates a caption, for creation and removal only.
+    pub(crate) fn lifecycle(&self) -> Option<(NestedVerticalCaption, bool)> {
+        let NestedCaptionDirection::Vertical(direction) = self.target.direction else { return None };
+        match self.operation {
+            PositionedNestedCaptionOperation::Create => Some((direction, true)),
+            PositionedNestedCaptionOperation::Remove => Some((direction, false)),
+            _ => None,
+        }
+    }
+
+    /// The fixed request text of a creation or removal review.
+    pub(crate) fn lifecycle_prompt(&self) -> Option<&'static str> {
+        self.lifecycle().map(|(direction, create)| {
+            jueony_editor_native::model_runtime::OpenAiResponses::nested_caption_lifecycle_wire(direction, create).0
+        })
+    }
+}
+
+impl Preview {
+    /// Binds a caption creation or removal to the selected depth-one nested table.
+    /// `source` is empty for a creation and the stored caption for a removal.
+    pub(crate) fn capture_agent_nested_caption_lifecycle(
+        &self, scope: NextStyleScope, direction: NestedVerticalCaption, create: bool,
+    ) -> Result<PositionedNestedCaptionTarget, AgentEditError> {
+        if !matches!(scope, (Some(_), Some((Some(_), _)))) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
+        let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
+        let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location)
+            .ok_or(AgentEditError::ChangedContext)?;
+        let source = if create {
+            self.editor.inspect_nested_vertical_caption_creation(self.version, page, &address, direction)
+                .map_err(document_error)?;
+            String::new()
+        } else {
+            let source = self.editor.inspect_nested_vertical_caption_removal(self.version, page, &address, direction)
+                .map_err(document_error)?;
+            if source.is_empty() { return Err(AgentEditError::ProtectedRange); }
+            source
+        };
+        self.editor.check_document_edit_policy(self.version).map_err(document_error)?;
+        verify_bound_source(&self.editor, self.version)?;
+        Ok(PositionedNestedCaptionTarget {
+            direction: NestedCaptionDirection::Vertical(direction), scope, owner: self.editor.review_identity(),
+            version: self.version, page, address, byte,
+            file: self.view_source().map_err(|_| AgentEditError::SourceUnavailable)?,
+            layout: self.editor.page_layout(self.version, page..page + 1).map_err(document_error)?,
+            source,
+        })
+    }
+
+    /// Seals the review and proves it on a discarded copy of the current document.
+    /// `text` is the new caption for a creation and `None` for a removal.
+    pub(crate) fn prepare_agent_nested_caption_lifecycle(
+        &self, scope: NextStyleScope, target: PositionedNestedCaptionTarget, text: Option<String>,
+    ) -> Result<PositionedNestedCaptionReview, AgentEditError> {
+        let (operation, replacement) = match text {
+            Some(text) if target.source.is_empty() && is_new_nested_caption_line(&text) =>
+                (PositionedNestedCaptionOperation::Create, text),
+            None if !target.source.is_empty() => (PositionedNestedCaptionOperation::Remove, String::new()),
+            _ => return Err(AgentEditError::InvalidReplacement),
+        };
+        let review = PositionedNestedCaptionReview { target, replacement, operation };
+        self.check_agent_positioned_nested_caption(scope, &review)?;
+        let target = &review.target;
+        let bytes = self.editor.encode_document(target.version, self.preferred_format())
+            .map_err(|_| AgentEditError::PreflightSave)?;
+        let mut copy = jueony_editor_native::open();
+        let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
+        let before = copy.page_layout(version, target.page..target.page + 1).map_err(document_error)?;
+        let leaf = copy.nested_cell_text(version, &target.address).map_err(document_error)?.to_owned();
+        let edited = review.apply_to(&mut copy, version).map_err(document_error)?;
+        let after = copy.page_layout(edited, target.page..target.page + 1).map_err(document_error)?;
+        let ([old], [new]) = (before.pages.as_slice(), after.pages.as_slice()) else {
+            return Err(AgentEditError::PreflightReadback);
+        };
+        let preserved = match review.operation {
+            PositionedNestedCaptionOperation::Create => only_caption_differs(old, new, &review.replacement),
+            _ => only_caption_differs(new, old, &target.source),
+        };
+        if edited == version || before.total_pages != after.total_pages || !preserved
+            || copy.nested_cell_text(edited, &target.address) != Ok(leaf.as_str())
+        {
+            return Err(AgentEditError::PreflightReadback);
+        }
+        Ok(review)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{DocumentFormat, Jueony, NestedCellAddress};
+
+    #[allow(dead_code)]
+    mod fixture {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
+    }
+
+    fn first_nested_cell(editor: &Jueony, version: jueony_editor_native::DocumentVersion) -> NestedCellAddress {
+        let found = editor.find_nested_cell_text(version, "왼쪽").unwrap().matches;
+        let [found] = found.as_slice() else { panic!("expected one first nested cell, got {}", found.len()) };
+        found.address().clone()
+    }
+
+    #[test]
+    fn n006_new_caption_line_rejects_blank_long_and_control_text() {
+        assert!(is_new_nested_caption_line("표 1. 예산"));
+        assert!(is_new_nested_caption_line(&"가".repeat(160)));
+        for refused in ["", " 앞 공백", "뒤 공백 ", "두\n줄", "탭\t문자", "개체\u{fffc}", "줄\u{2028}분리"] {
+            assert!(!is_new_nested_caption_line(refused), "{refused:?}");
+        }
+        assert!(!is_new_nested_caption_line(&"가".repeat(161)));
+    }
+
+    #[test]
+    fn n006_caption_difference_requires_every_other_run_and_cell() {
+        let mut editor = jueony_editor_native::open();
+        let version = editor.open_document(&fixture::isolated_captionless_nested_table()).unwrap();
+        let address = first_nested_cell(&editor, version);
+        let before = editor.page_layout(version, 0..1).unwrap();
+        let created = editor.create_nested_vertical_caption(version, 0, &address, NestedVerticalCaption::Bottom, "아래 설명").unwrap();
+        let after = editor.page_layout(created, 0..1).unwrap();
+        let (without, with) = (&before.pages[0], &after.pages[0]);
+        assert!(only_caption_differs(without, with, "아래 설명"));
+        assert!(!only_caption_differs(without, with, "다른 설명"));
+        assert!(!only_caption_differs(with, without, "아래 설명"));
+        let mut missing_neighbor = with.clone();
+        let neighbor = missing_neighbor.text.iter().position(|run| run.text == "오른쪽").unwrap();
+        missing_neighbor.text.remove(neighbor);
+        assert!(!only_caption_differs(without, &missing_neighbor, "아래 설명"));
+        let mut missing_cell = with.clone();
+        missing_cell.table_cells.pop().unwrap();
+        assert!(!only_caption_differs(without, &missing_cell, "아래 설명"));
+    }
+
+    /// Selects the first nested cell through the painted word, as the window does.
+    fn open_selected(path: std::path::PathBuf) -> Preview {
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(path).unwrap();
+        let rect = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+        assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
+        preview
+    }
+
+    fn agent_scope() -> NextStyleScope {
+        (crate::document_tabs::DocumentTabId::new(1), Some((Some(serde_json::from_str("1").unwrap()), 1)))
+    }
+
+    #[test]
+    fn n006_agent_bottom_caption_creation_and_removal_round_trip_in_both_formats() {
+        lifecycle_round_trip(NestedVerticalCaption::Bottom);
+    }
+
+    #[test]
+    fn n006_agent_top_caption_creation_and_removal_round_trip_in_both_formats() {
+        lifecycle_round_trip(NestedVerticalCaption::Top);
+    }
+
+    fn lifecycle_round_trip(direction: NestedVerticalCaption) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_captionless_nested_table()).unwrap();
+        let scope = agent_scope();
+        let other_scope: NextStyleScope = (scope.0, Some((Some(serde_json::from_str("2").unwrap()), 1)));
+        let caption = "새 캡션 설명";
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("{direction:?}-source.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = open_selected(input.clone());
+            assert_eq!(preview.preferred_format(), format);
+            let original = preview.version;
+            let original_bytes = preview.editor.encode_document(original, format).unwrap();
+            let initial = preview.editor.page_layout(original, 0..1).unwrap();
+
+            // Nothing to delete yet, and a creation needs a valid single line.
+            assert!(preview.capture_agent_nested_caption_lifecycle(scope, direction, false).is_err());
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true).unwrap();
+            assert_eq!(target.source(), "");
+            assert!(matches!(preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(" 공백".into())),
+                Err(AgentEditError::InvalidReplacement)));
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true).unwrap();
+            assert!(matches!(preview.prepare_agent_nested_caption_lifecycle(scope, target, None),
+                Err(AgentEditError::InvalidReplacement)));
+            assert_eq!(preview.version, original);
+
+            // A review made for another workspace or an older revision is refused without history.
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true).unwrap();
+            let address = target.address.clone();
+            let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(caption.into())).unwrap();
+            assert_eq!(review.lifecycle(), Some((direction, true)));
+            let comparison = review.comparison();
+            assert!(comparison.before.contains("캡션 없음") && comparison.after.contains(caption));
+            assert!(preview.check_agent_positioned_nested_caption(other_scope, &review).is_err());
+            assert!(preview.apply_agent_positioned_nested_caption(other_scope, review).is_err());
+            assert_eq!(preview.version, original);
+            preview.restore_history(false);
+            assert_eq!(preview.version, original);
+
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true).unwrap();
+            let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(caption.into())).unwrap();
+            assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+            assert_eq!(preview.version.revision, original.revision + 1);
+            let created = folder.path().join(format!("{direction:?}-created.{ext}"));
+            preview.save_new_file(created.clone()).unwrap();
+            let reopened = reader.open_file(created.clone()).unwrap();
+            assert_eq!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).as_deref(), Ok(caption));
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+            let saved = reader.page_layout(reopened, 0..1).unwrap();
+            assert_eq!(saved.total_pages, 1);
+            assert!(only_caption_differs(&initial.pages[0], &saved.pages[0], caption));
+            let other = match direction { NestedVerticalCaption::Top => NestedVerticalCaption::Bottom, _ => NestedVerticalCaption::Top };
+            assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, other).is_err());
+
+            // One undo restores the captionless bytes, and the consumed review cannot be replayed.
+            preview.restore_history(false);
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original_bytes);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+
+            // Removal starts from the saved copy that the creation produced.
+            let created_bytes = std::fs::read(&created).unwrap();
+            let mut preview = open_selected(created.clone());
+            let with_caption = preview.version;
+            let with_caption_bytes = preview.editor.encode_document(with_caption, format).unwrap();
+            assert!(preview.capture_agent_nested_caption_lifecycle(scope, direction, true).is_err());
+            assert!(preview.capture_agent_nested_caption_lifecycle(scope, other, false).is_err());
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, false).unwrap();
+            assert_eq!(target.source(), caption);
+            let stale = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+            let comparison = stale.comparison();
+            assert!(comparison.before.contains(caption) && comparison.after.contains("캡션 없음"));
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, false).unwrap();
+            let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+            assert_eq!(review.lifecycle(), Some((direction, false)));
+            assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+            assert_eq!(preview.version.revision, with_caption.revision + 1);
+            assert!(preview.apply_agent_positioned_nested_caption(scope, stale).is_err(), "{format:?}: second approval");
+            assert_eq!(preview.version.revision, with_caption.revision + 1);
+            let removed = folder.path().join(format!("{direction:?}-removed.{ext}"));
+            preview.save_new_file(removed.clone()).unwrap();
+            let reopened = reader.open_file(removed).unwrap();
+            assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).is_err());
+            assert!(reader.inspect_nested_vertical_caption_creation(reopened, 0, &address, direction).is_ok());
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+            let cleared = reader.page_layout(reopened, 0..1).unwrap();
+            assert!(only_caption_differs(&cleared.pages[0], &saved.pages[0], caption));
+            preview.restore_history(false);
+            assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), with_caption_bytes);
+            assert_eq!(std::fs::read(&created).unwrap(), created_bytes);
+        }
+    }
+
+    #[test]
+    fn n006_agent_bottom_caption_removal_rejects_a_moved_caret_and_keeps_neighbor_cells_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_removable_bottom_caption()).unwrap();
+        let scope = agent_scope();
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("bottom.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = open_selected(input.clone());
+            let original = preview.version;
+            let initial = preview.editor.page_layout(original, 0..1).unwrap();
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, NestedVerticalCaption::Bottom, false).unwrap();
+            assert_eq!(target.source(), "Nested proof");
+            let address = target.address.clone();
+            assert!(preview.capture_agent_nested_caption_lifecycle(scope, NestedVerticalCaption::Top, false).is_err());
+            let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+
+            // Moving the caret to the neighbor cell invalidates the review.
+            let neighbor = preview.page().unwrap().text.iter().find(|run| run.text == "오른쪽").unwrap().bounds;
+            assert!(preview.begin_text_drag(neighbor.x + neighbor.width / 2.0, neighbor.y + neighbor.height / 2.0).is_some());
+            assert!(preview.apply_agent_positioned_nested_caption(scope, review).is_err());
+            assert_eq!(preview.version, original);
+
+            let mut preview = open_selected(input.clone());
+            let target = preview.capture_agent_nested_caption_lifecycle(scope, NestedVerticalCaption::Bottom, false).unwrap();
+            let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+            assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+            let output = folder.path().join(format!("bottom-removed.{ext}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let reopened = reader.open_file(output).unwrap();
+            let saved = reader.page_layout(reopened, 0..1).unwrap();
+            assert!(only_caption_differs(&saved.pages[0], &initial.pages[0], "Nested proof"));
+            assert!(!saved.pages[0].text.iter().any(|run| run.text == "Nested proof"));
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+        }
+    }
+}

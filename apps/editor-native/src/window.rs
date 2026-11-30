@@ -51,6 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_manual_macro_model.rs"]
 mod window_manual_macro_model;
+#[path = "window_recipe_extension.rs"]
+mod window_recipe_extension;
 #[path = "window_tabs.rs"]
 mod window_tabs;
 #[path = "window_selection_read.rs"]
@@ -68,6 +70,8 @@ mod window_business_review_bundle;
 mod window_business_review_reader;
 #[path = "window_body_form_fields.rs"]
 mod window_body_form_fields;
+#[path = "window_business_templates.rs"]
+mod window_business_templates;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_business_review_bundle_test.rs"]
 mod window_business_review_bundle_test;
@@ -105,6 +109,10 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_paste_choice.rs"]
 mod window_paste_choice;
+#[path = "window_hangul_shortcuts.rs"]
+mod window_hangul_shortcuts;
+#[path = "window_quick_menu.rs"]
+mod window_quick_menu;
 #[path = "window_common_snippets.rs"]
 mod window_common_snippets;
 #[path = "window_special_input.rs"]
@@ -125,6 +133,8 @@ mod window_body_spacing_test;
 pub(crate) mod window_agent_review;
 #[path = "window_candidate_activity.rs"]
 mod window_candidate_activity;
+#[path = "window_agent_loop.rs"]
+mod window_agent_loop;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
@@ -283,6 +293,7 @@ enum FileCommand {
     OpenReviewBundleAttachment,
     ArchiveReviewBundle,
     FillBodyFormFields,
+    BusinessTemplates,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -357,6 +368,9 @@ enum StoryFormat {
     Bold,
 }
 
+#[path = "window_edit_clipboard.rs"]
+mod window_edit_clipboard;
+
 fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
     if !control {
         return None;
@@ -373,6 +387,9 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
         _ => None,
     }
 }
+
+#[path = "window_find.rs"]
+mod window_find;
 
 fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode> {
     if !control || shift {
@@ -446,7 +463,7 @@ enum ModelCommand {
     PageHide,
     SectionBreak,
     SectionColumns,
-    PositionedNestedCaption(Option<jueony_editor_native::NestedVerticalCaption>),
+    PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand),
     TableRowSplit,
     LineNumbers,
     SolidBackground,
@@ -476,6 +493,9 @@ enum ModelCommand {
     ReplacePrimaryChar,
 }
 
+#[path = "window_recent_documents.rs"]
+mod window_recent_documents;
+
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
     if !control || !shift {
         return None;
@@ -487,9 +507,15 @@ fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> 
     }
 }
 
+#[path = "window_view_profile.rs"]
+mod window_view_profile;
+
 fn workspace_shortcut(key: u16, control: bool, shift: bool) -> bool {
     key == VK_W.0 && control && shift
 }
+
+#[path = "window_header_footer_agent.rs"]
+mod window_header_footer_agent;
 
 fn character_shortcut(key: u16, control: bool, shift: bool) -> Option<CharacterCommand> {
     if !control || shift {
@@ -502,6 +528,9 @@ fn character_shortcut(key: u16, control: bool, shift: bool) -> Option<CharacterC
         _ => None,
     }
 }
+
+#[path = "window_print_output.rs"]
+mod window_print_output;
 
 fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
     if !control || shift {
@@ -707,6 +736,7 @@ struct WindowState {
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
     pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
+    agent_loop: RefCell<window_agent_loop::AgentLoopSlot>,
 }
 
 struct ReferenceSearchReturn {
@@ -792,6 +822,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_hangul_shortcut(self.hwnd, message) {
+            return;
+        }
         if self.state.route_find_shortcut(self.hwnd, message) {
             self.state.cancel_page_number_prefix(self.hwnd);
             self.state.cancel_calendar_prefix();
@@ -853,10 +886,16 @@ fn page_break_shortcut(key: u16) -> bool {
     key == VK_RETURN.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
 }
 
+#[path = "window_read_only_section.rs"]
+mod window_read_only_section;
+
 fn body_select_all_shortcut(key: u16, control: bool, shift: bool) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_MENU};
     key == VK_A.0 && control && !shift && !pressed(VK_MENU.0)
 }
+
+#[path = "window_document_audit.rs"]
+mod window_document_audit;
 
 fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
     if !shift || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
@@ -869,12 +908,15 @@ fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
     }
 }
 
+#[path = "window_document_open.rs"]
+mod window_document_open;
+
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
-        | FillBodyFormFields | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ResetStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -883,6 +925,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
+        | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
     )
 }
 
@@ -901,6 +944,9 @@ fn section_selection_keeps_independent_menu_commands_available() {
     }
 }
 
+#[path = "window_group_highlight.rs"]
+mod window_group_highlight;
+
 fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
     match (control, shift, key) {
         (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
@@ -908,6 +954,9 @@ fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Directi
         _ => None,
     }
 }
+
+#[path = "window_body_memos.rs"]
+mod window_body_memos;
 
 fn configure_dpi() -> Result<()> {
     match unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
@@ -929,6 +978,7 @@ impl Window {
         if let Err(error) = state.enable_document_tabs(hwnd) {
             state.set_notice(hwnd, error.to_string());
         }
+        crate::screen_fit::fit_startup_window(hwnd, dpi(hwnd));
         unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
         // Keep the window and its services inside startup until the first frame succeeds.
         draw_first_frame(&window)?;
@@ -1027,6 +1077,7 @@ impl Window {
             manual_model: RefCell::new(None),
             pending_form_suggestions: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
+            agent_loop: RefCell::default(),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -1120,6 +1171,7 @@ unsafe extern "system" fn window_proc(
         state.find_prefix.set(None);
         state.cancel_page_number_prefix(hwnd);
         state.cancel_calendar_prefix();
+        window_hangul_shortcuts::cancel_hangul_chord();
     }
     if state.group_highlight_blocks_input(message)
         && let Some(result) = state.route_group_highlight_input(hwnd, message, wparam, lparam)
@@ -1136,6 +1188,9 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOVE => invalidate(hwnd),
+        // WM_GETMINMAXINFO arrives inside SetWindowPos, so these skip the shared post-message checks.
+        message if crate::modal_activation::route_owner_message(hwnd, message, wparam, lparam) => return LRESULT(0),
+        message if crate::screen_fit::route_owner_message(hwnd, message, wparam, lparam) => return LRESULT(0),
         WM_SETFOCUS => {
             if unsafe { GetFocus() } == hwnd && state.tsf_restore_on_focus.replace(false) {
                 state.attach_tsf(hwnd);
@@ -1200,7 +1255,8 @@ unsafe extern "system" fn window_proc(
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
             || state.picture_context_menu(hwnd, wparam, lparam)
             || state.text_box_read_context_menu(hwnd, wparam, lparam)
-            || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
+            || state.table_cell_size_context_menu(hwnd, wparam, lparam)
+            || state.quick_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1377,6 +1433,7 @@ impl WindowState {
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
             MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
             MenuCommand::FillBodyFormFields => self.run_file_command(hwnd, FileCommand::FillBodyFormFields),
+            MenuCommand::BusinessTemplates => self.run_file_command(hwnd, FileCommand::BusinessTemplates),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -1448,6 +1505,7 @@ impl WindowState {
             MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesWeekly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(7))),
             MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_interval(hwnd, None),
@@ -1550,6 +1608,8 @@ impl WindowState {
             MenuCommand::InsertCommonSnippet => self.insert_common_snippet(hwnd),
             MenuCommand::ManageCommonSnippets => self.manage_common_snippets(hwnd),
             MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
+            MenuCommand::ReadDeepNestedCell => self.confirm_deep_nested_read(hwnd),
+            MenuCommand::ReplaceDeepNestedWord => self.confirm_deep_nested_word(hwnd),
             MenuCommand::ReplaceNestedTopCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Top)),
             MenuCommand::DeleteNestedTopCaption => self.confirm_nested_vertical_caption_removal(hwnd, jueony_editor_native::NestedVerticalCaption::Top),
             MenuCommand::DeleteNestedBottomCaption => self.confirm_nested_vertical_caption_removal(hwnd, jueony_editor_native::NestedVerticalCaption::Bottom),
@@ -1571,6 +1631,8 @@ impl WindowState {
             MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
             MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
             MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
+            MenuCommand::ApplyStyleGalleryShortcuts => self.apply_gallery_style_shortcuts(hwnd),
+            MenuCommand::ParagraphBothMarginKeys => self.configure_both_margin_keys(hwnd),
             MenuCommand::CharacterStyleCreate => self.create_body_character_style(hwnd),
             MenuCommand::CharacterStyleRename => self.rename_stored_character_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
@@ -1637,6 +1699,7 @@ impl WindowState {
             MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
             MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),
             MenuCommand::DeleteHyperClovaKey => self.confirm_saved_key_deletion(hwnd, ProviderId::HyperClovaChatCompletions),
+            MenuCommand::ImportLegacyModelKeys => self.import_legacy_model_keys(hwnd),
             MenuCommand::ConnectGeminiGoogleAccount => self.connect_google_account(hwnd),
             MenuCommand::DisconnectGeminiGoogleAccount => self.disconnect_google_account(hwnd),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
@@ -1651,6 +1714,8 @@ impl WindowState {
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
+            MenuCommand::ModelAgentLoop => self.run_agent_loop_command(hwnd),
+            MenuCommand::ModelAgentRunRecord => self.show_last_agent_run(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {
@@ -1697,9 +1762,13 @@ impl WindowState {
             MenuCommand::ModelDateIntervalFill => self.run_model_command(hwnd, ModelCommand::DateIntervalFill, None),
             MenuCommand::ModelMonthFill => self.run_model_command(hwnd, ModelCommand::MonthFill, None),
             MenuCommand::ModelSectionTabs => self.run_model_command(hwnd, ModelCommand::SectionTabs, None),
-            MenuCommand::ModelNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(Some(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
-            MenuCommand::ModelNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(Some(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
-            MenuCommand::ModelNestedSideCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(None), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(Some(jueony_editor_native::NestedVerticalCaption::Top))), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(Some(jueony_editor_native::NestedVerticalCaption::Bottom))), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedSideCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(None)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelCreateNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Create(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelCreateNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Create(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelTableRowSplit => self.run_model_command(hwnd, ModelCommand::TableRowSplit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),
@@ -1766,6 +1835,11 @@ impl WindowState {
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
             MenuCommand::ResumeReferenceSearch => self.resume_reference_search(hwnd),
             MenuCommand::ModelCitationRewrite => self.run_model_command(hwnd, ModelCommand::CitationRewrite, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::PasteChoice | MenuCommand::DeleteSelection | MenuCommand::FindNext | MenuCommand::ToggleCellBlock
+            | MenuCommand::ExpandBlockSelection | MenuCommand::BodySuperscript | MenuCommand::BodySubscript
+            | MenuCommand::BodySizeLarger | MenuCommand::BodySizeSmaller | MenuCommand::ZoomIn | MenuCommand::ZoomOut
+            | MenuCommand::NextDocumentTab | MenuCommand::PreviousDocumentTab | MenuCommand::ShowShortcutMatrix
+            | MenuCommand::ShowHangulCommandMap => self.run_hangul_menu_command(hwnd, command),
         }
         true
     }
@@ -1926,7 +2000,7 @@ impl WindowState {
 
     fn capture_replace_primary_request(&self, hwnd: HWND, single: bool) -> std::result::Result<Option<(crate::agent_review::ReplacePrimaryTarget, String)>, String> {
         let target = self.preview.borrow().merged_paragraph_target()
-            .ok_or("문구를 바꿀 가로 병합 셀을 선택하세요.")?;
+            .ok_or("문구를 바꿀 병합 셀을 선택하세요.")?;
         let input = crate::story_dialog::edit_single_line(
             hwnd, "병합 셀 교체 범위", if single {
                 "문단 번호와 바꿀 한 글자를 입력하세요 (예: 2:둘). 확인한 글자만 전송합니다."
@@ -4468,6 +4542,12 @@ impl WindowState {
         let manual = self.manual_model.borrow_mut().take();
         let form_suggestions = self.pending_form_suggestions.borrow_mut().take();
         match result {
+            // N031 turns close their own run, including on cancellation and invalidation.
+            result if self.is_agent_loop_turn(id) => {
+                self.continue_agent_loop(hwnd, id, result, cancellation.is_cancelled(), candidate_invalidated);
+            }
+            // A turn whose run already ended is discarded. Nothing is shown or applied.
+            Ok(Ok(ModelOutput::AgentTurn(_))) => self.set_notice(hwnd, "AI 실행이 이미 끝나 늦게 도착한 응답을 버렸습니다."),
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
@@ -4837,79 +4917,6 @@ impl WindowState {
         self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(model.provider())));
     }
 
-    fn restore_on_startup(&self, hwnd: HWND) {
-        let location = ProfileDirectory::for_current_user(ProfileArea::Recovery)
-            .and_then(ProfileDirectory::scope_recovery).map_err(RecoveryPromptError::Profile);
-        self.restore_on_startup_with(hwnd, location);
-    }
-
-    fn restore_on_startup_with(&self, hwnd: HWND, location: std::result::Result<ProfileDirectory, RecoveryPromptError>) {
-        let transcript_focus = self.focused_recovery_chat_transcript(hwnd);
-        self.file_prompt.set(true);
-        let selected = location.and_then(|path| {
-            let selected = startup_draft(hwnd, &path);
-            self.start_recovery_timer(hwnd, path);
-            selected
-        });
-        {
-            let mut preview = self.preview.borrow_mut();
-            match selected {
-                Ok(draft) => {
-                    if let Some(snapshot) = draft.snapshot {
-                        if preview.restore_claimed_untitled(snapshot).is_ok() {
-                            self.sync_active_tsf(&mut preview);
-                        } else {
-                            preview.show_notice("자동 복구 초안을 열지 못했습니다.");
-                        }
-                    } else if draft.skipped_unreadable {
-                        preview.show_notice("확인할 수 없는 자동 복구본이 있습니다.");
-                    }
-                }
-                Err(_) => preview.show_notice("자동 복구 폴더나 안내를 열지 못했습니다."),
-            }
-        }
-        self.file_prompt.set(false);
-        self.refresh_file_view(hwnd);
-        self.restore_recovery_chat_transcript_focus(hwnd, transcript_focus);
-    }
-
-    fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
-        if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
-            self.load_auto_recovery_settings(hwnd, &profile);
-            self.recovery_catalog.replace(Some(profile.clone()));
-            self.recovery.replace(Some(AutoRecovery::new(profile)));
-        }
-    }
-
-    fn poll_auto_recovery(&self, hwnd: HWND) {
-        self.poll_auto_recovery_at(hwnd, Instant::now());
-    }
-
-    fn poll_auto_recovery_at(&self, hwnd: HWND, now: Instant) {
-        if self.file_prompt.get() || self.tsf_is_composing() {
-            return;
-        }
-        self.poll_background_tabs(now);
-        let schedule = self.auto_recovery_schedule.get();
-        let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
-        let Some(recovery) = recovery.as_mut() else { return };
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| {
-            preview.recovery_snapshot(version)
-        });
-        match state {
-            RecoveryUpdate::Failed => {
-                preview.show_notice(RECOVERY_FAILED);
-                invalidate(hwnd);
-            }
-            RecoveryUpdate::Published if preview.notice() == Some(RECOVERY_FAILED) => {
-                preview.show_notice("자동 복구본을 저장했습니다.");
-                invalidate(hwnd);
-            }
-            _ => {}
-        }
-    }
-
     fn attach_tsf(&self, hwnd: HWND) {
         if self.tsf_attaching.replace(true) {
             return;
@@ -4924,429 +4931,12 @@ impl WindowState {
         }
     }
 
-    fn owns_tsf_window(&self, hwnd: HWND) -> bool {
-        unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) == std::ptr::from_ref(self) as isize }
-    }
-
-    fn try_attach_tsf(&self, hwnd: HWND) -> bool {
-        self.tsf_attach_lost_focus.set(false);
-        let focus = unsafe { GetFocus() };
-        let tab = self.active_document_tab();
-        let projection = self.preview.try_borrow().ok().and_then(|preview| {
-            crate::text_store::TextStore::new(preview.tsf_text_snapshot().ok()?).ok()
-        });
-        let Some(projection) = projection else { return false };
-        // The projection owns its text. Neither RefCell is borrowed across COM.
-        let Ok(mut slot) = self.tsf.try_borrow_mut() else { return false };
-        let previous = slot.take();
-        drop(slot);
-        drop(previous);
-        let focus_changed = || self.tsf_attach_lost_focus.get() || unsafe { GetFocus() } != focus;
-        if !self.owns_tsf_window(hwnd) || focus_changed() {
-            self.tsf_restore_on_focus.set(self.owns_tsf_window(hwnd));
-            return false;
-        }
-        let Ok(session) = TsfSession::from_store(hwnd, projection, Rc::clone(&self.story_writes_suspended))
-            else { return false };
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        window_tabs_test::during_tsf_attach(self, hwnd);
-        if !self.owns_tsf_window(hwnd) {
-            return false;
-        }
-        if focus_changed() {
-            self.tsf_restore_on_focus.set(true);
-            return false;
-        }
-        let current = tab == self.active_document_tab() && self.preview.try_borrow().ok()
-            .and_then(|preview| preview.tsf_text_snapshot().ok().map(|snapshot| session.matches_attach_snapshot(snapshot)))
-            == Some(true);
-        if !current {
-            self.tsf_restore_on_focus.set(true);
-            return false;
-        }
-        let Ok(mut slot) = self.tsf.try_borrow_mut() else { return false };
-        debug_assert!(slot.is_none());
-        *slot = Some(session);
-        self.tsf_restore_on_focus.set(false);
-        true
-    }
-
-    fn detach_tsf(&self) {
-        let session = self.tsf.try_borrow_mut().ok().and_then(|mut stored| stored.take());
-        drop(session);
-    }
-
-    fn route_text_box_enter(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
-
-        if message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_RETURN.0)
-            || message.hwnd != hwnd || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
-            || pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0
-            || self.file_prompt.get() || !self.canvas_context_ready(hwnd)
-            || !self.document_read_input_ready() || self.paint_error.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.selected_text_box_for_edit().is_ok())
-        {
-            return false;
-        }
-        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.menu_command(hwnd, WPARAM(MenuCommand::EditTextBox as usize), LPARAM(0));
-        }
-        true
-    }
-
-    fn route_object_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
-        if self.rectangle_caret.get().is_some()
-            || message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
-            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
-            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
-            || unsafe { GetFocus() } != hwnd
-        {
-            return false;
-        }
-        let command = self.preview.try_borrow().ok().and_then(|preview| {
-            if preview.has_body_span() {
-                return None;
-            }
-            match (
-                preview.picture_selection_bounds().is_some(),
-                preview.selected_equation().is_some(),
-                preview.selected_text_box_for_edit().is_ok(),
-            ) {
-                (true, false, false) => Some(FileCommand::ResizePicture),
-                (false, true, false) => Some(FileCommand::InspectEquation),
-                (false, false, true) => Some(FileCommand::EditTextBox),
-                (false, false, false) => self.visible_selected_rectangle(hwnd, &preview)
-                    .map(|_| FileCommand::InspectRectangle),
-                _ => None,
-            }
-        });
-        let Some(command) = command else { return false };
-        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.run_file_command(hwnd, command);
-        }
-        true
-    }
-
-    fn route_cell_block_edit_key(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
-
-        if message.hwnd != hwnd || message.wParam.0 != usize::from(VK_RETURN.0) {
-            return false;
-        }
-        if message.message == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP {
-            return self.cell_block_enter_held.replace(false);
-        }
-        if message.message != WM_KEYDOWN {
-            return false;
-        }
-        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 {
-            return self.cell_block_enter_held.get() && unsafe { GetFocus() } == hwnd;
-        }
-        self.cell_block_enter_held.set(false);
-        if unsafe { GetFocus() } != hwnd || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
-            || message.lParam.0 & (1 << 29) != 0
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.direct_cell_block_for_size_shortcut())
-        {
-            return false;
-        }
-        self.cell_block_enter_held.set(true);
-        if self.paint_error.get().is_none() {
-            self.menu_command(hwnd, WPARAM(MenuCommand::EditCellBlockFocus as usize), LPARAM(0));
-        }
-        true
-    }
-
-    fn route_table_equal_size_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
-
-        if message.message != WM_KEYDOWN || message.hwnd != hwnd
-            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
-            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get()
-            || !self.canvas_context_ready(hwnd) || !self.document_read_input_ready()
-            || self.paint_error.get().is_some()
-        {
-            return false;
-        }
-        let command = match message.wParam.0 as u16 {
-            key if key == VK_H.0 => MenuCommand::EqualTableRows,
-            key if key == VK_W.0 => MenuCommand::EqualTableColumns,
-            _ => return false,
-        };
-        if !self.preview.try_borrow().is_ok_and(|preview| preview.direct_cell_block_for_size_shortcut()) {
-            return false;
-        }
-        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-        }
-        true
-    }
-
-    fn route_clipboard_alias_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_INSERT, VK_MENU};
-
-        if message.message != WM_KEYDOWN || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd || pressed(VK_MENU.0)
-            || message.lParam.0 & (1 << 29) != 0
-        {
-            return false;
-        }
-        let key = message.wParam.0 as u16;
-        let menu = match (pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)) {
-            (true, false) if key == VK_INSERT.0 => MenuCommand::Copy,
-            (false, true) if key == VK_INSERT.0 => MenuCommand::Paste,
-            (false, true) if key == VK_DELETE.0 => MenuCommand::Cut,
-            _ => return false,
-        };
-        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing()
-            && self.document_read_input_ready() && self.rectangle_caret.get().is_none()
-            && self.paint_error.get().is_none() && !self.file_prompt.get()
-        {
-            self.menu_command(hwnd, WPARAM(menu as usize), LPARAM(0));
-        }
-        true
-    }
-
-    fn route_tsf_key(&self, message: &MSG) -> bool {
-        if self.rectangle_caret.get().is_some() || (message.message == WM_KEYDOWN
-            && message.wParam.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_F2.0
-            && self.rectangle_caret_target(message.hwnd).is_some())
-        {
-            return false;
-        }
-        if self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
-            return false;
-        }
-        if message.message == WM_KEYDOWN {
-            let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
-            if window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
-                || file_shortcut(key, control, shift).is_some()
-                || find_shortcut(key, control, shift).is_some()
-                || model_shortcut(key, control, shift).is_some()
-                || workspace_shortcut(key, control, shift)
-                || character_shortcut(key, control, shift).is_some()
-                || page_shortcut(key, control, shift).is_some()
-                || (body_select_all_shortcut(key, control, shift)
-                    && unsafe { GetFocus() } == message.hwnd && !self.tsf_is_composing())
-                || (body_selection_edge_key(key, shift).is_some() && !self.tsf_is_composing())
-                || self.plain_body_line_key(message.hwnd, key, control, shift).is_some()
-                || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
-                || (!control && (key == VK_UP.0 || key == VK_DOWN.0) && !self.tsf_is_composing()
-                    && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
-                || (!control && !shift && !self.tsf_is_composing()
-                    && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
-                        .is_ok_and(|preview| preview.block_selection_active() || preview.has_ordered_object_selection()))))
-                || (key == VK_F5.0 && !control && !shift)
-                || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
-                || (self.reference_focus_key(message.message, message.wParam) && self.reference_pane_focus_available())
-                || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
-                || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
-            {
-                return false;
-            }
-        }
-        !self.file_prompt.get()
-            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span() && !preview.has_ordered_object_selection())
-            && self.tsf.try_borrow().ok().is_some_and(|tsf| {
-                tsf.as_ref().is_some_and(|tsf| {
-                    let plain_escape = message.message == WM_KEYDOWN && message.wParam.0 == usize::from(VK_ESCAPE.0)
-                        && !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
-                        && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
-                    let cancelling = plain_escape && tsf.is_composing() && tsf.owns_keyboard_message(message);
-                    tsf.route_key(message, cancelling).unwrap_or(cancelling)
-                })
-            })
-    }
-
     fn cell_has_focus(&self) -> bool {
         self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus())
     }
 
     fn cell_view_active(&self) -> bool {
         self.preview.try_borrow().is_ok_and(|preview| preview.cell_view_active())
-    }
-
-    fn route_find_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_L, VK_MENU, VK_Q};
-        use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN};
-
-        let key = message.wParam.0 as u16;
-        if !matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN) {
-            return false;
-        }
-        if message.hwnd != hwnd || message.message == WM_SYSKEYDOWN {
-            self.find_prefix.set(None);
-            return false;
-        }
-        let control = pressed(VK_CONTROL.0);
-        let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
-        let starts = control && !modified && key == VK_Q.0;
-        let repeat_search = control && !modified && key == VK_L.0;
-        if self.find_prefix.get().is_none() && !starts && !repeat_search {
-            return false;
-        }
-        if !self.canvas_context_ready(hwnd) || self.file_prompt.get() || self.paint_error.get().is_some()
-            || !self.document_read_input_ready()
-        {
-            self.find_prefix.set(None);
-            return false;
-        }
-        let Some(version) = self.preview.try_borrow().ok().map(|preview| preview.document_version()) else {
-            self.find_prefix.set(None);
-            return false;
-        };
-        let epoch = self.manual_model_tab_epoch.get();
-        let repeated = message.lParam.0 & PREVIOUS_KEY_STATE != 0;
-        let prefix = self.find_prefix.take();
-        if let Some(prefix) = prefix.filter(|p| p.epoch == epoch && p.version == version) {
-            if message.message == WM_KEYUP {
-                if prefix.suffix == Some(key) {
-                    if !control && !modified {
-                        if key == VK_L.0 {
-                            self.repeat_document_find(hwnd, true);
-                        } else {
-                            let command = if key == VK_F.0 { MenuCommand::Find } else { MenuCommand::Replace };
-                            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-                        }
-                    }
-                    return true;
-                }
-                self.find_prefix.set(Some(prefix));
-                return false;
-            }
-            if prefix.suffix == Some(key) && repeated {
-                self.find_prefix.set(Some(prefix));
-                return true;
-            }
-            let timely = if message.time == 0 || prefix.time == 0 {
-                prefix.started.elapsed() < std::time::Duration::from_millis(500)
-            } else {
-                message.time.wrapping_sub(prefix.time) < 500
-            };
-            if prefix.suffix.is_none() && timely {
-                if starts && repeated {
-                    self.find_prefix.set(Some(prefix));
-                    return true;
-                }
-                if !control && !modified && !repeated && [VK_F.0, VK_A.0, VK_L.0].contains(&key) {
-                    self.find_prefix.set(Some(FindPrefix { suffix: Some(key), ..prefix }));
-                    return true;
-                }
-            }
-        }
-        if message.message != WM_KEYDOWN {
-            return false;
-        }
-        if starts {
-            if !repeated {
-                self.find_prefix.set(Some(FindPrefix {
-                    epoch, version, time: message.time, started: Instant::now(), suffix: None,
-                }));
-            }
-            return true;
-        }
-        if repeat_search {
-            if !repeated {
-                self.repeat_document_find(hwnd, false);
-            }
-            return true;
-        }
-        false
-    }
-
-    fn repeat_document_find(&self, hwnd: HWND, reverse: bool) {
-        if !self.find_input_ready(hwnd) { return; }
-        let mut inputs = self.find_inputs.borrow_mut();
-        let Some((document, mut direction)) = inputs.last_search else { return; };
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
-        if preview.document_version().document != document || inputs.query.is_empty()
-            || preview.has_read_only_direct_objects() || preview.has_read_only_body_span()
-        {
-            return;
-        }
-        if reverse {
-            direction = match direction {
-                FindDirection::Forward => FindDirection::Backward,
-                FindDirection::Backward => FindDirection::Forward,
-            };
-            inputs.last_search = Some((document, direction));
-        }
-        let bounds = preview.find_in_scope(inputs.scope, &inputs.query, direction);
-        drop(inputs);
-        self.finish_find(hwnd, preview, bounds);
-    }
-
-    fn route_find_dialog(&self, message: &MSG) -> bool {
-        let window = self.find_dialog.try_borrow().ok().and_then(|slot| slot.as_ref()?.window());
-        // The native dialog may synchronously send the owner an action or close notification.
-        window.is_some_and(|window| unsafe { IsDialogMessageW(window, message) }.as_bool())
-    }
-
-    fn open_find_dialog(&self, hwnd: HWND, mode: FindDialogMode) {
-        if self.file_prompt.get() || !self.find_input_ready(hwnd) {
-            return;
-        }
-        let same_dialog = self.find_dialog.try_borrow().ok().and_then(|slot| {
-            slot.as_ref().filter(|dialog| dialog.mode() == mode)?.window()
-        });
-        if let Some(window) = same_dialog {
-            use windows::Win32::UI::{
-                Controls::edt1,
-                Input::KeyboardAndMouse::{GetActiveWindow, IsWindowEnabled},
-                WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IsChild},
-            };
-
-            unsafe {
-                if GetWindow(window, GW_OWNER).ok() != Some(hwnd)
-                    || !IsWindowEnabled(hwnd).as_bool() || !IsWindowEnabled(window).as_bool()
-                {
-                    return;
-                }
-                let active = GetActiveWindow();
-                if active == hwnd {
-                    let _ = SetActiveWindow(window);
-                }
-                if GetActiveWindow() == window && !IsChild(window, GetFocus()).as_bool()
-                    && let Ok(field) = GetDlgItem(Some(window), edt1 as i32)
-                    && IsWindowEnabled(field).as_bool()
-                {
-                    let _ = SetFocus(Some(field));
-                }
-            }
-            return;
-        }
-        if !self.close_find_dialog() {
-            self.set_notice(hwnd, "이전 찾기 대화상자를 닫지 못했습니다.");
-            return;
-        }
-        self.cancel_text_drag(hwnd);
-        self.preview.borrow_mut().clear_cell_search();
-        let inputs = self.find_inputs.borrow().clone();
-        match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
-            Ok(dialog) => {
-                dialog.set_scope(inputs.scope);
-                *self.find_dialog.borrow_mut() = Some(dialog);
-            }
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
-    }
-
-    fn close_find_dialog(&self) -> bool {
-        let closed = self.find_dialog.try_borrow().is_ok_and(|slot| {
-            slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())
-        });
-        if closed {
-            if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                preview.hide_cell_search_highlight();
-            }
-        }
-        closed
-    }
-
-    fn find_input_ready(&self, hwnd: HWND) -> bool {
-        if self.tsf_is_composing() {
-            self.set_notice(hwnd, "한글 조합을 마친 뒤 찾기나 바꾸기를 실행하세요.");
-            return false;
-        }
-        self.drain_tsf(hwnd, false) && !self.tsf_is_composing()
     }
 
     fn set_notice(&self, hwnd: HWND, message: impl Into<String>) {
@@ -5356,119 +4946,10 @@ impl WindowState {
         }
     }
 
-    fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
-        let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
-            let dialog = slot.as_ref()?;
-            dialog.notification(message, lparam).map(|event| (event, dialog.scope()))
-        });
-        let Some((event, scope)) = event else { return false };
-        if matches!(event, FindDialogEvent::Closed) {
-            if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                preview.hide_cell_search_highlight();
-                invalidate(hwnd);
-            }
-            return true;
-        }
-        if self.file_prompt.get() {
-            return true;
-        }
-        if !self.find_input_ready(hwnd) {
-            return true;
-        }
-        self.cancel_text_drag(hwnd);
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
-        let mut inputs = self.find_inputs.borrow_mut();
-        let document = preview.document_version().document;
-        let bounds = match event {
-            FindDialogEvent::Find { query, direction } => {
-                inputs.last_search = Some((document, direction));
-                inputs.query = query;
-                inputs.scope = scope;
-                preview.find_in_scope(scope, &inputs.query, direction)
-            }
-            FindDialogEvent::Replace { query, replacement } => {
-                *inputs = FindInputs { query, replacement, scope, last_search: Some((document, FindDirection::Forward)) };
-                preview.replace_in_scope(scope, &inputs.query, &inputs.replacement)
-            }
-            FindDialogEvent::ReplaceAll { query, replacement } => {
-                *inputs = FindInputs { query, replacement, scope, last_search: Some((document, FindDirection::Forward)) };
-                preview.replace_all_in_scope(scope, &inputs.query, &inputs.replacement);
-                None
-            }
-            FindDialogEvent::InvalidText => {
-                preview.show_notice("찾거나 바꿀 문구를 확인하세요.");
-                None
-            }
-            FindDialogEvent::Closed => None,
-        };
-        drop(inputs);
-        self.finish_find(hwnd, preview, bounds);
-        true
-    }
-
-    fn finish_find(&self, hwnd: HWND, mut preview: std::cell::RefMut<'_, Preview>, bounds: Option<[BodyCaretRect; 2]>) {
-        self.sync_active_tsf(&mut preview);
-        let page_index = preview.page().map(|page| page.index);
-        drop(preview);
-        if let (Some(bounds), Some(page_index)) = (bounds, page_index) {
-            self.reveal_search_match(hwnd, page_index, bounds);
-        }
-        invalidate(hwnd);
-    }
-
-    fn reveal_search_match(&self, hwnd: HWND, page_index: u32, bounds: [BodyCaretRect; 2]) {
-        self.change_view(hwnd, |view, width, height, sheet| {
-            let page = view.page(width, height, sheet);
-            let clipped = bounds.iter().filter(|bound| bound.page_index == page_index).any(|bound| {
-                let x = page.left + bound.x as f32 * page.zoom;
-                let top = page.top + bound.y as f32 * page.zoom;
-                let bottom = top + bound.height as f32 * page.zoom;
-                x < 0.0 || x >= width || top < 0.0 || bottom > height - STATUS_HEIGHT
-            });
-            if clipped {
-                *view = View::fit();
-            }
-        });
-    }
-
     fn tsf_is_composing(&self) -> bool {
         self.tsf.try_borrow().ok().is_some_and(|tsf| {
             tsf.as_ref().is_some_and(TsfSession::is_composing)
         })
-    }
-
-    fn sync_tsf(&self, preview: &mut Preview, tsf: &TsfSession) -> bool {
-        let synced = preview.tsf_text_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
-        if !synced {
-            preview.notice_tsf_error();
-        }
-        synced
-    }
-
-    fn sync_active_tsf(&self, preview: &mut Preview) {
-        if let Ok(tsf) = self.tsf.try_borrow() {
-            if let Some(tsf) = tsf.as_ref() {
-                self.sync_tsf(preview, tsf);
-            }
-        }
-    }
-
-    fn tsf_update(&self, hwnd: HWND) {
-        if !self.file_prompt.get() {
-            self.drain_tsf(hwnd, false);
-            let redraw = self.tsf.try_borrow().ok().is_some_and(|tsf| {
-                tsf.as_ref().is_some_and(TsfSession::take_redraw)
-            });
-            if redraw || self.tsf_is_composing() {
-                if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                    preview.clear_wrapped_line_end();
-                    if self.tsf_is_composing() {
-                        preview.cancel_read_only_body_span();
-                    }
-                }
-                invalidate(hwnd);
-            }
-        }
     }
 
     fn end_document_read_modal(&self) {
@@ -5485,43 +4966,6 @@ impl WindowState {
         self.tsf.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
         })
-    }
-
-    fn drain_tsf(&self, hwnd: HWND, finish_composition: bool) -> bool {
-        let Ok(tsf) = self.tsf.try_borrow() else { return false };
-        let Some(tsf) = tsf.as_ref() else { return true };
-        if tsf.lock_is_active() {
-            return false;
-        }
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
-        if finish_composition && (tsf.finish_composition().is_err() || tsf.is_composing()) {
-            preview.notice_tsf_error();
-            invalidate(hwnd);
-            return false;
-        }
-        let (version, paragraph) = match preview.tsf_text_snapshot() {
-            Ok(snapshot) => (snapshot.version, snapshot.paragraph),
-            Err(_) => {
-                preview.notice_tsf_error();
-                invalidate(hwnd);
-                return false;
-            }
-        };
-        let synchronized = match tsf.take_pending_edit_at(version, paragraph) {
-            Ok(None) => true,
-            Ok(Some(edit)) => {
-                preview.apply_tsf_edit(edit);
-                invalidate(hwnd);
-                self.sync_tsf(&mut preview, tsf)
-            }
-            Err(_) => {
-                preview.notice_tsf_error();
-                invalidate(hwnd);
-                self.sync_tsf(&mut preview, tsf)
-            }
-        };
-        drop(preview);
-        synchronized && tsf.flush_callbacks().is_ok() && (!finish_composition || tsf.document_change_ready())
     }
 
     fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, carets: Vec<DrawnCaret>) {
@@ -5544,122 +4988,6 @@ impl WindowState {
                 }
             }
         }
-    }
-
-    fn group_highlight_blocks_input(&self, message: u32) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            WM_CLEAR, WM_CUT, WM_IME_CHAR, WM_PASTE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_UNICHAR,
-        };
-        matches!(message, WM_COMMAND | WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_SYSCHAR
-            | WM_UNICHAR | WM_IME_CHAR | WM_CUT | WM_CLEAR | WM_PASTE)
-            && self.group_text_highlight.borrow().is_some()
-    }
-
-    fn route_group_highlight_input(
-        &self, hwnd: HWND, message: u32, input: WPARAM, parameter: LPARAM,
-    ) -> Option<LRESULT> {
-        use windows::Win32::UI::{
-            Input::KeyboardAndMouse::{VK_F10, VK_MENU},
-            WindowsAndMessaging::{WM_SYSCHAR, WM_SYSKEYDOWN},
-        };
-        if message == WM_COMMAND && matches!(
-            MenuCommand::from_window_message(input, parameter),
-            Some(MenuCommand::ViewTextBoxParagraphs | MenuCommand::EditTextBox),
-        ) {
-            // These commands revalidate the selected group child before using it.
-            return None;
-        }
-        let key = input.0 as u16;
-        if (message == WM_SYSKEYDOWN && (key == VK_MENU.0 || key == VK_F10.0))
-            || message == WM_SYSCHAR || (message == WM_KEYDOWN && key == VK_F10.0)
-        {
-            // Let the Win32 menu handle access keys. The resulting command is checked below.
-            return Some(unsafe { DefWindowProcW(hwnd, message, input, parameter) });
-        }
-        let allowed = match message {
-            WM_COMMAND => parameter.0 != 0 || recent_menu_index(input, parameter).is_some()
-                || MenuCommand::from_window_message(input, parameter).is_some_and(independent_section_selection_menu),
-            WM_KEYDOWN => {
-                let control = pressed(VK_CONTROL.0);
-                let shift = pressed(VK_SHIFT.0);
-                self.independent_read_only_shortcut(input, key, control, shift)
-                    || matches!(key, k if [VK_TAB.0, VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0,
-                        VK_PRIOR.0, VK_NEXT.0].contains(&k))
-            }
-            _ => false,
-        };
-        if allowed || (message == WM_KEYDOWN && key == VK_ESCAPE.0) {
-            if message == WM_KEYDOWN && key == VK_ESCAPE.0 {
-                self.remember_direct_group_focus(None);
-            }
-            self.clear_group_text_highlight();
-            invalidate(hwnd);
-        }
-        if allowed { None } else { Some(LRESULT(0)) }
-    }
-
-    fn clear_group_text_highlight(&self) {
-        if self.group_text_highlight.borrow_mut().take().is_some() {
-            self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
-        }
-    }
-
-    fn current_group_frame(&self, hwnd: HWND, preview: &Preview) -> Option<GroupPaintFrame> {
-        if self.file_prompt.get() || self.tsf_is_composing() || preview.cell_view_active()
-            || unsafe { GetFocus() } != hwnd
-        {
-            return None;
-        }
-        let size = self.document_client_size(hwnd)?;
-        Some(GroupPaintFrame {
-            tab: self.active_document_tab()?,
-            version: preview.document_version(),
-            page: preview.page()?.index,
-            view: self.view.get(),
-            viewport: (size.width, size.height, dpi(hwnd), self.tab_height.get(), self.document_client_left(hwnd)),
-        })
-    }
-
-    fn group_hit_in_painted_frame(
-        &self, hwnd: HWND, preview: &Preview, x: f64, y: f64,
-    ) -> Option<GroupTextHighlight> {
-        if self.model_session.has_request() || self.model_session.has_review() {
-            return None;
-        }
-        let frame = self.group_paint_frame.get()?;
-        if self.current_group_frame(hwnd, preview) != Some(frame) {
-            return None;
-        }
-        let hit = preview.group_text_hit(x, y)?;
-        preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit, root_selected: false })
-    }
-
-    fn current_group_text_box_highlight(&self, hwnd: HWND, preview: &Preview) -> Option<GroupTextHighlight> {
-        let selected = self.group_text_highlight.borrow().clone()?;
-        if self.current_group_frame(hwnd, preview) != Some(selected.frame)
-            || self.group_paint_frame.get() != Some(selected.frame)
-            || self.model_session.has_request() || self.model_session.has_review()
-        {
-            return None;
-        }
-        Some(selected)
-    }
-
-    fn selected_nested_group_text_box_view(&self, hwnd: HWND, preview: &Preview) -> Option<String> {
-        let selected = self.current_group_text_box_highlight(hwnd, preview)?;
-        let GroupTextHit::Nested(expected) = &selected.hit else { return None; };
-        let (hit, text) = preview.nested_group_text_view(selected.point.0, selected.point.1)?;
-        (hit == *expected && preview.group_file_is_current()).then_some(text)
-    }
-
-    fn selected_group_text_box_view(
-        &self, hwnd: HWND, preview: &Preview,
-    ) -> Option<(GroupTextHighlight, jueony_editor_native::DirectGroupTextHit, String)> {
-        let selected = self.current_group_text_box_highlight(hwnd, preview)?;
-        if selected.root_selected { return None; }
-        let GroupTextHit::Direct(expected) = &selected.hit else { return None; };
-        let (hit, text) = preview.direct_group_text_view(selected.point.0, selected.point.1)?;
-        (hit == *expected && preview.group_file_is_current()).then_some((selected, hit, text))
     }
 
     fn paint(&self, hwnd: HWND) {
@@ -5758,6 +5086,7 @@ impl WindowState {
                 }
                 let group_bounds = group.as_ref().and_then(GroupTextHighlight::bounds);
                 drop(group);
+                let rectangle_set = preview.rectangle_set_highlights();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -5782,6 +5111,7 @@ impl WindowState {
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
+                    selected_rectangle_set: &rectangle_set,
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                     selected_text_box,
                     text_box_caret: text_box_caret.map(|scope| (scope, self.rectangle_caret_acp.get())),
@@ -5902,219 +5232,6 @@ impl WindowState {
         });
     }
 
-    fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
-        let dismissed_group = self.group_text_highlight.borrow().is_some();
-        self.clear_group_text_highlight();
-        let request = self.cell_endnote_read.borrow_mut().take();
-        if let Some(request) = request
-            && self.read_cell_endnote_at(hwnd, lparam, request)
-        {
-            return true;
-        }
-        self.cancel_text_drag(hwnd);
-        if let Ok(mut preview) = self.preview.try_borrow_mut() {
-            preview.clear_wrapped_line_end();
-        }
-        let extend = input.0 & MK_CONTROL != 0;
-        let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
-        enum PointerSelection {
-            GroupHighlight,
-            Drag(TextDrag),
-        }
-        let Some(selection) = self.with_pointer(hwnd, lparam, |preview, x, y| {
-            if input.0 & (MK_CONTROL | MK_SHIFT) == 0
-                && let Some(mut hit) = self.group_hit_in_painted_frame(hwnd, preview, x, y)
-            {
-                if pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
-                    && let GroupTextHit::Direct(direct) = &hit.hit
-                    && direct.root_bounds.is_some_and(|bounds| hit.frame.keeps_direct_group_visible(hit.frame, preview, bounds))
-                {
-                    hit.root_selected = true;
-                    preview.show_notice("그룹 전체를 선택했습니다. Esc로 선택을 해제할 수 있습니다.");
-                }
-                preview.clear_pointer_object_focus();
-                *self.group_text_highlight.borrow_mut() = Some(hit);
-                self.story_writes_suspended.set(true);
-                self.clear_tsf_viewport();
-                return Some(PointerSelection::GroupHighlight);
-            }
-            let drag = if picture_pair && unsafe { GetFocus() } == hwnd
-                && let Some(drag) = preview.begin_direct_object_triple_drag(x, y, |preview| {
-                    let (tab, workspace, source) = self.mixed_restore_frame_scope(preview)?;
-                    Some((tab, workspace, source.generation))
-                })
-            {
-                Some(drag)
-            } else {
-                let mixed = picture_pair && unsafe { GetFocus() } == hwnd
-                    && !self.file_prompt.get() && !self.tsf_is_composing()
-                    && self.document_view.try_borrow().is_ok_and(|binding| {
-                        self.picture_pair_binding_is_current(preview, binding.as_ref())
-                    });
-                mixed.then(|| preview.begin_mixed_object_drag(x, y)).flatten()
-                    .or_else(|| preview.begin_picture_pair_drag(x, y, picture_pair))
-                    .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
-                    .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
-                    .or_else(|| preview.begin_text_drag(x, y))
-            }?;
-            self.sync_active_tsf(preview);
-            Some(PointerSelection::Drag(drag))
-        }) else {
-            if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                preview.clear_rectangle_focus();
-                preview.clear_picture_pair_focus();
-                preview.clear_cell_input_field_focus();
-            }
-            if dismissed_group && !self.file_prompt.get() && !self.tsf_is_composing() {
-                self.remember_direct_group_focus(None);
-            }
-            invalidate(hwnd);
-            return false;
-        };
-        let PointerSelection::Drag(drag) = selection else {
-            let selected = self.group_text_highlight.borrow().clone();
-            self.remember_direct_group_focus(selected.as_ref());
-            invalidate(hwnd);
-            return true;
-        };
-        self.remember_direct_group_focus(None);
-        unsafe {
-            if GetFocus() != hwnd {
-                let _ = SetFocus(Some(hwnd));
-            }
-            let _ = SetCapture(hwnd);
-            if GetCapture() == hwnd {
-                self.text_drag.set(Some(drag));
-            }
-        }
-        // A following close or tab switch can save the view before a queued
-        // WM_PAINT runs. Obtain the current owner's real draw receipt now.
-        if self.preview.try_borrow().is_ok_and(|preview| preview.has_unpainted_inline_picture_selection()) {
-            invalidate(hwnd);
-            let _ = unsafe { UpdateWindow(hwnd) };
-        }
-        true
-    }
-
-    fn extend_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
-        let Some(drag) = self.text_drag.get() else { return false };
-        self.update_pointer(hwnd, lparam, |preview, x, y| {
-            preview.extend_text_drag(drag, x, y).then_some(())
-        });
-        true
-    }
-
-    fn update_pointer<T>(
-        &self, hwnd: HWND, lparam: LPARAM,
-        select: impl FnOnce(&mut Preview, f64, f64) -> Option<T>,
-    ) -> Option<T> {
-        self.with_pointer(hwnd, lparam, |preview, x, y| {
-            let selected = select(preview, x, y)?;
-            self.sync_active_tsf(preview);
-            Some(selected)
-        })
-    }
-
-    fn with_pointer<T>(
-        &self, hwnd: HWND, lparam: LPARAM,
-        select: impl FnOnce(&mut Preview, f64, f64) -> Option<T>,
-    ) -> Option<T> {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
-            || self.tsf_is_composing()
-        {
-            return None;
-        }
-        let size = self.document_client_size(hwnd)?;
-        let mut preview = self.preview.try_borrow_mut().ok()?;
-        let mut point = ClientPoint::from_mouse_parameter(lparam.0);
-        point.x -= self.document_client_left(hwnd);
-        let (x, y) = point
-            .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
-        let selected = select(&mut preview, x, y)?;
-        invalidate(hwnd);
-        Some(selected)
-    }
-
-    fn body_drag_edge_target(
-        &self, hwnd: HWND, lparam: LPARAM, sheet: Sheet,
-    ) -> Option<(PageDirection, (f32, f32), f32)> {
-        let point = ClientPoint::from_mouse_parameter(lparam.0);
-        let dip = 96.0 / dpi(hwnd) as f32;
-        let (width, height) = self.document_viewport(hwnd)?;
-        let x = (point.x - self.document_client_left(hwnd)) as f32 * dip;
-        let y = (point.y as f32 - self.tab_height.get() as f32) * dip;
-        let page = self.view.get().page(width, height, sheet);
-        let bottom = height - STATUS_HEIGHT;
-        if !(0.0..width).contains(&x) || !(page.left..page.right).contains(&x)
-            || !(0.0..bottom).contains(&y)
-        {
-            return None;
-        }
-        let inset = BODY_DRAG_EDGE_INSET.min(bottom / 4.0);
-        let direction = if y < inset {
-            PageDirection::Previous
-        } else if y >= bottom - inset {
-            PageDirection::Next
-        } else {
-            return None;
-        };
-        Some((direction, (width, height), x))
-    }
-
-    fn body_drag_edge_input_ready(&self, hwnd: HWND) -> bool {
-        (unsafe { GetCapture() == hwnd && GetFocus() == hwnd })
-            && !self.file_prompt.get() && self.document_read_input_ready()
-    }
-
-    fn update_body_drag_edge(&self, hwnd: HWND, lparam: LPARAM) {
-        let armed = self.text_drag.get().is_some_and(TextDrag::is_body)
-            && self.body_drag_edge_input_ready(hwnd)
-            && self.preview.try_borrow().is_ok_and(|preview|
-                self.body_drag_edge_target(hwnd, lparam, preview.sheet()).is_some());
-        if !armed {
-            self.stop_body_drag_edge(hwnd);
-        } else if self.body_drag_edge.get().is_some()
-            || unsafe { SetTimer(Some(hwnd), BODY_DRAG_EDGE_TIMER, BODY_DRAG_EDGE_INTERVAL_MS, None) } != 0
-        {
-            self.body_drag_edge.set(Some(lparam));
-        }
-    }
-
-    fn scroll_body_drag_edge(&self, hwnd: HWND) {
-        let Some(lparam) = self.body_drag_edge.get() else { return };
-        let Some(drag) = self.text_drag.get().filter(|_| self.body_drag_edge_input_ready(hwnd)) else {
-            self.stop_body_drag_edge(hwnd);
-            return;
-        };
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let Some((direction, viewport, x)) = self.body_drag_edge_target(hwnd, lparam, preview.sheet()) else {
-            self.stop_body_drag_edge(hwnd);
-            return;
-        };
-        let mut view = self.view.get();
-        if !preview.scroll_body_drag_edge(drag, direction, &mut view, viewport, x) {
-            self.stop_body_drag_edge(hwnd);
-            return;
-        }
-        self.view.set(view);
-        preview.record_painted_object_owners(None);
-        self.sync_active_tsf(&mut preview);
-        invalidate(hwnd);
-    }
-
-    fn stop_body_drag_edge(&self, hwnd: HWND) {
-        if self.body_drag_edge.take().is_some() {
-            let _ = unsafe { KillTimer(Some(hwnd), BODY_DRAG_EDGE_TIMER) };
-        }
-    }
-
-    fn cancel_text_drag(&self, hwnd: HWND) {
-        self.stop_body_drag_edge(hwnd);
-        if self.text_drag.take().is_some() && unsafe { GetCapture() } == hwnd {
-            let _ = unsafe { ReleaseCapture() };
-        }
-    }
-
     fn character(&self, hwnd: HWND, input: WPARAM) {
         if self.cell_view_active() {
             return;
@@ -6128,350 +5245,6 @@ impl WindowState {
                 invalidate(hwnd);
             }
         }
-    }
-
-    fn release_read_only_section_selection(&self, hwnd: HWND) {
-        if let Ok(mut preview) = self.preview.try_borrow_mut() {
-            if preview.has_read_only_body_span() {
-                preview.cancel_read_only_body_span();
-                invalidate(hwnd);
-            }
-        }
-    }
-
-    fn independent_read_only_shortcut(&self, input: WPARAM, key: u16, control: bool, shift: bool) -> bool {
-        self.reference_focus_key(WM_KEYDOWN, input)
-            || workspace_shortcut(key, control, shift)
-            || matches!(find_shortcut(key, control, shift), Some(FindDialogMode::Find))
-            || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control == shift)
-            || (control && matches!(key, 0x30 | 0x31))
-            || (control && [VK_OEM_PLUS.0, VK_ADD.0, VK_OEM_MINUS.0, VK_SUBTRACT.0].contains(&key))
-            || matches!(file_shortcut(key, control, shift),
-                Some(FileCommand::Save | FileCommand::SaveNew | FileCommand::Open | FileCommand::New
-                    | FileCommand::NewTab | FileCommand::OpenInNewTab | FileCommand::CloseTab | FileCommand::Close
-                    | FileCommand::ExportPdf | FileCommand::Print(_)))
-    }
-
-    fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
-        let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
-            (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
-        }) else { return false };
-        if !section_view && !object_view {
-            return false;
-        }
-        let key = input.0 as u16;
-        let control = pressed(VK_CONTROL.0);
-        let shift = pressed(VK_SHIFT.0);
-        if key == VK_ESCAPE.0 {
-            if object_view {
-                self.run_edit_key(hwnd, Preview::clear_picture_pair_focus);
-            } else {
-                self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
-            }
-        } else if self.independent_read_only_shortcut(input, key, control, shift)
-        {
-            if flags.0 & PREVIOUS_KEY_STATE == 0 {
-                self.release_read_only_section_selection(hwnd);
-                self.key(hwnd, input, flags);
-            }
-        } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
-            || key == VK_PRIOR.0 || key == VK_NEXT.0
-            || (control && (key == VK_TAB.0 || (section_view
-                && (key == VK_C.0 || body_select_all_shortcut(key, control, shift)
-                    || body_selection_edge_key(key, shift).is_some()))))
-        {
-            self.key(hwnd, input, flags);
-        }
-        true
-    }
-
-    fn rectangle_caret_target(&self, hwnd: HWND) -> Option<crate::render::SelectedTextBoxFrame> {
-        if unsafe { GetFocus() } != hwnd || self.file_prompt.get()
-            || !self.tsf.try_borrow().is_ok_and(|tsf| {
-                tsf.as_ref().is_none_or(|session| !session.is_composing()
-                    && !session.lock_is_active() && session.document_change_ready())
-            })
-        {
-            return None;
-        }
-        let preview = self.preview.try_borrow().ok()?;
-        let owner = preview.visible_selected_text_box()?;
-        let [item] = preview.page()?.text_boxes.as_slice() else { return None };
-        if item.owner != owner || !item.restorable_selection || item.story_runs.is_none() {
-            return None;
-        }
-        Some(crate::render::SelectedTextBoxFrame {
-            owner, version: preview.document_version(), tab: self.active_document_tab(),
-        })
-    }
-
-    fn rectangle_caret_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
-        let key = input.0 as u16;
-        if let Some(scope) = self.rectangle_caret.get() {
-            if key == VK_Z.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
-                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
-            {
-                if flags.0 & PREVIOUS_KEY_STATE == 0 {
-                    self.undo_rectangle_caret_edit(hwnd);
-                }
-                return true;
-            }
-            if pressed(VK_CONTROL.0)
-                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
-                && let Some(command @ (FileCommand::Save | FileCommand::SaveNew)) =
-                    file_shortcut(key, true, pressed(VK_SHIFT.0))
-            {
-                if flags.0 & PREVIOUS_KEY_STATE == 0 && unsafe { GetFocus() } == hwnd {
-                    self.run_file_command(hwnd, command);
-                }
-                return true;
-            }
-            if key == VK_ESCAPE.0 {
-                self.clear_rectangle_caret();
-                invalidate(hwnd);
-            } else if !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
-                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
-            {
-                if (key == VK_LEFT.0 || key == VK_RIGHT.0) && self.rectangle_caret_target(hwnd) == Some(scope) {
-                    let current = self.rectangle_caret_acp.get();
-                    if let Some(next) = self.preview.borrow().move_selected_text_box_caret(scope.owner, current, key == VK_LEFT.0) {
-                        self.rectangle_caret_acp.set(next);
-                        self.rectangle_caret_painted.set(false);
-                        invalidate(hwnd);
-                    }
-                } else if key == VK_BACK.0 || key == VK_DELETE.0 {
-                    self.apply_rectangle_caret_edit(hwnd, flags, |preview, owner, acp| {
-                        preview.delete_at_selected_text_box_caret(owner, acp, key == VK_BACK.0)
-                    });
-                }
-            }
-            return true;
-        }
-        if key != VK_F2.0 || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) {
-            return false;
-        }
-        let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
-        if flags.0 & PREVIOUS_KEY_STATE == 0 {
-            self.rectangle_caret_painted.set(false);
-            let acp = self.preview.borrow().recovered_text_box_caret_acp(target.owner).unwrap_or(0);
-            self.rectangle_caret_acp.set(acp);
-            self.story_writes_suspended.set(true);
-            self.rectangle_caret.set(Some(target));
-            self.clear_tsf_viewport();
-            invalidate(hwnd);
-        }
-        true
-    }
-
-    fn clear_rectangle_caret(&self) -> bool {
-        self.rectangle_caret_undo.set(None);
-        self.rectangle_caret_acp.set(0);
-        self.rectangle_caret_painted.set(false);
-        self.story_writes_suspended.set(self.group_text_highlight.borrow().is_some());
-        self.rectangle_caret.take().is_some()
-    }
-
-    fn undo_rectangle_caret_edit(&self, hwnd: HWND) -> bool {
-        let Some((scope, applied, acp)) = self.rectangle_caret_undo.get() else { return false; };
-        let applied_scope = crate::render::SelectedTextBoxFrame { version: applied, ..scope };
-        if self.rectangle_caret.get().is_none_or(|current| current != scope && current != applied_scope)
-            || self.rectangle_caret_target(hwnd) != Some(applied_scope)
-        {
-            self.rectangle_caret_undo.set(None);
-            return false;
-        }
-        let result = self.preview.borrow_mut().undo_text_box_edit_at_caret(applied, scope.owner, acp);
-        match result {
-            Ok(restored) => {
-                self.clear_rectangle_caret();
-                if let Some(version) = restored {
-                    self.rectangle_caret.set(Some(crate::render::SelectedTextBoxFrame { version, ..scope }));
-                    self.rectangle_caret_acp.set(acp);
-                    self.story_writes_suspended.set(true);
-                }
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "글상자 편집을 되돌릴 수 없습니다."),
-        }
-        true
-    }
-
-    fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
-        // This is one committed WM_CHAR code unit. TSF preedit still belongs to TSF.
-        let Some(character) = u16::try_from(input.0).ok().and_then(|unit| char::from_u32(u32::from(unit)))
-            .filter(|character| character.is_ascii_alphanumeric() || ('\u{ac00}'..='\u{d7a3}').contains(character))
-            else { return };
-        self.apply_rectangle_caret_edit(hwnd, flags, |preview, owner, acp| {
-            preview.insert_at_selected_text_box_caret(owner, acp, character)
-        });
-    }
-
-    fn apply_rectangle_caret_edit(
-        &self, hwnd: HWND, flags: LPARAM,
-        edit: impl FnOnce(&mut Preview, jueony_editor_native::BodyObjectAddress, u32) -> std::result::Result<bool, DocumentError>,
-    ) {
-        let Some(scope) = self.rectangle_caret.get() else { return };
-        let acp = self.rectangle_caret_acp.get();
-        if flags.0 & PREVIOUS_KEY_STATE != 0 || flags.0 & 0xffff != 1
-            || self.rectangle_caret_target(hwnd) != Some(scope) || !self.rectangle_caret_painted.get()
-        {
-            return;
-        }
-        // Require a fresh successful paint for the same scope before mutating the story.
-        self.rectangle_caret_painted.set(false);
-        invalidate(hwnd);
-        let _ = unsafe { UpdateWindow(hwnd) };
-        if !self.rectangle_caret_painted.replace(false) || self.rectangle_caret.get() != Some(scope)
-            || self.rectangle_caret_acp.get() != acp
-            || self.rectangle_caret_target(hwnd) != Some(scope)
-        {
-            return;
-        }
-        let result = edit(&mut self.preview.borrow_mut(), scope.owner, acp);
-        match result {
-            Ok(true) => {
-                let applied = self.preview.borrow().document_version();
-                self.rectangle_caret_undo.set(Some((scope, applied, acp)));
-                let updated_scope = crate::render::SelectedTextBoxFrame { version: applied, ..scope };
-                if self.rectangle_caret_target(hwnd) == Some(updated_scope)
-                    && let Some(next) = self.preview.borrow().draft_text_box_caret_acp(scope.owner)
-                {
-                    self.rectangle_caret.set(Some(updated_scope));
-                    self.rectangle_caret_acp.set(next);
-                }
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-                // Queued input must use the caret receipt from the edited frame.
-                let _ = unsafe { UpdateWindow(hwnd) };
-            }
-            Ok(false) => self.rectangle_caret_painted.set(true),
-            Err(_) => self.set_notice(hwnd, "글상자 문구를 변경할 수 없습니다."),
-        }
-    }
-
-    fn plain_body_line_key(&self, hwnd: HWND, key: u16, control: bool, shift: bool) -> Option<bool> {
-        let end = body_selection_edge_key(key, true)?;
-        if control || shift || self.file_prompt.get() || self.tsf_is_composing()
-            || self.paint_error.get().is_some() || unsafe { GetFocus() } != hwnd
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.allows_body_line_caret_move())
-        {
-            return None;
-        }
-        Some(end)
-    }
-
-    fn route_canvas_page_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::{
-            Input::KeyboardAndMouse::VK_MENU,
-            WindowsAndMessaging::WM_SYSKEYDOWN,
-        };
-
-        if message.message != WM_SYSKEYDOWN || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd
-            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
-            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
-        {
-            return false;
-        }
-        let direction = match message.wParam.0 as u16 {
-            key if key == VK_PRIOR.0 => PageDirection::Previous,
-            key if key == VK_NEXT.0 => PageDirection::Next,
-            _ => return false,
-        };
-        if self.paint_error.get().is_none() && self.rectangle_caret.get().is_none() {
-            self.navigate_document_page(hwnd, direction);
-        }
-        true
-    }
-
-    fn route_body_viewport_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
-
-        if message.message != WM_KEYDOWN || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd
-            || !pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
-            || message.lParam.0 & (1 << 29) != 0
-        {
-            return false;
-        }
-        let end = match message.wParam.0 as u16 {
-            key if key == VK_HOME.0 => false,
-            key if key == VK_END.0 => true,
-            _ => return false,
-        };
-        if self.file_prompt.get() || self.tsf_is_composing() || self.rectangle_caret.get().is_some()
-            || self.paint_error.get().is_some() || !self.document_read_input_ready()
-        {
-            return true;
-        }
-        let Some((width, height)) = self.document_viewport(hwnd) else { return true; };
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return true; };
-        let page = self.view.get().page(width, height, preview.sheet());
-        let scale = f64::from(page.zoom);
-        if scale > 0.0 && preview.move_body_viewport_edge([
-            -f64::from(page.left) / scale, -f64::from(page.top) / scale,
-            f64::from(width) / scale, f64::from(height - STATUS_HEIGHT) / scale,
-        ], end).is_some() {
-            self.sync_active_tsf(&mut preview);
-            invalidate(hwnd);
-        }
-        true
-    }
-
-    fn route_body_navigation_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
-        use windows::Win32::UI::{
-            Input::KeyboardAndMouse::VK_MENU,
-            WindowsAndMessaging::WM_SYSKEYDOWN,
-        };
-
-        if message.hwnd != hwnd || unsafe { GetFocus() } != hwnd {
-            return false;
-        }
-        let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
-        let control = pressed(VK_CONTROL.0);
-        let key = message.wParam.0 as u16;
-        let extend_word = !alt && control && pressed(VK_SHIFT.0) && [VK_LEFT.0, VK_RIGHT.0].contains(&key);
-        type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
-        let (move_caret, forward): (Move, bool) = match (message.message, alt, control, pressed(VK_SHIFT.0), key) {
-            (WM_SYSKEYDOWN, true, false, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
-            (WM_SYSKEYDOWN, true, false, false, key) if key == VK_END.0 => (Preview::move_body_paragraph_edge, true),
-            (WM_KEYDOWN, false, true, false, key) if key == VK_UP.0 => (Preview::move_body_adjacent_paragraph, false),
-            (WM_KEYDOWN, false, true, false, key) if key == VK_DOWN.0 => (Preview::move_body_adjacent_paragraph, true),
-            (WM_KEYDOWN, false, true, false, key) if key == VK_LEFT.0 => (Preview::move_body_word, false),
-            (WM_KEYDOWN, false, true, false, key) if key == VK_RIGHT.0 => (Preview::move_body_word, true),
-            (WM_KEYDOWN, false, true, true, key) if key == VK_LEFT.0 => (Preview::extend_body_word, false),
-            (WM_KEYDOWN, false, true, true, key) if key == VK_RIGHT.0 => (Preview::extend_body_word, true),
-            _ => return false,
-        };
-        if self.rectangle_caret.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| {
-                if extend_word { preview.allows_body_word_extension() } else { preview.allows_body_line_caret_move() }
-            })
-        {
-            return false;
-        }
-        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.paint_error.get().is_some()
-            || self.tsf_is_composing() || !self.document_read_input_ready()
-        {
-            return true;
-        }
-        let destination = {
-            let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
-            let Some(destination) = move_caret(&mut preview, forward) else { return control };
-            self.sync_active_tsf(&mut preview);
-            destination
-        };
-        self.change_view(hwnd, |view, width, height, sheet| {
-            let page = view.page(width, height, sheet);
-            let x = destination.x as f32;
-            let y = (destination.y + destination.height / 2.0) as f32;
-            if !(0.0..width).contains(&(page.left + x * page.zoom))
-                || !(0.0..height - STATUS_HEIGHT).contains(&(page.top + y * page.zoom))
-            {
-                view.reveal_page_point(x, y, width, height, sheet);
-            }
-        });
-        true
     }
 
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
@@ -6717,94 +5490,6 @@ impl WindowState {
         true
     }
 
-    fn run_edit_key(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
-        if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
-            if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                edit(&mut preview);
-                #[cfg(test)]
-                preview.test_log_wrapped_line_end("after-key-before-tsf-sync");
-                self.sync_active_tsf(&mut preview);
-                #[cfg(test)]
-                preview.test_log_wrapped_line_end("after-tsf-sync");
-                invalidate(hwnd);
-            }
-        }
-    }
-
-    fn insert_section_break(&self, hwnd: HWND) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 나누세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| {
-            if preview.insert_section_break() {
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-            }
-        });
-    }
-
-    fn merge_body_section(&self, hwnd: HWND) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 합치세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| {
-            if preview.merge_current_body_section() {
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-            }
-        });
-    }
-
-    fn apply_section_columns(&self, hwnd: HWND, count: u8, gap: jueony_editor_native::PageLength) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 설정하세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| preview.apply_section_columns(count, gap));
-    }
-
-    fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
-        if command != ClipboardCommand::Cut && self.cell_view_active()
-            && !(command == ClipboardCommand::Copy && self.preview.borrow().selected_whole_table_for_copy().is_some())
-        {
-            return;
-        }
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        if command == ClipboardCommand::Paste {
-            if let Some(text) = self.scripted_paste.get() {
-                self.run_edit_key(hwnd, |preview| {
-                    preview.clipboard(command, &mut body_span_paste_test::ScriptedClipboard(text));
-                });
-                return;
-            }
-        }
-        self.run_edit_key(hwnd, |preview| {
-            let tab = self.active_document_tab();
-            preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
-        });
-    }
-
-    fn select_all_body(&self, hwnd: HWND) {
-        if unsafe { GetFocus() } != hwnd || self.file_prompt.get() || self.tsf_is_composing()
-            || self.paint_error.get().is_some() || !self.document_read_input_ready()
-            || self.group_text_highlight.borrow().is_some()
-        {
-            return;
-        }
-        let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
-        if !preview.select_all_body() {
-            return;
-        }
-        self.sync_active_tsf(&mut preview);
-        drop(preview);
-        self.cancel_text_drag(hwnd);
-        invalidate(hwnd);
-    }
-
     fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {
         let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
@@ -6849,6 +5534,7 @@ impl WindowState {
             preview.read_only_footnote_dialog_text(version, address).is_some()
                 || self.active_document_allows_cell_edit()
         }));
+        self.refresh_hangul_edit_items(menu, preview.as_deref());
         true
     }
 
@@ -6862,6 +5548,7 @@ impl WindowState {
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 셀 범위를 선택하세요. 직사각형에서는 각 행의 왼쪽 두 셀을 사용합니다."),
             TableFillKind::Dates(_) => (w!("날짜 채우기"), "행·열은 선택을 시작한 셀에서, 직사각형은 각 행의 왼쪽 셀에서 날짜를 읽습니다. 날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다."),
+            TableFillKind::Copies => (w!("같은 값 채우기"), "행·열은 선택을 시작한 셀의 글자를, 직사각형은 각 행의 왼쪽 셀 글자를 나머지 셀에 복사합니다. 기준 셀은 한 문단의 일반 글자여야 합니다."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {
             return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
@@ -6957,7 +5644,7 @@ impl WindowState {
             TableFillKind::Dates(TableDateStep::Days(amount)) => format!("간격 {amount}일 · "),
             TableFillKind::Dates(TableDateStep::Months(amount)) => format!("간격 {amount}개월 · "),
             TableFillKind::Dates(TableDateStep::Years(amount)) => format!("간격 {amount}년 · "),
-            TableFillKind::Integers => String::new(),
+            TableFillKind::Integers | TableFillKind::Copies => String::new(),
         };
         let question: Vec<_> = format!("{interval}대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
             .encode_utf16().chain([0]).collect();
@@ -7079,132 +5766,6 @@ impl WindowState {
         invalidate(hwnd);
     }
 
-    fn import_docx_copy(&self, hwnd: HWND) {
-        use jueony_editor_native::docx_copy::{self, DocxCopyError, Reviewed};
-        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
-            let Some(source) = file_dialog::open_docx_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let review = Reviewed::load(&source).map_err(docx_copy_message)?;
-            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let losses = review.detailed_losses().join("\n");
-            let message = format!(
-                "원본: {}\n새 HWPX 사본: {}\n본문 문단: {}\n원본 SHA-256: {}\n\n{}\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
-                source.display(), target.display(), review.paragraph_count(), review.source_hash(), losses,
-            );
-            let approve = || confirm_text_import(hwnd, w!("Word 텍스트 사본 검토"), &message);
-            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            let approve = || match window_tabs_test::DOCX_APPROVAL.take() {
-                Some(decide) => decide(&source, &target, &message),
-                None => approve(),
-            };
-            if !approve() { return Ok(None); }
-            docx_copy::save(&source, &target, review.source_hash()).map_err(docx_copy_message)?;
-            Ok(Some(target))
-        })();
-        self.finish_text_import(hwnd, result);
-
-        fn docx_copy_message(error: DocxCopyError) -> String {
-            match error {
-                DocxCopyError::InvalidSource => "일반 DOCX 파일을 선택하세요.".into(),
-                DocxCopyError::InvalidDocumentTarget => "새 HWPX 파일 경로를 선택하세요.".into(),
-                DocxCopyError::Import(message) => message.into(),
-                DocxCopyError::SourceChanged => "검토 후 원본이 변경되었습니다. 다시 가져오기를 시작하세요.".into(),
-                DocxCopyError::Edit(_) => "DOCX 본문을 HWPX 사본으로 옮기지 못했습니다.".into(),
-                DocxCopyError::SaveCopy(error) => file_error_message(error).into(),
-            }
-        }
-    }
-
-    fn import_pdf_copy(&self, hwnd: HWND) {
-        use jueony_editor_native::pdf_copy::{self, PdfCopyError, Reviewed};
-        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
-            let Some(source) = file_dialog::open_pdf_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let review = Reviewed::load(&source).map_err(pdf_message)?;
-            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let empty = if review.empty_pages().is_empty() {
-                "없음".into()
-            } else {
-                review.empty_pages().iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
-            };
-            let message = format!(
-                "원본: {}\n새 HWPX 사본: {}\n원본 쪽 수: {}\n추출할 수 있는 텍스트가 없는 쪽: {}\n원본 SHA-256: {}\n추출 계획 SHA-256: {}\n\n텍스트만 Poppler의 추출 순서로 가져옵니다. 원본의 읽기 순서와 다를 수 있습니다.\n배치, 서식, 표, 단, 이미지, 링크, 양식 및 주석은 보존되지 않습니다.\nOCR은 수행하지 않습니다. 텍스트가 없는 쪽은 빈 쪽으로 표시됩니다.\n원본 쪽 시작에 쪽 나눔을 넣으며, 텍스트가 추가 쪽으로 이어질 수 있습니다.\n\n이 손실을 승인하고 새 사본을 저장하시겠습니까?",
-                source.display(), target.display(), review.page_count(), empty, review.source_hash(), review.plan_hash(),
-            );
-            let approve = || confirm_text_import(hwnd, w!("PDF 텍스트 사본 검토"), &message);
-            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            let approve = || match window_pdf_copy_test::PDF_APPROVAL.take() {
-                Some(decide) => decide(&source, &target, &message),
-                None => approve(),
-            };
-            if !approve() { return Ok(None); }
-            pdf_copy::save(&source, &target, review.plan_hash()).map_err(pdf_message)?;
-            Ok(Some(target))
-        })();
-        self.finish_text_import(hwnd, result);
-
-        fn pdf_message(error: PdfCopyError) -> String {
-            match error {
-                PdfCopyError::InvalidSource => "일반 PDF 파일을 선택하세요.".into(),
-                PdfCopyError::InvalidDocumentTarget => "새 HWPX 파일 경로를 선택하세요.".into(),
-                PdfCopyError::Import(pdf_copy::NO_EXTRACTABLE_TEXT) =>
-                    "추출할 텍스트가 없습니다. 파일 메뉴에서 ‘스캔 PDF 한 쪽을 OCR로 가져오기…’를 선택하세요.".into(),
-                PdfCopyError::Import(message) => message.into(),
-                PdfCopyError::SourceChanged => "검토 후 원본 또는 추출 계획이 변경되었습니다. 다시 가져오기를 시작하세요.".into(),
-                PdfCopyError::Edit(_) => "PDF 텍스트를 HWPX 사본으로 옮기지 못했습니다.".into(),
-                PdfCopyError::SaveCopy(error) => file_error_message(error).into(),
-            }
-        }
-    }
-
-    fn import_pdf_ocr_copy(&self, hwnd: HWND) {
-        use crate::pdf_ocr_copy_dialog::{self, ImportError};
-        let result = (|| -> std::result::Result<Option<PathBuf>, String> {
-            let Some(source) = file_dialog::open_pdf_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let Some(selection) = crate::story_dialog::edit_single_line(
-                hwnd, "PDF OCR 쪽과 언어", "쪽 번호와 설치된 OCR 언어를 입력하세요 (예: 1 ko).", "",
-            ).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let mut fields = selection.split_whitespace();
-            let (Some(page), Some(language), None) = (fields.next(), fields.next(), fields.next()) else {
-                return Err("쪽 번호와 설치된 OCR 언어 태그를 입력하세요.".into());
-            };
-            let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
-            };
-            let saved = pdf_ocr_copy_dialog::import(hwnd, &source, &target, page, language)
-                .map_err(|error| match error {
-                    ImportError::Window(message) => message.into(),
-                    ImportError::Worker(message) => format!("PDF OCR: {message}"),
-                })?;
-            Ok(saved.then_some(target))
-        })();
-        self.finish_text_import(hwnd, result);
-    }
-
-    fn finish_text_import(&self, hwnd: HWND, result: std::result::Result<Option<PathBuf>, String>) {
-        match result {
-            Ok(Some(target)) => {
-                if self.create_document_tab(hwnd, Some(target)) {
-                    self.record_recent_document(hwnd);
-                } else {
-                    self.set_notice(hwnd, "HWPX 사본을 저장했지만 새 탭에서 열지 못했습니다.");
-                }
-            }
-            Ok(None) => {}
-            Err(message) => self.set_notice(hwnd, message),
-        }
-    }
-
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
         if command == FileCommand::EditTextBox && self.group_text_highlight.borrow().is_some() {
             return self.edit_selected_group_text_line(hwnd);
@@ -7245,6 +5806,7 @@ impl WindowState {
             FileCommand::OpenReviewBundleAttachment => self.open_business_review_bundle(hwnd, true),
             FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
             FileCommand::FillBodyFormFields => self.fill_body_form_fields(hwnd),
+            FileCommand::BusinessTemplates => self.open_business_templates(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),
@@ -7350,98 +5912,6 @@ impl WindowState {
         }
     }
 
-    fn open_file(&self, hwnd: HWND) {
-        self.open_file_with_picker(hwnd, file_dialog::open_document);
-    }
-
-    fn open_file_with_picker(
-        &self, hwnd: HWND,
-        select: impl FnOnce(HWND) -> std::result::Result<Option<PathBuf>, file_dialog::FileDialogError>,
-    ) {
-        let tab = self.active_document_tab();
-        let version = self.preview.borrow().document_version();
-        let path = match select(hwnd) {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
-            self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
-            return;
-        }
-        use jueony_editor_native::PreparedFileOpen;
-        let prepared = self.preview.borrow().prepare_file_open(path);
-        match prepared {
-            Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
-            Ok(PreparedFileOpen::Plain(selected)) => {
-                if !self.confirm_document_change(hwnd) {
-                    return;
-                }
-                if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
-                    return self.set_notice(hwnd, "열기 확인 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
-                }
-                let result = self.document_file_session().attach_prepared_file(selected, self.document_viewport(hwnd));
-                if result == Err(FileError::ExternalChange) {
-                    show_file_error(hwnd, "열기 확인 중 선택한 파일이 변경되었습니다. 파일을 다시 선택하세요.");
-                } else {
-                    self.finish_open_document(hwnd, result);
-                }
-            }
-            Err(error) => show_file_error(hwnd, file_error_message(error)),
-        }
-    }
-
-    fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
-        use crate::model_dialog::ProtectedOpenAction;
-        let input = match crate::model_dialog::collect_open_password(hwnd) {
-            Ok(Some(ProtectedOpenAction::Authenticate(input))) => input,
-            Ok(Some(ProtectedOpenAction::ChangePassword)) => return self.change_protected_original_password(hwnd, selected),
-            Ok(Some(ProtectedOpenAction::UnprotectedCopy)) => return self.save_unprotected_copy(hwnd, selected),
-            Ok(None) => return,
-            Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
-        };
-        if input.edit_copy {
-            self.edit_protected_file_copy(hwnd, selected, input.password);
-            return;
-        }
-        if let Some(number) = input.preview {
-            let page = selected.authenticate_page(input.password.as_slice(), number);
-            drop(input);
-            match page {
-                Ok(page) => {
-                    if let Err(error) = crate::model_dialog::show_protected_first_page(hwnd, &page) {
-                        show_file_error(hwnd, file_error_message(error));
-                    }
-                }
-                Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
-                    show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
-                Err(FileError::Document(jueony_editor_native::DocumentError::InvalidPageRange)) =>
-                    show_file_error(hwnd, "요청한 쪽이 문서 범위를 벗어났습니다. 1쪽부터 문서의 마지막 쪽까지 선택하세요."),
-                Err(error) => show_file_error(hwnd, file_error_message(error)),
-            }
-            return;
-        }
-        let session = selected.authenticate(input.password.as_slice());
-        drop(input);
-        let session = match session {
-            Ok(session) => session,
-            Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
-                return show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let pages = match session.page_count() {
-            Ok(pages) => pages,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let format = match session.format() {
-            jueony_editor_native::DocumentFormat::Hwp => "HWP",
-            jueony_editor_native::DocumentFormat::Hwpx => "HWPX",
-        };
-        let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
-            .encode_utf16().chain([0]).collect();
-        unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
-    }
-
     fn open_chat_history(&self, hwnd: HWND) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             let session = WorkspaceSession::existing(workspace_session_fixture())?;
@@ -7452,427 +5922,6 @@ impl WindowState {
         })();
         if let Err(error) = result {
             self.set_notice(hwnd, error.to_string());
-        }
-    }
-
-    fn show_cell_audit(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        self.cancel_text_drag(hwnd);
-        let tab = self.active_document_tab();
-        let source = self.preview.borrow().audit_source();
-        let audit = self.preview.borrow().current_cell_audit();
-        let (checked, report) = match audit {
-            Ok(audit) => audit,
-            Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
-        };
-        if report.issues.is_empty() && report.right_captions.is_empty() && report.right_text_boxes.is_empty() {
-            return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
-        }
-        match audit_dialog::choose(hwnd, &report) {
-            Ok(Some(index)) => {
-                if tab != self.active_document_tab() {
-                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
-                }
-                use jueony_editor_native::layout_audit::projected_cells::Kind;
-                let repeated_title = report.issues.get(index).filter(|issue| matches!(issue.kind, Kind::RepeatedTitleOutside { .. }));
-                if repeated_title.is_some() || index >= report.issues.len() {
-                    let row = index.saturating_sub(report.issues.len());
-                    let (target, notice) = if let Some(issue) = repeated_title {
-                        (self.preview.borrow().repeated_title_audit_point(&checked, &source, issue),
-                            "이 쪽의 반복 제목행 시작 위치를 표시했습니다.")
-                    } else if let Some(caption) = report.right_captions.get(row) {
-                        (self.preview.borrow().caption_audit_point(&checked, &source, caption),
-                            "오른쪽 표 캡션의 시작 위치로 이동했습니다.")
-                    } else {
-                        let text_box = &report.right_text_boxes[row - report.right_captions.len()];
-                        (self.preview.borrow().text_box_audit_point(&checked, &source, text_box),
-                            "글상자의 시작 위치로 이동했습니다.")
-                    };
-                    let Some(((x, y), size)) = target.zip(self.document_client_size(hwnd)) else {
-                        return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
-                    };
-                    let scale = 96.0 / dpi(hwnd) as f32;
-                    let width = size.width as f32 * scale;
-                    let height = size.height.saturating_sub(self.tab_height.get()) as f32 * scale;
-                    let mut view = self.view.get();
-                    if !view.reveal_page_point(x, y, width, height, self.preview.borrow().sheet()) {
-                        return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
-                    }
-                    self.view.set(view);
-                    self.set_notice(hwnd, notice);
-                    return;
-                }
-                if !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
-                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
-                }
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                invalidate(hwnd);
-            }
-            Ok(None) => {}
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
-    }
-
-    fn compare_document(&self, hwnd: HWND) {
-        let tab = self.active_document_tab();
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        let selected = comparison_test::PICKER_RESULT.take().map_or_else(|| file_dialog::open_document(hwnd), Ok);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests")))]
-        let selected = file_dialog::open_document(hwnd);
-        let path = match selected {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        if self.active_document_tab() != tab {
-            return self.set_notice(hwnd, "비교를 시작한 문서가 바뀌었습니다.");
-        }
-        let mut other = jueony_editor_native::open();
-        let version = match other.open_file(path) {
-            Ok(version) => version,
-            Err(error) => return self.set_notice(hwnd, file_error_message(error)),
-        };
-        let _ = self.show_open_document_comparison(hwnd, tab, &other, version, None, None, || true);
-    }
-
-    fn show_open_document_comparison(
-        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
-        other: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
-        other_name: Option<&str>,
-        restore_requested: Option<&Cell<bool>>,
-        scope_is_current: impl FnOnce() -> bool,
-    ) -> Option<jueony_editor_native::document_compare::DocumentComparison> {
-        let compared = self.preview.borrow().compare_body(other, version);
-        let compared = match compared {
-            Ok(compared) => compared,
-            Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
-        };
-        let (mut before, mut after) = comparison_text(&compared);
-        if let Some(name) = other_name {
-            after = crate::model_dialog::comparison_heading(name, &after);
-        }
-        let mut targets = comparison_targets(&compared);
-        let visible: Vec<_> = self.preview.borrow().comparison_target_visibility(&compared,
-            targets.iter().map(|(selection, _)| *selection)).collect();
-        if visible.contains(&false) {
-            before.push_str("\n\n이동할 위치가 확인되지 않은 병합 셀은 주소만 표시합니다.");
-        }
-        let mut visible = visible.into_iter();
-        targets.retain(|_| visible.next() == Some(true));
-        let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
-        let index = match show_document_comparison(hwnd, &before, &after, &labels, restore_requested.is_some()) {
-            Ok((_, crate::model_dialog::SavedComparisonAction::RestoreCompared)) => {
-                if let Some(requested) = restore_requested {
-                    requested.set(true);
-                }
-                return None;
-            }
-            Ok((Some(index), _)) => index,
-            Ok((None, _)) => return scope_is_current().then_some(compared),
-            Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
-        };
-        if self.active_document_tab() != tab || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
-            || self.active_document_tab() != tab || !scope_is_current()
-        {
-            self.set_notice(hwnd, "비교를 시작한 문서의 위치를 확인할 수 없습니다.");
-            return None;
-        }
-        let &(selection, _) = targets.get(index)?;
-        let rect = self.preview.borrow_mut().follow_comparison(&compared, other, selection);
-        let Some(bounds) = rect else {
-            self.set_notice(hwnd, "현재 문서에서 비교 위치를 확인할 수 없습니다.");
-            return None;
-        };
-        self.sync_active_tsf(&mut self.preview.borrow_mut());
-        self.reveal_search_match(hwnd, bounds[0].page_index, bounds);
-        invalidate(hwnd);
-        Some(compared)
-    }
-
-    fn inspect_selected_equation(&self, hwnd: HWND) {
-        let equation = self.preview.borrow().selected_equation().cloned();
-        let Some(equation) = equation else {
-            return self.set_notice(hwnd, "본문 직속 수식을 선택하세요.");
-        };
-        self.inspect_equation(hwnd, &equation);
-    }
-
-    fn visible_selected_rectangle(&self, hwnd: HWND, preview: &Preview) -> Option<jueony_editor_native::PageBasicRectangle> {
-        let (rectangle, (x, y)) = preview.selected_rectangle()?;
-        let size = self.document_client_size(hwnd)?;
-        let scale = 96.0 / dpi(hwnd) as f32;
-        let width = size.width as f32 * scale;
-        let height = size.height.checked_sub(self.tab_height.get())? as f32 * scale;
-        let page = self.view.get().page(width, height, preview.sheet());
-        let x = page.left + x as f32 * page.zoom;
-        let y = page.top + y as f32 * page.zoom;
-        (x >= page.left.max(0.0) && x < page.right.min(width)
-            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::page::STATUS_HEIGHT))
-            .then_some(rectangle)
-    }
-
-    fn inspect_selected_rectangle(&self, hwnd: HWND) {
-        let Some(rectangle) = self.visible_selected_rectangle(hwnd, &self.preview.borrow()) else {
-            return;
-        };
-        let tab = self.active_document_tab();
-        let selection = self.preview.borrow().rectangle_selection(rectangle);
-        let Ok(selection) = selection else {
-            let bounds = rectangle.bounds;
-            let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
-                bounds.x, bounds.y, bounds.width, bounds.height);
-            if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
-                self.set_notice(hwnd, error.to_string());
-            }
-            return;
-        };
-        let (width, height) = selection.size();
-        let original = format!("{}, {}", width.0, height.0);
-        let edited = match crate::story_dialog::edit_single_line(
-            hwnd, "선택 사각형 정보", "너비, 높이 (HWPUNIT)", &original,
-        ) {
-            Ok(Some(text)) => text,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let size = edited.split_once(',').and_then(|(width, height)| {
-            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
-        });
-        let Some((new_width, new_height)) = size else {
-            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분한 정수로 입력하세요.");
-        };
-        if tab != self.active_document_tab()
-            || self.visible_selected_rectangle(hwnd, &self.preview.borrow()) != Some(rectangle)
-        {
-            return self.set_notice(hwnd, "선택한 사각형이 바뀌어 크기를 적용하지 않았습니다.");
-        }
-        use jueony_editor_native::{PageLength, RectangleAxis};
-        let mut preview = self.preview.borrow_mut();
-        let result = match (new_width != width.0, new_height != height.0) {
-            (true, false) => preview.resize_rectangle_axis(selection, RectangleAxis::Width, PageLength(new_width)),
-            (false, true) => preview.resize_rectangle_axis(selection, RectangleAxis::Height, PageLength(new_height)),
-            (false, false) => return,
-            (true, true) => preview.resize_rectangle(selection, (PageLength(new_width), PageLength(new_height))),
-        };
-        drop(preview);
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 사각형이 바뀌어 크기를 적용하지 않았습니다."),
-            Err(_) => self.set_notice(hwnd, "선택한 사각형의 크기를 변경할 수 없습니다."),
-        }
-    }
-
-    fn edit_selected_picture_size(&self, hwnd: HWND) {
-        let tab = self.active_document_tab();
-        let placement = self.preview.borrow().picture_placement_for_edit();
-        if let Some(placement) = placement {
-            self.run_picture_placement_dialog(hwnd, tab, |preview| preview.apply_inline_placement(placement));
-            return;
-        }
-        let capture = self.preview.borrow().picture_resize_for_edit();
-        let Ok(capture) = capture else {
-            return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
-        };
-        self.run_picture_resize_dialog(hwnd, tab, capture, |preview, size| preview.apply_picture_resize(capture, size));
-    }
-
-    fn run_picture_placement_dialog(
-        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
-        apply: impl FnOnce(&mut Preview) -> std::result::Result<bool, DocumentError>,
-    ) {
-        use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
-        let choice = unsafe {
-            MessageBoxW(Some(hwnd), w!("선택한 PNG를 기존 본문 위치에서 글자처럼 취급할까요?"),
-                w!("그림 크기 속성 · 배치"), MB_OKCANCEL)
-        };
-        if choice != IDOK { return; }
-        if tab != self.active_document_tab() {
-            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 배치를 적용하지 않았습니다.");
-        }
-        let result = apply(&mut self.preview.borrow_mut());
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 배치를 적용하지 않았습니다."),
-            Err(_) => self.set_notice(hwnd, "선택한 그림을 글자처럼 배치할 수 없습니다."),
-        }
-    }
-
-    fn run_picture_resize_dialog(
-        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>, capture: crate::preview::PictureResize,
-        apply: impl FnOnce(&mut Preview, (jueony_editor_native::PageLength, jueony_editor_native::PageLength))
-            -> std::result::Result<bool, DocumentError>,
-    ) {
-        let (width, height) = capture.size;
-        let original = format!("{}, {}", width.0, height.0);
-        let edited = match crate::story_dialog::edit_single_line(
-            hwnd, "그림 크기 속성", "너비, 높이 (HWPUNIT, 1/7200인치)", &original,
-        ) {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let size = edited.split_once(',').and_then(|(width, height)| {
-            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
-        });
-        let Some((width, height)) = size.filter(|(width, height)| *width > 0 && *height > 0) else {
-            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분해 양의 정수로 입력하세요.");
-        };
-        if tab != self.active_document_tab() {
-            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 크기를 적용하지 않았습니다.");
-        }
-        let result = apply(&mut self.preview.borrow_mut(),
-            (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)));
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
-            Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
-        }
-    }
-
-    fn edit_selected_group_text_line(&self, hwnd: HWND) {
-        let tab_epoch = self.manual_model_tab_epoch.get();
-        let Some((selected, hit, original)) = self.selected_group_text_box_view(hwnd, &self.preview.borrow())
-            .filter(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())
-            .filter(|_| self.active_document_allows_cell_edit())
-        else {
-            return self.set_notice(hwnd, "편집할 수 있는 그룹 안의 한 줄 글상자를 선택하세요.");
-        };
-        let Ok(source) = self.preview.borrow().view_source() else {
-            return self.set_notice(hwnd, "그룹 글상자의 원본 파일을 확인할 수 없습니다.");
-        };
-        let Some(workspace) = self.model_workspace_environment() else {
-            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
-        };
-        let owner = self.preview.borrow().story_view_owner();
-        let is_current = || {
-            if unsafe { GetFocus() } != hwnd || self.manual_model_tab_epoch.get() != tab_epoch
-                || !self.active_document_allows_cell_edit()
-            {
-                return false;
-            }
-            // Owned dialogs clear the old paint receipt when the editor loses focus.
-            invalidate(hwnd);
-            let _ = unsafe { UpdateWindow(hwnd) };
-            let preview = self.preview.borrow();
-            self.manual_model_tab_epoch.get() == tab_epoch
-                && self.model_workspace_environment().as_ref() == Some(&workspace)
-                && Arc::ptr_eq(&owner, &preview.story_view_owner())
-                && self.group_paint_frame.get() == Some(selected.frame)
-                && self.current_group_frame(hwnd, &preview) == Some(selected.frame)
-                && preview.view_source().as_ref() == Ok(&source)
-                && !self.model_session.has_request() && !self.model_session.has_review()
-                && self.group_text_highlight.borrow().as_ref().is_none_or(|current| {
-                    current.frame == selected.frame && current.point == selected.point
-                        && current.hit == selected.hit && !current.root_selected
-                })
-                && preview.direct_group_text_view(selected.point.0, selected.point.1).as_ref()
-                    .is_some_and(|(current, text)| current == &hit && text == &original)
-        };
-
-        self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(
-            hwnd, "그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original,
-        );
-        self.file_prompt.set(false);
-        let replacement = match input {
-            Ok(Some(text)) if text != original => text,
-            Ok(_) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        if !is_current() {
-            return self.set_notice(hwnd, "원본이나 선택이 바뀌어 편집을 적용하지 않았습니다.");
-        }
-        let staged = self.preview.borrow_mut().replace_group_text_line(
-            selected.point, &hit, &original, &replacement, true,
-        );
-        if staged != Ok(true) {
-            return self.set_notice(hwnd, "같은 형식의 사본에서 글상자 변경을 확인할 수 없습니다.");
-        }
-
-        let question: Vec<_> = format!("이 그룹 글상자의 한 줄을 바꿀까요?\n\n기존: {original}\n변경: {replacement}")
-            .encode_utf16().chain([0]).collect();
-        self.file_prompt.set(true);
-        let approved = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("그룹 글상자 편집 확인"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        };
-        self.file_prompt.set(false);
-        if approved != IDYES {
-            return;
-        }
-        if !is_current() {
-            return self.set_notice(hwnd, "원본이나 선택이 바뀌어 편집을 적용하지 않았습니다.");
-        }
-        let result = self.preview.borrow_mut().replace_group_text_line(
-            selected.point, &hit, &original, &replacement, false,
-        );
-        match result {
-            Ok(true) => {
-                self.clear_group_text_highlight();
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "그룹 글상자에 변경을 적용할 수 없습니다."),
-        }
-    }
-
-    fn edit_selected_text_box(&self, hwnd: HWND) {
-        let tab = self.active_document_tab();
-        let capture = self.preview.borrow().selected_text_box_for_edit();
-        let Ok(capture) = capture else {
-            return self.set_notice(hwnd, "편집할 본문 글상자를 선택하세요.");
-        };
-        let owner = self.preview.borrow().story_view_owner();
-        let can_restore = self.preview.borrow().saved_text_box_view_matches(&capture);
-        let opened = can_restore.then(|| self.open_text_box_view(capture.owner(), &capture.original)).flatten();
-        let initial_range = opened.as_ref().and_then(|view| view.range)
-            .or_else(|| self.preview.borrow().draft_text_box_range(&capture));
-        let (edited, range) = match crate::story_dialog::edit_text_box(
-            hwnd, &capture.original, initial_range, can_restore,
-        ) {
-            Ok(result) => result,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        if tab != self.active_document_tab() || !Arc::ptr_eq(&owner, &self.preview.borrow().story_view_owner()) {
-            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 글상자 편집을 적용하지 않았습니다.");
-        }
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(edited) = edited else { return };
-        if edited == capture.original
-            && let (Some(opened), Some(range)) = (opened, range)
-            && self.preview.borrow().saved_text_box_view_matches(&capture)
-        {
-            self.persist_text_box_view(opened, capture.owner(), &capture.original, range);
-        }
-        let box_owner = capture.owner();
-        let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
-        match result {
-            Ok(true) => {
-                let mut preview = self.preview.borrow_mut();
-                if can_restore && let Some(range) = range {
-                    preview.remember_draft_text_box(box_owner, range);
-                }
-                self.sync_active_tsf(&mut preview);
-                drop(preview);
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "선택한 글상자에 변경을 적용할 수 없습니다."),
         }
     }
 
@@ -7913,153 +5962,6 @@ impl WindowState {
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
             Err(_) if first => self.set_notice(hwnd, "표 캡션 첫 문단의 한 글자 변경을 적용할 수 없습니다."),
             Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
-        }
-    }
-
-    fn find_body_memo(&self, hwnd: HWND) {
-        let source = self.preview.borrow().body_insertion();
-        let Ok(source) = source else {
-            return self.set_notice(hwnd, "본문에 캐럿을 놓고 메모를 찾으세요.");
-        };
-        let query = crate::story_dialog::edit_single_line(
-            hwnd, "본문 메모 찾기", "메모 내용 또는 작성자에 포함된 텍스트", "",
-        );
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        match query {
-            Ok(Some(query)) if !query.trim().is_empty() => {
-                if self.preview.borrow().body_insertion() != Ok(source) {
-                    return self.set_notice(hwnd, "본문 위치가 바뀌어 메모 찾기를 적용할 수 없습니다.");
-                }
-                self.navigate_body_memo(hwnd, Some(&query), true);
-            }
-            Ok(Some(_)) => self.set_notice(hwnd, "찾을 메모 내용이나 작성자를 입력하세요."),
-            Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "메모 찾기 창을 열 수 없습니다."),
-        }
-    }
-
-    fn navigate_body_memo(&self, hwnd: HWND, query: Option<&str>, forward: bool) {
-        let result = self.preview.borrow_mut().navigate_body_memo(query, forward);
-        match result {
-            Ok(Some(bounds)) => {
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.reveal_search_match(hwnd, bounds.page_index, [bounds; 2]);
-                self.refresh_file_view(hwnd);
-            }
-            Ok(None) => self.set_notice(hwnd, match query {
-                Some(_) => "일치하는 본문 메모가 없습니다.",
-                None if forward => "다음 본문 메모가 없습니다.",
-                None => "이전 본문 메모가 없습니다.",
-            }),
-            Err(_) => self.set_notice(hwnd, "본문 메모의 위치를 하나로 확인할 수 없습니다."),
-        }
-    }
-
-    fn add_note(&self, hwnd: HWND, kind: BodyNoteKind) {
-        if !self.active_document_allows_cell_edit() {
-            return;
-        }
-        let result = self.preview.borrow_mut().add_note(kind);
-        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
-        match result {
-            Ok(()) => {
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, format!("현재 본문 위치에 {name}를 넣을 수 없습니다. 본문 캐럿 위치와 문단 스타일을 확인하세요.")),
-        }
-    }
-
-    fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
-        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
-        let result = self.preview.borrow_mut().move_between_notes(kind, forward);
-        match result {
-            Ok(true) => {
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {
-                let boundary = if forward { "마지막" } else { "첫" };
-                self.set_notice(hwnd, format!("{boundary} {name}입니다."));
-            }
-            Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
-        }
-    }
-
-    fn view_body_endnote(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote);
-        let text = match captured {
-            Ok(Some((_, _, text))) => text,
-            Ok(None) => return self.set_notice(hwnd, "볼 본문 미주 표시 위치에 캐럿을 놓으세요."),
-            Err(_) => return self.set_notice(hwnd, "현재 위치의 미주를 하나로 확인할 수 없습니다."),
-        };
-        let result = crate::story_dialog::inspect_text(
-            hwnd, "본문 미주 첫 문단 보기", "캐럿 위치의 본문 미주", &text,
-        );
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        if result.is_err() {
-            self.set_notice(hwnd, "본문 미주 보기 창을 열 수 없습니다.");
-        }
-    }
-
-    fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
-        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
-        let tab = self.active_document_tab();
-        if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, "보호된 문서에서는 본문 미주를 편집할 수 없습니다.");
-        }
-        let captured = self.preview.borrow().body_note_for_edit(kind);
-        let (version, address, original) = match captured {
-            Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
-            Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
-        };
-        use crate::preview::ReadOnlyFootnoteDialog;
-        let view = self.preview.borrow().read_only_footnote_dialog_text(version, address);
-        match view {
-            Some(ReadOnlyFootnoteDialog::Two(text)) => return self.view_paragraph_footnote::<2>(hwnd, version, address, &text),
-            Some(ReadOnlyFootnoteDialog::Three(text)) => return self.view_paragraph_footnote::<3>(hwnd, version, address, &text),
-            Some(ReadOnlyFootnoteDialog::Four(text)) => return self.view_paragraph_footnote::<4>(hwnd, version, address, &text),
-            Some(ReadOnlyFootnoteDialog::Extended(text)) => return self.view_paragraph_footnote::<0>(hwnd, version, address, &text),
-            None => {}
-        }
-        if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
-        }
-        let opened = self.open_body_note_view(version, address);
-        let edited = crate::story_dialog::edit_tracked_single_line(
-            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
-            opened.as_ref().map(|view| view.range),
-        );
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let (edited, range) = match edited {
-            Ok(result) => result,
-            Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
-        };
-        if self.active_document_tab() != tab {
-            return self.set_notice(hwnd, format!("본문 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
-        }
-        if let (Some(opened), Some(range)) = (opened, range) {
-            self.persist_body_note_view(opened, version, address, range);
-        }
-        let Some(edited) = edited else { return };
-        if !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, format!("보호된 문서에서는 본문 {name}를 편집할 수 없습니다."));
-        }
-        let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
         }
     }
 
@@ -8116,307 +6018,6 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
-        }
-    }
-
-    fn navigate_bookmark(&self, hwnd: HWND, mode: crate::preview::BookmarkNavigation) {
-        use crate::preview::BookmarkNavigation;
-
-        let result = match mode {
-            BookmarkNavigation::Named => {
-                let owner = self.preview.borrow().bookmark_navigation_owner();
-                let name = crate::story_dialog::edit_single_line(hwnd, "책갈피 이름으로 이동", "찾을 책갈피 이름", "");
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                match name {
-                    Ok(Some(name)) => self.preview.borrow_mut().navigate_to_named_bookmark(owner, &name),
-                    Ok(None) => return,
-                    Err(_) => return self.set_notice(hwnd, "책갈피 이동 창을 열 수 없습니다."),
-                }
-            }
-            BookmarkNavigation::Adjacent { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, false),
-            BookmarkNavigation::History { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, true),
-        };
-        match result {
-            Ok(true) => {
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => self.set_notice(hwnd, "이동할 책갈피가 없습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 문서에서 하나의 본문 책갈피 위치를 확인할 수 없습니다."),
-        }
-    }
-
-    fn add_body_bookmark(&self, hwnd: HWND) {
-        let (owner, target) = {
-            let preview = self.preview.borrow();
-            (preview.bookmark_navigation_owner(), preview.body_insertion())
-        };
-        let Ok((_, at)) = target else {
-            return self.set_notice(hwnd, "책갈피를 추가할 본문 위치에 캐럿을 놓으세요.");
-        };
-        let name = crate::story_dialog::edit_single_line(
-            hwnd, "책갈피 추가", "현재 본문 위치에 넣을 책갈피 이름", "",
-        );
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let name = match name {
-            Ok(Some(name)) => name,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "책갈피 추가 창을 열 수 없습니다."),
-        };
-        let result = self.preview.borrow_mut().add_body_bookmark(owner, at, &name);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 이 책갈피를 추가할 수 없습니다."),
-        }
-    }
-
-    fn delete_body_bookmark(&self, hwnd: HWND) {
-        let (owner, target) = {
-            let preview = self.preview.borrow();
-            (preview.bookmark_navigation_owner(), preview.body_bookmark_at_caret())
-        };
-        let Ok(Some((_, bookmark))) = target else {
-            return self.set_notice(hwnd, "삭제할 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
-        };
-        let question: Vec<_> = format!("본문 책갈피 ‘{}’을 삭제할까요?", bookmark.name).encode_utf16().chain([0]).collect();
-        let answer = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("책갈피 삭제"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
-        };
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        if answer != IDYES {
-            return;
-        }
-        let result = self.preview.borrow_mut().delete_body_bookmark(owner, bookmark);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "현재 책갈피를 삭제할 수 없습니다."),
-        }
-    }
-
-    fn rename_body_bookmark(&self, hwnd: HWND) {
-        let (owner, target) = {
-            let preview = self.preview.borrow();
-            (preview.bookmark_navigation_owner(), preview.body_bookmark_at_caret())
-        };
-        let Ok(Some((_, bookmark))) = target else {
-            return self.set_notice(hwnd, "이름을 바꿀 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
-        };
-        let name = crate::story_dialog::edit_single_line(
-            hwnd, "책갈피 이름 바꾸기", "캐럿 위치의 본문 책갈피 이름에 적용", &bookmark.name,
-        );
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let name = match name {
-            Ok(Some(name)) => name,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "책갈피 이름 편집 창을 열 수 없습니다."),
-        };
-        let result = self.preview.borrow_mut().rename_body_bookmark(owner, bookmark, &name);
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 책갈피에 이 이름을 적용할 수 없습니다."),
-        }
-    }
-
-    fn delete_body_memo(&self, hwnd: HWND) {
-        let target = self.preview.borrow().body_memo_at_caret();
-        let Ok(Some((version, memo))) = target else {
-            return self.set_notice(hwnd, "삭제할 하나의 본문 메모 위치에 캐럿을 놓으세요.");
-        };
-        let answer = unsafe {
-            MessageBoxW(Some(hwnd), w!("캐럿 위치의 본문 메모를 삭제할까요?"), w!("메모 삭제"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
-        };
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        if answer != IDYES {
-            return;
-        }
-        let result = self.preview.borrow_mut().delete_body_memo(version, memo);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "현재 메모를 삭제할 수 없습니다."),
-        }
-    }
-
-    fn edit_body_memo(&self, hwnd: HWND) {
-        let target = self.preview.borrow().body_memo_at_caret();
-        let Ok(Some((version, memo))) = target else {
-            return self.set_notice(hwnd, "편집할 하나의 본문 메모 위치에 캐럿을 놓으세요.");
-        };
-        let text = crate::story_dialog::edit_single_line(hwnd, "본문 메모 편집", "캐럿 위치의 메모에 적용", &memo.text);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let text = match text {
-            Ok(Some(text)) => text,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "한 줄의 메모 편집 창을 열 수 없습니다."),
-        };
-        let result = self.preview.borrow_mut().update_body_memo(version, memo, &text);
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 메모에 이 내용을 적용할 수 없습니다."),
-        }
-    }
-
-    fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
-        let captured = self.preview.borrow().header_footer_for_edit(kind);
-        let (version, address, original) = match captured {
-            Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
-            Err(DocumentError::Unsupported) if self.view_two_paragraph_header_footer(hwnd, kind) => return,
-            Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
-        };
-        let owner = self.preview.borrow().story_view_owner();
-        let restored = self.restored_story_selection(address);
-        let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
-            restored.map(|selection| (selection.anchor, selection.focus))) {
-            Ok(result) => result,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let current = self.preview.borrow();
-        let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
-            && current.header_footer_for_edit(kind).ok().flatten().is_some_and(|(found_version, found_owner, found_text)| {
-                found_version == version && found_owner == address && found_text == original
-            });
-        drop(current);
-        if !same_target {
-            return self.set_notice(hwnd, "머리말·꼬리말 편집 대상이 변경되었습니다.");
-        }
-        let restored = restored.filter(|selection| self.restored_story_selection(address) == Some(*selection));
-        if edited.as_ref() == Some(&original) {
-            if let Some(range) = range {
-                self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
-            }
-        }
-        let result = edited.as_ref().map(|edited| {
-            self.preview.borrow_mut().apply_header_footer_text(version, address, &original, edited)
-        }).unwrap_or(Ok(false));
-        if let Some(selection) = restored {
-            if result.is_ok() {
-                self.preview.borrow_mut().return_from_story(selection.body_return);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-            }
-        }
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 변경을 적용할 수 없습니다."),
-        }
-    }
-
-    fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
-        let target = self.preview.borrow().header_footer_target();
-        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let question: Vec<_> = format!("현재 구역의 모든 쪽에 적용할 빈 {name}을 만들까요?").encode_utf16().chain([0]).collect();
-        let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 만들기"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        } == IDYES;
-        if !confirmed { return; }
-        let created = self.preview.borrow_mut().create_header_footer(target, kind);
-        match created {
-            Ok(()) => {
-                self.set_notice(hwnd, format!("{name}을 만들었습니다. 편집 메뉴에서 내용을 입력할 수 있습니다."));
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
-            Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
-        }
-    }
-
-    fn format_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, format: StoryFormat) {
-        let (action, already) = match format {
-            StoryFormat::Center => ("가운데 정렬할까요?", "이미 가운데 정렬되어 있습니다."),
-            StoryFormat::Bold => ("굵게 표시할까요?", "이미 굵게 표시되어 있습니다."),
-        };
-        let target = self.preview.borrow().header_footer_for_format(kind);
-        let Ok(Some(target)) = target else {
-            return self.set_notice(hwnd, "현재 쪽에는 서식을 적용할 단순 머리말 또는 꼬리말이 없습니다.");
-        };
-        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let pages = match target.address.pages {
-            HeaderFooterPages::All => "모든 쪽",
-            HeaderFooterPages::Odd => "홀수 쪽",
-            HeaderFooterPages::Even => "짝수 쪽",
-        };
-        let section = target.address.anchor.section + 1;
-        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 {action} 이 정의를 이어받는 쪽에도 반영됩니다.")
-            .encode_utf16().chain([0]).collect();
-        let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 서식"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        } == IDYES;
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        if !confirmed {
-            return;
-        }
-        let result = match format {
-            StoryFormat::Center => self.preview.borrow_mut().center_header_footer(target),
-            StoryFormat::Bold => self.preview.borrow_mut().bold_header_footer(target),
-        };
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => self.set_notice(hwnd, already),
-            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 서식을 적용할 수 없습니다."),
-        }
-    }
-
-    fn delete_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
-        let target = self.preview.borrow().header_footer_for_deletion(kind);
-        let Ok(Some(target)) = target else {
-            return self.set_notice(hwnd, "삭제하려면 정의가 있는 구역의 쪽을 표시하세요. 상속된 머리말·꼬리말은 이 위치에서 삭제할 수 없습니다.");
-        };
-        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let pages = match target.address.pages {
-            HeaderFooterPages::All => "모든 쪽",
-            HeaderFooterPages::Odd => "홀수 쪽",
-            HeaderFooterPages::Even => "짝수 쪽",
-        };
-        let section = target.address.anchor.section + 1;
-        let question: Vec<_> = format!("{section}구역의 {pages} {name} 정의를 삭제할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
-            .encode_utf16().chain([0]).collect();
-        let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 삭제"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
-        } == IDYES;
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        if !confirmed {
-            return;
-        }
-        let result = self.preview.borrow_mut().delete_header_footer(target);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 정의를 삭제할 수 없습니다."),
         }
     }
 
@@ -9308,6 +6909,11 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if saved.is_none() { "셀 세로 정렬을 바꾸고 업무에 기록했습니다." } else { "셀 세로 정렬 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecipeExtension(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    self.run_recipe_extension(hwnd, &mut workspaces, workspace, revision, &store, definition)
+                }
                 MacroLibraryAction::CellBoldRecording(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
@@ -9890,19 +7496,16 @@ impl WindowState {
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::BasicDraft(kind) => {
-                    use jueony_editor_native::{DocumentFormat, business_form::BasicDraft};
+                    use jueony_editor_native::{DocumentFormat, business_template::drafts};
                     let Some(input) = read_basic_draft_variables(hwnd, kind)?
                         else { return Ok(None) };
-                    let review = kind.preview(&input.variables)
+                    let review = drafts::review(kind, &input.variables)
                         .map_err(|error| match error {
                             jueony_editor_native::macro_replay::ReplayError::InvalidVariable(name) =>
                                 format!("필수 변수 {name}의 값을 확인하세요."),
                             _ => "기본 초안을 준비할 수 없습니다.".into(),
                         })?;
-                    let text = review.paragraph(jueony_editor_native::Paragraph { section: 0, index: 1 })
-                        .map_err(|_| "기본 초안 본문을 읽을 수 없습니다.")?;
-                    let rendered = format!("{}\n{text}", BasicDraft::NOTICE);
-                    if !confirm_form_copy(hwnd, "", &rendered)? {
+                    if !confirm_form_copy(hwnd, "", review.text())? {
                         return Ok(None);
                     }
                     let Some(output) = file_dialog::save_new_document(hwnd, DocumentFormat::Hwpx)
@@ -9920,7 +7523,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
                 | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
-                    use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
+                    use jueony_editor_native::business_template::{form_copy, form_link};
                     let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
@@ -9960,8 +7563,7 @@ impl WindowState {
                             RegisteredFormAction::Relink => {
                                 let Some(path) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                                     else { return Ok(None) };
-                                let form = BusinessFormTemplate::open(path).map_err(file_error_message)?;
-                                let binding = form.local_binding().map_err(file_error_message)?;
+                                let (form, binding) = form_link::inspect_candidate(path).map_err(file_error_message)?;
                                 if !crate::model_dialog::confirm_local_template_binding(
                                     hwnd, definition.name(), current.map(|value| value.path()), Some(binding.path()),
                                 )? { return Ok(None); }
@@ -9992,7 +7594,7 @@ impl WindowState {
                                 check_context(&mut workspaces)?;
                                 let preview = {
                                     let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
-                                    let template = BusinessFormTemplate::open_registered(binding)
+                                    let template = form_link::open_linked(binding)
                                         .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                                     let bytes = template.registered_view_bytes(binding).map_err(file_error_message)?;
                                     let name = binding.path().file_name().ok_or("등록 양식의 이름을 확인할 수 없습니다.")?
@@ -10012,14 +7614,14 @@ impl WindowState {
                     }
                     let (source_path, active_source, template) = if registered {
                         let binding = definition.local_template().ok_or("업무 정의에 사용할 양식을 먼저 등록하세요.")?;
-                        let template = BusinessFormTemplate::open_registered(binding)
+                        let template = form_link::open_linked(binding)
                             .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                         (binding.path().to_owned(), None, template)
                     } else if from_file {
                         let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                             else { return Ok(None) };
                         check_context(&mut workspaces)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, None, template)
                     } else {
                         let preview = self.preview.borrow();
@@ -10027,7 +7629,7 @@ impl WindowState {
                             return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
                         }
                         let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, Some((fingerprint, preview.preferred_format())), template)
                     };
                     let format = template.format();
@@ -10081,13 +7683,9 @@ impl WindowState {
                         check_active_source(&mut workspaces)?;
                         review.approve()
                     } else {
-                        let mut recipe = DocumentMacro::default();
-                        for name in input.variables.keys() {
-                            recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
-                        }
-                        recipe.add_replacement(&input.needle_template, &input.replacement_template)
-                            .map_err(|_| "양식 치환 정의를 확인하세요.")?;
-                        let form = template.with_recipe(recipe);
+                        let form = form_copy::replacement_form(
+                            template, &input.needle_template, &input.replacement_template, &input.variables,
+                        )?;
                         let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
                             if from_file {
                                 form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;
@@ -10197,415 +7795,6 @@ impl WindowState {
         }
     }
 
-    fn prepare_recent_menu(&self, wparam: WPARAM, lparam: LPARAM) -> bool {
-        let Some(menu) = self.recent_menu.get().filter(|menu| menu.0 as usize == wparam.0 && lparam.0 >> 16 == 0) else {
-            return false;
-        };
-        let profile = self.recent_profile.borrow();
-        let paths = profile.as_ref().and_then(|profile| profile.existing().ok().flatten())
-            .and_then(|directory| RecentDocuments::open(&directory).ok())
-            .and_then(|store| store.paths().ok()).unwrap_or_default();
-        let mut displayed = self.recent_paths.borrow_mut();
-        displayed.clear();
-        if populate_recent_menu(menu, &paths).is_ok() {
-            *displayed = paths;
-        }
-        true
-    }
-
-    fn open_recent_document(&self, hwnd: HWND, index: usize) {
-        let path = self.recent_paths.borrow().get(index).cloned();
-        let Some(path) = path else { return };
-        let path = match parse_launch_arguments([path.into_os_string()]) {
-            Ok(LaunchArguments::Open(path)) => path,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-            _ => return,
-        };
-        if self.confirm_document_change(hwnd) {
-            self.open_document_path(hwnd, path);
-        }
-    }
-
-    fn record_recent_document(&self, hwnd: HWND) {
-        let path = self.preview.borrow().file_path().map(Path::to_path_buf);
-        let Some(path) = path else { return };
-        let profile = self.recent_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return };
-        let recorded = profile.ensure().ok().and_then(|directory| RecentDocuments::open(&directory).ok())
-            .is_some_and(|store| store.record(&path).is_ok());
-        if !recorded {
-            self.set_notice(hwnd, "최근 문서 목록을 갱신할 수 없습니다.");
-        }
-    }
-
-    fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
-        self.paint_picture_pair_before_view_persist(hwnd);
-        let result = self.document_file_session().open(path, self.document_viewport(hwnd));
-        self.finish_open_document(hwnd, result);
-    }
-
-    fn finish_open_document(&self, hwnd: HWND, result: std::result::Result<(), FileError>) {
-        match result {
-            Ok(()) => {
-                self.stamp_open_tab_scopes();
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-                self.record_recent_document(hwnd);
-            }
-            Err(error) => show_file_error(hwnd, file_error_message(error)),
-        }
-    }
-
-    fn new_document(&self, hwnd: HWND) {
-        self.new_document_after_confirmation(hwnd, || self.confirm_document_change(hwnd));
-    }
-
-    fn new_document_after_confirmation(&self, hwnd: HWND, confirm: impl FnOnce() -> bool) {
-        let Ok(defaults) = self.new_document_defaults() else {
-            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
-        };
-        if !confirm() {
-            return;
-        }
-        self.persist_document_view_before_transition(hwnd);
-        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
-        match result {
-            Ok(()) => {
-                self.document_view.take();
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(self.startup_view.get());
-                self.refresh_file_view(hwnd);
-            }
-            Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
-        }
-    }
-
-    fn new_document_defaults(&self) -> std::result::Result<
-        jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn std::error::Error>,
-    > {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
-        let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
-    }
-
-    fn new_document_defaults_setting(&self) -> Option<(
-        PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::NewDocumentDefaultsSetting,
-    )> {
-        let profile = self.view_profile.borrow().clone()?;
-        let directory = profile.ensure().ok()?;
-        let store = ViewPreferencesStore::open(&directory).ok()?;
-        let expected = store.load_new_document_defaults_setting().ok()?;
-        Some((directory, store, expected))
-    }
-
-    fn change_new_document_paper_defaults(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() { return; }
-        let opened = || {
-            let (directory, store, expected) = self.new_document_defaults_setting()?;
-            let paper = match expected.value().paper {
-                Some(paper) => paper,
-                None => {
-                    let mut editor = jueony_editor_native::open();
-                    let blank = editor.create_document().ok()?;
-                    editor.section_page_setup(blank, 0).ok()?
-                }
-            };
-            Some((directory, store, expected, paper))
-        };
-        let Some((directory, store, expected, initial)) = opened() else {
-            return self.set_notice(hwnd, "새 문서 용지 기본값을 읽을 수 없습니다.");
-        };
-        self.file_prompt.set(true);
-        let selected = crate::page_setup_dialog::edit_page_setup_with_title(hwnd, initial, "새 문서 용지 기본값");
-        self.file_prompt.set(false);
-        let paper = match selected {
-            Ok(Some(paper)) => paper,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let profile = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
-        let defaults = jueony_editor_native::view_preferences::NewDocumentDefaults { paper: Some(paper), ..expected.value() };
-        if profile.as_ref() != Some(&directory) || store.save_new_document_defaults_if_current(&expected, defaults).is_err() {
-            return self.set_notice(hwnd, "용지 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
-        }
-        self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
-    }
-
-    fn change_new_document_font_defaults(&self, hwnd: HWND) {
-        use crate::new_document_fonts_dialog::{FontDefaultsChange, edit};
-
-        if self.file_prompt.get() || self.tsf_is_composing() { return; }
-        let Some((directory, store, expected)) = self.new_document_defaults_setting() else {
-            return self.set_notice(hwnd, "새 문서 글꼴 기본값을 읽을 수 없습니다.");
-        };
-        self.file_prompt.set(true);
-        let selected = edit(hwnd, expected.value().font_ids);
-        self.file_prompt.set(false);
-        let font_ids = match selected {
-            Ok(Some(FontDefaultsChange::Apply(font_ids))) => Some(font_ids),
-            Ok(Some(FontDefaultsChange::Reset)) => None,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error),
-        };
-        let profile = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
-        let defaults = jueony_editor_native::view_preferences::NewDocumentDefaults { font_ids, ..expected.value() };
-        if profile.as_ref() != Some(&directory) || store.save_new_document_defaults_if_current(&expected, defaults).is_err() {
-            return self.set_notice(hwnd, "글꼴 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
-        }
-        self.set_notice(hwnd, "이후 새 문서에 적용할 글꼴 기본값을 저장했습니다.");
-    }
-
-    fn transfer_new_document_defaults(&self, hwnd: HWND, export: bool) {
-        use jueony_editor_native::view_preferences::ViewPreferencesError;
-
-        if self.file_prompt.get() || self.tsf_is_composing() { return; }
-        self.file_prompt.set(true);
-        let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
-            let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
-            let directory = profile.ensure()?;
-            let store = ViewPreferencesStore::open(&directory)?;
-            let check_profile = || {
-                let active = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
-                if active.as_ref() != Some(&directory) { return Err(ViewPreferencesError::Conflict); }
-                Ok(())
-            };
-            if export {
-                let bytes = store.export_new_document_defaults()?;
-                let Some(path) = file_dialog::new_document_defaults_backup_destination(hwnd)
-                    .map_err(|error| error.to_string())? else { return Ok(None) };
-                check_profile()?;
-                Self::publish_settings_backup(path, &bytes)?;
-                Ok(Some("새 문서 기본값을 백업했습니다."))
-            } else {
-                let expected = store.load_new_document_defaults_setting()?;
-                let Some(input) = file_dialog::new_document_defaults_backup_input(hwnd)? else { return Ok(None) };
-                check_profile()?;
-                store.import_new_document_defaults(&expected, input.bytes())?;
-                Ok(Some("이후 새 문서에 적용할 기본값을 가져왔습니다."))
-            }
-        };
-        let result = run();
-        self.file_prompt.set(false);
-        match result {
-            Ok(Some(message)) => self.set_notice(hwnd, message),
-            Ok(None) => {}
-            Err(error) => self.set_notice(hwnd, match error.downcast_ref::<ViewPreferencesError>() {
-                Some(ViewPreferencesError::UnsupportedSchema(_)) => "이 버전의 새 문서 기본값 백업을 열 수 없습니다.".into(),
-                Some(ViewPreferencesError::Conflict | ViewPreferencesError::Busy) => "새 문서 기본값을 다시 확인하세요. 설정이 변경되었거나 사용 중입니다.".into(),
-                Some(ViewPreferencesError::InvalidEntry) => "빈 문서 템플릿에서 용지나 글꼴 기본값을 확인할 수 없습니다.".into(),
-                Some(ViewPreferencesError::CorruptSnapshot | ViewPreferencesError::TooLarge) => "새 문서 기본값 백업을 읽을 수 없습니다.".into(),
-                _ => error.to_string(),
-            }),
-        }
-    }
-
-    fn load_view_profile(&self, profile: ProfileDirectory) {
-        let preference = profile.existing().ok().flatten()
-            .and_then(|directory| ViewPreferencesStore::open(&directory).ok())
-            .and_then(|store| store.load().ok())
-            .and_then(|snapshot| snapshot.value())
-            .unwrap_or(ViewPreferences::FitPage);
-        let view = View::from_preference(preference);
-        self.observe_chat_pane_view(&profile);
-        self.view_profile.replace(Some(profile));
-        self.startup_view.set(view);
-        self.view.set(view);
-    }
-
-    fn save_startup_view(&self, hwnd: HWND, preference: ViewPreferences, notice: &str) {
-        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let profile = self.view_profile.borrow();
-            let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            store.save(&store.load()?, preference)?;
-            Ok(())
-        };
-        match save() {
-            Ok(()) => {
-                self.startup_view.set(View::from_preference(preference));
-                self.set_notice(hwnd, notice);
-            }
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
-    }
-
-    fn transfer_startup_view(&self, hwnd: HWND, export: bool) {
-        let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
-            let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
-            let observed = profile.existing()?.map(|dir| {
-                let store = ViewPreferencesStore::open(&dir)?;
-                if export {
-                    Ok::<_, jueony_editor_native::view_preferences::ViewPreferencesError>((store.export_startup_view()?, None))
-                } else {
-                    let expected = store.load()?;
-                    Ok((Vec::new(), Some((store, expected))))
-                }
-            }).transpose()?;
-            if export {
-                let Some(path) = file_dialog::startup_view_backup_destination(hwnd)
-                    .map_err(|error| error.to_string())? else { return Ok(None) };
-                let bytes = observed.map(|(bytes, _)| bytes).unwrap_or_else(||
-                    br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"}}"#.to_vec());
-                Self::publish_settings_backup(path, &bytes)?;
-                Ok(Some("시작 보기를 백업했습니다."))
-            } else {
-                let Some(input) = file_dialog::startup_view_backup_input(hwnd)? else { return Ok(None) };
-                let (store, expected) = match observed.and_then(|(_, revision)| revision) {
-                    Some(observed) => observed,
-                    None => {
-                        let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-                        let expected = store.load()?;
-                        if expected.value().is_some() {
-                            return Err(jueony_editor_native::view_preferences::ViewPreferencesError::Conflict.into());
-                        }
-                        (store, expected)
-                    }
-                };
-                let saved = store.import_startup_view(&expected, input.bytes())?;
-                self.startup_view.set(View::from_preference(saved.value().unwrap_or(ViewPreferences::FitPage)));
-                Ok(Some("시작 보기를 가져왔습니다."))
-            }
-        };
-        match run() {
-            Ok(Some(message)) => self.set_notice(hwnd, message),
-            Ok(None) => {}
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
-    }
-
-    fn publish_settings_backup(path: PathBuf, bytes: &[u8]) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        use std::io::Write;
-
-        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-            return Err("확장자가 .json인 파일을 선택하세요.".into());
-        }
-        let parent = path.parent().ok_or(ProfileError::InvalidDirectory)?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        staged.write_all(bytes)?;
-        staged.as_file().sync_all()?;
-        staged.persist_noclobber(path).map_err(|error| error.error)?;
-        Ok(())
-    }
-
-    fn change_page_setup(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().current_page_setup();
-        let Ok((version, section, original)) = captured else {
-            return self.set_notice(hwnd, "현재 구역의 용지 설정을 읽을 수 없습니다.");
-        };
-        let updated = match edit_page_setup(hwnd, original) {
-            Ok(Some(updated)) => updated,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        let applied = self.preview.borrow_mut().apply_page_setup(version, section, updated);
-        match applied {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(View::fit());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
-        }
-    }
-
-    fn change_section_columns(&self, hwnd: HWND) {
-        let captured = {
-            let preview = self.preview.borrow();
-            preview.body_insertion().and_then(|target| preview.section_columns_at(target).map(|value| (target, value)))
-        };
-        let Ok((target, (count, gap))) = captured else {
-            return self.set_notice(hwnd, "현재 본문 구역의 단 설정을 읽을 수 없습니다.");
-        };
-        let value = crate::story_dialog::edit_single_line(
-            hwnd, "구역 단 설정", "단 수(1–255), 간격(HWPUNIT, 1단이면 0)", &format!("{count}, {}", gap.0),
-        );
-        let value = match value {
-            Ok(Some(value)) => value,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "구역 단 설정 창을 열 수 없습니다."),
-        };
-        let Some((count, gap)) = parse_section_columns(&value) else {
-            return self.set_notice(hwnd, "단 수와 간격을 쉼표로 구분한 정수로 입력하세요. 1단의 간격은 0입니다.");
-        };
-        let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
-            self.refresh_file_view(hwnd);
-        }
-    }
-
-    fn capture_header_footer_alignment_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
-        let tab = self.active_document_tab().map(|id| id.get());
-        let (header, footer) = {
-            let preview = self.preview.borrow();
-            (preview.review_header_footer_alignment(HeaderFooterKind::Header),
-                preview.review_header_footer_alignment(HeaderFooterKind::Footer))
-        };
-        let Some(target) = self.select_header_footer_review(hwnd, header, footer, w!("AI 가운데 정렬 대상"),
-            "현재 구역에 가운데 정렬할 수 있는 기본 머리말·꼬리말이 없습니다.")? else { return Ok(None) };
-        if self.active_document_tab().map(|id| id.get()) != tab || self.preview.borrow().check_header_footer_alignment_review(&target).is_err() {
-            return Err("확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.".into());
-        }
-        Ok(Some(crate::model_job::OpenAiEditRequest::HeaderFooterAlignment(tab, target)))
-    }
-
-    fn capture_header_footer_bold_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
-        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
-        let (header, footer) = {
-            let preview = self.preview.borrow();
-            (preview.review_header_footer_bold(tab, HeaderFooterKind::Header),
-                preview.review_header_footer_bold(tab, HeaderFooterKind::Footer))
-        };
-        let Some(target) = self.select_header_footer_review(hwnd, header, footer, w!("AI 굵게 적용 대상"),
-            "현재 구역에 굵게 바꿀 수 있는 한 줄 머리말·꼬리말이 없습니다.")? else { return Ok(None) };
-        self.preview.borrow().check_header_footer_bold_review(self.active_document_tab(), &target)
-            .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
-        Ok(Some(crate::model_job::OpenAiEditRequest::HeaderFooterBold(target)))
-    }
-
-    fn capture_header_footer_text_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
-        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
-        let (header, footer) = {
-            let preview = self.preview.borrow();
-            (preview.capture_header_footer_text_target(HeaderFooterKind::Header),
-                preview.capture_header_footer_text_target(HeaderFooterKind::Footer))
-        };
-        let Some(target) = self.select_header_footer_review(hwnd, header, footer, w!("AI 한 줄 치환 대상"),
-            "현재 구역에 치환할 수 있는 한 줄 머리말·꼬리말이 없습니다.")? else { return Ok(None) };
-        let input = crate::story_dialog::edit_single_line(hwnd, "AI 머리말·꼬리말 한 줄 치환",
-            "새 한 줄을 입력하세요. 기존 문구와 새 문구는 앱에만 유지됩니다.", target.original_text())
-            .map_err(|error| error.to_string())?;
-        let Some(input) = input else { return Ok(None) };
-        if self.active_document_tab() != Some(tab) {
-            return Err("확인한 머리말·꼬리말 탭이 바뀌었습니다.".into());
-        }
-        let review = self.preview.borrow().prepare_header_footer_text_review(tab, target, input)
-            .map_err(|_| "확인한 대상에 적용할 다른 한 줄 문구를 입력하세요.")?;
-        Ok(Some(crate::model_job::OpenAiEditRequest::HeaderFooterText(review)))
-    }
-
-    fn select_header_footer_review<T>(
-        &self, hwnd: HWND, header: std::result::Result<T, DocumentError>, footer: std::result::Result<T, DocumentError>,
-        title: windows::core::PCWSTR, unavailable: &str,
-    ) -> std::result::Result<Option<T>, String> {
-        match (header, footer) {
-            (Ok(header), Ok(footer)) => Ok(match unsafe {
-                MessageBoxW(Some(hwnd), w!("머리말은 ‘예’, 꼬리말은 ‘아니요’를 선택하세요."), title,
-                    MB_YESNOCANCEL | MB_DEFBUTTON3)
-            } {
-                IDYES => Some(header),
-                IDNO => Some(footer),
-                _ => None,
-            }),
-            (Ok(target), Err(_)) | (Err(_), Ok(target)) => Ok(Some(target)),
-            (Err(_), Err(_)) => Err(unavailable.into()),
-        }
-    }
-
     fn capture_agent_master_line_request(&self, hwnd: HWND, delete: bool) -> std::result::Result<Option<crate::model_job::OpenAiEditRequest>, String> {
         let tab = self.active_document_tab();
         if delete {
@@ -10642,60 +7831,6 @@ impl WindowState {
         }
         let target = preview.review_agent_solid_background(color).map_err(|error| format!("{error:?}"))?;
         Ok(Some(crate::model_job::OpenAiEditRequest::SolidBackground(tab.map(|id| id.get()), target)))
-    }
-
-    fn change_section_solid_background(&self, hwnd: HWND, parity: Option<jueony_editor_native::BackgroundParity>) {
-        let captured = self.preview.borrow().current_solid_background(parity);
-        let Ok((target, color)) = captured else {
-            return self.set_notice(hwnd, "현재 구역의 단색 배경을 읽을 수 없습니다.");
-        };
-        let title = match parity {
-            Some(jueony_editor_native::BackgroundParity::Odd) => "홀수 쪽 단색 배경",
-            Some(jueony_editor_native::BackgroundParity::Even) => "짝수 쪽 단색 배경",
-            None => "구역 단색 배경",
-        };
-        let initial = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
-        let input = match crate::story_dialog::edit_single_line(
-            hwnd, title, "색상 #RRGGBB (비우면 지우기)", &initial,
-        ) {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "배경 설정 창을 열 수 없습니다."),
-        };
-        let color = match parse_solid_background(&input) {
-            Ok(color) => color,
-            Err(message) => return self.set_notice(hwnd, message),
-        };
-        let result = self.preview.borrow_mut().apply_solid_background(target, parity, color);
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 구역의 단색 배경을 바꿀 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
-            self.refresh_file_view(hwnd);
-        }
-    }
-
-    fn change_section_master_line(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().current_master_line();
-        let Ok((target, text)) = captured else {
-            return self.set_notice(hwnd, "현재 본문 구역의 바탕쪽 문구를 읽을 수 없습니다.");
-        };
-        let input = crate::story_dialog::edit_single_line(
-            hwnd, "양쪽 공통 바탕쪽 문구", "모든 쪽에 적용되는 한 줄 (비우면 삭제)", text.as_deref().unwrap_or(""),
-        );
-        let input = match input {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "바탕쪽 문구 편집 창을 열 수 없습니다."),
-        };
-        let text = (!input.is_empty()).then_some(input.as_str());
-        let result = self.preview.borrow_mut().apply_master_line(target, text);
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 구역의 바탕쪽 문구를 바꿀 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
-            self.refresh_file_view(hwnd);
-        }
     }
 
     fn change_section_tabs(&self, hwnd: HWND) {
@@ -10737,462 +7872,10 @@ impl WindowState {
             self.refresh_file_view(hwnd);
         }
     }
-
-    fn insert_png(&self, hwnd: HWND) {
-        let insertion = self.preview.borrow().picture_insertion();
-        let Ok((version, at, setup)) = insertion else {
-            return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
-        };
-        let path = match open_png(hwnd) {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        self.apply_png_path(hwnd, (version, at, setup), &path);
-    }
-
-    fn insert_table(&self, hwnd: HWND) {
-        let base = self.preview.borrow().body_insertion();
-        let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
-        let source_tab = self.active_document_tab();
-        let source_tab_epoch = self.manual_model_tab_epoch.get();
-        let options = match insert_table_options(hwnd) {
-            Ok(Some(options)) => options,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if self.active_document_tab() != source_tab || self.manual_model_tab_epoch.get() != source_tab_epoch
-            || self.tsf_is_composing()
-        {
-            return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
-        }
-        let result = self.preview.borrow_mut().insert_table(base, options.dimensions, options.width);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(DocumentError::InvalidTableWidth) => self.set_notice(hwnd, "너비가 현재 본문 폭이나 선택한 칸 수에 맞지 않습니다."),
-            Err(DocumentError::TableCreationWouldChangeLayout) => self.set_notice(hwnd, "이 크기의 표를 현재 본문 한 쪽에 놓을 수 없습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 표를 만들 수 없습니다."),
-        }
-    }
-
-    fn insert_symbol(&self, hwnd: HWND) {
-        if self.tsf_is_composing() { return; }
-        let symbol = match choose_symbol(hwnd) {
-            Ok(Some(symbol)) => symbol,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if self.tsf_is_composing() { return; }
-        let mut preview = self.preview.borrow_mut();
-        if preview.insert_character(symbol) {
-            self.sync_active_tsf(&mut preview);
-            invalidate(hwnd);
-        }
-    }
-
-    fn apply_png_path(
-        &self, hwnd: HWND, insertion: (DocumentVersion, TextPosition, SectionPageSetup), path: &Path,
-    ) {
-        let (version, at, setup) = insertion;
-        let inserted = read_png(path).and_then(|png| {
-            let size = inline_dimensions(&png, setup)?;
-            self.preview.borrow_mut().insert_picture(version, at, size, &png)
-        });
-        match inserted {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(DocumentError::ImageLimit) => self.set_notice(hwnd, "PNG는 16MB 이하이고 가로·세로가 4096픽셀 이하여야 합니다."),
-            Err(DocumentError::InvalidImage) => self.set_notice(hwnd, "PNG 그림 파일을 읽을 수 없습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 PNG 그림을 넣을 수 없습니다."),
-        }
-    }
-
-    fn manage_recovery(&self, hwnd: HWND) {
-        let location = self.recovery.borrow().as_ref().map(|recovery| recovery.location().clone())
-            .or_else(|| self.recovery_catalog.borrow().clone());
-        let Some(location) = location else { return self.set_notice(hwnd, "자동 복구 폴더를 사용할 수 없습니다.") };
-        let result = location.existing();
-        let directory = match result {
-            Ok(Some(directory)) => directory,
-            Ok(None) => return self.set_notice(hwnd, "보관한 자동 복구본이 없습니다."),
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        let tab = self.active_document_tab();
-        let epoch = self.manual_model_tab_epoch.get();
-        let version = self.preview.borrow().document_version();
-        let is_current = || self.active_document_tab() == tab
-            && self.manual_model_tab_epoch.get() == epoch
-            && self.preview.borrow().is_current_version(version);
-        let selection = match show_recovery_manager(hwnd, &directory) {
-            Ok(Some(selection)) => selection,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if !is_current() {
-            return self.set_notice(hwnd, "복구본을 선택하는 동안 문서가 바뀌었습니다. 다시 선택하세요.");
-        }
-        let snapshot = match selection {
-            RecoverySelection::Replace(snapshot) => snapshot,
-            RecoverySelection::NewTab(snapshot) => {
-                self.restore_recovery_document_tab(hwnd, snapshot);
-                return;
-            }
-        };
-        if !self.confirm_document_change(hwnd) {
-            return;
-        }
-        let confirmed_document = self.preview.borrow().document_version();
-        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
-            || confirmed_document.document != version.document
-            || (confirmed_document != version && self.preview.borrow().has_unsaved_changes())
-        {
-            return self.set_notice(hwnd, "복구를 확인하는 동안 문서가 바뀌었습니다. 다시 선택하세요.");
-        }
-        self.persist_document_view();
-        let result = self.preview.borrow_mut().restore_claimed_untitled(snapshot);
-        match result {
-            Ok(()) => {
-                if self.recovery.borrow().is_none() {
-                    self.recovery.replace(Some(AutoRecovery::new(location)));
-                }
-                self.document_view.take();
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(self.startup_view.get());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다."),
-        }
-    }
-
-    fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
-        if self.preview.borrow().content_read_only() {
-            self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
-            return false;
-        }
-        let session = self.document_file_session();
-        let source_tab = self.active_document_tab();
-        let source_tab_epoch = self.manual_model_tab_epoch.get();
-        let outcome = match session.save_dialog_target(new_path) {
-            Some((format, version)) if !new_path => {
-                let profile = || match workspace_session_fixture() {
-                    Some(directory) => Ok(Some(directory)),
-                    None => ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.existing(),
-                };
-                let profile = match profile() {
-                    Ok(profile) => profile,
-                    Err(error) => {
-                        show_file_error(hwnd, &error.to_string());
-                        return false;
-                    }
-                };
-                let result = file_dialog::save_first_workspace_document(hwnd, format, profile.as_deref(), |path| {
-                    session.save_first_if_current(self.active_document_tab(), version, path)
-                });
-                match result {
-                    Ok(Some(Some(saved))) => saved,
-                    Ok(None) => return false,
-                    Ok(Some(None)) => {
-                        show_file_error(hwnd, "저장 중 문서 탭 또는 내용이 변경되었습니다. 다시 저장하세요.");
-                        return false;
-                    }
-                    Err(error) => {
-                        show_file_error(hwnd, &error.to_string());
-                        return false;
-                    }
-                }
-            }
-            Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
-                Ok(Some(path)) if self.active_document_tab() == source_tab
-                    && self.manual_model_tab_epoch.get() == source_tab_epoch
-                    && self.preview.borrow().is_current_version(version) => session.save(Some(path)),
-                Ok(Some(_)) => {
-                    self.set_notice(hwnd, "저장 대화상자를 열었을 때의 문서가 변경되었습니다. 다시 저장하세요.");
-                    return false;
-                }
-                Ok(None) => return false,
-                Err(error) => {
-                    show_file_error(hwnd, &error.to_string());
-                    return false;
-                }
-            },
-            None => session.save(None),
-        };
-        match outcome {
-            Ok(FileSaveOutcome::Unchanged) => true,
-            Ok(FileSaveOutcome::Written) => {
-                let history_warning = self.preview.borrow().notice() == Some(Preview::HISTORY_SAVE_WARNING);
-                self.refresh_file_view(hwnd);
-                self.record_recent_document(hwnd);
-                if history_warning {
-                    self.set_notice(hwnd, Preview::HISTORY_SAVE_WARNING);
-                }
-                true
-            }
-            Err(error) => {
-                show_file_error(hwnd, file_error_message(error));
-                false
-            }
-        }
-    }
-
-    fn pdf_output_scope(&self) -> (Option<crate::document_tabs::DocumentTabId>, u64, DocumentVersion) {
-        (
-            self.active_document_tab(),
-            self.manual_model_tab_epoch.get(),
-            self.preview.borrow().document_version(),
-        )
-    }
-
-    fn export_pdf(&self, hwnd: HWND) {
-        let scope = self.pdf_output_scope();
-        let path = match file_dialog::save_new_pdf(hwnd) {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if self.pdf_output_scope() != scope {
-            return self.set_notice(hwnd, "PDF 저장 중 문서가 바뀌었습니다. 다시 시도하세요.");
-        }
-        let source_result = self.preview.borrow().hold_pdf_output_source();
-        let _source = match source_result {
-            Ok(source) => source,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let result = self.preview.borrow_mut().export_pdf(path);
-        match result {
-            Ok(()) => invalidate(hwnd),
-            Err(error) => show_file_error(hwnd, file_error_message(error)),
-        }
-    }
-
-    fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool, scale: PrintScale) {
-        if self.print_job.borrow().is_some() {
-            return;
-        }
-        let scope = self.pdf_output_scope();
-        let pages = self.preview.borrow().page_count();
-        let page_count = match pages {
-            Ok(count) => count,
-            Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
-        };
-        let settings = if choose_order {
-            select_printer_with_order(hwnd, page_count)
-        } else {
-            select_printer(hwnd, page_count).map(|settings| settings.map(|settings| (settings, PageOrder::default())))
-        };
-        let (settings, order) = match settings {
-            Ok(Some(approved)) => approved,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
-        };
-        if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
-            return self.set_notice(hwnd, "인쇄 설정 중 문서 또는 인쇄 작업이 바뀌었습니다.");
-        }
-        let source_result = self.preview.borrow().hold_pdf_output_source();
-        let source = match source_result {
-            Ok(source) => source,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let pdf = self.preview.borrow().print_pdf(settings.pages());
-        drop(source);
-        let pdf = match pdf {
-            Ok(bytes) => bytes,
-            Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
-        };
-        let title = match mode {
-            NUpMode::One => "Jueony 문서".into(),
-            NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
-        };
-        self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale));
-    }
-
-    fn queue_print(
-        &self, hwnd: HWND,
-        start: impl FnOnce() -> std::io::Result<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>,
-    ) {
-        if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
-            return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
-        }
-        match start() {
-            Ok(job) => {
-                self.print_job.replace(Some(job));
-                self.preview.borrow_mut().show_notice("인쇄 큐로 문서를 전송 중입니다.");
-                invalidate(hwnd);
-            }
-            Err(error) => {
-                let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
-                show_file_error(hwnd, &format!("인쇄 작업을 시작할 수 없습니다. {error}"));
-            }
-        }
-    }
-
-    fn preview_print(&self, hwnd: HWND) {
-        let scope = self.pdf_output_scope();
-        let Ok(count) = self.preview.borrow().page_count() else {
-            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 읽을 수 없습니다.");
-        };
-        if count == 0 {
-            return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
-        }
-        let input = match crate::story_dialog::edit_single_line(
-            hwnd, "인쇄 미리보기 범위", "문서 쪽 번호 또는 범위 (예: 1,3,5 또는 1-5)", &format!("1-{count}"),
-        ) {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let Some(pages) = crate::print_dialog::parse_page_list(&input, count) else {
-            return self.set_notice(hwnd, "문서에 있는 쪽 번호나 오름차순 범위를 입력하세요.");
-        };
-        let order = match crate::print_dialog::select_page_order(hwnd, "미리 보기") {
-            Ok(Some(order)) => order,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "쪽 순서 설정을 열 수 없습니다."),
-        };
-        let pages = match crate::print_workflow::ordered_pages(pages, order) {
-            Ok(pages) => pages,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        if self.pdf_output_scope() != scope {
-            return self.set_notice(hwnd, "인쇄 미리보기 설정 중 문서가 바뀌었습니다.");
-        }
-        let source_result = self.preview.borrow().hold_pdf_output_source();
-        let source = match source_result {
-            Ok(source) => source,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let pdf = self.preview.borrow().print_preview_pdf(&pages);
-        drop(source);
-        let Ok(pdf) = pdf else {
-            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
-        };
-        match show_print_preview(hwnd, pdf, pages) {
-            Ok(Some((pdf, settings, layout))) => {
-                if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
-                    return self.set_notice(hwnd, "인쇄 미리보기 중 문서 또는 인쇄 작업이 바뀌었습니다.");
-                }
-                let source = match self.preview.borrow().hold_pdf_output_source() {
-                    Ok(source) => source,
-                    Err(error) => return show_file_error(hwnd, file_error_message(error)),
-                };
-                self.queue_print(hwnd, || start_print_preview(pdf, settings, layout, "Jueony 인쇄 미리보기".into()));
-                drop(source);
-            }
-            Ok(None) => {}
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
-    }
-
-    fn finish_print_if_ready(&self, hwnd: HWND) {
-        if self.file_prompt.get() {
-            return;
-        }
-        if !self.print_job.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
-            return;
-        }
-        let Some(job) = self.print_job.borrow_mut().take() else { return };
-        let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
-        match job.join() {
-            Ok(Ok(result)) => {
-                debug_assert_ne!(result.id, 0);
-                let message = if result.pages > result.sheets {
-                    format!("인쇄 큐에 전송했습니다. 문서 {}쪽을 {}면에 배치했습니다.", result.pages, result.sheets)
-                } else if result.clipped_pages == 0 {
-                    "문서를 인쇄 큐에 전송했습니다.".to_owned()
-                } else {
-                    "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다.".to_owned()
-                };
-                self.preview.borrow_mut().show_notice(message);
-            }
-            Ok(Err(error)) => {
-                self.preview.borrow_mut().show_notice("인쇄 큐 전송 중 오류가 발생했습니다.");
-                show_file_error(hwnd, &error.to_string());
-            }
-            Err(_) => {
-                self.preview.borrow_mut().show_notice("인쇄 작업이 중단됐습니다.");
-                show_file_error(hwnd, "인쇄 작업에서 예상치 못한 오류가 발생했습니다.");
-            }
-        }
-        invalidate(hwnd);
-    }
-
-    fn confirm_document_change(&self, hwnd: HWND) -> bool {
-        self.confirm_document_change_with(hwnd, Self::ask_document_change)
-    }
-
-    fn ask_document_change(hwnd: HWND) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
-        unsafe {
-            MessageBoxW(
-                Some(hwnd),
-                w!("저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?"),
-                w!("Jueony"),
-                MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3,
-            )
-        }
-    }
-
-    fn refresh_file_view(&self, hwnd: HWND) {
-        if self.accessible_version.get().is_some_and(|(version, _)| !self.preview.borrow().is_current_version(version)) {
-            self.publish_accessible_page(None);
-        }
-        let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
-            name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
-        });
-        let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));
-        let _ = unsafe { SetWindowTextW(hwnd, text) };
-        self.update_tab_name();
-        invalidate(hwnd);
-    }
-
-    fn prompt_zoom_percent(&self, hwnd: HWND) {
-        use jueony_editor_native::view_preferences::ZoomPercent;
-        let Some((width, height)) = self.document_viewport(hwnd) else { return };
-        if !self.begin_file_prompt(hwnd) { return; }
-        let tab = self.active_document_tab();
-        let (version, percent) = {
-            let preview = self.preview.borrow();
-            let zoom = self.view.get().page(width, height, preview.sheet()).zoom;
-            (preview.document_version(), (zoom * 100.0).round().clamp(15.0, 300.0) as u16)
-        };
-        let answer = crate::story_dialog::edit_single_line(hwnd, "확대율 지정", "확대율을 15~300 사이의 정수로 입력하세요.", &percent.to_string());
-        self.end_file_prompt(hwnd);
-        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
-            return;
-        }
-        match answer {
-            Ok(Some(value)) => {
-                if let Some(percent) = value.trim().parse::<u16>().ok().and_then(ZoomPercent::new) {
-                    self.change_view(hwnd, |view, width, height, sheet| view.set_zoom_percent(percent, width, height, sheet));
-                } else {
-                    self.set_notice(hwnd, "확대율은 15~300 사이의 정수여야 합니다.");
-                }
-            }
-            Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "확대율 입력 창을 열 수 없습니다."),
-        }
-    }
-
-    fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {
-        if let (Some((width, height)), Ok(preview)) = (self.document_viewport(hwnd), self.preview.try_borrow()) {
-            let mut view = self.view.get();
-            change(
-                &mut view,
-                width,
-                height,
-                preview.sheet(),
-            );
-            self.view.set(view);
-            preview.record_painted_object_owners(None);
-            preview.clear_mixed_object_focus();
-            invalidate(hwnd);
-        }
-    }
 }
+
+#[path = "window_insert_commands.rs"]
+mod window_insert_commands;
 
 fn show_file_error(hwnd: HWND, message: &str) {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -11201,11 +7884,17 @@ fn show_file_error(hwnd: HWND, message: &str) {
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR) };
 }
 
+#[path = "window_text_import.rs"]
+mod window_text_import;
+
 fn confirm_text_import(hwnd: HWND, title: PCWSTR, message: &str) -> bool {
     let wide: Vec<_> = message.encode_utf16().chain([0]).collect();
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()),
         title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES }
 }
+
+#[path = "window_body_notes.rs"]
+mod window_body_notes;
 
 fn file_error_message(error: FileError) -> &'static str {
     match error {
@@ -11225,6 +7914,9 @@ fn file_error_message(error: FileError) -> &'static str {
         FileError::Document(_) => "선택한 문서를 처리하지 못했습니다.",
     }
 }
+
+#[path = "window_object_commands.rs"]
+mod window_object_commands;
 
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>,
@@ -11249,6 +7941,9 @@ fn open_reference_source_with_tab(
     select(&directory, pdf_tool.as_deref())
 }
 
+#[path = "window_recovery_session.rs"]
+mod window_recovery_session;
+
 fn workspace_session_fixture() -> Option<PathBuf> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(directory) = window_model_agent_test::fixture_directory() {
@@ -11268,6 +7963,9 @@ impl ModelCommand {
     }
 }
 
+#[path = "window_header_footer.rs"]
+mod window_header_footer;
+
 fn read_range_policy_snapshot() -> Option<Option<(PathBuf, [u8; 32])>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     let fixture = window_model_agent_test::institutional_policy_fixture();
@@ -11283,6 +7981,9 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
     load_saved_key(provider)
 }
 
+#[path = "window_body_bookmarks.rs"]
+mod window_body_bookmarks;
+
 fn parse_solid_background(input: &str) -> std::result::Result<Option<[u8; 3]>, &'static str> {
     let input = input.trim();
     if input.is_empty() {
@@ -11294,6 +7995,9 @@ fn parse_solid_background(input: &str) -> std::result::Result<Option<[u8; 3]>, &
     Ok(Some([r, g, b]))
 }
 
+#[path = "window_new_document_defaults.rs"]
+mod window_new_document_defaults;
+
 fn current_macro_workspace(
     store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -11304,6 +8008,9 @@ fn current_macro_workspace(
         Err("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요.".into())
     }
 }
+
+#[path = "window_body_navigation_keys.rs"]
+mod window_body_navigation_keys;
 
 fn approve_reference_request(
     hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
@@ -11338,9 +8045,15 @@ fn approve_reference_request(
     }
 }
 
+#[path = "window_document_save.rs"]
+mod window_document_save;
+
 fn invalidate(hwnd: HWND) {
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
+
+#[path = "window_pointer_drag.rs"]
+mod window_pointer_drag;
 
 fn client_size(hwnd: HWND) -> Option<D2D_SIZE_U> {
     let mut rect = RECT::default();
@@ -11352,6 +8065,9 @@ fn client_size(hwnd: HWND) -> Option<D2D_SIZE_U> {
         height: height as u32,
     })
 }
+
+#[path = "window_view_zoom.rs"]
+mod window_view_zoom;
 
 fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32, left: i32) -> Option<RECT> {
     let mut origin = POINT::default();
@@ -11369,6 +8085,9 @@ fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32, left: i32) -> Opti
     })
 }
 
+#[path = "window_tsf_binding.rs"]
+mod window_tsf_binding;
+
 fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect> {
     let to_pixel = |origin: i32, dip: f32| {
         let absolute = f64::from(origin) + (f64::from(dip) * f64::from(dpi) / 96.0).round();
@@ -11382,6 +8101,9 @@ fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect
     let clipped = left < viewport.left || top < viewport.top || right > viewport.right || bottom > viewport.bottom;
     Some(CaretRect { position: caret.position, screen, clipped })
 }
+
+#[path = "window_section_structure.rs"]
+mod window_section_structure;
 
 fn dpi(hwnd: HWND) -> u32 {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -11400,9 +8122,15 @@ thread_local! {
     static TEST_WINDOW_DPI: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
 }
 
+#[path = "window_key_routes.rs"]
+mod window_key_routes;
+
 fn pressed(key: u16) -> bool {
     (unsafe { GetKeyState(i32::from(key)) }) < 0
 }
+
+#[path = "window_rectangle_caret.rs"]
+mod window_rectangle_caret;
 
 fn cell_view_arrow(key: u16) -> Option<(i32, i32)> {
     match key {
@@ -11445,6 +8173,9 @@ mod window_form_copy_test;
 #[cfg(test)]
 #[path = "window_section_columns_test.rs"]
 mod window_section_columns_test;
+
+#[path = "window_section_design.rs"]
+mod window_section_design;
 
 fn parse_section_columns(value: &str) -> Option<(u8, jueony_editor_native::PageLength)> {
     let (count, gap) = value.split_once(',')?;
@@ -12287,6 +9018,8 @@ mod tests {
 mod window_page_number_position;
 #[path = "window_recovery_preferences.rs"]
 mod window_recovery_preferences;
+#[path = "window_legacy_model_keys.rs"]
+mod window_legacy_model_keys;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

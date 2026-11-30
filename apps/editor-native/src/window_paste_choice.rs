@@ -18,7 +18,7 @@ impl WindowState {
         true
     }
 
-    fn open_paste_choice(&self, hwnd: HWND) {
+    pub(super) fn open_paste_choice(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() { return; }
         let Some(target) = self.capture_formatting_target(hwnd) else { return };
         let mut ready = false;

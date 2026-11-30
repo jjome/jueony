@@ -103,6 +103,68 @@ pub enum CharacterStyleSelection {
     NestedCell { address: crate::NestedCellAddress, anchor: usize, caret: usize },
 }
 
+/// Who else stores the character shape that a named character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CharacterStyleOwnership {
+    /// No other style declares the shape, so every run that stores it belongs to this style.
+    Owned,
+    /// These other style definitions declare the same shape, and their text cannot be told apart.
+    SharedWithStyles(Vec<u8>),
+    /// A numbering head or bullet draws with the same shape.
+    ReferencedByResources,
+}
+
+/// One stretch of body or table-cell text that stores the shape a character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLinkedRange {
+    /// The body paragraph, or the body paragraph that anchors the table.
+    pub anchor: Paragraph,
+    pub in_table: bool,
+    /// UTF-8 bytes in the paragraph that holds the text.
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
+/// The stored link between a named character style and the text using it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLink {
+    /// The character-shape record ID the style declares.
+    pub shape: u16,
+    /// Identity of the declaration and its shape content. A definition edit
+    /// must present the value read from the current document.
+    pub definition: [u8; 32],
+    pub ownership: CharacterStyleOwnership,
+    /// Text in body paragraphs and table cells that a definition edit moves.
+    pub linked: Vec<CharacterStyleLinkedRange>,
+    /// Stored references a definition edit cannot move, such as other stories
+    /// and positions that hold no text.
+    pub other_references: usize,
+}
+
+/// Properties to change in a character style definition. `None` keeps the value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionChange {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    /// Turns the bottom underline on or off. Its colour and line shape stay.
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
+    /// Size in hundredths of a point, from 100 through 20000.
+    pub size: Option<i32>,
+    /// Text colour as red, green and blue.
+    pub text_color: Option<[u8; 3]>,
+}
+
+/// What one character style definition edit changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionEdit {
+    pub changed: bool,
+    /// The character-shape record the style declares after the edit.
+    pub shape: u16,
+    /// Linked text ranges that received the new definition.
+    pub ranges: usize,
+}
+
 /// Identifies a live document in this process. Reopening a file issues a fresh ID.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub(crate) u64);
@@ -297,6 +359,54 @@ pub(crate) struct ComparisonSourceCell<'a> {
     pub paragraphs: Vec<&'a str>,
 }
 
+/// A comparison table whose cells may hold one stored SUM field.
+pub(crate) struct ComparisonSumTable<'a> {
+    pub address: TableAddress,
+    pub dimensions: (u16, u16),
+    pub cells: Vec<ComparisonSumCell<'a>>,
+}
+
+pub(crate) struct ComparisonSumCell<'a> {
+    pub start: (u16, u16),
+    pub paragraphs: Vec<&'a str>,
+    pub stored_sum: Option<ComparisonStoredSum<'a>>,
+}
+
+/// The stored expression, precision and cached value of one SUM field.
+pub(crate) struct ComparisonStoredSum<'a> {
+    pub field_id: u32,
+    pub expression: &'a str,
+    pub precision: &'a str,
+    pub value: &'a str,
+}
+
+/// One validated plain v1 style definition from a Jueony style package.
+/// The paragraph and character fields keep the package's canonical JSON objects.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleDefinition {
+    pub name: String,
+    pub english_name: String,
+    pub paragraph: serde_json::Value,
+    pub character: serde_json::Value,
+}
+
+/// A portable paragraph style and the index of its next style in the same package.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleEntry {
+    pub definition: PortableStyleDefinition,
+    pub next_package_index: usize,
+}
+
+/// A supported standalone package after its names, fields and local links were checked.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PortableStyles {
+    Paragraphs(Vec<PortableStyleEntry>),
+    Character(PortableStyleDefinition),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDimensions {
     pub rows: u16,
@@ -353,6 +463,8 @@ pub enum TableValueEdit<'a> {
     FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
     FillDatesTwoRows { top_left: CellParagraph, step: TableDateStep },
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
+    /// Copy `first` along one row or column, or each row's left cell across a rectangle.
+    FillCopies { first: CellParagraph, through: (u16, u16) },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -360,6 +472,7 @@ pub enum TableValueOutcome {
     Calculated(String),
     FormulaValuesFilled(usize),
     DatesFilled(usize),
+    CopiesFilled(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,6 +485,20 @@ pub struct TableValueReceipt {
 pub enum TableSpanEdit {
     Merge { start: (u16, u16), end: (u16, u16) },
     Split { cell: (u16, u16) },
+}
+
+/// One row or column edit of a one-page table whose merged cells tile its grid exactly.
+/// Merged cells that cross the edited row or column grow or shrink with it and keep their content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MergedTableEdit {
+    /// Insert a blank row that becomes row `index`. The row count appends a row.
+    InsertRow { index: u16 },
+    /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    DeleteRow { row: u16, empty_only: bool },
+    /// Insert a blank column that becomes column `index`. HWP documents only.
+    InsertColumn { index: u16 },
+    /// Delete one column. HWP documents only.
+    DeleteColumn { column: u16, empty_only: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -748,6 +875,8 @@ pub struct DocumentPage {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two eligible direct rectangles in address order; empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -192,8 +192,20 @@ pub struct TextBoxView {
 }
 
 impl TextBoxView {
+    /// The most paragraphs of a direct text box story that the read-only view and a saved range cover.
+    pub const MAX_STORY_PARAGRAPHS: usize = 16;
+
     /// Validates a directed selection in the read-only two- to eight-paragraph projection.
     pub fn paragraph_range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        Self::range_is_valid_within(text, range, 8)
+    }
+
+    /// Validates a directed selection in a direct text box story of two to sixteen paragraphs.
+    pub fn story_range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        Self::range_is_valid_within(text, range, Self::MAX_STORY_PARAGRAPHS)
+    }
+
+    fn range_is_valid_within(text: &str, range: (usize, usize), limit: usize) -> bool {
         let (anchor, focus) = range;
         if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
             return false;
@@ -205,7 +217,7 @@ impl TextBoxView {
         let mut end = first.len();
         for paragraph in paragraphs {
             // The byte between CR and LF does not belong to either paragraph.
-            if count == 8 || anchor == end + 1 || focus == end + 1 {
+            if count == limit || anchor == end + 1 || focus == end + 1 {
                 return false;
             }
             count += 1;
@@ -218,7 +230,7 @@ impl TextBoxView {
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),
     ) -> Option<Self> {
         if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
-            || (text.contains("\r\n") && !Self::paragraph_range_is_valid(text, range))
+            || (text.contains("\r\n") && !Self::story_range_is_valid(text, range))
         {
             return None;
         }
@@ -392,6 +404,51 @@ mod tests {
         assert_eq!(saved.restore(changed, owner, three), None);
         assert_eq!(std::fs::read(path).unwrap(), b"changed");
         assert!(store.load_text_box_view().unwrap().selection.is_none());
+    }
+
+    #[test]
+    fn n014_story_range_covers_nine_to_sixteen_paragraphs_and_keeps_the_eight_paragraph_rule() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "긴 글상자" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let path = root.path().join("long-story.hwpx");
+        std::fs::write(&path, b"original").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(b"original").unwrap();
+        let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 };
+        let story = |count: usize| (1..=count).map(|index| format!("문단😀{index}")).collect::<Vec<_>>().join("\r\n");
+
+        for count in [9, 12, TextBoxView::MAX_STORY_PARAGRAPHS] {
+            let text = story(count);
+            let last = text.rfind("\r\n").unwrap() + 2;
+            let reverse = (last + "문단😀".len(), "문단".len());
+            assert!(TextBoxView::story_range_is_valid(&text, reverse), "{count}");
+            // Header, footer and footnote views keep their own eight-paragraph ceiling.
+            assert!(!TextBoxView::paragraph_range_is_valid(&text, reverse), "{count}");
+            let view = TextBoxView::capture(fingerprint, owner, &text, reverse).unwrap();
+            assert_eq!(view.restore(fingerprint, owner, &text), Some(reverse), "{count}");
+            assert_eq!(view.restore(fingerprint, owner, &story(count - 1)), None, "{count}");
+            assert_eq!(view.restore(fingerprint, BodyObjectAddress { control: 3, ..owner }, &text), None, "{count}");
+            // The byte between CR and LF and a split scalar are not positions in any paragraph.
+            for invalid in [(last - 1, 0), (0, last - 1), ("문단".len() + 1, 0)] {
+                assert!(!TextBoxView::story_range_is_valid(&text, invalid), "{count} {invalid:?}");
+                assert!(TextBoxView::capture(fingerprint, owner, &text, invalid).is_none(), "{count} {invalid:?}");
+            }
+        }
+        let eight = story(8);
+        assert!(TextBoxView::paragraph_range_is_valid(&eight, (0, eight.len())));
+        assert!(TextBoxView::story_range_is_valid(&eight, (0, eight.len())));
+        let seventeen = story(TextBoxView::MAX_STORY_PARAGRAPHS + 1);
+        assert!(!TextBoxView::story_range_is_valid(&seventeen, (0, 0)));
+        assert!(TextBoxView::capture(fingerprint, owner, &seventeen, (0, 0)).is_none());
+        for empty_edge in [format!("\r\n{}", story(9)), format!("{}\r\n", story(9))] {
+            assert!(!TextBoxView::story_range_is_valid(&empty_edge, (0, 0)));
+        }
+        let blank_middle = format!("{}\r\n\r\n{}", story(4), story(5));
+        let caret = story(4).len() + 2;
+        assert!(TextBoxView::story_range_is_valid(&blank_middle, (caret, caret)));
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
     }
 
     #[test]

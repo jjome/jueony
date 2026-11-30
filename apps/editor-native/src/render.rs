@@ -133,6 +133,8 @@ pub struct Frame<'a> {
     pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
+    /// Click order on a page that exposes four to thirty-two rectangles; the last one is active.
+    pub selected_rectangle_set: &'a [jueony_editor_native::BodyObjectAddress],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
     pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret: Option<(SelectedTextBoxFrame, u32)>,
@@ -510,6 +512,7 @@ impl Surface {
                 for rectangle in document_page.into_iter().flat_map(|document| {
                     document.basic_rectangle.into_iter().chain(document.basic_rectangle_pair.into_iter().flatten())
                         .chain(document.basic_rectangle_triple.into_iter().flatten())
+                        .chain(document.basic_rectangle_set.iter().copied())
                 }) {
                     let bounds = document_rect(rectangle.bounds, &page);
                     if let Some([r, g, b]) = rectangle.fill {
@@ -524,8 +527,10 @@ impl Surface {
                     if frame.selected_rectangle == Some(rectangle.owner)
                         || frame.selected_rectangle_pair.contains(&Some(rectangle.owner))
                         || frame.selected_rectangle_triple.contains(&Some(rectangle.owner))
+                        || frame.selected_rectangle_set.contains(&rectangle.owner)
                     {
-                        let triple_active = frame.selected_rectangle_triple.iter().rev().flatten().next() == Some(&rectangle.owner);
+                        let triple_active = frame.selected_rectangle_triple.iter().rev().flatten().next() == Some(&rectangle.owner)
+                            || frame.selected_rectangle_set.last() == Some(&rectangle.owner);
                         let width = if frame.selected_rectangle_pair[1] == Some(rectangle.owner) || triple_active { 2.0 } else { 1.0 };
                         self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }

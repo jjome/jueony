@@ -349,8 +349,9 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage, _: Option<DocumentFormat>,
+        &self, _: &mut Self::Document, _: &crate::model::PortableStyles, _: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -953,6 +954,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Edits one row or column of a verified merged table. On failure the document is unchanged.
+    fn edit_merged_table_grid(
+        &self, _: &mut Self::Document, _: TableAddress, _: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_join_table_with_next(&self, _: &Self::Document, _: TableAddress, _: TableAddress) -> bool {
         false
     }
@@ -1041,6 +1049,13 @@ pub(crate) trait DocumentEngine {
     fn preview_table_integers(
         &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError>;
+
+    /// The values a fixed-value fill would write, in plan order.
+    fn preview_table_copies(
+        &self, _: &Self::Document, _: CellParagraph, _: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn fill_table_integers(
         &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),

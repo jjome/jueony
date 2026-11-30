@@ -33,6 +33,12 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_recipe_extension.rs"]
+mod recipe_extension;
+// N012: public API for a named character style's stored link.
+#[path = "jueony_character_style_definition.rs"]
+mod character_style_definition;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,
@@ -78,7 +84,7 @@ pub struct BodyPagePaperPastePreview {
     source: DocumentVersion,
     source_page: u32,
     target: DocumentVersion,
-    plan: rhwp_wrap::BodyPagePaperPaste,
+    plan: crate::adapters::engine_calls::BodyPagePaperPastePlan,
 }
 
 impl BodyPagePaperPastePreview {
@@ -125,11 +131,11 @@ pub struct PngBodyPageAppendPreview {
     owner: Arc<()>,
     version: DocumentVersion,
     at: TextPosition,
-    source: rhwp_wrap::SinglePngBodyPage,
+    source: crate::adapters::engine_calls::PngBodyPageSource,
 }
 
 impl PngBodyPageAppendPreview {
-    pub fn text(&self) -> &str { &self.source.text }
+    pub fn text(&self) -> &str { self.source.text() }
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
@@ -173,7 +179,7 @@ pub struct PngBodyPageTransferPreview {
     owner: BodyObjectAddress,
     destination: DocumentVersion,
     at: TextPosition,
-    evidence: rhwp_wrap::PortablePngBodyPage,
+    evidence: crate::adapters::engine_calls::PngBodyPageTransfer,
 }
 
 impl Jueony {
@@ -687,11 +693,11 @@ impl Jueony {
         self.host.comparison_source_table(version, max_cells)
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
         self.host.comparison_source_sum_table(version, max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
         self.host.flat_table_form(version)
     }
 
@@ -1348,6 +1354,7 @@ impl Jueony {
         if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
             || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
             || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some() || page.basic_rectangle_triple.is_some()
+            || !page.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -1358,7 +1365,7 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<(), DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
-        if source.text.encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
+        if source.text().encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
         Ok(())
     }
 
@@ -1378,7 +1385,7 @@ impl Jueony {
     ) -> Result<PngBodyPageAppendPreview, DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
         let count = self.page_layout(version, page..page + 1)?.total_pages as usize;
-        if at.paragraph.section != source.owner.anchor.section
+        if at.paragraph.section != source.section()
             || at.paragraph.index.checked_add(1) != Some(count)
             || self.paragraph(version, at.paragraph)?.len() != at.byte
         {
@@ -1722,7 +1729,24 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_form(version, page, address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+    /// Reads what identifies a root footnote as a story. Regenerated paragraph
+    /// record identities are returned as provenance apart from that evidence.
+    #[cfg(windows)]
+    pub fn root_footnote_story_evidence(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.host.root_footnote_story_evidence(version, address)
+    }
+
+    /// Reads what identifies a declared header or footer as a story.
+    #[cfg(windows)]
+    pub fn header_footer_story_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.host.header_footer_story_evidence(version, address)
+    }
+
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         self.host.direct_story_form(version)
     }
 
@@ -1824,6 +1848,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, table: TableAddress, column: u16,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
         self.host.delete_empty_table_column(version, table, column)
+    }
+
+    /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
+    /// Merged cells across the edited row or column grow or shrink with it. Column edits need an HWP document.
+    pub fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.edit_merged_table_grid(version, table, edit)
     }
 
     pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
@@ -2141,6 +2173,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
         self.host.preview_table_integers(version, first, through)
+    }
+
+    /// Read the fixed values that `TableValueEdit::FillCopies` would write, in plan order.
+    pub fn preview_table_copies(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_copies(version, first, through)
     }
 
     /// Fill a line or each row of a flat grid as one versioned edit using two seeds per line.

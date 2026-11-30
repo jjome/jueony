@@ -1,0 +1,126 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn new_document(&self, hwnd: HWND) {
+        self.new_document_after_confirmation(hwnd, || self.confirm_document_change(hwnd));
+    }
+
+    pub(super) fn new_document_after_confirmation(&self, hwnd: HWND, confirm: impl FnOnce() -> bool) {
+        let Ok(defaults) = self.new_document_defaults() else {
+            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+        };
+        if !confirm() {
+            return;
+        }
+        self.persist_document_view_before_transition(hwnd);
+        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
+        match result {
+            Ok(()) => {
+                self.document_view.take();
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.view.set(self.startup_view.get());
+                self.refresh_file_view(hwnd);
+            }
+            Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
+        }
+    }
+
+    pub(super) fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
+        if self.preview.borrow().content_read_only() {
+            self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
+            return false;
+        }
+        let session = self.document_file_session();
+        let source_tab = self.active_document_tab();
+        let source_tab_epoch = self.manual_model_tab_epoch.get();
+        let outcome = match session.save_dialog_target(new_path) {
+            Some((format, version)) if !new_path => {
+                let profile = || match workspace_session_fixture() {
+                    Some(directory) => Ok(Some(directory)),
+                    None => ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.existing(),
+                };
+                let profile = match profile() {
+                    Ok(profile) => profile,
+                    Err(error) => {
+                        show_file_error(hwnd, &error.to_string());
+                        return false;
+                    }
+                };
+                let result = file_dialog::save_first_workspace_document(hwnd, format, profile.as_deref(), |path| {
+                    session.save_first_if_current(self.active_document_tab(), version, path)
+                });
+                match result {
+                    Ok(Some(Some(saved))) => saved,
+                    Ok(None) => return false,
+                    Ok(Some(None)) => {
+                        show_file_error(hwnd, "저장 중 문서 탭 또는 내용이 변경되었습니다. 다시 저장하세요.");
+                        return false;
+                    }
+                    Err(error) => {
+                        show_file_error(hwnd, &error.to_string());
+                        return false;
+                    }
+                }
+            }
+            Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) if self.active_document_tab() == source_tab
+                    && self.manual_model_tab_epoch.get() == source_tab_epoch
+                    && self.preview.borrow().is_current_version(version) => session.save(Some(path)),
+                Ok(Some(_)) => {
+                    self.set_notice(hwnd, "저장 대화상자를 열었을 때의 문서가 변경되었습니다. 다시 저장하세요.");
+                    return false;
+                }
+                Ok(None) => return false,
+                Err(error) => {
+                    show_file_error(hwnd, &error.to_string());
+                    return false;
+                }
+            },
+            None => session.save(None),
+        };
+        match outcome {
+            Ok(FileSaveOutcome::Unchanged) => true,
+            Ok(FileSaveOutcome::Written) => {
+                let history_warning = self.preview.borrow().notice() == Some(Preview::HISTORY_SAVE_WARNING);
+                self.refresh_file_view(hwnd);
+                self.record_recent_document(hwnd);
+                if history_warning {
+                    self.set_notice(hwnd, Preview::HISTORY_SAVE_WARNING);
+                }
+                true
+            }
+            Err(error) => {
+                show_file_error(hwnd, file_error_message(error));
+                false
+            }
+        }
+    }
+
+    pub(super) fn confirm_document_change(&self, hwnd: HWND) -> bool {
+        self.confirm_document_change_with(hwnd, Self::ask_document_change)
+    }
+
+    pub(super) fn ask_document_change(hwnd: HWND) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+        unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?"),
+                w!("Jueony"),
+                MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3,
+            )
+        }
+    }
+
+    pub(super) fn refresh_file_view(&self, hwnd: HWND) {
+        if self.accessible_version.get().is_some_and(|(version, _)| !self.preview.borrow().is_current_version(version)) {
+            self.publish_accessible_page(None);
+        }
+        let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
+            name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
+        });
+        let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));
+        let _ = unsafe { SetWindowTextW(hwnd, text) };
+        self.update_tab_name();
+        invalidate(hwnd);
+    }
+}

@@ -1,0 +1,646 @@
+{
+  "schema": 1,
+  "description": "R15 change-impact map. Rules map changed repository paths to verification targets. A source path that no rule matches selects the fallback (full regression). Maintained by hand; scripts/test-native-change-impact.ps1 checks it against the tree.",
+  "layers": ["wrapper", "app", "package", "hancom"],
+  "cargo": {
+    "target": "x86_64-pc-windows-gnu",
+    "baseArguments": ["test", "--locked", "--offline"]
+  },
+  "documentation": ["docs/**", "**/*.md", "**/.dosa/**"],
+  "targets": {
+    "wrapper-full": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [], "tests": [], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Every wrapper unit and integration test."
+    },
+    "wrapper-lib-core": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::tests::", "rhwp::terminal_page_owner_tests::", "rhwp::sources::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper engine adapter core, terminal page ownership and source identity unit tests."
+    },
+    "wrapper-lib-tables": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::table_", "rhwp::cell_", "rhwp::nested_cell::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper table, cell and nested cell unit tests."
+    },
+    "wrapper-lib-body": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::body_", "rhwp::paragraph_", "rhwp::character_style"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper body text, paragraph format and character style unit tests."
+    },
+    "wrapper-lib-page": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::page_", "rhwp::master_page::", "rhwp::columns::", "rhwp::section_"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper page setup, background, section and column unit tests."
+    },
+    "wrapper-lib-stories": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::header_footer", "rhwp::notes::", "rhwp::memos::", "rhwp::fields::", "rhwp::bookmarks::", "rhwp::story_evidence::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper header/footer, note, memo, field and bookmark unit tests."
+    },
+    "wrapper-lib-objects": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::objects::", "rhwp::pictures::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper picture, rectangle and object unit tests."
+    },
+    "wrapper-it-documents": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["native_documents", "sources", "checkpoints", "editable_body", "pdf_export"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper open, save, reopen, source identity and PDF export integration tests."
+    },
+    "wrapper-it-body": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["body_hit_test", "body_recorded_snapshot", "body_replacements", "body_section_span", "caret", "paragraphs", "paragraph_alignment", "character_format", "underline", "single_line_overlap", "overlap_tail_storage"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper body text, caret and paragraph integration tests."
+    },
+    "wrapper-it-tables": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["cells", "cell_geometry", "cell_endnote_owner", "split_table_cell_geometry", "table_calculation", "table_dates", "table_formula_fill", "table_nested", "table_pagination", "table_regions", "table_rows", "table_spans", "last_title_row", "g132_menu_saved_rows"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper table and cell integration tests."
+    },
+    "wrapper-it-page-objects": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["page_setup", "pictures", "direct_body_rectangle_pair"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Wrapper page setup, picture and rectangle integration tests."
+    },
+
+    "app-full": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [], "tests": [], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Every non-ignored editor unit and integration test."
+    },
+    "app-cli-doc": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": ["jueony-doc"], "tests": [], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "jueony-doc command line tests: inspect, audit, export-pdf, convert and failure preservation."
+    },
+    "app-lib-institution-policy": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": [], "tests": [], "filters": ["model_runtime::institutional_policy::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Institution transfer policy decoder and authorization unit tests."
+    },
+    "app-unit-model-runtime": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["model_runtime::", "model_credentials", "model_job::", "model_dialog::", "chat_record::", "window_google_account::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Model providers, credentials, model job and chat record unit tests."
+    },
+    "app-unit-workspaces": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["workspaces::", "workspace_", "work_document_tree::", "mutation_policy::", "mutation_lock_store::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Workspace store, linked folders, mutation policy and workspace UI unit tests."
+    },
+    "app-unit-history": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["document_history", "automatic_history", "document_compare", "comparison_text::", "window_history_summary::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Document history, automatic history and comparison unit tests."
+    },
+    "app-unit-recovery": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["recovery"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Recovery store, prompt, manager and preference unit tests."
+    },
+    "app-unit-references": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["reference_", "temporary_references", "pdf_reference"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Reference index, approval, selection and temporary reference unit tests."
+    },
+    "app-unit-print-pdf": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["print_", "n_up::", "pdf_copy", "pdf_file", "layout_audit"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Print dialog, preview, sink, imposition, PDF file and layout audit unit tests."
+    },
+    "app-unit-editing-core": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["editing::", "file_storage", "rhwp_wrap", "text_store::", "selection", "clipboard", "pointer::", "tsf::", "accessibility::", "render"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editing services, file storage, wrapper adapter, selection, clipboard, input and render unit tests."
+    },
+    "app-unit-shell": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["launch_arguments::", "document_tabs::", "document_menu::", "find_dialog::", "file_dialog", "folder_picker::", "recent_documents::", "profile_directory::", "view_preferences", "audit_dialog::", "symbol_dialog::", "window_chat_pane::", "window_work_tree", "hangul_command_map::", "shortcut_matrix::", "modal_activation::", "screen_fit::", "environment_defaults::", "window_quick_menu::", "window_hangul_shortcuts::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Launch arguments, tabs, menus, dialogs, view preferences and chat pane unit tests."
+    },
+    "app-unit-preview": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": ["jueony-editor-native"], "tests": [], "filters": ["preview"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Preview projection and preview command unit tests."
+    },
+    "app-unit-agent-review": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["agent_", "review_structure::"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Agent review queue, agent edit commands and non-ignored agent wire tests."
+    },
+    "app-unit-tables": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["table_", "cell_", "nested_caption_lifecycle", "n009_formula_read_test"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Table and cell window, preview and recording unit tests."
+    },
+    "app-unit-body": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["body_", "paragraph_", "paste_choice", "format_copy", "word_delete", "g019_test"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Body text, paragraph format, paste and word delete unit tests."
+    },
+    "app-unit-styles": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["style", "font"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Style and font unit tests."
+    },
+    "app-unit-page": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["page_", "section_", "master_", "line_number", "solid_background", "remove_"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Page setup, background, section, master page and line number unit tests."
+    },
+    "app-unit-stories": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["footnote", "story", "memo", "bookmark", "field", "note_"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Footnote, story, memo, bookmark and field unit tests."
+    },
+    "app-unit-objects": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["picture", "rectangle", "text_box", "png"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Picture, rectangle, text box and PNG unit tests."
+    },
+    "app-unit-business-forms": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [],
+      "filters": ["business_", "final_two_line", "docx_copy"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Business form, review bundle, final two line and DOCX copy unit tests."
+    },
+    "app-unit-macros": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["macro_", "recipe_extension"], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Macro recipe, replay, store and dialog unit tests."
+    },
+    "app-it-document-facade": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_document_flow", "native_file_flow", "native_file_restart", "native_source_flow", "native_public_conversion", "native_conversion_loss", "native_multipage_storage", "native_view_source_generation", "native_windows_file_permissions"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor facade open, save, reopen, conversion and Windows file storage integration tests."
+    },
+    "app-it-body": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n013_style_gallery_preview", "g113_hwpx_saved_other_font"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor body text, paragraph, style and font integration tests."
+    },
+    "app-it-tables": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_cell_endnote_selection", "native_cell_geometry", "native_cell_input_field_read", "native_cell_subdivision", "native_hwp_table_join", "native_nested_span_boundary", "native_repeated_title_row", "native_table_columns", "native_table_flow", "native_table_formula_fill", "native_table_integers", "native_table_page_break", "native_table_spans", "native_table_values", "native_table_width", "native_overlap_caption_storage", "native_docx_table_copy", "manual_simple_table_column", "manual_table_delete_save", "manual_nested_caption_end", "r11_cell_publication", "native_merged_table_fill", "native_merged_table_grid", "native_stored_formula_refresh"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor table and cell integration tests."
+    },
+    "app-it-page-objects": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_page_background_png", "native_page_border_policy", "native_page_gradient", "native_page_hide", "native_page_setup", "native_page_setup_scope", "native_master_position", "native_header_footer", "native_section_break", "native_section_merge", "native_section_tabs", "native_remove_empty_section", "native_inline_picture", "native_picture_placement", "native_object_stories", "native_rectangle_resize", "manual_rectangle_size", "native_equation_owners", "native_bookmarks", "n021_page_number_facade", "native_g099_story_evidence"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor page, section, header/footer, picture, object and bookmark integration tests."
+    },
+    "app-it-pdf": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["native_pdf_flow", "win32_pdf_reference_dialog"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor PDF export and PDF reference dialog integration tests."
+    },
+    "app-it-workspace-history": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_history", "native_recovery_flow", "native_workspace_edit_policy", "native_workspace_history_restore", "native_workspace_import", "native_workspace_snapshot_r06", "native_g086_activity_store"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor history, recovery and workspace integration tests."
+    },
+    "app-it-agent-context": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [],
+      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts"],
+      "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor document context, read loop, agent ports, provider accounts and reference transfer integration tests."
+    },
+    "app-it-macros": {
+      "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["manual_macro_model", "manual_macro_single_line", "r11_macro_rename"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "Editor macro integration tests."
+    },
+
+    "desktop-r15-default": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeR15Desktop.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin>",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "Default R15 Win32 suite: table pagination, sections, new document, picture, form copy, agent review, institution policy, recovery."
+    },
+    "desktop-r15-approved-copies": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeR15Desktop.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin> -ApprovedCopiesAndInputs",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "R15 Win32 suite for approved copies, credentials, temporary references and institution policy."
+    },
+    "desktop-r15-question-formatting": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeR15Desktop.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin> -QuestionFormattingAndRecovery",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "R15 Win32 suite for reference questions, table padding, stories, chat pane, footnotes and recovery."
+    },
+    "desktop-r15-bookmark-protected": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeR15Desktop.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin> -BookmarkAndProtectedEditing",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "R15 Win32 suite for bookmarks, agent render rollback, table strips and PNG background."
+    },
+    "desktop-r15-approvals-references": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeR15Desktop.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin> -DocumentApprovalsAndReferences",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "R15 Win32 suite for bookmark approvals, body page delete, paragraph border and linked references."
+    },
+
+    "package-prepared-engine": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-prepared-engine.ps1",
+      "args": "-PreparedManifest <build/rhwp-wrap/pinned-rhwp/.jueony-prepared.json> -OutputDirectory <new-dir>",
+      "needs": ["prepared-engine"],
+      "description": "Prepared engine manifest and patch list regression."
+    },
+    "package-layout": {
+      "layer": "package", "kind": "script", "script": "scripts/test-package-native-editor.ps1",
+      "args": "-ScratchDirectory <new-dir>",
+      "needs": [],
+      "description": "Portable package inventory, hash and PE header regression with synthetic inputs."
+    },
+    "package-institution-kit": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-editor-institution-kit.ps1",
+      "args": "-ScratchDirectory <new-dir>",
+      "needs": [],
+      "description": "Institution declaration, asset, notice and URL audit regression with a synthetic kit."
+    },
+    "package-portable-install": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-editor-portable-install.ps1",
+      "args": "-PackageDirectory <package> -ExpectedManifestSha256 <manifest-sha256> -HwpFixture <hwp> -HwpxFixture <hwpx> -ScratchDirectory <new-dir>",
+      "needs": ["package"],
+      "description": "Versioned portable installation, interrupted install retry and installed CLI regression."
+    },
+    "package-institution-policy-kit": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-editor-institution-policy-kit.ps1",
+      "args": "-PackageDirectory <package> -ExpectedManifestSha256 <manifest-sha256> -PolicyFixture <policy.json> -ScratchDirectory <new-dir>",
+      "needs": ["package"],
+      "description": "Bundled institution policy and allowed service URL audit against a real package."
+    },
+    "package-institution-release": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-editor-institution-release.ps1",
+      "args": "-PackageDirectory <package> -ExpectedPackageManifestSha256 <manifest-sha256> -HwpFixture <hwp> -HwpxFixture <hwpx> -ScratchDirectory <new-dir>",
+      "needs": ["package"],
+      "description": "Institution release preflight, installed CLI inspection and tampered kit rejection."
+    },
+    "package-association": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-editor-association.ps1",
+      "args": "-PackageDirectory <package> -ExpectedManifestSha256 <manifest-sha256> -ScratchDirectory <new-dir>",
+      "needs": ["package"],
+      "description": "HWP/HWPX Open With registration file generation regression."
+    },
+    "package-release-check": {
+      "layer": "package", "kind": "script", "script": "scripts/Verify-NativeRelease.ps1",
+      "args": "-PackageDirectory <package> -ExpectedManifestSha256 <manifest-sha256> -HwpFile <hwp> -HwpExpectedPages <n> -HwpxFile <hwpx> -HwpxExpectedPages <n> -ProbePage <page> -PdfInfoExecutable <pdfinfo> -OutputDirectory <new-dir>",
+      "needs": ["package", "poppler"],
+      "description": "Packaged CLI release check with independent Poppler page counts."
+    },
+    "corpus-release": {
+      "layer": "package", "kind": "script", "script": "scripts/Verify-NativeReleaseCorpus.ps1",
+      "args": "-Cli <jueony-doc.exe> -ExpectedCliSha256 <sha256> -AuthoringDirectory <dir> -AssetDirectory <dir> -IndentHwpx <file> -PdfToText <pdftotext> -PdfToPpm <pdftoppm> -OutputDirectory <new-dir>",
+      "needs": ["package", "poppler"],
+      "description": "Synthetic release corpus: blank, table and running header, picture and indent in both formats."
+    },
+    "corpus-authoring-pair": {
+      "layer": "package", "kind": "script", "script": "scripts/Verify-NativeAuthoringPair.ps1",
+      "args": "-CorpusDirectory <dir> -PdfInfo <pdfinfo> -PdfToText <pdftotext> -PdfToPpm <pdftoppm> -OutputDirectory <new-dir>",
+      "needs": ["poppler"],
+      "description": "Two page A4 authoring pair: HWP and HWPX PDF text and raster equality."
+    },
+    "corpus-cli-conversion": {
+      "layer": "package", "kind": "script", "script": "scripts/Verify-NativeCliConversionCorpus.ps1",
+      "args": "-Cli <jueony-doc.exe> -FillDirectory <dir> -CaretDirectory <dir> -PdfToText <pdftotext> -OutputDirectory <new-dir>",
+      "needs": ["package", "poppler"],
+      "description": "CLI HWP and HWPX conversion corpus."
+    },
+    "installed-uia-keyboard-tabs": {
+      "layer": "package", "kind": "script", "script": "scripts/native-verification/Test-InstalledUiaKeyboardTabs.ps1",
+      "args": "-Editor <installed jueony-editor-native.exe> -Hwp <hwp> -Hwpx <hwpx>",
+      "needs": ["package", "desktop"],
+      "description": "Installed editor UI Automation keyboard tab traversal."
+    },
+    "installed-menu-escape-focus": {
+      "layer": "package", "kind": "script", "script": "scripts/native-verification/Test-InstalledMenuEscapeFocus.ps1",
+      "args": "-Editor <installed jueony-editor-native.exe> -Hwp <hwp> -Hwpx <hwpx>",
+      "needs": ["package", "desktop"],
+      "description": "Installed editor menu escape and focus return."
+    },
+    "impact-map-selfcheck": {
+      "layer": "package", "kind": "script", "script": "scripts/test-native-change-impact.ps1",
+      "args": "",
+      "needs": [],
+      "description": "Static check of this map against the repository tree."
+    },
+
+    "hancom-n041-roundtrip": {
+      "layer": "hancom", "kind": "hancom-kit", "kit": "scripts/hancom-audit", "corpus": "scripts/hancom-audit/corpus.json",
+      "result": "comparison.json", "resultKind": "n041-roundtrip", "runnerParameter": "-HancomN041Result",
+      "needs": ["package", "hancom-2024"],
+      "description": "N041: open, edit, save and reopen the wrapper-saved corpus in standalone Hangul 2024."
+    },
+    "hancom-n042-print": {
+      "layer": "hancom", "kind": "hancom-kit", "kit": "scripts/hancom-audit", "corpus": "scripts/hancom-audit/corpus.json",
+      "result": "comparison.json", "resultKind": "n042-print", "runnerParameter": "-HancomN042Result",
+      "needs": ["package", "hancom-2024", "poppler"],
+      "description": "N042: Hangul 2024 and Jueony print and PDF layout comparison."
+    }
+  },
+  "rules": [
+    {
+      "id": "engine-pin",
+      "paths": ["engine/patches/**", "scripts/Build-DocumentEngine.ps1", "scripts/build-document-engine-wsl.sh", "scripts/verify-engine-build-lock.sh", "scripts/Build-RhwpWrap.ps1", "scripts/Test-NativePreparedEngine.ps1", "scripts/test-native-prepared-engine.ps1", "scripts/Set-NativeVerificationEnginePaths.ps1", "engine/rhwp-wrap/Cargo.toml", "engine/rhwp-wrap/Cargo.lock"],
+      "targets": ["wrapper-full", "app-full", "desktop-r15-default", "package-prepared-engine", "package-layout", "package-release-check", "corpus-release", "corpus-authoring-pair", "hancom-n041-roundtrip", "hancom-n042-print"],
+      "reason": "The engine pin, patch list or wrapper dependency lock changes the engine fingerprint; every layer must be rerun against the new fingerprint."
+    },
+    {
+      "id": "wrapper-core",
+      "paths": ["engine/rhwp-wrap/src/lib.rs", "engine/rhwp-wrap/src/rhwp.rs", "engine/rhwp-wrap/src/terminal_page_owner_tests.rs"],
+      "targets": ["wrapper-full", "app-full", "desktop-r15-default", "hancom-n041-roundtrip", "hancom-n042-print"],
+      "reason": "The public wrapper contract and the engine adapter are shared by every editor path, including save and print."
+    },
+    {
+      "id": "wrapper-preservation",
+      "paths": ["engine/rhwp-wrap/src/rhwp/preservation.rs", "engine/rhwp-wrap/src/rhwp/sources.rs", "engine/rhwp-wrap/tests/native_documents.rs", "engine/rhwp-wrap/tests/sources.rs", "engine/rhwp-wrap/tests/checkpoints.rs", "engine/rhwp-wrap/tests/editable_body.rs"],
+      "targets": ["wrapper-lib-core", "wrapper-it-documents", "app-it-document-facade", "hancom-n041-roundtrip"],
+      "reason": "Open, encode and source preservation decide whether saved files stay readable by Hangul."
+    },
+    {
+      "id": "wrapper-tables",
+      "paths": ["engine/rhwp-wrap/src/rhwp/table_*.rs", "engine/rhwp-wrap/src/rhwp/table_*/**", "engine/rhwp-wrap/src/rhwp/cell_*.rs", "engine/rhwp-wrap/src/rhwp/nested_cell.rs", "engine/rhwp-wrap/src/rhwp/caption_tail.rs", "engine/rhwp-wrap/src/rhwp/body_form_table.rs", "engine/rhwp-wrap/tests/table_*.rs", "engine/rhwp-wrap/tests/cell*.rs", "engine/rhwp-wrap/tests/split_table_cell_geometry.rs", "engine/rhwp-wrap/tests/last_title_row.rs", "engine/rhwp-wrap/tests/g132_menu_saved_rows.rs"],
+      "targets": ["wrapper-lib-tables", "wrapper-it-tables", "app-it-tables", "app-unit-tables", "hancom-n041-roundtrip"],
+      "reason": "Table and cell structure edits."
+    },
+    {
+      "id": "wrapper-body-text",
+      "paths": ["engine/rhwp-wrap/src/rhwp/body_*.rs", "engine/rhwp-wrap/src/rhwp/paragraph_*.rs", "engine/rhwp-wrap/src/rhwp/character_style.rs", "engine/rhwp-wrap/src/rhwp/character_style_link.rs", "engine/rhwp-wrap/src/rhwp/style_resource_copy.rs", "engine/rhwp-wrap/src/rhwp/outline_binding.rs", "engine/rhwp-wrap/src/rhwp/line_numbers.rs", "engine/rhwp-wrap/tests/body_*.rs", "engine/rhwp-wrap/tests/caret.rs", "engine/rhwp-wrap/tests/paragraph*.rs", "engine/rhwp-wrap/tests/character_format.rs", "engine/rhwp-wrap/tests/underline.rs", "engine/rhwp-wrap/tests/single_line_overlap.rs", "engine/rhwp-wrap/tests/overlap_tail_storage.rs"],
+      "targets": ["wrapper-lib-body", "wrapper-it-body", "app-it-body", "app-unit-body", "hancom-n041-roundtrip"],
+      "reason": "Body text, paragraph and character format edits."
+    },
+    {
+      "id": "wrapper-page-section",
+      "paths": ["engine/rhwp-wrap/src/rhwp/page_*.rs", "engine/rhwp-wrap/src/rhwp/master_page.rs", "engine/rhwp-wrap/src/rhwp/columns.rs", "engine/rhwp-wrap/src/rhwp/section_*.rs", "engine/rhwp-wrap/tests/page_setup.rs"],
+      "targets": ["wrapper-lib-page", "wrapper-it-page-objects", "app-it-page-objects", "app-unit-page", "hancom-n041-roundtrip", "hancom-n042-print"],
+      "reason": "Page definition and section edits change paper size and pagination that the print comparison seals."
+    },
+    {
+      "id": "wrapper-stories",
+      "paths": ["engine/rhwp-wrap/src/rhwp/header_footer*.rs", "engine/rhwp-wrap/src/rhwp/notes.rs", "engine/rhwp-wrap/src/rhwp/note_structure.rs", "engine/rhwp-wrap/src/rhwp/two_paragraph_footnote_view_test.rs", "engine/rhwp-wrap/src/rhwp/memos.rs", "engine/rhwp-wrap/src/rhwp/fields.rs", "engine/rhwp-wrap/src/rhwp/bookmarks.rs", "engine/rhwp-wrap/src/rhwp/story_evidence.rs"],
+      "targets": ["wrapper-lib-stories", "app-it-page-objects", "app-unit-stories", "hancom-n041-roundtrip"],
+      "reason": "Header, footer, note, memo, field and bookmark stories."
+    },
+    {
+      "id": "wrapper-objects",
+      "paths": ["engine/rhwp-wrap/src/rhwp/objects.rs", "engine/rhwp-wrap/src/rhwp/pictures.rs", "engine/rhwp-wrap/src/rhwp/picture_placement.rs", "engine/rhwp-wrap/src/rhwp/rectangle_fragment*.rs", "engine/rhwp-wrap/tests/pictures.rs", "engine/rhwp-wrap/tests/direct_body_rectangle_pair.rs", "engine/rhwp-wrap/tests/fixtures/**"],
+      "targets": ["wrapper-lib-objects", "wrapper-it-page-objects", "wrapper-it-tables", "app-it-page-objects", "app-unit-objects", "hancom-n041-roundtrip"],
+      "reason": "Pictures, rectangles, drawing objects and the wrapper fixtures they share with table tests."
+    },
+    {
+      "id": "wrapper-pdf",
+      "paths": ["engine/rhwp-wrap/tests/pdf_export.rs"],
+      "targets": ["wrapper-it-documents", "app-it-pdf", "app-unit-print-pdf", "hancom-n042-print"],
+      "reason": "Wrapper PDF export feeds editor PDF, preview and print."
+    },
+    {
+      "id": "app-cargo",
+      "paths": ["apps/editor-native/Cargo.toml", "apps/editor-native/Cargo.lock"],
+      "targets": ["app-full", "desktop-r15-default", "package-layout", "package-release-check"],
+      "reason": "Editor dependencies and the Cargo.lock digest recorded in the package manifest."
+    },
+    {
+      "id": "app-facade",
+      "paths": ["apps/editor-native/src/lib.rs", "apps/editor-native/src/jueony.rs", "apps/editor-native/src/factory.rs", "apps/editor-native/src/host.rs", "apps/editor-native/src/contracts.rs", "apps/editor-native/src/adapters/**", "apps/editor-native/src/domain/**", "apps/editor/src-tauri/src/storage.rs"],
+      "targets": ["app-it-document-facade", "app-unit-editing-core", "app-unit-recovery", "app-cli-doc", "hancom-n041-roundtrip"],
+      "reason": "The editor facade, its adapters and the shared Windows storage code are the real save path."
+    },
+    {
+      "id": "app-window-core",
+      "paths": ["apps/editor-native/src/main.rs", "apps/editor-native/src/window.rs", "apps/editor-native/src/window_tabs*.rs", "apps/editor-native/src/window_document_view.rs", "apps/editor-native/src/window_document_open.rs", "apps/editor-native/src/document_tab*.rs", "apps/editor-native/src/window_*performance_test.rs"],
+      "targets": ["app-full", "desktop-r15-default"],
+      "reason": "The window procedure and tab model reach every editor command."
+    },
+    {
+      "id": "app-input-render",
+      "paths": ["apps/editor-native/src/tsf*.rs", "apps/editor-native/src/accessibility.rs", "apps/editor-native/src/pointer.rs", "apps/editor-native/src/selection*.rs", "apps/editor-native/src/text_store.rs", "apps/editor-native/src/page.rs", "apps/editor-native/src/render.rs", "apps/editor-native/src/render/**", "apps/editor-native/src/clipboard*.rs", "apps/editor-native/src/window_microsoft_ime_gate.rs", "apps/editor-native/src/window_special_input.rs", "apps/editor-native/src/symbol_dialog.rs", "apps/editor-native/src/window_private_clipboard_test.rs", "apps/editor-native/src/window_selection_read.rs", "apps/editor-native/src/window_read_focus_test.rs", "apps/editor-native/src/window_prompt_keys_test.rs", "apps/editor-native/src/window_nested_tabs_test.rs", "apps/editor-native/src/window_g019_test.rs", "apps/editor-native/src/window_pointer_drag.rs", "apps/editor-native/src/window_tsf_binding.rs"],
+      "targets": ["app-unit-editing-core", "app-unit-shell", "app-unit-body", "app-it-body"],
+      "reason": "Text input, selection, clipboard and rendering."
+    },
+    {
+      "id": "app-shell-dialogs",
+      "paths": ["apps/editor-native/src/document_menu.rs", "apps/editor-native/src/launch_arguments.rs", "apps/editor-native/src/find_dialog.rs", "apps/editor-native/src/file_dialog.rs", "apps/editor-native/src/file_dialog/**", "apps/editor-native/src/folder_picker.rs", "apps/editor-native/src/image_file_dialog.rs", "apps/editor-native/src/recent_documents.rs", "apps/editor-native/src/profile_directory.rs", "apps/editor-native/src/view_preferences*.rs", "apps/editor-native/src/common_snippet_dialog.rs", "apps/editor-native/src/window_common_snippets.rs", "apps/editor-native/src/window_calendar_stamp.rs", "apps/editor-native/src/audit_dialog.rs", "apps/editor-native/src/window_chat_pane.rs", "apps/editor-native/src/window_work_tree*.rs", "apps/editor-native/src/window_draft_chat_focus_test.rs", "apps/editor-native/src/window_candidate_activity.rs", "apps/editor-native/src/excel_workbook.rs", "apps/editor-native/src/window_find.rs", "apps/editor-native/src/window_recent_documents.rs", "apps/editor-native/src/window_text_import.rs", "apps/editor-native/src/window_new_document_defaults.rs", "apps/editor-native/src/window_quick_menu.rs", "apps/editor-native/src/window_hangul_shortcuts*.rs", "apps/editor-native/src/window_view_zoom.rs", "apps/editor-native/src/hangul_command_map.rs", "apps/editor-native/src/shortcut_matrix.rs", "apps/editor-native/src/modal_activation.rs", "apps/editor-native/src/screen_fit.rs", "apps/editor-native/src/environment_defaults.rs"],
+      "targets": ["app-unit-shell", "desktop-r15-question-formatting"],
+      "reason": "Menus, dialogs, launch arguments, profile paths, view preferences, zoom, shortcuts, quick menus, modal activation and environment defaults."
+    },
+    {
+      "id": "app-tables",
+      "paths": ["apps/editor-native/**/*table*.rs", "apps/editor-native/**/*cell*.rs", "apps/editor-native/src/nested_caption_recording.rs", "apps/editor-native/tests/manual_nested_caption_end.rs", "apps/editor-native/tests/native_overlap_caption_storage.rs", "apps/editor-native/tests/native_repeated_title_row.rs", "apps/editor-native/tests/native_nested_span_boundary.rs", "apps/editor-native/src/window_nested_caption_lifecycle*.rs", "apps/editor-native/src/n009_formula_read_test.rs", "apps/editor-native/tests/native_stored_formula_refresh.rs"],
+      "targets": ["app-unit-tables", "app-it-tables", "desktop-r15-default", "hancom-n041-roundtrip"],
+      "reason": "Table and cell commands, recording and preview."
+    },
+    {
+      "id": "app-body-text",
+      "paths": ["apps/editor-native/**/*body*.rs", "apps/editor-native/**/*paragraph*.rs", "apps/editor-native/**/*word_delete*.rs", "apps/editor-native/**/*paste*.rs", "apps/editor-native/**/*format_copy*.rs", "apps/editor-native/**/*numbering*.rs", "apps/editor-native/**/*basic_list*.rs", "apps/editor-native/tests/native_caret_flow.rs", "apps/editor-native/tests/native_character_format.rs", "apps/editor-native/tests/native_single_line_overlap.rs"],
+      "targets": ["app-unit-body", "app-it-body", "hancom-n041-roundtrip"],
+      "reason": "Body text, paragraph format, paste and list commands."
+    },
+    {
+      "id": "app-styles-fonts",
+      "paths": ["apps/editor-native/**/*style*.rs", "apps/editor-native/**/*font*.rs"],
+      "targets": ["app-unit-styles", "app-it-body"],
+      "reason": "Style gallery, style definitions and fonts."
+    },
+    {
+      "id": "app-page-section",
+      "paths": ["apps/editor-native/**/*page*.rs", "apps/editor-native/**/*section*.rs", "apps/editor-native/**/*master*.rs", "apps/editor-native/**/*line_number*.rs", "apps/editor-native/**/*solid_background*.rs", "apps/editor-native/**/*gradient*.rs"],
+      "targets": ["app-unit-page", "app-it-page-objects", "desktop-r15-default", "hancom-n042-print"],
+      "reason": "Page setup, backgrounds, sections and master pages change the page definition used by print."
+    },
+    {
+      "id": "app-stories-notes-fields",
+      "paths": ["apps/editor-native/**/*note*.rs", "apps/editor-native/**/*story*.rs", "apps/editor-native/**/*memo*.rs", "apps/editor-native/**/*bookmark*.rs", "apps/editor-native/**/*field*.rs", "apps/editor-native/**/*header_footer*.rs", "apps/editor-native/**/*inherited*.rs", "apps/editor-native/src/story_dialog.rs"],
+      "targets": ["app-unit-stories", "app-it-page-objects", "desktop-r15-question-formatting", "desktop-r15-bookmark-protected"],
+      "reason": "Footnotes, stories, memos, bookmarks, fields and header/footer views."
+    },
+    {
+      "id": "app-objects",
+      "paths": ["apps/editor-native/**/*picture*.rs", "apps/editor-native/**/*png*.rs", "apps/editor-native/**/*rectangle*.rs", "apps/editor-native/**/*text_box*.rs", "apps/editor-native/**/*equation*.rs", "apps/editor-native/src/window_object_commands.rs", "apps/editor-native/src/window_group_highlight.rs"],
+      "targets": ["app-unit-objects", "app-it-page-objects", "desktop-r15-default", "desktop-r15-bookmark-protected"],
+      "reason": "Pictures, PNG placement, rectangles, text boxes and equations."
+    },
+    {
+      "id": "app-print-pdf",
+      "paths": ["apps/editor-native/src/print_*.rs", "apps/editor-native/src/n_up.rs", "apps/editor-native/**/*pdf*.rs", "apps/editor-native/src/bin/jueony_pdf_copy/**", "apps/editor-native/src/layout_audit.rs", "apps/editor-native/src/preview_agent_layout_audit*.rs", "apps/editor-native/src/window_print_output.rs"],
+      "targets": ["app-unit-print-pdf", "app-it-pdf", "app-cli-doc", "corpus-release", "corpus-authoring-pair", "hancom-n042-print"],
+      "reason": "Print, preview, imposition, PDF output and layout audit."
+    },
+    {
+      "id": "app-preview",
+      "paths": ["apps/editor-native/src/preview.rs", "apps/editor-native/src/preview/**", "apps/editor-native/src/preview_*.rs"],
+      "targets": ["app-unit-preview"],
+      "reason": "Preview projection and preview-side commands."
+    },
+    {
+      "id": "app-institution-policy",
+      "paths": ["apps/editor-native/src/model_runtime/institutional_policy.rs", "apps/editor-native/src/window_institution_policy_test.rs"],
+      "targets": ["app-lib-institution-policy", "desktop-r15-default", "package-institution-kit", "package-institution-policy-kit"],
+      "reason": "The runtime policy decoder and the kit audit validate the same policy file; both sides must be rechecked."
+    },
+    {
+      "id": "app-model-runtime",
+      "paths": ["apps/editor-native/src/model_runtime/**", "apps/editor-native/**/*model*.rs", "apps/editor-native/**/*chat*.rs", "apps/editor-native/src/document_read_*.rs", "apps/editor-native/src/document_context.rs", "apps/editor-native/src/read_loop_*_test_adapter.rs", "apps/editor-native/src/window_n024_connection_test.rs", "apps/editor-native/src/window_provider_credential_test.rs", "apps/editor-native/src/window_google_account.rs", "apps/editor-native/tests/live_provider_accounts.rs", "apps/editor-native/tests/native_n030_document_context.rs", "apps/editor-native/tests/native_n031_read_loop.rs", "apps/editor-native/tests/native_r10_context_boundary.rs"],
+      "targets": ["app-lib-institution-policy", "app-unit-model-runtime", "app-it-agent-context", "desktop-r15-default", "desktop-r15-approved-copies"],
+      "reason": "Model providers, credentials, chat sessions and the document context sent to models."
+    },
+    {
+      "id": "app-agent-edits",
+      "paths": ["apps/editor-native/**/*agent*.rs", "apps/editor-native/src/agent_review/**", "apps/editor-native/src/*_recording.rs", "apps/editor-native/src/window_a001_model_test.rs", "apps/editor-native/src/review_structure.rs", "apps/editor-native/tests/native_g083_agent_ports.rs"],
+      "targets": ["app-unit-agent-review", "desktop-r15-default", "desktop-r15-approved-copies", "desktop-r15-bookmark-protected"],
+      "reason": "Agent edit commands, review queue and recorded edits."
+    },
+    {
+      "id": "app-references",
+      "paths": ["apps/editor-native/**/*reference*.rs", "apps/editor-native/src/temporary_*.rs", "apps/editor-native/src/window_citation_rewrite_test.rs", "apps/editor-native/src/bin/jueony_doc_mcp/**", "apps/editor-native/tests/native_rag_corpus.rs", "fixtures/rag-evaluation/**"],
+      "targets": ["app-unit-references", "app-it-agent-context", "app-it-pdf", "desktop-r15-approvals-references", "desktop-r15-approved-copies"],
+      "reason": "Reference files, citations, the document MCP server and the retrieval corpus."
+    },
+    {
+      "id": "app-workspaces",
+      "paths": ["apps/editor-native/src/workspaces/**", "apps/editor-native/**/*workspace*.rs", "apps/editor-native/src/work_document_tree.rs", "apps/editor-native/src/mutation_*.rs", "apps/editor-native/tests/native_g086_activity_store.rs"],
+      "targets": ["app-unit-workspaces", "app-it-workspace-history"],
+      "reason": "Workspace store, linked folders and mutation policy."
+    },
+    {
+      "id": "app-history-compare",
+      "paths": ["apps/editor-native/**/*history*.rs", "apps/editor-native/**/*compar*.rs", "apps/editor-native/document-history-gix/**"],
+      "targets": ["app-unit-history", "app-it-workspace-history"],
+      "reason": "Document history, the Gitoxide store and version comparison."
+    },
+    {
+      "id": "app-recovery",
+      "paths": ["apps/editor-native/**/*recovery*.rs", "apps/editor-native/**/*protected*.rs"],
+      "targets": ["app-unit-recovery", "app-it-workspace-history", "desktop-r15-default", "desktop-r15-question-formatting"],
+      "reason": "Recovery drafts, forced exit restore and protected documents."
+    },
+    {
+      "id": "app-business-forms",
+      "paths": ["apps/editor-native/**/*business*.rs", "apps/editor-native/**/*form_copy*.rs", "apps/editor-native/src/final_two_line_*.rs", "apps/editor-native/**/*docx*.rs", "apps/editor-native/src/bin/jueony_docx_copy/**"],
+      "targets": ["app-unit-business-forms", "desktop-r15-default", "desktop-r15-approved-copies"],
+      "reason": "Business forms, review bundles and approved copies."
+    },
+    {
+      "id": "app-macros",
+      "paths": ["apps/editor-native/**/*macro*.rs", "apps/editor-native/src/macro_library_dialog/**", "apps/editor-native/src/*recipe_extension.rs"],
+      "targets": ["app-unit-macros", "app-it-macros"],
+      "reason": "Macro recipes, recipe extensions, replay and storage."
+    },
+    {
+      "id": "app-cli",
+      "paths": ["apps/editor-native/src/bin/jueony-doc.rs"],
+      "targets": ["app-cli-doc", "package-release-check", "corpus-release", "corpus-cli-conversion"],
+      "reason": "The packaged document CLI is the real path used by release and corpus checks."
+    },
+    {
+      "id": "app-integration-tests",
+      "paths": ["apps/editor-native/tests/*.rs", "apps/editor-native/tests/support/**", "apps/editor-native/tests/fixtures/**"],
+      "targets": ["app-it-document-facade", "app-it-body", "app-it-tables", "app-it-page-objects", "app-it-pdf", "app-it-workspace-history", "app-it-agent-context", "app-it-macros"],
+      "reason": "A changed integration test, its support code or its fixtures reruns every editor integration test group."
+    },
+    {
+      "id": "app-examples",
+      "paths": ["apps/editor-native/examples/**"],
+      "targets": ["corpus-authoring-pair", "corpus-release", "hancom-n041-roundtrip"],
+      "reason": "The examples generate the synthetic corpora used by the corpus checks and the Hangul kit."
+    },
+    {
+      "id": "package-scripts",
+      "paths": ["scripts/Package-NativeEditor.ps1", "scripts/Install-NativeEditorPortable.ps1", "scripts/New-NativeEditorOfflineKit.ps1", "scripts/New-NativeEditorAssociation.ps1", "scripts/Test-NativeEditor*.ps1", "scripts/test-native-editor-*.ps1", "scripts/test-package-native-editor.ps1", "LICENSE.txt", "THIRD_PARTY_NOTICES.md", "NATIVE-GIX-NOTICES.md"],
+      "targets": ["package-layout", "package-institution-kit", "package-portable-install", "package-institution-policy-kit", "package-institution-release", "package-association"],
+      "reason": "Packaging, offline kit, installation, institution audit scripts and the notices they ship."
+    },
+    {
+      "id": "verification-scripts",
+      "paths": ["scripts/Verify-NativeRelease*.ps1", "scripts/Verify-NativeAuthoringPair.ps1", "scripts/Verify-NativeCliConversionCorpus.ps1", "scripts/Verify-NativeR15Desktop.ps1", "scripts/Invoke-NativeVerificationBatch.ps1", "scripts/Invoke-NativeIntegratedRegression.ps1", "scripts/Get-NativeChangeImpact.ps1", "scripts/Get-NativeEngineFingerprint.ps1", "scripts/test-native-change-impact.ps1", "scripts/native-verification/change-impact-map.json", "scripts/native-verification/r15_corpus_roundtrip.rs"],
+      "targets": ["impact-map-selfcheck", "package-release-check", "corpus-release", "corpus-authoring-pair"],
+      "reason": "The verification scripts and the impact map themselves."
+    },
+    {
+      "id": "installed-tests",
+      "paths": ["scripts/native-verification/Test-Installed*.ps1", "scripts/Verify-NativeInstalled*.ps1"],
+      "targets": ["installed-uia-keyboard-tabs", "installed-menu-escape-focus"],
+      "reason": "Installed editor GUI checks."
+    },
+    {
+      "id": "hancom-kit",
+      "paths": ["scripts/hancom-audit/**"],
+      "targets": ["hancom-n041-roundtrip", "hancom-n042-print", "impact-map-selfcheck"],
+      "reason": "The Hangul 2024 audit kit, its corpus list and comparison scripts."
+    }
+  ],
+  "fallback": {
+    "sourcePrefixes": ["engine/rhwp-wrap/", "apps/editor-native/src/", "apps/editor-native/Cargo", "engine/rhwp-wrap/Cargo", "apps/editor-native/tests/", "apps/editor-native/examples/", "apps/editor-native/document-history-gix/", "engine/patches/"],
+    "targets": ["wrapper-full", "app-full", "desktop-r15-default", "package-layout", "package-release-check", "impact-map-selfcheck", "hancom-n041-roundtrip", "hancom-n042-print"],
+    "reason": "A source path that no rule names may affect anything; the full regression runs until a rule is added."
+  },
+  "always": ["app-cli-doc"]
+}

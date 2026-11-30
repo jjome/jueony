@@ -10,6 +10,8 @@
 | 모델 키 | `Jueony/ModelCredentials` | 사용자가 암호화 보관 승인 |
 | 업무·채팅 | `Jueony/Workspaces` | 처음 업무 관리 열기 |
 
+`legacy_connections_file`은 이전 실행기가 쓰던 `Jueony/connections.dpapi`의 경로만 계산한다. 파일이나 폴더를 만들지 않으며 읽기는 [이전 실행기 키 가져오기](model_runtime/legacy_connections.md)가 맡는다.
+
 ## 로컬 IPR
 
 1. Windows 알려진 폴더의 경로를 확인하고 반환 메모리를 해제한다.

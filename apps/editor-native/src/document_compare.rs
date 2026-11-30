@@ -613,8 +613,8 @@ fn compare_stored_sums(
     if left.address != right.address || left.dimensions != right.dimensions || left.cells.len() != right.cells.len() {
         return None;
     }
-    let anchor = Paragraph { section: left.address.anchor.section, index: left.address.anchor.paragraph };
-    let table = TableAddress { anchor, control: left.address.control };
+    let table = left.address;
+    let anchor = table.anchor;
     let old_anchor = before_editor.paragraph(before.version, anchor).ok()?;
     if old_anchor != after_editor.paragraph(after.version, anchor).ok()? {
         return None;

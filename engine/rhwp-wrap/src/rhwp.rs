@@ -10,10 +10,12 @@ pub use cell_search_geometry::ReadBodySectionSpan;
 mod nested_cell;
 mod body_fonts;
 mod character_style;
+mod character_style_link;
 mod columns;
 mod header_footer;
 pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 pub(crate) mod header_footer_view;
+pub(crate) mod story_evidence;
 mod master_page;
 mod page_background;
 mod page_background_png;
@@ -917,11 +919,12 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let rectangles = include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten();
-        let (basic_rectangle, basic_rectangle_pair, basic_rectangle_triple) = match rectangles {
-            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None, None),
-            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair), None),
-            Some(objects::BasicRectangles::Triple(triple)) => (None, None, Some(triple)),
-            None => (None, None, None),
+        let (basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set) = match rectangles {
+            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None, None, Vec::new()),
+            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair), None, Vec::new()),
+            Some(objects::BasicRectangles::Triple(triple)) => (None, None, Some(triple), Vec::new()),
+            Some(objects::BasicRectangles::Set(set)) => (None, None, None, set),
+            None => (None, None, None, Vec::new()),
         };
         let mut page = Page {
             png_background: self.project_png_background(index, &tree.root),
@@ -957,7 +960,7 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
-            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple,
+            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set,
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);

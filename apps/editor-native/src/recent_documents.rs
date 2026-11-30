@@ -15,7 +15,7 @@ use crate::launch_arguments::{LaunchArgumentError, LaunchArguments, parse_launch
 const SNAPSHOT_FILE: &str = "recent-documents.json";
 const LOCK_FILE: &str = "recent-documents.lock";
 const SCHEMA: u32 = 1;
-const MAX_PATHS: usize = 10;
+const MAX_PATHS: usize = jueony_editor_native::environment_defaults::RECENT_DOCUMENTS;
 const MAX_UTF16_UNITS: usize = 32_767;
 const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;

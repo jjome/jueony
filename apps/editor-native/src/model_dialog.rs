@@ -34,6 +34,9 @@ use zeroize::Zeroizing;
 #[path = "chat_model_win32_test.rs"]
 pub(crate) mod chat_model_win32_test;
 
+#[path = "model_dialog_change_outline.rs"]
+mod change_outline;
+
 const MODEL: u16 = 100;
 pub(crate) const KEY: u16 = 101;
 const PROMPT: u16 = 102;
@@ -285,8 +288,14 @@ pub(crate) fn confirm_scoped_model_request(
 pub(crate) fn confirm_agent_edit(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    let state = text_change_review(before, after, true)?;
-    run_dialog(owner, &state, "AI 본문 변경 확인", 272, &DOCUMENT_CHANGE_CONTROLS)
+    confirm_structured_agent_edit(owner, None, before, after)
+}
+
+/// The same approval for a caller that knows which document structure the edit changes.
+pub(crate) fn confirm_structured_agent_edit(
+    owner: HWND, kind: Option<crate::review_structure::StructureKind>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 본문 변경 확인", before, after, &DOCUMENT_CHANGE_CONTROLS, kind)
 }
 
 pub(crate) fn confirm_next_style(
@@ -321,7 +330,7 @@ pub(crate) fn confirm_style_rename(
 
 pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str, local: bool) -> Result<bool, ModelDialogError> {
     let title = if local { "표에 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
-    confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool) -> Result<bool, ModelDialogError> {
@@ -335,27 +344,27 @@ pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &
         RowDeletion::LastTitle if local => "마지막 빈 반복 제목 행 삭제 확인",
         RowDeletion::LastTitle => "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인",
     };
-    confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_row_height(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
 pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::TableCell))
 }
 
 pub(crate) fn inspect_agent_candidate(
@@ -588,6 +597,19 @@ pub(crate) fn confirm_body_form_copy(
     confirm_text_change(owner, "기관 양식 항목 확인", &before, after, &controls)
 }
 
+pub(crate) const BUSINESS_TEMPLATE_REVIEW_TITLE: &str = "기관 양식 업무 템플릿 검토";
+
+/// Shows a template's value table and form checks beside the text the copy will contain.
+pub(crate) fn confirm_business_template_copy(
+    owner: HWND, summary: &str, filled: &str, open_tab: bool,
+) -> Result<bool, ModelDialogError> {
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "템플릿 · 입력 항목 · 양식 검사 · 입력 전 양식";
+    controls[3].text = "사본에 저장될 본문";
+    controls[5].text = if open_tab { "새 탭에서 열기" } else { "사본 저장" };
+    confirm_text_change(owner, BUSINESS_TEMPLATE_REVIEW_TITLE, summary, filled, &controls)
+}
+
 fn template_copy_heading(definition: &str, source: &str, before: &str) -> String {
     let definition = display_single_line(definition);
     let source = display_single_line(source);
@@ -675,6 +697,10 @@ pub(crate) fn confirm_manual_macro_model(owner: HWND, before: &str, after: &str)
     confirm_text_change(owner, "AI 응답 기록 재생 승인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_recipe_extension_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "구역·쪽·표·개체 반복 작업 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "문단 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
@@ -682,8 +708,9 @@ pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -
 #[allow(dead_code)] // Used by the internal Agent review until its caller is registered.
 pub(crate) fn confirm_agent_master_line(owner: HWND, comparison: (Option<&str>, Option<&str>)) -> Result<bool, ModelDialogError> {
     let title = if comparison.1.is_none() { "바탕쪽 텍스트 삭제 확인" } else { "바탕쪽 텍스트 변경 확인" };
-    confirm_text_change(owner, title, comparison.0.unwrap_or("바탕쪽 없음"),
-        comparison.1.unwrap_or("바탕쪽 없음"), &POSITION_AND_ROW_BREAK_CONTROLS)
+    change_outline::confirm(owner, title, comparison.0.unwrap_or("바탕쪽 없음"),
+        comparison.1.unwrap_or("바탕쪽 없음"), &POSITION_AND_ROW_BREAK_CONTROLS,
+        Some(crate::review_structure::StructureKind::MasterPage))
 }
 
 pub(crate) fn confirm_master_position_macro(
@@ -1137,6 +1164,8 @@ struct DialogState<'a> {
     request: RefCell<Option<Draft>>,
     local_selection: RefCell<Option<ModelSelection>>,
     comparison_target: Cell<Option<usize>>,
+    /// Document structures listed above the two panes of a change approval.
+    outline: Option<&'a crate::review_structure::ReviewStructure>,
     restore_compared: Cell<bool>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
@@ -1156,7 +1185,7 @@ struct PromptKeys {
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None), restore_compared: Cell::new(false),
+        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None), outline: None, restore_compared: Cell::new(false),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
             open_password: RefCell::new(None), protected_open_command: RefCell::new(None),
             protected_replacement: RefCell::new(None),
@@ -1293,6 +1322,7 @@ unsafe extern "system" fn dialog_proc(
                 }
                 Ok(())
             })
+            .and_then(|()| change_outline::initialize(window, state))
             .and_then(|()| install_prompt_keys(window, state))
             .and_then(|()| install_protected_page_paint(window, state)) {
             Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
@@ -1309,6 +1339,9 @@ unsafe extern "system" fn dialog_proc(
     if message == WM_DESTROY {
         clear_key(window);
         return 0;
+    }
+    if message == WM_COMMAND && change_outline::select(window, word) {
+        return 1;
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY | RESTORE_COMPARED_VERSION)

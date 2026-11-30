@@ -89,6 +89,8 @@ mod reference_source;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod review_structure;
+#[cfg(windows)]
 mod selection;
 #[cfg(windows)]
 mod story_dialog;

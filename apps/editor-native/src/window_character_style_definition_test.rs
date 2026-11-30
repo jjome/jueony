@@ -18,7 +18,7 @@ use windows::Win32::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{CONFIRM_TITLE, DEDICATE_TITLE, SIZE_TITLE};
+use super::{CONFIRM_TITLE, DEDICATE_TITLE, PICK_LIMIT, SIZE_TITLE};
 use crate::window::{
     HWND, MenuCommand, POINT, Window, WindowState, on_test_desktop, window_body_font::tests::send_command,
 };
@@ -175,8 +175,10 @@ fn n012_character_style_definition_menu_edits_owned_and_separates_shared_styles(
             let before = version();
             run(hwnd, &[Step::Popup(2), Step::Question(DEDICATE_TITLE, false)]);
             assert_eq!(version(), before, "{ext}: declined separation");
+            // The last row of the pick list keeps the existing text on the shared record.
             let shown = run(hwnd, &[
-                Step::Popup(2), Step::Question(DEDICATE_TITLE, true), Step::Popup(8), Step::Question(CONFIRM_TITLE, true),
+                Step::Popup(2), Step::Question(DEDICATE_TITLE, true), Step::Popup(1),
+                Step::Popup(8), Step::Question(CONFIRM_TITLE, true),
             ]);
             assert!(shown[0].contains(&format!("[{shared}] N012 공유")) && shown[0].contains("다른 스타일도 선언"),
                 "{ext}: {}", shown[0]);
@@ -191,6 +193,33 @@ fn n012_character_style_definition_menu_edits_owned_and_separates_shared_styles(
             send_command(hwnd, MenuCommand::Undo);
             let (_, link) = state.preview.borrow().character_style_link(shared).unwrap();
             assert!(matches!(link.ownership, CharacterStyleOwnership::SharedWithStyles(_)), "{ext}: two undo steps");
+
+            // A picked range moves with the separation in the same undo step; the
+            // rest of the shared record keeps its look.
+            let before = version();
+            let rows = link.linked.len().min(PICK_LIMIT);
+            let first = link.linked[..rows].iter()
+                .position(|range| range.anchor == FIRST && range.text.starts_with("공유"))
+                .unwrap_or_else(|| panic!("{ext}: {:?}", link.linked));
+            let from_end = rows - first + usize::from(link.linked.len() > rows) + 2;
+            let shown = run(hwnd, &[
+                Step::Popup(2), Step::Question(DEDICATE_TITLE, true), Step::Popup(u8::try_from(from_end).unwrap()),
+                Step::Popup(2), Step::Popup(8), Step::Question(CONFIRM_TITLE, true),
+            ]);
+            assert!(shown[0].contains("옮길 글자를 고르면"), "{ext}: {}", shown[0]);
+            assert!(shown[1].contains("연결된 글자: 1곳 (본문 1곳)"), "{ext}: {}", shown[1]);
+            assert_eq!(version().revision, before.revision + 2, "{ext}: {}", notice());
+            let (reader, copy) = saved("shared-picked");
+            let slant = |paragraph, byte| reader.body_character_format_at(copy, at(paragraph, byte)).unwrap().slant;
+            assert_eq!(slant(FIRST, 0), FontSlant::Italic, "{ext}: the picked range follows the style");
+            assert_eq!(slant(THIRD, 0), FontSlant::Upright, "{ext}: an unpicked range keeps its look");
+            send_command(hwnd, MenuCommand::Undo);
+            let (_, link) = state.preview.borrow().character_style_link(shared).unwrap();
+            assert_eq!(link.ownership, CharacterStyleOwnership::Owned, "{ext}: the definition edit is its own step");
+            assert_eq!(link.linked.len(), 1, "{ext}: the picked range stays linked");
+            send_command(hwnd, MenuCommand::Undo);
+            let (_, link) = state.preview.borrow().character_style_link(shared).unwrap();
+            assert!(matches!(link.ownership, CharacterStyleOwnership::SharedWithStyles(_)), "{ext}: picked separation undone");
 
             // The bound file replaced during the question is refused without a change.
             let unchanged = version();

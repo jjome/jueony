@@ -2212,6 +2212,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.preview_table_integers(version, first, through)
     }
 
+    /// Read the values that `TableValueEdit::FillNested` would write, in plan order.
+    pub fn preview_nested_table_fill(
+        &self, version: DocumentVersion, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_nested_table_fill(version, first, through, fill)
+    }
+
     /// Read the fixed values that `TableValueEdit::FillCopies` would write, in plan order.
     pub fn preview_table_copies(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),

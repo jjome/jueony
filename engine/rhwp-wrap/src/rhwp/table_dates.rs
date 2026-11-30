@@ -115,6 +115,26 @@ impl EngineDocument {
     }
 }
 
+/// The `count` dates after one seed text, keeping its notation, as the straight fill writes them.
+pub(super) fn date_series(seed: &str, step: TableDateStep, count: usize) -> Result<Vec<String>, TableDateFillError> {
+    use TableDateFillError::{InvalidDate, InvalidRange};
+    let increment = match step {
+        TableDateStep::Days(value) | TableDateStep::Months(value) | TableDateStep::Years(value) => value,
+    };
+    if increment == 0 || count == 0 || count > 1000 {
+        return Err(InvalidRange);
+    }
+    let (date, notation) = Date::parse(seed).ok_or(InvalidDate)?;
+    (1..=count as i64).map(|index| {
+        let offset = i64::from(increment) * index;
+        match step {
+            TableDateStep::Days(_) => date.shift_days(offset),
+            TableDateStep::Months(_) => date.shift_months(offset),
+            TableDateStep::Years(_) => date.shift_months(12 * offset),
+        }.map(|date| date.format(&notation)).ok_or(InvalidDate)
+    }).collect()
+}
+
 fn next_diagonal(seed: CellParagraph) -> Result<(u16, u16), TableDateFillError> {
     let overflow = TableDateFillError::InvalidRange;
     Ok((seed.row.checked_add(1).ok_or(overflow)?, seed.column.checked_add(1).ok_or(overflow)?))

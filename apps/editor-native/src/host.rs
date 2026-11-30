@@ -1931,6 +1931,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.preview_table_copies(self.current_document(version)?, first, through)
     }
 
+    pub(crate) fn preview_nested_table_fill(
+        &self, version: DocumentVersion, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_nested_table_fill(self.current_document(version)?, first, through, fill)
+    }
+
     pub(crate) fn fill_table_integers(
         &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {

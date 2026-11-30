@@ -68,6 +68,8 @@ mod agent_body_weight;
 mod agent_body_paragraph_format;
 #[path = "preview/body_style_selection.rs"]
 pub(crate) mod body_style_selection;
+#[path = "preview/nested_table_fill.rs"]
+mod nested_table_fill;
 #[path = "preview/nested_table_read.rs"]
 pub(crate) mod nested_table_read;
 
@@ -378,6 +380,8 @@ pub(crate) struct TableFillPreview {
     editor: Arc<()>,
     selection: TableFillSelection,
     pub(crate) values: Vec<String>,
+    /// The first cell's full path when the block lies inside a nested table.
+    nested: Option<jueony_editor_native::NestedCellAddress>,
 }
 
 pub(crate) enum GradientChange {
@@ -4263,6 +4267,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
             || self.manual_fill_grid_selection(kind).is_some()
+            || self.nested_fill_selection(kind).is_some()
     }
 
     pub(crate) fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
@@ -4301,13 +4306,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn preview_manual_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
+        if let Some((selection, first)) = self.nested_fill_selection(kind) {
+            return self.preview_nested_table_fill(kind, selection, first);
+        }
         let Some(selection) = self.manual_fill_grid_selection(kind) else { return self.preview_table_fill(kind); };
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(selection.version, selection.first, selection.through),
             TableFillKind::Dates(step) => self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step),
             TableFillKind::Copies => self.editor.preview_table_copies(selection.version, selection.first, selection.through),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values, nested: None })
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
@@ -4318,10 +4326,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
             TableFillKind::Copies => self.editor.preview_table_copies(version, first, through),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values, nested: None })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
+        if proposal.nested.is_some() {
+            return self.apply_nested_table_fill(proposal);
+        }
         let current = if proposal.selection.is_grid() { self.manual_fill_grid_selection(proposal.kind) }
             else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) || current != Some(proposal.selection)

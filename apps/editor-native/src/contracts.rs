@@ -1074,6 +1074,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The values a fill of a nested table would write, in plan order.
+    fn preview_nested_table_fill(
+        &self, _: &Self::Document, _: &crate::NestedCellAddress, _: (u16, u16), _: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError>;

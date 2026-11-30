@@ -286,3 +286,32 @@
 - 실제 창 닫기와 재시작에서 위치·최대화·업무 패널이 돌아오는지 보는 Win32 시험은 쓰지 않았다. 창을 닫을 때 기록하므로 프로세스를 다시 띄우는 시험이 필요하다.
 - 다른 DPI 모니터로 옮겨진 창의 복원은 Windows의 `WM_DPICHANGED` 처리에 맡겼고, 물리 다중 모니터 확인은 외부 환경이 필요하다.
 - 한글 2024의 같은 상태 수명은 미측정이다(측정 시트에 추가).
+
+## 3차
+
+통합 담당의 3차 요청(G099 미착수 항목과 머리말·꼬리말 편집 양식 한도)에 대한 기록이다. 시작과 항목마다 `claude/native-integration-20261201`을 합쳤다. 빌드·테스트는 실행하지 않았다.
+
+### 구현한 것
+
+- **여러 쪽 문서의 같은 쪽 두 각주(쌍).** 두 문단 각주 두 개가 함께 그려진 쪽이면 문서의 어느 쪽에서도 소유자별로 읽는다. 표시 번호는 각 각주에 저장된 번호를 쓰고, 본문 표시와 각주 영역에 그려진 번호가 그와 같아야 한다(`b4975dfe3`).
+- **9–16문단 이야기.** 머리말·꼬리말 읽기 전용 보기와 본문 각주 보기를 글상자 이야기와 같은 16문단까지 넓혔다(엔진 `header_footer_view`, 확장 각주 5–16문단, 이야기 증거 16문단, 앱 기록 3–16문단; `8b538af35`). 기록은 서식 지문을 다이제스트 하나로 줄이므로 16문단도 1 KB 미만이다.
+- **머리말·꼬리말 편집 양식 1–8문단.** 편집 양식(`header_footer_form`)의 한도를 4에서 8로 늘렸다. 대상 문단 하나를 바꾸고 나머지 문단의 원문·서식이 그대로인지 보는 기존 검사는 문단 수와 관계없이 그대로다(`5f240e2a5`).
+- **표 셀 안 각주 — 엔진 부분.** 준비된 원본은 표 셀 각주를 `FootnoteSource::TableCell`로 쪽 나누기에 넣지만, 공개 조회(`get_page_footnote_info_native`)는 셀 위치를 버린다. 엔진 패치 `zzz…(222개)-g099-cell-footnote.patch`가 `DocumentCore::page_cell_footnote_source_native`를 추가한다. 이 함수는 구역·본문 문단·표 컨트롤·셀 번호·셀 문단·셀 컨트롤·그려진 번호와 각주 전체가 그 쪽에 있는지를 돌려준다. 래퍼 `Document::page_cell_footnote_view(page)`는 그 쪽의 유일한 각주가 직접·병합 안 된·보호 안 된 표 셀 문단의 각주이고 전체가 그려졌을 때만, 1–16문단 원문과 셀 주소·번호·문단별 서식 지문을 읽는다. 렌더 대조는 본문 각주와 같다(`f23c92a64`).
+  - 패치 이름: 요청한 "z 320개"는 파일 이름이 351자가 되어 NTFS 한도(255자)를 넘는다. 그래서 기존 최장 접두 221개보다 하나 많은 222개를 썼다(247자, 정렬상 마지막).
+  - 패치는 준비된 원본(`integration/build/rhwp-wrap/pinned-rhwp`) 사본에서 만들었고 `git apply --check --whitespace=error-all`로 적용을 확인했다. 줄 끝 공백은 빈 문맥 줄(공백 하나)뿐이며 기존 패치와 같은 형식이다.
+
+### 시험 실패 수정(통합 담당 보고, `f17014f43`)
+
+- `g099_four_paragraph_root_footnote_hwp/hwpx`(two_paragraph_footnote_view_test.rs:444): 2차에서 각주 번호를 원본 검사보다 먼저 읽게 바꾼 탓에, 없는 각주·본문이 `NoteNotFound`·`BodyNotFound` 대신 `UnsupportedContent`가 되었다. 원본 검사가 기대 번호를 선택값으로 받아 기존 순서대로 각주를 찾은 뒤 저장 번호를 돌려주게 고쳤다(`371223c16`).
+- `g099_five_paragraph_header_is_viewable_and_editable_through_the_form`(story_evidence.rs:154): 시험이 다섯째 문단 끝에 빈 범위(`end..end`)로 삽입했다. 양식 편집은 바꿀 범위의 서식을 새 글자에 물려주므로 비어 있지 않은 범위만 받는다. 다섯 문단 양식과 머리말 영역은 문제가 아니었다(같은 시험의 앞 단언 통과). 시험이 마지막 글자 "째"를 "째 끝"으로 바꾸도록 고쳤다(`753ea8ac8`).
+
+### 작성·변경한 테스트(합본 빌드 표적)
+
+- 엔진: `g099_paired_root_footnotes_on_a_later_page_in_both_formats`, `g099_root_footnotes_up_to_sixteen_paragraphs_in_both_formats`, `g099_five_paragraph_header_is_viewable_and_editable_through_the_form`(이름·단언 변경), 통합 `--test cell_footnote_view`의 `g099_two_paragraph_footnote_in_a_direct_cell_is_read_with_its_cell_in_both_formats`, `g099_cell_footnotes_beside_another_note_in_protected_cells_or_in_the_body_are_refused`
+- 앱: `g099_three_and_four_paragraph_story_selection_is_bound_to_owner_page_text_and_formats`(16·17문단 단언으로 변경)
+
+### 남은 것
+
+- **표 셀 안 각주의 앱 연결(메뉴·읽기 전용 보기·소유자별 선택 기록·재시작 복원) — 진행 중.** 엔진 조회까지 커밋했다.
+- 같은 쪽에 각주가 셋 이상이거나, 쌍 중 하나라도 세 문단 이상인 경우는 미착수다.
+- 다음 쪽으로 이어지는 각주(조각만 그려진 쪽)는 읽지 않는다.

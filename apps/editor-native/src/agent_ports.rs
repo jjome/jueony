@@ -254,23 +254,23 @@ impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedDocumentSession<'a, F> {
 
 impl<F> DocumentReadFacade for ApprovedDocumentSession<'_, F> {
     fn check_current(&self) -> Result<(), ContextError> {
-        self.context.check_current(self.edits.editor)
+        self.context.check_current(&*self.edits.editor)
     }
 
     fn list(&self, section: usize, offset: usize) -> Result<ParagraphList, ContextError> {
-        self.context.check_current(self.edits.editor)?;
-        self.context.list(self.edits.editor, section, offset)
+        self.context.check_current(&*self.edits.editor)?;
+        self.context.list(&*self.edits.editor, section, offset)
     }
 
     fn read(&mut self, paragraph: Paragraph, start: usize, count: usize) -> Result<ReadWindow, ContextError> {
-        self.context.check_current(self.edits.editor)?;
-        let window = self.context.read(self.edits.editor, paragraph, start, count)?;
+        self.context.check_current(&*self.edits.editor)?;
+        let window = self.context.read(&*self.edits.editor, paragraph, start, count)?;
         Ok(ReadWindow { text: window.text.to_owned(), characters: window.characters, next_offset: window.next_offset })
     }
 
     fn check_edit(&self, range: &TextRange) -> Result<(), ContextError> {
-        self.context.check_current(self.edits.editor)?;
-        self.context.check_edit(self.edits.editor, range)
+        self.context.check_current(&*self.edits.editor)?;
+        self.context.check_edit(&*self.edits.editor, range)
     }
 
     fn characters_read(&self) -> usize {

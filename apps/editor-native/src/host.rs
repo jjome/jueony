@@ -39,6 +39,10 @@ mod gallery_before_save;
 // R05: encode, verified publication and follow-up in one save order.
 #[path = "host_save.rs"]
 pub(crate) mod save;
+// R05: plain original to protected original inside a pinned recovery scope.
+#[cfg(windows)]
+#[path = "host_protected_conversion.rs"]
+pub(crate) mod protected_conversion;
 
 #[cfg(windows)]
 pub enum PreparedFileOpen {

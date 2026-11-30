@@ -163,3 +163,9 @@ pub(crate) fn agent_turn(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_agent_turn(port, payload, tab)
 }
+
+/// A strict tool turn port for one structured request, such as the N012 character style definition.
+pub(crate) fn strict_turn_port(purpose: &str, model: Arc<ApprovedModel>, tool: OwnedStrictTool) -> io::Result<TurnPort> {
+    let port = ports::openai_strict(purpose)?;
+    Ok(Arc::new(StrictTurnPort::new(port, model, tool)))
+}

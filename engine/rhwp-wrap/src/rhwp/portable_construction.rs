@@ -364,14 +364,15 @@ mod tests {
             style["char"]["fontSize"] = serde_json::json!(1350);
             style["char"]["bold"] = serde_json::json!(true);
             style["char"]["textColor"] = serde_json::json!("#1a2b3c");
-            let definition = crate::PortableParagraphStyleDefinition {
+            // The public definition type has no Clone, so each package builds its own.
+            let definition = |character: serde_json::Value| crate::PortableParagraphStyleDefinition {
                 name: "합성 패키지 스타일".into(),
                 english_name: String::new(),
                 paragraph: style["para"].clone(),
-                character: style["char"].clone(),
+                character,
             };
             let package = crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
-                definition: definition.clone(), next_package_index: 0,
+                definition: definition(style["char"].clone()), next_package_index: 0,
             }]);
 
             let mut target = crate::open_document(&blank.encode(format).unwrap()).unwrap();
@@ -385,17 +386,17 @@ mod tests {
             let exported: serde_json::Value = serde_json::from_slice(
                 &reopened.inner.export_portable_paragraph_styles(&[ids[0]], false, None).unwrap(),
             ).unwrap();
-            assert_eq!(exported["styles"][0]["para"], definition.paragraph, "{format:?}");
-            assert_eq!(exported["styles"][0]["char"], definition.character, "{format:?}");
+            assert_eq!(exported["styles"][0]["para"], style["para"], "{format:?}");
+            assert_eq!(exported["styles"][0]["char"], style["char"], "{format:?}");
             assert_eq!(reopened.next_paragraph_style(ids[0]), Ok(Some(ids[0])));
             assert!(reopened.set_body_paragraph_style(BODY, ids[0]).unwrap().changed);
             target.restore_checkpoint(&checkpoint).unwrap();
             assert!(target.encode(format).unwrap() == before);
 
             // A font name the target does not declare is refused unchanged.
-            let mut unknown = definition.clone();
-            unknown.character["fontFamilies"][0] = serde_json::json!("선언되지 않은 글꼴");
-            let refused = crate::PortableStylePackage::Character(unknown);
+            let mut unknown = style["char"].clone();
+            unknown["fontFamilies"][0] = serde_json::json!("선언되지 않은 글꼴");
+            let refused = crate::PortableStylePackage::Character(definition(unknown));
             assert_eq!(target.inner.import_portable_styles_constructing(&refused, None), Err(EditDocumentError::UnsupportedContent));
             assert!(target.encode(format).unwrap() == before);
         }

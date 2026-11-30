@@ -6,18 +6,18 @@
 
 **남은 구현 41개** · 부분 구현 36 · 착수 전 5
 
-검증 92/246 · 부분 149 · Agent 72/121 · 부분 18
+검증 93/246 · 부분 148 · Agent 72/121 · 부분 18
 
-**다음 착수 가능** [NR-10](native-rust-work/nr-10.md) · [NR-11](native-rust-work/nr-11.md) · [NR-12](native-rust-work/nr-12.md) · [NR-13](native-rust-work/nr-13.md) · [NR-14](native-rust-work/nr-14.md) · [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) · [NR-17](native-rust-work/nr-17.md)
+**다음 착수 가능** [NR-11](native-rust-work/nr-11.md) · [NR-12](native-rust-work/nr-12.md) · [NR-13](native-rust-work/nr-13.md) · [NR-14](native-rust-work/nr-14.md) · [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) · [NR-17](native-rust-work/nr-17.md)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#1단계--새-문서-작성에서-출력까지) | 9 | 9/9 | 9/9 | — |
-| [2단계 · 본문·표·문서 수명 확장](#2단계--본문표문서-수명-확장) | 10 | 1/10 · 부분 9 | 0/10 · 부분 10 | — |
+| [2단계 · 본문·표·문서 수명 확장](#2단계--본문표문서-수명-확장) | 10 | 1/10 · 부분 9 | 1/10 · 부분 9 | — |
 | [3단계 · 업무·AI와 배포](#3단계--업무ai와-배포) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 4 |
-| **전체 작업** | 26 | 10/26 · 부분 16 | 9/26 · 부분 17 | 0/6 · 부분 4 |
+| **전체 작업** | 26 | 10/26 · 부분 16 | 10/26 · 부분 16 | 0/6 · 부분 4 |
 
 ## 기능별 요약
 
@@ -28,7 +28,7 @@
 | [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 10/11 · 부분 1 | 6/11 · 부분 5 | 2/7 · 부분 3 | [NR-22](native-rust-work/nr-22.md) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 3/6 | [NR-23](native-rust-work/nr-23.md) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 26/26 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](native-rust-work/nr-17.md) |
-| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 15/15 | 6/15 · 부분 9 | 4/4 | [NR-03](native-rust-work/nr-03.md) |
+| [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 15/15 | 7/15 · 부분 8 | 4/4 | [NR-03](native-rust-work/nr-03.md) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 20/25 · 부분 5 | 2/25 · 부분 23 | 11/16 · 부분 2 | [NR-11](native-rust-work/nr-11.md) |
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 38/43 · 부분 5 | 12/43 · 부분 31 | 21/35 · 부분 5 | [NR-05](native-rust-work/nr-05.md) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](native-rust-work/nr-05.md) |
@@ -62,7 +62,7 @@
 
 | 작업 | 선행 | 구현 | 검증 | Agent | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
-| [NR-10](native-rust-work/nr-10.md) 찾기·바꾸기·본문 편집 확장 | [NR-03](native-rust-work/nr-03.md) · [NR-04](native-rust-work/nr-04.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ◐ 부분 | — | 세부 구현 9/9 · Windows 편집 시험 8개 통과 · 외부 HTML 수신과 한글 2024 직접 비교 대기 |
+| [NR-10](native-rust-work/nr-10.md) 찾기·바꾸기·본문 편집 확장 | [NR-03](native-rust-work/nr-03.md) · [NR-04](native-rust-work/nr-04.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현 9/9 · Windows 편집 검증 9/9 · 외부 HTML 굵기 재열기 통과 · 한글 2024 직접 비교는 후속 |
 | [NR-11](native-rust-work/nr-11.md) 글자·문단 서식과 스타일 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ◐ 진행 | ◐ 부분 | — | — |
 | [NR-12](native-rust-work/nr-12.md) 표 병합·분할·계산·쪽 나눔 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ◐ 진행 | ◐ 부분 | — | — |
 | [NR-13](native-rust-work/nr-13.md) 구역·다단·용지·바탕쪽 | [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ◐ 진행 | ◐ 부분 | — | — |
@@ -213,7 +213,7 @@
 | [G115](<features/06-editing-and-selection.md#g115>) Unicode 단어 삭제와 블록 선택 경계 | [NR-10](native-rust-work/nr-10.md) | ☑ 완료 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g115-f3-visual-lines.md) · [본문·셀 단어 삭제와 F3의 양형식 Windows 검증](evidence/native-rust/nr-10-g115-shortcut-selection-boundary.md) |
 | [G117](<features/06-editing-and-selection.md#g117>) 본문·셀 잘라내기의 rich clipboard 성공 확인 | [NR-10](native-rust-work/nr-10.md) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g117-nested-confirmed-cut.md) |
 | [G118](<features/06-editing-and-selection.md#g118>) 표 셀 경계의 자동 단어 삭제 보호 | [NR-10](native-rust-work/nr-10.md) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g115-g118-block-section.md) |
-| [G119](<features/06-editing-and-selection.md#g119>) 서식 있는 붙이기 실패 원문 보존 | [NR-10](native-rust-work/nr-10.md) | ☑ 완료 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g119-inline-html-paste.md) · [붙여넣기 메뉴와 CF_HTML 양형식 원문·롤백 검증](evidence/native-rust/nr-10-g119-html-paste-menu.md) · [합성 붙이기와 실제 HTML 수신 검증 범위](evidence/native-rust/nr-10-workspace-chat-20261130.md#nr-10-찾기와-본문-편집) |
+| [G119](<features/06-editing-and-selection.md#g119>) 서식 있는 붙이기 실패 원문 보존 | [NR-10](native-rust-work/nr-10.md) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-10-g119-inline-html-paste.md) · [붙여넣기 메뉴와 CF_HTML 양형식 원문·롤백 검증](evidence/native-rust/nr-10-g119-html-paste-menu.md) · [외부 HTML 수신·혼합 굵기 재열기·Undo](evidence/native-rust/nr-10-workspace-chat-20261130.md#외부-html-붙여넣기) |
 
 ### 글자·문단·스타일·번호
 

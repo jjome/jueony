@@ -38,7 +38,18 @@ Jueony의 편집 본문에서 다음 키를 실제 Windows 메시지 루프로 �
 | `owned_symbol_dialog_keeps_default_cancel_and_exact_unicode_selection` | 문자표의 Unicode 선택과 취소 |
 | `native_html_clipboard_replaces_one_body_selection_in_both_formats` · `native_html_clipboard_preserves_unsupported_cell_and_body_span` | 합성 CF_HTML의 본문 역선택 대체 및 굵기 보존, 지원 밖 셀·여러 문단에서 원문과 선택 보존 |
 
-**실제 클립보드 교환.** 기존 독립 프로세스 시험에서 외부 Unicode를 본문과 셀에 붙이고, Jueony에서 잘라낸 Unicode·HTML을 상대 프로세스가 읽었다. 이번에 추가한 반대 방향 시험은 별도 프로세스가 게시한 혼합 굵기 HTML을 Jueony에 붙여 HWP·HWPX로 저장하고 재열기와 Undo를 검사한다. 관리자 실행 요청은 Windows에서 취소됐다. 일반 권한에서는 명명한 전용 스테이션 생성이 `0x80070005`로 거절됐다. 시스템이 이름을 정하는 방법도 새 객체만 허용하는 `CWF_CREATE_ONLY`에서 `ERROR_ALREADY_EXISTS (183)`를 반환해 기존 스테이션을 열지 않았다. 새 시험은 **실행 대기**다. [기존 독립 프로세스 검증](nr-04-private-clipboard-20261130.md) · [합성 입력과 실패 원복](nr-10-g119-html-paste-menu.md)
+### 외부 HTML 붙여넣기
+
+2026-11-30 23:53 KST, 관리자 승인을 받은 전용 비대화형 Windows 스테이션에서 `native_private_clipboard_roundtrip`이 종료 코드 0으로 통과했다. 검증한 실행 파일은 아래 표의 보정된 합본이다. 빌드에 포함한 변경 소스 11개의 SHA-256을 커밋 `49d67f000`의 작업트리와 대조했다.
+
+별도 프로세스가 같은 문자열 `가🚀나`를 Unicode 텍스트와 HTML 형식으로 함께 게시했다. HTML에는 🚀에만 굵기를 지정했다. 편집기에서 역방향으로 선택한 이모지 하나를 붙여넣기로 교체한 뒤, 각 형식으로 저장한 사본을 파일에서 다시 열어 글자별 굵기를 읽었다.
+
+| 형식 | 다시 연 본문 | 글자별 굵기 | 한 번 되돌린 뒤 재열기 |
+| --- | --- | --- | --- |
+| HWP | `앞가🚀나` | 앞·가·나 보통, 🚀 굵게 | 원래 문단과 이모지 굵기 복원 |
+| HWPX | `앞가🚀나` | 앞·가·나 보통, 🚀 굵게 | 원래 문단과 이모지 굵기 복원 |
+
+두 형식 모두 원본 파일의 바이트가 유지됐다. 같은 실행에서 별도 프로세스와의 Unicode 복사, Unicode·HTML 잘라내기 및 본문·셀 붙여넣기도 통과했다. [이전 독립 프로세스 검증](nr-04-private-clipboard-20261130.md) · [지원 밖 입력과 실패 원복](nr-10-g119-html-paste-menu.md)
 
 ### 실행 지문
 
@@ -48,5 +59,9 @@ Jueony의 편집 본문에서 다음 키를 실제 Windows 메시지 루프로 �
 | 첫 합본의 일반 권한 시험 결과 | `f78dc130c5b5312c96736093281831bfeca356325531917fc8c22f9acbe71c36` |
 | 복사와 AI 시험을 보정한 실행 파일 | `45ad31134dc5b681729eb1796be9cb0af544699ca47284f1614eb76da0be0367` |
 | 복사와 AI 시험 재실행 결과 | `e74486ec5269766ad90efb6926444738529cd8235885dc4cddc0bf0cbe091e95` |
+| 관리자 실행 결과 (`result.json`) | `2a8ea10a3b0011f398cc3746f1c6cbdaedfd1a56bcb2d90fd7aa797c54980afc` |
+| HWP·HWPX 실행 로그 (`stdout.log`) | `dae37682d7be5093956a0ee98866105377cde51db563f7e1f9d85ac7e4c2ca57` |
 
-고유 표적 12개 가운데 11개가 통과했다. 새로 추가한 실제 HTML 수신은 위 표의 합성 HTML 시험과 별개다.
+고유 표적 12개가 모두 통과했다. 이 중 NR-10의 Windows 편집 표적은 9개다. 한글 2024 설치본을 사용한 직접 비교는 후속 검수로 남긴다.
+
+원시 결과와 로그는 주 작업 폴더의 `build/session-resume/clipboard/clipboard-actual-9b1148ef0c4f48b3a3ee5c8957b08930/`에 있다.

@@ -74,12 +74,12 @@ pub(crate) fn pick_review_archive_folder(owner: HWND) -> Result<Option<PathBuf>,
     pick_with_title(owner, w!("검토 묶음 보관 폴더 선택"))
 }
 
-pub(crate) fn pick_work_move_destination(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+pub(crate) fn pick_work_destination(owner: HWND, title: windows::core::PCWSTR) -> Result<Option<PathBuf>, FolderPickerError> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = MOVE_DESTINATION.take() {
         return tests::drive_owned_picker(owner, &path, cancel);
     }
-    pick_with_title(owner, w!("작업 문서를 이동할 폴더 선택"))
+    pick_with_title(owner, title)
 }
 
 fn pick_with_title(owner: HWND, title: windows::core::PCWSTR) -> Result<Option<PathBuf>, FolderPickerError> {

@@ -9,6 +9,14 @@ impl WorkspaceStore {
         &mut self, workspace: WorkspaceId, revision: u64, source: &FolderRelativePath,
         held: &super::OpenedWorkspaceFile, new_name: &str,
     ) -> io::Result<FolderRelativePath> {
+        self.duplicate_work_document_to(workspace, revision, source, held, new_name, None)
+    }
+
+    /// A selected destination stays pinned while the user names the copy.
+    pub fn duplicate_work_document_to(
+        &mut self, workspace: WorkspaceId, revision: u64, source: &FolderRelativePath,
+        held: &super::OpenedWorkspaceFile, new_name: &str, destination: Option<&super::ResolvedWorkspaceDirectory>,
+    ) -> io::Result<FolderRelativePath> {
         use std::io::Read;
         let invalid = || Error::new(ErrorKind::InvalidInput, "같은 확장자의 새 문서 이름을 입력하세요.");
         let leaf = FolderRelativePath::parse(Path::new(new_name.trim())).map_err(Error::other)?;
@@ -17,7 +25,6 @@ impl WorkspaceStore {
         }
         let format = path_format(source.as_path()).ok_or_else(invalid)?;
         let parent = source.as_path().parent().ok_or_else(invalid)?;
-        let target = FolderRelativePath::parse(&parent.join(leaf.as_path())).map_err(Error::other)?;
         let _workspace = self.guard_workspace_activation(workspace.get(), revision).map_err(Error::other)?;
         let root = self.state().workspace(workspace).and_then(|entry| entry.work_root())
             .ok_or_else(|| Error::other("업무 작업 폴더를 찾을 수 없습니다."))?;
@@ -27,6 +34,11 @@ impl WorkspaceStore {
         if directory.path().join(source_name) != held.path() {
             return Err(Error::other("선택한 작업 문서가 바뀌었습니다."));
         }
+        let target_parent = match destination {
+            Some(folder) => folder.path().strip_prefix(root.directory()).map_err(Error::other)?,
+            None => parent.as_path(),
+        };
+        let target = FolderRelativePath::parse(&target_parent.join(leaf.as_path())).map_err(Error::other)?;
         let mut bytes = Vec::new();
         let maximum = 64 * 1024 * 1024;
         held.file().take(maximum + 1).read_to_end(&mut bytes)?;

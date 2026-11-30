@@ -54,3 +54,7 @@ $pdfInfo = (Get-Command pdfinfo.exe -CommandType Application).Source
 공유하지 않는 검증은 두 실행기에서 `-IsolatedCache`를 지정한다. 해당 배치의 임시 폴더 안에 전용 Cargo 캐시를 만들고 `CARGO_TARGET_DIR`로 설정한다. 배치가 성공하거나 실패하면 임시 소스와 캐시를 함께 정리한다. `-PrepareOnly`는 다음 실행에 사용할 준비 소스를 남기는 모드다. 프로세스를 강제 종료하면 배치 종료 정리가 실행되지 않을 수 있다.
 
 검증한 엔진을 배치마다 복사할 필요가 없는 경우에는 [엔진 경로 설정 스크립트](../scripts/Set-NativeVerificationEnginePaths.ps1)를 사용할 수 있다. 아카이브를 푼 배치 전용 소스와 정본 `build/rhwp-engine/source-<id>`의 경로, 미리 검증한 엔진 매니페스트 SHA-256을 전달한다. 배치 소스의 Cargo 매니페스트 두 개만 고정 엔진을 참조하게 바꾸며, 원본·변경 매니페스트와 잠금 파일 지문을 반환한다. 반환값은 배치의 재현 정보로 보관한다.
+
+## 통합 회귀와 변경 영향
+
+바뀐 파일에서 다시 돌릴 시험 표적을 고르고, 래퍼 단독·패키지 CLI 실경로·한글 비교 결과를 같은 엔진 지문과 문서 SHA-256으로 묶는 절차는 [통합 회귀와 모듈별 변경 영향 검증](native-editor-change-impact.md)에 있다.

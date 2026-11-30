@@ -74,6 +74,27 @@ impl PictureImageFormat {
     }
 }
 
+/// NR-23 4차: the PNG the native preview layer paints for an embedded JPEG, BMP or TIFF.
+/// It is the engine's own conversion, and its pixel size must match the picture header.
+/// A PNG is not converted here; the caller shows its bytes as they are.
+pub(super) fn preview_png(extension: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    use ::rhwp::renderer::image_resolver::{bmp_bytes_to_png_bytes, cmyk_jpeg_bytes_to_png_bytes, tiff_bytes_to_png_bytes};
+    let format = PictureImageFormat::of_bytes(bytes)
+        .filter(|format| PictureImageFormat::of_extension(extension) == Some(*format))?;
+    let size = format.natural_size()(bytes).ok()?;
+    let png = match format {
+        PictureImageFormat::Png => return None,
+        // The engine's JPEG conversion decodes any JPEG to RGB, not only four-component ones.
+        PictureImageFormat::Jpeg => cmyk_jpeg_bytes_to_png_bytes(bytes)?,
+        PictureImageFormat::Bmp => bmp_bytes_to_png_bytes(bytes)?,
+        PictureImageFormat::Tiff => tiff_bytes_to_png_bytes(bytes)?,
+    };
+    let header = png.strip_prefix(b"\x89PNG\r\n\x1a\n")?.get(..16)?;
+    let width = u32::from_be_bytes(header[8..12].try_into().ok()?);
+    let height = u32::from_be_bytes(header[12..16].try_into().ok()?);
+    (&header[..8] == b"\0\0\0\x0dIHDR" && (width, height) == size && png.len() <= MAX_PNG_BYTES).then_some(png)
+}
+
 fn checked_side(width: u32, height: u32) -> Result<(u32, u32), PictureError> {
     if width == 0 || height == 0 {
         return Err(PictureError::InvalidPng);
@@ -425,6 +446,10 @@ mod tests {
             assert_eq!((image.format, image.natural_width_px, image.natural_height_px, image.inline), (format, 2, 1, true));
             assert_eq!(image.digest, bytes_digest(&bytes));
             assert_eq!(seed.body_png_picture(address), Err(PictureError::InvalidPng), "{format:?} is not a PNG");
+            let layout = seed.layout(crate::PageRange(0..1)).unwrap();
+            let [shown] = layout.pages[0].pictures.as_slice() else { panic!("{format:?}: the preview layer shows the picture") };
+            assert_eq!((shown.address, shown.inline), (address, true), "{format:?}");
+            assert_eq!(validate_static_png(&shown.png), Ok((2, 1)), "{format:?}: the engine conversion keeps the pixel grid");
 
             for document_format in FORMATS {
                 let mut document = open_document(&seed.encode(document_format).unwrap()).unwrap();

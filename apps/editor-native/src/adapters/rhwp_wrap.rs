@@ -2675,11 +2675,20 @@ impl DocumentEngine for RhwpWrap {
     fn inline_png_size(
         &self, document: &Document, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {
-        let picture = document.body_png_picture(picture_address(owner)).map_err(picture_error)?;
-        if !picture.inline {
+        let address = picture_address(owner);
+        let (inline, width, height) = match document.body_png_picture(address) {
+            Ok(picture) => (picture.inline, picture.width, picture.height),
+            // NR-23 4차: an inline JPEG, BMP or TIFF that the preview now shows has the same size contract.
+            Err(rhwp_wrap::PictureError::InvalidPng) => {
+                let image = document.body_picture_image(address).map_err(picture_error)?;
+                (image.inline, image.width, image.height)
+            }
+            Err(error) => return Err(picture_error(error)),
+        };
+        if !inline {
             return Err(DocumentError::Unsupported);
         }
-        Ok((PageLength(picture.width.0), PageLength(picture.height.0)))
+        Ok((PageLength(width.0), PageLength(height.0)))
     }
 
     fn resize_inline_png(
@@ -2689,8 +2698,13 @@ impl DocumentEngine for RhwpWrap {
         if previous == size {
             return Ok(false);
         }
-        document.resize_inline_png(picture_address(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
-            .map_err(picture_error)?;
+        let address = picture_address(owner);
+        let (width, height) = (rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0));
+        if document.body_png_picture(address).is_ok() {
+            document.resize_inline_png(address, width, height)
+        } else {
+            document.resize_inline_picture(address, width, height)
+        }.map_err(picture_error)?;
         Ok(true)
     }
 

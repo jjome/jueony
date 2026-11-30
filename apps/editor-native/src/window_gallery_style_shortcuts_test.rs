@@ -1,0 +1,373 @@
+//! N013 real-window checks: menu 1899 (import only versus import and apply) and
+//! menu 1705 (every number declaration of the profile in one approval).
+
+use std::{cell::RefCell, collections::VecDeque, path::{Path, PathBuf}};
+
+use jueony_editor_native::{
+    DocumentFormat, Paragraph, ReplaceText, TextRange,
+    view_preferences::{DocumentContentFingerprint, ViewPreferencesStore},
+    workspaces::{WorkspaceCommand, WorkspaceStore},
+};
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::{
+        Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_RETURN, VK_UP},
+        WindowsAndMessaging::{
+            FindWindowExW, GWLP_USERDATA, GetDlgItemTextW, GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDNO, IDOK,
+            IDYES, KillTimer, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
+            WM_KEYDOWN,
+        },
+    },
+};
+use windows::core::{PCWSTR, w};
+
+use super::{DECLARED_KEYS_CURRENT, DECLARED_KEYS_REJECTED, DECLARED_KEYS_REVIEW_TITLE, DECLARED_KEYS_TITLE};
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
+use crate::window::{
+    HWND, MenuCommand, POINT, Window, WindowState, on_test_desktop,
+    window_body_font::tests::send_command, window_tabs_test::shortcut,
+};
+
+#[derive(Clone, Copy)]
+enum Step {
+    /// The institution import review: accept or cancel.
+    Confirm(bool),
+    /// A popup list, counted from its last row (1 is the last row).
+    Popup(u8),
+    /// The declared-number question: yes or no.
+    Question(bool),
+    /// The read-only list of declarations that cannot be bound.
+    Inspect,
+}
+
+thread_local! {
+    static SCRIPT: RefCell<VecDeque<Step>> = const { RefCell::new(VecDeque::new()) };
+    static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+    static SWAP: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
+}
+
+fn dialog(title: &str) -> Option<HWND> {
+    let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+    unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }.ok()
+}
+
+/// Replaces the profile while its approval is on screen.
+fn swap_profile() {
+    if let Some((path, bytes)) = SWAP.take() {
+        std::fs::write(path, bytes).expect("replace the synthetic profile during its approval");
+    }
+}
+
+unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some(step) = SCRIPT.with(|script| script.borrow().front().copied()) else { return };
+    let done = || { SCRIPT.with(|script| script.borrow_mut().pop_front()); };
+    match step {
+        Step::Confirm(accept) => {
+            let Some(review) = dialog("기관 스타일 가져오기 확인") else { return };
+            done();
+            swap_profile();
+            let button = if accept { IDOK.0 as usize } else { IDCANCEL.0 as usize };
+            unsafe {
+                SendMessageW(review, WM_COMMAND, Some(WPARAM(button)), None);
+                if accept {
+                    SendMessageW(review, WM_COMMAND, Some(WPARAM(button)), None);
+                }
+            }
+        }
+        Step::Popup(rows_from_end) => {
+            done();
+            unsafe {
+                for key in std::iter::repeat_n(VK_UP, usize::from(rows_from_end)).chain([VK_RETURN]) {
+                    let _ = PostMessageW(Some(owner), WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1));
+                }
+            }
+        }
+        Step::Question(accept) => {
+            let Some(question) = dialog(DECLARED_KEYS_TITLE) else { return };
+            done();
+            if let Ok(field) = unsafe { FindWindowExW(Some(question), None, w!("Static"), PCWSTR::null()) } {
+                let mut units = [0u16; 2048];
+                let count = unsafe { GetWindowTextW(field, &mut units) }.max(0) as usize;
+                SHOWN.replace(String::from_utf16_lossy(&units[..count]));
+            }
+            swap_profile();
+            let button = if accept { IDYES } else { IDNO };
+            unsafe { SendMessageW(question, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+        }
+        Step::Inspect => {
+            let Some(list) = dialog(DECLARED_KEYS_REVIEW_TITLE) else { return };
+            done();
+            let mut units = [0u16; 2048];
+            let count = unsafe { GetDlgItemTextW(list, 610, &mut units) } as usize;
+            SHOWN.replace(String::from_utf16_lossy(&units[..count]));
+            unsafe { SendMessageW(list, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+        }
+    }
+}
+
+fn run(hwnd: HWND, command: MenuCommand, profile: &Path, steps: &[Step]) {
+    SCRIPT.with(|script| *script.borrow_mut() = steps.iter().copied().collect());
+    SHOWN.take();
+    crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((profile.to_owned(), false)));
+    assert_ne!(unsafe { SetTimer(Some(hwnd), 877, 100, Some(drive)) }, 0);
+    send_command(hwnd, command);
+    let _ = unsafe { KillTimer(Some(hwnd), 877) };
+    assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_none(), "the profile picker was not opened");
+    let unanswered = SCRIPT.with(|script| script.take()).len();
+    let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+    assert_eq!(unanswered, 0, "unanswered steps; notice: {:?}", state.preview.borrow().notice());
+    assert!(SWAP.take().is_none(), "the approval that replaces the profile was not shown");
+}
+
+/// An institution profile whose single definition is exported from a stored style of `format`.
+fn author_profile(scratch: &Path, format: DocumentFormat, ext: &str) -> serde_json::Value {
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let (styled, style) = author.create_paragraph_style(blank, 0, "기관 제목").unwrap();
+    let seed = scratch.join(format!("seed.{ext}"));
+    std::fs::write(&seed, author.encode_document(styled, format).unwrap()).unwrap();
+    let seeded = author.open_file(seed).unwrap();
+    let package = scratch.join(format!("package-{ext}.json"));
+    author.export_portable_paragraph_styles(seeded, style, &package).unwrap();
+    let package: serde_json::Value = serde_json::from_slice(&std::fs::read(package).unwrap()).unwrap();
+    serde_json::json!({
+        "format": "jueony-style-gallery-profile", "version": 1,
+        "id": "test.institution", "name": "합성 기관 보고서", "organization": "합성 기관",
+        "gallery": [{ "id": "report", "label": "보고서", "package": package }],
+        "shortcuts": [{ "slot": 2, "styleName": "기관 제목" }],
+    })
+}
+
+#[test]
+fn n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats() {
+    on_test_desktop("N013GalleryImportApply", |_| {
+        crate::window::window_body_style::set_test_style_menu_position(POINT { x: 64, y: 64 });
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        state.load_view_profile(profile);
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let notice = || state.preview.borrow().notice().map(str::to_owned).unwrap_or_default();
+        let imported = || state.preview.borrow().stored_body_styles().unwrap().1.into_iter()
+            .find(|(_, name)| name == "기관 제목").map(|(id, _)| id);
+        let current = || state.preview.borrow().current_body_style_id();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let gallery = serde_json::to_vec(&author_profile(scratch.path(), format, ext)).unwrap();
+            let json = scratch.path().join(format!("gallery-{ext}.json"));
+            std::fs::write(&json, &gallery).unwrap();
+            let mut replaced = author_profile(scratch.path(), format, ext);
+            replaced["organization"] = serde_json::json!("교체된 합성 기관");
+            let replaced = serde_json::to_vec(&replaced).unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let created = editor.create_document().unwrap();
+            let created = editor.replace_text(ReplaceText {
+                version: created, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성🙂 원문",
+            }).unwrap();
+            let bytes = editor.encode_document(created, format).unwrap();
+            let input = scratch.path().join(format!("target.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            let reopen = |label: &str| {
+                let path = scratch.path().join(format!("{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(path).unwrap();
+                assert_eq!(reader.paragraph(saved, paragraph), Ok("합성🙂 원문"), "{label}");
+                let declared = reader.paragraph_style_declarations(saved).unwrap().into_iter()
+                    .find(|(_, name)| name == "기관 제목").map(|(id, _)| id);
+                (declared, reader.paragraph_style(saved, paragraph).unwrap())
+            };
+
+            state.open_document_path(hwnd, input.clone());
+            let opened = version();
+            assert_eq!((imported(), current()), (None, Some(0)), "{ext}: clean body");
+
+            // Cancelling the review and a profile replaced during the review change nothing.
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(false)]);
+            assert_eq!((version(), imported()), (opened, None), "{ext}: cancelled review");
+            SWAP.set(Some((json.clone(), replaced.clone())));
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true)]);
+            assert_eq!((version(), imported()), (opened, None), "{ext}: replaced profile");
+            assert!(notice().contains("기관 프로필 또는 활성 업무가 변경"), "{ext}: {}", notice());
+            assert!(state.preview.borrow().dirty_version().is_none());
+            std::fs::write(&json, &gallery).unwrap();
+
+            // Import only: one edit adds the definition and the body keeps its style.
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true), Step::Popup(1)]);
+            let style = imported().unwrap_or_else(|| panic!("{ext}: import failed: {}", notice()));
+            assert_eq!(version().revision, opened.revision + 1, "{ext}: import is one edit");
+            assert_eq!(current(), Some(0), "{ext}: import only leaves the paragraph style");
+            assert_eq!(notice(), super::super::GALLERY_IMPORT_ONLY_NOTICE);
+            assert_eq!(reopen("import-only"), (Some(style), 0));
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!((imported(), current()), (None, Some(0)), "{ext}: one Undo removes the definition");
+            assert_eq!(reopen("import-only-undo"), (None, 0));
+
+            // Import and apply: the application is a second edit with its own Undo.
+            state.open_document_path(hwnd, input.clone());
+            let opened = version();
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true), Step::Popup(2)]);
+            let style = imported().unwrap_or_else(|| panic!("{ext}: import failed: {}", notice()));
+            assert_eq!(version().revision, opened.revision + 2, "{ext}: import and apply are two edits");
+            assert_eq!(current(), Some(style));
+            assert_eq!(notice(), "가져온 기관 스타일을 적용했습니다.");
+            assert_eq!(reopen("applied"), (Some(style), style));
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!((imported(), current()), (Some(style), Some(0)), "{ext}: first Undo keeps the definition");
+            assert_eq!(reopen("applied-undo"), (Some(style), 0));
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!((imported(), current()), (None, Some(0)), "{ext}: second Undo removes the definition");
+            send_command(hwnd, MenuCommand::Redo);
+            send_command(hwnd, MenuCommand::Redo);
+            assert_eq!((imported(), current()), (Some(style), Some(style)), "{ext}: Redo restores both edits");
+
+            // A document that already changed is not an import target: the picker stays closed.
+            let dirty = version();
+            crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((json.clone(), true)));
+            send_command(hwnd, MenuCommand::ImportStyleGallery);
+            assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_some(), "{ext}: a changed document opened the picker");
+            assert!(notice().contains("파일을 저장한 뒤"), "{ext}: {}", notice());
+            assert_eq!(version(), dirty);
+
+            assert_eq!(std::fs::read(&input).unwrap(), bytes, "{ext}: the opened file is not rewritten");
+            assert_eq!(std::fs::read(&json).unwrap(), gallery, "{ext}: the profile is not rewritten");
+            println!("N013 {ext}: import only, import and apply, separate Undo, replaced profile, reopen");
+        }
+    });
+}
+
+#[test]
+fn n013_gallery_declared_digits_apply_in_one_approval_in_both_formats() {
+    on_test_desktop("N013GalleryDeclaredDigits", |_| {
+        crate::window::window_body_style::set_test_style_menu_position(POINT { x: 64, y: 64 });
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        let view_dir = profile.ensure().unwrap();
+        state.load_view_profile(profile);
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let notice = || state.preview.borrow().notice().map(str::to_owned).unwrap_or_default();
+        let current = || state.preview.borrow().current_body_style_id();
+        let command = MenuCommand::ApplyStyleGalleryShortcuts;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut profile = author_profile(scratch.path(), format, ext);
+            let gallery = serde_json::to_vec(&profile).unwrap();
+            let json = scratch.path().join(format!("gallery-{ext}.json"));
+            std::fs::write(&json, &gallery).unwrap();
+            let alignment = &mut profile["gallery"][0]["package"]["styles"][0]["para"]["alignment"];
+            *alignment = serde_json::json!(if *alignment == "center" { "left" } else { "center" });
+            let different = scratch.path().join(format!("different-{ext}.json"));
+            std::fs::write(&different, serde_json::to_vec(&profile).unwrap()).unwrap();
+            profile["shortcuts"] = serde_json::json!([]);
+            let silent = scratch.path().join(format!("silent-{ext}.json"));
+            std::fs::write(&silent, serde_json::to_vec(&profile).unwrap()).unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let created = editor.create_document().unwrap();
+            let created = editor.replace_text(ReplaceText {
+                version: created, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성🙂 원문",
+            }).unwrap();
+            let plain = scratch.path().join(format!("plain.{ext}"));
+            std::fs::write(&plain, editor.encode_document(created, format).unwrap()).unwrap();
+
+            // Without the institution style the declaration is listed and nothing is assigned.
+            state.open_document_path(hwnd, plain.clone());
+            let unbound = version();
+            run(hwnd, command, &json, &[Step::Inspect]);
+            let listed = SHOWN.take();
+            assert!(listed.contains("Ctrl+2: 기관 제목") && listed.contains("문서에 이 이름의 문단 스타일 없음"), "{ext}: {listed}");
+            assert_eq!(notice(), DECLARED_KEYS_REJECTED);
+            assert!(state.user_style_shortcuts.borrow().is_none());
+            run(hwnd, command, &silent, &[]);
+            assert!(notice().contains("번호 선언이 없습니다"), "{ext}: {}", notice());
+            assert_eq!(version(), unbound);
+
+            // The saved copy holds the imported definition while the paragraph keeps the default style.
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true), Step::Popup(1)]);
+            let input = scratch.path().join(format!("styled.{ext}"));
+            state.preview.borrow_mut().save_new_file(input.clone()).unwrap();
+            let bytes = std::fs::read(&input).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            state.user_style_shortcuts.replace(None);
+            let style = state.preview.borrow().stored_body_styles().unwrap().1.into_iter()
+                .find(|(_, name)| name == "기관 제목").unwrap().0;
+            let opened = version();
+            assert_eq!(current(), Some(0));
+            let prefs = ViewPreferencesStore::open_document(&view_dir, workspace, &input.canonicalize().unwrap()).unwrap();
+            let fingerprint = DocumentContentFingerprint::of(&bytes);
+            let saved_digit = || prefs.load_style_shortcuts().unwrap()
+                .and_then(|saved| saved.slots(&fingerprint).map(|slots| slots[2].as_ref().map(|choice| choice.id)));
+
+            // The same name with another definition is refused.
+            run(hwnd, command, &different, &[Step::Inspect]);
+            let listed = SHOWN.take();
+            assert!(listed.contains("같은 이름 · 다른 정의"), "{ext}: {listed}");
+            assert_eq!(notice(), DECLARED_KEYS_REJECTED);
+            assert_eq!(saved_digit(), None);
+
+            // Declining the question and a profile replaced during the question assign nothing.
+            run(hwnd, command, &json, &[Step::Question(false)]);
+            let question = SHOWN.take();
+            for expected in [format!("합성 업무 (ID {})", workspace.get()), input.display().to_string(),
+                "기관 프로필: 합성 기관 · 합성 기관 보고서 (test.institution)".to_owned(),
+                format!("Ctrl+2: 기본 동작 → [{style}] 기관 제목"), "현재 저장본에 배정을 저장".to_owned()]
+            {
+                assert!(question.contains(&expected), "{ext}: missing {expected} in {question}");
+            }
+            assert_eq!(saved_digit(), None);
+            assert!(state.user_style_shortcuts.borrow().is_none());
+            SWAP.set(Some((json.clone(), std::fs::read(&different).unwrap())));
+            run(hwnd, command, &json, &[Step::Question(true)]);
+            assert!(notice().contains("기관 프로필 또는 활성 업무가 변경"), "{ext}: {}", notice());
+            assert_eq!(saved_digit(), None);
+            assert!(state.user_style_shortcuts.borrow().is_none());
+            std::fs::write(&json, &gallery).unwrap();
+
+            // One approval binds the declared number and saves it with the document.
+            run(hwnd, command, &json, &[Step::Question(true)]);
+            assert!(notice().contains("번호 선언 1개"), "{ext}: {}", notice());
+            assert_eq!(saved_digit(), Some(Some(style)));
+            assert_eq!(version(), opened, "{ext}: assigning numbers is not a document edit");
+            run(hwnd, command, &json, &[]);
+            assert_eq!(notice(), DECLARED_KEYS_CURRENT);
+
+            // The number applies the institution style, survives a reopen, and undoes once.
+            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            assert_eq!(current(), Some(style), "{ext}: {}", notice());
+            assert_eq!(version().revision, opened.revision + 1);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), Some(0));
+            state.open_document_path(hwnd, input.clone());
+            state.user_style_shortcuts.replace(None);
+            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            assert_eq!(current(), Some(style), "{ext}: restored after reopening: {}", notice());
+            let copy = scratch.path().join(format!("digit.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(copy).unwrap();
+            assert_eq!(reader.paragraph_style(saved, paragraph), Ok(style));
+            assert_eq!(reader.paragraph(saved, paragraph), Ok("합성🙂 원문"));
+
+            assert_eq!(std::fs::read(&input).unwrap(), bytes, "{ext}: the opened file is not rewritten");
+            assert_eq!(std::fs::read(&json).unwrap(), gallery, "{ext}: the profile is not rewritten");
+            println!("N013 {ext}: declared digits listed, refused, declined, replaced, approved, reopened");
+        }
+    });
+}

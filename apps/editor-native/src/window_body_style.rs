@@ -84,9 +84,15 @@ impl super::WindowState {
     }
 }
 
+#[path = "window_gallery_style_shortcuts.rs"]
+mod gallery_style_shortcuts;
+
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";
 const STYLE_PROFILE_ERROR: &str = "프로필의 사용자 스타일 번호 배정을 읽거나 저장할 수 없습니다.";
+const GALLERY_IMPORT_ONLY_NOTICE: &str = "기관 스타일 정의만 가져왔습니다. 본문 서식은 바꾸지 않았습니다.";
+const GALLERY_APPLY_STALE_NOTICE: &str =
+    "문서 원본 또는 선택이 변경되어 가져온 스타일을 적용하지 않았습니다. 가져온 정의는 문서에 남아 있습니다.";
 
 struct SavedStyleScope {
     store: ViewPreferencesStore,
@@ -355,16 +361,21 @@ impl WindowState {
         self.file_prompt.set(true);
         let choice = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &rows, None);
         self.file_prompt.set(false);
-        let Ok(Some(id)) = choice else { return };
-        let Ok(id) = u8::try_from(id) else { return };
+        // Closing the list and choosing "import only" both leave the body as it was.
+        let Some(id) = choice.ok().flatten().and_then(|id| u8::try_from(id).ok()) else {
+            return self.set_notice(hwnd, GALLERY_IMPORT_ONLY_NOTICE);
+        };
         if self.tsf_is_composing() { return; }
+        // A document source or selection replaced while the list was open is refused by the
+        // formatting target check; the imported definitions stay in the document either way.
         self.run_formatting_edit(hwnd, target, |preview| {
             let applied = match selection {
-                Target::Paragraph(selection) => preview.apply_body_style_selection(selection, id),
+                Target::Paragraph(selection) => preview.apply_imported_body_style_selection(selection, id),
                 Target::Character(selection) => preview.apply_character_style_selection(selection, id),
             };
             match applied {
                 Ok(()) => preview.show_notice("가져온 기관 스타일을 적용했습니다."),
+                Err(jueony_editor_native::DocumentError::StaleVersion) => preview.show_notice(GALLERY_APPLY_STALE_NOTICE),
                 Err(_) => preview.show_notice("현재 선택에 기관 스타일을 적용할 수 없습니다."),
             }
         });
@@ -1265,7 +1276,7 @@ fn style_gallery_text(
             };
             let _ = write!(text, "{message}\r\n");
         }
-        text.push_str("번호 선언은 미리보기에서만 표시됩니다.\r\n");
+        text.push_str("번호 선언은 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다.\r\n");
     }
     text
 }
@@ -1730,7 +1741,7 @@ mod tests {
                 let summary = super::style_gallery_text("합성 기관 업무", &review, Some(&basics), Some(&catalog), None,
                     |style, families| editor.match_paragraph_style_basics(version, style, families.each_ref().map(String::as_str)).is_ok());
                 assert!(summary.contains("기본 서식·글꼴 확인 · 전체 정의 미확인"), "{format:?} {field}");
-                assert!(summary.contains("번호 선언은 미리보기에서만 표시됩니다."), "{format:?} {field}");
+                assert!(summary.contains("번호 선언은 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다."), "{format:?} {field}");
                 let marker = "다음 스타일 참조 차이";
                 assert!(!summary.contains(marker), "{format:?} {field}: unknown next");
                 let next_is_self = editor.next_paragraph_style(version, style).unwrap().map(|id| id == style);

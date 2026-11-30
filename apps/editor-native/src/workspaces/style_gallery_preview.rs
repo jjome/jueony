@@ -484,6 +484,91 @@ impl WorkspaceStore {
     }
 }
 
+/// The paragraph and character shapes of one definition, canonicalized the same
+/// way for a profile entry and for a definition exported from a stored document.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PortableShapes {
+    paragraph: Value,
+    character: Value,
+}
+
+/// What a number declaration of a reviewed profile names inside that profile.
+#[derive(Debug, PartialEq)]
+pub(crate) enum GalleryShortcutDefinition {
+    /// Exactly one importable paragraph style of the profile carries the name.
+    Paragraph(PortableShapes),
+    Missing,
+    Ambiguous,
+    CharacterStyle,
+    Unsupported,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct GalleryShortcutDeclaration {
+    pub(crate) slot: u8,
+    pub(crate) style_name: String,
+    pub(crate) definition: GalleryShortcutDefinition,
+}
+
+impl GalleryShortcutDeclaration {
+    pub(crate) fn matches_name(&self, name: &str) -> bool {
+        nfc(name).is_ok_and(|name| name == self.style_name)
+    }
+}
+
+fn canonical_shapes(style: &Style) -> PortableShapes {
+    let definition = portable_paragraph_definition(Style {
+        name: style.name.clone(), english_name: style.english_name.clone(), style_type: style.style_type,
+        next: style.next, char: style.char.clone(), para: style.para.clone(),
+    });
+    PortableShapes { paragraph: definition.paragraph, character: definition.character }
+}
+
+/// Canonical shapes of the first style in an engine-exported portable paragraph package.
+pub(crate) fn stored_portable_shapes(exported: &[u8]) -> Result<PortableShapes> {
+    let package = parse_portable_styles(exported, PortableStyleScope::Paragraphs)?;
+    styles(&package, true)?;
+    package.styles.first().map(canonical_shapes).ok_or(InvalidDefinition)
+}
+
+fn declared_shortcut_definitions(profile: Profile) -> Result<Vec<GalleryShortcutDeclaration>> {
+    let definitions: Vec<&Style> = profile.gallery.iter().flat_map(|entry| &entry.package.styles).collect();
+    let mut declarations = Vec::with_capacity(profile.shortcuts.len());
+    for shortcut in &profile.shortcuts {
+        let style_name = nfc(&shortcut.style_name)?;
+        let mut named = Vec::new();
+        for style in &definitions {
+            if nfc(&style.name)? == style_name {
+                named.push(*style);
+            }
+        }
+        let definition = match named.as_slice() {
+            [] => GalleryShortcutDefinition::Missing,
+            [style] if style.style_type != 0 => GalleryShortcutDefinition::CharacterStyle,
+            [style] if validate_shapes(&style.char, &style.para, true).is_err() => GalleryShortcutDefinition::Unsupported,
+            [style] => GalleryShortcutDefinition::Paragraph(canonical_shapes(style)),
+            _ => GalleryShortcutDefinition::Ambiguous,
+        };
+        declarations.push(GalleryShortcutDeclaration { slot: shortcut.slot, style_name, definition });
+    }
+    declarations.sort_by_key(|declaration| declaration.slot);
+    Ok(declarations)
+}
+
+impl WorkspaceStore {
+    /// Reads the number declarations of the reviewed bytes while the source and
+    /// workspace are pinned. A replaced or edited profile is `SourceChanged`.
+    pub(crate) fn with_reviewed_gallery_shortcuts<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        use_declarations: impl FnOnce(&[GalleryShortcutDeclaration]) -> R,
+    ) -> Result<R> {
+        self.with_reviewed_gallery_source(review, source, |_, bytes, _| {
+            let declarations = declared_shortcut_definitions(read_gallery_profile(bytes)?)?;
+            Ok(use_declarations(&declarations))
+        })
+    }
+}
+
 fn read_gallery_profile(bytes: &[u8]) -> Result<Profile> {
     let source = std::str::from_utf8(bytes).map_err(|_| CorruptJson)?;
     if source.encode_utf16().count() > 2_000_000 {

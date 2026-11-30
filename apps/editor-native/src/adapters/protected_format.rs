@@ -15,6 +15,14 @@ fn engine_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     }
 }
 
+/// Encodes a separate password-protected copy of an open document and checks that it reopens.
+/// The live document is unchanged and nothing is published here.
+pub(crate) fn encode_protected_copy(
+    document: &rhwp_wrap::Document, format: DocumentFormat, password: &[u8],
+) -> Result<Vec<u8>, DocumentError> {
+    document.encode_password_protected_copy(engine_format(format), password).map_err(encode_error)
+}
+
 /// Authenticates protected bytes without producing an editable document or plaintext.
 /// A wrong password and unreadable protected input are the same refusal to the caller.
 pub(crate) fn verify_password(bytes: &[u8], format: DocumentFormat, password: &[u8]) -> Result<(), DocumentError> {

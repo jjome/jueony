@@ -3038,7 +3038,6 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         password: &[u8], confirmation: &[u8],
     ) -> Result<SaveReceipt, crate::PasswordCopyError> {
         use crate::PasswordCopyError;
-        use rhwp_wrap::EncodeDocumentError;
 
         if password.is_empty() || password != confirmation {
             return Err(PasswordCopyError::InvalidConfirmation);
@@ -3049,15 +3048,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             return Err(FileError::FormatMismatch.into());
         }
         let mut target = FileBinding::new_target(path)?;
-        let engine_format = match format {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let bytes = document.engine_document().encode_password_protected_copy(engine_format, password)
-            .map_err(|error| FileError::Document(match error {
-                EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-                EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-            }))?;
+        let bytes = crate::adapters::protected_format::encode_protected_copy(document.engine_document(), format, password)
+            .map_err(FileError::Document)?;
         let _source_guard = source.hold_verified_source()?;
         Ok(target.save(version, &bytes)?)
     }

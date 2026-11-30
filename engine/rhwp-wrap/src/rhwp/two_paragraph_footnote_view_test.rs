@@ -588,7 +588,10 @@ fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
     assert!(second_note.inner.core.get_page_footnote_info_native(0, 1).is_ok());
     let second_note_addresses = second_note.body_notes(BODY).unwrap();
     let owner = second_note_addresses.iter().find(|at| at.paragraph == 3).unwrap();
-    assert_eq!(second_note.four_paragraph_footnote_view(0, BodyNoteAddress { paragraph: 0, ..*owner }), unsupported);
+    // A second whole plain footnote on the page no longer hides the
+    // four-paragraph note: a page of two to sixteen such notes is read by owner.
+    assert_eq!(second_note.four_paragraph_footnote_view(0, BodyNoteAddress { paragraph: 0, ..*owner }),
+        Ok([NOTE_FIRST, SECOND, THIRD, FOURTH].join("\r\n")));
 
     let mut second_page = extended_note_seed(&[THIRD, FOURTH]);
     second_page.inner.core.insert_page_break_native(0, 0, 5).unwrap();

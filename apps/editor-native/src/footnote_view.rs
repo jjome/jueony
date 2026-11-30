@@ -277,6 +277,28 @@ fn note_extension(kind: BodyNoteKind) -> &'static str {
     }
 }
 
+/// Names the record of one story owner next to the earlier single slot, so
+/// notes and stories on the same page keep separate selections.
+pub(super) fn owner_extension(base: &str, owner: &str) -> String {
+    let stem = base.strip_suffix(".json").unwrap_or(base);
+    format!("{stem}.{owner}.json")
+}
+
+fn note_owner(address: BodyNoteAddress) -> String {
+    format!("s{}-p{}-c{}", address.anchor.section, address.anchor.index, address.control)
+}
+
+impl<T: Clone> ScopedSelectionSnapshot<T> {
+    /// Reads a record of the earlier single slot while the owner has none yet.
+    /// Saving still writes the owner's own record.
+    fn or_earlier(mut self, earlier: impl FnOnce() -> Option<T>) -> Self {
+        if self.bytes.is_none() {
+            self.value = earlier();
+        }
+        self
+    }
+}
+
 impl ViewPreferencesStore {
     pub fn load_two_paragraph_footnote(&self) -> Result<TwoParagraphFootnoteSnapshot, ViewPreferencesError> {
         self.load_paragraph_footnote::<2>()
@@ -305,6 +327,70 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::Conflict);
         }
         self.save_scoped_selection(paragraph_footnote_extension::<PARAGRAPHS>()?, expected, selection)
+    }
+
+    /// Loads the selection kept for one root footnote of `PARAGRAPHS` paragraphs.
+    /// Each footnote owner has its own record.
+    pub fn load_paragraph_footnote_for<const PARAGRAPHS: u8>(
+        &self, address: BodyNoteAddress,
+    ) -> Result<ScopedSelectionSnapshot<ParagraphFootnoteSelection<PARAGRAPHS>>, ViewPreferencesError> {
+        let owned = owner_extension(paragraph_footnote_extension::<PARAGRAPHS>()?, &note_owner(address));
+        let scope = self.cell_scope();
+        let owns = move |selection: &ParagraphFootnoteSelection<PARAGRAPHS>| {
+            (selection.owner.section as usize, selection.owner.paragraph as usize, selection.owner.control as usize)
+                == (address.anchor.section, address.anchor.index, address.control)
+        };
+        let snapshot = self.load_scoped_selection(&owned, move |selection: &ParagraphFootnoteSelection<PARAGRAPHS>| {
+            selection.fingerprint.scope == scope && owns(selection)
+        })?;
+        Ok(snapshot.or_earlier(|| {
+            self.load_paragraph_footnote::<PARAGRAPHS>().ok()?.value.filter(|selection| owns(selection))
+        }))
+    }
+
+    pub fn save_paragraph_footnote_for<const PARAGRAPHS: u8>(
+        &self,
+        expected: &ScopedSelectionSnapshot<ParagraphFootnoteSelection<PARAGRAPHS>>,
+        selection: ParagraphFootnoteSelection<PARAGRAPHS>,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let owner = selection.owner;
+        let owned = owner_extension(
+            paragraph_footnote_extension::<PARAGRAPHS>()?,
+            &format!("s{}-p{}-c{}", owner.section, owner.paragraph, owner.control),
+        );
+        self.save_scoped_selection(&owned, expected, selection)
+    }
+
+    /// Loads the selection kept for one root footnote or endnote. Each note
+    /// owner has its own record.
+    pub fn load_body_note_view_for(&self, address: BodyNoteAddress) -> Result<BodyNoteViewSnapshot, ViewPreferencesError> {
+        let kind = address.kind;
+        let owned = owner_extension(note_extension(kind), &note_owner(address));
+        let scope = self.cell_scope();
+        let owns = move |selection: &BodyNoteView| {
+            selection.kind == kind_tag(kind)
+                && (selection.section, selection.paragraph, selection.control)
+                    == (address.anchor.section, address.anchor.index, address.control)
+        };
+        let snapshot = self.load_scoped_selection(&owned, move |selection: &BodyNoteView| {
+            selection.fingerprint.scope == scope && owns(selection)
+        })?;
+        Ok(snapshot.or_earlier(|| self.load_body_note_view(kind).ok()?.value.filter(|selection| owns(selection))))
+    }
+
+    pub fn save_body_note_view_for(
+        &self, address: BodyNoteAddress, expected: &BodyNoteViewSnapshot, selection: BodyNoteView,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.kind != kind_tag(address.kind) || selection.fingerprint.scope != self.cell_scope()
+            || (selection.section, selection.paragraph, selection.control)
+                != (address.anchor.section, address.anchor.index, address.control)
+        {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(&owner_extension(note_extension(address.kind), &note_owner(address)), expected, selection)
     }
 
     pub fn load_footnote_view(&self) -> Result<FootnoteViewSnapshot, ViewPreferencesError> {
@@ -789,5 +875,97 @@ mod tests {
             assert!(BodyNoteView::capture_note(store.cell_document_fingerprint(composite).unwrap(),
                 &editor, composite_version, endnote, (0, 0)).is_none());
         }
+    }
+
+    #[test]
+    fn g099_footnotes_of_different_owners_keep_separate_records_and_read_the_earlier_slot() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "각주 소유자별" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut writer = crate::open();
+        let first = crate::Paragraph { section: 0, index: 0 };
+        let blank = writer.create_document().unwrap();
+        let body = writer.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가😀나가😀나",
+        }).unwrap();
+        let split = writer.split_paragraph(body, TextPosition { paragraph: first, byte: "가😀나".len() }).unwrap();
+        let second = split.caret.paragraph;
+        let mut version = split.version;
+        for paragraph in [first, second] {
+            let note = writer.add_body_note(version, TextPosition { paragraph, byte: "가😀".len() }, BodyNoteKind::Footnote).unwrap();
+            let end = writer.body_note_text(note.version, note.address).unwrap().len();
+            version = writer.replace_body_note_text(ReplaceBodyNoteText {
+                version: note.version, address: note.address, bytes: end..end, replacement: "각😀끝",
+            }).unwrap().version;
+        }
+
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let path = root.path().join(format!("two-footnotes.{extension}"));
+            let bytes = writer.encode_document(version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+            let mut reader = crate::open();
+            let reopened = reader.open_document(&bytes).unwrap();
+            let [one] = reader.body_notes(reopened, first).unwrap().try_into().unwrap();
+            let [two] = reader.body_notes(reopened, second).unwrap().try_into().unwrap();
+            let text = reader.body_note_text(reopened, one).unwrap().len();
+            let capture = |owner, range| BodyNoteView::capture_note(fingerprint, &reader, reopened, owner, range).unwrap();
+
+            // A record in the earlier single slot still belongs to its own owner only.
+            let earlier = capture(one, (text, 0));
+            store.save_footnote_view(&store.load_footnote_view().unwrap(), earlier).unwrap();
+            assert_eq!(store.load_body_note_view_for(one).unwrap().value(), Some(earlier));
+            assert!(store.load_body_note_view_for(two).unwrap().value().is_none());
+
+            let neighbor = capture(two, (0, text));
+            store.save_body_note_view_for(two, &store.load_body_note_view_for(two).unwrap(), neighbor).unwrap();
+            let changed = capture(one, (0, 0));
+            store.save_body_note_view_for(one, &store.load_body_note_view_for(one).unwrap(), changed).unwrap();
+            assert_eq!(store.load_body_note_view_for(one).unwrap().value(), Some(changed));
+            assert_eq!(store.load_body_note_view_for(two).unwrap().value(), Some(neighbor));
+            assert_eq!(store.load_footnote_view().unwrap().value(), Some(earlier));
+            assert!(matches!(store.save_body_note_view_for(one, &store.load_body_note_view_for(one).unwrap(), neighbor),
+                Err(ViewPreferencesError::Conflict)));
+            assert_eq!(changed.restore_note(fingerprint, &reader, reopened, one), Some((0, 0)));
+            assert_eq!(neighbor.restore_note(fingerprint, &reader, reopened, two), Some((0, text)));
+            assert_eq!(neighbor.restore_note(fingerprint, &reader, reopened, one), None);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn g099_paragraph_footnote_records_are_kept_per_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "여러 문단 각주 소유자" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic paired notes").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic paired notes")).unwrap();
+        let generation = ViewSourceGeneration([4; 32]);
+        let text = " 첫 각주\r\n둘째 문단";
+        let address = |index, control| BodyNoteAddress {
+            anchor: crate::Paragraph { section: 0, index }, control, paragraph: 0, kind: BodyNoteKind::Footnote,
+        };
+        let (one, two) = (address(0, 1), address(0, 2));
+        let marker = |byte| TextPosition { paragraph: crate::Paragraph { section: 0, index: 0 }, byte };
+        let first = TwoParagraphFootnoteSelection::capture(fingerprint, generation, one, marker(3), 0, text, (text.len(), 0)).unwrap();
+        let second = TwoParagraphFootnoteSelection::capture(fingerprint, generation, two, marker(6), 0, text, (0, 1)).unwrap();
+
+        // The earlier single slot holds the first note; it stays readable for that note only.
+        store.save_two_paragraph_footnote(&store.load_two_paragraph_footnote().unwrap(), first).unwrap();
+        assert_eq!(store.load_paragraph_footnote_for::<2>(one).unwrap().value(), Some(first));
+        assert!(store.load_paragraph_footnote_for::<2>(two).unwrap().value().is_none());
+        store.save_paragraph_footnote_for(&store.load_paragraph_footnote_for::<2>(two).unwrap(), second).unwrap();
+        assert_eq!(store.load_paragraph_footnote_for::<2>(one).unwrap().value(), Some(first));
+        assert_eq!(store.load_paragraph_footnote_for::<2>(two).unwrap().value(), Some(second));
+        assert!(store.load_paragraph_footnote_for::<3>(two).unwrap().value().is_none());
+        // A snapshot taken for one owner cannot publish another owner's record.
+        assert!(matches!(store.save_paragraph_footnote_for(&store.load_paragraph_footnote_for::<2>(two).unwrap(), first),
+            Err(ViewPreferencesError::Conflict)));
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic paired notes");
     }
 }

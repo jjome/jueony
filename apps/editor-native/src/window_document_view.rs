@@ -904,7 +904,7 @@ impl WindowState {
         let preview = self.preview.borrow();
         let (fingerprint, generation) = self.cell_input_field_source(binding, &preview)?;
         preview.capture_body_note_view(fingerprint, version, address, (0, 0))?;
-        let snapshot = binding.store.load_body_note_view(address.kind).ok()?;
+        let snapshot = binding.store.load_body_note_view_for(address).ok()?;
         let range = snapshot.value().and_then(|stored| {
             let stored = if address.kind == BodyNoteKind::Endnote { stored.for_generation(generation)? } else { stored };
             preview.restore_body_note_view(stored, fingerprint, version, address)
@@ -927,7 +927,7 @@ impl WindowState {
         let selection = if address.kind == BodyNoteKind::Endnote {
             selection.bind_generation(opened.generation)
         } else { selection };
-        let _ = binding.store.save_body_note_view(address.kind, &opened.snapshot, selection);
+        let _ = binding.store.save_body_note_view_for(address, &opened.snapshot, selection);
     }
 
     pub(super) fn open_input_field_view(&self, version: DocumentVersion, field: &BodyField) -> Option<OpenInputFieldView> {
@@ -1052,7 +1052,7 @@ impl WindowState {
         let opened = marker_page.and_then(|(marker, page)| {
             let scope = self.verified_story_view_source()?;
             let binding = self.document_view.borrow();
-            let snapshot = binding.as_ref()?.store.load_paragraph_footnote::<PARAGRAPHS>().ok()?;
+            let snapshot = binding.as_ref()?.store.load_paragraph_footnote_for::<PARAGRAPHS>(address).ok()?;
             Some((scope, snapshot, marker, page))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot, marker, page)| {
@@ -1094,7 +1094,7 @@ impl WindowState {
             None => selection,
         };
         if let Some(binding) = self.document_view.borrow().as_ref() {
-            let _ = binding.store.save_paragraph_footnote(&snapshot, selection);
+            let _ = binding.store.save_paragraph_footnote_for(&snapshot, selection);
         }
     }
 
@@ -1112,7 +1112,7 @@ impl WindowState {
         let source_scope = || self.verified_story_view_source();
         let opened = source_scope().and_then(|scope| {
             let binding = self.document_view.borrow();
-            let snapshot = binding.as_ref()?.store.load_two_paragraph_story(kind).ok()?;
+            let snapshot = binding.as_ref()?.store.load_two_paragraph_story_for(*address).ok()?;
             Some((scope, snapshot))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
@@ -1155,7 +1155,7 @@ impl WindowState {
                 None => selection,
             };
             if let Some(binding) = self.document_view.borrow().as_ref() {
-                let _ = binding.store.save_two_paragraph_story(&snapshot, selection);
+                let _ = binding.store.save_two_paragraph_story_for(&snapshot, selection);
             }
         }
         true
@@ -1177,7 +1177,7 @@ impl WindowState {
         let source_scope = || self.verified_story_view_source();
         let opened = source_scope().and_then(|scope| {
             let binding = self.document_view.borrow();
-            let snapshot = binding.as_ref()?.store.load_paragraph_story(kind).ok()?;
+            let snapshot = binding.as_ref()?.store.load_paragraph_story(*address).ok()?;
             Some((scope, snapshot))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {

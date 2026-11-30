@@ -519,6 +519,16 @@ impl WindowState {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn last_agent_run_record(&self) -> Option<AgentRunRecord> {
+        self.agent_loop.borrow().records.latest().cloned()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_active_agent_run(&self) -> bool {
+        self.agent_loop.borrow().active.is_some()
+    }
+
     fn agent_run_is_stale(&self, active: &ActiveAgentRun) -> bool {
         // The transmission policy binds every turn. The workspace binds the turns that can carry text.
         read_range_policy_snapshot().as_ref() != Some(&active.policy)

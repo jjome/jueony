@@ -169,7 +169,7 @@ impl Jueony {
         self.host.set_body_rectangle_fill_with_recording(version, format, owner, expected, fill, publish)
     }
 
-    /// NR-23 3차: the stored extension (`png`, `jpg` or `bmp`), embedded-byte digest and size of one inline picture.
+    /// NR-23 3차: the stored extension (`png`, `jpg`, `bmp` or `tif`), embedded-byte digest and size of one inline picture.
     pub(crate) fn inline_picture(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {

@@ -254,7 +254,7 @@ fn rectangle_fill_error(error: rhwp_wrap::EditDocumentError) -> DocumentError {
 }
 
 impl Editing<crate::adapters::RhwpWrap> {
-    /// NR-23 3차: the stored extension, embedded-byte digest and size of one inline PNG, JPEG or BMP picture.
+    /// NR-23 3차: the stored extension, embedded-byte digest and size of one inline PNG, JPEG, BMP or TIFF picture.
     pub(crate) fn inline_picture(
         &self, document: &EngineDocument<crate::adapters::RhwpWrap>, owner: BodyObjectAddress,
     ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
@@ -266,6 +266,7 @@ impl Editing<crate::adapters::RhwpWrap> {
             rhwp_wrap::PictureImageFormat::Png => "png",
             rhwp_wrap::PictureImageFormat::Jpeg => "jpg",
             rhwp_wrap::PictureImageFormat::Bmp => "bmp",
+            rhwp_wrap::PictureImageFormat::Tiff => "tif",
         };
         Ok((extension, image.digest, (PageLength(image.width.0), PageLength(image.height.0))))
     }

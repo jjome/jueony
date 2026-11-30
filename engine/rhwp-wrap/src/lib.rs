@@ -751,9 +751,10 @@ pub enum PictureImageFormat {
     Png,
     Jpeg,
     Bmp,
+    Tiff,
 }
 
-/// [NR-23 N038] One embedded PNG, JPEG or BMP body picture, identified by its format,
+/// [NR-23 N038] One embedded PNG, JPEG, BMP or TIFF body picture, identified by its format,
 /// pixel size and a digest of the embedded bytes that a resize must keep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyPictureImage {

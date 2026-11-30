@@ -69,7 +69,7 @@ pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 23] = [
     (RecipeExtensionKind::CaptionText, "개체 캡션 첫 문단"),
     (RecipeExtensionKind::EquationScript, "현재 쪽 수식 바꾸기"),
     (RecipeExtensionKind::RectangleFill, "사각형·글상자 채우기"),
-    (RecipeExtensionKind::InlinePicture, "문단 그림 크기 (PNG·JPEG·BMP)"),
+    (RecipeExtensionKind::InlinePicture, "문단 그림 크기 (PNG·JPEG·BMP·TIFF)"),
 ];
 
 impl RecipeExtensionKind {

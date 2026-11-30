@@ -155,7 +155,7 @@ fn set_rectangle_fill(editor: &mut Jueony, version: DocumentVersion, change: &Re
     }
 }
 
-/// NR-23 3차: the size of one inline PNG, JPEG or BMP picture, bound to its stored format and
+/// NR-23 3차: the size of one inline PNG, JPEG, BMP or TIFF picture, bound to its stored format and
 /// the digest of its embedded bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
@@ -175,7 +175,7 @@ impl InlinePictureResizeChange {
     }
 }
 
-const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "bmp"];
+const PICTURE_EXTENSIONS: [&str; 4] = ["png", "jpg", "bmp", "tif"];
 
 fn inline_picture(
     editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress,
@@ -1140,7 +1140,8 @@ mod tests {
     fn n038_inline_jpeg_and_bmp_resize_recipes_record_replay_and_roll_back() {
         let jpeg = include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/two-by-one.jpg").to_vec();
         let first = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
-        for (picture, extension) in [(jpeg, "jpg"), (two_by_one_bmp(), "bmp")] {
+        let tiff = include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/two-by-one.tif").to_vec();
+        for (picture, extension) in [(jpeg, "jpg"), (two_by_one_bmp(), "bmp"), (tiff, "tif")] {
             let mut seed = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
             seed.apply(rhwp_wrap::DocumentEdit::ReplaceText {
                 range: rhwp_wrap::TextRange { paragraph: first, bytes: 0..0 },

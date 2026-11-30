@@ -1,61 +1,59 @@
 //! N012: the durable link between a named character style and the text that
-//! uses it, and a definition edit that follows that link.
+//! uses it, and a definition edit that follows that link in every story.
 //!
 //! HWP and HWPX store no character-style ID on a run. A run stores only its
 //! character-shape ID, so the link is the shape record itself. A named style
-//! owns its link when no other style declaration uses the same record. The
-//! pinned engine never resolves direct formatting to a record that a
-//! character style declares, so direct formatting with equal properties gets
-//! a different ID. Two styles that share one record are ambiguous: the
-//! definition edit refuses them until one receives a dedicated record.
-
-use std::ops::Range;
+//! owns its link when no other style declaration and no numbering head or
+//! bullet uses the same record. The pinned engine never resolves direct
+//! formatting to a record that a character style declares, so direct
+//! formatting with equal properties gets a different ID.
+//!
+//! Story contract. An owned record is referenced only by this style's text,
+//! wherever that text is: body paragraphs, table cells, headers, footers,
+//! footnotes, endnotes, hidden comments and field memos, text boxes, captions
+//! and master pages, plus paragraph-end marks and overlapped characters. A
+//! definition edit appends the new record and moves every stored reference of
+//! the old record to it, then recomposes the document once. It changes no
+//! text, no run boundary and no other record ID. It is refused when a stored
+//! reference would remain, when a section cannot be rebuilt from its model,
+//! or when the saved and reopened copy lists different linked ranges.
 
 use ::rhwp::model::{
     control::Control,
     document::{Document as EngineModel, Section},
     paragraph::Paragraph,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
+    shape::{Caption, DrawingObjAttr, ShapeObject},
     style::{CharShape, CharShapeMods},
 };
 use ::rhwp::serializer::doc_info::serialize_char_shape;
 
 use super::{
-    body_fonts::effective_shape_ids,
     preservation::{
         copy_section_model, doc_info_can_rebuild, document_resource_state,
-        document_resource_state_with_doc_info, raw_section_can_rebuild,
+        document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
     },
     EngineDocument,
 };
 use crate::{
     BodyParagraph, CharacterStyleDefinitionChange, CharacterStyleDefinitionEdit, CharacterStyleLink,
-    CharacterStyleLinkedRange, CharacterStyleOwnership, EditDocumentError, FontSlant, FontWeight,
+    CharacterStyleLinkedRange, CharacterStyleOwnership, CharacterStyleStory, EditDocumentError, FontSlant,
+    FontWeight,
 };
 
-/// One body or table-cell paragraph whose text stores the linked shape.
-struct LinkedLeaf {
+/// Where a story paragraph sits: its section, the body paragraph that anchors
+/// its outermost control, the story kind and whether it is inside a table.
+#[derive(Clone, Copy)]
+struct Place {
     section: usize,
-    /// The body paragraph, or the body paragraph that anchors the table.
-    paragraph: usize,
-    /// Engine cell path: control, cell and paragraph index per table level.
-    path: Vec<(usize, usize, usize)>,
-    /// The effective shape ID of every character before the edit.
-    ids: Vec<u32>,
-    /// Half-open character ranges that store the linked shape.
-    runs: Vec<Range<usize>>,
-    public: Vec<CharacterStyleLinkedRange>,
+    anchor: usize,
+    story: CharacterStyleStory,
+    in_table: bool,
 }
 
 impl EngineDocument {
     /// Reads how a named character style is tied to the text that uses it.
     pub(crate) fn character_style_link(&self, style: u8) -> Result<CharacterStyleLink, EditDocumentError> {
-        self.character_style_link_model(style).map(|(link, _)| link)
-    }
-
-    fn character_style_link_model(
-        &self, style: u8,
-    ) -> Result<(CharacterStyleLink, Vec<LinkedLeaf>), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let document = self.core.document();
         let info = &document.doc_info;
@@ -66,16 +64,12 @@ impl EngineDocument {
         let wanted = u32::from(shape_id);
 
         // Paragraph styles count too: their paragraphs store the same ID.
-        let mut shared = false;
-        let mut sharing = Vec::new();
-        for (index, other) in info.styles.iter().enumerate() {
-            if index != usize::from(style) && other.char_shape_id == shape_id {
-                shared = true;
-                if let Ok(id) = u8::try_from(index) {
-                    sharing.push(id);
-                }
-            }
-        }
+        let sharing: Vec<u8> = info.styles.iter().enumerate()
+            .filter(|(index, other)| *index != usize::from(style) && other.char_shape_id == shape_id)
+            .filter_map(|(index, _)| u8::try_from(index).ok())
+            .collect();
+        let shared = info.styles.iter().enumerate()
+            .any(|(index, other)| index != usize::from(style) && other.char_shape_id == shape_id);
         let by_resources = info.numberings.iter()
             .any(|numbering| numbering.heads.iter().any(|head| head.char_shape_id == wanted))
             || info.bullets.iter().any(|bullet| bullet.char_shape_id == wanted);
@@ -87,23 +81,15 @@ impl EngineDocument {
             CharacterStyleOwnership::Owned
         };
 
-        let mut leaves = Vec::new();
-        let mut rewritable = 0usize;
-        for (section_index, section) in document.sections.iter().enumerate() {
-            for (paragraph_index, paragraph) in section.paragraphs.iter().enumerate() {
-                collect_linked(paragraph, section_index, paragraph_index, &[], wanted, &mut leaves, &mut rewritable);
-            }
-        }
+        let (linked, covered) = linked_ranges(document, wanted);
         let total = stored_reference_total(document, wanted)?;
-        let linked = leaves.iter().flat_map(|leaf| leaf.public.iter().cloned()).collect();
-        let link = CharacterStyleLink {
+        Ok(CharacterStyleLink {
             shape: shape_id,
             definition: definition_digest(style, shape_id, shape),
             ownership,
             linked,
-            other_references: total.saturating_sub(rewritable),
-        };
-        Ok((link, leaves))
+            other_references: total.saturating_sub(covered),
+        })
     }
 
     /// Gives the style a fresh copy of its character shape. Existing runs keep
@@ -111,7 +97,7 @@ impl EngineDocument {
     pub(crate) fn dedicate_character_style_shape(
         &mut self, style: u8, definition: [u8; 32],
     ) -> Result<u16, EditDocumentError> {
-        let (link, _) = self.character_style_link_model(style)?;
+        let link = self.character_style_link(style)?;
         if link.definition != definition {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -121,11 +107,11 @@ impl EngineDocument {
         }
         let mut copy = current.clone();
         copy.raw_data = None;
-        self.install_definition_shape(style, copy, Vec::new(), None)
+        self.install_definition_shape(style, copy, None)
     }
 
     /// Changes the definition of an owned character style and moves every
-    /// linked range to the new record in the same edit.
+    /// stored reference of its record, in every story, to the new record.
     pub(crate) fn set_character_style_definition(
         &mut self, style: u8, definition: [u8; 32], change: CharacterStyleDefinitionChange,
     ) -> Result<CharacterStyleDefinitionEdit, EditDocumentError> {
@@ -133,7 +119,7 @@ impl EngineDocument {
         if change.size.is_some_and(|size| !(100..=20000).contains(&size)) {
             return Err(EditDocumentError::InvalidRange);
         }
-        let (link, leaves) = self.character_style_link_model(style)?;
+        let link = self.character_style_link(style)?;
         if link.definition != definition {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -156,118 +142,142 @@ impl EngineDocument {
         if updated == *current {
             return Ok(CharacterStyleDefinitionEdit { changed: false, shape: link.shape, ranges: 0 });
         }
-        // A shared record cannot tell this style's ranges from another style's
-        // or from paragraph defaults. A reference outside rewritable text
-        // would silently keep the old definition.
-        if link.ownership != CharacterStyleOwnership::Owned || link.other_references != 0 {
+        // A shared record cannot tell this style's text from another style's
+        // text or from paragraph defaults.
+        if link.ownership != CharacterStyleOwnership::Owned {
             return Err(unsupported);
         }
-        let ranges: usize = leaves.iter().map(|leaf| leaf.runs.len()).sum();
-        let shape = self.install_definition_shape(style, updated, leaves, Some(u32::from(link.shape)))?;
+        let ranges = link.linked.len();
+        let shape = self.install_definition_shape(style, updated, Some(u32::from(link.shape)))?;
         Ok(CharacterStyleDefinitionEdit { changed: true, shape, ranges })
     }
 
-    /// Appends `shape`, points the declaration at it and moves the linked runs.
-    /// With `replaced`, no stored reference to that previous ID may remain.
+    /// Appends `shape` and points the declaration at it. With `replaced`,
+    /// every stored reference of that previous ID moves to the new record.
     fn install_definition_shape(
-        &mut self, style: u8, shape: CharShape, leaves: Vec<LinkedLeaf>, replaced: Option<u32>,
+        &mut self, style: u8, shape: CharShape, replaced: Option<u32>,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
         let document = self.core.document();
-        if !doc_info_can_rebuild(document) {
+        if !doc_info_can_rebuild(document) || document.doc_info.styles.get(usize::from(style)).is_none() {
             return Err(unsupported);
         }
         let new_id = u16::try_from(document.doc_info.char_shapes.len()).map_err(|_| unsupported)?;
         let new_shape = u32::from(new_id);
-        let mut planned = document.doc_info.clone();
-        planned.char_shapes.push(shape.clone());
-        let declaration = planned.styles.get_mut(usize::from(style)).ok_or(unsupported)?;
-        declaration.char_shape_id = new_id;
-        declaration.raw_data = None;
-        planned.raw_stream_dirty = true;
-        let expected_resources = document_resource_state_with_doc_info(document, &planned);
         let raw = document.doc_info.raw_stream.as_deref().map(bytes_digest);
         let seal = document.doc_info.raw_provenance.clone();
 
-        let mut expected_sections: Vec<Option<Section>> = document.sections.iter().map(|_| None).collect();
-        for leaf in &leaves {
-            if expected_sections[leaf.section].is_none() {
-                let original = &document.sections[leaf.section];
-                let model = copy_section_model(original);
-                if !raw_section_can_rebuild(original, &model) {
-                    return Err(unsupported);
+        let Some(old) = replaced else {
+            // Dedication: no text moves, so the layout stays as it is.
+            let mut planned = document.doc_info.clone();
+            planned.char_shapes.push(shape.clone());
+            let declaration = &mut planned.styles[usize::from(style)];
+            declaration.char_shape_id = new_id;
+            declaration.raw_data = None;
+            planned.raw_stream_dirty = true;
+            let expected = document_resource_state_with_doc_info(document, &planned);
+            let sections = other_section_state(document, usize::MAX);
+            return self.atomic_edit(move |core| {
+                {
+                    let resources = &mut core.document_mut().doc_info;
+                    resources.char_shapes.push(shape);
+                    let declaration = &mut resources.styles[usize::from(style)];
+                    declaration.char_shape_id = new_id;
+                    declaration.raw_data = None;
+                    resources.raw_stream_dirty = true;
                 }
-                expected_sections[leaf.section] = Some(model);
-            }
-        }
-        let untouched = |document: &EngineModel, edited: &[Option<Section>]| -> Vec<_> {
-            document.sections.iter().enumerate().filter(|(index, _)| edited[*index].is_none())
-                .map(|(_, section)| (
-                    section_model_digest(section),
-                    section.raw_stream.as_deref().map(bytes_digest),
-                    section.raw_provenance.clone(),
-                )).collect()
-        };
-        let other_sections = untouched(document, &expected_sections);
-
-        self.atomic_edit(move |core| {
-            let mut expected_sections = expected_sections;
-            {
-                let resources = &mut core.document_mut().doc_info;
-                resources.char_shapes.push(shape);
-                let declaration = &mut resources.styles[usize::from(style)];
-                declaration.char_shape_id = new_id;
-                declaration.raw_data = None;
-                resources.raw_stream_dirty = true;
-            }
-            for leaf in &leaves {
-                for run in &leaf.runs {
-                    let applied = if leaf.path.is_empty() {
-                        core.set_char_shape_id_native(leaf.section, leaf.paragraph, run.start, run.end, new_shape)
-                    } else {
-                        core.set_char_shape_id_in_cell_by_path(
-                            leaf.section, leaf.paragraph, &leaf.path, run.start, run.end, new_shape,
-                        )
-                    };
-                    applied.map_err(|_| failed)?;
-                }
-            }
-            let document = core.document();
-            for leaf in &leaves {
-                let actual = leaf_paragraph(&document.sections[leaf.section], leaf).ok_or(failed)?;
-                let intended = leaf.ids.iter().map(|&id| if Some(id) == replaced { new_shape } else { id });
-                if !actual.char_shapes.is_sorted_by_key(|entry| entry.start_pos)
-                    || !effective_shape_ids(actual).eq(intended)
+                let document = core.document();
+                if document_resource_state(document) != expected
+                    || other_section_state(document, usize::MAX) != sections
+                    || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
+                    || document.doc_info.raw_provenance != seal
                 {
                     return Err(failed);
                 }
-                let expected = expected_sections[leaf.section].as_mut()
-                    .and_then(|section| leaf_paragraph_mut(section, leaf)).ok_or(failed)?;
-                // The engine may reflow each edited paragraph. Its text and
-                // style link, and every other paragraph, must stay as they were.
-                expected.char_shapes.clone_from(&actual.char_shapes);
-                expected.line_segs.clone_from(&actual.line_segs);
-                expected.layout_only_fill_lines = actual.layout_only_fill_lines;
-                expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+                Ok(new_id)
+            });
+        };
+
+        let mut planned = document.clone();
+        planned.doc_info.char_shapes.push(shape.clone());
+        let declaration = &mut planned.doc_info.styles[usize::from(style)];
+        declaration.char_shape_id = new_id;
+        declaration.raw_data = None;
+        planned.doc_info.raw_stream_dirty = true;
+        let mut edited = Vec::new();
+        for (index, section) in planned.sections.iter_mut().enumerate() {
+            if remap_section(section, old, new_shape) == 0 {
+                continue;
             }
-            for (index, expected) in expected_sections.iter().enumerate() {
-                if expected.as_ref().is_some_and(|expected| {
-                    section_model_digest(&document.sections[index]) != section_model_digest(expected)
-                }) {
-                    return Err(failed);
-                }
+            let original = &document.sections[index];
+            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+                return Err(unsupported);
             }
-            if untouched(document, &expected_sections) != other_sections
-                || document_resource_state(document) != expected_resources
+            section.raw_stream = None;
+            edited.push(index);
+        }
+        // A reference the walk cannot reach would keep the old definition.
+        if stored_reference_total(&planned, old)? != 0 {
+            return Err(unsupported);
+        }
+        let moved = stored_reference_total(&planned, new_shape)?;
+        let (expected_ranges, _) = linked_ranges(&planned, new_shape);
+        let expected_resources = document_resource_state(&planned);
+        let expected_sections = edited.iter().map(|&index| normalized_section(&planned.sections[index]))
+            .collect::<Result<Vec<_>, _>>()?;
+        let untouched: Vec<_> = document.sections.iter().enumerate()
+            .filter(|(index, _)| !edited.contains(index))
+            .map(|(index, section)| (
+                index, section_model_digest(section),
+                section.raw_stream.as_deref().map(bytes_digest), section.raw_provenance.clone(),
+            )).collect();
+        let format = self.opened_format;
+
+        self.atomic_edit(move |core| {
+            core.set_document(planned);
+            let document = core.document();
+            if document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
                 || document.doc_info.raw_provenance != seal
             {
                 return Err(failed);
             }
-            if let Some(previous) = replaced {
-                if stored_reference_total(document, previous)? != 0 {
+            for (index, digest, raw, provenance) in &untouched {
+                let section = document.sections.get(*index).ok_or(failed)?;
+                if section_model_digest(section) != *digest
+                    || section.raw_stream.as_deref().map(bytes_digest) != *raw
+                    || section.raw_provenance != *provenance
+                {
+                    return Err(failed);
+                }
+            }
+            for (index, expected) in edited.iter().zip(&expected_sections) {
+                // Recomposition may rewrite line layout. Everything else stays.
+                if normalized_section(document.sections.get(*index).ok_or(failed)?)? != *expected {
+                    return Err(failed);
+                }
+            }
+            if stored_reference_total(document, old)? != 0 || stored_reference_total(document, new_shape)? != moved {
+                return Err(failed);
+            }
+            if let Some(format) = format {
+                let saved = match format {
+                    crate::DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+                    crate::DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+                }.map_err(|_| unsupported)?;
+                if !saved.content_loss().is_empty() {
                     return Err(unsupported);
+                }
+                let reopened = Self::open(&saved.into_bytes()).map_err(|_| unsupported)?;
+                let model = reopened.core.document();
+                let (ranges, _) = linked_ranges(model, new_shape);
+                if ranges != expected_ranges
+                    || stored_reference_total(model, old)? != 0
+                    || model.doc_info.char_shapes.get(usize::from(new_id)).is_none_or(|saved| *saved != shape)
+                    || model.doc_info.styles.get(usize::from(style)).map(|entry| entry.char_shape_id) != Some(new_id)
+                {
+                    return Err(failed);
                 }
             }
             Ok(new_id)
@@ -290,93 +300,256 @@ fn byte_at(text: &str, characters: usize) -> usize {
     text.char_indices().nth(characters).map_or(text.len(), |(byte, _)| byte)
 }
 
-/// Records the text runs of one paragraph that store `shape`, then descends
-/// into its table cells. `rewritable` counts the stored run records covered.
-fn collect_linked(
-    paragraph: &Paragraph, section: usize, anchor: usize, path: &[(usize, usize, usize)], shape: u32,
-    leaves: &mut Vec<LinkedLeaf>, rewritable: &mut usize,
-) {
+/// Every text range that stores `shape`, in story order, and the number of
+/// stored run records those ranges cover.
+fn linked_ranges(document: &EngineModel, shape: u32) -> (Vec<CharacterStyleLinkedRange>, usize) {
+    let mut ranges = Vec::new();
+    let mut covered = 0;
+    for (index, section) in document.sections.iter().enumerate() {
+        let mut found = Vec::new();
+        for (anchor, paragraph) in section.paragraphs.iter().enumerate() {
+            let place = Place { section: index, anchor, story: CharacterStyleStory::Body, in_table: false };
+            walk(paragraph, place, &mut found);
+        }
+        // The section definition owns its master pages.
+        let place = Place { section: index, anchor: 0, story: CharacterStyleStory::MasterPage, in_table: false };
+        for master in &section.section_def.master_pages {
+            walk_list(&master.paragraphs, place, &mut found);
+        }
+        for (paragraph, place) in found {
+            covered += paragraph_runs(paragraph, place, shape, &mut ranges);
+        }
+    }
+    (ranges, covered)
+}
+
+fn walk<'a>(paragraph: &'a Paragraph, place: Place, found: &mut Vec<(&'a Paragraph, Place)>) {
+    found.push((paragraph, place));
+    let story = |story| Place { story, in_table: false, ..place };
+    for control in &paragraph.controls {
+        match control {
+            Control::Table(table) => {
+                for cell in &table.cells {
+                    walk_list(&cell.paragraphs, Place { in_table: true, ..place }, found);
+                }
+                walk_caption(&table.caption, place, found);
+            }
+            Control::Picture(picture) => walk_caption(&picture.caption, place, found),
+            Control::Shape(object) => walk_shape(object, place, found),
+            Control::Header(header) => walk_list(&header.paragraphs, story(CharacterStyleStory::Header), found),
+            Control::Footer(footer) => walk_list(&footer.paragraphs, story(CharacterStyleStory::Footer), found),
+            Control::Footnote(note) => walk_list(&note.paragraphs, story(CharacterStyleStory::Footnote), found),
+            Control::Endnote(note) => walk_list(&note.paragraphs, story(CharacterStyleStory::Endnote), found),
+            Control::HiddenComment(memo) => walk_list(&memo.paragraphs, story(CharacterStyleStory::Memo), found),
+            Control::Field(field) => walk_list(&field.memo_paragraphs, story(CharacterStyleStory::Memo), found),
+            // Master pages are listed once, from the section definition.
+            _ => {}
+        }
+    }
+}
+
+fn walk_list<'a>(items: &'a [Paragraph], place: Place, found: &mut Vec<(&'a Paragraph, Place)>) {
+    for paragraph in items {
+        walk(paragraph, place, found);
+    }
+}
+
+fn walk_caption<'a>(caption: &'a Option<Caption>, place: Place, found: &mut Vec<(&'a Paragraph, Place)>) {
+    if let Some(caption) = caption {
+        let place = Place { story: CharacterStyleStory::Caption, in_table: false, ..place };
+        walk_list(&caption.paragraphs, place, found);
+    }
+}
+
+fn walk_drawing<'a>(drawing: &'a DrawingObjAttr, place: Place, found: &mut Vec<(&'a Paragraph, Place)>) {
+    if let Some(text) = &drawing.text_box {
+        let place = Place { story: CharacterStyleStory::TextBox, in_table: false, ..place };
+        walk_list(&text.paragraphs, place, found);
+    }
+    walk_caption(&drawing.caption, place, found);
+}
+
+fn walk_shape<'a>(object: &'a ShapeObject, place: Place, found: &mut Vec<(&'a Paragraph, Place)>) {
+    match object {
+        ShapeObject::Picture(picture) => walk_caption(&picture.caption, place, found),
+        ShapeObject::Group(group) => {
+            for child in &group.children {
+                walk_shape(child, place, found);
+            }
+            walk_caption(&group.caption, place, found);
+        }
+        ShapeObject::Chart(chart) => {
+            walk_drawing(&chart.drawing, place, found);
+            walk_caption(&chart.caption, place, found);
+        }
+        ShapeObject::Ole(ole) => {
+            walk_drawing(&ole.drawing, place, found);
+            walk_caption(&ole.caption, place, found);
+        }
+        _ => {
+            if let Some(drawing) = object.drawing() {
+                walk_drawing(drawing, place, found);
+            }
+        }
+    }
+}
+
+/// Records the text runs of one paragraph that store `shape`. Returns how
+/// many stored run records cover those runs.
+fn paragraph_runs(
+    paragraph: &Paragraph, place: Place, shape: u32, ranges: &mut Vec<CharacterStyleLinkedRange>,
+) -> usize {
     let entries = &paragraph.char_shapes;
-    if entries.iter().any(|entry| entry.char_shape_id == shape)
-        && paragraph.char_offsets.len() == paragraph.text.chars().count()
-        && entries.is_sorted_by_key(|entry| entry.start_pos)
+    if !entries.iter().any(|entry| entry.char_shape_id == shape)
+        || paragraph.char_offsets.len() != paragraph.text.chars().count()
+        || !entries.is_sorted_by_key(|entry| entry.start_pos)
     {
-        // The same rule as `effective_shape_ids`: the first record applies
-        // until a later record starts at or before the character.
-        let mut covered = vec![false; entries.len()];
-        let mut current = 0usize;
-        let mut ids = Vec::with_capacity(paragraph.char_offsets.len());
-        for &offset in &paragraph.char_offsets {
-            while current + 1 < entries.len() && entries[current + 1].start_pos <= offset {
-                current += 1;
+        return 0;
+    }
+    // The same rule as `effective_shape_ids`: the first record applies until
+    // a later record starts at or before the character.
+    let mut covered = vec![false; entries.len()];
+    let mut current = 0usize;
+    let mut ids = Vec::with_capacity(paragraph.char_offsets.len());
+    for &offset in &paragraph.char_offsets {
+        while current + 1 < entries.len() && entries[current + 1].start_pos <= offset {
+            current += 1;
+        }
+        covered[current] = true;
+        ids.push(entries[current].char_shape_id);
+    }
+    let mut start = None;
+    let mut push = |first: usize, end: usize| {
+        let bytes = byte_at(&paragraph.text, first)..byte_at(&paragraph.text, end);
+        ranges.push(CharacterStyleLinkedRange {
+            anchor: BodyParagraph { section: place.section, paragraph: place.anchor },
+            story: place.story,
+            in_table: place.in_table,
+            text: paragraph.text[bytes.clone()].to_owned(),
+            bytes,
+        });
+    };
+    for (index, &id) in ids.iter().enumerate() {
+        match (id == shape, start) {
+            (true, None) => start = Some(index),
+            (false, Some(first)) => {
+                push(first, index);
+                start = None;
             }
-            covered[current] = true;
-            ids.push(entries[current].char_shape_id);
-        }
-        let mut runs = Vec::new();
-        let mut start = None;
-        for (index, &id) in ids.iter().enumerate() {
-            match (id == shape, start) {
-                (true, None) => start = Some(index),
-                (false, Some(first)) => {
-                    runs.push(first..index);
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(first) = start {
-            runs.push(first..ids.len());
-        }
-        if !runs.is_empty() {
-            *rewritable += entries.iter().zip(&covered)
-                .filter(|(entry, covered)| **covered && entry.char_shape_id == shape).count();
-            let public = runs.iter().map(|run| {
-                let bytes = byte_at(&paragraph.text, run.start)..byte_at(&paragraph.text, run.end);
-                CharacterStyleLinkedRange {
-                    anchor: BodyParagraph { section, paragraph: anchor },
-                    in_table: !path.is_empty(),
-                    text: paragraph.text[bytes.clone()].to_owned(),
-                    bytes,
-                }
-            }).collect();
-            leaves.push(LinkedLeaf { section, paragraph: anchor, path: path.to_vec(), ids, runs, public });
+            _ => {}
         }
     }
-    for (control, entry) in paragraph.controls.iter().enumerate() {
-        let Control::Table(table) = entry else { continue };
-        for (cell, contents) in table.cells.iter().enumerate() {
-            for (index, inner) in contents.paragraphs.iter().enumerate() {
-                let mut inner_path = path.to_vec();
-                inner_path.push((control, cell, index));
-                collect_linked(inner, section, anchor, &inner_path, shape, leaves, rewritable);
-            }
+    if let Some(first) = start {
+        push(first, ids.len());
+    }
+    entries.iter().zip(&covered).filter(|(entry, covered)| **covered && entry.char_shape_id == shape).count()
+}
+
+/// Moves every stored reference of `old` to `new` in one section.
+fn remap_section(section: &mut Section, old: u32, new: u32) -> usize {
+    let mut changed = remap_list(&mut section.paragraphs, old, new);
+    for master in &mut section.section_def.master_pages {
+        changed += remap_list(&mut master.paragraphs, old, new);
+    }
+    changed
+}
+
+fn remap_list(items: &mut [Paragraph], old: u32, new: u32) -> usize {
+    items.iter_mut().map(|paragraph| remap_paragraph(paragraph, old, new)).sum()
+}
+
+fn remap_paragraph(paragraph: &mut Paragraph, old: u32, new: u32) -> usize {
+    let mut local = 0;
+    for entry in &mut paragraph.char_shapes {
+        if entry.char_shape_id == old {
+            entry.char_shape_id = new;
+            local += 1;
         }
+    }
+    let mut nested = 0;
+    for control in &mut paragraph.controls {
+        nested += match control {
+            Control::Table(table) => {
+                table.cells.iter_mut().map(|cell| remap_list(&mut cell.paragraphs, old, new)).sum::<usize>()
+                    + remap_caption(&mut table.caption, old, new)
+            }
+            Control::Picture(picture) => remap_caption(&mut picture.caption, old, new),
+            Control::Shape(object) => remap_shape(object, old, new),
+            Control::Header(header) => remap_list(&mut header.paragraphs, old, new),
+            Control::Footer(footer) => remap_list(&mut footer.paragraphs, old, new),
+            Control::Footnote(note) => remap_list(&mut note.paragraphs, old, new),
+            Control::Endnote(note) => remap_list(&mut note.paragraphs, old, new),
+            Control::HiddenComment(memo) => remap_list(&mut memo.paragraphs, old, new),
+            Control::Field(field) => remap_list(&mut field.memo_paragraphs, old, new),
+            Control::SectionDef(definition) => definition.master_pages.iter_mut()
+                .map(|master| remap_list(&mut master.paragraphs, old, new)).sum(),
+            Control::CharOverlap(overlap) => {
+                let mut count = 0;
+                for id in &mut overlap.char_shape_ids {
+                    if *id == old {
+                        *id = new;
+                        count += 1;
+                    }
+                }
+                local += count;
+                0
+            }
+            _ => 0,
+        };
+    }
+    if local > 0 {
+        // The stored line partition no longer matches its character input.
+        paragraph.invalidate_layout_inputs();
+    }
+    local + nested
+}
+
+fn remap_caption(caption: &mut Option<Caption>, old: u32, new: u32) -> usize {
+    caption.as_mut().map_or(0, |caption| remap_list(&mut caption.paragraphs, old, new))
+}
+
+fn remap_drawing(drawing: &mut DrawingObjAttr, old: u32, new: u32) -> usize {
+    drawing.text_box.as_mut().map_or(0, |text| remap_list(&mut text.paragraphs, old, new))
+        + remap_caption(&mut drawing.caption, old, new)
+}
+
+fn remap_shape(object: &mut ShapeObject, old: u32, new: u32) -> usize {
+    match object {
+        ShapeObject::Picture(picture) => remap_caption(&mut picture.caption, old, new),
+        ShapeObject::Group(group) => {
+            group.children.iter_mut().map(|child| remap_shape(child, old, new)).sum::<usize>()
+                + remap_caption(&mut group.caption, old, new)
+        }
+        ShapeObject::Chart(chart) => remap_drawing(&mut chart.drawing, old, new) + remap_caption(&mut chart.caption, old, new),
+        ShapeObject::Ole(ole) => remap_drawing(&mut ole.drawing, old, new) + remap_caption(&mut ole.caption, old, new),
+        _ => object.drawing_mut().map_or(0, |drawing| remap_drawing(drawing, old, new)),
     }
 }
 
-fn leaf_paragraph<'a>(section: &'a Section, leaf: &LinkedLeaf) -> Option<&'a Paragraph> {
-    let mut current = section.paragraphs.get(leaf.paragraph)?;
-    for &(control, cell, paragraph) in &leaf.path {
-        let Control::Table(table) = current.controls.get(control)? else { return None };
-        current = table.cells.get(cell)?.paragraphs.get(paragraph)?;
-    }
-    Some(current)
+/// The section model without line layout, which recomposition may rewrite.
+fn normalized_section(section: &Section) -> Result<serde_json::Value, EditDocumentError> {
+    let mut value = serde_json::to_value((&section.section_def, &section.paragraphs))
+        .map_err(|_| EditDocumentError::UnsupportedContent)?;
+    strip_layout(&mut value);
+    Ok(value)
 }
 
-fn leaf_paragraph_mut<'a>(section: &'a mut Section, leaf: &LinkedLeaf) -> Option<&'a mut Paragraph> {
-    let mut current = section.paragraphs.get_mut(leaf.paragraph)?;
-    for &(control, cell, paragraph) in &leaf.path {
-        let Control::Table(table) = current.controls.get_mut(control)? else { return None };
-        current = table.cells.get_mut(cell)?.paragraphs.get_mut(paragraph)?;
+fn strip_layout(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for key in ["line_segs", "layout_only_fill_lines", "hwpx_axis_shift"] {
+                fields.remove(key);
+            }
+            fields.values_mut().for_each(strip_layout);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_layout),
+        _ => {}
     }
-    Some(current)
 }
 
 /// Counts every stored run record and overlapped-character entry in any story
-/// of the document that references `shape`. Headers, notes, text boxes,
-/// captions and master pages are found through the serialized model, so a
-/// story this module cannot rewrite is still seen.
+/// of the document that references `shape`. The count reads the serialized
+/// model, so a story the walk above does not reach is still seen.
 fn stored_reference_total(document: &EngineModel, shape: u32) -> Result<usize, EditDocumentError> {
     let mut total = 0usize;
     for section in &document.sections {
@@ -414,9 +587,11 @@ mod tests {
         new_document, open_document, CharacterFormat, CharacterStyleRange, DocumentEdit, DocumentFormat,
         NewDocument, TextPosition, TextRange,
     };
+    use std::ops::Range;
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const TEXT: &str = "가나다라마";
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
 
     fn bytes(characters: Range<usize>) -> Range<usize> {
         byte_at(TEXT, characters.start)..byte_at(TEXT, characters.end)
@@ -426,8 +601,17 @@ mod tests {
         TextRange { paragraph: BODY, bytes: bytes(characters) }
     }
 
+    fn seeded() -> crate::Document {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        seed
+    }
+
     fn shape_ids(document: &crate::Document) -> Vec<u32> {
-        effective_shape_ids(&document.inner.core.document().sections[0].paragraphs[0]).collect()
+        super::super::body_fonts::effective_shape_ids(&document.inner.core.document().sections[0].paragraphs[0])
+            .collect()
     }
 
     fn declared(document: &crate::Document, style: u8) -> u32 {
@@ -438,14 +622,16 @@ mod tests {
         CharacterStyleDefinitionChange { weight: Some(FontWeight::Bold), ..Default::default() }
     }
 
+    fn body(bytes: Range<usize>, text: &str) -> CharacterStyleLinkedRange {
+        CharacterStyleLinkedRange {
+            anchor: BODY, story: CharacterStyleStory::Body, in_table: false, bytes, text: text.into(),
+        }
+    }
+
     #[test]
     fn n012_owned_definition_edit_follows_linked_ranges_after_reopen_in_both_formats() {
-        let mut seed = new_document(NewDocument::default()).unwrap();
-        seed.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
-        }).unwrap();
-
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let seed = seeded();
+        for format in FORMATS {
             let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
             let plain = shape_ids(&document)[0];
             let style = document.create_body_character_style(range(0..1), "N012 강조").unwrap();
@@ -489,9 +675,7 @@ mod tests {
             let link = document.character_style_link(style).unwrap();
             assert_eq!(link.ownership, CharacterStyleOwnership::Owned);
             assert_eq!(link.other_references, 0);
-            assert_eq!(link.linked, [CharacterStyleLinkedRange {
-                anchor: BODY, in_table: false, bytes: bytes(1..3), text: "나다".into(),
-            }]);
+            assert_eq!(link.linked, [body(bytes(1..3), "나다")]);
 
             let saved = document.encode(format).unwrap();
             let checkpoint = document.checkpoint().unwrap();
@@ -551,22 +735,18 @@ mod tests {
     }
 
     #[test]
-    fn n012_definition_edit_refuses_references_outside_rewritable_text() {
-        let mut seed = new_document(NewDocument::default()).unwrap();
-        seed.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
-        }).unwrap();
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+    fn n012_definition_edit_refuses_shapes_shared_with_numbering_or_bullets() {
+        let seed = seeded();
+        for format in FORMATS {
             let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
-            let style = document.create_body_character_style(range(0..1), "N012 번호 머리").unwrap();
-            let shared = document.character_style_link(style).unwrap();
-            let owned = document.dedicate_character_style_shape(style, shared.definition).unwrap();
+            let style = document.create_owned_body_character_style(range(0..1), "N012 번호 머리", false).unwrap();
+            let owned = declared(&document, style);
             assert_eq!(document.apply_character_style(CharacterStyleRange::Body(range(1..3)), style), Ok(true));
 
             // A bullet that draws with the same record makes the link ambiguous.
             let info = &mut document.inner.core.document_mut().doc_info;
             info.bullets.push(::rhwp::model::style::Bullet {
-                bullet_char: '●', char_shape_id: u32::from(owned), ..Default::default()
+                bullet_char: '●', char_shape_id: owned, ..Default::default()
             });
             info.bullet_count = info.bullets.len() as u32;
             let link = document.character_style_link(style).unwrap();
@@ -577,12 +757,12 @@ mod tests {
                 Err(EditDocumentError::UnsupportedContent), "{format:?}",
             );
             assert_eq!(shape_ids(&document), ids);
-            assert_eq!(declared(&document, style), u32::from(owned));
+            assert_eq!(declared(&document, style), owned);
 
             // An unchanged definition is not an edit, also for a shared record.
             assert_eq!(
                 document.set_character_style_definition(style, link.definition, CharacterStyleDefinitionChange::default()),
-                Ok(CharacterStyleDefinitionEdit { changed: false, shape: owned, ranges: 0 }),
+                Ok(CharacterStyleDefinitionEdit { changed: false, shape: link.shape, ranges: 0 }),
             );
             assert_eq!(
                 document.set_character_style_definition(style, link.definition, CharacterStyleDefinitionChange {
@@ -597,10 +777,7 @@ mod tests {
     fn n012_definition_edit_reaches_a_linked_range_in_a_table_cell() {
         use crate::{CellParagraph, CellTextRange, PageRange};
 
-        let mut seed = new_document(NewDocument::default()).unwrap();
-        seed.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
-        }).unwrap();
+        let mut seed = seeded();
         // The table gets its own paragraph so the first one stays plain text.
         seed.apply(DocumentEdit::SplitParagraph {
             at: TextPosition { paragraph: BODY, byte: TEXT.len() },
@@ -613,20 +790,20 @@ mod tests {
             paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, bytes: 0..0,
         }, "셀가나").unwrap();
 
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for format in FORMATS {
             let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
-            let style = document.create_body_character_style(range(0..1), "N012 셀 강조").unwrap();
-            let shared = document.character_style_link(style).unwrap();
-            let owned = document.dedicate_character_style_shape(style, shared.definition).unwrap();
+            let style = document.create_owned_body_character_style(range(0..1), "N012 셀 강조", false).unwrap();
+            let owned = declared(&document, style);
             let anchor = table.anchor;
             document.inner.core.set_char_shape_id_in_cell_by_path(
-                anchor.section, anchor.paragraph, &[(table.control, 0, 0)], 1, 3, u32::from(owned),
+                anchor.section, anchor.paragraph, &[(table.control, 0, 0)], 1, 3, owned,
             ).unwrap();
             let mut document = open_document(&document.encode(format).unwrap()).unwrap();
             let link = document.character_style_link(style).unwrap();
             assert_eq!(link.ownership, CharacterStyleOwnership::Owned);
             assert_eq!(link.linked, [CharacterStyleLinkedRange {
-                anchor, in_table: true, bytes: "셀".len().."셀가나".len(), text: "가나".into(),
+                anchor, story: CharacterStyleStory::Body, in_table: true,
+                bytes: "셀".len().."셀가나".len(), text: "가나".into(),
             }]);
             let edit = document.set_character_style_definition(style, link.definition, bold())
                 .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
@@ -637,6 +814,56 @@ mod tests {
             assert_eq!(after.linked, link.linked);
             assert_eq!(after.other_references, 0);
             assert_eq!(reopened.paragraph_text(BODY), Ok(TEXT));
+        }
+    }
+
+    #[test]
+    fn n012_definition_edit_reaches_a_linked_header_story_in_both_formats() {
+        use crate::{HeaderFooterKind, HeaderFooterPages};
+        use ::rhwp::model::paragraph::CharShapeRef;
+
+        const HEADER: &str = "머리 글😀";
+        let seed = seeded();
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let plain = shape_ids(&document)[0];
+            let style = document.create_owned_body_character_style(range(0..1), "N012 머리말 강조", false).unwrap();
+            let owned = declared(&document, style);
+            let address = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+            document.replace_header_footer_text(address, 0..0, HEADER).unwrap();
+            // Store the style's record on the header text, as a header style command would.
+            let model = document.inner.core.document_mut();
+            let section = &mut model.sections[address.anchor.section];
+            let Control::Header(header) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
+            else { panic!("{format:?}: header control") };
+            header.paragraphs[0].char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: owned }];
+            section.raw_stream = None;
+            let mut document = open_document(&document.encode(format).unwrap()).unwrap();
+
+            let link = document.character_style_link(style).unwrap();
+            assert_eq!(link.ownership, CharacterStyleOwnership::Owned, "{format:?}");
+            let header_range = CharacterStyleLinkedRange {
+                anchor: address.anchor, story: CharacterStyleStory::Header, in_table: false,
+                bytes: 0..HEADER.len(), text: HEADER.into(),
+            };
+            assert_eq!(link.linked, [header_range.clone()]);
+
+            let before = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            let edit = document.set_character_style_definition(style, link.definition, bold())
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(edit.ranges, 1);
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let after = reopened.character_style_link(style).unwrap();
+            assert_eq!(after.shape, edit.shape);
+            assert_eq!(after.linked, [header_range]);
+            assert_eq!(after.other_references, 0);
+            assert_eq!(reopened.header_footer_text(address).unwrap(), HEADER);
+            assert_eq!(reopened.paragraph_text(BODY), Ok(TEXT));
+            assert_eq!(shape_ids(&reopened), [plain; 5]);
+
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert!(document.encode(format).unwrap() == before, "{format:?}");
         }
     }
 }

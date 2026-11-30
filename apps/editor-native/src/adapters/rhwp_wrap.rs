@@ -293,6 +293,15 @@ impl RhwpWrap {
         document.direct_group_text_hit(page, x, y).map(Self::app_direct_group_text_hit)
     }
 
+    pub(crate) fn direct_group_shape_hit(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        document.direct_group_shape_hit(page, x, y).map(|hit| crate::DirectGroupShapeHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            child: hit.child, bounds: page_rect(hit.bounds),
+        })
+    }
+
     pub(crate) fn direct_group_text_view(
         document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {

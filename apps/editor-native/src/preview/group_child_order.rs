@@ -1,35 +1,33 @@
 use super::Preview;
 use jueony_editor_native::view_preferences::{
-    CellDocumentFingerprint, ViewSourceGeneration, group_child_order::{MAX_GROUP_CHILDREN, StoredGroupChildOrder},
+    CellDocumentFingerprint, ViewSourceGeneration,
+    group_child_order::{GroupChildHit, MAX_GROUP_CHILDREN, StoredGroupChildOrder},
 };
-use jueony_editor_native::{BodyObjectAddress, GroupTextHit, PageRect};
+use jueony_editor_native::{DirectGroupShapeHit, PageRect};
 
-fn hit_group(hit: &GroupTextHit) -> BodyObjectAddress {
-    match hit {
-        GroupTextHit::Direct(hit) => hit.group,
-        GroupTextHit::Nested(hit) => hit.group,
-    }
-}
-
-/// The child index at each group level below the root group.
-fn hit_path(hit: &GroupTextHit) -> Vec<usize> {
-    match hit {
-        GroupTextHit::Direct(hit) => vec![hit.child],
-        GroupTextHit::Nested(hit) => hit.children.to_vec(),
-    }
-}
-
-fn hit_bounds(hit: &GroupTextHit) -> PageRect {
-    match hit {
-        GroupTextHit::Direct(hit) => hit.bounds,
-        GroupTextHit::Nested(hit) => hit.bounds,
-    }
-}
-
-/// N015: Ctrl+click picks text-bearing children of one direct body group in order, direct
-/// children and children of a group one level below it alike. The picks stay read-only; a
-/// plain click still opens the single group highlight.
+/// N015: Ctrl+click picks children of one direct body group in order: text runs of direct
+/// children and of children of a group one level below it, and direct Rectangle children
+/// where no text run is under the click. The picks stay read-only; a plain click still opens
+/// the single group highlight.
 impl Preview {
+    /// The direct group Rectangle child under the point, outside any selectable text box.
+    pub(crate) fn direct_group_shape_hit(&self, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
+        let page = self.page()?;
+        if page.text_boxes.iter().any(|item| {
+            let b = item.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        }) {
+            return None;
+        }
+        self.editor.direct_group_shape_hit(self.version, page.index, x, y)
+    }
+
+    /// The text hit at the point when there is one, otherwise the shape hit.
+    fn group_child_hit(&self, x: f64, y: f64) -> Option<GroupChildHit> {
+        self.group_text_hit(x, y).map(GroupChildHit::Text)
+            .or_else(|| self.direct_group_shape_hit(x, y).map(GroupChildHit::Shape))
+    }
+
     pub(crate) fn begin_group_child_order_drag(
         &mut self, x: f64, y: f64, extend: bool,
     ) -> Option<super::TextDrag> {
@@ -37,13 +35,13 @@ impl Preview {
             return None;
         }
         let index = self.page()?.index;
-        let hit = self.group_text_hit(x, y)?;
+        let hit = self.group_child_hit(x, y)?;
         let mut picks = match &self.group_child_order {
             Some((version, page, picks)) if *version == self.version && *page == index
-                && picks.first().is_some_and(|(_, first)| hit_group(first) == hit_group(&hit)) => picks.clone(),
+                && picks.first().is_some_and(|(_, first)| first.group() == hit.group()) => picks.clone(),
             _ => Vec::new(),
         };
-        if let Some(position) = picks.iter().position(|(_, picked)| hit_path(picked) == hit_path(&hit)) {
+        if let Some(position) = picks.iter().position(|(_, picked)| picked.path() == hit.path()) {
             picks.remove(position);
         } else if picks.len() < MAX_GROUP_CHILDREN {
             picks.push(((x, y), hit));
@@ -67,12 +65,12 @@ impl Preview {
     }
 
     /// Picks whose stored point still hits the same group child on the displayed page.
-    fn current_group_child_order(&self) -> Option<&[((f64, f64), GroupTextHit)]> {
+    fn current_group_child_order(&self) -> Option<&[((f64, f64), GroupChildHit)]> {
         let (version, index, picks) = self.group_child_order.as_ref()?;
         if *version != self.version || self.page()?.index != *index {
             return None;
         }
-        picks.iter().all(|((x, y), picked)| self.group_text_hit(*x, *y).as_ref() == Some(picked))
+        picks.iter().all(|((x, y), picked)| self.group_child_hit(*x, *y).as_ref() == Some(picked))
             .then_some(picks.as_slice())
     }
 
@@ -86,7 +84,7 @@ impl Preview {
     /// two for a child of a nested group.
     #[cfg_attr(not(all(test, feature = "native-isolated-desktop-tests")), allow(dead_code))]
     pub(crate) fn group_child_order_paths(&self) -> Vec<Vec<usize>> {
-        self.current_group_child_order().map(|picks| picks.iter().map(|(_, hit)| hit_path(hit)).collect())
+        self.current_group_child_order().map(|picks| picks.iter().map(|(_, hit)| hit.path()).collect())
             .unwrap_or_default()
     }
 
@@ -98,7 +96,7 @@ impl Preview {
             return mix;
         }
         let picks: Vec<PageRect> = self.current_group_child_order()
-            .map(|picks| picks.iter().map(|(_, hit)| hit_bounds(hit)).collect()).unwrap_or_default();
+            .map(|picks| picks.iter().map(|(_, hit)| hit.bounds()).collect()).unwrap_or_default();
         if !picks.is_empty() {
             return picks;
         }
@@ -111,7 +109,7 @@ impl Preview {
         &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
     ) -> Option<StoredGroupChildOrder> {
         let picks = self.current_group_child_order()?;
-        StoredGroupChildOrder::capture_hits(fingerprint, generation, self.page()?.index, picks)
+        StoredGroupChildOrder::capture_picks(fingerprint, generation, self.page()?.index, picks)
     }
 
     pub(crate) fn restore_group_child_order(
@@ -119,7 +117,7 @@ impl Preview {
         saved: &StoredGroupChildOrder,
     ) -> bool {
         let Some(index) = self.page().map(|page| page.index) else { return false };
-        let picks = saved.restore_hits(fingerprint, generation, index, |x, y| self.group_text_hit(x, y));
+        let picks = saved.restore_picks(fingerprint, generation, index, |x, y| self.group_child_hit(x, y));
         let Some(picks) = picks else { return false };
         self.clear_pointer_object_focus();
         self.group_child_order = Some((self.version, index, picks));

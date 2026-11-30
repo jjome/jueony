@@ -1,12 +1,17 @@
-//! N015: the click order of two or more text-bearing children of one direct body group,
-//! direct children and children of a group one level below it alike.
+//! N015: the click order of two or more children of one direct body group: text runs of direct
+//! children and of children of a group one level below it, and direct Rectangle children hit
+//! where they paint no text.
 use super::*;
-use crate::{DirectGroupTextHit, GroupTextHit};
+use crate::{DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit};
 
 const EXTENSION: &str = "group-child-order.json";
 /// Scoped selection files are read back with a 2048-byte ceiling, including the schema wrapper.
 const MAX_RECORD_BYTES: usize = 1984;
 pub const MAX_GROUP_CHILDREN: usize = 16;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -16,37 +21,69 @@ struct GroupChildPick {
     /// direct picks keep their earlier bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nested: Option<u32>,
+    /// A direct Rectangle child picked by its shape rather than a text run; its range is empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    shape: bool,
     point: [u64; 2],
     bounds: [u64; 4],
     range: [u32; 2],
 }
 
-/// The root group of a direct or nested hit.
-fn hit_group(hit: &GroupTextHit) -> crate::BodyObjectAddress {
-    match hit {
-        GroupTextHit::Direct(hit) => hit.group,
-        GroupTextHit::Nested(hit) => hit.group,
+/// One picked child: a text run of a direct or nested child, or a direct Rectangle child.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupChildHit {
+    Text(GroupTextHit),
+    Shape(DirectGroupShapeHit),
+}
+
+impl GroupChildHit {
+    /// The root body group the child belongs to.
+    pub fn group(&self) -> crate::BodyObjectAddress {
+        match self {
+            Self::Text(GroupTextHit::Direct(hit)) => hit.group,
+            Self::Text(GroupTextHit::Nested(hit)) => hit.group,
+            Self::Shape(hit) => hit.group,
+        }
+    }
+
+    /// The child index at each group level below the root group.
+    pub fn path(&self) -> Vec<usize> {
+        match self {
+            Self::Text(GroupTextHit::Direct(hit)) => vec![hit.child],
+            Self::Text(GroupTextHit::Nested(hit)) => hit.children.to_vec(),
+            Self::Shape(hit) => vec![hit.child],
+        }
+    }
+
+    pub fn bounds(&self) -> crate::PageRect {
+        match self {
+            Self::Text(GroupTextHit::Direct(hit)) => hit.bounds,
+            Self::Text(GroupTextHit::Nested(hit)) => hit.bounds,
+            Self::Shape(hit) => hit.bounds,
+        }
     }
 }
 
 impl GroupChildPick {
-    fn capture(point: (f64, f64), hit: &GroupTextHit) -> Option<Self> {
-        let (child, nested, bounds, utf16) = match hit {
-            GroupTextHit::Direct(hit) => (hit.child, None, hit.bounds, &hit.utf16),
-            GroupTextHit::Nested(hit) => (hit.children[0], Some(hit.children[1]), hit.bounds, &hit.utf16),
+    fn capture(point: (f64, f64), hit: &GroupChildHit) -> Option<Self> {
+        let (child, nested, utf16, shape) = match hit {
+            GroupChildHit::Text(GroupTextHit::Direct(hit)) => (hit.child, None, hit.utf16.clone(), false),
+            GroupChildHit::Text(GroupTextHit::Nested(hit)) => (hit.children[0], Some(hit.children[1]), hit.utf16.clone(), false),
+            GroupChildHit::Shape(hit) => (hit.child, None, 0..0, true),
         };
         let (x, y) = point;
-        let b = bounds;
+        let b = hit.bounds();
         if ![x, y, b.x, b.y, b.width, b.height, b.x + b.width, b.y + b.height].into_iter().all(f64::is_finite)
             || b.width <= 0.0 || b.height <= 0.0
             || !(x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height)
-            || utf16.is_empty()
+            || utf16.is_empty() != shape
         {
             return None;
         }
         Some(Self {
             child: child.try_into().ok()?,
             nested: nested.map(u32::try_from).transpose().ok()?,
+            shape,
             point: [x, y].map(f64::to_bits),
             bounds: [b.x, b.y, b.width, b.height].map(f64::to_bits),
             range: [utf16.start.try_into().ok()?, utf16.end.try_into().ok()?],
@@ -81,8 +118,9 @@ impl StoredGroupChildOrder {
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
         picks: &[((f64, f64), DirectGroupTextHit)],
     ) -> Option<Self> {
-        let picks: Vec<_> = picks.iter().map(|(point, hit)| (*point, GroupTextHit::Direct(hit.clone()))).collect();
-        Self::capture_hits(fingerprint, generation, page, &picks)
+        let picks: Vec<_> = picks.iter()
+            .map(|(point, hit)| (*point, GroupChildHit::Text(GroupTextHit::Direct(hit.clone())))).collect();
+        Self::capture_picks(fingerprint, generation, page, &picks)
     }
 
     /// `picks` may mix direct children and children of a nested group under the same root group.
@@ -90,10 +128,20 @@ impl StoredGroupChildOrder {
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
         picks: &[((f64, f64), GroupTextHit)],
     ) -> Option<Self> {
+        let picks: Vec<_> = picks.iter().map(|(point, hit)| (*point, GroupChildHit::Text(hit.clone()))).collect();
+        Self::capture_picks(fingerprint, generation, page, &picks)
+    }
+
+    /// `picks` may also hold direct Rectangle children picked by their shape. One child is
+    /// picked once, whichever way it was hit.
+    pub fn capture_picks(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        picks: &[((f64, f64), GroupChildHit)],
+    ) -> Option<Self> {
         let [(_, first), ..] = picks else { return None };
-        let group = hit_group(first);
+        let group = first.group();
         if !(2..=MAX_GROUP_CHILDREN).contains(&picks.len())
-            || picks.iter().any(|(_, hit)| hit_group(hit) != group)
+            || picks.iter().any(|(_, hit)| hit.group() != group)
         {
             return None;
         }
@@ -118,6 +166,7 @@ impl StoredGroupChildOrder {
         (2..=MAX_GROUP_CHILDREN).contains(&self.children.len())
             && self.children.iter().enumerate().all(|(index, pick)| {
                 !self.children[..index].iter().any(|other| (other.child, other.nested) == (pick.child, pick.nested))
+                    && !(pick.shape && pick.nested.is_some())
             })
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_RECORD_BYTES)
     }
@@ -140,6 +189,19 @@ impl StoredGroupChildOrder {
         &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
         rehit: impl Fn(f64, f64) -> Option<GroupTextHit>,
     ) -> Option<Vec<((f64, f64), GroupTextHit)>> {
+        self.restore_picks(fingerprint, generation, page, |x, y| rehit(x, y).map(GroupChildHit::Text))?
+            .into_iter().map(|(point, hit)| match hit {
+                GroupChildHit::Text(hit) => Some((point, hit)),
+                GroupChildHit::Shape(_) => None,
+            }).collect()
+    }
+
+    /// [`Self::restore`] for picks that may include nested and shape-picked children. `rehit`
+    /// returns the text hit at a point when there is one, otherwise the shape hit.
+    pub fn restore_picks(
+        &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        rehit: impl Fn(f64, f64) -> Option<GroupChildHit>,
+    ) -> Option<Vec<((f64, f64), GroupChildHit)>> {
         if self.fingerprint != fingerprint || self.generation != generation || self.page != page
             || !self.has_target() || !self.is_well_formed()
         {
@@ -148,7 +210,7 @@ impl StoredGroupChildOrder {
         self.children.iter().map(|pick| {
             let point = pick.point();
             let hit = rehit(point.0, point.1)?;
-            (group_address(hit_group(&hit))? == self.group && GroupChildPick::capture(point, &hit)? == *pick)
+            (group_address(hit.group())? == self.group && GroupChildPick::capture(point, &hit)? == *pick)
                 .then_some((point, hit))
         }).collect()
     }
@@ -302,5 +364,67 @@ mod tests {
         store.save_group_child_order(&empty, order.clone()).unwrap();
         assert_eq!(store.load_group_child_order().unwrap().value(), Some(order));
         assert_eq!(std::fs::read(&source).unwrap(), b"saved nested group");
+    }
+
+    #[test]
+    fn n015_group_child_order_keeps_shape_picked_children() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let mut workspaces = WorkspaceStore::open(root).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글 없는 그룹 자식" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.join("shapes.hwpx");
+        std::fs::write(&source, b"saved shapes").unwrap();
+        let store = ViewPreferencesStore::open_document(root, workspace, &source).unwrap();
+        let fingerprint = store.cell_document_fingerprint(b"saved shapes").unwrap();
+        let generation = ViewSourceGeneration([5; 32]);
+        let shape = |child: usize, x: f64| crate::DirectGroupShapeHit {
+            group: BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 },
+            child, bounds: PageRect { x, y: 40.0, width: 80.0, height: 40.0 },
+        };
+        let picks = vec![
+            ((150.0, 70.0), GroupChildHit::Shape(shape(1, 120.0))),
+            ((20.0, 58.0), GroupChildHit::Text(GroupTextHit::Direct(hit(2, 0, 10.0)))),
+        ];
+        let current = |x: f64, _y: f64| Some(if x >= 120.0 {
+            GroupChildHit::Shape(shape(1, 120.0))
+        } else {
+            GroupChildHit::Text(GroupTextHit::Direct(hit(2, 0, 10.0)))
+        });
+        let order = StoredGroupChildOrder::capture_picks(fingerprint, generation, 0, &picks).unwrap();
+        assert_eq!(order.restore_picks(fingerprint, generation, 0, current), Some(picks.clone()));
+        assert_eq!(order.restore_hits(fingerprint, generation, 0, |x, y| match current(x, y)? {
+            GroupChildHit::Text(hit) => Some(hit),
+            GroupChildHit::Shape(_) => None,
+        }), None, "the text reader never drops shape picks");
+        // The shape now carries text at the stored point, or it moved or became another child.
+        let texted = |x: f64, y: f64| current(x, y).map(|hit| match hit {
+            GroupChildHit::Shape(_) => GroupChildHit::Text(GroupTextHit::Direct(hit_at(1, 120.0))),
+            hit => hit,
+        });
+        let moved = |x: f64, y: f64| current(x, y).map(|hit| match hit {
+            GroupChildHit::Shape(mut hit) => { hit.bounds.y += 1.0; GroupChildHit::Shape(hit) }
+            hit => hit,
+        });
+        let other = |x: f64, y: f64| current(x, y).map(|hit| match hit {
+            GroupChildHit::Shape(hit) => GroupChildHit::Shape(shape(3, hit.bounds.x)),
+            hit => hit,
+        });
+        assert_eq!(order.restore_picks(fingerprint, generation, 0, texted), None);
+        assert_eq!(order.restore_picks(fingerprint, generation, 0, moved), None);
+        assert_eq!(order.restore_picks(fingerprint, generation, 0, other), None);
+        // One child picked by its shape and again by its text is a duplicate.
+        assert!(StoredGroupChildOrder::capture_picks(fingerprint, generation, 0, &[
+            ((20.0, 58.0), GroupChildHit::Text(GroupTextHit::Direct(hit(2, 0, 10.0)))),
+            ((30.0, 70.0), GroupChildHit::Shape(shape(0, 10.0))),
+        ]).is_none());
+        assert!(String::from_utf8(serde_json::to_vec(&order).unwrap()).unwrap().contains("\"shape\":true"));
+        let empty = store.load_group_child_order().unwrap();
+        store.save_group_child_order(&empty, order.clone()).unwrap();
+        assert_eq!(store.load_group_child_order().unwrap().value(), Some(order));
+    }
+
+    fn hit_at(child: usize, x: f64) -> DirectGroupTextHit {
+        DirectGroupTextHit { bounds: PageRect { x, y: 40.0, width: 80.0, height: 40.0 }, ..hit(2, child, x) }
     }
 }

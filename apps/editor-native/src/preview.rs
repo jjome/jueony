@@ -24,6 +24,8 @@ mod rotated_text_box;
 mod draft_pages;
 #[path = "preview/captioned_text_box.rs"]
 mod captioned_text_box;
+#[path = "preview/deep_group.rs"]
+mod deep_group;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -222,6 +224,8 @@ pub struct Preview {
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
     /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
     cell_text_box_draft: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress, DraftTextBoxSelection)>,
+    /// N014 a text box three or more group levels deep, with the click point that hit its line.
+    deep_group_focus: Option<(DocumentVersion, u32, (f64, f64), jueony_editor_native::DeepGroupTextHit)>,
     /// N015 click points and hits of children in one direct group: text runs of direct and
     /// one-level nested children, and direct Rectangle children picked by their shape.
     group_child_order: Option<(DocumentVersion, u32,
@@ -474,6 +478,7 @@ impl Preview {
             rectangle_object_mix: None,
             cell_text_box_focus: None,
             cell_text_box_draft: None,
+            deep_group_focus: None,
             group_child_order: None,
             group_draft: None,
             restored_group_child: None,
@@ -3636,6 +3641,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.rectangle_object_mix = None;
         self.cell_text_box_focus = None;
         self.group_child_order = None;
+        self.deep_group_focus = None;
         self.restored_group_child = None;
     }
 
@@ -3712,6 +3718,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.cell_text_box_focus = Some((version, page, owner));
             self.show_notice("표 셀 글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, hit)) = self.deep_group_hit_at(x, y) {
+            self.deep_group_focus = Some((version, page, (x, y), hit));
+            self.show_notice("세 단계 이상 묶인 그룹 안 글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some((page, rectangle)) = self.page().and_then(|page| {
             page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))

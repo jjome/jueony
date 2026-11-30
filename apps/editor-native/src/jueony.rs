@@ -3034,6 +3034,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.nested_group_text_view(version, page, x, y)
     }
 
+    /// N014: the line of a text box three or more group levels below a root body group.
+    #[cfg(windows)]
+    pub fn deep_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        self.host.deep_group_text_view(version, page, x, y)
+    }
+
     #[cfg(windows)]
     pub fn direct_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,

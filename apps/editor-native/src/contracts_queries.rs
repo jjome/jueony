@@ -133,6 +133,14 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)>;
 
+    /// N014: the line of a text box three or more group levels below a root body group.
+    #[cfg(windows)]
+    fn deep_group_text_view(
+        &self, _document: &Self::Document, _page: u32, _x: f64, _y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        None
+    }
+
     #[cfg(windows)]
     fn direct_group_text_view(
         &self, document: &Self::Document, page: u32, x: f64, y: f64,

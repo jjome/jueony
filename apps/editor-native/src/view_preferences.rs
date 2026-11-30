@@ -2069,3 +2069,6 @@ pub mod group_child_order;
 
 #[path = "cell_text_box_view.rs"]
 pub mod cell_text_box_view;
+
+#[path = "deep_group_text_box_view.rs"]
+pub mod deep_group_text_box_view;

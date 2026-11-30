@@ -22,6 +22,8 @@ mod cell_text_box_view;
 mod protected_original;
 #[path = "window_nested_group_edit.rs"]
 mod nested_group_edit;
+#[path = "window_deep_group_view.rs"]
+mod deep_group_view;
 
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
@@ -629,6 +631,9 @@ impl WindowState {
             return self.view_group_text_box(hwnd);
         }
         if self.view_cell_text_box(hwnd) {
+            return;
+        }
+        if self.view_deep_group_text_box(hwnd) {
             return;
         }
         let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {

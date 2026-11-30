@@ -177,3 +177,35 @@
 ### 2차 수정: HWP 병합 표 열 삽입의 EditFailed
 
 통합 담당이 `0a98896ef`에서 래퍼 `n007_span_grid_hwp_column_insert_extends_title_merge_and_reverses`가 `Err(EditFailed)`로 실패함을 알렸다. 새 엔진 패치와는 무관하다(HWP 경로는 일반 HWP 저장을 쓴다). 원인은 고정 엔진의 `insert_table_column_native`·`delete_table_column_native`가 너비가 바뀐 병합 대표 셀(이 시험의 제목 셀)의 문단을 새 너비로 다시 조판해 줄 기록(`line_segs`, `source_line_seg_vertical_pos`)을 바꾸는데, 독립 계획(`Table::insert_column`)에는 그 변경이 없어 셀 다이제스트가 달랐던 것이다. 이제 HWP·HWPX 두 경로 모두 편집 직후 너비가 바뀐 병합 대표 셀의 줄 기록만 실제 결과에서 계획으로 옮기고, 나머지 모든 필드는 그대로 대조한다. 기존 `apply_table_geometry`의 다시 조판한 셀 처리와 같은 규칙이다. 같은 시험과 HWPX 열 시험, 편집기 `n007_column_insert_extends_title_merge_and_reverses_in_both_formats`를 다시 실행하면 된다.
+
+## 3차 구현: N010 중첩 표 채우기 — 부분 구현
+
+커밋 `7c5f90189`. 통합 브랜치를 먼저 합쳤다. 빌드·테스트는 실행하지 않았다.
+
+**엔진 원본 수정과 새 패치는 필요 없었다.** 래퍼가 이미 가진 중첩 경로 해석(`nested_cell::resolve`)과 고정 엔진의 경로별 셀 글자 편집(`insert_text_in_cell_by_path`, `delete_text_in_cell_by_path`)만 사용한다.
+
+### 사용자 동작
+
+- 한 단계 이상 중첩된 표 안에서 셀 블록(F5 블록)을 행·열 또는 직사각형으로 잡으면 표 편집 메뉴와 셀 블록 빠른 메뉴의 **정수 채우기, 날짜 채우기(하루·한 주·한 달·한 해), 같은 값 채우기**가 켜진다. 규칙은 최상위 표와 같다. 행·열은 시작 셀(정수는 앞 두 셀)부터, 직사각형은 각 행의 왼쪽 셀(정수는 왼쪽 두 셀)부터 채운다. 날짜 표기와 정수의 0 채움을 유지한다.
+- 미리보기 확인, 한 번의 편집과 단일 Undo, 같은 값이면 무변경은 최상위 채우기와 같은 창 흐름이다. 적용 직전에 같은 문서 판본의 같은 중첩 블록이 그대로 선택돼 있어야 한다.
+- 거절하는 경우는 다음과 같다. 병합되거나 보호된 셀이 기준이나 대상이면 거절한다. 문단이 둘 이상이거나 컨트롤이 든 셀도 거절한다. 중첩 표나 그 상위 표가 잠겨 있거나 중첩 표에 크기 보호가 걸려 있어도 거절한다. 200칸을 넘는 블록과 쪽 수가 바뀌는 채우기도 거절한다.
+
+### 바꾼 파일
+
+- 엔진 래퍼: `rhwp/table_fill/nested.rs`(신규, `table_fill.rs`에 모듈 한 줄), `rhwp/table_dates.rs`(`date_series`), `rhwp/table_integers.rs`(`integer_series`), `lib.rs`(`NestedTableFill`, `Document::preview_nested_table_fill`, `Document::fill_nested_table`)
+- 앱: `domain/model.rs`(`NestedTableFill`, `TableValueEdit::FillNested`, `TableValueOutcome::NestedFilled`), `lib.rs`(내보내기), `contracts.rs`, `adapters/rhwp_wrap.rs`, `domain/services/editing.rs`, `host.rs`, `jueony.rs`(`Jueony::preview_nested_table_fill`)
+- 화면: `preview/nested_table_fill.rs`(신규, `preview.rs`에 모듈 두 줄), `preview.rs`(`TableFillPreview.nested`, `can_fill_table`, `preview_manual_table_fill`, `apply_table_fill` 분기)
+
+### 합본 실행 표적
+
+- 래퍼 `table_fill::nested::tests::n010_nested_date_integer_and_copy_fills_round_trip_both_formats`(3×3 중첩 표에서 월 날짜·정수·같은 값, 반복 무변경, 양형식 재열기, 체크포인트 원복), `n010_nested_fill_rejections_keep_the_document`
+- 편집기 `tests/native_nested_table_fill.rs::n010_nested_fixed_value_fill_is_one_edit_that_reopens_in_both_formats`(G132 중첩 표 같은 값 채우기, 날짜 거절, 양형식 재열기, Undo/Redo)
+- 회귀: `native_table_fill_modals_cancel_and_apply_in_both_formats`, `native_n010_*`, `native_n010_fixed_value_fill_menu_cancels_applies_and_reopens_both_formats`
+
+### 남은 것과 이유
+
+- **중첩 표의 간격 지정 날짜 채우기(1909)**: 이 메뉴는 간격 입력 전에 최상위 블록만 잡는다(`window_table_commands.rs`). 고정 간격 메뉴 네 개는 중첩 표에서 동작한다.
+- **중첩 표 채우기의 AI 경로**: 날짜·같은 값 채우기 AI는 최상위 블록만 잡는다. 중첩 블록용 승인·사본 검증 대상은 아직 없다.
+- **중첩 표 채우기의 Win32 실창 시험**: 중첩 셀 블록을 클릭과 F5로 잡는 시험 도우미가 없어 작성하지 않았다. 공개 API·래퍼 시험이 같은 편집 경로를 덮는다.
+- **병합 대표 셀을 기준·대상으로 하는 채우기**: 값 배치 규칙 결정이 필요하다(2차와 같음).
+- 한글 2024 대조: **외부 환경 필요**.

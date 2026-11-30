@@ -19,6 +19,17 @@ use crate::{
 };
 
 impl PictureImageFormat {
+    /// NR-23 4차: detects a supported picture format from its bytes and reads its pixel size
+    /// with the same checks as an insertion. A PNG is fully decoded.
+    pub fn measure(bytes: &[u8]) -> Result<(Self, u32, u32), PictureError> {
+        if bytes.len() > MAX_PNG_BYTES {
+            return Err(PictureError::ImageLimit);
+        }
+        let format = Self::of_bytes(bytes).ok_or(PictureError::InvalidPng)?;
+        let (width, height) = format.natural_size()(bytes)?;
+        Ok((format, width, height))
+    }
+
     /// The file extension the picture is stored under.
     pub fn extension(self) -> &'static str {
         match self {

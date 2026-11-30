@@ -297,6 +297,26 @@ impl Editing<crate::adapters::RhwpWrap> {
     }
 }
 
+impl Editing<crate::adapters::RhwpWrap> {
+    /// NR-23 4차: inserts a PNG, JPEG, BMP or TIFF as one undoable inline picture.
+    pub(crate) fn insert_inline_picture(
+        &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, at: TextPosition,
+        size: (PageLength, PageLength), bytes: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let position = rhwp_wrap::TextPosition {
+            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
+            byte: at.byte,
+        };
+        self.record_change(document, |_, doc| {
+            doc.insert_inline_picture(position, rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0), bytes)
+                .map(|_| ()).map_err(picture_edit_error)
+        }).map(|(version, ())| version)
+    }
+}
+
 fn picture_owner(owner: BodyObjectAddress) -> rhwp_wrap::PictureAddress {
     rhwp_wrap::PictureAddress {
         anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },

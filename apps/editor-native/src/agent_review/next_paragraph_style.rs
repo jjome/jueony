@@ -98,6 +98,14 @@ impl NextStyleReview {
         })
     }
 
+    /// The next-Enter style of one paragraph style definition, by style number, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        // The pane names the styles. The list keeps their numbers, which the pane shows as `(#n)`.
+        let location = format!("(#{}) · 이 정의를 쓰는 문단의 다음 Enter", self.source);
+        vec![StructureUnit::replace(StructureKind::Style, &location, "", &format!("다음 스타일 #{}", self.next))]
+    }
+
     pub(crate) fn preflight(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
         let mut expected = style_links(editor, version)?;
         expected.iter_mut().find(|entry| entry.0 == self.source)

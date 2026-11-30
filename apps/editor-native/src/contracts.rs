@@ -802,6 +802,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn floating_png_placement(
+        &self, _document: &Self::Document, _owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Moves, reorders or changes the text side of a direct floating PNG. Returns whether it changed.
+    fn edit_floating_png(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress,
+        _edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rectangle_size(
         &self, _document: &Self::Document, _page: u32, _owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

@@ -2567,6 +2567,35 @@ impl DocumentEngine for RhwpWrap {
         document.make_body_png_inline(picture_address(owner)).map_err(picture_error)
     }
 
+    fn floating_png_placement(
+        &self, document: &Document, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        let placement = document.floating_png_placement(picture_address(owner)).map_err(picture_error)?;
+        Ok(crate::floating_picture_editing::FloatingPicturePlacement {
+            horizontal_offset: placement.horizontal_offset,
+            vertical_offset: placement.vertical_offset,
+            z_order: placement.z_order,
+            over_text: placement.over_text,
+        })
+    }
+
+    fn edit_floating_png(
+        &self, document: &mut Document, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        use crate::floating_picture_editing::FloatingPictureEdit as Edit;
+        let address = picture_address(owner);
+        let order = match edit {
+            Edit::Move(dx, dy) => return document.move_floating_png(address, dx, dy).map_err(picture_error),
+            Edit::OverText(over) => return document.set_floating_png_over_text(address, over).map_err(picture_error),
+            Edit::Forward => rhwp_wrap::ObjectOrder::Forward,
+            Edit::Backward => rhwp_wrap::ObjectOrder::Backward,
+            Edit::Front => rhwp_wrap::ObjectOrder::Front,
+            Edit::Back => rhwp_wrap::ObjectOrder::Back,
+        };
+        document.reorder_floating_png(address, order).map_err(picture_error)
+    }
+
     fn rectangle_size(
         &self, document: &Document, page: u32, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

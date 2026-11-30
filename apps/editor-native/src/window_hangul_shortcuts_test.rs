@@ -498,6 +498,84 @@ fn n021_third_round_multi_column_break_applies_only_to_the_captured_caret_in_bot
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_third_round_object_keys_move_reorder_and_place_the_selected_floating_png_in_both_formats() {
+    use jueony_editor_native::floating_picture_editing::FloatingPicturePlacement;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_END, VK_HOME, VK_PRIOR};
+    on_test_desktop("N021FloatingObjectKeys", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seed = open();
+        let fixture = seed.open_document(include_bytes!("../tests/fixtures/floating-behind-text-png.hwpx")).unwrap();
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("floating.{ext}"));
+            std::fs::write(&path, seed.encode_document(fixture, format).unwrap()).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            let (owner, point) = {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let picture = page.pictures.iter().find(|picture| !picture.inline).expect("a floating picture");
+                let bounds = picture.bounds;
+                let inside = |rect: jueony_editor_native::PageRect, (x, y): (f64, f64)| {
+                    x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+                };
+                // 글자가 겹치지 않은 그림 위 한 점을 눌러야 그림이 골라진다.
+                let point = (1..10).flat_map(|i| (1..10).map(move |j| (i, j)))
+                    .map(|(i, j)| (bounds.x + bounds.width * f64::from(i) / 10.0, bounds.y + bounds.height * f64::from(j) / 10.0))
+                    .find(|&point| !page.text.iter().any(|run| inside(run.bounds, point)))
+                    .expect("part of the floating picture is clear of text");
+                (picture.owner.unwrap(), point)
+            };
+            let placement = || state.preview.borrow().floating_png_placement(owner).unwrap();
+            let start = placement();
+            assert_eq!(start.over_text, Some(false), "{ext}: the fixture sits behind the text");
+
+            // 그림을 고르지 않았으면 화살표는 그림을 옮기지 않는다.
+            let before = revision();
+            press(&window, VK_RIGHT.0, (false, false, false));
+            assert_eq!(revision(), before, "{ext}: an arrow without a selected picture keeps the document");
+
+            click_page_point(&window, point);
+            assert!(state.preview.borrow().can_edit_selected_floating_picture(), "{ext}: the floating picture is selected");
+            press(&window, VK_RIGHT.0, (false, false, false));
+            press(&window, VK_UP.0, (false, false, false));
+            assert_eq!(revision(), before + 2, "{ext}: two moves");
+            // Shift+Home은 맨 앞으로 보낸다(이미 맨 앞이면 그대로). 그 뒤 Shift+PageUp은 바꿀 것이 없다.
+            press(&window, VK_HOME.0, (false, false, true));
+            let fronted = revision();
+            assert!(fronted == before + 2 || fronted == before + 3, "{ext}: at most one order edit");
+            press(&window, VK_PRIOR.0, (false, false, true));
+            assert_eq!(revision(), fronted, "{ext}: the front object cannot come further forward");
+            press(&window, VK_HOME.0, (true, false, true));
+            assert_eq!(revision(), fronted + 1, "{ext}: Ctrl+Shift+Home puts it in front of the text");
+            assert!(state.preview.borrow().can_edit_selected_floating_picture(), "{ext}: the picture stays selected");
+            assert_eq!(take_chars(hwnd), 0);
+            let expected = FloatingPicturePlacement {
+                horizontal_offset: start.horizontal_offset + 283,
+                vertical_offset: start.vertical_offset - 283,
+                over_text: Some(true),
+                ..placement()
+            };
+            assert_eq!(placement(), expected, "{ext}");
+            assert!(placement().z_order >= start.z_order, "{ext}");
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.floating_png_placement(saved, owner), Ok(expected), "{ext}: saved and reopened");
+
+            press(&window, VK_END.0, (true, false, true));
+            assert_eq!(placement().over_text, Some(false), "{ext}: Ctrl+Shift+End puts it behind the text again");
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            assert_eq!(placement().over_text, Some(true), "{ext}: one Undo per key");
+            println!("{ext}: arrows moved, Shift+Home kept the order and Ctrl+Shift+Home/End switched the text side");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
 fn n021_top_level_cell_block_lines_merge_and_split_in_both_formats() {
     on_test_desktop("N021CellBlockLines", |_| {
         let window = Window::create().unwrap();

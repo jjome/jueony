@@ -176,6 +176,42 @@ impl Preview {
         self.apply_picture_resize(capture, size)
     }
 
+    /// 고른 떠 있는 PNG. 글자처럼 놓인 그림·다른 쪽의 선택은 `None`.
+    fn selected_floating_picture(&self) -> Option<BodyObjectAddress> {
+        let (_, _, owner) = self.picture_focus?;
+        if self.selected_caption_owner() != Some(owner) {
+            return None;
+        }
+        self.editor.floating_png_placement(self.version, owner).ok().map(|_| owner)
+    }
+
+    /// 현재 개정에서 떠 있는 PNG 하나의 위치·순서·글 앞뒤 배치.
+    pub(crate) fn floating_png_placement(
+        &self, owner: BodyObjectAddress,
+    ) -> Result<jueony_editor_native::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.editor.floating_png_placement(self.version, owner)
+    }
+
+    pub(crate) fn can_edit_selected_floating_picture(&self) -> bool {
+        self.selected_floating_picture().is_some()
+    }
+
+    /// 고른 떠 있는 PNG를 옮기거나 순서·글 앞뒤 배치를 바꾼다(한글 개체 키). 선택은 유지한다.
+    pub(crate) fn edit_selected_floating_picture(
+        &mut self, edit: jueony_editor_native::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        let owner = self.selected_floating_picture().ok_or(DocumentError::Unsupported)?;
+        let updated = self.editor.edit_floating_png(self.version, owner, edit)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        self.picture_focus = self.page()
+            .filter(|page| page.pictures.iter().any(|picture| picture.owner == Some(owner)))
+            .map(|page| (updated, page.index, owner));
+        Ok(true)
+    }
+
     /// 커서 위치 이력이 기록할 현재 본문 캐럿. 표·개체·읽기 선택에서는 `None`.
     pub(crate) fn body_caret_mark(&self) -> Option<(DocumentVersion, TextPosition)> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_read_only_body_span()

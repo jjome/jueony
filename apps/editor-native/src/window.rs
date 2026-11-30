@@ -5688,42 +5688,6 @@ impl WindowState {
         }
     }
 
-    fn insert_section_break(&self, hwnd: HWND) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 나누세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| {
-            if preview.insert_section_break() {
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-            }
-        });
-    }
-
-    fn merge_body_section(&self, hwnd: HWND) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 합치세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| {
-            if preview.merge_current_body_section() {
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-            }
-        });
-    }
-
-    fn apply_section_columns(&self, hwnd: HWND, count: u8, gap: jueony_editor_native::PageLength) {
-        if self.tsf_is_composing() {
-            return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 설정하세요.");
-        }
-        self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| preview.apply_section_columns(count, gap));
-    }
-
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if command != ClipboardCommand::Cut && self.cell_view_active()
             && !(command == ClipboardCommand::Copy && self.preview.borrow().selected_whole_table_for_copy().is_some())
@@ -9004,6 +8968,9 @@ fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect
     let clipped = left < viewport.left || top < viewport.top || right > viewport.right || bottom > viewport.bottom;
     Some(CaretRect { position: caret.position, screen, clipped })
 }
+
+#[path = "window_section_structure.rs"]
+mod window_section_structure;
 
 fn dpi(hwnd: HWND) -> u32 {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

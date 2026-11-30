@@ -90,6 +90,17 @@ impl ParagraphDecorationReview {
         }
     }
 
+    /// The background or border colour of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
+        let color = |[r, g, b]: [u8; 3]| format!("문단 {} #{r:02X}{g:02X}{b:02X}", self.kind.label());
+        vec![match self.before {
+            Some(before) => StructureUnit::replace(StructureKind::Paragraph, &location, &color(before), &color(self.after)),
+            None => StructureUnit::insert(StructureKind::Paragraph, &location, &color(self.after)),
+        }]
+    }
+
     pub(crate) fn approve(self) -> ApprovedParagraphDecoration {
         ApprovedParagraphDecoration(self)
     }

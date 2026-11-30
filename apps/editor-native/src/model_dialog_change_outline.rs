@@ -17,7 +17,7 @@ use super::{
     EDIT_AFTER, EDIT_BEFORE, ModelDialogError, STATIC, control, document_change_work_area, native_error, run_dialog,
     set_text, text_change_review,
 };
-use crate::review_structure::{ReviewStructure, StructureKind};
+use crate::review_structure::{ReviewStructure, StructureSource};
 
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
 #[path = "model_dialog_change_outline_test.rs"]
@@ -52,13 +52,14 @@ const OUTLINE_CONTROLS: [Control; 2] = [
 /// Asks for approval of the exact before/after text and lists the document structures it changes.
 ///
 /// `base` is a two-pane template: cancel, before label and pane, after label and pane, action.
-/// `kind` is the structure the caller knows it edits. Without it the kind is read from the text.
+/// `source` is the kind the caller knows it edits, or the units its producer typed. Without
+/// either the units are read from the text.
 pub(super) fn confirm(
-    owner: HWND, title: &str, before: &str, after: &str, base: &[Control; 6], kind: Option<StructureKind>,
+    owner: HWND, title: &str, before: &str, after: &str, base: &[Control; 6], source: impl Into<StructureSource>,
 ) -> Result<bool, ModelDialogError> {
     // Reject text the window cannot show before reading its structure.
     text_change_review(before, after, false)?;
-    let structure = ReviewStructure::derive(kind, before, after);
+    let structure = source.into().resolve(before, after);
     let mut state = text_change_review(before, after, false)?;
     state.outline = Some(&structure);
     run_dialog(owner, &state, title, BASE_HEIGHT + OUTLINE_SPACE, &outlined(base))

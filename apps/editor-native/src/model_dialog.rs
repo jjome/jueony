@@ -288,14 +288,14 @@ pub(crate) fn confirm_scoped_model_request(
 pub(crate) fn confirm_agent_edit(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    confirm_structured_agent_edit(owner, None, before, after)
+    confirm_structured_agent_edit(owner, crate::review_structure::StructureSource::Derived(None), before, after)
 }
 
-/// The same approval for a caller that knows which document structure the edit changes.
+/// The same approval for a caller that knows the changed structure: its kind or its typed units.
 pub(crate) fn confirm_structured_agent_edit(
-    owner: HWND, kind: Option<crate::review_structure::StructureKind>, before: &str, after: &str,
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 본문 변경 확인", before, after, &DOCUMENT_CHANGE_CONTROLS, kind)
+    change_outline::confirm(owner, "AI 본문 변경 확인", before, after, &DOCUMENT_CHANGE_CONTROLS, source)
 }
 
 pub(crate) fn confirm_next_style(

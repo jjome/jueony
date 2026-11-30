@@ -150,8 +150,11 @@ mod tests {
             assert_eq!(evidence.styles, view.style_fingerprints);
 
             // The fifth paragraph is edited through the form; the others keep text and format.
+            // A form edit replaces a non-empty range so the new text takes that run's style.
             let end = rows[4].len();
-            reopened.replace_header_footer_form_text(0, owner, 4, end..end, " 끝").unwrap();
+            let last = end - "째".len();
+            assert_eq!(&rows[4][last..], "째");
+            reopened.replace_header_footer_form_text(0, owner, 4, last..end, "째 끝").unwrap();
             let edited = reopened.header_footer_form(0, owner).unwrap();
             let mut expected = rows.map(str::to_owned);
             expected[4].push_str(" 끝");

@@ -311,8 +311,8 @@ impl EngineDocument {
         if numbers[0] == numbers[1] {
             return Err(unsupported);
         }
-        let (one, marker_one) = self.exact_root_footnote_source::<2>(page, first, numbers[0])?;
-        let (two, marker_two) = self.exact_root_footnote_source::<2>(page, second, numbers[1])?;
+        let (one, marker_one, _) = self.exact_root_footnote_source::<2>(page, first, Some(numbers[0]))?;
+        let (two, marker_two, _) = self.exact_root_footnote_source::<2>(page, second, Some(numbers[1]))?;
         if marker_one == marker_two {
             return Err(unsupported);
         }
@@ -339,8 +339,7 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.root_footnote_source(page, address, number, 5..=16)?;
+        let (source, _, number) = self.root_footnote_source(page, address, None, 5..=16)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
@@ -351,12 +350,76 @@ impl EngineDocument {
         Ok(source.join("\r\n"))
     }
 
+    /// Reads the only footnote rendered on `page` when a paragraph of a direct,
+    /// unmerged, unprotected table cell owns it and the whole note is drawn
+    /// there. Notes of one to sixteen plain paragraphs are read; paragraphs
+    /// are joined by CRLF and each paragraph's format digest is returned.
+    pub(crate) fn page_cell_footnote_view(&self, page: u32) -> Result<crate::CellFootnoteView, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let core = &self.core;
+        if core.get_page_footnote_info_native(page, 1).is_ok() {
+            return Err(unsupported);
+        }
+        let Some((section, paragraph, control, cell_index, cell_paragraph, cell_control, number, whole)) =
+            core.page_cell_footnote_source_native(page, 0).map_err(|_| unsupported)?
+        else {
+            return Err(unsupported);
+        };
+        if !whole {
+            return Err(unsupported);
+        }
+        let table_address = crate::TableAddress { anchor: BodyParagraph { section, paragraph }, control };
+        let table = super::body_table(core, table_address).ok_or(unsupported)?;
+        if table.common.locked {
+            return Err(unsupported);
+        }
+        let listed = table.cells.get(cell_index).ok_or(unsupported)?;
+        let (index, cell) = super::unmerged_cell(table, listed.row, listed.col).map_err(|_| unsupported)?;
+        if index != cell_index || cell.cell_protect() {
+            return Err(unsupported);
+        }
+        let host = cell.paragraphs.get(cell_paragraph).ok_or(unsupported)?;
+        let Some(Control::Footnote(note)) = host.controls.get(cell_control) else { return Err(unsupported) };
+        let paragraphs = note.paragraphs.as_slice();
+        if paragraphs.is_empty() || paragraphs.len() > 16 {
+            return Err(unsupported);
+        }
+        let first = &paragraphs[0];
+        let [Control::AutoNumber(marker)] = first.controls.as_slice() else { return Err(unsupported) };
+        let model = core.document();
+        let source: Vec<&str> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (source.len() - 1) * 2;
+        if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
+            || has_unmapped_annotations(host) || host.ctrl_data_records.get(cell_control).is_some_and(Option::is_some)
+            || note.list_header_property != 0 || note.number != number
+            || marker.number_type != AutoNumberType::Footnote || marker.format != 0
+            || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
+            || first.control_text_positions() != [0] || !source[0].starts_with(' ')
+            || paragraphs[1..].iter().any(|paragraph| !paragraph.controls.is_empty())
+            || source.iter().flat_map(|text| text.encode_utf16()).take(max_text_units + 1).count() > max_text_units
+        {
+            return Err(unsupported);
+        }
+        let styles = paragraphs.iter().map(|paragraph| plain_style(paragraph, &model.doc_info))
+            .collect::<Option<Vec<_>>>().ok_or(unsupported)?;
+        let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        if !footnote_paint_matches_models(&paint.root, [(&source, &format!("{number})"))], true) {
+            return Err(unsupported);
+        }
+        Ok(crate::CellFootnoteView {
+            cell: crate::CellParagraph { table: table_address, row: listed.row, column: listed.col, paragraph: cell_paragraph },
+            control: cell_control,
+            number,
+            text: source.join("\r\n"),
+            style_fingerprints: styles,
+        })
+    }
+
     fn exact_root_footnote_view<const N: usize>(
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.exact_root_footnote_source::<N>(page, address, number)?;
+        let (source, _, number) = self.exact_root_footnote_source::<N>(page, address, None)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
@@ -368,15 +431,18 @@ impl EngineDocument {
     }
 
     fn exact_root_footnote_source<const N: usize>(
-        &self, page: u32, address: BodyNoteAddress, number: u16,
-    ) -> Result<([&str; N], TextPosition), BodyNoteError> {
-        let (source, marker) = self.root_footnote_source(page, address, number, N..=N)?;
-        Ok((source.try_into().map_err(|_| BodyNoteError::UnsupportedContent)?, marker))
+        &self, page: u32, address: BodyNoteAddress, number: Option<u16>,
+    ) -> Result<([&str; N], TextPosition, u16), BodyNoteError> {
+        let (source, marker, number) = self.root_footnote_source(page, address, number, N..=N)?;
+        Ok((source.try_into().map_err(|_| BodyNoteError::UnsupportedContent)?, marker, number))
     }
 
+    /// Checks a root footnote and returns its paragraphs, marker position and
+    /// stored number. `number` names the number the note must carry; `None`
+    /// takes the note's own number. A missing body or note keeps its own error.
     fn root_footnote_source(
-        &self, page: u32, address: BodyNoteAddress, number: u16, counts: std::ops::RangeInclusive<usize>,
-    ) -> Result<(Vec<&str>, TextPosition), BodyNoteError> {
+        &self, page: u32, address: BodyNoteAddress, number: Option<u16>, counts: std::ops::RangeInclusive<usize>,
+    ) -> Result<(Vec<&str>, TextPosition, u16), BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
             return Err(unsupported);
@@ -394,7 +460,7 @@ impl EngineDocument {
         let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (source.len() - 1) * 2;
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
-            || note.list_header_property != 0 || note.number != number
+            || note.list_header_property != 0 || number.is_some_and(|expected| note.number != expected)
             || marker.number_type != AutoNumberType::Footnote || marker.format != 0
             || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
             || first.control_text_positions() != [0] || !source[0].starts_with(' ')
@@ -408,7 +474,7 @@ impl EngineDocument {
         if !self.caret_rect(marker).is_ok_and(|rect| rect.page_index == page) {
             return Err(unsupported);
         }
-        Ok((source, marker))
+        Ok((source, marker, note.number))
     }
 
     pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {

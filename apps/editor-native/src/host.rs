@@ -1597,14 +1597,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         &self, version: DocumentVersion, address: BodyNoteAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
         RhwpWrap::root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn header_footer_story_evidence(
         &self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {

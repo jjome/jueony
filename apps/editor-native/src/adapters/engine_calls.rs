@@ -428,7 +428,7 @@ pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> r
 }
 
 /// Converts the wrapper's story reading, keeping its record identities only as provenance.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(super) fn story_evidence(
     owner: crate::story_evidence::StoryOwner, formats: rhwp_wrap::StoryFormatEvidence,
 ) -> Option<crate::story_evidence::StoryEvidence> {

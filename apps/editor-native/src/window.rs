@@ -927,6 +927,7 @@ impl Window {
         if let Err(error) = state.enable_document_tabs(hwnd) {
             state.set_notice(hwnd, error.to_string());
         }
+        crate::screen_fit::fit_startup_window(hwnd, dpi(hwnd));
         unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
         // Keep the window and its services inside startup until the first frame succeeds.
         draw_first_frame(&window)?;
@@ -1135,6 +1136,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOVE => invalidate(hwnd),
         message if crate::modal_activation::route_owner_message(hwnd, message, wparam, lparam) => (),
+        message if crate::screen_fit::route_owner_message(hwnd, message, wparam, lparam) => (),
         WM_SETFOCUS => {
             if unsafe { GetFocus() } == hwnd && state.tsf_restore_on_focus.replace(false) {
                 state.attach_tsf(hwnd);

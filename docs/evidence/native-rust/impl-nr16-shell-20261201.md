@@ -32,3 +32,37 @@
 - 격리 시험의 활성화는 합성 `WM_ACTIVATE` 메시지다. 다른 프로세스의 실제 `SetForegroundWindow`와 작업 표시줄 클릭은 시험하지 않았다.
 - 외부 환경 필요: 한글 2024 설치본에서 같은 대화상자를 열고 `Observe-ModalActivation.ps1`의 두 JSON을 비교하는 작업. 절차는 Jueony와 한글에서 각각 스타일(F6) 대화상자를 연 상태로 스크립트를 실행하고 `verdict`의 네 값을 대조하는 것이다.
 - 모달이 닫힌 뒤 이전 포커스를 되돌리는 동작은 기존 흐름별 구현을 그대로 두었다.
+
+## N023 큰 DPI·배율·좁은 화면 전체 환경
+
+**사용자 동작.**
+
+- 편집기 첫 창은 96 DPI 기준 1050×820을 모니터 배율로 키운 크기로 열리고, 그 모니터의 작업 영역 밖으로 나가지 않는다. 지금까지는 배율과 관계없이 1050×820 물리 픽셀이어서 200%에서는 작게, 1366×768 화면에서는 아래가 잘려 열렸다.
+- 창을 문서를 볼 수 없는 크기까지 줄일 수 없다. 최소 크기는 96 DPI 기준 200×160이며 배율에 따라 커지고 작업 영역보다 커지지 않는다.
+- Jueony 자체 모달 대화상자가 작업 영역보다 크면 작업 영역 안으로 줄이고 스크롤 막대를 붙인다. 스크롤 막대, 마우스 휠로 이동하고, Tab으로 옮긴 포커스가 보이지 않는 컨트롤에 가면 그 컨트롤이 보이도록 따라간다. 작업 영역에 들어가는 대화상자는 위치만 영역 안으로 옮긴다.
+- 대화상자가 연 하위 대화상자에도 같게 적용된다. 파일 선택창·메시지 상자처럼 Windows가 만든 창과, 스스로 스크롤하거나 크기를 조절하는 대화상자(매크로 목록, 업무 창)는 건드리지 않는다.
+
+**구현.**
+
+- [screen_fit.rs](../../../apps/editor-native/src/screen_fit.rs)에 배치 계산(`fit_frame`, `startup_frame`, `minimum_track`, `reveal_offset`)과 대화상자 뷰포트를 두었다. 문서 창이 모달 때문에 비활성화될 때(`WM_ENABLE`) 맞춤을 예약하고, 대화상자가 표시된 뒤 한 번 맞춘다. 대화상자 구분은 창 클래스와 대화상자 프로시저가 이 실행 파일 안에 있는지로 한다.
+- [window.rs](../../../apps/editor-native/src/window.rs)에 두 줄을 추가했다. `window_proc`의 `route_owner_message` 호출과 `Window::start`의 `fit_startup_window` 호출이다. [main.rs](../../../apps/editor-native/src/main.rs)에 모듈 선언 한 줄을 추가했다.
+- 기존 시험이 쓰는 `Window::create`의 창 크기는 바꾸지 않았다. 최소 크기 200×160은 기존 시험의 가장 좁은 창(430픽셀)이 200% 배율 장비에서도 그대로 통하도록 정한 값이다.
+
+**합본 빌드에서 실행할 시험.**
+
+| 시험 | 종류 |
+| --- | --- |
+| `screen_fit::tests::n023_startup_frame_scales_with_dpi_and_stays_in_the_work_area` | 단위 |
+| `screen_fit::tests::n023_minimum_track_scales_and_never_exceeds_the_work_area` | 단위 |
+| `screen_fit::tests::n023_dialog_frame_keeps_natural_size_or_scrolls_inside_the_work_area` | 단위 |
+| `screen_fit::tests::n023_reveal_moves_only_as_far_as_the_control_needs` | 단위 |
+| `screen_fit::desktop_tests::n023_oversized_owned_dialog_scrolls_inside_the_work_area` | 격리 데스크톱 (`native-isolated-desktop-tests`) |
+
+격리 시험은 실제 편집기 창에서 표 만들기 대화상자를 두 번 연다. 실제 모니터에서는 대화상자가 그대로인지 확인하고, 240×150 작업 영역을 주입한 뒤에는 대화상자가 그 안에 들어오고 세로 스크롤 범위가 생기며 포커스를 준 취소 단추가 보이는 위치로 스크롤되는지 확인한다.
+
+**못 끝낸 것.**
+
+- 스크롤이 붙은 대화상자를 연 채 배율이 다른 모니터로 옮기면 위치만 다시 맞춘다. 새 배율에 맞춰 뷰포트를 다시 계산하지 않는다.
+- 300% 배율 장비에서는 최소 폭이 625픽셀이 되어 430픽셀 창을 쓰는 기존 채팅 창 시험이 실패할 수 있다. 250% 이상 장비에서 합본 시험을 돌릴 때 확인이 필요하다.
+- 창 위치·크기를 다음 실행에 복원하는 기능은 넣지 않았다(NR-18 상태 복원 범위).
+- 외부 환경 필요: 실제 다중 모니터 사이 이동, 125%·150%·200% 실기기, 한글 2024와의 대화상자 배치 비교.

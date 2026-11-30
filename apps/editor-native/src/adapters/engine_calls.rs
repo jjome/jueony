@@ -305,6 +305,45 @@ impl RhwpWrap {
     }
 }
 
+#[cfg(windows)]
+impl RhwpWrap {
+    /// A Jueony style package with the given paragraph style roots. A pair export keeps only
+    /// a style and its next style. `saved_format` is the format of the bound file, if any.
+    pub(crate) fn export_portable_paragraph_styles(
+        document: &Document, roots: &[u8], pair_only: bool, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        document.export_portable_paragraph_styles_from_saved_format(roots, pair_only, saved_format.map(engine_format))
+            .map_err(edit_error)
+    }
+
+    /// A Jueony style package for one paragraph or character style.
+    pub(crate) fn export_portable_styles(
+        document: &Document, style: u8, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        document.export_portable_styles_from_saved_format(style, saved_format.map(engine_format)).map_err(edit_error)
+    }
+
+    /// The outline numbering binding of one body paragraph as a portable file body.
+    pub(crate) fn export_body_outline_binding(document: &Document, paragraph: Paragraph) -> Result<Vec<u8>, DocumentError> {
+        document.export_body_outline_binding(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    /// The outline level that a portable binding gives one body paragraph, checked against this document.
+    pub(crate) fn checked_body_outline_binding_level(
+        document: &Document, paragraph: Paragraph, bytes: &[u8],
+    ) -> Result<u8, DocumentError> {
+        document.checked_body_outline_binding_level(body_paragraph(paragraph), bytes).map_err(edit_error)
+    }
+}
+
+#[cfg(windows)]
+fn engine_format(format: crate::DocumentFormat) -> rhwp_wrap::DocumentFormat {
+    match format {
+        crate::DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        crate::DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    }
+}
+
 /// Builds the wrapper's import package from a checked Jueony style package.
 #[cfg(windows)]
 pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> rhwp_wrap::PortableStylePackage {

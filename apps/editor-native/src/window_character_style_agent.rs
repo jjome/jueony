@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use jueony_editor_native::{
     DocumentVersion,
-    agent_ports::{ApprovedModel, OwnedStrictTool, StrictTurnPort},
+    agent_ports::{ApprovedModel, OwnedStrictTool},
     model_runtime::{ModelFailure, OPENAI_BOOKMARK_MODEL, ProviderId, institutional_policy::check_configured_request},
 };
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::super::{WindowState, load_window_model_key, read_range_policy_snapshot};
 use crate::agent_review::character_style_definition::CharacterStyleDefinitionCall;
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request};
-use crate::model_job::{ModelJob, ModelOutput, ports};
+use crate::model_job::ModelOutput;
 
 /// The model runtime's registration of the N012 tool: one strict call per request.
 pub(super) const CHARACTER_STYLE_TOOL: &str = "set_character_style_definition";
@@ -156,14 +156,13 @@ impl WindowState {
         if let Err(error) = check_configured_request(policy_path, &model.request(&prompt), false, false) {
             return self.set_notice(hwnd, error.to_string());
         }
-        let Ok(port) = ports::openai_strict("N012") else {
-            return self.set_notice(hwnd, "OpenAI 연결을 준비할 수 없습니다.");
-        };
         let tool = OwnedStrictTool {
             name: CHARACTER_STYLE_TOOL.to_owned(), description: CHARACTER_STYLE_TOOL_DESCRIPTION.to_owned(),
             parameters: strict_parameters(),
         };
-        let turn_port = StrictTurnPort::new(port, model, tool);
+        let Ok(turn_port) = crate::model_launch::strict_turn_port("N012", model, tool) else {
+            return self.set_notice(hwnd, "OpenAI 연결을 준비할 수 없습니다.");
+        };
 
         // 3. One strict tool call on the existing model worker slot.
         let mut turn = None;
@@ -172,7 +171,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             turn = Some(id);
-            ModelJob::spawn_agent_turn(turn_port, prompt, Some(tab)).map_err(|_| {
+            crate::model_launch::agent_turn(turn_port, prompt, Some(tab)).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "글자 스타일 정의 제안을 시작할 수 없습니다."
             })

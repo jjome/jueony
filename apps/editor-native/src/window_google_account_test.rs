@@ -3,12 +3,13 @@
 //! routes are replaced by a local stand-in, so no request leaves the computer.
 use super::*;
 use crate::model_job::load_saved_key;
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use jueony_editor_native::{
     model_runtime::{
         ProviderId,
         google_account::{route_to_loopback_for_desktop_tests, unix_now},
         institutional_policy::POLICY_PATH_VARIABLE,
-        model_credentials::CredentialStore,
+        model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
     },
     workspaces::{WorkspaceCommand, WorkspaceStore},
 };

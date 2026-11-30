@@ -246,3 +246,73 @@
 - `window_manual_macro_model.rs`의 `OpenAiResponses::loopback`은 `#[cfg(all(test, …, model-loopback-tests))]` 안의 시험용 전송이라 남겼다.
 - 엔진(WASM 시절의 엔진 직접 호출에 해당하는 `rhwp_wrap`) 호출은 창 모듈에 없다.
 - 위 남은 지점과 합본 빌드·흐름 회귀 확인이 끝나기 전까지 R12는 부분이다.
+
+3차의 `a0de51da1`은 합본 시험 빌드 오류를 고쳤다. `8db272ef8`이 `window_paragraph_tabs.rs`에서 `WorkspaceStore` import를 지웠는데, 자식 시험 `window_nested_tabs_test.rs`가 `use super::*`로 그 이름을 쓰고 있었다. 시험 파일에 import를 직접 넣었다. 3차에서 import를 지운 나머지 다섯 파일도 자식 모듈과 시험 모듈을 다시 훑었고, 지운 이름을 쓰는 곳은 그 하나였다.
+
+### 4차: 자격 증명 저장소와 모델 작업 시작을 경계 뒤로
+
+3차의 남은 것 가운데 자격 증명 저장소 5곳과 `ModelJob::spawn_*` 19곳을 옮겼다. 호출 지점 하나씩 커밋했고, 커밋마다 바로 앞에서 `claude/native-integration-20261201`을 합쳤다. 모두 이미 최신이었다. 빌드·시험은 하지 않았다.
+
+**import를 지울 때 확인한 것.** 이름을 지우기 전에 같은 파일의 시험 모듈과 `#[path]` 자식 모듈에서 그 이름을 찾았다. 쓰는 곳이 있으면 그 모듈에 import를 직접 넣었다.
+
+- `window_google_account.rs`에서 `ProfileArea`·`ProfileDirectory`·`GoogleAccountStore`를 지우고, 자식 시험 `window_google_account_test.rs`에 import를 넣었다.
+- `window_legacy_model_keys.rs`에서 `CredentialStore`를 지우고, `tests` 모듈에 import를 넣었다. 같은 파일의 `win32_tests`와 `fixture`는 지운 이름을 쓰지 않는다.
+- `window_agent_loop.rs`와 자식 `window_character_style_agent.rs`에서 지운 턴 포트 타입, `ports`, `ModelJob`은 두 파일의 시험 모듈에서 쓰이지 않는다.
+
+**경계.**
+
+- [credential_session.rs](../../../apps/editor-native/src/credential_session.rs)(새 파일)이 Google 계정 저장소와 모델 키 저장소를 연다. 창의 자유 함수 다섯 개를 본문 그대로 옮기고 이름만 붙였다: `open_account_store` → `open_google_account_store`, `save_connection` → `save_google_connection`, `remove_connection` → `remove_google_connection`, `review` → `review_legacy_keys`, `import` → `import_legacy_keys`. 이전 모델 키 창은 `use crate::credential_session::{import_legacy_keys as import, review_legacy_keys as review}`로 원래 이름을 유지한다. 그래서 그 파일의 시험은 그대로다.
+- [model_launch.rs](../../../apps/editor-native/src/model_launch.rs)(새 파일)이 창이 모델 작업을 시작할 때 부르는 곳이다. 창은 `ModelSession::start`에 넘기는 시작 클로저 구조를 그대로 두고, 그 안에서 하려는 일을 말한다: `structured_edit`, `body_candidates`, `read_suggestion`, `body_draft`, `layout_audit`, `chat_or_rewrite`, `local_*`, `agent_turn`. 어떤 `ModelJob` 함수와 공급자 포트를 쓸지는 이 모듈과 `model_port_router`가 정한다. 창에서 `spawn_openai_*` 같은 공급자 이름이 붙은 작업 이름이 없어졌다.
+- 창이 공급자 포트를 직접 고르던 세 곳도 옮겼다. A001 본문 초안의 `ports::openai_shaped` 블록은 `body_draft`로 옮겼다. Agent 루프의 공급자별 턴 포트 선택 `agent_turn_port`는 함수째 본문 그대로 옮겼다. 글자 스타일 요청의 `ports::openai_strict`와 `StrictTurnPort` 조립은 `strict_turn_port`로 옮겼다. 글자 스타일 요청은 포트를 얻지 못했을 때 같은 안내를 내지만, 안내 전에 도구 정의를 먼저 만든다. 도구 정의에는 부작용이 없다.
+
+**옮긴 지점(커밋 26개).**
+
+| 커밋 | 모듈 | 옮긴 지점 |
+| --- | --- | --- |
+| `e6bb50c97` | `window_google_account` | Google 계정 저장소 열기 |
+| `c2887598b` | `window_google_account` | 연결 저장 |
+| `1fa79dc21` | `window_google_account` | 연결 삭제 |
+| `77c07b65a` | `window_legacy_model_keys` | 이전 키 미리 보기 |
+| `aae9d7551` | `window_legacy_model_keys` | 이전 키 가져오기 |
+| `255704a7f` | `window_model_requests` | 구조 편집 (`spawn_openai_edit`) |
+| `31a296840` | `window_model_requests` | 본문 후보 (`spawn_openai_body_candidates`) |
+| `43b88d306` | `window_model_requests` | 읽기 제안 (`spawn_openai_read_suggestion`) |
+| `4c0f2a9eb` | `window_model_requests` | A001 본문 초안 (포트 선택 블록과 `spawn_body_draft_with`) |
+| `e1e38ab2e` | `window_model_requests` | 배치 점검 (`spawn_openai_layout_audit`) |
+| `b10586aea` | `window_model_requests` | 대화·재작성 (`spawn_chat_or_rewrite`) |
+| `4125f0139`, `2cea4dc0d` | `window_read_requests` | 읽기 시작점 2곳 (`spawn_local_read_seed`) |
+| `c09a665c5` | `window_read_requests` | 읽기 범위 재작성 (`spawn_chat_or_rewrite`) |
+| `1bb7705d9` | `window_read_requests` | 로컬 읽기 범위 제안 |
+| `99f35749e`, `bd430c642` | `window_local_model` | 로컬 연결 확인, 로컬 대화 |
+| `752a9c468`, `cb44a4f7b` | `window_local_audit` | 로컬 배치 점검, 로컬 선택 요약 |
+| `9547b3877` | `window_body_form_fields` | 로컬 양식 제안 |
+| `1a6e34c33` | `window_manual_macro_model` | 수동 매크로 모델 대화 |
+| `7b1d3b2d7` | `window_agent_loop` | 공급자별 턴 포트 선택(`agent_turn_port`) |
+| `167876eaf` | `window_agent_loop` | Agent 턴 시작 |
+| `699a02055` | `window_character_style_agent` | 엄격 도구 턴 포트 조립 |
+| `7e6cc2c0b` | `window_character_style_agent` | 글자 스타일 턴 시작 |
+| `2a2b4ac82` | `.dosa/window.md` | 세션 경계 행에 두 모듈 추가 |
+
+**셈.** 3차와 같은 방법으로 세면 창 모듈 제품 코드에 다음이 남았다.
+
+- 저장소 직접 열기: 0곳
+- `ModelJob::spawn_*`: 1곳
+- `ports::` 직접 사용: 0곳
+- 공급자 어댑터 생성: 1곳
+
+남은 각 1곳은 `window_manual_macro_model.rs`의 `#[cfg(all(test, …, model-loopback-tests))]` 블록 안 시험용 루프백 전송(`OpenAiResponses::loopback`과 `spawn_with`)이다. 문장에 붙은 시험 설정이라 검사가 제품 코드로 센다.
+
+**가져갈 때.** 두 새 파일에 함수를 차례로 더했으므로 순서대로 가져가야 한다. 창 모듈 쪽은 모두 한두 줄 교체다. 예외는 A001 블록과 `agent_turn_port` 삭제, import 줄 정리다.
+
+**합본 빌드에서 볼 것.** 새 시험은 없다. 컴파일, 그리고 다음 기존 시험이 대상이다.
+
+- Google 계정 격리 시험(`window_google_account_test`)
+- 이전 키 시험(`window_legacy_model_keys::tests`, `win32_tests`)
+- Agent 루프·글자 스타일 요청(`native_n031_agent_loop`, `window_agent_loop_test`)
+- 모델 요청 루프백 시험들(`window_model_agent_test` 아래)
+
+**남은 것.**
+
+- `reference_selection_dialog.rs`의 업무 저장소 열기 1곳(3차 남은 것 그대로)
+- 창 코드가 기능별로 공급자를 확인하는 곳(예: 특정 기능은 OpenAI 선택일 때만 연다)은 기능 안내라 그대로 두었다. 작업과 포트를 고르는 일은 이제 창에 없다.
+- 합본 빌드와 업무 전환·닫기·복구·포커스 흐름 회귀 확인

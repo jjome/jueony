@@ -6,9 +6,17 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 
+use crate::FileError;
 use crate::business_form::{BusinessForm, BusinessFormTemplate};
 use crate::macro_replay::{DocumentMacro, VariableType};
+
+/// Reads a form file picked for one copy and remembers its identity for the later checks.
+/// Unlike a registered form, nothing about the file is stored.
+pub fn open_source(path: PathBuf) -> Result<BusinessFormTemplate, FileError> {
+    BusinessFormTemplate::open(path)
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum ReplacementFormError {

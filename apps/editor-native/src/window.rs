@@ -9918,7 +9918,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
                 | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
-                    use jueony_editor_native::business_template::{form_copy, form_link::{self, BusinessFormTemplate}};
+                    use jueony_editor_native::business_template::{form_copy, form_link};
                     let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
@@ -10016,7 +10016,7 @@ impl WindowState {
                         let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                             else { return Ok(None) };
                         check_context(&mut workspaces)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, None, template)
                     } else {
                         let preview = self.preview.borrow();
@@ -10024,7 +10024,7 @@ impl WindowState {
                             return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
                         }
                         let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, Some((fingerprint, preview.preferred_format())), template)
                     };
                     let format = template.format();

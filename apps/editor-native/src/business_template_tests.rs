@@ -392,12 +392,11 @@ fn r11_macro_definition_links_a_form_only_through_the_form_link_boundary() {
 
 #[test]
 fn r11_macro_definition_form_copy_is_built_through_the_form_copy_boundary() {
-    use crate::business_form::BusinessFormTemplate;
     for (format, extension) in FORMATS {
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join(format!("form.{extension}"));
         let original = write_form(&source, &["부서: DEPT · 확인"]);
-        let open = || BusinessFormTemplate::open(source.clone()).unwrap();
+        let open = || form_copy::open_source(source.clone()).unwrap();
         let values = BTreeMap::from([("department".to_owned(), "기록팀 = 값 $".to_owned())]);
 
         assert_eq!(
@@ -427,6 +426,14 @@ fn r11_macro_definition_form_copy_is_built_through_the_form_copy_boundary() {
 
         let missing = form_copy::replacement_form(open(), "없는 문구", "${department}", &values).unwrap();
         assert_eq!(missing.preview(&values).err(), Some(crate::macro_replay::ReplayError::MissingMatch));
+        assert!(matches!(form_copy::open_source(scratch.path().join(format!("none.{extension}"))), Err(FileError::NotFound)));
+
+        // A picked source that is replaced after it was read is refused before any copy is staged.
+        let picked = form_copy::replacement_form(open(), "DEPT", "${department}", &values).unwrap();
+        let retired = scratch.path().join(format!("retired.{extension}"));
+        fs::rename(&source, &retired).unwrap();
+        fs::copy(&retired, &source).unwrap();
+        assert_eq!(picked.verify_source(), Err(FileError::ExternalChange));
     }
 }
 

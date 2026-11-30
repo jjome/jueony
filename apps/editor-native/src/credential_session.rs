@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 
 use jueony_editor_native::model_runtime::{
     google_account::GoogleAccountError,
-    model_credentials::google_account_store::{GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint},
+    legacy_connections::{LegacyKeyPreview, preview_legacy_keys},
+    model_credentials::{
+        CredentialStore,
+        google_account_store::{GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint},
+    },
 };
 
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
@@ -34,4 +38,11 @@ pub(crate) fn remove_google_connection(
     directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
 ) -> Result<bool, GoogleAccountError> {
     Ok(GoogleAccountStore::open(directory)?.delete_if_unchanged(slot, seen)?)
+}
+
+/// Reads both stores without creating the native key folder.
+pub(crate) fn review_legacy_keys(location: &ProfileDirectory, source: &Path) -> Result<LegacyKeyPreview, String> {
+    let directory = location.existing().map_err(|error| error.to_string())?;
+    let store = directory.as_deref().map(CredentialStore::open).transpose().map_err(|error| error.to_string())?;
+    preview_legacy_keys(source, store.as_ref()).map_err(|error| error.to_string())
 }

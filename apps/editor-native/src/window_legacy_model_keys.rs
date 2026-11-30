@@ -6,10 +6,11 @@ use std::path::Path;
 
 use super::{HWND, ProfileArea, ProfileDirectory, WindowState};
 use crate::model_job::provider_label;
+use crate::credential_session::review_legacy_keys as review;
 use jueony_editor_native::model_runtime::{
     ProviderId,
     legacy_connections::{
-        LegacyKeyImportReceipt, LegacyKeyPreview, LegacyKeyState, import_previewed_legacy_keys, preview_legacy_keys,
+        LegacyKeyImportReceipt, LegacyKeyPreview, LegacyKeyState, import_previewed_legacy_keys,
     },
     model_credentials::CredentialStore,
 };
@@ -80,13 +81,6 @@ fn receipt_notice(receipt: &LegacyKeyImportReceipt) -> String {
     }
     parts.push("이전 연결 파일은 그대로 두었습니다.".to_owned());
     parts.join(" ")
-}
-
-/// Reads both stores without creating the native key folder.
-fn review(location: &ProfileDirectory, source: &Path) -> Result<LegacyKeyPreview, String> {
-    let directory = location.existing().map_err(|error| error.to_string())?;
-    let store = directory.as_deref().map(CredentialStore::open).transpose().map_err(|error| error.to_string())?;
-    preview_legacy_keys(source, store.as_ref()).map_err(|error| error.to_string())
 }
 
 /// Creates the key folder only now, after the user approved protected storage.

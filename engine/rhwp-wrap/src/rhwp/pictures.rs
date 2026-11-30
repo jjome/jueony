@@ -109,6 +109,7 @@ impl EngineDocument {
                 || (i != index && !super::supports_plain_body_edit(paragraph))
                 || !projected.tables.is_empty() || !projected.text_boxes.is_empty()
                 || !projected.equations.is_empty() || projected.basic_rectangle.is_some() || projected.basic_rectangle_pair.is_some() || projected.basic_rectangle_triple.is_some()
+                || !projected.basic_rectangle_set.is_empty()
                 || projected.solid_background.is_some_and(|(_, color)| color != [255; 3])
                 || projected.gradient_background.is_some()
                 || projected.png_background.is_some()

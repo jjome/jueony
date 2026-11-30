@@ -1351,6 +1351,7 @@ impl Jueony {
         if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
             || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
             || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some() || page.basic_rectangle_triple.is_some()
+            || !page.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }

@@ -3213,6 +3213,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 fill: item.fill,
                 stroke: item.stroke,
             })),
+            basic_rectangle_set: page.basic_rectangle_set.into_iter().map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },

@@ -2056,3 +2056,6 @@ pub mod text_box_view;
 
 #[path = "rectangle_view.rs"]
 pub mod rectangle_view;
+
+#[path = "rectangle_set_view.rs"]
+pub mod rectangle_set_view;

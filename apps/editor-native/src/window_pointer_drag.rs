@@ -53,6 +53,7 @@ impl WindowState {
                 mixed.then(|| preview.begin_mixed_object_drag(x, y)).flatten()
                     .or_else(|| preview.begin_picture_pair_drag(x, y, picture_pair))
                     .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
+                    .or_else(|| preview.begin_rectangle_set_drag(x, y, extend))
                     .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
                     .or_else(|| preview.begin_text_drag(x, y))
             }?;

@@ -289,7 +289,7 @@ mod tests {
             selected_picture_pair: None,
             selected_direct_objects: None,
             selected_equation: None,
-            selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3],
+            selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[],
             selected_text_box: None,
             text_box_caret: None,
             text_box_caret_painted: None,
@@ -352,7 +352,7 @@ mod tests {
             }
         }).collect();
         DocumentPage {
-            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None,
+            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(),
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },

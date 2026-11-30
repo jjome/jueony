@@ -101,3 +101,22 @@ pub(crate) fn save_chat_pane_view(
     let store = ViewPreferencesStore::open(&profile.ensure()?)?;
     Ok(store.save_chat_pane_view(expected, value)?)
 }
+
+/// The recently used body fonts, or none before the profile folder exists.
+pub(crate) fn recent_fonts(
+    profile: Option<&ProfileDirectory>,
+) -> Result<jueony_editor_native::view_preferences::recent_fonts::RecentFonts, Box<dyn Error>> {
+    use jueony_editor_native::view_preferences::recent_fonts::RecentFonts;
+    let Some(profile) = profile else { return Ok(RecentFonts::default()) };
+    let Some(directory) = profile.existing()? else { return Ok(RecentFonts::default()) };
+    Ok(ViewPreferencesStore::open(&directory)?.load_recent_fonts()?)
+}
+
+/// The saved representative font choice, when the profile folder has one.
+pub(crate) fn representative_fonts(
+    profile: Option<&ProfileDirectory>,
+) -> Result<Option<jueony_editor_native::view_preferences::representative_fonts::RepresentativeFontSnapshot>, Box<dyn Error>> {
+    let Some(profile) = profile else { return Ok(None) };
+    let Some(directory) = profile.existing()? else { return Ok(None) };
+    Ok(ViewPreferencesStore::open(&directory)?.load_representative_fonts()?)
+}

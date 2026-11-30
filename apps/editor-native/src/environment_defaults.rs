@@ -9,7 +9,7 @@
 //! with the transition from `docs/25-hangul-parity-and-state-plan.md` that
 //! measures it (`scripts/Measure-HangulEnvironmentDefaults.ps1`).
 
-use crate::view_preferences::{AutoRecoverySchedule, CalendarStampFormat, ViewPreferences, ZoomPercent, recent_fonts};
+use crate::view_preferences::ViewPreferences;
 
 /// How long a changed value lives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -193,7 +193,10 @@ pub const fn environment_options_source() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_preferences::{NewDocumentDefaults, ViewPreferencesStore, recent_fonts::RecentFonts};
+    use crate::view_preferences::{
+        AutoRecoverySchedule, CalendarStampFormat, NewDocumentDefaults, ViewPreferencesStore, ZoomPercent,
+        recent_fonts::{self, RecentFonts},
+    };
 
     const TRANSITIONS: [&str; 16] = [
         "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T11", "T12", "T13", "T14", "T15", "T16",

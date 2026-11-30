@@ -54,10 +54,10 @@ pub(crate) fn openai_shaped(purpose: &str) -> io::Result<ShapedPort> {
 /// The isolated tests keep choosing their synthetic transports in `ModelJob::spawn_chat_or_rewrite`.
 pub(crate) fn body_tools(provider: ProviderId) -> io::Result<BodyToolsPort> {
     Ok(match provider {
-        ProviderId::OpenAiResponses => Arc::new(OpenAiResponses::new()),
-        ProviderId::AnthropicMessages => Arc::new(AnthropicMessages::new()),
-        ProviderId::GeminiGenerateContent => Arc::new(GeminiGenerateContent::new()),
-        ProviderId::HyperClovaChatCompletions => Arc::new(HyperClovaChatCompletions::new()),
+        ProviderId::OpenAiResponses => Arc::new(OpenAiResponses::new()) as BodyToolsPort,
+        ProviderId::AnthropicMessages => Arc::new(AnthropicMessages::new()) as BodyToolsPort,
+        ProviderId::GeminiGenerateContent => Arc::new(GeminiGenerateContent::new()) as BodyToolsPort,
+        ProviderId::HyperClovaChatCompletions => Arc::new(HyperClovaChatCompletions::new()) as BodyToolsPort,
         ProviderId::OpenAiCompatibleLoopback(_) => {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the local model has no body replacement tool"));
         }

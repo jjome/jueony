@@ -676,14 +676,19 @@ impl ModelJob {
         target: crate::preview::agent_layout_audit::LayoutAuditTarget,
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing G125 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        Self::spawn_layout_audit_over(ports::openai_shaped("G125")?, target, selection, prompt, consent, key)
+    }
+
+    /// G083: the G125 layout observation runs over any port that returns the observation shape.
+    pub(crate) fn spawn_layout_audit_over(
+        port: ports::ShapedPort, target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
         Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
-            provider.generate_layout_observation(request, &key, cancellation, REQUEST_TIMEOUT)
+            port.generate_shaped(request, &key, cancellation, REQUEST_TIMEOUT, TextShape::LayoutObservation)
+                .and_then(|outcome| Self::complete_text(&selection, outcome))
                 .map(|result| ModelOutput::LayoutAudit(target, result))
         })
     }

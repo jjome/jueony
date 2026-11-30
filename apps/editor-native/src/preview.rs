@@ -22,6 +22,8 @@ mod cell_text_box;
 mod rotated_text_box;
 #[path = "preview/draft_pages.rs"]
 mod draft_pages;
+#[path = "preview/captioned_text_box.rs"]
+mod captioned_text_box;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -1562,7 +1564,7 @@ impl Preview {
                 && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured);
         }
         if captured.paragraph == 0 {
-            return self.text_box_view_matches(captured);
+            return self.text_box_view_matches(captured) || self.captioned_single_view_matches(captured);
         }
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
@@ -1621,7 +1623,7 @@ impl Preview {
 
     fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
         self.page().is_some_and(|page| match page.index {
-            0 => self.page_has_unique_restorable_text_box(owner),
+            0 => self.page_has_unique_restorable_text_box(owner) || self.page_has_unique_captioned_single(owner),
             1 => matches!(page.text_boxes.as_slice(), [item]
                 if item.owner == owner && item.restorable_selection)
                 && self.draft_text_box_second_page(owner).is_some(),

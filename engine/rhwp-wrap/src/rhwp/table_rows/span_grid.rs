@@ -359,12 +359,16 @@ mod tests {
 
     /// 3×3: the first row is one title cell and the first column of rows 1–2 is one vertical merge.
     fn fixture() -> EngineDocument {
+        fixture_with(["제목🙂", "구분", "가", "나", "다", "라"])
+    }
+
+    fn fixture_with(texts: [&str; 6]) -> EngineDocument {
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
         sample.core.create_table_native(0, 0, 0, 3, 3).unwrap();
         let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
         sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 0, 2).unwrap();
         sample.core.merge_table_cells_native(0, 0, address.control, 1, 0, 2, 0).unwrap();
-        for (cell, text) in ["제목🙂", "구분", "가", "나", "다", "라"].into_iter().enumerate() {
+        for (cell, text) in texts.into_iter().enumerate().filter(|(_, text)| !text.is_empty()) {
             sample.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
         }
         let section = &mut sample.core.document_mut().sections[0];
@@ -473,6 +477,49 @@ mod tests {
             }
             assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
                 document.layout(PageRange(0..1)).unwrap().pages, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn n010_date_grid_fills_unmerged_cells_beside_merges_in_both_formats() {
+        use crate::{TableDateFillError, TableDateStep};
+        let sample = fixture_with(["제목🙂", "구분", "2024.01.31", "", "2024년 2월 29일", "유지"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let cell = |row, column| CellParagraph { table: address, row, column, paragraph: 0 };
+            let original = document.encode(format).unwrap();
+            let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+
+            // A rectangle that starts in the vertical merge has no unmerged seed.
+            assert_eq!(document.fill_table_date_grid(cell(1, 0), (2, 2), TableDateStep::Months(1)),
+                Err(TableDateFillError::Edit(EditDocumentError::UnsupportedContent)), "{format:?}");
+            assert_eq!(document.encode(format).unwrap(), original);
+
+            let step = TableDateStep::Months(1);
+            assert_eq!(document.preview_table_date_grid(cell(1, 1), (2, 2), step).unwrap(),
+                ["2024.02.29", "2024년 3월 29일"], "{format:?}");
+            let undo = document.checkpoint().unwrap();
+            assert_eq!(document.fill_table_date_grid(cell(1, 1), (2, 2), step), Ok(2), "{format:?}");
+            let filled = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&filled).unwrap();
+            for (row, column, expected) in [(1, 1, "2024.01.31"), (1, 2, "2024.02.29"),
+                (2, 1, "2024년 2월 29일"), (2, 2, "2024년 3월 29일")]
+            {
+                assert_eq!(text(&reopened, address, row, column), expected, "{format:?} {row},{column}");
+            }
+            let table = body_table(&reopened.core, address).unwrap();
+            let spans: Vec<_> = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1))
+                .map(|cell| (cell.row, cell.col, cell.row_span, cell.col_span, cell.paragraphs[0].text.clone())).collect();
+            assert_eq!(spans, [(0, 0, 1, 3, "제목🙂".to_owned()), (1, 0, 2, 1, "구분".to_owned())], "{format:?}");
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
+                document.layout(PageRange(0..1)).unwrap().pages, "{format:?}");
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+            assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0), before_page);
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), filled);
         }
     }
 

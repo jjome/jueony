@@ -851,7 +851,7 @@ fn trace_picture_nodes(
                     image.fill_mode, image.transform.has_transform(), image.effect, image.opacity, image.brightness,
                     image.contrast, image.header_footer_ref.is_some(), image.cell_index);
                 if let Some(body) = body {
-                    let mut budget = png.len();
+                    let mut budget = MAX_PNG_BYTES;
                     let preview = preview_picture(core, node, image, body, &mut budget);
                     eprintln!("    preview {:?}", preview.map(|picture| {
                         (picture.address, picture.inline, picture.bounds, picture.png.len(), picture.png == png)
@@ -915,7 +915,9 @@ fn check_picture_box(
                     return Err(EditDocumentError::EditFailed);
                 }
                 if let Some(png) = png {
-                    let mut budget = png.len();
+                    // The engine bounds the stored BinData stream, which in HWP is compressed and
+                    // can be longer than the PNG it holds. Load with the PNG limit and compare bytes.
+                    let mut budget = MAX_PNG_BYTES;
                     if !preview_picture(core, node, image, body, &mut budget)
                         .is_some_and(|picture| picture.inline && picture.address == address && picture.png == png
                             && (picture.bounds.width - bbox.width).abs() <= tolerance

@@ -17,7 +17,7 @@ mod inventory;
 pub use inventory::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 
 const UNSUPPORTED: HeaderFooterError = HeaderFooterError::UnsupportedContent;
-const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 1..=4;
+const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl EngineDocument {
     pub(crate) fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {

@@ -1741,7 +1741,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_form(version, page, address)
     }
 
-    /// Reads two to eight fully rendered plain paragraphs of the page's
+    /// Reads two to sixteen fully rendered plain paragraphs of the page's
     /// header or footer, read-only, with each paragraph's format digest.
     #[doc(hidden)]
     pub fn header_footer_view(

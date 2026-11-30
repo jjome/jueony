@@ -117,10 +117,10 @@ mod tests {
         }
     }
 
-    /// A five-paragraph header is beyond the editable form but inside the
-    /// read-only view; for two paragraphs both projections agree.
+    /// A five-paragraph header is inside both the editable form (up to eight)
+    /// and the read-only view (up to sixteen), and both projections agree.
     #[test]
-    fn g099_five_paragraph_header_is_viewable_while_the_editable_form_keeps_four() {
+    fn g099_five_paragraph_header_is_viewable_and_editable_through_the_form() {
         use crate::{HeaderFooterAddress, HeaderFooterKind, PageLength};
 
         let rows = ["첫째 줄", "둘째 🙂", "셋째", "넷째 줄", "다섯째"];
@@ -138,16 +138,27 @@ mod tests {
             core.insert_text_in_header_footer_native(0, true, 0, index as _, 0, rows[index]).unwrap();
         }
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let mut reopened = open_document(&document.encode(format).unwrap()).unwrap();
             let owner = reopened.direct_page_header_footer(0, HeaderFooterKind::Header).unwrap().unwrap();
-            assert!(reopened.header_footer_form(0, owner).is_none(), "{format:?}");
             let view = reopened.header_footer_view(0, owner).expect("five rendered header lines");
             assert_eq!(view.text, rows.join("\r\n"));
             assert_eq!(view.style_fingerprints.len(), rows.len());
+            assert_eq!(reopened.header_footer_form(0, owner), Some(view.clone()), "{format:?}");
             assert!(reopened.header_footer_view(1, owner).is_none());
             assert!(reopened.header_footer_view(0, HeaderFooterAddress { control: usize::MAX, ..owner }).is_none());
             let evidence = reopened.header_footer_format_evidence(owner).unwrap();
             assert_eq!(evidence.styles, view.style_fingerprints);
+
+            // The fifth paragraph is edited through the form; the others keep text and format.
+            let end = rows[4].len();
+            reopened.replace_header_footer_form_text(0, owner, 4, end..end, " 끝").unwrap();
+            let edited = reopened.header_footer_form(0, owner).unwrap();
+            let mut expected = rows.map(str::to_owned);
+            expected[4].push_str(" 끝");
+            assert_eq!(edited.text, expected.join("\r\n"));
+            assert_eq!(edited.style_fingerprints[..4], view.style_fingerprints[..4]);
+            let saved = open_document(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.header_footer_form(0, owner).map(|form| form.text), Some(expected.join("\r\n")));
         }
 
         let mut pair = new_document(NewDocument::default()).unwrap();

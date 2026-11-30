@@ -204,6 +204,104 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
 
 기존 회귀로 다시 볼 표적: `recovery_store`의 스키마 1~5 시험 전체(읽기 호환과 동반 v4 레코드), `recovery_process_test.rs`, `recovery_manager.rs`·`recovery_prompt.rs` 시험, `auto_recovery::tests`의 기존 2건, `window_recovery_preferences.rs`의 복구 창 시험.
 
+## 5차 (화면 연결: 파일 메뉴 "원본에 암호 걸기")
+
+4차에 남긴 화면 연결을 구현했다. 시작 전에 통합 브랜치를 합쳤다(빨리 감기 `6db17e4fb`). 이번에도 빌드·시험은 실행하지 않았다.
+
+| 커밋 | 단계 | 내용 | 바꾼 파일 |
+| --- | --- | --- | --- |
+| `08243ac82` | 전환 사전 확인 | `RecoveryScopePin::conversion_check`는 아무것도 바꾸지 않는다. 고정 기록의 현재 단계를 읽어 `Converting`·`Protected`면 거절하고, 초안을 조사해 지울 평문 초안 수나 `DraftsRemain`을 돌려준다. 화면이 암호를 묻기 전에 막는 이유를 알리는 데 쓴다. 전환은 작성기를 멈춘 뒤 다시 조사한다 | `adapters/recovery_scope.rs` |
+| `f78dc7822` | 미리보기의 빈 후속 문서 | `Preview::convert_to_protected_original`은 새 문서 기본값으로 빈 문서를 먼저 만들고 전환한다. 성공하면 빈 문서를 저장된 상태로 보여 주고 파일 바인딩을 버린다. 초안 정리를 마치지 못한 경우도 성공으로 본다. 거절되면 빈 문서를 닫고 평문 문서를 그대로 둔다. 엔진이 이미 닫은 문서를 다시 닫지 않도록 `activate_document`의 화면 상태 초기화를 `show_document`로 떼어 냈다(동작 변화 없음). `Preview::recovery_scope_key`를 추가했다 | `preview.rs`, `preview/protected_conversion.rs`(신규) |
+| `dd99c429b` | 암호 대화상자 재사용 | `collect_original_password`는 암호 사본의 암호 쌍 대화상자를 원본용 문구("원본 암호", "암호 걸기")로 연다. 입력 검증은 같다 | `model_dialog.rs` |
+| `b57f23361` | 메뉴와 창 명령 | 메뉴 ID `ProtectOriginal = 1854`를 암호 사본(1851) 아래에 두고 `document_menu.rs`의 ID 시험 목록을 갱신했다. 창 명령 `protect_original`의 흐름은 아래와 같다. 한글 명령 대응표 B128에도 새 명령을 넣었다 | `document_menu.rs`, `window_menu_dispatch.rs`(1줄), `window.rs`(1줄: 구역 선택 보기의 독립 명령), `window_document_view.rs`(모듈 선언 2줄), `window_protected_original.rs`(신규), `hangul_command_map.rs` |
+
+새 ID 1854는 다음 번호와 겹치지 않는다.
+- `MenuCommand`의 기존 번호
+- 최근 문서 동적 대역 1600~1609
+- N019 예약 대역 2160~2185
+
+창 명령 `protect_original`의 흐름:
+1. 입력 조합 중이거나 AI 요청이 진행 중인지 확인한다.
+2. 읽기 전용 여부와 바인딩을 확인한다.
+3. 이 창의 자동 복구 저장소로 범위를 고정하고 `conversion_check`로 확인한다.
+4. 업무 정책 승인을 받는다(보호 원본 저장과 같은 경로).
+5. 확인 대화상자를 띄운다. 기본 단추는 "아니요"다.
+6. 암호 쌍을 받고 캡처가 그대로인지 다시 확인한다.
+7. 업무 정책 안에서 전환한다.
+8. 성공하면 다음 순서로 마무리한다.
+   - 평문 문서의 보기 상태를 저장하지 않고 버린다.
+   - 다른 탭이 있으면 이 탭을 닫는다.
+   - 보호 문서 열기 흐름(`show_protected_file_metadata`)으로 원본을 다시 연다.
+
+### 막히는 조건과 안내
+
+| 조건 | 확인 시점 | 안내 요지 |
+| --- | --- | --- |
+| 저장되지 않은 문서·형식 불일치 | 시작 | 저장된 HWP·HWPX 문서를 열라 |
+| 읽기 전용 참고 원본 탭 | 시작 | 암호를 걸 수 없다 |
+| 입력 조합 중 | 시작 | 암호 사본과 같이 조용히 무시한다 |
+| AI 요청 진행 중 | 시작 | 요청이 끝난 뒤 하라 |
+| 원본이 바뀌었거나 없음 | 원본 식별 | 원본을 다시 열어 확인하라 |
+| 자동 복구 폴더를 확인할 수 없음 | 범위 고정 | 평문 복구본이 남지 않는지 확인할 수 없어 걸지 않았다 |
+| 식별 없는 초안, 다른 업무 저장소에 있는 이 원본 초안(`DraftsRemain(n)`) | 사전 확인, 전환 | 개수를 알리고, 자동 복구본 관리에서 열어 저장하거나 지운 뒤 다시 하라. 다른 업무 창의 복구본은 그 창에서 정리하라 |
+| 다른 업무가 범위를 가짐(`Moved`) | 범위 고정 | 그 업무를 연 창에서 하라 |
+| 전환 중(`Converting`) | 사전 확인 | 다시 시작하면 디스크 원본을 확인해 마치거나 되돌린다 |
+| 이미 암호 원본(`Protected`) | 사전 확인 | 다시 열어 암호를 입력하라 |
+| 업무 정책 거절 | 승인, 쓰기 | 정책이 허용하지 않거나 업무 상태를 확인할 수 없다 |
+| 확인 암호 불일치 | 대화상자, 전환 | 대화상자가 먼저 막는다. 통과해도 원본은 그대로다 |
+| 디스크 거절 | 전환 | 파일 오류 문구와 함께 원본·복구본이 그대로라고 알린다 |
+| 저장 결과 미확인(`OutcomeUnknown`) | 전환 | 평문 문서와 복구본은 그대로다. 이 원본의 자동 복구 저장은 멈췄고, 재시작 때 판정한다 |
+| 초안 정리 미완(`Unsettled`) | 전환 뒤 | 남은 수를 알리고, 재시작 때 마저 정리한다 |
+
+### 5차에 작성한 시험
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_scope::tests::the_conversion_survey_attributes_drafts_by_original_identity
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native preview::protected_conversion::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native document_menu::tests::win32_menu_ids_match_only_genuine_menu_commands
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native hangul_command_map::tests
+```
+
+| 시험 | 확인 내용 |
+| --- | --- |
+| `the_conversion_survey_attributes_drafts_by_original_identity` (보강) | 사전 확인이 조사와 같은 초안 수와 `DraftsRemain`을 돌려준다. 전환이 시작된 뒤에는 같은 고정이든 새로 고정한 것이든 `Converting`이다 |
+| `a_converted_original_leaves_an_unchanged_blank_view_and_a_refusal_keeps_the_plain_view` (실행 파일, 신규) | 확인 암호 불일치나 다른 버전이면 평문 문서와 바인딩이 그대로다. 성공하면 바인딩 없는 저장된 빈 문서가 보이고, 초안 1개가 지워지고, 범위는 `Protected`가 되고, 원본은 보호 문서로 열린다 |
+| `win32_menu_ids_match_only_genuine_menu_commands` (갱신) | 1854가 실제 메뉴에 설치되고 `ProtectOriginal`로 해석된다 |
+| `hangul_command_map::tests` (기존) | B128의 새 명령이 설치된 메뉴 명령이다 |
+
+창 단위 데스크톱 시험은 작성하지 않았다. 세 대화상자를 차례로 대신 눌러 줄 구동기가 필요하다.
+- 확인 대화상자(MessageBox)
+- 암호 쌍 대화상자: 기존 `with_copy_password_driver`를 쓸 수 있다
+- 다시 열 때의 보호 문서 암호 대화상자
+
+다음 표적:
+- 성공하면 탭이 하나 줄고 보호 문서 정보 창이 뜬다.
+- `DraftsRemain`과 `Moved`의 안내가 뜬다.
+- 취소하면 아무것도 바뀌지 않는다.
+
+기존 회귀로 다시 볼 표적:
+- `preview` 시험 전체(`activate_document` 분리)
+- `window_tabs_test.rs`의 암호 사본 시험(같은 대화상자)
+- `window.rs`의 `section_selection_keeps_independent_menu_commands_available`
+- 파일 메뉴에서 ID를 찾는 `window_*_test.rs`(항목이 하나 늘었다)
+
+### 업무 Git 이력의 평문 버전 (사용자 결정 필요, 구현하지 않음)
+
+업무 작업 폴더의 문서는 저장할 때마다 업무 프로필의 문서 이력 저장소에 바이트가 버전으로 남는다. 이 저장소는 업무별 bare Git 저장소다(`document-history-gix`). 전환은 보호 원본 저장과 같은 경로를 쓰므로 이력에 새 버전을 남기지 않고, 이전 평문 버전도 지우지 않는다. 확인 대화상자는 원본이 업무 작업 폴더에 있을 때 이 점을 알린다.
+
+| 선택지 | 하는 일 | 장점 | 비용과 위험 |
+| --- | --- | --- | --- |
+| A. 그대로 둔다(현재) | 경고만 한다 | 이력 열람·비교 기능이 그대로다. 구현이 없다 | 이력 저장소를 읽을 수 있으면 평문을 본다 |
+| B. 전환 때 그 문서의 이력을 지운다 | 그 문서의 버전 참조를 지우고, 도달할 수 없는 객체를 정리한다(prune, repack) | 디스크의 이력에서 평문이 사라진다 | 버전이 팩 파일에 들어 있어 참조만 지우면 바이트가 남는다. 정리 중 중단을 재개할 기록이 필요하고, 다른 문서와 공유된 객체도 다뤄야 한다. 이미 만든 백업·동기화 사본은 지우지 못한다. 되돌릴 수 없다 |
+| C. 이력 버전을 같은 암호로 다시 쓴다 | 평문 버전마다 암호 사본으로 바꿔 넣는다 | 이력은 남고 평문은 사라진다 | 이력 열람·비교에 암호가 필요해지고 버전 형식이 바뀐다. 버전 수만큼 인코딩한다. B와 같은 객체 정리가 필요하다 |
+| D. 열람만 막는다 | 그 문서의 이력에 봉인 표시를 남기고, 화면에서 열람·비교·복원을 거절한다 | 구현이 작고 되돌릴 수 있다 | 바이트는 디스크에 남아, 화면 수준의 보호뿐이다 |
+| E. 전환 때 사용자가 고른다 | 확인 대화상자에서 A·B(또는 D)를 고른다 | 사용자 의도를 따른다 | 기본값과 문구를 정해야 하고, B를 고르면 B의 위험을 그대로 안는다 |
+
+정할 것:
+- 기본 동작: A·B·D 중 무엇으로 할지
+- B를 고른다면, 되돌릴 수 없는 삭제를 어떻게 확인받을지
+- 업무 작업 폴더 자체가 사용자의 Git 저장소인 경우(편집기가 관리하지 않음): 안내만 할지
+
 ## 못 끝낸 것
 
 R04:
@@ -216,10 +314,10 @@ R04:
 
 R05:
 
-- 평문 원본의 암호 원본 전환은 4차에 라이브러리·자동 복구·재시작 정리까지 구현했다. 남은 것:
-  - 화면 연결. 파일 메뉴에 원본에 암호를 거는 명령이 없다. 메뉴 ID, 창 명령, 기존 암호 입력 대화상자 재사용, 성공 뒤 탭을 닫고 보호 문서로 다시 여는 흐름이 필요하다. 메뉴 ID 대역과 창 셸(R12)은 다른 세션 소관이라 남겼다.
-  - 업무 Git 이력. 업무 루트의 문서는 이전 평문 버전이 Git 이력에 남고, 전환은 이를 지우지 않는다. 이력 삭제 정책을 정해야 한다.
-  - 식별 없는 초안(스키마 5 이하 기록, 제목 없는 문서, 원본 확인에 실패한 캡처)이 하나라도 있으면 전환을 막는다. 의도한 보수적 규칙이지만, 무엇을 정리해야 하는지 보여 주는 화면은 없다.
+- 평문 원본의 암호 원본 전환은 4차에 라이브러리·자동 복구·재시작 정리까지, 5차에 파일 메뉴 명령까지 구현했다. 남은 것:
+  - 업무 Git 이력. 업무 루트의 문서는 이전 평문 버전이 문서 이력 저장소에 남고, 전환은 이를 지우지 않는다. 확인 대화상자가 알리기만 한다. 사용자 결정이 필요해 구현하지 않았고, 선택지는 5차 절에 정리했다.
+  - 식별 없는 초안(스키마 5 이하 기록, 제목 없는 문서, 원본 확인에 실패한 캡처)이 하나라도 있으면 전환을 막는다. 의도한 보수적 규칙이다. 5차부터 막는 이유와 개수, 정리할 곳을 안내하지만, 어떤 초안이 막는지 목록으로 보여 주는 화면은 없다. 다른 업무 저장소의 초안은 그 업무 창에서만 보인다.
+  - 창 단위 데스크톱 시험. 세 대화상자를 대신 눌러 줄 구동기가 필요하다(5차 절).
   - 다른 프로세스가 복원하려고 점유한 초안도 정리 대상이면 지운다. 점유 확인을 하지 않는다.
   - 재시작 정리가 판정하지 못한 기록(`Unresolved`)은 원본을 되찾을 때까지 남고, 그 원본의 자동 복구 게시는 계속 거절된다. 기록을 손으로 정리하는 명령은 없다.
 - 웹 편집기와 범위 고정 이전 네이티브 바이너리는 고정 기록을 모르므로 [기존 판정](nr-17-r05-recovery-fence-product-scope.md)의 한계가 그대로다.
@@ -231,5 +329,17 @@ R05:
 - host에 어댑터 연관 함수를 새로 부르는 코드가 들어오면 컴파일은 되지만 경계가 다시 열린다. 같은 이름의 계약 메서드를 세 계약 중 하나에 추가해 부르면 된다.
 - 4차 충돌 가능 공유 파일: `adapters/recovery_store.rs`(스키마 6 상수·필드·읽기·쓰기, `draft_scopes`, 시험 1건), `recovery.rs`(캡처와 `source_scope`), `adapters/recovery_scope.rs`(전면 개정), `host.rs`(모듈 선언 4줄), `jueony.rs`(함수 1개), `lib.rs`(재공개 3줄), `auto_recovery.rs`(작업자·`RecoveryUpdate`·시작 정리), `profile_directory.rs`(`recovery_root`), `window_recovery_session.rs`(안내 2곳), `document_tab_session.rs`(1곳).
 - 4차에서 다른 브랜치가 새로 쓰면 컴파일되지 않는 것: `scope` 필드가 없는 `RecoverySnapshot` 리터럴, `RecoveryUpdate`를 빠짐없이 나누는 `match`(새 `OutOfScope` 갈래), 3차의 `RecoveryScopePin::check_protected_conversion`(이제 `conversion_survey`).
+- 5차 충돌 가능 공유 파일:
+  - `document_menu.rs`: 열거형 1줄과 주석, 파일 메뉴 1줄, ID 시험 목록 1줄
+  - `window_menu_dispatch.rs`: 1줄
+  - `window.rs`: 구역 선택 보기 독립 명령 목록 1줄
+  - `window_document_view.rs`: 모듈 선언 2줄
+  - `hangul_command_map.rs`: B128 세 줄
+  - `model_dialog.rs`: 함수와 상수 추가
+  - `preview.rs`: `activate_document` 분리, 모듈 선언 3줄
+  - `adapters/recovery_scope.rs`: 메서드 1개, 시험 보강
+- 5차에서 다른 브랜치가 주의할 것:
+  - 메뉴 ID 1854를 다른 명령에 쓰면 ID 시험이 깨진다.
+  - `activate_document`에 새 초기화 줄을 넣는 브랜치는 이제 `show_document`에 넣어야 한다. 그래야 전환 뒤 빈 문서에도 적용된다. 병합하면 두 함수의 경계에서 충돌이 날 수 있다.
 - 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

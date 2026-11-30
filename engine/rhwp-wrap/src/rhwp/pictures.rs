@@ -507,13 +507,18 @@ impl EngineDocument {
                 before.layout_only_fill_lines = after.layout_only_fill_lines;
                 before.hwpx_axis_shift = after.hwpx_axis_shift;
             }
-            if resized.common.width != width.0 || resized.common.height != height.0
-                || resized.image_attr.bin_data_id != asset_id || resized.img_dim != image_dimensions
-                || section_model_digest(&expected) != section_model_digest(&actual)
-                || document_resource_state(document) != resources
-                || other_section_state(document, section) != neighbors
-                || !fits_body_picture(core, address, (width, height), Some(&original.png))?
-            {
+            let model_checks = [
+                ("size", resized.common.width != width.0 || resized.common.height != height.0),
+                ("asset", resized.image_attr.bin_data_id != asset_id),
+                ("image_dimensions", resized.img_dim != image_dimensions),
+                ("section_model", section_model_digest(&expected) != section_model_digest(&actual)),
+                ("resources", document_resource_state(document) != resources),
+                ("other_sections", other_section_state(document, section) != neighbors),
+            ];
+            let failed: Vec<_> = model_checks.iter().filter(|(_, failed)| *failed).map(|(name, _)| *name).collect();
+            let visible = failed.is_empty() && fits_body_picture(core, address, (width, height), Some(&original.png))?;
+            if !visible {
+                trace_resize_rejection(&failed, &expected, &actual);
                 return Err(EditDocumentError::EditFailed);
             }
             Ok(())
@@ -731,6 +736,44 @@ fn reconstructed_section_matches(mut expected: Section, after: &Section, target:
 
 fn fits_body_layout(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
     fits_body_picture(core, address, size, None)
+}
+
+/// Opt-in diagnosis of a rejected inline PNG resize: set `RHWP_WRAP_TRACE_PICTURE_RESIZE`
+/// to print which post-edit check failed and, for a section model change, which
+/// paragraph fields differ. Nothing is printed otherwise.
+fn trace_resize_rejection(failed: &[&str], expected: &Section, actual: &Section) {
+    if std::env::var_os("RHWP_WRAP_TRACE_PICTURE_RESIZE").is_none() {
+        return;
+    }
+    if failed.is_empty() {
+        eprintln!("inline PNG resize rejected: the resized picture is not the single visible preview of the same PNG");
+        return;
+    }
+    eprintln!("inline PNG resize rejected: failed checks {failed:?}");
+    if !failed.contains(&"section_model") {
+        return;
+    }
+    let fields = |value: serde_json::Value| match value {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    if serde_json::to_value(&expected.section_def).ok() != serde_json::to_value(&actual.section_def).ok() {
+        eprintln!("  section_def differs");
+    }
+    if expected.paragraphs.len() != actual.paragraphs.len() {
+        eprintln!("  paragraph count {} -> {}", expected.paragraphs.len(), actual.paragraphs.len());
+    }
+    for (index, (before, after)) in expected.paragraphs.iter().zip(&actual.paragraphs).enumerate() {
+        let (before, after) = (
+            fields(serde_json::to_value(before).unwrap_or_default()),
+            fields(serde_json::to_value(after).unwrap_or_default()),
+        );
+        let differing: Vec<_> = before.iter().filter(|(key, value)| after.get(*key) != Some(*value))
+            .map(|(key, _)| key.as_str()).collect();
+        if !differing.is_empty() {
+            eprintln!("  paragraph {index} fields {differing:?}");
+        }
+    }
 }
 
 fn fits_body_picture(

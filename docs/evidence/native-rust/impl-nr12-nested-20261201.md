@@ -335,3 +335,34 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 깊이 2 이상 캡션 문구 바꾸기(1826·1834·1839·1832·1835·1840). 엔진의 기존 캡션 편집 증명(`replace_nested_caption_checked`, 증거 다이제스트)이 깊이 1의 조상 한 단계로 고정돼 있어 별도 엔진 작업이 필요하다.
 - 2쪽 이후에 있는 표를 쓰는 여러 쪽 시료.
 - 한글 2024 비교: 외부 환경 필요.
+
+## 시험 실패 수정: `table_nested.rs` 중첩 가로 병합·분할
+
+**대상 시험**
+
+- `engine/rhwp-wrap/tests/table_nested.rs::nested_horizontal_merge_and_split_preserve_unequal_tracks_and_outer_content`
+- 81행 `split_nested_table_cell(...).unwrap()`이 `UpdateFailed`로 실패했다.
+- 통합 담당이 `f17014f43`과 기준 `e9481b385` 모두에서 실패를 확인했다. 이 세션은 시험을 실행하지 않았다.
+
+**원인(코드·이력 근거, 실행 확인 전)**
+
+1. 이 시험은 2026-11-24(`08cf3a538`)에 작성된 뒤 바뀌지 않았다. HWPX로 연 문서에서 병합한 뒤 HWP와 HWPX로 각각 저장·재열기하고 분할한다. 첫 반복이 HWP다.
+2. 2026-11-26 `411cbf817`("Roll back nested HWP spans with reopen layout drift")이 실패하면 거절하는 검사를 넣었다. HWP로 연 문서의 중첩 표 병합·분할은 같은 형식 저장본을 다시 열어 실제 배치(`verify_split_page`)가 같을 때만 적용하고, 다르면 원복해 `UpdateFailed`를 낸다. 같은 커밋이 앱 시험 `native_nested_span_boundary.rs`를 "G132 시료에서도 HWP 편집이 원복된다"로 바꿨다.
+3. 2026-11-28 `a198f7661`("Preserve nested table spacing across native HWP span edits")이 바깥 표가 놓인 본문 문단의 행 간격을 보존해 HWP 편집을 다시 열었다. 다만 그 대상은 좁은 G132 모양뿐이다. 조건은 엔진 `nested_tac_spacing.rs`의 `outer_table`·`host_row`에 있다(구역 첫 문단의 `[구역 정의, 단 정의, 표]`, 글자처럼 취급하는 한 행 표, 빈 문자열). 앱 시험은 `g132_hwp_narrow_span_round_trips_with_one_history_entry`로 바뀌었다.
+4. 이 래퍼 시험의 HTML 붙여넣기 시료는 그 모양으로 만든 것이 아니다. 그래서 HWP 반복의 분할이 저장 재열기 배치 비교에서 원복될 수 있다. 계획 단계(`plan_nested_span`)였다면 `UnsupportedContent`가 나와야 하므로, `UpdateFailed`는 적용 단계 검증에서 난 거절과 맞는다.
+5. 판정: 원래 계약(HWP에서도 항상 적용)이 11-26 이후 바뀐 것이다. 결함이 아니라 의도된 거절로 보고, 엔진은 고치지 않았다.
+
+**시험 수정** (`2ab47160a`)
+
+- 분할 전에 `can_edit_nested_table_span(address, 0, 0, None)`이 참인지 단언한다. 거절이 계획이 아니라 적용 단계에서 났음을 고정한다.
+- HWPX: 분할 성공과 기존 단언(`assert_nested`)을 그대로 요구한다.
+- HWP: 둘 중 하나여야 한다.
+  - 성공하면 기존 단언을 요구한다.
+  - `UpdateFailed`이면 두 형식의 인코딩이 분할 전과 같아야 한다(원복·무변경). 이때 "HWP: split rolled back by the same-format reopen layout check"를 출력한다.
+- 그 밖의 오류나 HWPX 실패는 형식과 오류를 담아 실패한다.
+
+**통합 담당 확인 사항**
+
+- 다시 실행해 HWP 반복이 어느 분기로 갔는지(출력 줄) 기록해 달라.
+- HWPX 반복도 실패하면 위 추정과 다른 원인이다. 패닉 문구에 형식과 오류가 나오니 그대로 전해 주면 이어서 보겠다.
+- 범용 HTML 표 모양에서 HWP 중첩 분할을 실제로 적용하려면 `a198f7661`의 간격 보존 범위를 넓히는 엔진 작업이 필요하다. 이는 별도 범위다.

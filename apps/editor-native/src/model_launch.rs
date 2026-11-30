@@ -71,3 +71,10 @@ pub(crate) fn local_read_seed(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_read_seed(current, approval, payload)
 }
+
+/// A read range proposal on the local model chosen in the chat settings.
+pub(crate) fn local_read_range_proposal(
+    current: &jueony_editor_native::model_runtime::ChatModelSettings, consent: NetworkConsent, prompt: String,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_read_range_proposal(current, consent, prompt)
+}

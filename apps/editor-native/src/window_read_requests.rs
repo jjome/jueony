@@ -344,7 +344,7 @@ impl WindowState {
             let job = if let Some(key) = key {
                 crate::model_launch::chat_or_rewrite(selection, prompt, consent, key, None, true)
             } else {
-                ModelJob::spawn_local_read_range_proposal(&proof.scope.chat, consent, prompt)
+                crate::model_launch::local_read_range_proposal(&proof.scope.chat, consent, prompt)
             };
             job.map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };

@@ -40,6 +40,7 @@ mod outline_binding;
 mod pictures;
 mod section_break;
 mod objects;
+mod rectangle_fill;
 pub(super) mod page_number_position;
 pub(super) mod rectangle_fragment;
 mod preservation;

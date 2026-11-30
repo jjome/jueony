@@ -169,6 +169,41 @@ cargo test --manifest-path apps/editor/native-storage-tests/Cargo.toml
 
 1·2차 시험과 `file_storage`·`protected_file`로 옮긴 기존 보호 세션 시험 4건은 그대로다. 저장소 시험 크레이트의 Windows 실행은 이번이 처음이 될 수 있어, 대역 모양이 어긋나면 그 크레이트만 실패한다.
 
+## 4차 (평문 원본의 암호 원본 전환과 평문 복구본 정리)
+
+3차에 고정한 복구 저장소 범위 위에서, 3차 노트에 적은 순서(초안 스키마 → 전환 유스케이스 → 작성기 연결 → 재시작 정리)로 구현했다. 시작 전에 통합 브랜치를 합쳤고(`1e5482643`), 03:44 PC 비정상 종료 뒤 다시 합쳤다(`dc9108805`). 종료 직전 세 커밋은 그대로 남아 있었고 내용을 확인했다. 이번에도 빌드·시험은 실행하지 않았다.
+
+| 커밋 | 단계 | 내용 | 바꾼 파일 |
+| --- | --- | --- | --- |
+| `1a6e076fe` | 초안이 원본을 기록 | 복구 레코드 스키마 6: 원본 지문(`origin`) 뒤에 원본 식별(`RecoveryScopeKey`, 볼륨 일련번호+파일 ID) 32바이트를 다이제스트에 묶어 둔다. 바인딩이 확인된 캡처에서만 기록하고, 원본 지문이 없으면 식별도 쓰지 않는다. 스키마 1~5는 그대로 읽는다. `RecoveryStore::draft_scopes`가 초안마다 식별(또는 확인 실패 사유)을 스트리밍 검증으로 돌려준다. `DraftSnapshot::source_scope` 공개 | `adapters/recovery_store.rs`, `recovery.rs` |
+| `f47979270` | 고정 기록의 전환 단계 | 고정 기록 스키마 2: 단계(`Open`·`Converting`·`Protected`)와 전환 중 원본 경로를 함께 기록한다(스키마 1은 `Open`으로 읽음). `begin_conversion`(세대 올림·작성기 정지·경로 기록), `abort_conversion`, `finish_conversion`, `publish_if_current`는 `Open`에서만 게시. `conversion_survey`는 고정 저장소의 이 원본 초안만 정리 대상으로 고르고, 식별이 없거나 확인 실패한 초안과 다른 저장소의 이 원본 초안이 있으면 `DraftsRemain`. 다른 원본의 초안은 그대로 둔다. `pending_conversions`와 Windows용 `resume_protected_conversions` 추가 | `adapters/recovery_scope.rs`, `lib.rs` |
+| `c99e90fc4` | 전환 유스케이스 | `Jueony::convert_to_protected_original(version, 암호, 확인, &mut 고정)`. 순서: 확인 암호 → 고정 키와 바인딩 원본 일치 → `begin_conversion` → 조사(막히면 중단·기록 되돌림) → 암호 바이트를 `save_to_binding`으로 같은 경로에 검증 게시 → 평문 문서 닫기 → 고정 저장소의 이 원본 평문 초안 삭제 → `finish_conversion`. 게시 전 거절은 전환을 되돌리고 원본·문서·초안을 그대로 둔다. 읽기 확인 실패는 `OutcomeUnknown`으로 기록을 유지해 재시작 때 판정한다. 초안 삭제나 기록 완료가 실패하면 `Unsettled`로 기록을 유지한다 | `host_protected_conversion.rs`(신규), `host.rs`, `jueony.rs`, `lib.rs` |
+| `2241b2889` | 작성기 연결 | 자동 복구 작업자가 원본 식별이 있는 초안을 `RecoveryScopePin::pin` 뒤 `publish_if_current` 안에서만 게시한다. 거절되면 `RecoveryUpdate::OutOfScope`로 알리고 창(활성·보관 탭)이 이유별 안내를 띄운다: 다른 업무 창이 범위를 가진 경우, 전환 중이거나 끝난 경우 | `auto_recovery.rs`, `profile_directory.rs`(`recovery_root`), `window_recovery_session.rs`, `document_tab_session.rs` |
+| `8fa45831a` | 재시작 정리 | 창 시작의 복구 선택 전에 `settle_protected_conversions`가 중단된 전환을 정리한다. 디스크 원본이 같은 식별의 암호 원본이면 고정 저장소의 평문 초안을 지우고 완료, 평문이면 전환 되돌림, 원본을 찾거나 식별할 수 없으면 기록과 초안을 그대로 두고 안내한다 | `auto_recovery.rs`, `window_recovery_session.rs` |
+
+순서를 이렇게 둔 이유는 [기존 판정](nr-17-r05-protected-recovery-transition-2df1ec6fe.md)과 같다. 초안을 먼저 지우면 게시 실패 때 마지막 초안을 잃고, 기록 없이 게시하면 중간 종료 때 암호 원본과 평문 초안이 함께 남는다. 이번 구현은 전환 기록을 게시 전에 남기고, 재시작 때 디스크의 원본 식별과 바이트로만 판정하며, 판정할 수 없으면 아무것도 지우지 않는다.
+
+### 4차에 작성한 시험
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_store::tests::scope_schema_records_the_original_identity_only_with_an_origin_in_both_formats
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_scope::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib host::protected_conversion::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native auto_recovery::tests
+```
+
+| 시험 | 확인 내용 |
+| --- | --- |
+| `scope_schema_records_the_original_identity_only_with_an_origin_in_both_formats` | 양형식 스키마 6 기록·재읽기, 원본 지문 없는 초안은 식별 미기록, `draft_scopes` 목록, 식별 바이트 변조 시 `Corrupt` |
+| `conversion_phases_refuse_writers_and_outlive_the_pin_that_set_them` | 전환 시작 뒤 이전 작성기 `Retired`, 새로 고정해도 `Converting`과 원본 경로 유지, 중복 시작·상대 경로 거절, 되돌림 뒤 게시 재개, 완료 뒤 `Protected` |
+| `the_conversion_survey_attributes_drafts_by_original_identity` | 다른 원본 초안은 무시, 다른 저장소의 이 원본 초안·식별 없는 초안은 차단, 전환 중에만 삭제, 이미 지워진 초안은 성공으로 셈 |
+| `a_restart_settles_interrupted_conversions_from_the_original_on_disk_in_both_formats` (Windows) | 같은 파일 ID의 암호 원본은 완료·초안 삭제, 평문 원본은 되돌림, 없는 원본은 그대로, 식별 없는 초안 보존 |
+| `a_plain_original_becomes_protected_only_after_every_check_and_loses_its_plain_drafts_in_both_formats` (Windows) | 확인 암호 불일치·다른 원본 고정·식별 없는 초안·공유 잠금에서 원본·초안·문서 그대로, 성공 시 암호 원본(첫 쪽 글자 일치, 일반 열기는 보호 문서로 분기), 평문 초안 삭제, 문서 닫힘, 이후 작성기 `Protected` |
+| `a_saved_original_publishes_drafts_only_in_its_pinned_recovery_store` (Windows, 실행 파일) | 고정한 업무 저장소에는 게시, 다른 저장소의 창은 `OutOfScope(Moved)`이고 그 저장소에 초안 없음 |
+| `startup_keeps_drafts_and_warns_when_an_interrupted_conversion_cannot_be_settled` (Windows, 실행 파일) | 기록 없음·평문 원본은 조용히 정리, 원본이 없으면 안내 |
+
+기존 회귀로 다시 볼 표적: `recovery_store`의 스키마 1~5 시험 전체(읽기 호환과 동반 v4 레코드), `recovery_process_test.rs`, `recovery_manager.rs`·`recovery_prompt.rs` 시험, `auto_recovery::tests`의 기존 2건, `window_recovery_preferences.rs`의 복구 창 시험.
+
 ## 못 끝낸 것
 
 R04:
@@ -181,7 +216,12 @@ R04:
 
 R05:
 
-- 평문 원본을 같은 경로의 암호 원본으로 바꾸는 저장과 평문 복구본 정리. 범위 고정과 전환 판정은 만들었지만, (1) 초안 레코드에 원본 식별이 없어 고정 저장소 안에서도 이 원본의 초안만 골라 지울 수 없고, (2) 자동 복구 작성기(`auto_recovery.rs`)와 창 캡처가 아직 `publish_if_current`를 쓰지 않는다. (2)를 연결하면 같은 원본을 다른 업무 창에서 열 때 둘째 창의 초안 게시가 거절되어 사용자 안내가 필요하다. 다음 순서는 초안 스키마에 `RecoveryScopeKey` 추가 → 작성기 연결과 안내 → 전환 유스케이스(고정·세대 올림·판정·암호 인코딩·`save_to_binding`·해당 초안 정리)다.
+- 평문 원본의 암호 원본 전환은 4차에 라이브러리·자동 복구·재시작 정리까지 구현했다. 남은 것:
+  - 화면 연결. 파일 메뉴에 원본에 암호를 거는 명령이 없다. 메뉴 ID, 창 명령, 기존 암호 입력 대화상자 재사용, 성공 뒤 탭을 닫고 보호 문서로 다시 여는 흐름이 필요하다. 메뉴 ID 대역과 창 셸(R12)은 다른 세션 소관이라 남겼다.
+  - 업무 Git 이력. 업무 루트의 문서는 이전 평문 버전이 Git 이력에 남고, 전환은 이를 지우지 않는다. 이력 삭제 정책을 정해야 한다.
+  - 식별 없는 초안(스키마 5 이하 기록, 제목 없는 문서, 원본 확인에 실패한 캡처)이 하나라도 있으면 전환을 막는다. 의도한 보수적 규칙이지만, 무엇을 정리해야 하는지 보여 주는 화면은 없다.
+  - 다른 프로세스가 복원하려고 점유한 초안도 정리 대상이면 지운다. 점유 확인을 하지 않는다.
+  - 재시작 정리가 판정하지 못한 기록(`Unresolved`)은 원본을 되찾을 때까지 남고, 그 원본의 자동 복구 게시는 계속 거절된다. 기록을 손으로 정리하는 명령은 없다.
 - 웹 편집기와 범위 고정 이전 네이티브 바이너리는 고정 기록을 모르므로 [기존 판정](nr-17-r05-recovery-fence-product-scope.md)의 한계가 그대로다.
 
 ## 통합 때 볼 것
@@ -189,5 +229,7 @@ R05:
 - 3차 충돌 가능 공유 파일: `host.rs`(호출 60여 곳을 `self.engine().…`으로, 사본 저장 5곳, 이력 복원, `engine()` 접근자, `recovery_scope_key`), `domain/services/editing.rs`(`engine()` 접근자, 끝부분 서비스 5곳), `domain/services/character_style_definition.rs`(4곳), `domain/services/recipe_extension_edits.rs`(1곳), `contracts.rs`(모듈 선언 2묶음), `adapters/rhwp_wrap.rs`(모듈 선언), `adapters/engine_calls.rs`, `adapters/file_storage.rs`(보호 세션 약 560줄 이동, 접근자 3개), `lib.rs`(모듈 선언·재공개), `jueony.rs`(함수 2개), `png_placement_recording.rs`, `host_character_style_definition.rs`, `apps/editor/src-tauri/src/storage.rs`(함수 1개), `apps/editor/native-storage-tests/lib.rs`.
 - 다른 브랜치가 새로 쓰면 컴파일되지 않는 것: `file_storage::{ProtectedFileOpen, …}` 같은 보호 세션 경로(이제 `protected_file`, crate 루트 재공개는 그대로), 어댑터의 `InlinePngPlacementProof`(이제 `crate::contracts`), 보호 세션 코드 안의 `FileBinding` 비공개 필드 접근.
 - host에 어댑터 연관 함수를 새로 부르는 코드가 들어오면 컴파일은 되지만 경계가 다시 열린다. 같은 이름의 계약 메서드를 세 계약 중 하나에 추가해 부르면 된다.
+- 4차 충돌 가능 공유 파일: `adapters/recovery_store.rs`(스키마 6 상수·필드·읽기·쓰기, `draft_scopes`, 시험 1건), `recovery.rs`(캡처와 `source_scope`), `adapters/recovery_scope.rs`(전면 개정), `host.rs`(모듈 선언 4줄), `jueony.rs`(함수 1개), `lib.rs`(재공개 3줄), `auto_recovery.rs`(작업자·`RecoveryUpdate`·시작 정리), `profile_directory.rs`(`recovery_root`), `window_recovery_session.rs`(안내 2곳), `document_tab_session.rs`(1곳).
+- 4차에서 다른 브랜치가 새로 쓰면 컴파일되지 않는 것: `scope` 필드가 없는 `RecoverySnapshot` 리터럴, `RecoveryUpdate`를 빠짐없이 나누는 `match`(새 `OutOfScope` 갈래), 3차의 `RecoveryScopePin::check_protected_conversion`(이제 `conversion_survey`).
 - 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

@@ -676,9 +676,9 @@ pub enum SpanGridEdit {
     InsertRow { index: u16 },
     /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
     DeleteRow { row: u16, empty_only: bool },
-    /// Insert a blank column that becomes column `index`. HWP documents only.
+    /// Insert a blank column that becomes column `index`. HWPX keeps every surviving paragraph ID.
     InsertColumn { index: u16 },
-    /// Delete one column. HWP documents only.
+    /// Delete one column. With `empty_only`, every removed cell must be blank and the last column is kept.
     DeleteColumn { column: u16, empty_only: bool },
 }
 
@@ -1817,6 +1817,13 @@ impl Document {
     /// Read two to four fully rendered paragraphs of a direct form story.
     pub fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
         self.inner.header_footer_form(page, address)
+    }
+
+    /// Read two to eight fully rendered single-line plain paragraphs of the
+    /// page's header or footer, with each paragraph's stored style identity.
+    /// The view is read-only; editing keeps the four-paragraph form limit.
+    pub fn header_footer_view(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        self.inner.header_footer_view(page, address)
     }
 
     /// Inventory plain body paragraphs and all direct story declarations in a single section.

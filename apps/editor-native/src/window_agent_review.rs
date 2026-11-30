@@ -1535,7 +1535,7 @@ impl WindowState {
         };
         let original_focus = unsafe { GetFocus() };
         let accepted = confirm_structured_agent_edit(
-            hwnd, self.model_session.review_structure_kind(id), &comparison.before, &comparison.after);
+            hwnd, self.model_session.review_outline(id), &comparison.before, &comparison.after);
         let declined = matches!(&accepted, Ok(false));
         restore_review_focus(hwnd, original_focus);
 

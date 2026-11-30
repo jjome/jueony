@@ -472,6 +472,158 @@ fn r11_macro_library_drafts_are_reviewed_through_the_drafts_boundary() {
     assert!(drafts::review(drafts::BasicDraft::Plan, &plan).unwrap().text().ends_with("계획 · 제목: 계획 / 목적: 목적 / 일정: 12월"));
 }
 
+struct LinkedDefinitions {
+    _scratch: tempfile::TempDir,
+    workspace: WorkspaceId,
+    definitions: std::path::PathBuf,
+    macros: MacroStore,
+    store: BusinessTemplateStore,
+    forms: std::path::PathBuf,
+}
+
+impl LinkedDefinitions {
+    fn new() -> Self {
+        let scratch = tempfile::tempdir().unwrap();
+        let definitions = scratch.path().join("definitions");
+        let templates = scratch.path().join("templates");
+        let forms = scratch.path().join("forms");
+        for directory in [&definitions, &templates, &forms] {
+            fs::create_dir(directory).unwrap();
+        }
+        let workspace = new_workspace(scratch.path(), "합성 업무");
+        let macros = MacroStore::open(&definitions).unwrap();
+        let store = BusinessTemplateStore::open(&templates).unwrap();
+        Self { _scratch: scratch, workspace, definitions, macros, store, forms }
+    }
+
+    fn snapshot(&self) -> std::path::PathBuf {
+        self.definitions.join(format!("macro-definitions-{}.json", self.workspace.get()))
+    }
+
+    fn link(&self, name: &str, extension: &str, rows: &[&str]) -> std::path::PathBuf {
+        let path = self.forms.join(format!("{name}.{extension}"));
+        write_form(&path, rows);
+        let definition = self.macros.save(self.workspace, name, "DEPT", "${department}").unwrap();
+        let (form, binding) = form_link::inspect_candidate(path.clone()).unwrap();
+        self.macros.set_local_template(self.workspace, &definition, Some((&form, &binding))).unwrap();
+        path
+    }
+
+    fn linked(&self, name: &str) -> Option<crate::business_form::LocalBusinessFormBinding> {
+        self.macros.list(self.workspace).unwrap().into_iter()
+            .find(|definition| definition.name() == name)
+            .and_then(|definition| definition.local_template().cloned())
+    }
+}
+
+#[test]
+fn r11_macro_definition_forms_merge_into_templates_without_writing_definitions() {
+    for (_, extension) in FORMATS {
+        let setup = LinkedDefinitions::new();
+        let workspace = setup.workspace;
+        setup.link("가 공문", extension, &["{{기관명}} 안내", "담당 {{담당자}}"]);
+        setup.link("나 치환", extension, &["부서: DEPT"]);
+        let replaced = setup.link("다 교체", extension, &["{{기관명}}"]);
+        setup.link("라 중복", extension, &["{{기관명}} 알림"]);
+        setup.macros.save(workspace, "마 연결 없음", "원문", "유지").unwrap();
+        let other = setup.forms.join(format!("other.{extension}"));
+        write_form(&other, &["다른 {{기관명}}"]);
+        setup.store.register(workspace, &TemplateLabel {
+            name: "라 중복".to_owned(), agency: String::new(), kind: BusinessTemplateKind::Other,
+        }, &InspectedForm::open(other).unwrap()).unwrap();
+        let retired = setup.forms.join(format!("retired.{extension}"));
+        fs::rename(&replaced, &retired).unwrap();
+        fs::copy(&retired, &replaced).unwrap();
+        let definitions = fs::read(setup.snapshot()).unwrap();
+        let links: Vec<_> = ["가 공문", "나 치환", "다 교체", "라 중복"].map(|name| setup.linked(name)).into();
+
+        let import = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        let rows: Vec<_> = import.rows().iter().map(|row| (row.name.as_str(), row.outcome.clone())).collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0], ("가 공문", MacroFormOutcome::Ready { fields: 2 }));
+        assert!(matches!(&rows[1], ("나 치환", MacroFormOutcome::NoFields(_))));
+        assert_eq!(rows[2], ("다 교체", MacroFormOutcome::ChangedForm));
+        assert_eq!(rows[3], ("라 중복", MacroFormOutcome::NameInUse));
+        assert_eq!(import.ready(), 1);
+        assert_eq!(fs::read(setup.snapshot()).unwrap(), definitions);
+
+        let imported = setup.store.merge_macro_forms(&setup.macros, &import).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!((imported[0].name(), imported[0].agency(), imported[0].kind()), ("가 공문", "", BusinessTemplateKind::Other));
+        assert_eq!(Some(imported[0].form()), links[0].as_ref());
+        assert_eq!(imported[0].fields().iter().map(TemplateField::name).collect::<Vec<_>>(), ["기관명", "담당자"]);
+        assert!(imported[0].open_form().is_ok());
+        assert_eq!(fs::read(setup.snapshot()).unwrap(), definitions);
+        let after: Vec<_> = ["가 공문", "나 치환", "다 교체", "라 중복"].map(|name| setup.linked(name)).into();
+        assert_eq!(after, links);
+
+        // Running the import again adds nothing.
+        let again = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        assert_eq!(again.rows()[0].outcome, MacroFormOutcome::AlreadyListed);
+        assert_eq!(again.ready(), 0);
+        assert!(setup.store.merge_macro_forms(&setup.macros, &again).unwrap().is_empty());
+        assert_eq!(setup.store.list(workspace).unwrap().len(), 2);
+
+        // An import reviewed before the definitions changed is refused as a whole.
+        // Putting the original file back restores the reviewed link.
+        fs::remove_file(&replaced).unwrap();
+        fs::rename(&retired, &replaced).unwrap();
+        let reviewed = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        assert_eq!(reviewed.rows()[2].outcome, MacroFormOutcome::Ready { fields: 1 });
+        setup.macros.save(workspace, "바 새 정의", "원문", "유지").unwrap();
+        assert!(matches!(
+            setup.store.merge_macro_forms(&setup.macros, &reviewed), Err(BusinessTemplateError::ChangedMacroDefinitions)
+        ));
+        assert_eq!(setup.store.list(workspace).unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn r11_macro_definition_forms_move_after_keeping_a_copy_of_the_definition_file() {
+    for (_, extension) in FORMATS {
+        let setup = LinkedDefinitions::new();
+        let workspace = setup.workspace;
+        setup.link("가 공문", extension, &["{{기관명}} 안내", "담당 {{담당자}}"]);
+        setup.link("나 치환", extension, &["부서: DEPT"]);
+        let moved_link = setup.linked("가 공문").unwrap();
+        let kept_link = setup.linked("나 치환");
+        let definitions = fs::read(setup.snapshot()).unwrap();
+
+        let import = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        let moved = setup.store.move_macro_forms(&setup.macros, &setup.definitions, &import).unwrap();
+        assert_eq!(moved.imported.len(), 1);
+        assert_eq!(moved.imported[0].form(), &moved_link);
+        assert_eq!(moved.detached, ["가 공문"]);
+        assert!(moved.kept.is_empty());
+        let backup = moved.backup.unwrap();
+        assert!(backup.file_name().unwrap().to_string_lossy()
+            .ends_with(&format!("{}.macro-definitions-backup-1.json", workspace.get())));
+        assert_eq!(fs::read(&backup).unwrap(), definitions);
+        assert_eq!(setup.linked("가 공문"), None);
+        assert_eq!(setup.linked("나 치환"), kept_link);
+        assert!(setup.store.list(workspace).unwrap()[0].open_form().is_ok());
+
+        // The released definition no longer offers a form, so nothing is moved or copied again.
+        let again = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        assert_eq!(again.ready(), 0);
+        assert!(setup.store.move_macro_forms(&setup.macros, &setup.definitions, &again).unwrap().backup.is_none());
+
+        // A plan reviewed before the definitions changed writes no copy and releases nothing.
+        setup.link("다 새 공문", extension, &["{{제목}}"]);
+        let reviewed = MacroFormImport::preview(&setup.store, &setup.macros, workspace).unwrap();
+        assert_eq!(reviewed.ready(), 1);
+        setup.macros.save(workspace, "라 새 정의", "원문", "유지").unwrap();
+        assert!(matches!(
+            setup.store.move_macro_forms(&setup.macros, &setup.definitions, &reviewed),
+            Err(BusinessTemplateError::ChangedMacroDefinitions)
+        ));
+        assert!(setup.linked("다 새 공문").is_some());
+        let backups = fs::read_dir(setup.store.directory()).unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().contains("macro-definitions-backup")).count();
+        assert_eq!(backups, 1);
+    }
+}
+
 #[test]
 fn n040_template_kinds_are_read_only_from_their_exact_labels() {
     for kind in BusinessTemplateKind::ALL {

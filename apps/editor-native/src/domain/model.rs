@@ -515,9 +515,9 @@ pub enum MergedTableEdit {
     InsertRow { index: u16 },
     /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
     DeleteRow { row: u16, empty_only: bool },
-    /// Insert a blank column that becomes column `index`. HWP documents only.
+    /// Insert a blank column that becomes column `index`. HWPX keeps every surviving paragraph ID.
     InsertColumn { index: u16 },
-    /// Delete one column. HWP documents only.
+    /// Delete one column. With `empty_only`, every removed cell must be blank and the last column is kept.
     DeleteColumn { column: u16, empty_only: bool },
 }
 

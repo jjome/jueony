@@ -289,7 +289,7 @@ mod tests {
             selected_picture_pair: None,
             selected_direct_objects: None,
             selected_equation: None,
-            selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[],
+            selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[], selected_object_bounds: &[],
             selected_text_box: None,
             text_box_caret: None,
             text_box_caret_painted: None,

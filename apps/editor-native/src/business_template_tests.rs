@@ -438,6 +438,41 @@ fn r11_macro_definition_form_copy_is_built_through_the_form_copy_boundary() {
 }
 
 #[test]
+fn r11_macro_library_drafts_are_reviewed_through_the_drafts_boundary() {
+    let mut values = BTreeMap::from([
+        ("title".to_owned(), "제목".to_owned()),
+        ("recipient".to_owned(), "수신처".to_owned()),
+        ("request".to_owned(), "검토 요청".to_owned()),
+        ("enclosure".to_owned(), "점검표".to_owned()),
+    ]);
+    let review = drafts::review(drafts::BasicDraft::OfficialLetter, &values).unwrap();
+    let expected = format!(
+        "{}\n공문 · 제목: 제목 / 수신: 수신처 / 요청: 검토 요청 / 붙임: 점검표", drafts::BasicDraft::NOTICE,
+    );
+    assert_eq!(review.text(), expected);
+
+    let scratch = tempfile::tempdir().unwrap();
+    let target = scratch.path().join("draft.hwpx");
+    let mut approved = review.approve();
+    assert_eq!(approved.save_new_file(target.clone()).unwrap().format, DocumentFormat::Hwpx);
+    let mut reopened = crate::open();
+    let version = reopened.open_file(target).unwrap();
+    let saved = [0, 1].map(|index| reopened.paragraph(version, Paragraph { section: 0, index }).unwrap().to_owned());
+    assert_eq!(saved.join("\n"), expected);
+
+    values.remove("request");
+    assert_eq!(
+        drafts::review(drafts::BasicDraft::OfficialLetter, &values).err(),
+        Some(crate::macro_replay::ReplayError::InvalidVariable("request".to_owned())),
+    );
+    let plan = BTreeMap::from([
+        ("title".to_owned(), "계획".to_owned()), ("purpose".to_owned(), "목적".to_owned()),
+        ("schedule".to_owned(), "12월".to_owned()),
+    ]);
+    assert!(drafts::review(drafts::BasicDraft::Plan, &plan).unwrap().text().ends_with("계획 · 제목: 계획 / 목적: 목적 / 일정: 12월"));
+}
+
+#[test]
 fn n040_template_kinds_are_read_only_from_their_exact_labels() {
     for kind in BusinessTemplateKind::ALL {
         assert_eq!(BusinessTemplateKind::parse_label(&format!(" {} ", kind.label())), Some(kind));

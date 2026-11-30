@@ -7913,19 +7913,16 @@ impl WindowState {
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::BasicDraft(kind) => {
-                    use jueony_editor_native::{DocumentFormat, business_form::BasicDraft};
+                    use jueony_editor_native::{DocumentFormat, business_template::drafts};
                     let Some(input) = read_basic_draft_variables(hwnd, kind)?
                         else { return Ok(None) };
-                    let review = kind.preview(&input.variables)
+                    let review = drafts::review(kind, &input.variables)
                         .map_err(|error| match error {
                             jueony_editor_native::macro_replay::ReplayError::InvalidVariable(name) =>
                                 format!("필수 변수 {name}의 값을 확인하세요."),
                             _ => "기본 초안을 준비할 수 없습니다.".into(),
                         })?;
-                    let text = review.paragraph(jueony_editor_native::Paragraph { section: 0, index: 1 })
-                        .map_err(|_| "기본 초안 본문을 읽을 수 없습니다.")?;
-                    let rendered = format!("{}\n{text}", BasicDraft::NOTICE);
-                    if !confirm_form_copy(hwnd, "", &rendered)? {
+                    if !confirm_form_copy(hwnd, "", review.text())? {
                         return Ok(None);
                     }
                     let Some(output) = file_dialog::save_new_document(hwnd, DocumentFormat::Hwpx)

@@ -1,0 +1,96 @@
+# NR-23 기관 양식(N040)과 매크로·업무 템플릿 경계(R11) 구현 기록
+
+2026-12-01 · 브랜치 `claude/nr23-forms-0ef9e6` · 기준 `e9481b385` · [업무 템플릿 계약](../../../apps/editor-native/.dosa/business_template.md)
+
+이번 작업은 구현만 했다. `cargo` 빌드·체크·시험과 Windows 실행은 하지 않았다. 아래 시험은 기존 시험 형식으로 작성만 했고, 합본 빌드에서 처음 실행한다. 함수 시그니처와 타입은 저장소 코드를 읽어 맞췄다.
+
+## N040 기관별 공식 양식·공문 업무 흐름
+
+### 사용자 동작
+
+**업무 → 기관 양식 업무 템플릿...**(메뉴 ID 1960)을 열면 현재 업무에 등록한 기관 양식 목록이 나온다.
+
+1. **새 양식 등록**: `{{항목}}`·`{{본문:항목}}`이 있는 HWP·HWPX 파일을 고르고 이름·기관·문서 종류(공문·계획·결과 보고·기타)를 입력한다. 찾은 항목 목록을 보여 주고 확인을 받은 뒤 등록한다. 파일은 복사하지 않고 위치와 바이트 지문만 기억한다.
+2. **기관 기본값 편집**: 기관명·부서·담당자·연락처처럼 매번 같은 일반 항목 값을 `항목=값` 줄로 저장한다. 서술형 항목과 양식에 없는 항목은 저장하지 않는다.
+3. **채워서 사본 저장 / 채워서 새 탭에 열기**: 기본값이 미리 들어간 입력 창에서 나머지 값을 채운다. 빈 서술형 항목은 기존 로컬 모델 제안으로 이어진다.
+4. **검토**: 한 화면에 템플릿·기관·종류·원본 파일·저장 형식·결과 지문, 항목별 값과 출처(기본값 / 기본값 수정 / 직접 입력), 양식 검사(빈 값·남은 자리표식·반영 안 된 입력), 입력 전 양식과 사본에 들어갈 본문을 나란히 보여 준다. 검사에 걸리면 승인 창을 열지 않고 목록으로 돌아가 이유를 표시한다.
+5. **저장**: 승인하면 원본과 같은 형식의 새 파일로만 저장하고 새 탭에서 연다. 기존 파일, 원본 자리, 다른 형식은 거절한다. 같은 템플릿과 값이면 결과 지문이 같다.
+6. **업무 템플릿 저장**: 사본을 저장한 뒤 이번 값이 기본값을 바꾸면(처음이면 일반 항목 전체) 기본값 저장을 한 번 묻고, 저장 전에 줄 단위로 고칠 수 있게 한다.
+7. **등록 원본 읽기 전용 열기 / 양식 다시 연결 / 이름·기관·종류 / 템플릿 삭제 / 합성 연습 양식 만들기**.
+
+원본이 같은 바이트의 다른 파일로 바뀌거나, 고쳐지거나, 없어지거나, 항목 목록이 달라지면 채우기·원본 보기를 막고 **양식 다시 연결**을 안내한다. 목록을 연 뒤 업무·개정·문서 탭이 바뀌면 동작을 멈추고, 목록과 사본 게시는 업무 상태를 고정한 잠금 안에서 쓴다. 업무 템플릿 목록은 업무마다 `BusinessTemplates/business-templates-<업무 ID>.json`에 따로 두며 기존 매크로 정의 파일을 건드리지 않는다.
+
+### 바꾼 파일
+
+새 파일: `apps/editor-native/src/business_template.rs`, `business_template_store.rs`, `business_template_review.rs`, `business_template_sample.rs`, `business_template_tests.rs`, `business_template_dialog.rs`, `window_business_templates.rs`, `window_business_templates_test.rs`, `apps/editor-native/.dosa/business_template.md`.
+
+기존 파일(줄 추가 위주):
+
+- `lib.rs`: `pub mod business_template;`
+- `business_form.rs`·`business_form_fields.rs`: `BodyFormFields::field_names`·`prefilled_value_lines`, `valid_form_field_name`·`valid_form_field_value`. 자리표식 이름 검사를 `valid_form_field_name`으로 옮겼다(규칙 동일).
+- `window_body_form_fields.rs`: 다른 흐름에서 연 양식으로 로컬 제안을 시작하는 `start_body_form_suggestions`.
+- `model_dialog.rs`: 검토 창 `confirm_business_template_copy`, 제목 상수 `BUSINESS_TEMPLATE_REVIEW_TITLE`.
+- `profile_directory.rs`: `ProfileArea::BusinessTemplates`.
+- `document_menu.rs`: `MenuCommand::BusinessTemplates = 1960`과 업무 메뉴 한 줄.
+- `window.rs`: `mod window_business_templates;`, `FileCommand::BusinessTemplates`, 명령 분기 두 줄, `independent_section_selection_menu` 목록에 한 단어.
+
+### 작성한 시험(합본 빌드 실행 표적)
+
+| 시험 | 내용 |
+| --- | --- |
+| `business_template::tests::n040_synthetic_official_letter_declares_plain_and_narrative_fields_in_both_formats` | 합성 공문의 항목 10개·서술형 1개, 새 파일 저장·기존 파일 거절·재열기 |
+| `business_template::tests::n040_template_registers_prefills_reviews_and_saves_a_copy_in_both_formats` | 등록·이름 충돌·기본값 검증·다른 업무 격리·미리 채움·검토표 출처·결과 지문 재현·기본값 제안·사본 저장·원본 보존 |
+| `business_template::tests::n040_changed_replaced_or_missing_form_is_refused_until_it_is_linked_again` | 같은 바이트 교체·삭제·수정 거절, 다시 연결과 기본값 정리, 낡은 목록 거절, 항목 목록 불일치 |
+| `business_template::tests::n040_template_kinds_are_read_only_from_their_exact_labels` | 문서 종류 입력 해석 |
+| `business_template_dialog::tests::n040_template_dialogs_refuse_a_missing_owner`, `n040_template_dialog_templates_are_dword_aligned_and_count_their_controls` | 소유 창 검사, 대화상자 템플릿 정렬 |
+| `window_business_templates::tests::native_business_template_registers_prefills_reviews_and_saves_both_formats` (`native-isolated-desktop-tests`, `#[ignore]`) | 실제 메뉴로 HWP 파일 등록·HWPX 합성 양식 생성 등록, 기본값 저장, 미리 채움 확인, 검토 승인·사본 저장·새 탭·재열기, 바뀐 기본값 저장 제안, 검토 취소 무출력, 같은 바이트 교체 차단·다시 연결, 삭제 후 파일 보존, 기존 미저장 탭 보존 |
+
+### 못 끝낸 것과 이유
+
+- **외부 자료 필요**: 실제 기관의 공식 양식 원본과 사용 조건이 저장소에 없다. 실제 양식을 받아 등록하는 경로와 첫 줄에 "합성 연습 양식 · 실제 기관 서식이 아닙니다"를 적은 합성 공문만 만들었다. 실제 기관 양식으로의 검수는 양식 원본을 받은 뒤에 한다.
+- 결재(전자결재 시스템 연동)와 공식 보존소 제출은 기관 시스템과 계정이 필요해 구현하지 않았다. 기존 검토 ZIP 저장·보관과 붙임 흐름은 그대로 쓸 수 있다.
+- 채운 사본의 새 탭 열기와 로컬 제안 경로는 Win32 시험에 넣지 않았다(기존 양식 항목 채우기 시험이 같은 경로를 다룬다).
+- 한글 2024 독립 비교, 빌드·실행 검증은 하지 않았다.
+
+## R11 매크로와 업무 템플릿 경계 분리
+
+### 사용자 동작
+
+사용자가 보는 동작은 바뀌지 않는다. 업무 반복 치환 정의 창의 **열린 양식 사본 / 파일 사본 / 등록 양식 / 머리말·꼬리말 사본 / 기본 초안**과 정의에 연결한 양식이 모두 `business_template`의 경계 함수를 거친다. 매크로 파일의 기존 타입·함수는 이름·순서·위치를 바꾸지 않았고 기존 macro v1 정의 바이트는 그대로 읽고 쓴다.
+
+### 경계 지점(커밋 하나에 하나)
+
+| 커밋 | 경계 | 매크로 쪽 호출 지점 | 바꾼 파일 |
+| --- | --- | --- | --- |
+| `92c3a3559` | `form_link::hold_reviewed`, `form_link::storable` | `MacroStore::set_local_template`, 정의 해독 | `macro_store.rs`(가져오기 1줄·호출 2곳), 새 `business_template_link.rs` |
+| `03c6b8494` | `form_link::inspect_candidate`, `form_link::open_linked` | 등록 양식 연결·원본 보기·사본 | `window.rs`(같은 분기 안 4곳) |
+| `a712713e0` | `form_copy::replacement_form` | 열린 양식·파일·등록 양식 사본의 레시피 구성 | `window.rs`(7줄 → 3줄), 새 `business_template_copy.rs` |
+| `67f8ef929` | `form_copy::open_source` | 열린 양식·파일 사본의 원본 열기 | `window.rs`(2곳) |
+| `de3e77b17` | `drafts::review` | 기본 초안 검토·저장 | `window.rs`(초안 분기), 새 `business_template_drafts.rs` |
+
+### 작성한 시험
+
+| 시험 | 내용 |
+| --- | --- |
+| `business_template::tests::r11_business_templates_keep_their_own_workspace_snapshot_beside_macro_definitions` | 같은 프로필 폴더에서 매크로 정의 파일 바이트 보존, 업무별 목록, 이름·기관·종류 변경, 낡은 선택 거절, 스키마·업무 검증 |
+| `business_template::tests::r11_macro_definition_links_a_form_only_through_the_form_link_boundary` | 정의의 양식 연결 스키마 2, 같은 바이트 교체 거절, 연결 해제 뒤 v1 바이트 복원 |
+| `business_template::tests::r11_macro_definition_form_copy_is_built_through_the_form_copy_boundary` | 변수 이름·치환 정의 오류, 문자 그대로의 값, 사본 저장·재열기·원본 보존, 없는 문구, 원본 교체 거절 |
+| `business_template::tests::r11_macro_library_drafts_are_reviewed_through_the_drafts_boundary` | 공문·계획 초안 검토 문구, 필수 변수 누락, HWPX 저장·재열기 |
+
+기존 표적 `native_registered_business_form_reopens_and_rejects_changed_source`, `native_basic_drafts_review_save_and_reopen_hwpx`, `nr23_file_template_requires_approval_and_protects_the_bound_source_and_destination`, `macro_store_tests`의 양식 연결 시험이 바뀐 호출 지점을 함께 검사한다.
+
+### 못 끝낸 것과 이유
+
+- `macro_dialog.rs`·`macro_library_dialog.rs`는 `business_form::BasicDraft`·`BodyFormFields` 타입 경로를 그대로 쓴다. G088·N038 작업이 같은 파일을 확장하는 중이라 경로만 바꾸는 변경도 충돌 위험이 커서 미뤘다. 기능상 경계는 위 다섯 지점에서 이미 지난다.
+- 매크로 재생 시험(`macro_replay.rs`, `preview.rs`의 시험 코드)은 `business_form::BusinessForm`을 직접 쓴다. 시험 코드라 그대로 두었다.
+- 매크로 정의에 연결한 양식과 새 업무 템플릿 목록은 서로 다른 저장 파일이다. 둘을 합치거나 옮기는 이관은 하지 않았다.
+
+## 통합 때 충돌할 수 있는 공유 파일
+
+- `apps/editor-native/src/document_menu.rs`: `BusinessTemplates = 1960`(1960은 이 세션 사용), 업무 메뉴의 `MacroLibrary` 다음 줄.
+- `apps/editor-native/src/window.rs`: `window_body_form_fields` 선언 다음 줄, `FileCommand`의 `FillBodyFormFields` 다음 줄, 명령 분기 두 곳(`FillBodyFormFields` 다음 줄), `independent_section_selection_menu`의 `FillBodyFormFields | …` 줄, 업무 반복 치환 정의의 `BasicDraft`·`CopyForm` 분기(약 9890–10090행).
+- `apps/editor-native/src/macro_store.rs`: 가져오기 줄(11행), `set_local_template` 안 1줄, `decode_definitions`의 양식 연결 검사 1줄.
+- `apps/editor-native/src/model_dialog.rs`: `confirm_body_form_copy` 바로 뒤.
+- `apps/editor-native/src/profile_directory.rs`: `ProfileArea`의 `MacroDefinitions` 다음.
+- `apps/editor-native/src/lib.rs`: `business_form` 다음 줄.
+- `apps/editor-native/src/business_form_fields.rs`, `window_body_form_fields.rs`: 함수 추가.

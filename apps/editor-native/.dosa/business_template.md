@@ -28,6 +28,22 @@
 
 목록을 연 뒤 업무나 문서 탭이 바뀌면 동작을 멈춘다. 사본을 저장한 뒤 이번 입력이 기본값을 바꾸면(첫 사용이면 일반 항목 전체) 기본값 저장을 한 번 묻는다. 빈 서술형 항목의 로컬 제안은 기존 **기관 양식 항목 채우기**의 검토·저장으로 이어진다.
 
+## 매크로와의 경계
+
+반복 작업 매크로는 정의·기록·재생을 `macro_store`·`macro_replay`에 둔다. 양식 파일과 업무 양식에 관한 판단은 이 모듈의 경계 함수만 거친다. 매크로 파일의 기존 타입과 함수 이름은 그대로 두고 호출 지점만 바꿨다.
+
+| 경계 | 매크로 쪽 호출 지점 | 경계 함수 |
+| --- | --- | --- |
+| 정의에 연결한 양식 파일 고정·저장 가능 여부 | `MacroStore::set_local_template`, 정의 목록 해독 | `form_link::hold_reviewed`, `form_link::storable` |
+| 등록 양식 후보 읽기·연결 파일 열기 | 업무 반복 치환 정의의 **등록 양식** 관리·사본 | `form_link::inspect_candidate`, `form_link::open_linked` |
+| 정의의 찾을·바꿀 템플릿으로 양식 사본 만들기 | **열린 양식 사본**·**파일 사본**·**등록 양식** | `form_copy::replacement_form` |
+| 한 번 쓰는 양식 원본 열기 | **열린 양식 사본**·**파일 사본** | `form_copy::open_source` |
+| 연습용 기본 초안 검토 | **공문·계획·결과 보고 기본 초안** | `drafts::review` |
+
+[양식 연결](../src/business_template_link.rs) · [양식 사본](../src/business_template_copy.rs) · [기본 초안](../src/business_template_drafts.rs)
+
+매크로 입력 창(`macro_dialog.rs`)과 목록 창(`macro_library_dialog.rs`)은 `business_form::BasicDraft`·`BodyFormFields` 타입 경로를 그대로 쓴다. 다른 작업이 두 파일을 확장하는 중이라 경로 변경은 뒤로 미뤘다.
+
 ## 로컬 IPR
 
 | 의도 | 의사 코드 | 구현 |
@@ -38,4 +54,4 @@
 | 저장 전에 무엇이 들어가는지 보인다 | 값의 출처와 검사 결과, 입력 전후 본문을 한 화면에 만든다. | `TemplateReviewSheet::build` |
 | 업무 상태를 고정하고 게시한다 | 업무와 개정을 확인한 잠금을 잡고 목록이나 사본을 쓴다. | `TemplateScope::guarded`, `publish` |
 
-이 계약의 시험은 작성만 했고 실행하지 않았다. 대상은 `business_template::tests`의 `n040_`·`r11_` 시험과 `business_template_dialog::tests`다.
+이 계약의 시험은 작성만 했고 실행하지 않았다. 대상은 `business_template::tests`의 `n040_`·`r11_` 시험, `business_template_dialog::tests`와 격리 데스크톱 시험 `native_business_template_registers_prefills_reviews_and_saves_both_formats`다.

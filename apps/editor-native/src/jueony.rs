@@ -33,6 +33,10 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+// N012: public API for a named character style's stored link.
+#[path = "jueony_character_style_definition.rs"]
+mod character_style_definition;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,

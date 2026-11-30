@@ -28,6 +28,10 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEdit
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
+// N012: stored character style link and definition edits.
+#[path = "host_character_style_definition.rs"]
+mod character_style_definition;
+
 #[cfg(windows)]
 pub enum PreparedFileOpen {
     Plain(PreparedPlainFile),

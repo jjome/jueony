@@ -1,0 +1,40 @@
+//! N012: undoable edits of a named character style definition.
+//!
+//! The wrapper decides whether the stored shape belongs to the style alone and
+//! moves every linked body or table-cell range in the same edit. This module
+//! only binds those wrapper edits to the document revision and history.
+
+use super::{Editing, EngineDocument};
+use crate::adapters::{edit_error, RhwpWrap};
+use crate::contracts::DocumentError;
+use crate::model::DocumentVersion;
+
+impl Editing<RhwpWrap> {
+    /// Gives the style its own copy of the shape it declares. Text that
+    /// already stores the previous shape keeps it.
+    pub(crate) fn dedicate_character_style_shape(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, style: u8, definition: [u8; 32],
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |_, document| {
+            document.dedicate_character_style_shape(style, definition).map_err(edit_error)
+        })
+    }
+
+    /// Changes an owned character style definition and its linked text as one
+    /// undoable edit. An unchanged definition keeps the revision.
+    pub(crate) fn set_character_style_definition(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, style: u8, definition: [u8; 32],
+        change: rhwp_wrap::CharacterStyleDefinitionChange,
+    ) -> Result<(DocumentVersion, rhwp_wrap::CharacterStyleDefinitionEdit), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |_, document| {
+            let edit = document.set_character_style_definition(style, definition, change).map_err(edit_error)?;
+            Ok((edit, edit.changed))
+        })
+    }
+}

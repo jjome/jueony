@@ -39,6 +39,21 @@ pub struct BodyNoteEditReceipt {
     pub return_to: TextPosition,
 }
 
+/// A footnote owned by a paragraph of a direct table cell, read whole from
+/// the page it is drawn on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellFootnoteView {
+    pub cell: crate::CellParagraph,
+    /// Control index of the footnote in the cell paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BodyNoteCreationReceipt {
     pub version: DocumentVersion,

@@ -154,6 +154,124 @@ impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
 pub type TwoParagraphFootnoteSelection = ParagraphFootnoteSelection<2>;
 pub type TwoParagraphFootnoteSnapshot = ScopedSelectionSnapshot<TwoParagraphFootnoteSelection>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CellFootnoteOwner {
+    section: u32,
+    paragraph: u32,
+    table: u32,
+    row: u16,
+    column: u16,
+    cell_paragraph: u32,
+    control: u32,
+}
+
+impl CellFootnoteOwner {
+    fn of(cell: crate::CellParagraph, control: usize) -> Option<Self> {
+        let narrow = |value: usize| u32::try_from(value).ok();
+        Some(Self {
+            section: narrow(cell.table.anchor.section)?, paragraph: narrow(cell.table.anchor.index)?,
+            table: narrow(cell.table.control)?, row: cell.row, column: cell.column,
+            cell_paragraph: narrow(cell.paragraph)?, control: narrow(control)?,
+        })
+    }
+
+    fn key(self) -> String {
+        format!("s{}-p{}-t{}-r{}-c{}-q{}-n{}", self.section, self.paragraph, self.table, self.row, self.column,
+            self.cell_paragraph, self.control)
+    }
+}
+
+/// A directed selection in the read-only view of a footnote owned by a
+/// direct table cell, bound to the cell owner, page, drawn number, text,
+/// paragraph formats and the physical file.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellFootnoteSelection {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    owner: CellFootnoteOwner,
+    page: u32,
+    number: u16,
+    text: DocumentContentFingerprint,
+    paragraphs: u8,
+    /// Digest of the paragraphs' format digests in story order.
+    styles: [u8; 32],
+    range: (usize, usize),
+}
+
+pub type CellFootnoteSnapshot = ScopedSelectionSnapshot<CellFootnoteSelection>;
+
+const CELL_FOOTNOTE_EXTENSION: &str = "cell-footnote.json";
+
+impl CellFootnoteSelection {
+    /// A range of one paragraph, or of two to sixteen paragraphs as in text box stories.
+    pub fn range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        if text.encode_utf16().take(4097).count() > 4096 {
+            return false;
+        }
+        if !text.contains("\r\n") {
+            return !text.is_empty() && text.is_char_boundary(range.0) && text.is_char_boundary(range.1);
+        }
+        super::text_box_view::TextBoxView::story_range_is_valid(text, range)
+    }
+
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        view: &crate::note_editing::CellFootnoteView, range: (usize, usize),
+    ) -> Option<Self> {
+        let paragraphs = view.text.split("\r\n").count();
+        if paragraphs != view.style_fingerprints.len() || !Self::range_is_valid(&view.text, range) {
+            return None;
+        }
+        let styles = {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(b"Jueony.CellFootnoteStyles.v1\0");
+            for style in &view.style_fingerprints {
+                hash.update(style);
+            }
+            hash.finalize().into()
+        };
+        Some(Self {
+            fingerprint, generation, owner: CellFootnoteOwner::of(view.cell, view.control)?, page,
+            number: view.number, text: DocumentContentFingerprint::of(view.text.as_bytes()),
+            paragraphs: u8::try_from(paragraphs).ok()?, styles, range,
+        })
+    }
+
+    /// Restores the range only for the same cell owner, page, number, text,
+    /// paragraph formats and file generation.
+    pub fn restore(
+        &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        view: &crate::note_editing::CellFootnoteView,
+    ) -> Option<(usize, usize)> {
+        (Self::capture(fingerprint, generation, page, view, self.range)? == *self).then_some(self.range)
+    }
+}
+
+impl ViewPreferencesStore {
+    /// Loads the selection kept for one cell footnote. Each owner has its own record.
+    pub fn load_cell_footnote(
+        &self, cell: crate::CellParagraph, control: usize,
+    ) -> Result<CellFootnoteSnapshot, ViewPreferencesError> {
+        let owner = CellFootnoteOwner::of(cell, control).ok_or(ViewPreferencesError::InvalidEntry)?;
+        let scope = self.cell_scope();
+        self.load_scoped_selection(&owner_extension(CELL_FOOTNOTE_EXTENSION, &owner.key()), move |selection: &CellFootnoteSelection| {
+            selection.fingerprint.scope == scope && selection.owner == owner
+        })
+    }
+
+    pub fn save_cell_footnote(
+        &self, expected: &CellFootnoteSnapshot, selection: CellFootnoteSelection,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(&owner_extension(CELL_FOOTNOTE_EXTENSION, &selection.owner.key()), expected, selection)
+    }
+}
+
 impl BodyNoteView {
     pub fn bind_generation(mut self, generation: ViewSourceGeneration) -> Self {
         self.generation = Some(generation);
@@ -967,5 +1085,86 @@ mod tests {
         assert!(matches!(store.save_paragraph_footnote_for(&store.load_paragraph_footnote_for::<2>(two).unwrap(), first),
             Err(ViewPreferencesError::Conflict)));
         assert_eq!(std::fs::read(&source).unwrap(), b"synthetic paired notes");
+    }
+
+    fn cell_footnote(column: u16, control: usize, text: &str) -> crate::note_editing::CellFootnoteView {
+        let table = crate::TableAddress { anchor: crate::Paragraph { section: 0, index: 1 }, control: 0 };
+        crate::note_editing::CellFootnoteView {
+            cell: crate::CellParagraph { table, row: 0, column, paragraph: 0 }, control, number: 1,
+            text: text.to_owned(), style_fingerprints: vec![[7; 32]; text.split("\r\n").count()],
+        }
+    }
+
+    #[test]
+    fn g099_cell_footnote_selection_restores_only_the_same_cell_owner_number_text_and_formats() {
+        let fingerprint = CellDocumentFingerprint { scope: [1; 32], content: DocumentContentFingerprint::of(b"cell notes") };
+        let generation = ViewSourceGeneration([2; 32]);
+        let single = cell_footnote(1, 0, " 셀 각주");
+        let range = (" 셀".len(), " 셀 각주".len());
+        let saved = CellFootnoteSelection::capture(fingerprint, generation, 3, &single, range).unwrap();
+        assert_eq!(saved.restore(fingerprint, generation, 3, &single), Some(range));
+        assert_eq!(saved.restore(fingerprint, generation, 4, &single), None);
+        assert_eq!(saved.restore(fingerprint, ViewSourceGeneration([9; 32]), 3, &single), None);
+        for changed in [
+            cell_footnote(2, 0, " 셀 각주"),
+            cell_footnote(1, 1, " 셀 각주"),
+            crate::note_editing::CellFootnoteView { number: 2, ..single.clone() },
+            crate::note_editing::CellFootnoteView { style_fingerprints: vec![[8; 32]], ..single.clone() },
+            cell_footnote(1, 0, " 셀 각주 바뀜"),
+        ] {
+            assert_eq!(saved.restore(fingerprint, generation, 3, &changed), None, "{changed:?}");
+        }
+        // A range inside a character or across the CRLF of a longer note is refused.
+        assert!(CellFootnoteSelection::capture(fingerprint, generation, 3, &single, (2, 0)).is_none());
+        let three = cell_footnote(1, 0, " 첫\r\n둘\r\n셋");
+        let crlf = " 첫".len() + 1;
+        assert!(CellFootnoteSelection::capture(fingerprint, generation, 3, &three, (crlf, 0)).is_none());
+        let across = CellFootnoteSelection::capture(fingerprint, generation, 3, &three, (0, three.text.len())).unwrap();
+        assert_eq!(across.restore(fingerprint, generation, 3, &three), Some((0, three.text.len())));
+        // The paragraph count and the format digests must agree.
+        let mismatched = crate::note_editing::CellFootnoteView { style_fingerprints: vec![[7; 32]; 2], ..three.clone() };
+        assert!(CellFootnoteSelection::capture(fingerprint, generation, 3, &mismatched, (0, 0)).is_none());
+        let seventeen = cell_footnote(1, 0, &vec!["가"; 17].join("\r\n"));
+        assert!(CellFootnoteSelection::capture(fingerprint, generation, 3, &seventeen, (0, 0)).is_none());
+    }
+
+    #[test]
+    fn g099_cell_footnote_records_are_kept_per_cell_owner_and_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "표 셀 각주" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic cell notes").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic cell notes")).unwrap();
+        let generation = ViewSourceGeneration([5; 32]);
+        let (left, right) = (cell_footnote(0, 0, " 왼쪽\r\n둘째"), cell_footnote(1, 0, " 오른쪽"));
+        let first = CellFootnoteSelection::capture(fingerprint, generation, 0, &left, (0, left.text.len())).unwrap();
+        let second = CellFootnoteSelection::capture(fingerprint, generation, 0, &right, (1, 1)).unwrap();
+
+        let absent = store.load_cell_footnote(left.cell, left.control).unwrap();
+        assert!(absent.value().is_none());
+        assert!(absent.target.file_name().unwrap().to_string_lossy().ends_with("cell-footnote.s0-p1-t0-r0-c0-q0-n0.json"));
+        store.save_cell_footnote(&absent, first.clone()).unwrap();
+        assert!(store.load_cell_footnote(right.cell, right.control).unwrap().value().is_none());
+        store.save_cell_footnote(&store.load_cell_footnote(right.cell, right.control).unwrap(), second.clone()).unwrap();
+        assert_eq!(store.load_cell_footnote(left.cell, left.control).unwrap().value(), Some(first.clone()));
+        assert_eq!(store.load_cell_footnote(right.cell, right.control).unwrap().value(), Some(second.clone()));
+        // A snapshot of one owner cannot publish another owner's record, and a stale snapshot is refused.
+        assert!(matches!(store.save_cell_footnote(&store.load_cell_footnote(right.cell, right.control).unwrap(), first.clone()),
+            Err(ViewPreferencesError::Conflict)));
+        assert!(matches!(store.save_cell_footnote(&absent, first.clone()), Err(ViewPreferencesError::Conflict)));
+        // A record of another document scope is refused on save.
+        let foreign = CellFootnoteSelection::capture(
+            CellDocumentFingerprint { scope: [3; 32], ..fingerprint }, generation, 0, &left, (0, 0),
+        ).unwrap();
+        assert!(matches!(store.save_cell_footnote(&store.load_cell_footnote(left.cell, left.control).unwrap(), foreign),
+            Err(ViewPreferencesError::Conflict)));
+        // The record survives reopening the store, as after a restart.
+        let reopened = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let restored = reopened.load_cell_footnote(left.cell, left.control).unwrap().value().unwrap();
+        assert_eq!(restored.restore(fingerprint, generation, 0, &left), Some((0, left.text.len())));
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic cell notes");
     }
 }

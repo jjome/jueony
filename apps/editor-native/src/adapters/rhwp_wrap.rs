@@ -3439,6 +3439,16 @@ impl RhwpWrap {
         document.extended_root_footnote_view(page, engine_note(address)).map_err(note_error)
     }
 
+    pub(crate) fn page_cell_footnote_view(
+        document: &Document, page: u32,
+    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError> {
+        let view = document.page_cell_footnote_view(page).map_err(note_error)?;
+        Ok(crate::note_editing::CellFootnoteView {
+            cell: app_cell(view.cell), control: view.control, number: view.number,
+            text: view.text, style_fingerprints: view.style_fingerprints,
+        })
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         document: &Document, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {

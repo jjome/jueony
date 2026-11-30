@@ -98,7 +98,7 @@ fn check_recreation() {
         view, sheet, document_page: Some(&document), notice: None, focused: true,
         caret: Some(TextCaret { position: BODY.encode_utf16().count() as i32, source }),
         anchor: None, preedit: None, search: &[], cell_block: &[], selected_picture_pair: None, selected_direct_objects: None,
-        selected_equation: None, selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[],
+        selected_equation: None, selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[], selected_object_bounds: &[],
         selected_text_box: None,
         text_box_caret: None,
         text_box_caret_painted: None,

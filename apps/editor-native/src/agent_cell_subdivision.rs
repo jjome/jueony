@@ -168,7 +168,7 @@ impl ApprovedSubdivision {
 }
 
 pub(crate) fn supports_hwp_subdivision(rows: u16, columns: u16) -> bool {
-    rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)
+    jueony_editor_native::supports_body_cell_subdivision_dimensions(rows, columns)
 }
 
 pub(crate) fn supports_bounded_subdivision(rows: u16, columns: u16) -> bool {

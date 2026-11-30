@@ -152,6 +152,13 @@ fn png_page_error(error: EditDocumentError) -> DocumentError {
     }
 }
 
+impl RhwpWrap {
+    /// Whether one body cell can be split into this many rows and columns.
+    pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
+        rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)
+    }
+}
+
 #[cfg(windows)]
 impl RhwpWrap {
     /// A detached HWPX review copy with one blank direct story in its second section.

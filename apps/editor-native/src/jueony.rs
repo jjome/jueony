@@ -1738,6 +1738,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_form(version, page, address)
     }
 
+    /// Reads two to eight fully rendered plain paragraphs of the page's
+    /// header or footer, read-only, with each paragraph's format digest.
+    #[doc(hidden)]
+    pub fn header_footer_view(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        self.host.header_footer_view(version, page, address)
+    }
+
     /// Reads what identifies a root footnote as a story. Regenerated paragraph
     /// record identities are returned as provenance apart from that evidence.
     #[cfg(windows)]
@@ -1860,7 +1869,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
-    /// Merged cells across the edited row or column grow or shrink with it. Column edits need an HWP document.
+    /// Merged cells across the edited row or column grow or shrink with it.
     pub fn edit_merged_table_grid(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {

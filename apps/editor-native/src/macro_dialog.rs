@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use jueony_editor_native::business_form::{BodyFormFields, BodyFormSuggestionInput};
+use jueony_editor_native::business_template::form_fields::{BodyFormFields, BodyFormSuggestionInput};
 use jueony_editor_native::macro_store::legacy_body_exchange::LegacyDocumentDraft;
 use jueony_editor_native::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, valid_variable_name};
 use windows::Win32::Foundation::{E_UNEXPECTED, HINSTANCE, HWND, LPARAM, WPARAM};
@@ -81,7 +81,7 @@ pub(crate) fn read_template_recipe(
 }
 
 pub(crate) fn read_basic_draft_variables(
-    owner: HWND, kind: jueony_editor_native::business_form::BasicDraft,
+    owner: HWND, kind: jueony_editor_native::business_template::drafts::BasicDraft,
 ) -> Result<Option<MacroDialogInput>, MacroDialogError> {
     match read_dialog(owner, Mode::BasicDraft(kind))? {
         Some(Input::Run(input)) => Ok(Some(input)),
@@ -136,7 +136,7 @@ pub(crate) fn read_final_two_line_input(owner: HWND) -> Result<Option<FinalTwoLi
 
 #[derive(Clone, Copy)]
 enum Mode<'a> {
-    BasicDraft(jueony_editor_native::business_form::BasicDraft),
+    BasicDraft(jueony_editor_native::business_template::drafts::BasicDraft),
     Run(Option<(&'a str, &'a str)>),
     Define,
     FinalTwoLine,
@@ -232,7 +232,7 @@ fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
         unsafe { SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(max + 1)), None) };
     }
     let templates = match mode {
-        Mode::BasicDraft(kind) => Some((jueony_editor_native::business_form::BasicDraft::MARKER, kind.template())),
+        Mode::BasicDraft(kind) => Some((jueony_editor_native::business_template::drafts::BasicDraft::MARKER, kind.template())),
         Mode::Run(templates) => templates,
         Mode::Define | Mode::FinalTwoLine | Mode::BodyFormFields(..) | Mode::LegacyDraft(_) => None,
     };
@@ -277,7 +277,7 @@ fn read_input(window: HWND, mode: Mode<'_>, suggest: bool) -> Result<Input, Inpu
     match mode {
         Mode::Run(_) | Mode::BasicDraft(_) => {
             let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
-            use jueony_editor_native::business_form::BasicDraft;
+            use jueony_editor_native::business_template::drafts::BasicDraft;
             let input = build_input(&needle, &replacement, &variables)?;
             if matches!(mode, Mode::BasicDraft(BasicDraft::OfficialLetter))
                 && BasicDraft::ENCLOSURE_VARIABLES.iter().any(|&name|
@@ -400,7 +400,7 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     let define = matches!(mode, Mode::Define | Mode::FinalTwoLine);
     let template_field = if matches!(mode, Mode::BasicDraft(_)) { FIELD | windows::Win32::UI::WindowsAndMessaging::ES_READONLY as u32 } else { FIELD };
     let two_lines = matches!(mode, Mode::FinalTwoLine);
-    let variable_hint = if matches!(mode, Mode::BasicDraft(jueony_editor_native::business_form::BasicDraft::OfficialLetter)) {
+    let variable_hint = if matches!(mode, Mode::BasicDraft(jueony_editor_native::business_template::drafts::BasicDraft::OfficialLetter)) {
         "한 줄에 이름=값. enclosure / enclosure2: 붙임 제목 두 개까지 (선택)"
     } else {
         "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)"

@@ -75,6 +75,15 @@ impl ApplyStyleReview {
         Ok(AgentReviewText { before: describe(self.before)?, after: describe(self.after)?, changed: 1 })
     }
 
+    /// The paragraph style of one body paragraph, by style number, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let paragraph = self.selection.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+        let style = |id: u8| format!("문단 스타일 #{id}");
+        vec![StructureUnit::replace(StructureKind::Style, &location, &style(self.before), &style(self.after))]
+    }
+
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let paragraph = self.selection.caret.paragraph;
         let styles = catalog(editor, self.version)?;

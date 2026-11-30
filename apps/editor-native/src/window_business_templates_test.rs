@@ -92,6 +92,15 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
 
 /// Opens the template catalog from the real menu and answers each modal in order.
 fn run(window: &Window, steps: Vec<(&str, Vec<Act>)>, open: Option<PathBuf>, save: Option<PathBuf>) -> Vec<(String, u16, String)> {
+    drive_steps(window, steps, open, save, || unsafe {
+        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::BusinessTemplates as usize)), Some(LPARAM(0)));
+    })
+}
+
+/// Answers each modal in order while `invoke` runs, then checks every expected modal appeared.
+fn drive_steps(
+    window: &Window, steps: Vec<(&str, Vec<Act>)>, open: Option<PathBuf>, save: Option<PathBuf>, invoke: impl FnOnce(),
+) -> Vec<(String, u16, String)> {
     STEPS.set(Some(Steps {
         steps: steps.into_iter().map(|(title, acts)| (wide(title), acts)).collect(),
         deadline: Instant::now() + Duration::from_secs(15),
@@ -101,8 +110,8 @@ fn run(window: &Window, steps: Vec<(&str, Vec<Act>)>, open: Option<PathBuf>, sav
     FORM_SAVE_REQUEST.set(save.map(|path| (path, false)));
     let timer = unsafe { SetTimer(Some(window.hwnd), 7, 20, Some(drive)) };
     assert_ne!(timer, 0);
+    invoke();
     unsafe {
-        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::BusinessTemplates as usize)), Some(LPARAM(0)));
         let _ = KillTimer(Some(window.hwnd), timer);
     }
     let remaining: Vec<_> = STEPS.take().unwrap().steps.into_iter()
@@ -298,5 +307,194 @@ fn native_business_template_registers_prefills_reviews_and_saves_both_formats() 
             assert_active();
         }
         MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+/// A workspace with one registered practice letter whose agency facts are already saved.
+struct RegisteredLetter {
+    scratch: tempfile::TempDir,
+    source: PathBuf,
+    original: Vec<u8>,
+}
+
+impl RegisteredLetter {
+    fn new(extension: &str) -> Self {
+        use jueony_editor_native::business_template::{BusinessTemplateKind, InspectedForm, TemplateLabel};
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 기관 양식 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = scratch.path().join(format!("letter.{extension}"));
+        save_synthetic_official_letter(source.clone()).unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let store = BusinessTemplateStore::open(
+            &ProfileDirectory::for_current_user(ProfileArea::BusinessTemplates).unwrap().ensure().unwrap(),
+        ).unwrap();
+        let label = TemplateLabel {
+            name: format!("연습 공문 {extension}"), agency: "합성 기관".to_owned(), kind: BusinessTemplateKind::OfficialLetter,
+        };
+        let registered = store.register(workspace, &label, &InspectedForm::open(source.clone()).unwrap()).unwrap();
+        let facts = registered.parse_default_lines(FACTS).unwrap();
+        store.save_defaults(&registered, &facts).unwrap();
+        Self { scratch, source, original }
+    }
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_business_template_fills_into_an_untitled_tab_in_both_formats() {
+    on_test_desktop("BusinessTemplateTab", |_| {
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let letter = RegisteredLetter::new(extension);
+            let window = Window::create().unwrap();
+            window.state.enable_document_tabs(window.hwnd).unwrap();
+            assert!(window.state.preview.borrow_mut().insert_character('별'));
+            let tab = window.state.active_document_tab();
+            let active = window.state.preview.borrow().document_version();
+            let assert_active = || {
+                assert_eq!(window.state.active_document_tab(), tab);
+                assert_eq!(window.state.preview.borrow().document_version(), active);
+                assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "별");
+            };
+            let (ok, cancel) = (IDOK.0 as usize, IDCANCEL.0 as usize);
+            let (catalog, review) = (dialog::CATALOG_TITLE, crate::model_dialog::BUSINESS_TEMPLATE_REVIEW_TITLE);
+            let open_tab = |answer: usize| {
+                let mut steps = vec![
+                    (catalog, vec![Act::Select(dialog::TEMPLATES, 0), Act::Click(dialog::FILL_IN_TAB as usize)]),
+                    ("기관 양식 항목 입력", vec![Act::Set(VALUES, values("기록팀")), Act::Click(ok)]),
+                    (review, vec![Act::Capture(REVIEW_BEFORE), Act::Capture(REVIEW_AFTER), Act::Click(answer)]),
+                ];
+                if answer == cancel {
+                    steps.push((catalog, vec![Act::Click(cancel)]));
+                }
+                run(&window, steps, None, None)
+            };
+
+            // Cancelling the review opens nothing.
+            open_tab(cancel);
+            assert_active();
+
+            let reviewed = open_tab(ok);
+            assert!(captured(&reviewed, review, REVIEW_BEFORE).contains("결과 지문"));
+            assert_eq!(captured(&reviewed, review, REVIEW_AFTER), filled("기록팀").join("\r\n"));
+            assert_ne!(window.state.active_document_tab(), tab);
+            {
+                let preview = window.state.preview.borrow();
+                assert!(preview.notice().is_some_and(|notice| notice.contains("새 탭에 열었습니다") && notice.contains("결과 지문")));
+                assert!(preview.file_path().is_none());
+                assert_eq!(preview.preferred_format(), format);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, SYNTHETIC_FORM_NOTICE);
+            }
+            // The untitled copy holds the reviewed text; saving it is the user's ordinary first save.
+            let copy = letter.scratch.path().join(format!("tab-copy.{extension}"));
+            window.state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(copy).unwrap();
+            for (index, row) in filled("기록팀").iter().enumerate() {
+                assert_eq!(reader.paragraph(saved, Paragraph { section: 0, index }).unwrap(), row);
+            }
+            window.state.close_active_tab(window.hwnd);
+            assert_active();
+            assert_eq!(std::fs::read(&letter.source).unwrap(), letter.original);
+            MACRO_TEST_PROFILE.set(None);
+        }
+    });
+}
+
+#[cfg(feature = "model-loopback-tests")]
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_business_template_suggests_a_blank_narrative_field_through_the_local_review() {
+    use crate::model_job::{LOCAL_OFFLINE_ONLY, LOCAL_OFFLINE_REPLY};
+    use serde_json::{Value, json};
+    use std::sync::mpsc;
+
+    const MEMO: &str = "합성 메모: 검토 자료 준비 완료";
+    const SUGGESTION: &str = "준비한 합성 자료를 검토해 주시기 바랍니다.";
+    on_test_desktop("BusinessTemplateSuggestion", |_| {
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let letter = RegisteredLetter::new(extension);
+            let window = Window::create().unwrap();
+            window.state.enable_document_tabs(window.hwnd).unwrap();
+            assert!(window.state.preview.borrow_mut().insert_character('별'));
+            let tab = window.state.active_document_tab();
+            let active = window.state.preview.borrow().document_version();
+            let ok = IDOK.0 as usize;
+            let target = letter.scratch.path().join(format!("suggested.{extension}"));
+            let blank_narrative = values("기록팀").replace("요청 내용=합성 자료를 검토해 주시기 바랍니다.", "요청 내용=");
+
+            LOCAL_OFFLINE_ONLY.set(true);
+            let (sent, observed) = mpsc::channel();
+            LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |payload| {
+                sent.send(payload).unwrap();
+                let fields = json!([{ "name": "요청 내용", "value": SUGGESTION }]);
+                json!({"choices":[{"message":{"role":"assistant","content":json!({"fields":fields}).to_string()},
+                    "finish_reason":"stop"}]}).to_string().into_bytes()
+            })));
+            let captures = drive_steps(&window, vec![
+                (dialog::CATALOG_TITLE, vec![Act::Select(dialog::TEMPLATES, 0), Act::Click(dialog::FILL as usize)]),
+                ("기관 양식 항목 입력", vec![
+                    Act::Capture(VALUES), Act::Set(VALUES, blank_narrative), Act::Click(usize::from(crate::macro_dialog::SUGGEST_FORM)),
+                ]),
+                ("서술형 작성 메모", vec![Act::Set(SINGLE_LINE, MEMO.to_owned()), Act::Click(ok)]),
+                ("OpenAI 호환 로컬 모델", vec![
+                    Act::Set(111, "3210".to_owned()), Act::Set(100, "synthetic-form-suggestion".to_owned()), Act::Click(ok),
+                ]),
+                ("빈 서술형 문구 로컬 전송 확인", vec![Act::Capture(105), Act::Capture(106), Act::Capture(107), Act::Click(ok)]),
+                ("기관 양식 항목 확인", vec![Act::Capture(REVIEW_AFTER), Act::Click(ok)]),
+            ], None, Some(target.clone()), || {
+                unsafe {
+                    SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::BusinessTemplates as usize)), Some(LPARAM(0)));
+                }
+                // The catalog closed with the request pending; the answer continues in the ordinary review.
+                assert!(window.state.pending_form_suggestions.borrow().is_some());
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let worker = loop {
+                    let worker = window.state.model_session.test_worker().unwrap();
+                    if worker.finished { break worker.id; }
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                };
+                unsafe {
+                    let _ = SendMessageW(window.hwnd, WM_TIMER, Some(WPARAM(worker)), None);
+                }
+            });
+            LOCAL_OFFLINE_ONLY.set(false);
+
+            let prefilled = captured(&captures, "기관 양식 항목 입력", VALUES);
+            assert!(prefilled.split("\r\n").any(|line| line == "기관명=합성 기관"), "{prefilled}");
+            assert_eq!(captured(&captures, "빈 서술형 문구 로컬 전송 확인", 105), "synthetic-form-suggestion");
+            assert_eq!(captured(&captures, "빈 서술형 문구 로컬 전송 확인", 107), "http://127.0.0.1:3210/v1/chat/completions");
+            let prompt = captured(&captures, "빈 서술형 문구 로컬 전송 확인", 106).replace("\r\n", "\n");
+            let reviewed: Value = serde_json::from_str(prompt.split_once("\n\n").unwrap().1).unwrap();
+            assert_eq!(reviewed, json!({"names": ["요청 내용"], "memo": MEMO}));
+            for outside in ["합성 기관", "수신 부서장", "{{", "연습 공문"] {
+                assert!(!prompt.contains(outside), "{outside} must stay local");
+            }
+            let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            assert_eq!(wire["model"], json!("synthetic-form-suggestion"));
+            assert_eq!(wire["messages"][0]["content"], json!(prompt));
+            assert!(LOCAL_OFFLINE_REPLY.take().is_none());
+
+            let mut expected = filled("기록팀");
+            expected[4] = SUGGESTION.to_owned();
+            assert_eq!(captured(&captures, "기관 양식 항목 확인", REVIEW_AFTER), expected.join("\r\n"));
+            assert!(window.state.pending_form_suggestions.borrow().is_none());
+            assert!(!window.state.model_session.has_request());
+            assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+            assert_eq!(window.state.preview.borrow().preferred_format(), format);
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(target).unwrap();
+            for (index, row) in expected.iter().enumerate() {
+                assert_eq!(reader.paragraph(saved, Paragraph { section: 0, index }).unwrap(), row);
+            }
+            window.state.close_active_tab(window.hwnd);
+            assert_eq!(window.state.active_document_tab(), tab);
+            assert_eq!(window.state.preview.borrow().document_version(), active);
+            assert_eq!(std::fs::read(&letter.source).unwrap(), letter.original);
+            MACRO_TEST_PROFILE.set(None);
+        }
     });
 }

@@ -165,6 +165,17 @@ impl BodyParagraphFormatReview {
         }
     }
 
+    /// The paragraph format value that changes in one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        // The approval text is the paragraph address and one described value on each side.
+        let text = self.comparison();
+        let split = |side: &str| side.split_once('\n').map_or((side.to_owned(), String::new()),
+            |(location, value)| (location.to_owned(), value.to_owned()));
+        let ((location, before), (_, after)) = (split(&text.before), split(&text.after));
+        vec![StructureUnit::replace(StructureKind::Paragraph, &location, &before, &after)]
+    }
+
     pub(crate) fn check(&self, editor: &Jueony, context: &ParagraphFormatContext) -> Result<(), AgentEditError> {
         if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || self.context.version.document != context.version.document {
             return Err(AgentEditError::StaleDocument);

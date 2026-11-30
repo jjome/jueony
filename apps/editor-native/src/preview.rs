@@ -10,6 +10,8 @@ use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 mod rectangle_view;
 #[path = "preview/rectangle_set_view.rs"]
 mod rectangle_set_view;
+#[path = "preview/rectangle_object_mix.rs"]
+mod rectangle_object_mix;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -193,6 +195,8 @@ pub struct Preview {
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N015 click order over the page's mixed rectangle, picture and equation set.
+    rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
@@ -433,6 +437,7 @@ impl Preview {
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
+            rectangle_object_mix: None,
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
@@ -1380,7 +1385,7 @@ impl Preview {
     ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, Vec<[u8; 32]>)> {
         let page = self.page()?.index;
         let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
-        let (text, styles) = self.editor.header_footer_form(self.version, page, owner)?;
+        let (text, styles) = self.editor.header_footer_view(self.version, page, owner)?;
         jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
             .then_some((self.version, page, owner, text, styles))
     }
@@ -3557,6 +3562,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.rectangle_focus = None;
         self.rectangle_pair_focus = None;
         self.clear_rectangle_triple_focus();
+        self.rectangle_object_mix = None;
     }
 
     pub(crate) fn clear_pointer_object_focus(&mut self) {
@@ -4681,7 +4687,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             Err(DocumentError::TableColumnWouldChangeLayout) => {
                 return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
             }
-            // A merged HWP table keeps every span through its verified grid edit.
+            // A merged table keeps every span through its verified grid edit.
             Err(DocumentError::Unsupported) => {
                 let index = source.column.saturating_add(u16::from(side == TableColumnSide::Right));
                 match self.editor.edit_merged_table_grid(

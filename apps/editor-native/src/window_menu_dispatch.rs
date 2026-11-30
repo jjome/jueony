@@ -1,0 +1,544 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn route_canvas_file_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::VK_MENU,
+            WindowsAndMessaging::WM_SYSKEYDOWN,
+        };
+        let command = match message.wParam.0 as u16 {
+            key if key == VK_N.0 => FileCommand::New,
+            key if key == VK_O.0 => FileCommand::Open,
+            key if key == VK_S.0 => FileCommand::Save,
+            key if key == VK_V.0 => FileCommand::SaveNew,
+            key if key == VK_P.0 => FileCommand::Print(NUpMode::One),
+            _ => return false,
+        };
+        if message.hwnd != hwnd || message.message != WM_SYSKEYDOWN
+            || unsafe { GetFocus() } != hwnd
+            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+        {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.tsf_is_composing()
+            || self.rectangle_caret.get().is_some() || self.paint_error.get().is_some()
+        {
+            return true;
+        }
+        let menu = match command {
+            FileCommand::New => Some(MenuCommand::New),
+            FileCommand::Open => Some(MenuCommand::Open),
+            FileCommand::Print(NUpMode::One) => Some(MenuCommand::Print),
+            _ => None,
+        };
+        if let Some(menu) = menu {
+            self.menu_command(hwnd, WPARAM(menu as usize), LPARAM(0));
+        } else if self.preview.try_borrow().is_ok_and(|preview| preview.has_save_canvas_focus())
+            && self.active_document_allows_cell_edit()
+        {
+            self.run_file_command(hwnd, command);
+        }
+        true
+    }
+
+    pub(super) fn menu_command(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+        if let Some(index) = recent_menu_index(wparam, lparam) {
+            self.release_read_only_section_selection(hwnd);
+            self.run_file_command(hwnd, FileCommand::OpenRecent(index));
+            return true;
+        }
+        let Some(command) = MenuCommand::from_window_message(wparam, lparam) else { return false };
+        if self.file_prompt.get() {
+            return true;
+        }
+        let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
+            (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
+        }) else { return true };
+        if object_view && !independent_section_selection_menu(command) {
+            return true;
+        }
+        if section_view && !matches!(command,
+            MenuCommand::Copy | MenuCommand::SelectAllBody | MenuCommand::ManageCommonSnippets
+                | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets)
+        {
+            if !independent_section_selection_menu(command) {
+                return true;
+            }
+            self.release_read_only_section_selection(hwnd);
+        }
+        match command {
+            MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
+            MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
+            MenuCommand::NewTab => self.run_file_command(hwnd, FileCommand::NewTab),
+            MenuCommand::OpenInNewTab => self.run_file_command(hwnd, FileCommand::OpenInNewTab),
+            MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
+            MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
+            MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
+            MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
+            MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
+            MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
+            MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
+            MenuCommand::FillBodyFormFields => self.run_file_command(hwnd, FileCommand::FillBodyFormFields),
+            MenuCommand::BusinessTemplates => self.run_file_command(hwnd, FileCommand::BusinessTemplates),
+            MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
+            MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
+            MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
+            MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::NewDocumentPaperDefaults => self.change_new_document_paper_defaults(hwnd),
+            MenuCommand::NewDocumentFontDefaults => self.change_new_document_font_defaults(hwnd),
+            MenuCommand::ExportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, true),
+            MenuCommand::ImportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, false),
+            MenuCommand::ExportCommonSnippets => self.transfer_common_snippets(hwnd, true),
+            MenuCommand::ImportCommonSnippets => self.transfer_common_snippets(hwnd, false),
+            MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
+            MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
+            MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
+            MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
+            MenuCommand::PageNumberPlacement => self.change_page_number_placement(hwnd),
+            MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
+
+            MenuCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
+            MenuCommand::SectionMasterPosition => self.run_file_command(hwnd, FileCommand::SectionMasterPosition),
+            MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
+            MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionPageGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(None)),
+            MenuCommand::SectionOddGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
+            MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
+            MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
+            MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
+            MenuCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
+            MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
+            MenuCommand::InsertEquation => self.run_file_command(hwnd, FileCommand::InsertEquation),
+            MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
+            MenuCommand::InsertCalendarStamp => self.run_file_command(hwnd, FileCommand::InsertCalendarStamp),
+            MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
+            MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
+            MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
+            MenuCommand::HideBodyPage => self.run_file_command(hwnd, FileCommand::HideBodyPage),
+            MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
+            MenuCommand::PasteBodyPagePaper => self.run_file_command(hwnd, FileCommand::PasteBodyPagePaper),
+            MenuCommand::PasteBodyPageText => self.run_file_command(hwnd, FileCommand::PasteBodyPageText),
+            MenuCommand::PasteBodyPageWeight => self.run_file_command(hwnd, FileCommand::PasteBodyPageWeight),
+            MenuCommand::CaptureInlinePng => self.run_file_command(hwnd, FileCommand::CaptureInlinePng),
+            MenuCommand::PasteInlinePng => self.run_file_command(hwnd, FileCommand::PasteInlinePng),
+            MenuCommand::CapturePngBodyPage => self.run_file_command(hwnd, FileCommand::CapturePngBodyPage),
+            MenuCommand::AppendPngBodyPage => self.run_file_command(hwnd, FileCommand::AppendPngBodyPage),
+            MenuCommand::RemoveEmptySection => self.run_file_command(hwnd, FileCommand::RemoveEmptySection),
+            MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
+            MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
+            MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::StoredFormula),
+            MenuCommand::FillTableFormulaValues => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::PlainValue),
+            MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
+            MenuCommand::EditStoredTableFormula => self.run_stored_table_formula_edit(hwnd),
+            MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
+            MenuCommand::TablePagination => self.run_table_pagination(hwnd),
+            MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::EditCellBlockFocus => {
+                if self.active_document_allows_cell_edit() && self.canvas_context_ready(hwnd)
+                    && self.document_read_input_ready()
+                {
+                    self.run_edit_key(hwnd, |preview| { preview.edit_direct_cell_block_focus(); });
+                }
+            }
+            MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
+            MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
+            MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
+            MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
+            MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
+            MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),
+            MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
+            MenuCommand::FillTableDatesWeekly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(7))),
+            MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_interval(hwnd, None),
+            MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
+            MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
+            MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
+            MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
+            MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
+            MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
+            MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
+            MenuCommand::JoinTableWithNext => self.run_join_table_with_next(hwnd),
+            MenuCommand::SplitTableAtRow => self.run_split_table_at_row(hwnd),
+            MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
+            MenuCommand::DeleteVerticalMergeEmptyRow => self.run_local_reviewed_row_delete(
+                hwnd, crate::agent_review::agent_empty_row_delete::RowDeletion::VerticalMerge),
+            MenuCommand::DeleteTrailingEmptyRepeatedTitleRow => self.run_local_reviewed_row_delete(
+                hwnd, crate::agent_review::agent_empty_row_delete::RowDeletion::LastTitle),
+            MenuCommand::InsertVerticalMergeEmptyRow => self.run_local_reviewed_row_insert(
+                hwnd, crate::agent_review::agent_simple_row::RowInsertion::InsideVerticalMerge),
+            MenuCommand::InsertTrailingRepeatedTitleRow => self.run_local_reviewed_row_insert(
+                hwnd, crate::agent_review::agent_simple_row::RowInsertion::AfterLastRepeatedTitleRow),
+            MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
+            MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd, false),
+            MenuCommand::EditMergedPrimaryFieldText => self.run_merged_primary_paragraph(hwnd, true),
+            MenuCommand::SubdivideBodyCell => self.run_body_cell_subdivision(hwnd),
+            MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Tab)),
+            MenuCommand::ConvertCommaTextToTable => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Comma)),
+            MenuCommand::ConvertSemicolonTextToTable => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Semicolon)),
+            MenuCommand::ConvertTableToText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(jueony_editor_native::TableDelimiter::Tab)),
+            MenuCommand::ConvertTableToCommaText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(jueony_editor_native::TableDelimiter::Comma)),
+            MenuCommand::ConvertTableToSemicolonText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(jueony_editor_native::TableDelimiter::Semicolon)),
+            MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
+            MenuCommand::AddEndnote => self.run_file_command(hwnd, FileCommand::AddEndnote),
+            MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
+            MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::ViewBodyEndnote => self.view_body_endnote(hwnd),
+            MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
+            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
+            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
+            MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
+            MenuCommand::NextFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: true }),
+            MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
+            MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
+            MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
+            MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
+            MenuCommand::FindBodyBookmark => self.run_file_command(hwnd, FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Named)),
+            MenuCommand::PreviousBodyBookmark | MenuCommand::NextBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Adjacent { forward: command == MenuCommand::NextBodyBookmark })),
+            MenuCommand::BackBodyBookmark | MenuCommand::ForwardBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::History { forward: command == MenuCommand::ForwardBodyBookmark })),
+            MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
+            MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
+            MenuCommand::FindBodyMemo => self.run_file_command(hwnd, FileCommand::FindBodyMemo),
+            MenuCommand::PreviousBodyMemo => self.run_file_command(hwnd, FileCommand::MoveBodyMemo { forward: false }),
+            MenuCommand::NextBodyMemo => self.run_file_command(hwnd, FileCommand::MoveBodyMemo { forward: true }),
+            MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
+            MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
+            MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::EditFirstTableCaption => self.run_file_command(hwnd, FileCommand::EditFirstTableCaption),
+            MenuCommand::EditTextBox => self.run_file_command(hwnd, FileCommand::EditTextBox),
+            MenuCommand::ViewTextBoxParagraphs => self.view_text_box_paragraphs(hwnd),
+            MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
+            MenuCommand::DeletePicture => self.run_file_command(hwnd, FileCommand::DeletePicture),
+            MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
+            MenuCommand::EditEquation => self.run_file_command(hwnd, FileCommand::EditEquation),
+            MenuCommand::DeleteEquation => self.run_file_command(hwnd, FileCommand::DeleteEquation),
+            MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
+            MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
+            MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
+            MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
+            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Center)),
+            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Center)),
+            MenuCommand::BoldHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Bold)),
+            MenuCommand::BoldFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Bold)),
+            MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
+            MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
+            MenuCommand::PrintFit => self.run_file_command(hwnd, FileCommand::PrintFit),
+            MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
+            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Two)),
+            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
+            MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
+            MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::CurrentDocumentHistory => self.open_current_document_history(hwnd),
+            MenuCommand::AutoRecoverySettings => self.run_file_command(hwnd, FileCommand::AutoRecoverySettings),
+            MenuCommand::AuditCells => self.show_cell_audit(hwnd),
+            MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
+            MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
+            MenuCommand::Undo => {
+                if !self.undo_rectangle_caret_edit(hwnd) {
+                    self.run_edit_key(hwnd, |preview| preview.restore_history(false));
+                }
+            }
+            MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
+            MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
+            MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
+            MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::SelectAllBody => self.select_all_body(hwnd),
+            MenuCommand::RegisterCommonSnippet => self.register_common_snippet(hwnd),
+            MenuCommand::InsertCommonSnippet => self.insert_common_snippet(hwnd),
+            MenuCommand::ManageCommonSnippets => self.manage_common_snippets(hwnd),
+            MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
+            MenuCommand::ReadDeepNestedCell => self.confirm_deep_nested_read(hwnd),
+            MenuCommand::ReplaceDeepNestedWord => self.confirm_deep_nested_word(hwnd),
+            MenuCommand::ReplaceNestedTopCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Top)),
+            MenuCommand::DeleteNestedTopCaption => self.confirm_nested_vertical_caption_removal(hwnd, jueony_editor_native::NestedVerticalCaption::Top),
+            MenuCommand::DeleteNestedBottomCaption => self.confirm_nested_vertical_caption_removal(hwnd, jueony_editor_native::NestedVerticalCaption::Bottom),
+            MenuCommand::CreateNestedBottomCaption => self.confirm_nested_vertical_caption_creation(hwnd, jueony_editor_native::NestedVerticalCaption::Bottom),
+            MenuCommand::CreateNestedTopCaption => self.confirm_nested_vertical_caption_creation(hwnd, jueony_editor_native::NestedVerticalCaption::Top),
+            MenuCommand::ReplaceNestedBottomCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Bottom)),
+            MenuCommand::ReplaceNestedSideCaption => self.confirm_local_nested_caption(hwnd, None),
+            MenuCommand::ReadSelection => self.confirm_local_selection_read(hwnd),
+            MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
+            MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
+            MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
+            MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
+            MenuCommand::DeleteUnusedParagraphStyle => self.delete_unused_style(hwnd, false),
+            MenuCommand::DeleteUnusedCharacterStyle => self.delete_unused_style(hwnd, true),
+            MenuCommand::ParagraphStyleAlignment => self.change_style_definition_alignment(hwnd),
+            MenuCommand::ParagraphStyleNext => self.change_next_paragraph_style(hwnd),
+            MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
+            MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
+            MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
+            MenuCommand::ApplyStyleGalleryShortcuts => self.apply_gallery_style_shortcuts(hwnd),
+            MenuCommand::ParagraphBothMarginKeys => self.configure_both_margin_keys(hwnd),
+            MenuCommand::CharacterStyleCreate => self.create_body_character_style(hwnd),
+            MenuCommand::CharacterStyleRename => self.rename_stored_character_style(hwnd),
+            MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
+            MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
+            MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
+            MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
+            MenuCommand::ExportPortableParagraphStyles => self.export_portable_styles(hwnd),
+            MenuCommand::ExportPortableParagraphStyleBundle => self.export_portable_style_bundle(hwnd),
+            MenuCommand::ImportPortableParagraphStyles => self.import_portable_styles(hwnd),
+            MenuCommand::ExportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, true),
+            MenuCommand::ImportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, false),
+            MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
+            MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
+            MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
+            MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
+            MenuCommand::CreateBasicBullet => self.create_basic_bullet(hwnd),
+            MenuCommand::ParagraphSolidBackground | MenuCommand::ParagraphSolidBorder =>
+                self.change_paragraph_decoration(hwnd, command == MenuCommand::ParagraphSolidBorder),
+            MenuCommand::ParagraphFirstLineIndent => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::indent_body_first_line);
+                }
+            }
+            MenuCommand::ParagraphSpacingAfter => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::space_after_body_paragraph);
+                }
+            }
+            MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
+            | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
+            | MenuCommand::FontUser => self.choose_body_font(hwnd, command),
+            MenuCommand::ParagraphLeft => self.align_body_paragraph(hwnd, ParagraphAlignment::Left),
+            MenuCommand::ParagraphCenter => self.align_body_paragraph(hwnd, ParagraphAlignment::Center),
+            MenuCommand::ParagraphRight => self.align_body_paragraph(hwnd, ParagraphAlignment::Right),
+            MenuCommand::ParagraphJustify => self.align_body_paragraph(hwnd, ParagraphAlignment::Justify),
+            MenuCommand::ParagraphDistribute => self.align_body_paragraph(hwnd, ParagraphAlignment::Distribute),
+            MenuCommand::ParagraphSplit => self.align_body_paragraph(hwnd, ParagraphAlignment::Split),
+            MenuCommand::Find => self.open_find_dialog(hwnd, FindDialogMode::Find),
+            MenuCommand::Replace => self.open_find_dialog(hwnd, FindDialogMode::Replace),
+            MenuCommand::PreviousPage => self.navigate_document_page(hwnd, PageDirection::Previous),
+            MenuCommand::NextPage => self.navigate_document_page(hwnd, PageDirection::Next),
+            MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
+            MenuCommand::FitWidth => self.change_view(hwnd, |view, _, _, _| *view = View::from_preference(ViewPreferences::FitWidth)),
+            MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
+            MenuCommand::SetZoomPercent => self.prompt_zoom_percent(hwnd),
+            MenuCommand::SaveStartupView => self.save_startup_view(hwnd, self.view.get().preference(),
+                "현재 배율을 시작 보기로 저장했습니다."),
+            MenuCommand::ResetStartupView => self.save_startup_view(hwnd, ViewPreferences::FitPage,
+                "다음 문서부터 시작 보기를 쪽 맞춤으로 사용합니다."),
+            MenuCommand::ExportStartupView => self.transfer_startup_view(hwnd, true),
+            MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
+            MenuCommand::Workspaces => self.open_workspaces(hwnd),
+            MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
+            MenuCommand::WorkspaceNavigationPane => self.toggle_workspace_pane(hwnd),
+            MenuCommand::RefreshWorkspaceDocuments => self.refresh_work_tree_from_menu(hwnd),
+            MenuCommand::OpenWorkspaceReference => self.open_selected_workspace_reference(hwnd),
+            MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
+            MenuCommand::DocumentFocusView => self.toggle_document_focus(hwnd),
+            MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
+            MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::DeleteOpenAiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::OpenAiResponses),
+            MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
+            MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),
+            MenuCommand::DeleteHyperClovaKey => self.confirm_saved_key_deletion(hwnd, ProviderId::HyperClovaChatCompletions),
+            MenuCommand::ImportLegacyModelKeys => self.import_legacy_model_keys(hwnd),
+            MenuCommand::ConnectGeminiGoogleAccount => self.connect_google_account(hwnd),
+            MenuCommand::DisconnectGeminiGoogleAccount => self.disconnect_google_account(hwnd),
+            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
+            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
+            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
+            MenuCommand::ModelOpenAiCompatible => self.run_model_command(hwnd, ModelCommand::LocalPrompt, None),
+            MenuCommand::CheckLocalModelConnection => self.run_model_command(hwnd, ModelCommand::LocalConnectionCheck, None),
+            MenuCommand::ModelReadSeed => self.run_model_command(hwnd, ModelCommand::ReadSeed, None),
+            MenuCommand::ModelReadParagraph => self.run_model_command(hwnd, ModelCommand::ReadSeedParagraph, None),
+            MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
+            MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
+            MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
+            MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
+            MenuCommand::ModelAgentLoop => self.run_agent_loop_command(hwnd),
+            MenuCommand::ModelAgentRunRecord => self.show_last_agent_run(hwnd),
+            MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
+            MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
+            MenuCommand::ModelClearLocalSummary => {
+                if !self.file_prompt.get() && !self.model_session.has_request() && !self.model_session.has_review() {
+                    let notice = if self.approved_local_summary.take().is_some() {
+                        "최근 승인한 로컬 요약을 지웠습니다."
+                    } else {
+                        "지울 로컬 요약이 없습니다."
+                    };
+                    self.set_notice(hwnd, notice);
+                }
+            }
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
+            MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
+            MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
+            MenuCommand::ModelHeaderFooterText => self.run_model_command(hwnd, ModelCommand::HeaderFooterText, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelHeaderFooterBold => self.run_model_command(hwnd, ModelCommand::HeaderFooterBold, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelHeaderFooterAlignment => self.run_model_command(hwnd, ModelCommand::HeaderFooterAlignment, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: false }, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteMasterLine => self.run_model_command(hwnd, ModelCommand::MasterLine { delete: true }, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelSolidBackground => self.run_model_command(hwnd, ModelCommand::SolidBackground, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNextStyle => self.run_model_command(hwnd, ModelCommand::NextStyle, None),
+            MenuCommand::ModelApplyStyle => self.run_model_command(hwnd, ModelCommand::ApplyStyle, None),
+            MenuCommand::ModelBlankTable => self.run_model_command(hwnd, ModelCommand::BlankTable, None),
+            MenuCommand::ModelCreateBasicNumbering => self.run_model_command(hwnd, ModelCommand::BasicListCreate { bullet: false }, None),
+            MenuCommand::ModelBodyWeight => self.run_model_command(hwnd, ModelCommand::BodyWeight, None),
+            MenuCommand::ModelBodyParagraphFormat => self.run_model_command(hwnd, ModelCommand::BodyParagraphFormat, None),
+            MenuCommand::ModelChangeStoredList => self.run_model_command(hwnd, ModelCommand::ChangeStoredList, None),
+            MenuCommand::ModelCreateBasicBullet => self.run_model_command(hwnd, ModelCommand::BasicListCreate { bullet: true }, None),
+            MenuCommand::ModelBodyParagraphInsert => self.run_model_command(hwnd, ModelCommand::BodyParagraphInsert, None),
+            MenuCommand::ModelStyleCreate => self.run_model_command(hwnd, ModelCommand::StyleCreate, None),
+            MenuCommand::ModelParagraphOutline => self.run_model_command(hwnd, ModelCommand::ParagraphOutline, None),
+            MenuCommand::AgentCreateBasicNumbering => self.review_local_numbering_creation(hwnd),
+            MenuCommand::AgentClearParagraphNumbering => self.review_local_numbering_clear(hwnd),
+            MenuCommand::AgentParagraphTabs => self.review_local_paragraph_tabs(hwnd),
+            MenuCommand::AgentParagraphBackground => self.review_local_paragraph_decoration(hwnd, false),
+            MenuCommand::AgentParagraphBorder => self.review_local_paragraph_decoration(hwnd, true),
+            MenuCommand::AgentCreateBasicBullet => self.review_local_bullet_creation(hwnd),
+            MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
+            MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
+            MenuCommand::ModelStoredSum => self.run_model_command(hwnd, ModelCommand::StoredSum, None),
+            MenuCommand::ModelFormulaFill => self.run_model_command(hwnd, ModelCommand::FormulaFill, None),
+            MenuCommand::ModelDateIntervalFill => self.run_model_command(hwnd, ModelCommand::DateIntervalFill, None),
+            MenuCommand::ModelMonthFill => self.run_model_command(hwnd, ModelCommand::MonthFill, None),
+            MenuCommand::ModelSectionTabs => self.run_model_command(hwnd, ModelCommand::SectionTabs, None),
+            MenuCommand::ModelNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(Some(jueony_editor_native::NestedVerticalCaption::Top))), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(Some(jueony_editor_native::NestedVerticalCaption::Bottom))), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedSideCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Replace(None)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelCreateNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Create(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelCreateNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Create(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelTableRowSplit => self.run_model_command(hwnd, ModelCommand::TableRowSplit, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),
+            MenuCommand::ModelSectionBreak => self.run_model_command(hwnd, ModelCommand::SectionBreak, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelSectionMerge => self.run_model_command(hwnd, ModelCommand::SectionMerge, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::AgentCreateHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, false),
+            MenuCommand::AgentCreateFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, false),
+            #[cfg(test)]
+            MenuCommand::ModelCreateHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
+            #[cfg(test)]
+            MenuCommand::ModelCreateFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::AgentDeleteHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, true),
+            MenuCommand::AgentDeleteFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, true),
+            MenuCommand::ModelPageHide => self.run_model_command(hwnd, ModelCommand::PageHide, None),
+            MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
+            MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
+            MenuCommand::ModelInsertFirstRepeatedTitleRow => self.run_model_command(hwnd, ModelCommand::InsertFirstRepeatedTitleRow, None),
+            MenuCommand::ModelInsertLastRepeatedTitleRow => self.run_model_command(hwnd, ModelCommand::InsertLastRepeatedTitleRow, None),
+            MenuCommand::ModelInsertVerticalMergeRow => self.run_model_command(hwnd, ModelCommand::InsertVerticalMergeRow, None),
+            MenuCommand::ModelInsertRepeatedBodyRow => self.run_model_command(hwnd, ModelCommand::InsertRepeatedBodyRow, None),
+            MenuCommand::ModelInsertSimpleRow => self.run_model_command(hwnd, ModelCommand::InsertSimpleRow, None),
+            MenuCommand::ModelDeleteEmptyFirstTitleRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyFirstTitleRow, None),
+            MenuCommand::ModelDeleteEmptyLastTitleRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyLastTitleRow, None),
+            MenuCommand::ModelDeleteVerticalMergeRow => self.run_model_command(hwnd, ModelCommand::DeleteVerticalMergeRow, None),
+            MenuCommand::ModelDeleteRepeatedBodyRow => self.run_model_command(hwnd, ModelCommand::DeleteRepeatedBodyRow, None),
+            MenuCommand::ModelDeleteEmptyRow => self.run_model_command(hwnd, ModelCommand::DeleteEmptyRow, None),
+            MenuCommand::ModelDeleteEmptyColumn => self.run_model_command(hwnd, ModelCommand::DeleteEmptyColumn, None),
+            MenuCommand::ModelInsertSimpleColumn => self.run_model_command(hwnd, ModelCommand::InsertSimpleColumn, None),
+            MenuCommand::AgentCellFill => self.review_local_cell_fill(hwnd),
+            MenuCommand::AgentCellVerticalAlignment => self.review_local_cell_vertical_alignment(hwnd),
+            MenuCommand::ModelCellAlignment => self.run_model_command(hwnd, ModelCommand::CellAlignment, None),
+            MenuCommand::ModelCellBold => self.run_model_command(hwnd, ModelCommand::CellBold, None),
+            MenuCommand::AgentCellBold => self.review_local_cell_bold(hwnd),
+            MenuCommand::ModelCellPadding => self.run_model_command(hwnd, ModelCommand::CellPadding, None),
+            MenuCommand::ModelRowHeight => self.run_model_command(hwnd, ModelCommand::RowHeight, None),
+            MenuCommand::ModelCellWidth => self.run_model_command(hwnd, ModelCommand::CellWidth, None),
+            MenuCommand::ModelRectangleMerge => self.run_model_command(hwnd, ModelCommand::RectangleMerge, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelAssignTitles => self.run_model_command(hwnd, ModelCommand::AssignTitles, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelRepeatTitles => self.run_model_command(hwnd, ModelCommand::RepeatTitles, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelTablePageBreak => self.run_model_command(hwnd, ModelCommand::TablePageBreak, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
+            MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelBodyDraft => self.run_model_command(hwnd, ModelCommand::BodyDraft, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelLayoutAudit => self.run_model_command(hwnd, ModelCommand::LayoutAudit, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelLocalLayoutAudit => self.run_model_command(hwnd, ModelCommand::LocalLayoutAudit, None),
+            MenuCommand::ModelLocalCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::LocalCombinedLayoutAudit, None),
+            MenuCommand::ModelLocalCellRead => self.run_model_command(hwnd, ModelCommand::LocalCellRead, None),
+            MenuCommand::ModelLocalBodyRead => self.run_model_command(hwnd, ModelCommand::LocalBodyRead, None),
+            MenuCommand::ModelCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::CombinedLayoutAudit, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelSubdivideThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 3 }, None),
+            MenuCommand::ModelSubdivideBoundedGrid => self.run_model_command(hwnd, ModelCommand::BoundedSubdivision, None),
+            MenuCommand::ModelSubdivideVerticalThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 3, columns: 1 }, None),
+            MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
+            MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),
+            MenuCommand::ModelSubdivideGrid => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 2 }, None),
+            MenuCommand::ModelSimpleCellText => self.run_model_command(hwnd, ModelCommand::SimpleCellText, None),
+            MenuCommand::ModelSimpleCellTextWithExcel => self.run_model_command(hwnd, ModelCommand::SimpleCellTextWithExcel, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelReplacePrimaryChar => self.run_model_command(hwnd, ModelCommand::ReplacePrimaryChar, None),
+            MenuCommand::ModelReplacePrimary => self.run_model_command(hwnd, ModelCommand::ReplacePrimary, None),
+            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
+            MenuCommand::ResumeReferenceSearch => self.resume_reference_search(hwnd),
+            MenuCommand::ModelCitationRewrite => self.run_model_command(hwnd, ModelCommand::CitationRewrite, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::PasteChoice | MenuCommand::DeleteSelection | MenuCommand::FindNext | MenuCommand::ToggleCellBlock
+            | MenuCommand::ExpandBlockSelection | MenuCommand::BodySuperscript | MenuCommand::BodySubscript
+            | MenuCommand::BodySizeLarger | MenuCommand::BodySizeSmaller | MenuCommand::ZoomIn | MenuCommand::ZoomOut
+            | MenuCommand::NextDocumentTab | MenuCommand::PreviousDocumentTab | MenuCommand::ShowShortcutMatrix
+            | MenuCommand::ShowHangulCommandMap | MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows
+            | MenuCommand::QuickHangingIndent | MenuCommand::NormalCharacterShape | MenuCommand::InsertColumnBreak
+            | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition => self.run_hangul_menu_command(hwnd, command),
+        }
+        true
+    }
+
+    pub(super) fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {
+        let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
+        let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
+        crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
+        if self.group_text_highlight.borrow().is_some() {
+            MenuCommand::EditTextBox.set_available(menu, preview.as_deref().is_some_and(|preview| {
+                self.active_document_allows_cell_edit()
+                    && self.selected_group_text_box_view(hwnd, preview)
+                        .is_some_and(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())
+            }));
+            MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.as_deref().is_some_and(|preview| {
+                self.selected_group_text_box_view(hwnd, preview).is_some()
+                    || self.selected_nested_group_text_box_view(hwnd, preview).is_some()
+            }));
+        }
+        let fonts = preview.as_deref().map_or([false; 7], Preview::body_font_menu_availability);
+        let fonts = if fonts.contains(&true) && self.body_font_context_allows_edit() { fonts } else { [false; 7] };
+        crate::document_menu::refresh_font_submenu(menu, fonts);
+        MenuCommand::Paste.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            self.active_document_allows_cell_edit()
+                && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+        }));
+        let (last_caption, first_caption) = preview.as_deref().map_or((false, false), |preview| {
+            if !self.active_document_allows_cell_edit() {
+                return (false, false);
+            }
+            (preview.selected_caption_for_edit().is_ok(), preview.first_table_caption_for_edit().is_ok())
+        });
+        MenuCommand::EditObjectCaption.set_available(menu, last_caption);
+        MenuCommand::EditFirstTableCaption.set_available(menu, first_caption);
+        let visible_endnote = preview.as_deref().is_some_and(|preview| {
+            matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
+        });
+        MenuCommand::ViewBodyEndnote.set_available(menu, visible_endnote);
+        MenuCommand::AddEndnote.set_available(menu, self.active_document_allows_cell_edit()
+            && preview.as_deref().is_some_and(|preview| preview.body_insertion().is_ok()));
+        MenuCommand::EditEndnote.set_available(menu,
+            visible_endnote && self.active_document_allows_cell_edit());
+        MenuCommand::EditFootnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            let kind = BodyNoteKind::Footnote;
+            let Ok(Some((version, address, _))) = preview.body_note_for_edit(kind) else { return false };
+            preview.read_only_footnote_dialog_text(version, address).is_some()
+                || self.active_document_allows_cell_edit()
+        }));
+        self.refresh_hangul_edit_items(menu, preview.as_deref());
+        true
+    }
+}

@@ -77,6 +77,25 @@ impl StoredRectangleSet {
             && self.order.len() <= self.eligible as usize && distinct(&self.order) && self.fits()
     }
 
+    /// The active (last clicked) rectangle.
+    pub fn active(&self) -> Option<BodyObjectAddress> {
+        let [section, paragraph, control] = *self.order.last()?;
+        Some(BodyObjectAddress {
+            anchor: Paragraph { section: section as usize, index: paragraph as usize },
+            control: control as usize,
+        })
+    }
+
+    /// Selecting a rectangle leaves the body caret at the start of the active rectangle's
+    /// anchor paragraph, and the ordinary view state stores that caret beside this record.
+    /// A record whose clearing failed is stale once the saved body caret moved elsewhere,
+    /// so the caller restores the order only when both still describe the same selection.
+    pub fn matches_body_caret(&self, body: &super::StoredBodySelection) -> bool {
+        let Some(&[section, paragraph, _]) = self.order.last() else { return false };
+        body.fingerprint == self.fingerprint.content && body.anchor == body.focus
+            && body.focus.section == section && body.focus.paragraph == paragraph && body.focus.byte == 0
+    }
+
     /// Resolves the stored click order against the complete current eligible set.
     /// Returns indices into `candidates`; the last index is the active Rectangle.
     pub fn restore(
@@ -122,6 +141,38 @@ mod tests {
 
     fn owner(control: usize) -> BodyObjectAddress {
         BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control }
+    }
+
+    #[test]
+    fn rectangle_set_requires_the_body_caret_saved_with_the_same_selection() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let mut workspaces = WorkspaceStore::open(root).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "캐럿 대조" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.join("set.hwpx");
+        fs::write(&source, b"saved rectangles").unwrap();
+        let store = ViewPreferencesStore::open_document(root, workspace, &source).unwrap();
+        let fingerprint = store.cell_document_fingerprint(b"saved rectangles").unwrap();
+        let content = DocumentContentFingerprint::of(b"saved rectangles");
+        let candidates: Vec<_> = (1..=4).map(owner).collect();
+        let selection = StoredRectangleSet::capture(fingerprint, 0, &candidates, &[owner(3), owner(2)]).unwrap();
+        assert_eq!(selection.active(), Some(owner(2)));
+        let text = |_| Some("본문");
+        let at = |byte| crate::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte };
+        let caret = StoredBodySelection::capture(content, at(0), at(0), text).unwrap();
+        assert!(selection.matches_body_caret(&caret));
+        // The body was clicked later: a caret elsewhere, a range, another paragraph or other bytes.
+        let moved = StoredBodySelection::capture(content, at(3), at(3), text).unwrap();
+        let range = StoredBodySelection::capture(content, at(0), at(3), text).unwrap();
+        let next = crate::TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        let other_paragraph = StoredBodySelection::capture(content, next, next, text).unwrap();
+        let other_bytes = StoredBodySelection::capture(DocumentContentFingerprint::of(b"changed"), at(0), at(0), text).unwrap();
+        for stale in [moved, range, other_paragraph, other_bytes] {
+            assert!(!selection.matches_body_caret(&stale), "{stale:?}");
+        }
+        assert!(!StoredRectangleSet::cleared(fingerprint).matches_body_caret(&caret));
+        assert_eq!(StoredRectangleSet::cleared(fingerprint).active(), None);
     }
 
     #[test]

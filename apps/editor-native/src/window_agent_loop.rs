@@ -26,7 +26,7 @@ use jueony_editor_native::{
     document_read_loop::ModelPlanApproval,
     model_runtime::{
         AnthropicMessages, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OPENAI_BOOKMARK_MODEL,
-        OpenAiResponses, ProviderId, institutional_policy::check_configured_request,
+        ProviderId, institutional_policy::check_configured_request,
     },
     view_preferences::DocumentContentFingerprint,
 };
@@ -40,7 +40,7 @@ use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL, ReadRangeEditOrigin, WindowAgentReview};
 use crate::chat_record::ChatActivationScope;
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request, confirm_structured_agent_edit};
-use crate::model_job::{ModelJob, ModelOutput};
+use crate::model_job::{ModelJob, ModelOutput, ports};
 use crate::workspace_session::WorkspaceSession;
 
 type TurnPort = Arc<dyn AgentModelPort + Send + Sync>;
@@ -398,7 +398,7 @@ impl WindowState {
         let focus = unsafe { GetFocus() };
         // The same structure-aware review the regular agent edits use.
         let accepted = confirm_structured_agent_edit(
-            hwnd, self.model_session.review_structure_kind(id), &comparison.before, &comparison.after);
+            hwnd, self.model_session.review_outline(id), &comparison.before, &comparison.after);
         restore_focus(hwnd, focus);
         let declined = matches!(accepted, Ok(false));
         match self.model_session.resolve_document_review(id, accepted.map_err(|error| error.to_string())) {
@@ -550,21 +550,18 @@ fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'static str>
     }
     let model_for_port = Arc::clone(model);
     Ok(match model.selection().provider() {
+        ProviderId::OpenAiResponses if model.selection().name() == OPENAI_BOOKMARK_MODEL => {
+            // The model must answer each turn as one strict function call.
+            let tool = OwnedStrictTool {
+                name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
+                parameters: step_tool_parameters(),
+            };
+            let port = ports::openai_strict("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
+            shared(StrictTurnPort::new(port, model_for_port, tool))
+        }
         ProviderId::OpenAiResponses => {
-            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-            let provider = OpenAiResponses::loopback(super::take_openai_edit_test_port().ok_or("합성 OpenAI 연결이 없습니다.")?);
-            #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-            let provider = OpenAiResponses::new();
-            if model.selection().name() == OPENAI_BOOKMARK_MODEL {
-                // The model must answer each turn as one strict function call.
-                let tool = OwnedStrictTool {
-                    name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
-                    parameters: step_tool_parameters(),
-                };
-                shared(StrictTurnPort::new(provider, model_for_port, tool))
-            } else {
-                shared(TextTurnPort::new(provider, model_for_port))
-            }
+            let port = ports::openai_text("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
+            shared(TextTurnPort::new(port, model_for_port))
         }
         ProviderId::AnthropicMessages => shared(TextTurnPort::new(AnthropicMessages::new(), model_for_port)),
         ProviderId::GeminiGenerateContent => shared(TextTurnPort::new(GeminiGenerateContent::new(), model_for_port)),

@@ -946,6 +946,10 @@ impl OpenAiResponses {
         if request.selection.name() != OPENAI_BOOKMARK_MODEL {
             return Err(ModelFailure::InvalidModel);
         }
+        if let Some(port) = self.strict_port() {
+            let tool = crate::model_runtime::StrictTool { name: tool, description, parameters };
+            return port.call_strict_tool(request, references, tool, key, cancellation, budget.remaining()?);
+        }
         let mut payload = request_payload(&request, request_input(&request, references)?);
         payload["tools"] = json!([{
             "type": "function", "name": tool, "strict": true,

@@ -95,6 +95,11 @@ impl<E: DocumentEngine> Editing<E> {
         Self { engine }
     }
 
+    /// The injected engine, for contract queries that need no revision or history.
+    pub(crate) fn engine(&self) -> &E {
+        &self.engine
+    }
+
     pub(crate) fn paragraph_tabs(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphTabs, DocumentError> {

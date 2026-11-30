@@ -23,6 +23,25 @@ impl LineNumberTarget {
         AgentReviewText { before: describe(self.current.2), after: describe(self.settings), changed: 1 }
     }
 
+    /// Each line number setting of the current section that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("{}구역", self.current.1 + 1);
+        let fields = |value: SectionLineNumbers| [
+            format!("줄 번호 {}", if value.enabled { "표시" } else { "숨김" }),
+            format!("{}마다 재시작", match value.restart {
+                jueony_editor_native::LineNumberRestart::Page => "쪽",
+                jueony_editor_native::LineNumberRestart::Section => "구역",
+            }),
+            format!("시작 {}", value.start),
+            format!("주기 {}", value.interval),
+            format!("거리 {} HWPUNIT", value.distance),
+        ];
+        fields(self.current.2).into_iter().zip(fields(self.settings)).filter(|(old, new)| old != new)
+            .map(|(old, new)| StructureUnit::replace(StructureKind::Section, &location, &old, &new))
+            .collect()
+    }
+
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let (version, section, _) = self.current;
         preflight_document(editor, version, DocumentFormat::Hwpx,

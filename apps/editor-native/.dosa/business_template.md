@@ -25,6 +25,7 @@
 | 양식 다시 연결 | 새 파일 확인 뒤 연결 교체. 새 양식에 없는 항목의 기본값은 버림 |
 | 이름·기관·종류 / 템플릿 삭제 | 확인 뒤 목록만 변경. 양식 파일은 그대로 둠 |
 | 합성 연습 양식 만들기 | 새 HWPX 연습 양식을 저장한 뒤 등록으로 이어짐 |
+| 매크로 정의 양식 가져오기 | 정의에 연결한 양식의 가져오기 결과 확인 → 합치기 또는 옮기기 |
 
 목록을 연 뒤 업무나 문서 탭이 바뀌면 동작을 멈춘다. 사본을 저장한 뒤 이번 입력이 기본값을 바꾸면(첫 사용이면 일반 항목 전체) 기본값 저장을 한 번 묻는다. 빈 서술형 항목의 로컬 제안은 기존 **기관 양식 항목 채우기**의 검토·저장으로 이어진다.
 
@@ -42,7 +43,16 @@
 
 [양식 연결](../src/business_template_link.rs) · [양식 사본](../src/business_template_copy.rs) · [기본 초안](../src/business_template_drafts.rs)
 
-매크로 입력 창(`macro_dialog.rs`)과 목록 창(`macro_library_dialog.rs`)은 `business_form::BasicDraft`·`BodyFormFields` 타입 경로를 그대로 쓴다. 다른 작업이 두 파일을 확장하는 중이라 경로 변경은 뒤로 미뤘다.
+매크로 입력 창(`macro_dialog.rs`)과 목록 창(`macro_library_dialog.rs`)은 초안과 양식 항목 타입을 `business_template::drafts`·`business_template::form_fields`로 부른다.
+
+### 정의에 연결한 양식의 이관
+
+`MacroFormImport::preview`는 현재 업무의 매크로 정의 가운데 양식을 연결한 것을 모두 읽어 결과를 나눈다. `{{항목}}`이 있고 연결한 뒤 바뀌지 않은 양식만 가져올 수 있다. 자리표식이 없는 양식은 정의의 등록 양식으로만 남고, 같은 이름의 다른 템플릿·바뀐 파일·없는 파일·쓸 수 없는 이름은 건너뛴다. 이미 같은 파일로 등록된 이름은 다시 넣지 않는다.
+
+- `merge_macro_forms`(합치기): 가져올 수 있는 양식을 정의 이름·기관 없음·기타 종류로 한 번에 추가한다. 매크로 정의 파일은 쓰지 않는다.
+- `move_macro_forms`(옮기기): 정의 파일을 바이트 그대로 `business-templates-<업무 ID>.macro-definitions-backup-<번호>.json`에 먼저 보관하고, 합치기를 한 뒤 가져온 정의의 연결만 해제한다. 그사이 바뀐 정의는 연결을 유지하고 결과에 이름을 남긴다.
+
+두 동작 모두 미리 보기에서 본 정의 목록이 그대로일 때만 적용한다(`ChangedMacroDefinitions`). 목록 창의 **매크로 정의 양식 가져오기…**에서 결과를 보여 주고 예(합치기)·아니요(옮기기)·취소를 고른다. [이관](../src/business_template_migration.rs)
 
 ## 로컬 IPR
 

@@ -31,4 +31,29 @@ impl Jueony {
     ) -> Result<(DocumentVersion, crate::CharacterStyleDefinitionEdit), DocumentError> {
         self.host.set_character_style_definition(version, style, definition, change)
     }
+
+    /// Creates a character style from a uniformly formatted body selection on
+    /// a character-shape record of its own, so its definition edits reach only
+    /// its own text. With `link_selection` the selection receives the style in
+    /// the same undo step.
+    pub fn create_owned_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str, link_selection: bool,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.create_owned_body_character_style(version, range, name, link_selection)
+    }
+
+    /// Imports a character style from another document onto a record of its own.
+    pub fn import_owned_character_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_owned_character_style(version, source_bytes, style, name)
+    }
+
+    /// Imports a portable v1 character style file onto a record of its own.
+    #[cfg(windows)]
+    pub fn import_owned_portable_character_style(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_owned_portable_character_style(version, source)
+    }
 }

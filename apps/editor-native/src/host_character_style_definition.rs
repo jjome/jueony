@@ -32,6 +32,39 @@ impl Host {
         self.editing.set_character_style_definition(document, version, style, definition, change)
     }
 
+    pub(crate) fn create_owned_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str, link_selection: bool,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        #[cfg(windows)]
+        let _source_hold = self.hold_bound_source(version)?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_owned_body_character_style(document, version, range, name, link_selection)
+    }
+
+    pub(crate) fn import_owned_character_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        #[cfg(windows)]
+        let _source_hold = self.hold_bound_source(version)?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_owned_character_style(document, version, source_bytes, style, name)
+    }
+
+    /// Reads a portable v1 character style file and imports it onto a record of its own.
+    #[cfg(windows)]
+    pub(crate) fn import_owned_portable_character_style(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.current_document(version)?;
+        let (_package_hold, styles) = crate::workspaces::hold_portable_styles(
+            source, crate::workspaces::PortableStyleScope::AllSupported,
+        ).map_err(|_| DocumentError::Unsupported)?;
+        let _source_hold = self.hold_bound_source(version)?;
+        let saved_format = self.files.get(&version.document).map(FileBinding::format);
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_owned_portable_character_style(document, version, &styles, saved_format)
+    }
+
     /// Holds a bound file while the edit runs, like the style rename command.
     #[cfg(windows)]
     fn hold_bound_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {

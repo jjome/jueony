@@ -1,7 +1,6 @@
 use jueony_editor_native::model_runtime::OpenAiUsage;
 use jueony_editor_native::workspaces::{
     ActivityEditOutcome, ActivityEnd, ActivityRecord, ActivityRecordScope, ActivityRunId, ActivityUsage,
-    WorkspaceStore,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -61,7 +60,7 @@ impl WindowState {
         }
         let Some(summary) = self.model_session.candidate_summary(activity.worker) else { return };
         let Some(record) = record_for(activity.run, summary, edit) else { return };
-        let Ok(mut store) = WorkspaceStore::open(activity.scope.directory()) else { return };
+        let Ok(mut store) = crate::workspace_session::WorkspaceSession::store_at(activity.scope.directory()) else { return };
         let tab = activity.tab;
         let Ok(review) = activity.scope.review(&store, record) else { return };
         if self.file_prompt.replace(true) {

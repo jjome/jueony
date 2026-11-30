@@ -639,7 +639,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -938,7 +938,7 @@ impl WindowState {
         };
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

@@ -367,8 +367,10 @@ pub(crate) fn confirm_agent_row_height(
     change_outline::confirm(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::TableCell))
+pub(crate) fn confirm_agent_cell_padding(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn inspect_agent_candidate(

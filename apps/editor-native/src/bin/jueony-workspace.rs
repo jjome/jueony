@@ -7,7 +7,7 @@ mod cli {
 
     use jueony_editor_native::{model_runtime::institutional_policy::InstitutionalPolicy, workspaces::WorkspaceStore};
 
-    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n  jueony-workspace inspect-institution-policy <absolute-policy.json>\n  jueony-workspace preview-style-gallery <absolute-gallery.json> <absolute-workspaces-directory> <active-workspace-id>\n  jueony-workspace preview-model-keys <absolute-connections.dpapi> [<absolute-model-credentials-directory>]\n\nModel keys: preview-model-keys only reads the previous launcher's connection file for the current Windows account and lists connection names and outcomes. It prints no key and writes nothing.\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
+    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n  jueony-workspace inspect-institution-policy <absolute-policy.json>\n  jueony-workspace preview-style-gallery <absolute-gallery.json> <absolute-workspaces-directory> <active-workspace-id>\n  jueony-workspace preview-model-keys <absolute-connections.dpapi> [<absolute-model-credentials-directory>]\n  jueony-workspace environment-defaults\n\nModel keys: preview-model-keys only reads the previous launcher's connection file for the current Windows account and lists connection names and outcomes. It prints no key and writes nothing.\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
 
     pub fn run() -> Result<(), Box<dyn Error>> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -33,6 +33,9 @@ mod cli {
             [command, profile] if command == "inspect" => {
                 print_json(&WorkspaceStore::open(Path::new(profile))?.summary())?;
             }
+            [command] if command == "environment-defaults" => {
+                print_json(&environment_defaults())?;
+            }
             [command, source] if command == "preview-model-keys" => {
                 print_json(&model_key_preview(Path::new(source), None)?)?;
             }
@@ -43,6 +46,29 @@ mod cli {
             _ => return Err(USAGE.into()),
         }
         Ok(())
+    }
+
+    /// Lists every persisted environment setting with its native default and
+    /// lifetime, and what is documented or still unmeasured for Hangul 2024.
+    fn environment_defaults() -> serde_json::Value {
+        use jueony_editor_native::environment_defaults::{HangulReference, SETTINGS};
+
+        let settings: Vec<_> = SETTINGS.iter().map(|setting| {
+            let (status, lifetime, source) = match setting.hangul {
+                HangulReference::DocumentedLifetime { lifetime, source } => ("documented-lifetime", Some(lifetime.key()), Some(source)),
+                HangulReference::NotMeasured => ("not-measured", None, None),
+            };
+            serde_json::json!({
+                "key": setting.key,
+                "label": setting.label,
+                "file": setting.file,
+                "lifetime": setting.lifetime.key(),
+                "default": setting.default,
+                "hangul": { "status": status, "lifetime": lifetime, "source": source },
+                "transitions": setting.transitions,
+            })
+        }).collect();
+        serde_json::json!({ "version": 1, "settings": settings })
     }
 
     /// Reads the previous launcher's connection file and prints names and

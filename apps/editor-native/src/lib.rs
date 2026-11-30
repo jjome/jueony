@@ -68,6 +68,8 @@ pub mod view_preferences;
 #[cfg(windows)]
 pub mod story_evidence;
 #[cfg(windows)]
+pub mod environment_defaults;
+#[cfg(windows)]
 pub mod workspaces;
 #[allow(dead_code)]
 #[path = "../../editor/src-tauri/src/storage.rs"]

@@ -47,6 +47,58 @@
 - **혼합 서식 다문단 각주 전용 시료 — 미작성.** 서식 차이를 다른 이야기로 보는 동작은 머리말 굵기 변경 통합 테스트와 지문 단위 테스트로 대신 확인하게 했다.
 - **한글 2024 직접 비교 — 외부 환경 필요.**
 
+## N017 전체 환경의 한글 기본값·저장 수명 실측
+
+### 저장소 근거 정리
+
+한글 2024의 값을 실제로 잰 기록은 저장소에 없다. 근거로 쓸 수 있는 것은 [계획](../../25-hangul-parity-and-state-plan.md) 88–90행이 인용한 한컴 도움말 두 가지다.
+
+1. 환경 설정은 앱의 편집 환경 기본값으로 여러 문서에 적용된다(앱 전체 수명).
+2. 새 문서 기본값은 재실행 후 유지되고 기존 문서에는 소급하지 않는다. 새 문서의 용지·스타일·개요 번호는 바탕문서와 연결된다.
+
+[비교 문서](../../29-hangul-2024-comparison.md)와 [상태 기능 문서](../../features/13-state-and-preferences.md)의 S001–S033은 모두 한글 NOT_RUN이고, [상태 계약 표](../../editor-state-contract.csv)의 기준값은 모두 REFERENCE_PENDING이다. 이전 브라우저 편집기의 값(자동 복구 10분·10초, A4 30/30/20/15mm·함초롬바탕 10pt 등)은 그 코드 주석이 밝히듯 한글 실측이 아니므로 한글 근거로 쓰지 않았다.
+
+### 구현한 내용
+
+사용자 동작은 바뀌지 않는다. 근거가 있는 두 항목은 네이티브 코드가 이미 같은 수명을 쓰고 있어(새 문서 기본값은 프로필 `new-document-defaults.json`, 문서별 보기 저장소에서는 읽기·쓰기를 거절, 기존 파일 열기에는 적용하지 않음) 값을 바꾸지 않고 테스트로 고정했다.
+
+- `environment_defaults.rs`(새 파일): 네이티브가 저장하는 환경 설정 11개의 키, 파일, 기본값, 수명, 한글 근거 상태와 측정 전이를 한 목록으로 둔다. 근거 있는 항목은 `DocumentedLifetime`, 나머지는 `NotMeasured`.
+- 최근 문서 개수 상수가 이 목록의 값을 쓰도록 바꿨다(값 10 그대로).
+- `jueony-workspace environment-defaults`: 목록을 JSON으로 출력한다.
+- `scripts/Measure-HangulEnvironmentDefaults.ps1`(새 파일): 목록으로 측정 시트(CSV)를 새로 만들고, 실측자가 한글 2024에서 채운 시트를 `-Compare`로 네이티브 값과 대조한다. 한글 프로그램·레지스트리·바탕문서는 실행하거나 읽지 않는다(`-HangulPath`를 주면 실행 파일의 버전 정보만 읽는다).
+
+### 실측이 필요한 목록(외부 환경 필요)
+
+| 키 | 네이티브 기본값 · 수명 | 측정 전이 |
+| --- | --- | --- |
+| `view.startup` | 쪽 맞춤 · 프로필 | T05, T13 |
+| `view.document` | 시작 보기 · 업무·문서별 | T04, T05 |
+| `recovery.auto-save` | 켜짐·쉴 때 3초·주기 없음 · 프로필 | T05, T07 |
+| `fonts.recent` | 표시·5개 · 프로필 | T01, T05 |
+| `fonts.representative` | 없음 · 프로필 | T01, T05 |
+| `insert.date-time-format` | date-dots · 프로필 | T01, T05 |
+| `insert.common-snippets` | 없음 · 프로필 | T05, T15 |
+| `style.shortcuts` | 없음 · 업무·문서별 | T03, T05 |
+| `files.recent-documents` | 최대 10개 · 프로필 | T05, T09 |
+| `new-document.paper`, `new-document.fonts` | 엔진 빈 문서 값 · 프로필 | T02, T03, T05(수명은 근거 있음, 한글 기본값 미측정) |
+
+네이티브에 대응 설정이 없는 항목: 리본 탭·스타일 작업 창 표시(`jueony-editor-chrome-v1`, `jueony-style-panel`), 문단 부호·조판 부호·격자·눈금자·상황선 표시, 테마, 대화상자 기억, 창 위치·DPI, 백업 정책. 이들은 네이티브 화면이 아직 상태를 가지지 않거나 다른 세션 담당이라 목록에 넣지 않았다.
+
+실측 절차: `pwsh scripts/Measure-HangulEnvironmentDefaults.ps1 -Executable <jueony-workspace.exe> [-HangulPath <Hwp.exe>]`로 시트를 만든 뒤, 한글 2024 설치본에서 합성 문서로 각 행의 전이를 수행해 `hangul_default_observed`·`hangul_lifetime_observed`(profile/document/window/unknown)·`observed_at`·`evidence_file`을 채우고 `-Compare <채운 시트>`로 대조한다. 차이는 목록을 고치기 전에 동등성 항목으로 기록한다.
+
+### 작성한 테스트(합본 빌드 표적)
+
+- `n017_settings_are_unique_and_name_a_measurement_transition`
+- `n017_documented_hangul_lifetimes_match_the_native_scope`
+- `n017_listed_defaults_are_the_values_the_stores_use`
+- `n017_new_document_defaults_live_in_the_profile_and_reading_them_creates_nothing`
+- 스크립트는 Windows PowerShell 구문 분석만 통과했다. 이 기기에는 PowerShell 7이 없어 `-Compare` 경로도 실행하지 못했다.
+
+### 못 끝낸 것과 이유
+
+- **한글 2024 기본값·수명 실측 — 외부 환경 필요.** 위 목록 전체. 설치본과 실측자가 있어야 한다.
+- **목록 밖 화면 상태의 저장 — 미착수.** 네이티브 화면에 해당 상태가 생긴 뒤 목록에 추가한다.
+
 ## R14 기존 상태와 자격증명 호환
 
 ### 구현한 사용자 동작

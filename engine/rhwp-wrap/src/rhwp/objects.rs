@@ -993,11 +993,27 @@ pub(super) fn preview_text_box(
         && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
             text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
         })).then_some(paragraphs.len());
+    // A captioned rectangle follows the same story rules for two to sixteen paragraphs. The
+    // caption is a separate story; only the selection and last-paragraph edit use these flags.
+    let captioned_story_paragraphs = (matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+        && !rectangle.common.locked && drawing.caption.is_some()
+        && component.group_level == 0 && component.rotation_angle == 0
+        && !component.horz_flip && !component.vert_flip
+        && component.render_sx == 1.0 && component.render_sy == 1.0
+        && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4]
+        && (2..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs.last().is_some_and(|paragraph| {
+            (paragraphs.len() == 2 || !paragraph.text.is_empty()) && plain_text_box_paragraph(paragraph)
+        })
+        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
+            text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
+        })).then_some(paragraphs.len());
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
         restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
-        restorable_plain_paragraph_count, story_runs: None,
+        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None,
     })
 }
 
@@ -1497,6 +1513,53 @@ mod tests {
                     assert_eq!(rejected.encode(format).unwrap(), unchanged);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn captioned_text_box_story_reports_only_its_own_paragraph_count_in_both_formats() {
+        use crate::PageRange;
+        for (format, bytes) in [
+            (DocumentFormat::Hwp, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let plain = open_document(bytes).unwrap();
+            let [item] = plain.layout(PageRange(0..1)).unwrap().pages.remove(0).text_boxes.try_into().unwrap();
+            assert!(item.restorable_selection && item.captioned_story_paragraphs.is_none(), "{format:?}");
+            let owner = item.owner;
+            let edited = |paragraphs: usize, caption: bool, rotation: i16| {
+                let mut document = open_document(bytes).unwrap();
+                let mut model = document.inner.core.document().clone();
+                let controls = &mut model.sections[owner.anchor.section].paragraphs[owner.anchor.paragraph].controls;
+                let Control::Shape(shape) = &mut controls[owner.control] else { unreachable!() };
+                let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                let story = rectangle.drawing.text_box.as_mut().unwrap();
+                let first = story.paragraphs[0].clone();
+                story.paragraphs = vec![first; paragraphs];
+                if caption {
+                    rectangle.drawing.caption = Some(Default::default());
+                }
+                rectangle.drawing.shape_attr.rotation_angle = rotation as _;
+                document.inner.core.set_document(model);
+                let page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                page.text_boxes.into_iter().find(|item| item.owner == owner)
+            };
+            for paragraphs in [2, 3, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
+                let captioned = edited(paragraphs, true, 0).unwrap_or_else(|| panic!("{format:?}/{paragraphs}: captioned box"));
+                assert_eq!(captioned.captioned_story_paragraphs, Some(paragraphs), "{format:?}");
+                assert!(!captioned.restorable_selection && !captioned.restorable_second_paragraph
+                    && !captioned.restorable_middle_paragraph && captioned.restorable_plain_paragraph_count.is_none(),
+                    "{format:?}/{paragraphs}: plain flags stay for uncaptioned boxes");
+                let uncaptioned = edited(paragraphs, false, 0).unwrap();
+                assert!(uncaptioned.captioned_story_paragraphs.is_none(), "{format:?}/{paragraphs}");
+            }
+            for (paragraphs, rotation) in [(1, 0), (MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, 0)] {
+                let item = edited(paragraphs, true, rotation);
+                assert!(item.is_none_or(|item| item.captioned_story_paragraphs.is_none()), "{format:?}/{paragraphs}");
+            }
+            // A rotated captioned box is not projected as a selectable text box at all.
+            assert!(edited(2, true, 30).is_none_or(|item| item.captioned_story_paragraphs.is_none()), "{format:?}");
+            assert_eq!(open_document(bytes).unwrap().encode(format).unwrap(), plain.encode(format).unwrap());
         }
     }
 

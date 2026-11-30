@@ -89,3 +89,50 @@
 - `engine/rhwp-wrap/src/lib.rs`(`Page` 끝에 필드 추가), `engine/rhwp-wrap/src/rhwp.rs`(`project_page_inner`), `engine/rhwp-wrap/src/rhwp/objects.rs`, `engine/rhwp-wrap/src/rhwp/pictures.rs`. arch-facade 세션이 `rhwp_wrap::Page`를 어댑터 타입으로 바꾸는 중이므로 `Page` 리터럴이나 전체 구조 분해가 있으면 `basic_rectangle_set` 필드를 추가해야 한다.
 - `apps/editor-native/src/domain/model.rs`(`DocumentPage` 필드 추가), `adapters/rhwp_wrap.rs`(`project_layout` 매핑), `render.rs`(`Frame` 필드), `window.rs`(3줄), `window_document_view.rs`(모듈 선언·호출 2곳), `preview.rs`(모듈 선언·연결), `view_preferences.rs`(모듈 선언 1개), `recovery.rs`, `jueony.rs`(1줄), `story_dialog.rs`, `text_box_view.rs`, `window_tabs_test.rs`(모듈 선언).
 - `DocumentPage`·`Frame` 구조체 리터럴을 새로 만드는 다른 세션 코드는 `basic_rectangle_set: Vec::new()`, `selected_rectangle_set: &[]`를 넣어야 컴파일된다.
+
+## 2차 (통합 브랜치 합류 후 이어서 구현)
+
+각 항목 전에 `claude/native-integration-20261201`를 합쳤다. 충돌 두 번은 R12 셸 분리로 `paint`가 `window_paint.rs`로 옮겨진 데서 생겼고, 옮겨진 위치에 같은 두 줄을 다시 넣어 해결했다(`8c1fec086`, `0052345ca`). 빌드·시험은 이번에도 실행하지 않았다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `0879353cb` | N015 해제 기록 쓰기가 실패했을 때 이전 사각형 순서가 뒤의 본문 캐럿을 덮지 않음 |
+| `4aa1e7af7` | N015 직속 사각형·인라인 PNG·수식 혼합 순서 선택과 재열기 |
+| `164eff370` | N015 직속 그룹 안 글상자 자식들의 Ctrl+클릭 순서와 재열기 |
+| `7a4fbc0a8` | G091 두 문단 글상자의 강제 종료 재시작 하니스 |
+| `9ac6bf4a5` | G091 셋째 쪽 이후 여러 문단 글상자를 v4 쪽 증거로 발행·복원 |
+| `0c232d00e` | G091·N014 캡션이 달린 2–16문단 글상자의 선택 보기·미저장 복원 |
+| `dcb4afa8f` | N014 9–16문단 글상자 문단 보기의 실제 Win32 재열기 시험 |
+
+### N015
+
+- **해제 실패의 우선순위**: 사각형을 고르면 본문 캐럿이 활성 사각형 기준 문단의 0바이트에 놓이고, 같은 보기 저장에 그 캐럿이 남는다. 열 때 `StoredRectangleSet::matches_body_caret`로 이 캐럿이 그대로일 때만 순서를 복원한다. 기록을 지우는 쓰기가 잠금으로 실패하고 사용자가 본문 다른 곳을 눌렀다면 저장된 캐럿이 달라져 이전 순서를 적용하지 않는다. 같은 문단 0바이트를 직접 누른 경우는 구별하지 못한다.
+- **혼합 순서 선택**: 한 쪽에 적격 직속 사각형이 1개 이상, 인라인 PNG나 잘리지 않은 직속 수식이 1개 이상 있으면 `mixed_page_objects`가 겹치지 않는 전체 목록(최대 32)을 만든다. 사각형을 고른 뒤 그림·수식을 Ctrl+클릭하거나 그림·수식을 고른 뒤 사각형을 Ctrl+클릭하면 한 순서가 시작된다. 이후 Ctrl+클릭은 추가·해제하고, 마지막 개체를 굵게 표시한다. 사각형만 또는 그림만인 기존 동작은 그대로다. 기록 `*.rectangle-object-mix.json`(스키마 1)은 종류·주소 순서와 그림 PNG·수식 스크립트+SVG를 포함한 지문을 저장한다. 같은 업무·경로·바이트이고 본문 캐럿이 맞을 때만 복원한다. 그림의 첫 화면 그리기 증명(기존 v9–v16 경로)은 이 순서에 적용하지 않았다.
+- **그룹 안 다중 선택**: 직속 그룹에서 글을 가진 자식을 Ctrl+클릭하면 클릭 지점과 엔진 적중 결과(자식 번호·런 범위·경계)를 순서대로 쌓는다. 두 개 이상이면 `*.group-child-order.json`에 파일 세대(`ViewSourceGeneration`)와 함께 저장하고, 열 때 각 지점을 다시 적중해 같은 자식·범위·경계일 때만 복원한다. 일반 클릭은 기존 단일 그룹 강조로 간다. 글이 없는 그룹 자식 도형과 중첩 그룹 자식은 엔진이 적중 결과를 주지 않아 대상이 아니다.
+- 시험 표적:
+  - 저장소: `view_preferences::rectangle_set_view::tests::rectangle_set_requires_the_body_caret_saved_with_the_same_selection`, `view_preferences::rectangle_object_mix::tests::mixed_page_objects_require_rectangles_and_distinct_unclipped_objects`, `view_preferences::rectangle_object_mix::tests::rectangle_object_mix_restores_order_and_rejects_changed_objects_or_scope`, `view_preferences::group_child_order::tests::group_child_order_rehits_each_child_in_the_same_generation`.
+  - Windows 창: `window::window_tabs_test::rectangle_set_test::n015_stale_rectangle_set_does_not_override_a_later_body_caret`, `...::n015_rectangles_and_inline_png_keep_one_click_order_across_reopen`, `...::n015_group_children_keep_ctrl_click_order_across_reopen`(그룹 시료는 `grouped-textbox.hwpx`의 둘째 자식에 글상자 문단을 테스트 안에서 추가).
+
+### G091
+
+- **강제 종료 하니스**: `window_story_draft_restart_test.rs`의 작성 프로세스가 두 문단 글상자의 마지막 문단을 편집하고 범위를 남긴 뒤 자동 복구 게시를 확인하고 종료된다. 별도 프로세스가 복구 질문을 승인해 같은 글상자·문단·범위가 편집 창에 다시 나오는지, 이전 이력이 없는지, 원본 해시가 같은지 본다. 첫 문단이 다른 검증된 초안은 문서만 연다.
+- **셋째 쪽 이후**: v3 기록에는 범위를 넣지 않고 `prepare_later_text_box_selection`으로 v4 쪽 증거를 준비한다. `publish_prepared_selection`은 한 문단이면 기존 검사, 여러 문단이면 `restore_story`와 쪽의 단일 글상자 문단 수를 확인한 뒤 `encode_verified_page_candidate`로 발행한다. 복원은 `later_story_target`이 같은 쪽·소유자·전체 문단 지문과 본문 캐럿을 확인한다.
+- **캡션 글상자**: 엔진 `PageTextBox::captioned_story_paragraphs`(2–16문단, 회전·뒤집기·잠금·그룹 없음)를 추가했다. 기존 평문 플래그는 캡션 글상자에 계속 거짓이라 F2·TSF·스타일 순서 등 한 문단 경로는 바뀌지 않는다. 문단 보기, 마지막 문단 편집 범위, 미저장 초안 복원이 이 플래그를 함께 본다.
+- 시험 표적: `window::window_tabs_test::window_table_caption_test::story_draft_restart_test::g091_two_paragraph_text_box_selection_survives_forced_restart`, `...::g091_third_page_two_paragraph_text_box_selection_survives_forced_restart`, `preview::text_box_story_draft::tests::captioned_two_paragraph_text_box_view_and_draft_restore_in_both_formats`, 엔진 `rhwp::objects::tests::captioned_text_box_story_reports_only_its_own_paragraph_count_in_both_formats`. 회귀: 기존 `draft_text_box_*`, `explicit_v4_third_page_text_box_survives_forced_restart`, `recovery_store` 시험.
+
+### N014
+
+- 9·12·16문단 글상자에서 읽기 전용 문단 보기의 역방향 선택을 확인·취소하고 새 창에서 다시 여는 실제 Win32 시험을 작성했다(`...::story_draft_restart_test::n014_nine_to_sixteen_paragraph_view_reopens_directed_selection_in_both_formats`). 대화상자 높이와 `EM_GETLINECOUNT`가 16줄까지 맞는지는 이 시험으로 확인해야 한다.
+- 캡션이 달린 2–16문단 글상자의 문단 보기와 선택 복원은 위 G091 항목과 같은 플래그로 열린다.
+
+### 2차에도 남은 것과 이유
+
+- **회전 글상자(G091·N014)**: 엔진이 변환이 있는 사각형을 `text_boxes`에 넣지 않아 선택 자체가 없다. 넣으면 같은 쪽의 `[item]` 단일 글상자 규칙과 기존 “회전은 문서만 복구” 시험의 전제가 바뀌고, 클릭 경계가 회전된 모양과 맞는지 렌더 트리로 확인해야 한다. 빌드 없이 경계와 캐럿 좌표를 정할 수 없어 구현하지 않았다.
+- **표 셀 안 글상자(N014)**: 소유자가 본문 문단·컨트롤 주소(`BodyObjectAddress`)뿐이라 셀 경로를 담을 수 없다. 셀 경로를 가진 새 소유자 타입과 엔진 조회·편집 포트가 먼저 필요하다.
+- **중첩 그룹 편집 선택(N014)·그룹 글상자 미저장 복원(G091)**: 중첩 그룹은 읽기 전용 보기·범위 복원만 있고 엔진에 중첩 자식 줄 교체가 없다. 그룹 자식 편집의 미저장 복원은 복구 레코드(52바이트)에 자식 번호와 클릭 지점을 담을 자리가 없어 새 복구 스키마가 필요하다.
+- **한 문단 캡션 글상자**: 한 문단 경로는 F2·TSF·스타일 순서와 같은 `restorable_selection`을 공유해 이번에는 바꾸지 않았다.
+- 정규 설치본의 게시 Win32 5, 한글 2024 비교는 기존과 같이 외부 환경이 필요하다.
+
+### 2차에서 만진 공유 파일
+
+`engine/rhwp-wrap/src/lib.rs`(`PageTextBox` 필드 추가), `engine/rhwp-wrap/src/rhwp/objects.rs`, `apps/editor-native/src/domain/model.rs`(`PageTextBox` 필드 추가), `adapters/rhwp_wrap.rs`(매핑 1줄), `adapters/recovery_store.rs`(검증 함수 분리), `recovery.rs`, `preview.rs`(필드 2개·모듈 선언·조건 4곳), `preview/rectangle_view.rs`(포커스 1줄), `render.rs`(`Frame::selected_object_bounds`), `window_paint.rs`(2줄), `window_pointer_drag.rs`(2줄), `window_document_view.rs`(호출 1줄), `view_preferences.rs`(모듈 선언 2개), `window_table_caption_test.rs`(모듈 선언 1개). `PageTextBox`나 `Frame`을 필드로 나열해 만드는 다른 세션 코드는 `captioned_story_paragraphs: None`, `selected_object_bounds: &[]`를 넣어야 한다.

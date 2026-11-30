@@ -1535,12 +1535,14 @@ impl Preview {
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
             let (Some(item), None) = (matching.next(), matching.next()) else { return false; };
-            match captured.paragraph {
+            let plain = match captured.paragraph {
                 1 => item.restorable_second_paragraph,
                 2 => item.restorable_middle_paragraph,
                 3..=15 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
                 _ => false,
-            }
+            };
+            plain || ((1..=15).contains(&captured.paragraph)
+                && item.captioned_story_paragraphs == captured.paragraph.checked_add(1))
         })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
@@ -1550,12 +1552,13 @@ impl Preview {
         let page = self.page()?;
         let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
         let item = matching.next()?;
-        if matching.next().is_some() || !match capture.paragraph {
+        if matching.next().is_some() || !(match capture.paragraph {
             1 => item.restorable_second_paragraph,
             2 => item.restorable_middle_paragraph,
             3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
             _ => false,
-        } {
+        } || ((1..=15).contains(&capture.paragraph)
+            && item.captioned_story_paragraphs == capture.paragraph.checked_add(1))) {
             return None;
         }
         let mut displayed = String::new();
@@ -6855,7 +6858,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             && self.has_unsaved_changes() && self.version == version && captured == version
             && page >= 2 && self.page().is_some_and(|current| current.index == page)
             && self.selected_text_box_for_edit().is_ok_and(|current| {
-                self.text_box_view_matches(&current) && selection.restore(current.owner, &current.original).is_some()
+                (self.text_box_view_matches(&current) && selection.restore(current.owner, &current.original).is_some())
+                    || self.holds_later_story(&current, selection)
             })
         {
             snapshot.prepare_later_text_box_selection(page, selection);
@@ -7031,6 +7035,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.recovered_format = Some(snapshot.format());
         if let Some((index, selection)) = snapshot.captured_text_box_selection() {
             if let Some((page, caret)) = Self::later_text_box_target(&self.editor, version, index, selection)
+                .or_else(|| Self::later_story_target(&self.editor, version, index, selection))
                 && self.set_pointer_selection(caret, caret).is_some()
             {
                 self.page = Some(page);

@@ -554,6 +554,15 @@ pub(crate) fn encode_captured_page_candidate(
     id: &RecoveryId, snapshot: &RecoverySnapshot, page: u32, page_count: u32,
     owner: crate::BodyObjectAddress, text: &str,
 ) -> Option<Vec<u8>> {
+    encode_verified_page_candidate(id, snapshot, page, page_count, |selection| selection.restore(owner, text).is_some())
+}
+
+/// Same record as [`encode_captured_page_candidate`]; `verify` checks the selection against
+/// the serialized draft, for example a multi-paragraph story digest.
+pub(crate) fn encode_verified_page_candidate(
+    id: &RecoveryId, snapshot: &RecoverySnapshot, page: u32, page_count: u32,
+    verify: impl FnOnce(DraftTextBoxSelection) -> bool,
+) -> Option<Vec<u8>> {
     if !(2..page_count).contains(&page)
         || snapshot.bytes.len() as u64 > MAX_PAYLOAD
         || !has_signature(snapshot.format, &snapshot.bytes)
@@ -561,7 +570,9 @@ pub(crate) fn encode_captured_page_candidate(
         return None;
     }
     let selection = snapshot.text_box?;
-    selection.restore(owner, text)?;
+    if !verify(selection) {
+        return None;
+    }
     let selection = selection.encode()?;
     let metadata = match &snapshot.metadata {
         Some(metadata) => encode_metadata(metadata)?,

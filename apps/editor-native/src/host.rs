@@ -931,6 +931,17 @@ impl Host {
         self.editing.insert_page_break(document, version, at)
     }
 
+    pub(crate) fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_column_break(document, at))
+    }
+
+    pub(crate) fn insert_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_column_break(document, version, at)
+    }
+
     pub(crate) fn split_paragraph(
         &mut self,
         version: DocumentVersion,
@@ -2500,6 +2511,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_body_script(doc, version, range, script)
+    }
+
+    pub(crate) fn set_plain_body_character_shape(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_plain_body_character_shape(doc, version, range)
     }
 
     pub(crate) fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {

@@ -98,6 +98,17 @@ pub(crate) fn edit_tracked_single_line(
     Ok((edited, utf16_selection(original, units)))
 }
 
+/// G091·N014: a group line edit that opens with `initial` and returns the selection in the
+/// confirmed line, which is the original line when it was not changed.
+pub(crate) fn edit_tracked_group_line(
+    owner: HWND, title: &str, label: &str, original: &str, initial: Option<(usize, usize)>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let (edited, units) = show_native_text(owner, title, label, original, false, initial,
+        SelectionCapture::Edited, None, false)?;
+    let range = edited.as_deref().and_then(|text| utf16_selection(text, units));
+    Ok((edited, range))
+}
+
 pub(crate) fn inspect_cell_input_field(
     owner: HWND, original: &str, selection: (usize, usize),
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {

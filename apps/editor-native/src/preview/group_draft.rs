@@ -116,6 +116,28 @@ impl Preview {
         true
     }
 
+    /// The recorded range for the line edit of the group child at `hit` while it shows `text`.
+    /// It is offered whenever that child is edited again, also after a recovered draft is saved.
+    pub(crate) fn group_draft_range(&self, hit: &GroupTextHit, text: &str) -> Option<(usize, usize)> {
+        let child = match hit {
+            GroupTextHit::Direct(hit) => GroupDraftChild::Direct(hit.clone()),
+            GroupTextHit::Nested(hit) => GroupDraftChild::Nested(hit.clone()),
+        };
+        // The digest binds the group, child path and line, so a save that only renews the
+        // document revision keeps the range.
+        let draft = self.group_draft.as_ref().filter(|draft| draft.child == child)?;
+        draft.selection.restore_group(child.group(), &child.path(), text)
+    }
+
+    /// Moves the recorded caret of the child edited last to `range` in its new line.
+    pub(crate) fn set_group_draft_range(&mut self, range: (usize, usize)) {
+        let Some(draft) = self.group_draft.clone().filter(|draft| draft.version == self.version) else { return };
+        let Some(text) = self.group_child_text(draft.point, &draft.child) else { return };
+        if let Some(selection) = DraftTextBoxSelection::capture_group(draft.child.group(), &draft.child.path(), &text, range) {
+            self.group_draft = Some(GroupDraft { selection, ..draft });
+        }
+    }
+
     /// Outline of the restored group child until another object or the body is clicked.
     pub(crate) fn restored_group_child_bounds(&self) -> Option<PageRect> {
         let (version, page, bounds) = self.restored_group_child?;
@@ -171,6 +193,9 @@ mod tests {
             assert!(selection.restore(hit.group, EDITED).is_none(), "{format:?}: not a text box record");
             let snapshot = preview.recovery_snapshot(preview.version).unwrap();
             assert_eq!(snapshot.text_box_selection(), Some(selection), "{format:?}");
+            let line_hit = GroupTextHit::Direct(hit.clone());
+            assert_eq!(preview.group_draft_range(&line_hit, EDITED), Some(range), "{format:?}: caret after the new line");
+            assert_eq!(preview.group_draft_range(&line_hit, LINE), None, "{format:?}");
 
             let store = DraftRecovery::open(&drafts).unwrap();
             let id = store.publish(None, &snapshot).unwrap();
@@ -182,6 +207,11 @@ mod tests {
             assert_eq!(restored.ordered_object_bounds(), vec![hit.bounds], "{format:?}");
             assert_eq!(restored.group_draft_selection(restored.version), Some(selection), "{format:?}");
             assert!(restored.selected_text_box_for_edit().is_err(), "{format:?}: no text box caret on a group child");
+            assert_eq!(restored.group_draft_range(&line_hit, EDITED), Some(range), "{format:?}: offered to the next line edit");
+            let moved = (0, "그룹".len());
+            restored.set_group_draft_range(moved);
+            assert_eq!(restored.group_draft_range(&line_hit, EDITED), Some(moved), "{format:?}");
+            restored.set_group_draft_range(range);
 
             // Another child path, a nested path or a text box digest over the same line is not applied.
             for forged in [

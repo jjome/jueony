@@ -154,6 +154,11 @@ impl WorkspaceSession {
         Ok(MacroStore::open(&location.ensure()?)?)
     }
 
+    /// The macro store in a macro definition folder that the caller already resolved.
+    pub(crate) fn macro_store_at(directory: &std::path::Path) -> Result<MacroStore, MacroStoreError> {
+        MacroStore::open(directory)
+    }
+
     /// Reads a manual recording exchange file for one workspace before the user approves it.
     pub(crate) fn preview_manual_macro_import(
         source: &std::path::Path, workspace: WorkspaceId,

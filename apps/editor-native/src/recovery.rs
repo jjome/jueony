@@ -229,9 +229,8 @@ impl DraftRecovery {
         let Ok(layout) = editor.page_layout(version, page..page + 1) else { return false };
         let owner = selection.owner();
         let [rendered] = layout.pages.as_slice() else { return false };
-        if rendered.index != page || !matches!(rendered.text_boxes.as_slice(), [item]
-            if item.owner == owner && item.restorable_selection)
-        {
+        let [item] = rendered.text_boxes.as_slice() else { return false };
+        if rendered.index != page || item.owner != owner {
             return false;
         }
         let Some(index) = owner.anchor.index.checked_add(1) else { return false };
@@ -242,14 +241,50 @@ impl DraftRecovery {
         }) {
             return false;
         }
-        let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
         let mut candidate = snapshot.0.clone();
         candidate.text_box = Some(selection);
-        let Some(bytes) = encode_captured_page_candidate(&id.0, &candidate, page, layout.total_pages, owner, value) else { return false };
+        let encoded = if item.restorable_selection {
+            let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
+            encode_captured_page_candidate(&id.0, &candidate, page, layout.total_pages, owner, value)
+        } else {
+            // A multi-paragraph story binds the range in its last paragraph to every paragraph.
+            let Some(story) = text_box_story(&editor, version, owner) else { return false };
+            if !story_item_supported(item, story.len()) {
+                return false;
+            }
+            let story: Vec<&str> = story.iter().map(String::as_str).collect();
+            crate::recovery_store::encode_verified_page_candidate(&id.0, &candidate, page, layout.total_pages,
+                |selection| selection.restore_story(owner, &story).is_some())
+        };
+        let Some(bytes) = encoded else { return false };
         self.store.publish_companion_candidate(&id.0, &candidate, page, &bytes, activation, |stage, path| {
             stage.persist(path).map(|_| ()).map_err(|error| error.error)
         }).is_ok()
     }
+}
+
+/// Whether the engine marks the last of `paragraphs` paragraphs of `item` as a supported edit target.
+pub fn story_item_supported(item: &crate::PageTextBox, paragraphs: usize) -> bool {
+    match paragraphs {
+        2 => item.restorable_second_paragraph,
+        3 => item.restorable_middle_paragraph,
+        4..=DraftTextBoxSelection::MAX_STORY_PARAGRAPHS => item.restorable_plain_paragraph_count == Some(paragraphs),
+        _ => false,
+    }
+}
+
+/// Every paragraph of a direct text box story with two to [`DraftTextBoxSelection::MAX_STORY_PARAGRAPHS`] paragraphs.
+pub fn text_box_story(editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress) -> Option<Vec<String>> {
+    let mut paragraphs = Vec::new();
+    loop {
+        match editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, paragraphs.len()) {
+            Ok(text) if paragraphs.len() < DraftTextBoxSelection::MAX_STORY_PARAGRAPHS => paragraphs.push(text.to_owned()),
+            Ok(_) => return None,
+            Err(DocumentError::InvalidRange) => break,
+            Err(_) => return None,
+        }
+    }
+    (paragraphs.len() >= 2).then_some(paragraphs)
 }
 
 impl DraftSnapshot {

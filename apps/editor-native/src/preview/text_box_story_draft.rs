@@ -85,7 +85,7 @@ impl Preview {
         let current = self.selected_text_box_for_edit().ok()
             .filter(|current| current.owner == owner && current.paragraph > 0)?;
         let count = current.paragraph.checked_add(1)?;
-        if !self.supports_draft_story(owner, count) {
+        if !self.supports_draft_story(owner, count) && !self.supports_later_story(owner, count) {
             return None;
         }
         let paragraphs = story_paragraphs(&self.editor, self.version, owner)?;
@@ -102,7 +102,8 @@ impl Preview {
         let (version, page, selection) = self.draft_text_box?;
         if !self.has_unsaved_changes() || captured.version != version || self.page()?.index != page
             || captured.paragraph == 0 || selection.owner() != captured.owner
-            || !self.supports_draft_story(captured.owner, captured.paragraph.checked_add(1)?)
+            || !(self.supports_draft_story(captured.owner, captured.paragraph.checked_add(1)?)
+                || self.supports_later_story(captured.owner, captured.paragraph.checked_add(1)?))
         {
             return None;
         }
@@ -148,6 +149,43 @@ impl Preview {
         self.text_box_focus = Some((version, index, owner));
         self.draft_text_box = Some((version, index, selection));
         true
+    }
+
+    /// On the third page and later a story selection is published only as v4 page evidence,
+    /// for a page that shows exactly this one direct text box.
+    fn supports_later_story(&self, owner: BodyObjectAddress, paragraphs: usize) -> bool {
+        self.page().is_some_and(|page| page.index >= 2 && matches!(page.text_boxes.as_slice(), [item]
+            if item.owner == owner && story_item_supported(item, paragraphs)))
+    }
+
+    /// Whether `selection` describes the displayed later-page story, so the snapshot may
+    /// prepare it as captured-page evidence.
+    pub(super) fn holds_later_story(&self, current: &SelectedCaptionEdit, selection: DraftTextBoxSelection) -> bool {
+        current.paragraph > 0 && selection.owner() == current.owner
+            && current.paragraph.checked_add(1).is_some_and(|count| self.supports_later_story(current.owner, count))
+            && story_paragraphs(&self.editor, self.version, current.owner).is_some_and(|paragraphs| {
+                paragraphs.len() == current.paragraph + 1 && paragraphs.last() == Some(&current.original)
+                    && restore_story(selection, current.owner, &paragraphs).is_some()
+            })
+    }
+
+    /// The restored page and body caret for a v4 story selection on its captured page.
+    pub(super) fn later_story_target(
+        editor: &Jueony, version: DocumentVersion, page: u32, selection: DraftTextBoxSelection,
+    ) -> Option<(DocumentPage, TextPosition)> {
+        let owner = selection.owner();
+        let paragraphs = story_paragraphs(editor, version, owner)?;
+        let layout = super::document_page(editor, version, page).ok()?;
+        if page < 2 || !matches!(layout.text_boxes.as_slice(), [item]
+            if item.owner == owner && story_item_supported(item, paragraphs.len()))
+            || restore_story(selection, owner, &paragraphs).is_none()
+        {
+            return None;
+        }
+        let following = Paragraph { index: owner.anchor.index.checked_add(1)?, ..owner.anchor };
+        let caret = [owner.anchor, following].into_iter().map(|paragraph| TextPosition { paragraph, byte: 0 })
+            .find(|&at| editor.caret_rect(version, at).is_ok_and(|rect| rect.page_index == page))?;
+        Some((layout, caret))
     }
 }
 

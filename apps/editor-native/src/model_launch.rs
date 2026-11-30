@@ -78,3 +78,10 @@ pub(crate) fn local_read_range_proposal(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_read_range_proposal(current, consent, prompt)
 }
+
+/// A connection check of the local model the window is about to use.
+pub(crate) fn local_connection_check(
+    scope: crate::window::LocalConnectionScope, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_connection_check(scope, selection, prompt, consent)
+}

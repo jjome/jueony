@@ -36,7 +36,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("로컬 모델 연결 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_connection_check(initial, selection, prompt, consent).map_err(|error| {
+            crate::model_launch::local_connection_check(initial, selection, prompt, consent).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "로컬 모델 연결 확인을 시작할 수 없습니다."

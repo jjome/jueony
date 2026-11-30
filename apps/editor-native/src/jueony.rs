@@ -3019,7 +3019,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.direct_group_text_hit(version, page, x, y)
     }
 
-    /// N015: a Rectangle child of a root body group under the point, text or not.
+    /// N015: a direct child of a root body group under the point, of any shape kind.
     #[cfg(windows)]
     pub fn direct_group_shape_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,

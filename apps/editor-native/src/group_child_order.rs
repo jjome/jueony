@@ -1,5 +1,5 @@
 //! N015: the click order of two or more children of one direct body group: text runs of direct
-//! children and of children of a group one level below it, and direct Rectangle children hit
+//! children and of children of a group one level below it, and direct children of any shape hit
 //! where they paint no text.
 use super::*;
 use crate::{DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit};
@@ -21,7 +21,7 @@ struct GroupChildPick {
     /// direct picks keep their earlier bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nested: Option<u32>,
-    /// A direct Rectangle child picked by its shape rather than a text run; its range is empty.
+    /// A direct child picked by its shape rather than a text run; its range is empty.
     #[serde(default, skip_serializing_if = "is_false")]
     shape: bool,
     point: [u64; 2],
@@ -29,7 +29,7 @@ struct GroupChildPick {
     range: [u32; 2],
 }
 
-/// One picked child: a text run of a direct or nested child, or a direct Rectangle child.
+/// One picked child: a text run of a direct or nested child, or a direct child by its shape.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GroupChildHit {
     Text(GroupTextHit),
@@ -132,7 +132,7 @@ impl StoredGroupChildOrder {
         Self::capture_picks(fingerprint, generation, page, &picks)
     }
 
-    /// `picks` may also hold direct Rectangle children picked by their shape. One child is
+    /// `picks` may also hold direct children picked by their shape. One child is
     /// picked once, whichever way it was hit.
     pub fn capture_picks(
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,

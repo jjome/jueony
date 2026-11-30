@@ -6,11 +6,11 @@ use jueony_editor_native::view_preferences::{
 use jueony_editor_native::{DirectGroupShapeHit, PageRect};
 
 /// N015: Ctrl+click picks children of one direct body group in order: text runs of direct
-/// children and of children of a group one level below it, and direct Rectangle children
+/// children and of children of a group one level below it, and direct children of any shape
 /// where no text run is under the click. The picks stay read-only; a plain click still opens
 /// the single group highlight.
 impl Preview {
-    /// The direct group Rectangle child under the point, outside any selectable text box.
+    /// The direct group child under the point by its shape, outside any selectable text box.
     pub(crate) fn direct_group_shape_hit(&self, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
         let page = self.page()?;
         if page.text_boxes.iter().any(|item| {

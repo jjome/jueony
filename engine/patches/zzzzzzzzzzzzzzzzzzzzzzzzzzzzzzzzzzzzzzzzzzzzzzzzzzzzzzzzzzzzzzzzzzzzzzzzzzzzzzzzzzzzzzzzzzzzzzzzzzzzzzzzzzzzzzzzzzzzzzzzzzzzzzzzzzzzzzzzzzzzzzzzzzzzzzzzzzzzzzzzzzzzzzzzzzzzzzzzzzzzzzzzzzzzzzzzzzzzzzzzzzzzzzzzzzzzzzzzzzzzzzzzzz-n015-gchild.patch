@@ -1,0 +1,61 @@
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -170,6 +170,9 @@
+     pub(crate) direct_group_rectangle_source: Option<DirectGroupRectangleSource>,
+     #[serde(skip)]
+     pub(crate) nested_group_rectangle_source: Option<NestedGroupRectangleSource>,
++    /// Model provenance of any direct child of a root body group, whatever its shape kind.
++    #[serde(skip)]
++    pub(crate) direct_group_child_source: Option<DirectGroupRectangleSource>,
+ }
+
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -210,6 +213,7 @@
+             header_footer_source: None,
+             direct_group_rectangle_source: None,
+             nested_group_rectangle_source: None,
++            direct_group_child_source: None,
+         }
+     }
+
+@@ -221,6 +225,11 @@
+         self.direct_group_rectangle_source
+     }
+
++    /// The direct child of a root body group that this node paints, of any shape kind.
++    pub fn direct_group_child_source(&self) -> Option<DirectGroupRectangleSource> {
++        self.direct_group_child_source
++    }
++
+     /// 레이어 메타데이터를 부여한 노드를 반환한다.
+     pub fn with_layer(mut self, layer: RenderLayerInfo) -> Self {
+         self.layer = Some(layer);
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -2206,6 +2206,24 @@
+                                 }
+                             }
+                         }
++                        // Every direct child of a root body group, of any shape kind, keeps its
++                        // model provenance for read-only hits outside text runs.
++                        if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
++                            && parent_cell_path.is_empty() && table_cell_ref.is_none()
++                            && sa.render_b == 0.0 && sa.render_c == 0.0
++                            && sa.render_sx == 1.0 && sa.render_sy == 1.0
++                        {
++                            if let [node] = &mut group_node.children[emitted_start..] {
++                                node.direct_group_child_source = Some(
++                                    crate::renderer::render_tree::DirectGroupRectangleSource {
++                                        section: section_index,
++                                        paragraph: para_index,
++                                        control: control_index,
++                                        child: child_index,
++                                    },
++                                );
++                            }
++                        }
+                         if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
+                             && parent_cell_path.is_empty() && table_cell_ref.is_none()
+                             && sa.render_b == 0.0 && sa.render_c == 0.0

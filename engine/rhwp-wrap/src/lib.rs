@@ -234,7 +234,7 @@ pub struct NestedGroupTextHit {
     pub bounds: Rect,
 }
 
-/// N015: a read-only hit on a Rectangle child of a root body group, with its visible bounds.
+/// N015: a read-only hit on a direct child of a root body group, of any shape kind, with its visible bounds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DirectGroupShapeHit {
     pub group: BodyObjectAddress,
@@ -273,7 +273,7 @@ impl Document {
         self.inner.direct_group_text_hit(page, x, y)
     }
 
-    /// The one Rectangle child of a root body group visible under the point, text or not.
+    /// The one direct child of a root body group visible under the point, of any shape kind.
     pub fn direct_group_shape_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
         self.inner.direct_group_shape_hit(page, x, y)
     }

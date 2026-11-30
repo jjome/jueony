@@ -37,7 +37,7 @@ pub enum PreparedFileOpen {
 #[cfg(windows)]
 pub struct PreparedPlainFile {
     file: FileBinding,
-    document: rhwp_wrap::Document,
+    document: <RhwpWrap as DocumentEngine>::Document,
 }
 
 #[cfg(windows)]
@@ -1547,7 +1547,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }
         if preflight {
             let bytes = self.editing.encode(self.current_document(version)?, format)?;
-            let mut copy = rhwp_wrap::open_document(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            let mut copy = RhwpWrap.open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
             return RhwpWrap::replace_group_text_line(&mut copy, format, point, hit, original, replacement)
                 .map(|changed| (version, changed));
         }

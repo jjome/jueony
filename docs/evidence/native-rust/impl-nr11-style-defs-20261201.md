@@ -1,0 +1,117 @@
+# NR-11 스타일 정의·저장 표현 구현 기록 (N011, N012)
+
+2026-12-01. 브랜치 `claude/nr11-style-defs-fe15e9`, 기준 `e9481b385`. 구현만 했다. Cargo 빌드·테스트와 Windows 실행은 하지 않았다. 아래 시험 이름은 합본 빌드에서 실행할 표적이다.
+
+## N011 스타일 가져오기·내보내기
+
+### 사용자 동작
+
+- **다른 형식 사이의 테두리 재사용.** HWP 스타일을 HWPX로, HWPX 스타일을 HWP로 가져올 때 원본 번호에 같은 테두리가 없어도 대상에 같은 실선 테두리가 정확히 하나 있으면 그 번호를 쓴다. 비교할 때 HWP의 투명 단색 붓과 HWPX의 빈 붓을 같은 값으로 본다. 후보가 없거나 둘 이상이면 이전처럼 거절한다.
+- **없는 참조 자원 복사.** 가져오기에서 대상에 같은 자원이 없으면 원본 자원을 대상에 추가한다. 엄격한 기존 가져오기를 먼저 시도하고, 지원하지 않는 내용으로 거절될 때만 추가 경로로 넘어간다. 추가하는 자원은 다음과 같다.
+  - 기본 실선 테두리. 같은 테두리를 쓰는 글자·문단 모양은 추가한 테두리 하나를 같이 쓴다.
+  - 사용자 탭 정의(최대 32개, 기존 탭 검증 규칙과 같다)
+  - 문단 모양과 글자 모양
+  - 기본 십진·괄호 번호 정의. 번호 문단은 카운터를 공유하므로 항상 독립된 새 정의를 만든다.
+  - 기본 문자 글머리표. 같은 정의가 있으면 재사용한다.
+- **추가 경로의 경계.** 글꼴은 추가하지 않으며 대상에 선언돼 있어야 한다. 구역 개요, 그림·체크 글머리표, 점선·무늬·그림 테두리, 잠긴 정의, 원본 레코드와 다른 저장 바이트는 거절한다. 원본에서 확인되지 않는 다음 스타일 연결도 이전처럼 거절한다. 추가한 레코드는 대상 형식으로 저장한 뒤 다시 열어 같은 값인지 확인한다. 일치하지 않으면 편집 전 상태로 복원한다.
+- **내보내기.** 앱의 스타일 사본 내보내기(새 HWPX)와 문서 간 가져오기가 어댑터를 거쳐 새 래퍼 경로를 쓴다. 테두리·탭·번호·글머리표가 빈 HWPX에 없는 스타일도 사본으로 저장할 수 있다.
+
+### 바꾼 파일
+
+- `engine/rhwp-wrap/src/rhwp/paragraph_alignment.rs`: 테두리 지문, 투명 붓 판정, 기본 선 테두리 판정을 함수로 분리했다. 교차 형식 유일 일치를 허용했고, 문단 모양 재배정 조건을 '두 형식을 아는 경우'로 넓혔다. 새 모듈 선언을 추가했다.
+- `engine/rhwp-wrap/src/rhwp/style_resource_copy.rs`(새 파일): 자원 복사 가져오기와 시험
+- `engine/rhwp-wrap/src/lib.rs`: `Document::import_paragraph_style_with_resources`, `Document::import_character_style_with_resources`
+- `apps/editor-native/src/adapters/rhwp_wrap.rs`: `import_paragraph_style`·`import_character_style`가 새 래퍼 함수를 부른다(두 줄).
+
+### 시험 표적
+
+새 시험(`rhwp::paragraph_alignment::style_resource_copy::tests::`):
+
+- `n011_cross_format_styles_reuse_a_uniquely_matching_line_border`
+- `n011_resource_copy_appends_a_missing_line_border_and_shapes_in_four_transfers`
+- `n011_resource_copy_appends_missing_tabs_and_refuses_ambiguous_borders`
+- `n011_resource_copy_gives_a_numbered_style_an_independent_basic_definition`
+
+회귀 확인 대상:
+
+- 래퍼: `n011_styles_reuse_a_uniquely_matching_character_border_in_both_formats`, `n011_hwp_style_reuses_paragraph_border_at_a_different_id`, `n011_hwpx_style_reuses_paragraph_border_at_a_different_id`, `cross_format_style_reuses_target_resources_without_ignoring_mismatches`, `imported_style_remaps_colliding_font_tab_and_shape_ids`, `n011_probe_hwpx_style_copy_into_hwp_body_style`, `tests/paragraph_alignment.rs`의 `n011_character_definition_keeps_dotted_paragraph_border_in_four_transfers`
+- 앱: `tests/native_paragraph_style_import.rs`와 `tests/n011_style_copy_next_link.rs` 전체, `window_body_style.rs`의 N011 Win32 시험
+
+### 통합 때 확인할 동작 변화
+
+이전에는 대상에 없는 기본 테두리·탭·번호·글머리표·문단 모양·글자 모양 때문에 거절되던 앱 가져오기가 이제 성공한다. 정적으로 찾은 기존 거절 시험(글꼴 불일치, 개요 스타일, 다음 스타일 불일치, 이름 충돌)은 새 경로에서도 같은 오류를 낸다. 다만 Win32 시험 중 이런 자원 누락을 거절 사례로 쓴 것이 있으면 기대값을 바꿔야 한다.
+
+### 못 끝낸 것
+
+- 구역 개요 정의가 다른 문서로 옮기는 경우. 개요는 대상 구역 정의에 속하므로 기존 엄격 경로(같은 정의만 허용)를 유지했다.
+- 비기본 번호 형식, 그림·체크 글머리표, 고급 테두리(점선·무늬·그러데이션·그림·3D·대각선)
+- 대상에 없는 글꼴 선언의 추가
+- portable v1 JSON 패키지 가져오기는 바꾸지 않았다.
+- 한글 2024 설치본에서 연 결과 대조: 외부 환경 필요
+
+## N012 범위 글자 스타일의 영구 정의 연결
+
+### 직접 서식과 이름 있는 스타일을 구분하는 방법
+
+HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만 저장하므로 정의와의 연결은 그 레코드 자체다. 고정 엔진 패치 `engine/patches/style-z-character-range-references.patch`가 두 가지를 보장한다.
+
+- 직접 서식(`find_or_create_char_shape`)은 글자 스타일이 선언한 ID를 재사용하지 않는다. 겉모양이 같아도 다른 ID를 받는다.
+- 엔진의 글자 스타일 생성은 자기 레코드를 따로 받는다.
+
+이에 따라 다음 규칙을 확정했다.
+
+- **Owned.** 글자 스타일이 선언한 ID를 다른 스타일 선언(문단 스타일 포함)도, 번호 머리·글머리표도 쓰지 않는다. 이 ID를 저장한 모든 런은 이 스타일의 적용 범위다.
+- **SharedWithStyles.** 같은 ID를 다른 스타일이 선언한다. 두 이름 있는 스타일의 범위를 구분할 수 없으므로 정의 변경을 거절한다. 이때 `dedicate_character_style_shape`로 스타일에 새 레코드를 준다. 기존 런은 출처를 증명할 수 없으므로 이전 레코드에 남는다.
+- **ReferencedByResources.** 번호 머리나 글머리표가 같은 ID로 그려진다. 정의 변경을 거절한다.
+
+한글 원본 파일에서 직접 서식이 스타일 레코드를 재사용했다면 한글에서도 정의를 바꿀 때 그 글자가 함께 바뀐다. 저장 표현이 같기 때문이다. 이 동작의 한글 실기 대조는 외부 환경이 필요하다.
+
+### 사용자 동작(래퍼·편집기 API)
+
+- **연결 조회.** `character_style_link`가 선언 ID, 정의 지문, 소유 상태, 연결된 본문·표 셀 범위(UTF-8 범위와 원문), 옮길 수 없는 참조 수를 돌려준다.
+- **소유 레코드 부여.** `dedicate_character_style_shape`는 한 번의 Undo 단계다.
+- **정의 변경.** `set_character_style_definition`이 굵게, 기울임, 밑줄, 취소선, 크기(1–200pt), 글자색을 바꾼다. 새 레코드를 추가하고 선언과 연결된 모든 본문·표 셀 범위를 한 편집에서 옮긴다. 같은 모양의 직접 서식은 바뀌지 않는다. 조회 때 받은 정의 지문이 현재 문서와 다르면 바뀐 내용 없이 거절한다. 공유 정의나 머리말·각주·글상자 등 옮길 수 없는 이야기에 참조가 남아 있으면 지원하지 않는 내용으로 거절한다. 편집 뒤 이전 ID 참조가 하나라도 남아도 복원하고 거절한다.
+- **편집기 공개 API.** `Jueony::{character_style_link, dedicate_character_style_shape, set_character_style_definition}`는 리비전과 Undo/Redo에 묶여 있다. 연결된 파일은 기존 이름 변경처럼 원본을 잡은 채 편집한다.
+
+### 바꾼 파일
+
+- `engine/rhwp-wrap/src/rhwp/character_style_link.rs`(새 파일)
+- `engine/rhwp-wrap/src/rhwp.rs`: 모듈 선언 한 줄
+- `engine/rhwp-wrap/src/lib.rs`: `CharacterStyleOwnership`, `CharacterStyleLinkedRange`, `CharacterStyleLink`, `CharacterStyleDefinitionChange`, `CharacterStyleDefinitionEdit` 타입과 세 메서드
+- `apps/editor-native/src/domain/services/character_style_definition.rs`(새 파일)와 `editing.rs`의 모듈 선언 세 줄
+- `apps/editor-native/src/host_character_style_definition.rs`(새 파일)와 `host.rs`의 모듈 선언 세 줄
+- `apps/editor-native/src/jueony_character_style_definition.rs`(새 파일)와 `jueony.rs`의 모듈 선언 세 줄
+- `apps/editor-native/tests/n012_character_style_definition.rs`(새 파일)
+
+### 시험 표적
+
+래퍼(`rhwp::character_style_link::tests::`):
+
+- `n012_owned_definition_edit_follows_linked_ranges_after_reopen_in_both_formats`
+- `n012_definition_edit_refuses_references_outside_rewritable_text`
+- `n012_definition_edit_reaches_a_linked_range_in_a_table_cell`
+
+앱 통합: `--test n012_character_style_definition n012_definition_edit_follows_linked_ranges_with_one_undo_in_both_formats`
+
+회귀: `rhwp::character_style::n012_repointed_character_definition_preserves_existing_shape_references`
+
+### 못 끝낸 것
+
+- **Win32 메뉴·대화상자.** 글자 스타일 정의를 편집하는 메뉴는 만들지 않았다. 해당 UI 파일 `window_body_style.rs`를 다른 세션이 맡고 있어서다. 공개 API는 바로 연결할 수 있다.
+- **Agent 경로.** 연결하지 않았다.
+- **새로 만든 글자 스타일의 기본 상태.** 앱의 `create_body_character_style`과 가져오기는 기존 레코드를 재사용하므로 새 스타일은 Shared로 시작한다. 정의를 편집하려면 먼저 소유 레코드를 부여해야 한다. 생성 때 자동으로 부여할지는 UI 담당과 정할 일이다.
+- **본문·표 셀 밖의 연결 범위.** 머리말·꼬리말·각주·미주·글상자·캡션·바탕쪽의 연결 범위는 옮기지 않고 거절한다. 이야기별 소유 범위 계약이 필요하다.
+- **한글 2024 비교.** 정의 변경 뒤 한글 2024 설치본에서 여는 대조는 외부 환경이 필요하다.
+
+## 컴파일 위험(미실행)
+
+다음은 기존 패턴과 고정 엔진 원본을 읽고 확인했다.
+
+- 엔진 API: `set_char_shape_id_native`, `set_char_shape_id_in_cell_by_path`, `find_or_create_char_shape`
+- 모델 직렬화 필드명: `char_shapes`, `char_shape_id`, `char_shape_ids`
+- 모듈 가시성: 자식 모듈에서 부모의 비공개 필드와 메서드 접근
+
+다음 두 가지는 실행해 봐야 안다.
+
+- 표 셀 편집 뒤 구역 모델 지문이 엔진의 셀 재조판으로 달라지면, `n012_definition_edit_reaches_a_linked_range_in_a_table_cell`은 안전하게 거절(EditFailed)로 끝나 시험이 실패한다.
+- HWP 저장 뒤 새로 추가한 탭·번호 레코드의 지문이 저장 표현 차이로 달라지면, 자원 복사가 `EditFailed`로 거절된다.

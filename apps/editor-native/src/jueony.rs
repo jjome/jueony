@@ -35,6 +35,9 @@ pub mod workspace_history_restore;
 
 #[path = "jueony_recipe_extension.rs"]
 mod recipe_extension;
+// N012: public API for a named character style's stored link.
+#[path = "jueony_character_style_definition.rs"]
+mod character_style_definition;
 
 pub struct Jueony {
     host: Host,

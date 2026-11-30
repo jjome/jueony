@@ -1107,13 +1107,15 @@ impl DocumentEngine for RhwpWrap {
     fn import_paragraph_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_paragraph_style(source, style, name).map_err(edit_error)
+        // N011: reuse exact target resources first, then append the missing
+        // basic border, tab, numbering, bullet and shape records.
+        document.import_paragraph_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn import_character_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_character_style(source, style, name).map_err(edit_error)
+        document.import_character_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn set_paragraph_style(

@@ -26,6 +26,9 @@ pub(crate) mod cell_find;
 pub(crate) mod nested_cell_find;
 #[path = "recipe_extension_edits.rs"]
 mod recipe_extension_edits;
+// N012: undoable character style definition edits.
+#[path = "character_style_definition.rs"]
+mod character_style_definition;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

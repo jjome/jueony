@@ -30,6 +30,9 @@ type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <Rhwp
 
 #[path = "host_recipe_extension.rs"]
 mod recipe_extension;
+// N012: stored character style link and definition edits.
+#[path = "host_character_style_definition.rs"]
+mod character_style_definition;
 
 #[cfg(windows)]
 pub enum PreparedFileOpen {

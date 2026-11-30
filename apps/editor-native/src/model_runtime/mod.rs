@@ -26,6 +26,8 @@ mod google_desktop_registration;
 #[cfg(windows)]
 mod hyperclova;
 #[cfg(windows)]
+pub mod live_diagnostics;
+#[cfg(windows)]
 mod openai;
 #[cfg(windows)]
 mod openai_compatible;

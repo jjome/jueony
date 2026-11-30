@@ -315,3 +315,49 @@
 - **표 셀 안 각주의 앱 연결(메뉴·읽기 전용 보기·소유자별 선택 기록·재시작 복원) — 진행 중.** 엔진 조회까지 커밋했다.
 - 같은 쪽에 각주가 셋 이상이거나, 쌍 중 하나라도 세 문단 이상인 경우는 미착수다.
 - 다음 쪽으로 이어지는 각주(조각만 그려진 쪽)는 읽지 않는다.
+
+## 4차
+
+통합 담당의 4차 요청(3차 노트에 남긴 코드 항목)에 대한 기록이다. 시작 전에 `claude/native-integration-20261201`을 합쳤고(`6db17e4fb`까지 빨리 감기), 끝에 한 번 더 합쳤다(`aea18887d`까지 빨리 감기, 충돌 없음). 빌드·테스트는 실행하지 않았다.
+
+### 구현한 것
+
+- **표 셀 각주의 앱 연결(`6d9cb3d8a`).** 엔진 패치 `g099-cell-footnote`는 3차에 커밋한 그대로 쓴다.
+  - 읽기 경로: 엔진 `Document::page_cell_footnote_view`를 R04 계약에 맞춰 이었다. 순서는 `DocumentReads::page_cell_footnote_view` → `RhwpWrap` 어댑터 → `Host` → `Jueony::page_cell_footnote_view`다. 앱 값 `note_editing::CellFootnoteView`에는 셀 문단 주소, 각주 컨트롤, 그려진 번호, 원문, 문단별 서식 지문이 담긴다.
+  - 메뉴: "표 셀 미주 읽기" 다음에 "표 셀 각주 보기"를 넣었다(`MenuCommand::ViewCellFootnote = 1973`, 이 세션의 1970–1979 대역). 지금 쪽에 표 셀 각주 하나만 온전히 그려졌을 때 열린다. 아니면 상태 표시줄에 안내한다. 파일 대화상자 중이거나 입력기 조합 중이면 열지 않는다.
+  - 보기: 한 문단 각주는 기존 읽기 전용 확인 창, 2–16문단은 문단 선택 창으로 연다(`story_dialog::view_cell_footnote`). 확인한 방향 있는 선택 범위를 기억한다.
+  - 기록과 재시작 복원: `footnote_view::CellFootnoteSelection`. 기록은 다음 값에 묶인다.
+    - 셀 소유자(구역·본문 문단·표 컨트롤·행·열·셀 문단·각주 컨트롤)
+    - 쪽과 그려진 번호
+    - 원문 지문과 문단 수, 문단 서식 지문의 다이제스트
+    - 파일 지문과 세대
+  - 셀 소유자마다 `…cell-footnote.s{구역}-p{문단}-t{표}-r{행}-c{열}-q{셀 문단}-n{컨트롤}.json`에 따로 저장한다(2 KB 한도). 다시 열 때 위 값이 하나라도 다르면 처음 위치에서 연다. 저장 직전에 탭·미리보기 소유자·투영·원본 범위가 그대로인지 다시 본다. 머리말 보기 흐름과 같은 방식이다.
+- **같은 쪽 각주 셋 이상과 긴 짝(`b5eab8fd5`).** 준비된 원본의 공개 조회(`get_page_footnote_info_native`, `build_page_render_tree`)만으로 래퍼에서 처리했으므로 엔진 패치는 만들지 않았다. 225개 접두 패치도 없다.
+  - 래퍼 `notes.rs`의 쌍 전용 경로를 `grouped_root_footnote_view`로 바꿨다. 다음을 모두 만족하면 선택한 각주를 읽는다.
+    - 그 쪽의 본문 각주는 2–16개이고, 모두 1–16문단의 평문 각주다.
+    - 각주마다 번호와 본문 표시 위치가 다르다.
+    - 모든 각주가 각주 영역에 쪽 순서대로 온전히 그려졌다.
+    - 선택한 각주의 문단 수가 보기 종류(2, 3, 4, 5–16)와 맞는다.
+  - 두 문단, 세 문단, 네 문단, 5–16문단 보기가 모두 혼자가 아닌 쪽에서 이 경로를 쓴다. 그래서 앱은 기존 2→3→4→확장 순서를 그대로 따라 같은 쪽의 여러 각주를 연다. 선택 기록은 2차의 소유자별 기록을 그대로 쓴다. 이야기 증거는 쪽과 무관하다.
+  - 쪽 그림 대조 함수 `root_body_note_markers_match_numbers`, `footnote_paint_matches_model_list`는 고정 길이 배열 대신 슬라이스를 받게 넓혔다. 쓰이지 않게 된 `root_footnote_number`는 지웠다.
+  - 셀 각주와 본문 각주가 한 쪽에 섞이면 여전히 읽지 않는다. `page_root_footnote_owner`가 본문 출처만 받기 때문이다.
+
+### 작성·변경한 테스트(합본 빌드 표적)
+
+- 앱(footnote_view.rs):
+  - `g099_cell_footnote_selection_restores_only_the_same_cell_owner_number_text_and_formats`
+  - `g099_cell_footnote_records_are_kept_per_cell_owner_and_scope`
+- 엔진(two_paragraph_footnote_view_test.rs):
+  - `g099_three_root_footnotes_on_one_page_in_both_formats`(2·2·1문단 각주 셋)
+  - `g099_root_footnote_pairs_with_a_longer_note_in_both_formats`(2+3문단, 5+4문단)
+- 바꾼 단언: `exercise_paired_note`(`g099_two_root_two_paragraph_footnotes_hwp/hwpx`)의 끝부분.
+  - 이전에는 빈 셋째 각주가 있는 쪽을 거부한다고 단언했다. 이제 셋째 각주는 허용 대상이다.
+  - 그래서 셋째 각주를 첫째와 같은 본문 위치에 넣어 쪽이 모호해질 때 거부하는지 보는 단언으로 바꿨다.
+  - 빈 각주(앞 공백만 있는 각주)가 그림 대조를 통과하는지는 시험을 돌리지 않아 확신할 수 없어 단언에서 뺐다.
+
+### 남은 것
+
+- 표 셀 각주의 Win32 메뉴 시험(창 → 메뉴 → 대화상자 → 재시작 복원)은 쓰지 않았다. 셀 각주가 든 앱 시험용 원본이 없고, 앱 크레이트는 `rhwp` 모델을 직접 만들 수 없다. 엔진 시험 `cell_footnote_view.rs`의 원본을 내보내는 환경 변수 경로를 붙이면 고정 원본을 만들 수 있다.
+- 표 셀 각주는 그 쪽의 유일한 각주일 때만 읽는다. 한 쪽에 셀 각주가 여럿이거나 셀 각주와 본문 각주가 섞이면 읽지 않는다.
+- 한 쪽에 각주가 17개 이상이거나 다음 쪽으로 이어지는 각주(조각)가 있으면 읽지 않는다.
+- `hangul_command_map.rs`의 "각주" 행에는 새 명령을 넣지 않았다. 공유 표이고, 그 행의 활성 조건(본문 캐럿)이 쪽 단위 보기와 맞지 않는다.

@@ -326,3 +326,124 @@ nr11-style-defs가 만든 공개 API(`character_style_link`, `dedicate_character
 같은 문서의 HWP는 통합 실행에서 여전히 거절됐으므로 거절 단언(`Err(UnsupportedContent)`과 바이트 불변)을 유지했다.
 
 nr11-style-defs가 맡은 `g038_refuses_opaque_style_records_and_special_stories`는 건드리지 않았다. 이번 수정은 거절만 늘리므로 그 시험의 거절 기대를 바꾸지 않는다. 시험은 실행하지 않았다(통합 담당이 다시 실행).
+
+## 4차 (2026-12-01)
+
+통합 담당의 4차 지시로 맨 앞 '4차 목록'의 항목을 구현했다. 시작 전에 `claude/native-integration-20261201`(`6db17e4fb`)을 합쳤다. 빌드·시험은 실행하지 않았다. 아래 시험은 통합 담당이 처음 실행할 표적이다.
+
+| 항목 | ID | 상태 | 커밋 |
+| --- | --- | --- | --- |
+| 1 공유 정의 분리 흐름 | N012 | 구현 완료 · 미검증 | `f84c02021`, `fb07425bf`, `256682f11` |
+| 2 번호·글머리표 참조 | N012·G038 | 구현 완료 · 미검증 | `f84c02021`, `fb07425bf`, `256682f11`, `c3074702a` |
+| 3 모든 이야기의 연결 범위 | N012 | 구현 완료 · 미검증 | `256682f11` |
+| 4 앱 시험 시료의 코드 생성 | G038 | 구현 완료 · 미검증 | `cab665aab` |
+| 5 숨은 설명·덧말·메모 저장 시료 | G038 | 구현 완료 · 미검증 | `9c23cce99`, `7518716d7` |
+| 6 1×1 표 계획 증명 | G038 | 거절 유지로 결정 · 미검증 | `80a5b32ce` |
+| 7 저장 전 문서의 번호 선언 | N013 | 구현 완료 · 미검증 | `fc6d47d5d` |
+
+### 1 · N012 공유 정의의 분리 흐름
+
+지시에는 N013으로 적혀 있지만 '별도 모양 만들기'는 글자 스타일 정의 편집(메뉴 1707)의 공유 단계라 N012로 다뤘다.
+
+**사용자 동작.** 다른 스타일과 저장 모양을 공유하는 글자 스타일을 고르면 분리 질문이 나온다. 이미 그 모양을 쓰는 글자가 있으면 질문 뒤에 목록이 열린다.
+
+- 목록 줄은 이야기(본문, 표 셀, 머리말 등), 구역·문단 번호, 원문 앞 20자다. 줄을 고르면 ☑/☐가 바뀌고 목록이 다시 열린다. 최대 30줄을 보이고, 나머지 수는 안내 줄로 알린다.
+- 마지막 두 줄은 '고른 n곳을 이 스타일로 옮기고 분리'와 '기존 글자는 그대로 두고 분리'다. 목록을 닫으면 아무것도 바꾸지 않는다.
+- 바탕쪽 글자는 '옮길 수 없음'으로 표시하고 고를 수 없다. 구역 정의와 그 컨트롤이 바탕쪽 사본을 둘 다 가져서 한 번의 이동을 증명할 수 없기 때문이다.
+- 분리와 고른 글자 이동은 한 Undo 단계다. 그 뒤 정의 편집이 별도 단계로 이어진다. 고르지 않은 글자는 공유 모양과 지금 모양을 유지한다.
+
+**래퍼.** 새 파일 `engine/rhwp-wrap/src/rhwp/character_style_separation.rs`(`character_style_link`의 자식 모듈, 선언 한 줄)에 `separate_character_style_ranges(style, definition, listed, picked)`를 두었다.
+
+- `listed`는 조회 때의 연결 범위 수이고 `picked`는 그 목록의 순번이다. 정의 지문이나 목록 수가 다르면 `InvalidRange`다.
+- 공유 상태가 아니거나 바탕쪽 범위를 고르면 `UnsupportedContent`다. 아무것도 고르지 않으면 기존 `dedicate_character_style_shape`와 같다.
+- 같은 내용의 새 레코드를 붙이고, `linked_ranges`와 같은 순서로 문단을 돌며 고른 범위의 런 레코드만 옮긴다. 글자에 닿지 않는 레코드(문단 끝 등)는 옮기지 않는다.
+- 계획 모델에서 새 레코드의 범위 목록이 고른 범위와 같고, 공유 레코드의 목록이 나머지와 같아야 한다. 적용 뒤에는 기존 정의 편집과 같은 대조를 한다: 자원 상태, 건드리지 않은 구역, 정규화한 구역 모델, 참조 수. 그리고 같은 형식으로 저장·재열기해 두 목록과 레코드 내용·선언을 다시 대조한다.
+
+### 2 · 번호·글머리표 참조
+
+**N012.** 번호 머리나 글머리표가 스타일의 저장 모양으로도 그려지는 경우(`ReferencedByResources`)에도 정의 편집이 이제 진행된다. 예전에는 사유만 알리고 멈췄다.
+
+- 질문 창(제목 '글자 스타일과 번호 머리 분리')이 연결된 글자를 이야기별로 보여 준다. 승인하면 스타일 글자를 모두 같은 내용의 새 레코드로 옮긴다. 번호 머리와 글머리표는 기존 레코드에 남는다. 글자는 직접 서식이 선언 레코드로 해석되지 않으므로 이 스타일의 것으로 볼 수 있다. 이것이 한 Undo 단계이고, 이어서 정의 편집을 한다.
+- 래퍼 `separate_character_style_from_resources(style, definition)`는 기존 `install_definition_shape`(모든 저장 참조 이동과 저장·재열기 대조)를 쓴다. 번호·글머리표의 레코드 참조가 그대로인지 한 번 더 확인한다.
+
+**G038.** 번호 머리·글머리표는 스타일 ID가 아니라 글자 모양 ID를 가리킨다. 그래서 이 상태의 문단 스타일 순서 이동은 막히지 않아야 한다. 시험 `g038_style_order_keeps_numbering_and_bullet_heads_on_the_style_shape`가 이를 고정한다. 번호 문단과 글머리표가 스타일 모양을 쓰는 문서에서 두 형식으로 확인한다.
+
+- 이동 `Ok(true)`
+- 재열기 뒤 문단 스타일, 선언, 문단 번호, 번호 머리·글머리표의 모양 ID
+- 체크포인트 복원으로 원래 바이트
+
+### 3 · 모든 이야기의 연결 범위
+
+래퍼의 정의 편집은 머리말·꼬리말·각주·미주·숨은 설명·글상자·캡션·바탕쪽의 연결 글자와 글자 밖 참조(문단 끝, 겹침 글자)까지 옮긴다. 남는 참조가 있으면 래퍼가 거절한다. 그런데 메뉴는 `other_references > 0`이면 '머리말·각주·글상자 등 정의 변경이 닿지 않는 곳'이라며 멈췄다. 2차 노트의 '남은 것'도 이 낡은 전제였다. 이 거절을 없앴다.
+
+- 확인 창은 '연결된 글자: n곳 (본문 a곳, 본문 표 셀 b곳, 머리말 c곳 …)'처럼 이야기별 개수를 보여 준다.
+- 글자 밖 저장 참조가 있으면 함께 옮긴다는 줄을 덧붙인다.
+
+### 4 · G038 앱 시험 시료의 코드 생성
+
+`window::window_body_style::tests::g038_native_all_owner_style_order_in_both_formats`의 `#[ignore]`와 환경 변수(`JUEONY_G038_OWNER_FIXTURES`)를 없앴다. 시험 안의 `g038_owner_order_fixture(format)`가 시료를 만든다.
+
+- `object-stories.hwpx`의 `header.xml`에 '바탕글'과 같은 모양의 두 문단 스타일('G038 소유 앞'·'G038 소유 뒤', 서로 다음 스타일)을 덧붙인다.
+- `section0.xml`에서 잠긴 개체 밖의 모든 `hp:p`가 문서 순서대로 두 스타일을 번갈아 가리키게 한다.
+- 편집기로 열어 요청 형식으로 저장한다. 래퍼의 `owner_fixture`와 같은 구성이다.
+
+내보내기용이던 래퍼 시험 `g038_export_all_owner_order_fixtures`(`#[ignore]`)는 쓸 곳이 없어 지웠다.
+
+### 5 · 숨은 설명·덧말·메모가 든 저장 문서
+
+새 앱 통합 시험 파일 `apps/editor-native/tests/g038_story_controls_style_order.rs`를 추가했다. 2차의 합성 모델 시험 대신 실제 저장·재열기 문서로 확인한다. 고정 엔진의 HWPX·HWP 기록기는 숨은 설명, 덧말(`hp:dutmal`), 메모 필드 문단을 모두 방출한다.
+
+- 편집기로 만든 문서의 HWPX 본문 런에 XML로 소유자를 넣는다. 위험을 나누려고 시험을 둘로 나눴다.
+  - `g038_style_order_renumbers_hidden_comment_and_ruby_references_in_both_formats`: 숨은 설명(문단이 뒤 스타일 참조)과 덧말(`styleIDRef`가 앞 스타일 참조)
+  - `g038_style_order_renumbers_field_memo_references_in_both_formats`: 본문 글자를 감싼 메모 필드(`fieldBegin type="MEMO"`의 문단이 뒤 스타일 참조)
+- 각 형식으로 저장·재열기한 뒤 `move_paragraph_style`로 두 스타일을 바꾼다. 문서 순서의 (소유자, 스타일 ID) 목록이 교환과 같아야 한다. 저장·재열기 뒤에도 같아야 하며, 본문 스타일과 선언, 한 번 Undo의 원래 바이트도 확인한다.
+- 필수로 단언하는 소유자는 다음과 같다. 나머지 형식은 그 기록기가 남긴 것만 비교한다.
+  - HWPX: 숨은 설명, 덧말, 메모
+  - HWP: 숨은 설명
+
+### 6 · G038 1×1 표 계획 증명
+
+nr11-style-defs 노트가 넘긴 질문이다. 거절 대상은 `g038_refuses_opaque_style_records_and_special_stories`에서 HWPX 문서에 메모리로 1×1 표를 넣고 바로 이동하는 경우다. 코드를 읽어 내린 판단이며 실행 확인은 아니다.
+
+- 좁은 평면 표 경로(`style_order_flat_table`)는 저장·재열기한 표를 옮긴다(`check_flat_cell_style_order`). 삽입 직후의 표 문단은 이 경로의 조건을 통과하지 못해 전체 순회 경로로 넘어간다.
+- 전체 순회 경로는 계획 모델을 새 코어에 올린 조판이 현재 문서의 조판과 같아야 적용한다. 삽입 직후 문서의 실제 조판은 삽입 편집이 만든 것이라 이 비교를 통과하지 못하는 것으로 본다. nr11-style-defs가 든 원인 후보와 같다.
+- **결정: 거절을 유지한다.** 순서 이동이 화면 조판을 바꾸지 않는다는 계약을 증명할 수 없으면 옮기지 않는다. 그 시험의 거절 단언은 그대로다.
+- 같은 문서를 저장·재열기하면 옮겨야 한다. 새 시험 `g038_inserted_table_document_moves_after_save_and_reopen`가 두 형식에서 이동 `Ok(true)`, 선언, 조판 불변, 체크포인트 복원을 확인한다. 이 시험이 실패하면 저장한 1×1 표도 옮기지 못한다는 뜻이므로 다시 조사해야 한다.
+
+### 7 · N013 저장 전 문서의 번호 선언(1705)
+
+`Host::stored_portable_paragraph_shapes`는 바인딩 파일의 형식으로 저장 정의를 내보낸다. 저장한 적 없는 문서는 형식이 없어 선언마다 '전체 정의 확인 불가'였다. 이제 그런 문서는 새 함수 `stored_portable_paragraph_shapes_before_first_save`(`host_gallery_before_save.rs`)를 거친다. 현재 리비전을 HWP와 HWPX로 인코딩해 다시 연 뒤, 각 형식으로 내보낸 정의가 둘 다 같아야 그 정의로 본다. 첫 저장 때 어느 형식을 골라도 같은 정의가 남는다는 뜻이다.
+
+- 메뉴 흐름은 그대로다. 저장 전 문서의 배정은 기존처럼 창 세션에 둔다(확인 창의 '이번 세션에 적용할까요?').
+- 확인 창에 '아직 저장하지 않은 문서라 HWP·HWPX 두 저장 형식의 정의가 모두 프로필과 같을 때만 일치로 봅니다.' 한 줄을 더했다.
+- 파일 없이 바이트로 연 문서도 같은 규칙을 따른다.
+
+### 합본 빌드에서 실행할 시험
+
+- 래퍼
+  - `rhwp::character_style_link::separation::tests::n012_shared_style_separation_moves_only_the_picked_ranges_in_both_formats`: 오래된 목록·중복·범위 밖 순번 거절, 고른 범위만 이동, 재열기 뒤 소유 상태와 정의 편집, 한 단계 복원, 아무것도 고르지 않은 분리
+  - `rhwp::character_style_link::separation::tests::n012_style_separates_from_numbering_and_bullet_heads_in_both_formats`: 공유 이동 API 거절, 글머리표 레코드 유지, 재열기 뒤 소유·연결 범위, 정의 편집 뒤 글머리표 레코드 불변, 복원
+  - `rhwp::style_order_all::tests::g038_style_order_keeps_numbering_and_bullet_heads_on_the_style_shape`
+  - `rhwp::style_order_all::tests::g038_inserted_table_document_moves_after_save_and_reopen`
+- 앱 기본 시험
+  - `tests/n012_character_style_separation.rs`의 `n012_shared_separation_moves_picked_ranges_with_one_undo_in_both_formats`
+  - `tests/g038_story_controls_style_order.rs`(Windows)의 두 시험
+  - `jueony::gallery_before_save::tests::n013_declared_numbers_resolve_before_first_save_in_both_save_formats`
+  - `window::window_body_style::character_style_definition::parse_tests::n012_definition_summary_counts_every_story_and_marks_picks`
+- 앱 `native-isolated-desktop-tests`
+  - `window::window_body_style::character_style_definition::tests::n012_character_style_definition_menu_edits_owned_and_separates_shared_styles`
+    - 기존 공유 분리 단계에 '그대로 두고 분리' 선택을 넣었다.
+    - 새 장면: 첫 문단 범위를 골라 분리하고 기울임을 적용한다. 리비전 +2, 확인 창의 '1곳 (본문 1곳)', 고른 범위만 기울임, Undo 두 번으로 공유 복귀를 확인한다.
+  - `window::window_body_style::tests::g038_native_all_owner_style_order_in_both_formats`(이제 `#[ignore]` 아님)
+- 회귀
+  - `n012_*`, `g038_*`, `n013_*` 전부
+  - nr11-style-defs의 `g038_refuses_opaque_style_records_and_special_stories`: 이번에 바꾸지 않았다.
+
+### 남은 것
+
+- **HWP 바탕쪽.** HWP에서 연 바탕쪽은 원시 레코드(`SectionDef.extra_child_records`의 `LIST_HEADER`)로 남는다. 고정 엔진의 HWP 기록기는 그런 레코드가 있으면 모델로 다시 만들지 않는다(`serializer/control.rs`). 그래서 바탕쪽 문단의 스타일 참조 변경은 파일에 실리지 않고, 전체 순회 이동은 저장 대조에서 거절한다.
+  - 해결하려면 엔진 쪽에 바탕쪽 원시 레코드의 봉인이 필요하다. 모델이 바뀌면 모델로 다시 쓰는 방식이며, 구역 스트림의 `SectionSeal`과 같다. 엔진 패치(`engine/patches/`) 범위라 이번에 하지 않았다. 래퍼에서 원시 레코드를 지워 모델 기록을 강제하는 방법도 있지만, 원본에만 있는 레코드가 사라질 수 있어 택하지 않았다.
+- **HWP의 덧말·메모 보존**: 5번 시험은 HWP에서 숨은 설명만 필수로 본다. 덧말·메모를 HWP 기록기가 보존하는지는 실행 결과의 출력으로 확인해야 한다.
+- **N012 Agent 경로**: nr21-agent-loop 담당 파일이다.
+- **한글 2024 대조**: 외부 환경 필요
+- **번호·글머리표 분리의 실창 시험**: 공개 API로는 번호 머리나 글머리표가 글자 스타일 레코드를 가리키는 문서를 만들 수 없다. 그래서 래퍼 시험만 있다.

@@ -28,3 +28,10 @@ pub(crate) fn save_google_connection(
 ) -> Result<bool, GoogleAccountError> {
     Ok(GoogleAccountStore::open(directory)?.write_if_unchanged(slot, seen, record)?)
 }
+
+/// Removes a Google connection only if the slot still holds the record the window saw.
+pub(crate) fn remove_google_connection(
+    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
+) -> Result<bool, GoogleAccountError> {
+    Ok(GoogleAccountStore::open(directory)?.delete_if_unchanged(slot, seen)?)
+}

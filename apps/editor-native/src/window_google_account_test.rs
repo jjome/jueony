@@ -9,7 +9,7 @@ use jueony_editor_native::{
         ProviderId,
         google_account::{route_to_loopback_for_desktop_tests, unix_now},
         institutional_policy::POLICY_PATH_VARIABLE,
-        model_credentials::CredentialStore,
+        model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
     },
     workspaces::{WorkspaceCommand, WorkspaceStore},
 };

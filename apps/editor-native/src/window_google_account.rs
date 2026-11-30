@@ -19,7 +19,7 @@ use jueony_editor_native::{
             GoogleDesktopRegistration, REGISTRATION_PATH_VARIABLE, revoke_account,
         },
         model_credentials::google_account_store::{
-            GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint,
+            GoogleAccountRecord, GoogleRegistrationSlot, SlotFingerprint,
         },
     },
     workspaces::WorkspaceId,
@@ -158,12 +158,6 @@ fn launch_default_browser(owner: HWND, url: &str) -> bool {
     };
     // ShellExecute reports success with a value above 32.
     launched > 32
-}
-
-fn remove_connection(
-    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
-) -> Result<bool, GoogleAccountError> {
-    Ok(GoogleAccountStore::open(directory)?.delete_if_unchanged(slot, seen)?)
 }
 
 /// A grant that will not be saved should not stay valid at Google either.
@@ -363,7 +357,7 @@ impl WindowState {
     }
 
     fn finish_local_removal(&self, hwnd: HWND, directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint) {
-        let message = match remove_connection(directory, slot, seen) {
+        let message = match crate::credential_session::remove_google_connection(directory, slot, seen) {
             Ok(true) => "이 PC에 저장된 Google 계정 연결을 삭제했습니다.".to_owned(),
             Ok(false) => GoogleAccountError::Changed.to_string(),
             Err(error) => error.to_string(),
@@ -414,7 +408,7 @@ impl WindowState {
             LinkWork::Disconnect(worker) => {
                 match worker.join().unwrap_or(Err(GoogleAccountError::Unavailable)) {
                     Ok(()) => {
-                        let message = match remove_connection(&directory, slot, seen) {
+                        let message = match crate::credential_session::remove_google_connection(&directory, slot, seen) {
                             Ok(true) => "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.".to_owned(),
                             Ok(false) => GoogleAccountError::Changed.to_string(),
                             Err(error) => error.to_string(),

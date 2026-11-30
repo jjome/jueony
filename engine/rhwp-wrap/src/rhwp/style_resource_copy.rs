@@ -17,6 +17,12 @@ type Formats = (DocumentFormat, DocumentFormat);
 // N012: created and imported character styles that start with their own record.
 #[path = "owned_character_style.rs"]
 mod owned_character_style;
+// N011: portable v1 packages whose shapes the target lacks.
+#[path = "portable_construction.rs"]
+mod portable_construction;
+// N011: outline paragraph styles that bring their section outline definition.
+#[path = "outline_move.rs"]
+mod outline_move;
 
 /// Record counts of the target before any resource was appended.
 struct OriginalCounts {
@@ -26,6 +32,7 @@ struct OriginalCounts {
     bullets: usize,
     para_shapes: usize,
     char_shapes: usize,
+    font_faces: Vec<usize>,
 }
 
 impl OriginalCounts {
@@ -37,6 +44,7 @@ impl OriginalCounts {
             bullets: info.bullets.len(),
             para_shapes: info.para_shapes.len(),
             char_shapes: info.char_shapes.len(),
+            font_faces: info.font_faces.iter().map(Vec::len).collect(),
         }
     }
 }
@@ -174,7 +182,14 @@ impl EngineDocument {
         &self, source: &Self, planned: &mut DocInfo, id: u16, formats: Formats,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        if !source.cloneable_basic_numberings()?.contains(&id) {
+        // The engine catalog marks a definition editable when its stored
+        // record equals the canonical writer's output, so nothing is lost
+        // when the raw record is dropped. Any number format qualifies.
+        let catalog: Vec<serde_json::Value> = serde_json::from_str(&source.core.get_agent_numbering_definitions_native())
+            .map_err(|_| EditDocumentError::EditFailed)?;
+        if !catalog.iter().any(|entry| {
+            entry["id"].as_u64() == Some(u64::from(id)) && entry["editable"].as_bool() == Some(true)
+        }) {
             return Err(unsupported);
         }
         let from = &source.core.document().doc_info;
@@ -206,9 +221,16 @@ impl EngineDocument {
         &self, source: &Self, planned: &mut DocInfo, id: u16, formats: Formats,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        source.validate_basic_bullet(id).map_err(|_| unsupported)?;
         let from = &source.core.document().doc_info;
-        let mut bullet = from.bullets[usize::from(id - 1)].clone();
+        let mut bullet = id.checked_sub(1).and_then(|index| from.bullets.get(usize::from(index)))
+            .ok_or(unsupported)?.clone();
+        // Character and check bullets carry their glyphs inline. A picture
+        // bullet needs its binary asset and is refused.
+        if bullet.image_bullet != 0 || bullet.image_data != [0; 4]
+            || (bullet.char_shape_id != u32::MAX && bullet.char_shape_id as usize >= from.char_shapes.len())
+        {
+            return Err(unsupported);
+        }
         bullet.raw_data = None;
         bullet.raw_para_head = None;
         bullet.raw_para_head_namespaces = None;
@@ -216,11 +238,10 @@ impl EngineDocument {
             let shape = u16::try_from(bullet.char_shape_id).map_err(|_| unsupported)?;
             bullet.char_shape_id = u32::from(copy_character_shape(from, planned, shape, formats)?);
         }
-        // Bullets keep no counter. An equal basic definition is interchangeable.
+        // Bullets keep no counter. An equal definition is interchangeable.
         let wanted = bullet_fingerprint(&bullet);
         if let Some(index) = planned.bullets.iter().position(|candidate| {
-            candidate.image_bullet == 0 && candidate.image_data == [0; 4]
-                && candidate.check_bullet_char == '\0' && bullet_fingerprint(candidate) == wanted
+            candidate.image_bullet == 0 && candidate.image_data == [0; 4] && bullet_fingerprint(candidate) == wanted
         }) {
             return u16::try_from(index + 1).map_err(|_| unsupported);
         }
@@ -273,14 +294,32 @@ impl EngineDocument {
             char_shape_id,
             lock_form: false,
         };
-        planned.styles.push(added.clone());
+        let _ = failed;
+        self.install_copied_styles(planned, original, vec![added], format)
+    }
+
+    /// Appends the resources planned after `original` and the given styles in
+    /// one edit, then saves and reopens a copy in `format` and compares every
+    /// appended record. Returns the ID of the first added style.
+    pub(super) fn install_copied_styles(
+        &mut self, mut planned: DocInfo, original: OriginalCounts, added: Vec<Style>, format: DocumentFormat,
+    ) -> Result<u8, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let document = self.core.document();
+        if added.is_empty() || !doc_info_can_rebuild(document) || document.layout_profile().hwp3_native_layout() {
+            return Err(unsupported);
+        }
+        let id = u8::try_from(document.doc_info.styles.len()).map_err(|_| unsupported)?;
+        u8::try_from(document.doc_info.styles.len() + added.len() - 1).map_err(|_| unsupported)?;
+        planned.styles.extend(added.iter().cloned());
         planned.raw_stream_dirty = true;
         let expected = document_resource_state_with_doc_info(document, &planned);
         let sections = other_section_state(document, usize::MAX);
         let section_models: Vec<_> = document.sections.iter().map(section_model_digest).collect();
         let raw = document.doc_info.raw_stream.as_deref().map(bytes_digest);
         let seal = document.doc_info.raw_provenance.clone();
-        let added_digest = record_digest(&added);
+        let added_digests: Vec<_> = added.iter().map(record_digest).collect();
         self.atomic_edit(move |core| {
             {
                 // Unused definitions do not change layout. Applying the style
@@ -293,7 +332,12 @@ impl EngineDocument {
                 resources.bullet_count = planned.bullet_count;
                 resources.para_shapes.extend_from_slice(&planned.para_shapes[original.para_shapes..]);
                 resources.char_shapes.extend_from_slice(&planned.char_shapes[original.char_shapes..]);
-                resources.styles.push(added);
+                for (faces, (added, from)) in resources.font_faces.iter_mut()
+                    .zip(planned.font_faces.iter().zip(&original.font_faces))
+                {
+                    faces.extend_from_slice(&added[*from..]);
+                }
+                resources.styles.extend(added);
                 resources.raw_stream_dirty = true;
             }
             let document = core.document();
@@ -313,7 +357,7 @@ impl EngineDocument {
             }
             let reopened = Self::open(&saved.into_bytes()).map_err(|_| unsupported)?;
             let result = reopened.core.document();
-            verify_copied_resources(&planned, &result.doc_info, &original, id, added_digest)?;
+            verify_copied_resources(&planned, &result.doc_info, &original, id, &added_digests)?;
             if !result.sections.iter().map(section_model_digest).eq(section_models) {
                 return Err(failed);
             }
@@ -322,8 +366,10 @@ impl EngineDocument {
     }
 }
 
-/// Finds the source border in the target or appends a basic line border.
-/// Two equal candidates stay ambiguous and are refused.
+/// Finds the source border in the target or appends a copy. Any line type,
+/// width, diagonal, centre line, 3D flag, solid, pattern or gradient fill is
+/// copied; an image fill needs its binary asset and is refused. Two equal
+/// candidates stay ambiguous and are refused.
 fn copy_border(from: &DocInfo, to: &mut DocInfo, id: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
     if matching_border(from, to, id, cross_format) {
         return Ok(id);
@@ -331,7 +377,9 @@ fn copy_border(from: &DocInfo, to: &mut DocInfo, id: u16, cross_format: bool) ->
     let unsupported = EditDocumentError::UnsupportedContent;
     let border = id.checked_sub(1).and_then(|index| from.border_fills.get(usize::from(index)))
         .ok_or(unsupported)?;
-    if !basic_line_border(border, cross_format) {
+    if border.fill.image.is_some() || border.fill.fill_type == FillType::Image
+        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))
+    {
         return Err(unsupported);
     }
     let wanted = border_fingerprint(border, true);
@@ -411,10 +459,27 @@ fn copy_character_shape(
         {
             return Err(unsupported);
         }
-        let fonts = to.font_faces.get(slot).ok_or(unsupported)?;
-        *id = existing_shape(fonts, font, |font| {
+        let fonts = to.font_faces.get_mut(slot).ok_or(unsupported)?;
+        *id = match existing_shape(fonts, font, |font| {
             if cross_format { normalize_cross_format_font(font); }
-        })?;
+        }) {
+            Ok(existing) => existing,
+            Err(_) => {
+                // A face the target lacks is declared once in that language
+                // slot. Embedded and linked faces were refused above.
+                let mut added = font.clone();
+                normalize_cross_format_font(&mut added);
+                added.raw_data = None;
+                if added.name.is_empty() || added.name.chars().any(char::is_control)
+                    || fonts.iter().any(|existing| existing.name == added.name)
+                {
+                    return Err(unsupported);
+                }
+                let new_id = u16::try_from(fonts.len()).map_err(|_| unsupported)?;
+                fonts.push(added);
+                new_id
+            }
+        };
     }
     let existing = existing_shape(&to.char_shapes, &chars, |shape| {
         if shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
@@ -432,31 +497,56 @@ fn copy_character_shape(
 }
 
 fn numbering_fingerprint(definition: &Numbering) -> [u8; 32] {
-    let heads: Vec<_> = definition.heads.iter().map(|head| (head.number_format, head.char_shape_id)).collect();
+    let heads: Vec<_> = definition.heads.iter().map(|head| {
+        (head.attr, head.width_adjust, head.text_distance, head.number_format, head.char_shape_id)
+    }).collect();
     record_digest(&(&definition.level_formats, definition.start_number, &definition.level_start_numbers, heads))
 }
 
 fn bullet_fingerprint(bullet: &Bullet) -> [u8; 32] {
     record_digest(&(
         bullet.bullet_char, bullet.char_shape_id, bullet.image_bullet, bullet.image_data, bullet.check_bullet_char,
+        bullet.attr, bullet.width_adjust, bullet.text_distance,
     ))
+}
+
+/// A face compared across formats, without the stored record bytes.
+fn font_fingerprint(font: &Font) -> [u8; 32] {
+    let mut font = font.clone();
+    normalize_cross_format_font(&mut font);
+    font.raw_data = None;
+    record_digest(&font)
 }
 
 /// Compares every appended record with the copy that was saved and reopened.
 fn verify_copied_resources(
-    planned: &DocInfo, saved: &DocInfo, original: &OriginalCounts, id: u8, added_digest: [u8; 32],
+    planned: &DocInfo, saved: &DocInfo, original: &OriginalCounts, first: u8, added_digests: &[[u8; 32]],
 ) -> Result<(), EditDocumentError> {
     let failed = EditDocumentError::EditFailed;
-    let mut style = saved.styles.get(usize::from(id)).ok_or(failed)?.clone();
-    style.raw_data = None;
-    if record_digest(&style) != added_digest
-        || saved.border_fills.len() != planned.border_fills.len()
+    for (offset, digest) in added_digests.iter().enumerate() {
+        let mut style = saved.styles.get(usize::from(first) + offset).ok_or(failed)?.clone();
+        style.raw_data = None;
+        if record_digest(&style) != *digest {
+            return Err(failed);
+        }
+    }
+    if saved.border_fills.len() != planned.border_fills.len()
         || saved.tab_defs.len() != planned.tab_defs.len()
         || saved.numberings.len() != planned.numberings.len()
         || saved.bullets.len() != planned.bullets.len()
         || saved.para_shapes.len() != planned.para_shapes.len()
         || saved.char_shapes.len() != planned.char_shapes.len()
+        || saved.font_faces.len() != planned.font_faces.len()
+        || saved.font_faces.iter().zip(&planned.font_faces).any(|(saved, planned)| saved.len() != planned.len())
     {
+        return Err(failed);
+    }
+    let fonts = planned.font_faces.iter().zip(&saved.font_faces).zip(&original.font_faces)
+        .all(|((expected, actual), &from)| {
+            expected[from..].iter().zip(&actual[from..])
+                .all(|(expected, actual)| font_fingerprint(expected) == font_fingerprint(actual))
+        });
+    if !fonts {
         return Err(failed);
     }
     let borders = planned.border_fills[original.border_fills..].iter()
@@ -745,6 +835,130 @@ mod tests {
             assert_eq!(reopened.paragraph_text(BODY), Ok("번호 대상"));
             target.restore_checkpoint(&checkpoint).unwrap();
             assert!(target.encode(format).unwrap() == before);
+        }
+    }
+
+    #[test]
+    fn n011_resource_copy_appends_dotted_patterned_borders_and_missing_fonts_in_four_transfers() {
+        const FONT: &str = "Jueony 합성 글꼴";
+        const LINE: u32 = 0x0033_6699;
+        for from in FORMATS {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "글꼴과 테두리").unwrap();
+            let character = seed.create_body_character_style(crate::TextRange {
+                paragraph: BODY, bytes: 0.."글".len(),
+            }, "합성 고급 글자").unwrap();
+            let info = &mut seed.inner.core.document_mut().doc_info;
+            let line = BorderLine { line_type: BorderLineType::Dot, width: 3, color: LINE };
+            info.border_fills.push(BorderFill {
+                borders: [line; 4],
+                fill: Fill {
+                    fill_type: FillType::Solid,
+                    solid: Some(SolidFill { background_color: 0x00f0_e0d0, pattern_color: 0x0010_2030, pattern_type: 2 }),
+                    ..Fill::default()
+                },
+                ..BorderFill::default()
+            });
+            let border = u16::try_from(info.border_fills.len()).unwrap();
+            let mut font = info.font_faces[0][0].clone();
+            font.name = FONT.into();
+            font.raw_data = None;
+            info.font_faces[0].push(font);
+            let font = u16::try_from(info.font_faces[0].len() - 1).unwrap();
+            let declared = usize::from(info.styles[usize::from(character)].char_shape_id);
+            let mut shape = info.char_shapes[declared].clone();
+            shape.raw_data = None;
+            shape.border_fill_id = border;
+            shape.font_ids[0] = font;
+            info.char_shapes.push(shape);
+            info.styles[usize::from(character)].char_shape_id = u16::try_from(info.char_shapes.len() - 1).unwrap();
+            info.styles[usize::from(character)].raw_data = None;
+            info.raw_stream_dirty = true;
+            let source = crate::open_document(&seed.encode(from).unwrap()).unwrap();
+
+            for to in FORMATS {
+                let mut blank = crate::new_document(NewDocument::default()).unwrap();
+                blank.inner.core.insert_text_native(0, 0, 0, "대상 본문").unwrap();
+                let mut target = crate::open_document(&blank.encode(to).unwrap()).unwrap();
+                let before = target.encode(to).unwrap();
+                let fonts = target.inner.core.document().doc_info.font_faces[0].len();
+                assert_eq!(target.import_character_style(&source, character, "거절"), Err(EditDocumentError::UnsupportedContent));
+                let checkpoint = target.checkpoint().unwrap();
+                let copied = target.import_character_style_with_resources(&source, character, "복사한 고급 글자")
+                    .unwrap_or_else(|error| panic!("{from:?} -> {to:?}: {error:?}"));
+                let reopened = crate::open_document(&target.encode(to).unwrap()).unwrap();
+                let info = &reopened.inner.core.document().doc_info;
+                let shape = &info.char_shapes[usize::from(info.styles[usize::from(copied)].char_shape_id)];
+                assert_eq!(info.font_faces[0].len(), fonts + 1, "{from:?} -> {to:?}");
+                assert_eq!(info.font_faces[0][usize::from(shape.font_ids[0])].name, FONT);
+                let saved = &info.border_fills[usize::from(shape.border_fill_id) - 1];
+                assert!(saved.borders.iter().all(|line| line.line_type == BorderLineType::Dot && line.color == LINE));
+                assert_eq!(saved.fill.solid.as_ref().map(|solid| solid.pattern_type), Some(2));
+                assert_eq!(reopened.paragraph_text(BODY), Ok("대상 본문"));
+                target.restore_checkpoint(&checkpoint).unwrap();
+                assert!(target.encode(to).unwrap() == before, "{from:?} -> {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn n011_resource_copy_carries_check_bullets_and_non_basic_numbering() {
+        for format in FORMATS {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "목록 원본").unwrap();
+            let bullet_style = seed.create_paragraph_style(0, "합성 확인 글머리표").unwrap();
+            let number_style = seed.create_paragraph_style(0, "합성 장 번호").unwrap();
+            let info = &mut seed.inner.core.document_mut().doc_info;
+            info.bullets.push(Bullet {
+                bullet_char: '□', check_bullet_char: '■', attr: 1 << 3, text_distance: 50, ..Bullet::default()
+            });
+            info.bullet_count = info.bullets.len() as u32;
+            let bullet = u16::try_from(info.bullets.len()).unwrap();
+            info.numberings.push(Numbering {
+                heads: [NumberingHead { attr: 8, width_adjust: 0, text_distance: 50, char_shape_id: 0, number_format: 0 }; 7],
+                level_formats: std::array::from_fn(|level| format!("제^{}장", level + 1)),
+                start_number: 3,
+                level_start_numbers: [3, 1, 1, 1, 1, 1, 1],
+                ..Numbering::default()
+            });
+            let numbering = u16::try_from(info.numberings.len()).unwrap();
+            for (style, head, id) in [(bullet_style, HeadType::Bullet, bullet), (number_style, HeadType::Number, numbering)] {
+                let mut shape = info.para_shapes[usize::from(info.styles[usize::from(style)].para_shape_id)].clone();
+                shape.raw_data = None;
+                shape.head_type = head;
+                shape.numbering_id = id;
+                shape.para_level = 0;
+                info.para_shapes.push(shape);
+                info.styles[usize::from(style)].para_shape_id = u16::try_from(info.para_shapes.len() - 1).unwrap();
+                info.styles[usize::from(style)].raw_data = None;
+            }
+            info.raw_stream_dirty = true;
+            let source = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+
+            let blank = crate::new_document(NewDocument::default()).unwrap();
+            let mut target = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            let before = target.encode(format).unwrap();
+            let definitions = target.inner.core.document().doc_info.numberings.len();
+            assert_eq!(target.import_paragraph_style(&source, bullet_style, "거절"), Err(EditDocumentError::UnsupportedContent));
+            let checkpoint = target.checkpoint().unwrap();
+            let checked = target.import_paragraph_style_with_resources(&source, bullet_style, "복사한 확인 글머리표")
+                .unwrap_or_else(|error| panic!("{format:?} bullet: {error:?}"));
+            let chapter = target.import_paragraph_style_with_resources(&source, number_style, "복사한 장 번호")
+                .unwrap_or_else(|error| panic!("{format:?} numbering: {error:?}"));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let info = &reopened.inner.core.document().doc_info;
+            let bullet_shape = &info.para_shapes[usize::from(style_shapes(info, checked).unwrap().0)];
+            assert!(bullet_shape.head_type == HeadType::Bullet);
+            let saved = &info.bullets[usize::from(bullet_shape.numbering_id) - 1];
+            assert_eq!((saved.bullet_char, saved.check_bullet_char), ('□', '■'));
+            let number_shape = &info.para_shapes[usize::from(style_shapes(info, chapter).unwrap().0)];
+            assert!(number_shape.head_type == HeadType::Number);
+            assert_eq!(usize::from(number_shape.numbering_id), definitions + 1);
+            let saved = &info.numberings[definitions];
+            assert_eq!(saved.level_formats[0], "제^1장");
+            assert_eq!(saved.level_start_numbers[0], 3);
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert!(target.encode(format).unwrap() == before, "{format:?}");
         }
     }
 }

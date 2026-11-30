@@ -170,3 +170,72 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `agent_review::character_style_definition::tests::n012_agent_call_parsing_refuses_unknown_or_empty_changes`
   - `...::n012_agent_definition_edit_is_reviewed_preflighted_and_applied_once_in_both_formats`
 - **남은 연결.** 모델 런타임의 도구 등록, `model_job`의 작업 종류, `agent_edit_controller`의 준비·적용, 승인 창·메뉴 연결은 하지 않았다. Agent 루프 담당(nr21-agent-loop) 파일들이어서다. A009 이름 변경(`style_rename`)과 같은 모양이라, 위 공개 함수를 그 자리에 연결하면 된다.
+
+### N011-2a 고급 테두리·확인 글머리표·비기본 번호·없는 글꼴
+
+- **사용자 동작.** 자원 복사 가져오기(`import_*_style_with_resources`, 앱의 문서 간 가져오기와 스타일 사본 내보내기)가 다음 자원도 대상에 추가한다.
+  - 테두리: 실선 외의 선 종류(점선 등)와 굵기, 대각선, 가운데선, 3D, 단색·무늬·그러데이션 채우기
+  - 확인 글머리표: 체크 문자가 있는 글머리표
+  - 비기본 번호: 엔진 번호 목록이 '편집 가능'으로 인증한 번호 정의. 형식 문자열·시작값·머리 속성이 기본형과 달라도 된다.
+  - 글꼴: 대상 언어 슬롯에 없는 글꼴 선언(같은 이름이 이미 있으면 모호하므로 거절)
+  - 추가한 레코드는 형식별로 저장·재열기한 뒤 지문(교차 형식 정규화)이 같은지 대조한다.
+- **바꾼 파일.** `engine/rhwp-wrap/src/rhwp/style_resource_copy.rs`만 고쳤다.
+  - `copy_border`: 기본 실선 제한을 그림 채우기 제외로 바꿨다.
+  - `plan_copied_numbering`: 엔진 카탈로그의 편집 가능 정의를 받는다.
+  - `plan_copied_bullet`: 체크 문자 허용, 그림 글머리표 거절
+  - `copy_character_shape`: 없는 글꼴을 추가한다.
+  - `OriginalCounts`·설치·검증에 글꼴 슬롯을 더했다.
+  - 엄격 가져오기 함수(`paragraph_alignment.rs`)는 건드리지 않았다.
+- **시험 표적**(`rhwp::paragraph_alignment::style_resource_copy::tests::`):
+  - `n011_resource_copy_appends_dotted_patterned_borders_and_missing_fonts_in_four_transfers`
+  - `n011_resource_copy_carries_check_bullets_and_non_basic_numbering`
+- **못 한 것.**
+  - 그림 글머리표와 그림 채우기 테두리: 이진 자산(BinData) 복사 계약이 필요하다. 자산 목록, HWPX 매니페스트, 자산 ID 재배정을 함께 다뤄야 해서 거절로 남겼다.
+  - 엔진 카탈로그가 편집 불가로 표시하는 번호 정의: HWPX 확장 머리 8–10이 표준 표현과 다른 경우 등
+
+### N011-2b portable v1 JSON 가져오기 확장
+
+- **사용자 동작.** 기관·사용자 스타일 파일(portable v1)의 스타일이 대상 문서의 어느 모양과도 정확히 맞지 않아도 가져올 수 있다.
+  - 대상 문서의 바탕글 모양을 바탕으로 문단 모양·글자 모양·사용자 탭·기본 실선 테두리와 단색 배경을 새로 만든다.
+  - 정렬, 백분율 줄 간격, 좌우 여백·첫 줄, 줄 나눔·쪽 나눔 플래그, 탭, 문단·글자 테두리, 글꼴·크기·색·밑줄·취소선·그림자·장평·자간 등을 반영한다.
+  - 만든 레코드는 다시 portable 값으로 투영해 파일 값과 완전히 같을 때만 설치한다. 그 뒤 형식별 저장·재열기로 대조하고, 한 번의 Undo 단계가 된다.
+  - 글꼴은 이름으로 찾으며 대상에 선언돼 있어야 한다. 개요 연결 문단 스타일은 기존 엄격 규칙을 따른다.
+- **기존 동작과의 관계.** 기존 `import_portable_styles`(기관 스타일마당과 서식 메뉴가 쓰는 경로)는 바꾸지 않았다. 새 경로는 따로 연다: 래퍼 `Document::import_portable_styles_constructing`, 앱 `Jueony::import_portable_styles_building_shapes(version, path)`. 스타일마당이나 메뉴에서 새 경로로 바꿀지는 nr11-gallery가 정한다.
+- **바꾼 파일.**
+  - `engine/rhwp-wrap/src/rhwp/portable_construction.rs`(새 파일)
+  - `style_resource_copy.rs`: 여러 스타일을 한 편집으로 설치하는 `install_copied_styles`로 일반화했고, 기존 `install_copied_style`이 이를 부른다.
+  - `lib.rs` 메서드 한 개
+  - 앱의 N012 파일 네 개(어댑터·편집·호스트·공개 API)에 각 함수 한 개
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`
+
+### N011-2c 구역 개요 정의의 다른 문서 이동
+
+- **사용자 동작.** 개요 수준 문단 스타일(예: '개요 1')을 다른 문서로 가져올 때 두 문서의 구역 개요 정의가 다르면, 원본 개요 정의를 대상에 새로 추가하고 대상의 단일 구역이 그 정의를 쓰게 한다.
+  - 대상에서 개요 문단 모양을 쓰는 문단이 하나라도 있으면(모든 이야기 포함) 그 번호가 바뀌므로 바꾼 내용 없이 거절한다.
+  - 개요 문단 모양·글자 모양·테두리·탭·글꼴은 2a의 복사 규칙을 따르고, 한 번의 Undo 단계다.
+  - 저장·재열기에서 구역의 개요 ID, 추가한 개요 정의 지문, 추가 레코드를 대조한다.
+- **기존 동작과의 관계.** 기존 가져오기는 그대로 두었다. 같은 정의만 허용하고 문서의 구역 정의를 바꾸지 않는다. 이 동작은 구역 정의를 바꾸므로 별도 API로 열었다.
+  - 래퍼: `Document::import_outline_paragraph_style_with_definition`
+  - 앱: `Jueony::import_outline_paragraph_style_with_definition(version, source_bytes, style, name)`
+  - 메뉴 연결은 nr11-gallery가 한다.
+- **바꾼 파일.**
+  - `engine/rhwp-wrap/src/rhwp/outline_move.rs`(새 파일)
+  - `style_resource_copy.rs` 모듈 선언
+  - `lib.rs` 메서드
+  - 앱 N012 파일 네 개에 각 함수 한 개
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_style_moves_its_section_outline_definition_when_the_target_has_no_outline_text`
+- **못 한 것.** 여러 구역 문서는 거절한다. 구역마다 개요 정의가 달라 어느 구역에 둘지 사용자 선택이 필요하다.
+
+### 통합 시험 실패 수정 · G038 HWP 평문 스타일 이동의 사전 거절
+
+- **증상.** `0a98896ef`에서 `rhwp::paragraph_alignment::tests::g038_refuses_opaque_style_records_and_special_stories`가 실패했다. 새 문서를 바로 HWP로 저장·재연 뒤 문단 스타일을 옮기면 `UnsupportedContent` 대신 `EditFailed`가 났다.
+- **원인 조사.** 기준 `e9481b385`부터 `0a98896ef`까지 이동 경로는 바뀌지 않았다. 확인한 범위: `move_paragraph_style`, 공개 래퍼, 머리말·각주·미주·표·중첩·글상자 확인 함수, `check_style_reference_resources`, 새 문서 생성, 엔진 패치. 1차 커밋 `e0cad48b5`가 이 파일에서 고친 곳은 가져오기 보조 함수와 모듈 선언뿐이다.
+  - 이동 전 확인 단계는 이 문서에서 `EditFailed`를 낼 수 없다. 따라서 평문 경로의 마지막 단계(`set_document` 뒤 모델 비교)가 실패한 것으로 판단했다. 직접 실행하지 못해 원인 단정은 아니다.
+  - 기존 기록상 이 시험이 마지막으로 통과한 것은 257 엔진 캐시(2026-11-27, `4c572425c`)다. 이후 268 엔진에서 DocInfo 기록 판정이 이 문서를 더는 불투명으로 보지 않게 되었을 가능성이 있다.
+- **수정.** `move_paragraph_style`의 평문 경로에서, 편집하기 전에 특수 이야기 경로와 같은 방식(새 문서 코어에 계획 모델을 설정하고 자원·구역 상태 비교)으로 시험한다. 실패하면 `UnsupportedContent`로 거절해 '이동 전 거절' 계약을 지킨다. 성공하는 기존 HWP 이동은 같은 단계를 그대로 통과한다(`g038_style_order_preserves_links_and_remote_body_in_both_formats`).
+- **바꾼 파일.** `engine/rhwp-wrap/src/rhwp/paragraph_alignment.rs`의 `move_paragraph_style` 끝 부분에 `else` 블록 하나를 넣었다. nr11-gallery의 G038 확장과 같은 함수다.
+- **재실행 표적.**
+  - `g038_refuses_opaque_style_records_and_special_stories`
+  - `g038_style_order_preserves_links_and_remote_body_in_both_formats`
+  - 나머지 `g038_*` 전체
+  - 이 시험이 여전히 실패하면, 실패 지점은 평문 경로가 아니라 다른 갈래다. 그때는 `RUST_TEST_THREADS=1` 단독 실행 결과로 다시 확인해야 한다.

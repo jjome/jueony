@@ -28,7 +28,7 @@
     },
     "wrapper-lib-body": {
       "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
-      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::body_", "rhwp::paragraph_", "rhwp::character_style::"], "ignored": false,
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::body_", "rhwp::paragraph_", "rhwp::character_style"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Wrapper body text, paragraph format and character style unit tests."
     },
@@ -40,7 +40,7 @@
     },
     "wrapper-lib-stories": {
       "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
-      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::header_footer", "rhwp::notes::", "rhwp::memos::", "rhwp::fields::", "rhwp::bookmarks::"], "ignored": false,
+      "lib": true, "bins": [], "tests": [], "filters": ["rhwp::header_footer", "rhwp::notes::", "rhwp::memos::", "rhwp::fields::", "rhwp::bookmarks::", "rhwp::story_evidence::"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Wrapper header/footer, note, memo, field and bookmark unit tests."
     },
@@ -100,7 +100,7 @@
     "app-unit-model-runtime": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": true, "bins": ["jueony-editor-native"], "tests": [],
-      "filters": ["model_runtime::", "model_credentials", "model_job::", "model_dialog::", "chat_record::"], "ignored": false,
+      "filters": ["model_runtime::", "model_credentials", "model_job::", "model_dialog::", "chat_record::", "window_google_account::"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Model providers, credentials, model job and chat record unit tests."
     },
@@ -148,7 +148,7 @@
     "app-unit-shell": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": true, "bins": ["jueony-editor-native"], "tests": [],
-      "filters": ["launch_arguments::", "document_tabs::", "document_menu::", "find_dialog::", "file_dialog", "folder_picker::", "recent_documents::", "profile_directory::", "view_preferences", "audit_dialog::", "symbol_dialog::", "window_chat_pane::", "window_work_tree"], "ignored": false,
+      "filters": ["launch_arguments::", "document_tabs::", "document_menu::", "find_dialog::", "file_dialog", "folder_picker::", "recent_documents::", "profile_directory::", "view_preferences", "audit_dialog::", "symbol_dialog::", "window_chat_pane::", "window_work_tree", "hangul_command_map::", "shortcut_matrix::", "modal_activation::", "screen_fit::", "environment_defaults::", "window_quick_menu::", "window_hangul_shortcuts::"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Launch arguments, tabs, menus, dialogs, view preferences and chat pane unit tests."
     },
@@ -160,13 +160,13 @@
     },
     "app-unit-agent-review": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
-      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["agent_"], "ignored": false,
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["agent_", "review_structure::"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Agent review queue, agent edit commands and non-ignored agent wire tests."
     },
     "app-unit-tables": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
-      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["table_", "cell_"], "ignored": false,
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["table_", "cell_", "nested_caption_lifecycle", "n009_formula_read_test"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Table and cell window, preview and recording unit tests."
     },
@@ -213,7 +213,7 @@
     },
     "app-unit-macros": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
-      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["macro_"], "ignored": false,
+      "lib": true, "bins": ["jueony-editor-native"], "tests": [], "filters": ["macro_", "recipe_extension"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Macro recipe, replay, store and dialog unit tests."
     },
@@ -228,7 +228,7 @@
     "app-it-body": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n013_style_gallery_preview", "g113_hwpx_saved_other_font"],
+      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n013_style_gallery_preview", "g113_hwpx_saved_other_font"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor body text, paragraph, style and font integration tests."
@@ -236,7 +236,7 @@
     "app-it-tables": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_cell_endnote_selection", "native_cell_geometry", "native_cell_input_field_read", "native_cell_subdivision", "native_hwp_table_join", "native_nested_span_boundary", "native_repeated_title_row", "native_table_columns", "native_table_flow", "native_table_formula_fill", "native_table_integers", "native_table_page_break", "native_table_spans", "native_table_values", "native_table_width", "native_overlap_caption_storage", "native_docx_table_copy", "manual_simple_table_column", "manual_table_delete_save", "manual_nested_caption_end", "r11_cell_publication"],
+      "tests": ["native_cell_endnote_selection", "native_cell_geometry", "native_cell_input_field_read", "native_cell_subdivision", "native_hwp_table_join", "native_nested_span_boundary", "native_repeated_title_row", "native_table_columns", "native_table_flow", "native_table_formula_fill", "native_table_integers", "native_table_page_break", "native_table_spans", "native_table_values", "native_table_width", "native_overlap_caption_storage", "native_docx_table_copy", "manual_simple_table_column", "manual_table_delete_save", "manual_nested_caption_end", "r11_cell_publication", "native_merged_table_fill", "native_merged_table_grid", "native_stored_formula_refresh"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor table and cell integration tests."
@@ -244,7 +244,7 @@
     "app-it-page-objects": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_page_background_png", "native_page_border_policy", "native_page_gradient", "native_page_hide", "native_page_setup", "native_page_setup_scope", "native_master_position", "native_header_footer", "native_section_break", "native_section_merge", "native_section_tabs", "native_remove_empty_section", "native_inline_picture", "native_picture_placement", "native_object_stories", "native_rectangle_resize", "manual_rectangle_size", "native_equation_owners", "native_bookmarks", "n021_page_number_facade"],
+      "tests": ["native_page_background_png", "native_page_border_policy", "native_page_gradient", "native_page_hide", "native_page_setup", "native_page_setup_scope", "native_master_position", "native_header_footer", "native_section_break", "native_section_merge", "native_section_tabs", "native_remove_empty_section", "native_inline_picture", "native_picture_placement", "native_object_stories", "native_rectangle_resize", "manual_rectangle_size", "native_equation_owners", "native_bookmarks", "n021_page_number_facade", "native_g099_story_evidence"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor page, section, header/footer, picture, object and bookmark integration tests."
@@ -266,10 +266,10 @@
     "app-it-agent-context": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace"],
+      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor document context, read loop and reference transfer integration tests."
+      "description": "Editor document context, read loop, agent ports, provider accounts and reference transfer integration tests."
     },
     "app-it-macros": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
@@ -428,13 +428,13 @@
     },
     {
       "id": "wrapper-tables",
-      "paths": ["engine/rhwp-wrap/src/rhwp/table_*.rs", "engine/rhwp-wrap/src/rhwp/cell_*.rs", "engine/rhwp-wrap/src/rhwp/nested_cell.rs", "engine/rhwp-wrap/src/rhwp/caption_tail.rs", "engine/rhwp-wrap/src/rhwp/body_form_table.rs", "engine/rhwp-wrap/tests/table_*.rs", "engine/rhwp-wrap/tests/cell*.rs", "engine/rhwp-wrap/tests/split_table_cell_geometry.rs", "engine/rhwp-wrap/tests/last_title_row.rs", "engine/rhwp-wrap/tests/g132_menu_saved_rows.rs"],
+      "paths": ["engine/rhwp-wrap/src/rhwp/table_*.rs", "engine/rhwp-wrap/src/rhwp/table_*/**", "engine/rhwp-wrap/src/rhwp/cell_*.rs", "engine/rhwp-wrap/src/rhwp/nested_cell.rs", "engine/rhwp-wrap/src/rhwp/caption_tail.rs", "engine/rhwp-wrap/src/rhwp/body_form_table.rs", "engine/rhwp-wrap/tests/table_*.rs", "engine/rhwp-wrap/tests/cell*.rs", "engine/rhwp-wrap/tests/split_table_cell_geometry.rs", "engine/rhwp-wrap/tests/last_title_row.rs", "engine/rhwp-wrap/tests/g132_menu_saved_rows.rs"],
       "targets": ["wrapper-lib-tables", "wrapper-it-tables", "app-it-tables", "app-unit-tables", "hancom-n041-roundtrip"],
       "reason": "Table and cell structure edits."
     },
     {
       "id": "wrapper-body-text",
-      "paths": ["engine/rhwp-wrap/src/rhwp/body_*.rs", "engine/rhwp-wrap/src/rhwp/paragraph_*.rs", "engine/rhwp-wrap/src/rhwp/character_style.rs", "engine/rhwp-wrap/src/rhwp/outline_binding.rs", "engine/rhwp-wrap/src/rhwp/line_numbers.rs", "engine/rhwp-wrap/tests/body_*.rs", "engine/rhwp-wrap/tests/caret.rs", "engine/rhwp-wrap/tests/paragraph*.rs", "engine/rhwp-wrap/tests/character_format.rs", "engine/rhwp-wrap/tests/underline.rs", "engine/rhwp-wrap/tests/single_line_overlap.rs", "engine/rhwp-wrap/tests/overlap_tail_storage.rs"],
+      "paths": ["engine/rhwp-wrap/src/rhwp/body_*.rs", "engine/rhwp-wrap/src/rhwp/paragraph_*.rs", "engine/rhwp-wrap/src/rhwp/character_style.rs", "engine/rhwp-wrap/src/rhwp/character_style_link.rs", "engine/rhwp-wrap/src/rhwp/style_resource_copy.rs", "engine/rhwp-wrap/src/rhwp/outline_binding.rs", "engine/rhwp-wrap/src/rhwp/line_numbers.rs", "engine/rhwp-wrap/tests/body_*.rs", "engine/rhwp-wrap/tests/caret.rs", "engine/rhwp-wrap/tests/paragraph*.rs", "engine/rhwp-wrap/tests/character_format.rs", "engine/rhwp-wrap/tests/underline.rs", "engine/rhwp-wrap/tests/single_line_overlap.rs", "engine/rhwp-wrap/tests/overlap_tail_storage.rs"],
       "targets": ["wrapper-lib-body", "wrapper-it-body", "app-it-body", "app-unit-body", "hancom-n041-roundtrip"],
       "reason": "Body text, paragraph and character format edits."
     },
@@ -446,7 +446,7 @@
     },
     {
       "id": "wrapper-stories",
-      "paths": ["engine/rhwp-wrap/src/rhwp/header_footer*.rs", "engine/rhwp-wrap/src/rhwp/notes.rs", "engine/rhwp-wrap/src/rhwp/note_structure.rs", "engine/rhwp-wrap/src/rhwp/two_paragraph_footnote_view_test.rs", "engine/rhwp-wrap/src/rhwp/memos.rs", "engine/rhwp-wrap/src/rhwp/fields.rs", "engine/rhwp-wrap/src/rhwp/bookmarks.rs"],
+      "paths": ["engine/rhwp-wrap/src/rhwp/header_footer*.rs", "engine/rhwp-wrap/src/rhwp/notes.rs", "engine/rhwp-wrap/src/rhwp/note_structure.rs", "engine/rhwp-wrap/src/rhwp/two_paragraph_footnote_view_test.rs", "engine/rhwp-wrap/src/rhwp/memos.rs", "engine/rhwp-wrap/src/rhwp/fields.rs", "engine/rhwp-wrap/src/rhwp/bookmarks.rs", "engine/rhwp-wrap/src/rhwp/story_evidence.rs"],
       "targets": ["wrapper-lib-stories", "app-it-page-objects", "app-unit-stories", "hancom-n041-roundtrip"],
       "reason": "Header, footer, note, memo, field and bookmark stories."
     },
@@ -476,25 +476,25 @@
     },
     {
       "id": "app-window-core",
-      "paths": ["apps/editor-native/src/main.rs", "apps/editor-native/src/window.rs", "apps/editor-native/src/window_tabs*.rs", "apps/editor-native/src/window_document_view.rs", "apps/editor-native/src/document_tab*.rs", "apps/editor-native/src/window_*performance_test.rs"],
+      "paths": ["apps/editor-native/src/main.rs", "apps/editor-native/src/window.rs", "apps/editor-native/src/window_tabs*.rs", "apps/editor-native/src/window_document_view.rs", "apps/editor-native/src/window_document_open.rs", "apps/editor-native/src/document_tab*.rs", "apps/editor-native/src/window_*performance_test.rs"],
       "targets": ["app-full", "desktop-r15-default"],
       "reason": "The window procedure and tab model reach every editor command."
     },
     {
       "id": "app-input-render",
-      "paths": ["apps/editor-native/src/tsf*.rs", "apps/editor-native/src/accessibility.rs", "apps/editor-native/src/pointer.rs", "apps/editor-native/src/selection*.rs", "apps/editor-native/src/text_store.rs", "apps/editor-native/src/page.rs", "apps/editor-native/src/render.rs", "apps/editor-native/src/render/**", "apps/editor-native/src/clipboard*.rs", "apps/editor-native/src/window_microsoft_ime_gate.rs", "apps/editor-native/src/window_special_input.rs", "apps/editor-native/src/symbol_dialog.rs", "apps/editor-native/src/window_private_clipboard_test.rs", "apps/editor-native/src/window_selection_read.rs", "apps/editor-native/src/window_read_focus_test.rs", "apps/editor-native/src/window_prompt_keys_test.rs", "apps/editor-native/src/window_nested_tabs_test.rs", "apps/editor-native/src/window_g019_test.rs"],
+      "paths": ["apps/editor-native/src/tsf*.rs", "apps/editor-native/src/accessibility.rs", "apps/editor-native/src/pointer.rs", "apps/editor-native/src/selection*.rs", "apps/editor-native/src/text_store.rs", "apps/editor-native/src/page.rs", "apps/editor-native/src/render.rs", "apps/editor-native/src/render/**", "apps/editor-native/src/clipboard*.rs", "apps/editor-native/src/window_microsoft_ime_gate.rs", "apps/editor-native/src/window_special_input.rs", "apps/editor-native/src/symbol_dialog.rs", "apps/editor-native/src/window_private_clipboard_test.rs", "apps/editor-native/src/window_selection_read.rs", "apps/editor-native/src/window_read_focus_test.rs", "apps/editor-native/src/window_prompt_keys_test.rs", "apps/editor-native/src/window_nested_tabs_test.rs", "apps/editor-native/src/window_g019_test.rs", "apps/editor-native/src/window_pointer_drag.rs", "apps/editor-native/src/window_tsf_binding.rs"],
       "targets": ["app-unit-editing-core", "app-unit-shell", "app-unit-body", "app-it-body"],
       "reason": "Text input, selection, clipboard and rendering."
     },
     {
       "id": "app-shell-dialogs",
-      "paths": ["apps/editor-native/src/document_menu.rs", "apps/editor-native/src/launch_arguments.rs", "apps/editor-native/src/find_dialog.rs", "apps/editor-native/src/file_dialog.rs", "apps/editor-native/src/file_dialog/**", "apps/editor-native/src/folder_picker.rs", "apps/editor-native/src/image_file_dialog.rs", "apps/editor-native/src/recent_documents.rs", "apps/editor-native/src/profile_directory.rs", "apps/editor-native/src/view_preferences*.rs", "apps/editor-native/src/common_snippet_dialog.rs", "apps/editor-native/src/window_common_snippets.rs", "apps/editor-native/src/window_calendar_stamp.rs", "apps/editor-native/src/audit_dialog.rs", "apps/editor-native/src/window_chat_pane.rs", "apps/editor-native/src/window_work_tree*.rs", "apps/editor-native/src/window_draft_chat_focus_test.rs", "apps/editor-native/src/window_candidate_activity.rs", "apps/editor-native/src/excel_workbook.rs"],
+      "paths": ["apps/editor-native/src/document_menu.rs", "apps/editor-native/src/launch_arguments.rs", "apps/editor-native/src/find_dialog.rs", "apps/editor-native/src/file_dialog.rs", "apps/editor-native/src/file_dialog/**", "apps/editor-native/src/folder_picker.rs", "apps/editor-native/src/image_file_dialog.rs", "apps/editor-native/src/recent_documents.rs", "apps/editor-native/src/profile_directory.rs", "apps/editor-native/src/view_preferences*.rs", "apps/editor-native/src/common_snippet_dialog.rs", "apps/editor-native/src/window_common_snippets.rs", "apps/editor-native/src/window_calendar_stamp.rs", "apps/editor-native/src/audit_dialog.rs", "apps/editor-native/src/window_chat_pane.rs", "apps/editor-native/src/window_work_tree*.rs", "apps/editor-native/src/window_draft_chat_focus_test.rs", "apps/editor-native/src/window_candidate_activity.rs", "apps/editor-native/src/excel_workbook.rs", "apps/editor-native/src/window_find.rs", "apps/editor-native/src/window_recent_documents.rs", "apps/editor-native/src/window_text_import.rs", "apps/editor-native/src/window_new_document_defaults.rs", "apps/editor-native/src/window_quick_menu.rs", "apps/editor-native/src/window_hangul_shortcuts*.rs", "apps/editor-native/src/window_view_zoom.rs", "apps/editor-native/src/hangul_command_map.rs", "apps/editor-native/src/shortcut_matrix.rs", "apps/editor-native/src/modal_activation.rs", "apps/editor-native/src/screen_fit.rs", "apps/editor-native/src/environment_defaults.rs"],
       "targets": ["app-unit-shell", "desktop-r15-question-formatting"],
-      "reason": "Menus, dialogs, launch arguments, profile paths and view preferences."
+      "reason": "Menus, dialogs, launch arguments, profile paths, view preferences, zoom, shortcuts, quick menus, modal activation and environment defaults."
     },
     {
       "id": "app-tables",
-      "paths": ["apps/editor-native/**/*table*.rs", "apps/editor-native/**/*cell*.rs", "apps/editor-native/src/nested_caption_recording.rs", "apps/editor-native/tests/manual_nested_caption_end.rs", "apps/editor-native/tests/native_overlap_caption_storage.rs", "apps/editor-native/tests/native_repeated_title_row.rs", "apps/editor-native/tests/native_nested_span_boundary.rs"],
+      "paths": ["apps/editor-native/**/*table*.rs", "apps/editor-native/**/*cell*.rs", "apps/editor-native/src/nested_caption_recording.rs", "apps/editor-native/tests/manual_nested_caption_end.rs", "apps/editor-native/tests/native_overlap_caption_storage.rs", "apps/editor-native/tests/native_repeated_title_row.rs", "apps/editor-native/tests/native_nested_span_boundary.rs", "apps/editor-native/src/window_nested_caption_lifecycle*.rs", "apps/editor-native/src/n009_formula_read_test.rs", "apps/editor-native/tests/native_stored_formula_refresh.rs"],
       "targets": ["app-unit-tables", "app-it-tables", "desktop-r15-default", "hancom-n041-roundtrip"],
       "reason": "Table and cell commands, recording and preview."
     },
@@ -524,13 +524,13 @@
     },
     {
       "id": "app-objects",
-      "paths": ["apps/editor-native/**/*picture*.rs", "apps/editor-native/**/*png*.rs", "apps/editor-native/**/*rectangle*.rs", "apps/editor-native/**/*text_box*.rs", "apps/editor-native/**/*equation*.rs"],
+      "paths": ["apps/editor-native/**/*picture*.rs", "apps/editor-native/**/*png*.rs", "apps/editor-native/**/*rectangle*.rs", "apps/editor-native/**/*text_box*.rs", "apps/editor-native/**/*equation*.rs", "apps/editor-native/src/window_object_commands.rs", "apps/editor-native/src/window_group_highlight.rs"],
       "targets": ["app-unit-objects", "app-it-page-objects", "desktop-r15-default", "desktop-r15-bookmark-protected"],
       "reason": "Pictures, PNG placement, rectangles, text boxes and equations."
     },
     {
       "id": "app-print-pdf",
-      "paths": ["apps/editor-native/src/print_*.rs", "apps/editor-native/src/n_up.rs", "apps/editor-native/**/*pdf*.rs", "apps/editor-native/src/bin/jueony_pdf_copy/**", "apps/editor-native/src/layout_audit.rs", "apps/editor-native/src/preview_agent_layout_audit*.rs"],
+      "paths": ["apps/editor-native/src/print_*.rs", "apps/editor-native/src/n_up.rs", "apps/editor-native/**/*pdf*.rs", "apps/editor-native/src/bin/jueony_pdf_copy/**", "apps/editor-native/src/layout_audit.rs", "apps/editor-native/src/preview_agent_layout_audit*.rs", "apps/editor-native/src/window_print_output.rs"],
       "targets": ["app-unit-print-pdf", "app-it-pdf", "app-cli-doc", "corpus-release", "corpus-authoring-pair", "hancom-n042-print"],
       "reason": "Print, preview, imposition, PDF output and layout audit."
     },
@@ -548,13 +548,13 @@
     },
     {
       "id": "app-model-runtime",
-      "paths": ["apps/editor-native/src/model_runtime/**", "apps/editor-native/**/*model*.rs", "apps/editor-native/**/*chat*.rs", "apps/editor-native/src/document_read_*.rs", "apps/editor-native/src/document_context.rs", "apps/editor-native/src/read_loop_*_test_adapter.rs", "apps/editor-native/src/window_n024_connection_test.rs", "apps/editor-native/src/window_provider_credential_test.rs", "apps/editor-native/tests/native_n030_document_context.rs", "apps/editor-native/tests/native_n031_read_loop.rs", "apps/editor-native/tests/native_r10_context_boundary.rs"],
+      "paths": ["apps/editor-native/src/model_runtime/**", "apps/editor-native/**/*model*.rs", "apps/editor-native/**/*chat*.rs", "apps/editor-native/src/document_read_*.rs", "apps/editor-native/src/document_context.rs", "apps/editor-native/src/read_loop_*_test_adapter.rs", "apps/editor-native/src/window_n024_connection_test.rs", "apps/editor-native/src/window_provider_credential_test.rs", "apps/editor-native/src/window_google_account.rs", "apps/editor-native/tests/live_provider_accounts.rs", "apps/editor-native/tests/native_n030_document_context.rs", "apps/editor-native/tests/native_n031_read_loop.rs", "apps/editor-native/tests/native_r10_context_boundary.rs"],
       "targets": ["app-lib-institution-policy", "app-unit-model-runtime", "app-it-agent-context", "desktop-r15-default", "desktop-r15-approved-copies"],
       "reason": "Model providers, credentials, chat sessions and the document context sent to models."
     },
     {
       "id": "app-agent-edits",
-      "paths": ["apps/editor-native/**/*agent*.rs", "apps/editor-native/src/agent_review/**", "apps/editor-native/src/*_recording.rs", "apps/editor-native/src/window_a001_model_test.rs"],
+      "paths": ["apps/editor-native/**/*agent*.rs", "apps/editor-native/src/agent_review/**", "apps/editor-native/src/*_recording.rs", "apps/editor-native/src/window_a001_model_test.rs", "apps/editor-native/src/review_structure.rs", "apps/editor-native/tests/native_g083_agent_ports.rs"],
       "targets": ["app-unit-agent-review", "desktop-r15-default", "desktop-r15-approved-copies", "desktop-r15-bookmark-protected"],
       "reason": "Agent edit commands, review queue and recorded edits."
     },
@@ -590,9 +590,9 @@
     },
     {
       "id": "app-macros",
-      "paths": ["apps/editor-native/**/*macro*.rs", "apps/editor-native/src/macro_library_dialog/**"],
+      "paths": ["apps/editor-native/**/*macro*.rs", "apps/editor-native/src/macro_library_dialog/**", "apps/editor-native/src/*recipe_extension.rs"],
       "targets": ["app-unit-macros", "app-it-macros"],
-      "reason": "Macro recipes, replay and storage."
+      "reason": "Macro recipes, recipe extensions, replay and storage."
     },
     {
       "id": "app-cli",

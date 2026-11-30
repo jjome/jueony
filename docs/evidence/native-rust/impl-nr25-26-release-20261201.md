@@ -238,3 +238,12 @@ pwsh -File scripts/test-native-change-impact.ps1
 - `scripts/native-verification/change-impact-map.json`: 다른 세션이 새 소스 모듈을 만들었다면 규칙에 경로를 추가해야 표적이 좁혀진다. 추가하지 않아도 전체 회귀가 골라지므로 틀린 결과는 나오지 않는다.
 
 앱 소스(`apps/editor-native/src/`)와 래퍼 소스, Cargo 파일, 금지 목록의 문서는 바꾸지 않았다.
+
+## 통합 브랜치 반영 (R15 대응표 갱신)
+
+통합 담당 요청으로 `claude/native-integration-20261201`(`449666f82`)을 이 브랜치에 합쳤다(빨리 감기). 합친 트리에서 변경 영향 대응표를 다시 대조했다(읽기만 함).
+
+- 다른 세션이 새로 만든 소스 32개가 어느 규칙에도 맞지 않아 전체 회귀로만 덮였다. 셸 분리(R12)로 `window.rs`에서 나온 `window_*.rs` 16개와 단축키·명령 대응·모달·화면 맞춤·환경 기본값·검토 구조·작업 반복 확장, 래퍼의 글자 스타일 연결·스타일 자원 복사·이야기 증거·병합 표 격자 모듈이다. 각 파일을 기능 규칙에 넣었다. 예: 문서 열기는 창 핵심, 찾기·최근 문서·글 가져오기·빠른 메뉴·단축키·확대는 셸, 인쇄 출력은 인쇄·PDF, 개체 명령·묶음 강조는 개체, 중첩 캡션 수명은 표, Google 계정은 모델 실행부.
+- 새 단위 시험 모듈을 해당 Cargo 표적 필터에 더했고, 새 통합 시험 파일 9개를 앱 통합 시험 묶음에 넣었다.
+- 다시 대조한 결과 모든 시험 파일·필터가 소스에 있고, 모든 규칙 패턴이 추적 파일을 가리키며, 전체 회귀로만 덮이는 Rust 소스와 어느 표적에도 없는 통합 시험 파일은 0개다.
+- `Verify-NativeR15Desktop.ps1`의 `-DocumentApprovalsAndReferences` 스위트가 없는 시험 이름(`native_openai_bookmark_delete_loopback`)을 가리키고 있었다. 합치기 전 기준 `e9481b385`에서도 같았다. 실제 이름 `native_openai_bookmark_delete_release_menu`로 한 줄 고쳤다.

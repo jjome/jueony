@@ -48,7 +48,8 @@ const MAX_REPLY_BYTES: usize = 8192;
 const MAX_SECRET_BYTES: usize = 256;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Renew this long before the lease ends so a request never starts with a token about to lapse.
-const REFRESH_MARGIN: u64 = 120;
+/// It covers the longest agent run (180 seconds), which keeps one token for all its turns.
+const REFRESH_MARGIN: u64 = 300;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GoogleAccountError {

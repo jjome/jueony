@@ -151,6 +151,8 @@ impl WindowState {
         let existing_key = if local { None } else {
             self.model_preferences.borrow().iter().find(|saved| saved.provider == provider)
                 .map(|saved| Arc::clone(&saved.key))
+                // A connected-account token is short-lived, so it is read from the store each run.
+                .filter(|key| !key.is_account_access())
                 .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new))
         };
         let limits = RunLimits::DEFAULT;

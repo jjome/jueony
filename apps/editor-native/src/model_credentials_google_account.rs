@@ -399,6 +399,7 @@ mod tests {
         assert!(!format!("{bearer:?}").contains(ACCESS));
         for provider in [ProviderId::GeminiGenerateContent, ProviderId::OpenAiResponses] {
             assert_eq!(store.set(provider, &bearer), Err(CredentialError::InvalidEntry));
+            assert_eq!(store.set_if_absent(provider, &bearer), Err(CredentialError::InvalidEntry));
             assert!(store.get(provider).unwrap().is_none());
         }
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);

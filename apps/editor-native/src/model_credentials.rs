@@ -123,6 +123,9 @@ impl CredentialStore {
     /// including one that appears while this call runs, is left unchanged.
     pub fn set_if_absent(&self, provider: ProviderId, key: &ApiKey) -> Result<bool, CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
+        if key.is_account_access() {
+            return Err(CredentialError::InvalidEntry);
+        }
         let destination = self.directory.join(slot.filename);
         if existing_regular_file(&destination)? {
             return Ok(false);

@@ -34,7 +34,7 @@
 3. 작업 스레드가 돌아온 code를 `https://oauth2.googleapis.com/token`에 한 번 교환한다. 새 WinHTTP 폼 전송(`google_oauth_transport.rs`)은 토큰·철회 두 고정 주소만 쓰고, 주소 이동·쿠키·자동 인증을 끄며 응답을 8 KiB까지 읽는다. 오류 응답 문구는 화면에 싣지 않고 `invalid_grant`·`invalid_client`만 분류한다. 요청한 권한이 빠진 응답은 거절한다.
 4. 창 스레드가 200 ms 타이머로 완료를 보고, 시작한 창·탭·업무가 그대로이고 저장소 암호문 지문이 시작 때와 같을 때만 등록별 DPAPI 파일(`google-desktop-account-v2-<SHA-256>.dpapi`)에 원자적으로 게시한다. 다른 창이 그 사이 연결을 저장·삭제했거나 범위가 바뀌었으면 저장하지 않고 받은 권한을 Google에 철회 요청한다.
 5. 같은 메뉴를 다시 고르면 진행 중 작업을 취소할지 묻는다. 3분이 지나면 시간 초과로 닫힌다. 창이 닫히면 작업을 취소한다.
-6. Gemini 요청: 저장된 Gemini API 키가 우선이다. 키가 없고 계정이 연결돼 있으면 `Authorization: Bearer`와 `x-goog-user-project`를 보낸다. 창 스레드는 유효 기간만 확인한다. 만료 2분 전부터는 작업 스레드 하나가 refresh token으로 갱신해 저장하고, 사용자는 다시 요청한다. 갱신 실패는 다음 요청에서 한 번 보인다. 계정 토큰은 API 키 슬롯에 쓸 수 없고 창의 세션 키 목록에서 다시 쓰지 않는다. 기관 전송 정책(`JUEONY_INSTITUTION_POLICY`)이 있으면 연결·갱신·사용을 모두 하지 않는다.
+6. Gemini 요청: 저장된 Gemini API 키가 우선이다. 키가 없고 계정이 연결돼 있으면 `Authorization: Bearer`와 `x-goog-user-project`를 보낸다. 창 스레드는 유효 기간만 확인한다. 만료 5분 전부터는(에이전트 실행 최대 180초를 덮는 여유) 작업 스레드 하나가 refresh token으로 갱신해 저장하고, 사용자는 다시 요청한다. 갱신 실패는 다음 요청에서 한 번 보인다. 계정 토큰은 API 키 슬롯(`set`, 이전 키 가져오기의 `set_if_absent`)에 쓸 수 없고, 창의 세션 키 목록에서 다시 쓰지 않는다(일반 요청, 수동 매크로, 에이전트 실행). 기관 전송 정책(`JUEONY_INSTITUTION_POLICY`)이 있으면 연결·갱신·사용을 모두 하지 않는다.
 7. 메뉴 `AI › Gemini Google 계정 연결 해제…`: Google 철회 응답(2xx 또는 `invalid_token`)을 확인한 뒤 기록을 지운다. 철회를 확인하지 못했거나 기록을 이 Windows 계정에서 열 수 없으면 이 PC의 기록만 지울지 묻고, Google 계정 보안 설정에서 직접 철회하라고 안내한다.
 
 바꾼 파일
@@ -154,3 +154,13 @@ N037 모델별 평가와 비교
 - `apps/editor-native/src/model_runtime/mod.rs`: 상단 모듈 선언과 `ApiKey`. nr21-agent-loop도 이 파일에 `StrictTool`을 추가한다(다른 위치).
 - `apps/editor-native/src/model_job.rs`: `load_saved_key` 본문과 그 아래 모듈 선언. nr21-agent-loop의 `ModelOutput::AgentTurn`과 다른 위치.
 - `apps/editor-native/src/model_runtime/winhttp.rs`, `model_credentials.rs`, `reference_data.rs`, `window_manual_macro_model.rs`, `.dosa/model_credentials.md`, `.dosa/model_runtime/winhttp.md`.
+
+## 통합 브랜치 합친 뒤 (`claude/native-integration-20261201` `59ac2dbd0`)
+
+충돌 없이 합쳤다. 메뉴 ID는 통합 브랜치에서도 2241·2242이고 이전 키 가져오기(1971) 뒤에 있다. 내 `window.rs` 변경 네 곳은 shell 분리 뒤에도 `window.rs`에 남아 있다. 다른 세션 코드와 맞물리는 곳 세 가지를 고쳤다.
+
+- `model_credentials.rs`의 새 `set_if_absent`(이전 키 가져오기)도 `set`처럼 계정 토큰을 키 슬롯에 쓰지 않는다. 시험 `provider_key_slot_refuses_a_connected_account_access_token`에 단언을 더했다.
+- `window_agent_loop.rs`의 세션 키 재사용 한 줄에 계정 토큰 제외를 더했다. 에이전트 실행은 Gemini도 쓴다.
+- 에이전트 실행은 최대 180초라 갱신 여유를 120초에서 300초로 늘렸다. 창이 받은 계정 토큰은 실행 내내 유효하다.
+
+추가로 겹치는 파일: `window_agent_loop.rs`(1줄, nr21-agent-loop 소유), `model_credentials.rs`의 `set_if_absent`(3줄).

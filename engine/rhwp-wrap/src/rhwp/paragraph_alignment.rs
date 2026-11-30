@@ -1669,13 +1669,15 @@ impl EngineDocument {
         let remapped_border = !matching_border(from, to, original_border, cross_format);
         if remapped_border {
             const CONNECT_BORDER: u32 = 1 << 28;
-            if self.opened_format.is_none() || self.opened_format != source.opened_format
+            // Both file formats must be known: a new unsaved document has no
+            // stored border representation to compare against.
+            if formats.is_none()
                 || para.head_type != HeadType::None || para.attr1 & CONNECT_BORDER != 0
                 || !raw_shape_can_rebuild(&para)
             {
                 return Err(EditDocumentError::UnsupportedContent);
             }
-            para.border_fill_id = remap_basic_border(from, to, original_border)?;
+            para.border_fill_id = remap_basic_border(from, to, original_border, cross_format)?;
             para.raw_data = None;
         }
         match para.head_type {
@@ -2726,10 +2728,10 @@ fn imported_character_shape(
         chars.raw_data = None;
     }
     if remap_border {
-        if !formats.is_some_and(|(from, to)| from == to) {
+        if formats.is_none() {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        chars.border_fill_id = remap_basic_border(from, to, chars.border_fill_id)?;
+        chars.border_fill_id = remap_basic_border(from, to, chars.border_fill_id, cross_format)?;
     }
     for (slot, id) in chars.font_ids.iter_mut().enumerate() {
         let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
@@ -2763,53 +2765,69 @@ fn normalize_cross_format_font(font: &mut Font) {
     }
 }
 
-fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> bool {
-    use ::rhwp::model::style::{BorderFill, FillType};
+/// HWP records a transparent, unpatterned color as solid; HWPX represents
+/// the same sentinel brush with no active fill.
+fn transparent_unpatterned_fill(fill: &Fill) -> bool {
+    matches!(fill.fill_type, FillType::None | FillType::Solid)
+        && fill.alpha == 0 && fill.gradient.is_none() && fill.image.is_none()
+        && fill.solid.as_ref().is_some_and(|solid| {
+            solid.background_color == u32::MAX && solid.pattern_type == -1
+        })
+}
 
-    let fingerprint = |original: &BorderFill| {
-        let mut border = original.clone();
-        if cross_format {
-            if border.raw_data.as_ref().is_some_and(|raw| *raw == serialize_border_fill(original)) {
-                border.raw_data = None;
-            }
-            let fill = &mut border.fill;
-            // HWP records a transparent, unpatterned color as solid; HWPX
-            // represents the same sentinel brush with no active fill.
-            if matches!(fill.fill_type, FillType::None | FillType::Solid)
-                && fill.alpha == 0 && fill.gradient.is_none()
-                && fill.image.is_none() && fill.solid.as_ref().is_some_and(|solid| {
-                    solid.background_color == u32::MAX && solid.pattern_type == -1
-                })
-            {
-                fill.fill_type = FillType::None;
-                fill.solid = None;
-            }
+fn border_fingerprint(original: &BorderFill, cross_format: bool) -> [u8; 32] {
+    let mut border = original.clone();
+    if cross_format {
+        if border.raw_data.as_ref().is_some_and(|raw| *raw == serialize_border_fill(original)) {
+            border.raw_data = None;
         }
-        record_digest(&border)
-    };
+        if transparent_unpatterned_fill(&border.fill) {
+            border.fill.fill_type = FillType::None;
+            border.fill.solid = None;
+        }
+    }
+    record_digest(&border)
+}
+
+fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> bool {
     let Some(index) = id.checked_sub(1).map(usize::from) else { return true };
     from.border_fills.get(index).zip(to.border_fills.get(index)).is_some_and(|(from, to)| {
-        from.fill.image.is_none() && from.fill.fill_type != ::rhwp::model::style::FillType::Image
-            && fingerprint(from) == fingerprint(to)
+        from.fill.image.is_none() && from.fill.fill_type != FillType::Image
+            && border_fingerprint(from, cross_format) == border_fingerprint(to, cross_format)
     })
 }
 
-fn remap_basic_border(from: &DocInfo, to: &DocInfo, id: u16) -> Result<u16, EditDocumentError> {
+/// A solid, four-sided line without a brush, diagonal, centre line or 3D flag.
+fn basic_line_border(border: &BorderFill, cross_format: bool) -> bool {
+    let line = border.borders[0];
+    line.line_type == BorderLineType::Solid && line.width <= 15
+        && line.color <= 0x00ff_ffff && border.borders == [line; 4]
+        && border.attr == 0 && !border.three_d && border.center_line == Default::default()
+        && border.diagonal == Default::default()
+        && (border.fill == Fill::default() || cross_format && transparent_unpatterned_fill(&border.fill))
+        && border.raw_data.as_ref().is_none_or(|raw| *raw == serialize_border_fill(border))
+}
+
+fn remap_basic_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
     let border = from.border_fills.get(index).ok_or(unsupported)?;
-    let line = border.borders[0];
-    if line.line_type != BorderLineType::Solid || line.width > 15
-        || line.color > 0x00ff_ffff || border.borders != [line; 4]
-        || border.attr != 0 || border.three_d || border.center_line != Default::default()
-        || border.diagonal != Default::default() || border.fill != Fill::default()
-        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))
-    {
+    if !basic_line_border(border, cross_format) {
         return Err(unsupported);
     }
     // BorderFill equality includes the stored binary record. Only reuse a
     // uniquely matching existing resource when its source ID is unavailable.
-    let mut matches = to.border_fills.iter().enumerate().filter(|(_, candidate)| *candidate == border);
+    // Between HWP and HWPX the stored record and the empty brush differ in
+    // representation only, so the normalized fingerprint decides instead.
+    let wanted = border_fingerprint(border, true);
+    let mut matches = to.border_fills.iter().enumerate().filter(|(_, candidate)| {
+        if cross_format {
+            candidate.fill.image.is_none() && candidate.fill.fill_type != FillType::Image
+                && border_fingerprint(candidate, true) == wanted
+        } else {
+            *candidate == border
+        }
+    });
     let (index, _) = matches.next().ok_or(unsupported)?;
     if matches.next().is_some() {
         return Err(unsupported);
@@ -2924,6 +2942,10 @@ pub(super) fn native_alignment(alignment: ParagraphAlignment) -> (Alignment, &'s
 fn applied(target: BodyParagraph, changed: bool) -> AppliedEdit {
     AppliedEdit { changed, affected_from: target, insertion_end: None }
 }
+
+// N011: style copies that also append the referenced resources a target lacks.
+#[path = "style_resource_copy.rs"]
+mod style_resource_copy;
 
 #[cfg(test)]
 mod tests {

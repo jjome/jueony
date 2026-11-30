@@ -10,6 +10,7 @@ pub use cell_search_geometry::ReadBodySectionSpan;
 mod nested_cell;
 mod body_fonts;
 mod character_style;
+mod character_style_link;
 mod columns;
 mod header_footer;
 pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};

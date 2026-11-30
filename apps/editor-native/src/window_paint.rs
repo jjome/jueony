@@ -120,7 +120,7 @@ impl WindowState {
                 let group_bounds = group.as_ref().and_then(GroupTextHighlight::bounds);
                 drop(group);
                 let rectangle_set = preview.rectangle_set_highlights();
-                let object_mix = preview.rectangle_object_mix_bounds();
+                let object_mix = preview.ordered_object_bounds();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),

@@ -256,7 +256,19 @@ impl RhwpWrap {
                     crate::CharacterStyleOwnership::ReferencedByResources,
             },
             linked: link.linked.into_iter().map(|range| crate::CharacterStyleLinkedRange {
-                anchor: app_paragraph(range.anchor), in_table: range.in_table, bytes: range.bytes, text: range.text,
+                anchor: app_paragraph(range.anchor),
+                story: match range.story {
+                    rhwp_wrap::CharacterStyleStory::Body => crate::CharacterStyleStory::Body,
+                    rhwp_wrap::CharacterStyleStory::Header => crate::CharacterStyleStory::Header,
+                    rhwp_wrap::CharacterStyleStory::Footer => crate::CharacterStyleStory::Footer,
+                    rhwp_wrap::CharacterStyleStory::Footnote => crate::CharacterStyleStory::Footnote,
+                    rhwp_wrap::CharacterStyleStory::Endnote => crate::CharacterStyleStory::Endnote,
+                    rhwp_wrap::CharacterStyleStory::Memo => crate::CharacterStyleStory::Memo,
+                    rhwp_wrap::CharacterStyleStory::TextBox => crate::CharacterStyleStory::TextBox,
+                    rhwp_wrap::CharacterStyleStory::Caption => crate::CharacterStyleStory::Caption,
+                    rhwp_wrap::CharacterStyleStory::MasterPage => crate::CharacterStyleStory::MasterPage,
+                },
+                in_table: range.in_table, bytes: range.bytes, text: range.text,
             }).collect(),
             other_references: link.other_references,
         })

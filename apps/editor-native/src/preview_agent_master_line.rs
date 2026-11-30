@@ -30,6 +30,19 @@ impl MasterLineAgentReview {
     pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedMasterLine> {
         accepted.then_some(ApprovedMasterLine(self))
     }
+
+    /// The one-line master page text of the owning section, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let anchor = self.target.1.paragraph;
+        let location = format!("{}구역 바탕쪽 · 기준 {}쪽 · 본문 {}문단", anchor.section + 1, self.page + 1, anchor.index + 1);
+        vec![match (self.before.as_deref(), self.after.as_deref()) {
+            (None, Some(after)) => StructureUnit::insert(StructureKind::MasterPage, &location, after),
+            (Some(before), None) => StructureUnit::delete(StructureKind::MasterPage, &location, before),
+            (before, after) => StructureUnit::replace(StructureKind::MasterPage, &location,
+                before.unwrap_or_default(), after.unwrap_or_default()),
+        }]
+    }
 }
 
 impl Preview {

@@ -657,6 +657,14 @@ pub(crate) trait DocumentEngine {
 
     fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
 
+    fn can_insert_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_column_break(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,
@@ -1454,6 +1462,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_body_script(&self, _: &mut Self::Document, _: TextRange, _: crate::BodyScript) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_plain_body_character_shape(&self, _: &mut Self::Document, _: TextRange) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

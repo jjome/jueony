@@ -33,7 +33,8 @@ impl EngineDocument {
         if !simple_table_anchor(&self.core, address) || count > 200 || self.core.page_count() != 1 {
             return Err(UnsupportedContent);
         }
-        let tracks = grid_tracks(table, true).ok_or(UnsupportedContent)?;
+        // Fills keep the flat-table rule that repeated title rows are not filled.
+        let tracks = grid_tracks(table, true).filter(|tracks| tracks.headings == 0).ok_or(UnsupportedContent)?;
         rendered_grid_frame(&self.core, address, table, &tracks)?;
         let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
         complete_grid_page(&self.core, address, table.row_count, table.col_count, &coordinates)?

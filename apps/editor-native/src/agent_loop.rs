@@ -51,6 +51,9 @@ pub enum LoopStep {
     ReplanAvailable,
     /// Route this proposal through local approval, then call [`AgentLoop::edit_resolved`].
     EditProposed(ProposedEdit),
+    /// Route these proposals through one batch approval (one undo unit), then call
+    /// [`AgentLoop::edit_resolved`]. Only multi-range runs produce this.
+    EditsProposed(Vec<ProposedEdit>),
     Finished(RunEnd),
 }
 
@@ -85,7 +88,9 @@ enum State {
 
 pub struct AgentLoop {
     builder: AgentContextBuilder,
-    range: TextRange,
+    ranges: Vec<TextRange>,
+    /// The ranges handed out for approval, in proposal order.
+    proposed: Vec<TextRange>,
     limits: RunLimits,
     tab: u64,
     state: State,
@@ -97,7 +102,7 @@ pub struct AgentLoop {
     read_characters: usize,
     replanned: bool,
     retry_pending: bool,
-    committed: Option<AppliedEdit>,
+    committed: Vec<AppliedEdit>,
     edit: RunEdit,
     end: Option<RunEnd>,
     answer: Option<String>,
@@ -109,21 +114,38 @@ impl AgentLoop {
     pub fn new(
         instruction: AgentInstruction, paragraph: &str, range: TextRange, limits: RunLimits, tab: u64,
     ) -> Result<Self, StartError> {
+        Self::with_ranges(instruction, &[(paragraph, range)], limits, tab)
+    }
+
+    /// Several approved ranges, each with the current text of its paragraph. Ranges may sit in
+    /// different paragraphs; together they stay inside the read budget and never overlap.
+    pub fn with_ranges(
+        instruction: AgentInstruction, targets: &[(&str, TextRange)], limits: RunLimits, tab: u64,
+    ) -> Result<Self, StartError> {
         let limits = limits.checked().ok_or(StartError::InvalidLimits)?;
-        let selected = paragraph.get(range.bytes.clone()).ok_or(StartError::InvalidScope)?;
-        let start = paragraph[..range.bytes.start].chars().count();
-        let scope = EditScope { paragraph: range.paragraph, characters: start..start + selected.chars().count() };
-        let builder = AgentContextBuilder::new(instruction, scope).map_err(|_| StartError::InvalidScope)?;
+        let mut scopes = Vec::with_capacity(targets.len());
+        for (paragraph, range) in targets {
+            let selected = paragraph.get(range.bytes.clone()).ok_or(StartError::InvalidScope)?;
+            let start = paragraph[..range.bytes.start].chars().count();
+            scopes.push(EditScope { paragraph: range.paragraph, characters: start..start + selected.chars().count() });
+        }
+        let builder = AgentContextBuilder::with_scopes(instruction, scopes).map_err(|_| StartError::InvalidScope)?;
         Ok(Self {
-            builder, range, limits, tab, state: State::Ready, observation: TurnObservation::Start,
+            builder, ranges: targets.iter().map(|(_, range)| range.clone()).collect(), proposed: Vec::new(),
+            limits, tab, state: State::Ready, observation: TurnObservation::Start,
             calls: Vec::new(), tools: Vec::new(), model_turns: 0, input_characters: 0, read_characters: 0,
-            replanned: false, retry_pending: false, committed: None, edit: RunEdit::None, end: None, answer: None,
+            replanned: false, retry_pending: false, committed: Vec::new(), edit: RunEdit::None, end: None, answer: None,
         })
     }
 
-    /// The approved range in the UTF-8 coordinates of the approved revision.
+    /// The first approved range in the UTF-8 coordinates of the approved revision.
     pub fn range(&self) -> &TextRange {
-        &self.range
+        &self.ranges[0]
+    }
+
+    /// Every approved range, by slot.
+    pub fn ranges(&self) -> &[TextRange] {
+        &self.ranges
     }
 
     pub fn scope(&self) -> &EditScope {
@@ -139,9 +161,14 @@ impl AgentLoop {
         self.answer.as_deref()
     }
 
-    /// The single edit this run committed, with its read-back result.
+    /// The first edit this run committed, with its read-back result.
     pub fn committed(&self) -> Option<&AppliedEdit> {
-        self.committed.as_ref()
+        self.committed.first()
+    }
+
+    /// Every range of the run's single commit, in proposal order.
+    pub fn committed_all(&self) -> &[AppliedEdit] {
+        &self.committed
     }
 
     pub fn is_awaiting_edit(&self) -> bool {
@@ -152,7 +179,7 @@ impl AgentLoop {
         RunProgress {
             model_turns: self.model_turns, model_turn_limit: self.limits.model_turns,
             tool_calls: self.lookups(), tool_call_limit: self.limits.tool_calls,
-            read_characters: self.read_characters, committed: self.committed.is_some(),
+            read_characters: self.read_characters, committed: !self.committed.is_empty(),
         }
     }
 
@@ -229,13 +256,13 @@ impl AgentLoop {
             Ok(text) => text,
             Err(failure) => {
                 let end = match PlannerFailure::from(failure) {
-                    PlannerFailure::TemporarilyUnavailable if !self.replanned && self.committed.is_none() => {
+                    PlannerFailure::TemporarilyUnavailable if !self.replanned && self.committed.is_empty() => {
                         self.replanned = true;
                         self.retry_pending = true;
                         self.state = State::Ready;
                         return LoopStep::ReplanAvailable;
                     }
-                    PlannerFailure::TemporarilyUnavailable if self.committed.is_none() => RunEnd::RetryLimit,
+                    PlannerFailure::TemporarilyUnavailable if self.committed.is_empty() => RunEnd::RetryLimit,
                     // A request that follows a commit is never retried.
                     PlannerFailure::TemporarilyUnavailable | PlannerFailure::RequestFailed => RunEnd::RequestFailed,
                     PlannerFailure::Cancelled => RunEnd::Cancelled,
@@ -248,7 +275,7 @@ impl AgentLoop {
         let Ok(action) = decode_action(text) else {
             return LoopStep::Finished(self.finish(RunEnd::InvalidResponse));
         };
-        if self.committed.is_some() {
+        if !self.committed.is_empty() {
             // The edit is in the document. The model may describe the result and nothing else.
             return LoopStep::Finished(match action {
                 AgentAction::Complete { answer } => {
@@ -263,20 +290,43 @@ impl AgentLoop {
                 self.answer = answer;
                 LoopStep::Finished(self.finish(RunEnd::Completed))
             }
-            AgentAction::ProposeEdit { replacement } => {
-                if let Err(error) = read.check_edit(&self.range) {
-                    let end = match error {
-                        ContextError::UnreadRange => RunEnd::UnreadEdit,
-                        ContextError::OutsideEditScope | ContextError::InvalidRange => RunEnd::OutsideScope,
-                        _ => RunEnd::Stale,
-                    };
-                    return LoopStep::Finished(self.finish(end));
+            // The single form names no slot, so it is only unambiguous for a single-range run.
+            AgentAction::ProposeEdit { .. } if self.ranges.len() != 1 => {
+                LoopStep::Finished(self.finish(RunEnd::InvalidSequence))
+            }
+            AgentAction::ProposeEdit { replacement } => self.propose(&*read, vec![(0, replacement)]),
+            AgentAction::ProposeEdits { edits } => {
+                if edits.iter().any(|edit| edit.slot >= self.ranges.len()) {
+                    return LoopStep::Finished(self.finish(RunEnd::OutsideScope));
                 }
-                self.tools.push(ToolKind::ProposeEdit);
-                self.state = State::AwaitingEdit;
-                LoopStep::EditProposed(ProposedEdit { range: self.range.clone(), replacement })
+                self.propose(&*read, edits.into_iter().map(|edit| (edit.slot, edit.replacement)).collect())
             }
             action => self.look_up(read, action),
+        }
+    }
+
+    /// Hands out the proposals for `slots` after checking that each whole range was read.
+    fn propose(&mut self, read: &dyn DocumentReadFacade, slots: Vec<(usize, String)>) -> LoopStep {
+        for (slot, _) in &slots {
+            if let Err(error) = read.check_edit(&self.ranges[*slot]) {
+                let end = match error {
+                    ContextError::UnreadRange => RunEnd::UnreadEdit,
+                    ContextError::OutsideEditScope | ContextError::InvalidRange => RunEnd::OutsideScope,
+                    _ => RunEnd::Stale,
+                };
+                return LoopStep::Finished(self.finish(end));
+            }
+        }
+        let mut edits: Vec<ProposedEdit> = slots.into_iter()
+            .map(|(slot, replacement)| ProposedEdit { range: self.ranges[slot].clone(), replacement })
+            .collect();
+        self.proposed = edits.iter().map(|edit| edit.range.clone()).collect();
+        self.tools.push(ToolKind::ProposeEdit);
+        self.state = State::AwaitingEdit;
+        if edits.len() == 1 {
+            LoopStep::EditProposed(edits.remove(0))
+        } else {
+            LoopStep::EditsProposed(edits)
         }
     }
 
@@ -301,23 +351,29 @@ impl AgentLoop {
                 self.edit = RunEdit::Unchanged;
                 LoopStep::Finished(self.finish(RunEnd::Completed))
             }
-            EditResolution::Applied(applied) => {
-                // A receipt for another range cannot confirm this run's proposal.
-                let verified = applied.verified() && applied.range == self.range;
-                self.observation = TurnObservation::Applied {
-                    verified, characters_before: applied.before.characters, characters_after: applied.approved.characters,
-                };
-                self.committed = Some(applied);
-                if !verified {
-                    // The change stays in the document with its undo entry. Nothing is retried.
-                    self.edit = RunEdit::AppliedUnverified;
-                    return LoopStep::Finished(self.finish(RunEnd::Unverified));
-                }
-                self.edit = RunEdit::AppliedVerified;
-                self.state = State::Ready;
-                LoopStep::Observed(ToolKind::ProposeEdit)
-            }
+            EditResolution::Applied(applied) => self.committed_edits(vec![applied]),
+            EditResolution::AppliedBatch(applied) => self.committed_edits(applied),
         }
+    }
+
+    fn committed_edits(&mut self, applied: Vec<AppliedEdit>) -> LoopStep {
+        // Receipts for other ranges, or in another order, cannot confirm this run's proposal.
+        let verified = !applied.is_empty() && applied.iter().all(AppliedEdit::verified)
+            && applied.iter().map(|edit| &edit.range).eq(self.proposed.iter());
+        self.observation = TurnObservation::Applied {
+            verified,
+            characters_before: applied.iter().map(|edit| edit.before.characters).sum(),
+            characters_after: applied.iter().map(|edit| edit.approved.characters).sum(),
+        };
+        self.committed = applied;
+        if !verified {
+            // The change stays in the document with its undo entry. Nothing is retried.
+            self.edit = RunEdit::AppliedUnverified;
+            return LoopStep::Finished(self.finish(RunEnd::Unverified));
+        }
+        self.edit = RunEdit::AppliedVerified;
+        self.state = State::Ready;
+        LoopStep::Observed(ToolKind::ProposeEdit)
     }
 
     /// The user stopped the run. A committed edit and its receipt are kept.
@@ -356,7 +412,7 @@ impl AgentLoop {
         if cancelled {
             return Some(RunEnd::Cancelled);
         }
-        if active_tab != self.tab || (self.committed.is_none() && read.check_current().is_err()) {
+        if active_tab != self.tab || (self.committed.is_empty() && read.check_current().is_err()) {
             return Some(RunEnd::Stale);
         }
         None
@@ -369,18 +425,24 @@ impl AgentLoop {
         if self.lookups() == self.limits.tool_calls {
             return LoopStep::Finished(self.finish(RunEnd::ToolLimit));
         }
-        let scope = self.builder.scope().clone();
-        let observed = match &action {
-            AgentAction::List { section, offset } if *section == scope.paragraph.section => {
+        // A read must lie inside one approved range; a listing must name a section holding one.
+        let read_scope = match &action {
+            AgentAction::Read { paragraph, start, count } if *count != 0 => self.builder.scopes().iter().find(|scope| {
+                *paragraph == scope.paragraph && *start >= scope.characters.start
+                    && start.checked_add(*count).is_some_and(|end| end <= scope.characters.end)
+            }).cloned(),
+            _ => None,
+        };
+        let observed = match (&action, read_scope) {
+            (AgentAction::List { section, offset }, _)
+                if self.builder.scopes().iter().any(|scope| scope.paragraph.section == *section) =>
+            {
                 read.list(*section, *offset).map(|page| (
                     TurnObservation::Listed { paragraphs: page.paragraphs, next_offset: page.next_offset },
                     ToolKind::List,
                 ))
             }
-            AgentAction::Read { paragraph, start, count }
-                if *paragraph == scope.paragraph && *count != 0 && *start >= scope.characters.start
-                    && start.checked_add(*count).is_some_and(|end| end <= scope.characters.end) =>
-            {
+            (AgentAction::Read { paragraph, start, count }, Some(scope)) => {
                 read.read(*paragraph, *start, *count).map(|window| (
                     TurnObservation::Read {
                         paragraph: *paragraph, text: window.text, characters: window.characters,
@@ -433,8 +495,12 @@ pub fn drive<D: DocumentReadFacade + DocumentEditFacade>(
         let reply = model.turn(&payload, cancellation, turn_timeout);
         let reply = reply.as_deref().map_err(|failure| *failure);
         let mut step = run.receive_reply(&mut *document, cancellation.is_cancelled(), tab, reply);
-        if let LoopStep::EditProposed(edit) = &step {
-            let resolution = document.resolve(edit);
+        let resolution = match &step {
+            LoopStep::EditProposed(edit) => Some(document.resolve(edit)),
+            LoopStep::EditsProposed(edits) => Some(document.resolve_batch(edits)),
+            _ => None,
+        };
+        if let Some(resolution) = resolution {
             step = run.edit_resolved(resolution);
         }
         match step {
@@ -445,7 +511,7 @@ pub fn drive<D: DocumentReadFacade + DocumentEditFacade>(
                 }
                 approval = ModelPlanApproval::Replan;
             }
-            LoopStep::EditProposed(_) => return run.fail_request(),
+            LoopStep::EditProposed(_) | LoopStep::EditsProposed(_) => return run.fail_request(),
             LoopStep::Finished(end) => return end,
         }
     }

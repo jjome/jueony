@@ -1,6 +1,6 @@
 use ::rhwp::model::control::{AutoNumberType, Control};
 
-use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, page_root_footnote_owner, paired_footnote_paint_matches_model, rendered_root_footnote_paragraphs, root_footnote_paint_matches_model, supports_body_caret};
+use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, page_root_footnote_owner, paired_footnote_paint_matches_model, rendered_root_footnote_paragraphs, root_footnote_paint_matches_model, sole_footnote_on_page, supports_body_caret};
 use super::super::header_footer_view::plain_style;
 use crate::{
     BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, Document, DocumentFormat, NewDocument, PageRange,
@@ -337,6 +337,33 @@ fn g099_extended_root_footnote_in_both_formats() {
     }
 }
 
+/// A multi-paragraph root footnote whose marker moves to the second page is
+/// read on that page only, in both formats.
+#[test]
+fn g099_multi_paragraph_root_footnote_on_a_later_page_in_both_formats() {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut seed = extended_note_seed(&[THIRD]);
+        // Break before the marker so the body text and the note move to the next page.
+        seed.inner.core.insert_page_break_native(0, 0, 1).unwrap();
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.inner.core.page_count(), 2, "{format:?}");
+        let owner = (0..4)
+            .filter_map(|paragraph| document.body_notes(BodyParagraph { section: 0, paragraph }).ok())
+            .flatten()
+            .find(|note| note.kind == BodyNoteKind::Footnote && note.paragraph == 0)
+            .unwrap();
+        assert_eq!(sole_footnote_on_page(&document.inner.core, 1), Ok(owner));
+        assert!(sole_footnote_on_page(&document.inner.core, 0).is_err());
+        let expected = [NOTE_FIRST, SECOND, THIRD].join("\r\n");
+        assert_eq!(document.three_paragraph_footnote_view(0, owner), unsupported);
+        assert_eq!(document.three_paragraph_footnote_view(1, owner), Ok(expected));
+        assert_eq!(document.four_paragraph_footnote_view(1, owner), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
 fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
     let unsupported = Err(BodyNoteError::UnsupportedContent);
     let original = extended_note_seed(&[THIRD, FOURTH]).encode(format).unwrap();
@@ -419,7 +446,10 @@ fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
     assert_eq!(second_page.inner.core.page_count(), 2);
     let owner = second_page.body_notes(BODY).unwrap()[0];
     assert_eq!(second_page.body_note_text(owner), Ok(NOTE_FIRST));
-    for page in [0, 1] { assert_eq!(second_page.four_paragraph_footnote_view(page, owner), unsupported); }
+    // A later page no longer blocks the note rendered whole with its marker on
+    // the first page; the page that shows neither still refuses it.
+    assert_eq!(second_page.four_paragraph_footnote_view(0, owner), Ok(source.join("\r\n")));
+    assert_eq!(second_page.four_paragraph_footnote_view(1, owner), unsupported);
 
     let control = open_document(&extended_note_seed(&[THIRD]).encode(format).unwrap()).unwrap();
     let owner = control.body_notes(BODY).unwrap()[0];

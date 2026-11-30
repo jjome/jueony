@@ -6,8 +6,10 @@ use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetWindowTextW, 
 
 thread_local! {
     /// Read approval, replan approval, edit review, final answer.
-    static LOOP_DIALOGS: Cell<[usize; 4]> = const { Cell::new([0; 4]) };
+    /// Read approval, replan approval, edit review, final answer, run record.
+    static LOOP_DIALOGS: Cell<[usize; 5]> = const { Cell::new([0; 5]) };
     static DECLINE_EDIT: Cell<bool> = const { Cell::new(false) };
+    static KEEP_RECORD: Cell<bool> = const { Cell::new(false) };
 }
 
 const BODY: &str = "뷁ABCD꿻";
@@ -23,6 +25,7 @@ unsafe extern "system" fn answer_agent_loop_dialog(owner: HWND, _: u32, _: usize
         "본문 읽기 제안 재계획" => { seen[1] += 1; IDOK }
         "AI 본문 변경 확인" => { seen[2] += 1; if DECLINE_EDIT.get() { IDCANCEL } else { IDOK } }
         "OpenAI 응답" => { seen[3] += 1; IDCANCEL }
+        "AI 실행 기록 저장" => { seen[4] += 1; if KEEP_RECORD.get() { IDYES } else { IDNO } }
         _ => return,
     };
     LOOP_DIALOGS.set(seen);
@@ -106,8 +109,10 @@ fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
                     _ => vec![read.clone()],
                 };
                 let rounds = responses.len();
-                LOOP_DIALOGS.set([0; 4]);
+                LOOP_DIALOGS.set([0; 5]);
                 DECLINE_EDIT.set(case == "declined");
+                KEEP_RECORD.set(matches!(case, "applied" | "replan"));
+                let stored_before = WorkspaceStore::open(&profile).unwrap().state().thread(workspace, thread).unwrap().agent_runs().len();
                 let timer = unsafe { SetTimer(Some(owner), 773, 20, Some(answer_agent_loop_dialog)) };
                 assert_ne!(timer, 0);
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
@@ -168,16 +173,26 @@ fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
                         assert_eq!((record.end, record.edit, record.model_turns), (RunEnd::Completed, RunEdit::AppliedVerified, rounds));
                         assert_eq!(record.tools, [ToolKind::Read, ToolKind::ProposeEdit]);
                         assert_eq!(record.replanned, case == "replan");
-                        assert_eq!(LOOP_DIALOGS.get(), [1, usize::from(case == "replan"), 1, 1]);
+                        assert_eq!(LOOP_DIALOGS.get(), [1, usize::from(case == "replan"), 1, 1, 1]);
+                        // R10: the approved record is stored in the run's chat, counts and outcomes only.
+                        let stored = WorkspaceStore::open(&profile).unwrap();
+                        let runs = stored.state().thread(workspace, thread).unwrap().agent_runs();
+                        assert_eq!(runs.len(), stored_before + 1);
+                        assert_eq!(runs.last().unwrap().record, record);
+                        let wire = serde_json::to_string(runs.last().unwrap()).unwrap();
+                        assert!(!wire.contains("ABCD") && !wire.contains("WXYZ") && !wire.contains(model) && !wire.contains(ext));
                         assert_eq!(text, EDITED);
                         // The existing read-range receipt and its one-step undo apply to the run's edit.
                         assert!(state.model_session.read_range_receipt.borrow().is_some());
+                        // The run's own receipt needs no file and re-reads the live revision.
+                        assert!(state.last_agent_run_receipt().unwrap().contains("승인한 문구 그대로 확인됨"));
                         menu(owner, MenuCommand::Undo);
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, BODY);
+                        assert!(state.last_agent_run_receipt().unwrap().contains("확인하지 않음"));
                     }
                     "declined" => {
                         assert_eq!((record.end, record.edit), (RunEnd::EditDeclined, RunEdit::Declined));
-                        assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 0]);
+                        assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 0, 1]);
                         assert_eq!(text, BODY);
                     }
                     "cancelled" => {

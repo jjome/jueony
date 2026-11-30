@@ -1,7 +1,7 @@
 use jueony_editor_native::{DocumentVersion, Jueony};
 
 use super::agent_cell_width::Selection;
-use super::agent_simple_column::require_flat_column_owner;
+use super::agent_simple_column::{require_flat_column_owner, span_grid_owner};
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 pub(crate) struct EmptyColumnDeleteReview {
@@ -16,19 +16,36 @@ impl EmptyColumnDeleteReview {
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
+        let mut span_grid = false;
         let reverse_source = match require_flat_column_owner(editor, selection) {
             Ok(()) => None,
-            Err(AgentEditError::ProtectedRange) => Some(reverse_source(editor, selection)?),
+            Err(AgentEditError::ProtectedRange) => match reverse_source(editor, selection) {
+                Ok(source) => Some(source),
+                Err(AgentEditError::ProtectedRange) if span_grid_owner(editor, selection)? => {
+                    span_grid = true;
+                    None
+                }
+                Err(error) => return Err(error),
+            },
             Err(error) => return Err(error),
         };
-        preflight_document(editor, version, format, |copy, version| {
-            copy.delete_empty_table_column(version, cell.table, column).map(|(version, _)| version).map_err(document_error)
+        let preflight = preflight_document(editor, version, format, |copy, version| {
+            delete_column(copy, version, cell.table, column)
         }, |copy, version, path| {
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-        }, verify_copy)?;
+        }, verify_copy);
+        match preflight {
+            // The last column of a merged table or a column outside it cannot be offered.
+            Err(AgentEditError::InvalidRange) if span_grid => return Err(AgentEditError::ProtectedRange),
+            result => result?,
+        }
+        let mut after = format!("선택한 빈 열 삭제 ({}열)", u32::from(column) + 1);
+        if span_grid {
+            after.push_str("\r\n병합 셀 구조 유지 · 삭제 열을 지나는 가로 병합은 한 열 좁아짐");
+        }
         let review = AgentReviewText {
             before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after: format!("선택한 빈 열 삭제 ({}열)", u32::from(column) + 1),
+            after,
             changed: 1,
         };
         let token = Self { owner, column, reverse_source };
@@ -56,9 +73,20 @@ impl EmptyColumnDeleteReview {
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         self.verify(editor, selection)?;
-        editor.delete_empty_table_column(selection.version, selection.cell.table, self.column)
-            .map(|(version, _)| version).map_err(document_error)
+        delete_column(editor, selection.version, selection.cell.table, self.column)
     }
+}
+
+/// Deletes the verified empty column, through the merged grid edit when the simple port refuses the table.
+fn delete_column(
+    editor: &mut Jueony, version: DocumentVersion, table: jueony_editor_native::TableAddress, column: u16,
+) -> Result<DocumentVersion, AgentEditError> {
+    match editor.delete_empty_table_column(version, table, column) {
+        Err(jueony_editor_native::DocumentError::Unsupported) => editor.edit_merged_table_grid(
+            version, table, jueony_editor_native::MergedTableEdit::DeleteColumn { column, empty_only: true },
+        ),
+        result => result,
+    }.map(|(version, _)| version).map_err(document_error)
 }
 
 fn reverse_source(

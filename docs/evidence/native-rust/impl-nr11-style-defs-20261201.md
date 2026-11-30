@@ -316,3 +316,20 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 정의까지 옮기려면 문서 간 가져오기의 4-2 경로를 쓴다.
 - **바꾼 파일.** `portable_construction.rs`(개요 수준 읽기, `head_type`·`para_level` 설정, 모듈 설명)
 - **시험 표적.** `...::portable_construction::tests::n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline`
+
+### 4-5 N011 인증되지 않은 번호 정의의 같은 형식 원시 복사
+
+- **사용자 동작.** 엔진 번호 목록이 '편집 가능'으로 인증하지 않은 번호 정의도 같은 형식 문서 사이에서는 가져온다. 예를 들어 HWPX 확장 머리 8–10이 표준 표현(7번째 머리 반복)과 다른 정의다.
+  - HWP는 저장 레코드를, HWPX는 원시 머리 XML과 네임스페이스를 그대로 옮긴다.
+  - 저장 형태에는 원본 문서의 글자 모양 ID가 들어 있으므로, 어느 머리도 글자 모양을 참조하지 않을 때만 허용한다. HWPX는 `charPrIDRef`가 모두 '참조 없음' 값이어야 한다.
+  - 다른 형식 사이나 머리가 글자 모양을 참조하는 경우는 이전처럼 거절한다.
+  - 저장·재열기에서 필드 지문과 함께 원시 레코드·머리가 같은지 대조한다.
+- **바꾼 파일.** `style_resource_copy.rs`(`plan_copied_numbering`, `verbatim_numbering`, 번호 검증)
+- **시험 표적.** `...::style_resource_copy::tests::n011_same_format_hwpx_numbering_with_its_own_extended_heads_copies_them_verbatim`
+
+### 4차 이후 남은 것
+
+- **그림 글머리표**: 4-1에 적은 이유로 엔진 모델·기록기 확인과 한글 원본 표본이 필요하다.
+- **한글 2024 설치본 대조**: 외부 환경 필요.
+- **N012의 Win32 메뉴**: nr11-gallery 담당이다.
+- **G038 1×1 표 이동의 기대값**: nr11-gallery 담당이다.

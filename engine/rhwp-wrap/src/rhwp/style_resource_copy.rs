@@ -205,15 +205,18 @@ impl EngineDocument {
         // when the raw record is dropped. Any number format qualifies.
         let catalog: Vec<serde_json::Value> = serde_json::from_str(&source.core.get_agent_numbering_definitions_native())
             .map_err(|_| EditDocumentError::EditFailed)?;
-        if !catalog.iter().any(|entry| {
+        let editable = catalog.iter().any(|entry| {
             entry["id"].as_u64() == Some(u64::from(id)) && entry["editable"].as_bool() == Some(true)
-        }) {
+        });
+        let mut definition = id.checked_sub(1).and_then(|index| from.numberings.get(usize::from(index)))
+            .ok_or(unsupported)?.clone();
+        if editable {
+            definition.raw_data = None;
+            definition.raw_para_heads = None;
+            definition.raw_para_heads_namespaces = None;
+        } else if !verbatim_numbering(&definition, formats) {
             return Err(unsupported);
         }
-        let mut definition = from.numberings[usize::from(id - 1)].clone();
-        definition.raw_data = None;
-        definition.raw_para_heads = None;
-        definition.raw_para_heads_namespaces = None;
         for head in &mut definition.heads {
             if head.char_shape_id != u32::MAX {
                 let shape = u16::try_from(head.char_shape_id).map_err(|_| unsupported)?;
@@ -529,6 +532,22 @@ fn copy_character_shape(
     }
 }
 
+/// Whether a definition the engine catalog does not certify can still go to a
+/// document of the same format with its stored record or heads unchanged. The
+/// stored form keeps character shape IDs of its own document, so no head may
+/// reference one. HWPX heads 8 to 10 exist only in that stored form.
+fn verbatim_numbering(definition: &Numbering, formats: Formats) -> bool {
+    if formats.0 != formats.1 || definition.heads.iter().any(|head| head.char_shape_id != u32::MAX) {
+        return false;
+    }
+    match formats.1 {
+        DocumentFormat::Hwp => definition.raw_data.is_some() && definition.raw_para_heads.is_none(),
+        DocumentFormat::Hwpx => definition.raw_data.is_none() && definition.raw_para_heads.as_deref().is_some_and(|xml| {
+            xml.split("charPrIDRef=\"").skip(1).all(|rest| rest.split('"').next() == Some("4294967295"))
+        }),
+    }
+}
+
 fn numbering_fingerprint(definition: &Numbering) -> [u8; 32] {
     let heads: Vec<_> = definition.heads.iter().map(|head| {
         (head.attr, head.width_adjust, head.text_distance, head.number_format, head.char_shape_id)
@@ -610,7 +629,11 @@ fn verify_copied_resources(
         .all(|(expected, actual)| tab_fingerprint(expected) == tab_fingerprint(actual));
     let numberings = planned.numberings[original.numberings..].iter()
         .zip(&saved.numberings[original.numberings..])
-        .all(|(expected, actual)| numbering_fingerprint(expected) == numbering_fingerprint(actual));
+        .all(|(expected, actual)| {
+            numbering_fingerprint(expected) == numbering_fingerprint(actual)
+                && expected.raw_data.as_ref().is_none_or(|raw| actual.raw_data.as_ref() == Some(raw))
+                && expected.raw_para_heads.as_ref().is_none_or(|heads| actual.raw_para_heads.as_ref() == Some(heads))
+        });
     let bullets = planned.bullets[original.bullets..].iter()
         .zip(&saved.bullets[original.bullets..])
         .all(|(expected, actual)| bullet_fingerprint(expected) == bullet_fingerprint(actual));
@@ -1013,5 +1036,53 @@ mod tests {
             target.restore_checkpoint(&checkpoint).unwrap();
             assert!(target.encode(format).unwrap() == before, "{format:?}");
         }
+    }
+
+    #[test]
+    fn n011_same_format_hwpx_numbering_with_its_own_extended_heads_copies_them_verbatim() {
+        let fresh = crate::new_document(NewDocument::default()).unwrap();
+        let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut seed = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let style = seed.create_paragraph_style(0, "합성 확장 번호").unwrap();
+        let outline = seed.inner.core.document().sections[0].section_def.outline_numbering_id;
+        let info = &mut seed.inner.core.document_mut().doc_info;
+        // Heads 8 to 10 live only in the stored XML. A start value the
+        // canonical writer would not repeat keeps the catalog from certifying it.
+        let mut numbering = info.numberings[usize::from(outline - 1)].clone();
+        let heads = numbering.raw_para_heads.clone().expect("HWPX outline heads");
+        let level = heads.find("level=\"8\"").expect("eighth head");
+        let start = level + heads[level..].find("start=\"").expect("start value") + "start=\"".len();
+        let end = start + heads[start..].find('"').unwrap();
+        let changed = format!("{}5{}", &heads[..start], &heads[end..]);
+        numbering.raw_para_heads = Some(changed);
+        info.numberings.push(numbering);
+        let numbering = u16::try_from(info.numberings.len()).unwrap();
+        let mut shape = info.para_shapes[usize::from(info.styles[usize::from(style)].para_shape_id)].clone();
+        shape.raw_data = None;
+        shape.head_type = HeadType::Number;
+        shape.numbering_id = numbering;
+        shape.para_level = 0;
+        info.para_shapes.push(shape);
+        info.styles[usize::from(style)].para_shape_id = u16::try_from(info.para_shapes.len() - 1).unwrap();
+        info.styles[usize::from(style)].raw_data = None;
+        info.raw_stream_dirty = true;
+        let source = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let stored = source.inner.core.document().doc_info.numberings[usize::from(numbering - 1)]
+            .raw_para_heads.clone().unwrap();
+        assert!(stored.contains("start=\"5\""));
+
+        let mut target = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let before = target.encode(DocumentFormat::Hwpx).unwrap();
+        let definitions = target.inner.core.document().doc_info.numberings.len();
+        let checkpoint = target.checkpoint().unwrap();
+        let imported = target.import_paragraph_style_with_resources(&source, style, "복사한 확장 번호")
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let reopened = crate::open_document(&target.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let info = &reopened.inner.core.document().doc_info;
+        let shape = &info.para_shapes[usize::from(style_shapes(info, imported).unwrap().0)];
+        assert_eq!(usize::from(shape.numbering_id), definitions + 1);
+        assert_eq!(info.numberings[definitions].raw_para_heads.as_ref(), Some(&stored));
+        target.restore_checkpoint(&checkpoint).unwrap();
+        assert!(target.encode(DocumentFormat::Hwpx).unwrap() == before);
     }
 }

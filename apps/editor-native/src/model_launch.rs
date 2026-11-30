@@ -8,7 +8,16 @@ use std::{io, sync::Arc};
 
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, NetworkConsent};
 
-use crate::model_job::{ModelJob, OpenAiEditRequest};
+use jueony_editor_native::{
+    agent_context::{AGENT_STEP_TOOL, AGENT_STEP_TOOL_DESCRIPTION, step_tool_parameters},
+    agent_ports::{AgentModelPort, ApprovedModel, LoopbackTurnPort, OwnedStrictTool, StrictTurnPort, TextTurnPort},
+    model_runtime::{OPENAI_BOOKMARK_MODEL, ProviderId},
+};
+
+use crate::model_job::{ModelJob, OpenAiEditRequest, ports};
+
+/// One agent turn port, whichever provider the approved model uses.
+pub(crate) type TurnPort = Arc<dyn AgentModelPort + Send + Sync>;
 
 /// A structured document edit (table, list, style and section menus) over the strict tool port.
 pub(crate) fn structured_edit(
@@ -116,4 +125,34 @@ pub(crate) fn local_form_suggestions(
     names: Vec<String>, selection: ModelSelection, prompt: String, consent: NetworkConsent,
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_form_suggestions(names, selection, prompt, consent)
+}
+
+/// The turn port for one agent loop run. The approved model decides which provider port it takes.
+pub(crate) fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'static str> {
+    fn shared(port: impl AgentModelPort + Send + Sync + 'static) -> TurnPort {
+        Arc::new(port)
+    }
+    let model_for_port = Arc::clone(model);
+    Ok(match model.selection().provider() {
+        ProviderId::OpenAiResponses if model.selection().name() == OPENAI_BOOKMARK_MODEL => {
+            // The model must answer each turn as one strict function call.
+            let tool = OwnedStrictTool {
+                name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
+                parameters: step_tool_parameters(),
+            };
+            let port = ports::openai_strict("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
+            shared(StrictTurnPort::new(port, model_for_port, tool))
+        }
+        ProviderId::OpenAiResponses => {
+            let port = ports::openai_text("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
+            shared(TextTurnPort::new(port, model_for_port))
+        }
+        provider @ (ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent | ProviderId::HyperClovaChatCompletions) => {
+            let port = ports::hosted_text(provider).map_err(|_| "AI 공급자 연결을 준비할 수 없습니다.")?;
+            shared(TextTurnPort::new(port, model_for_port))
+        }
+        ProviderId::OpenAiCompatibleLoopback(_) => {
+            shared(LoopbackTurnPort::new(model_for_port).map_err(|_| "로컬 모델 설정을 확인하세요.")?)
+        }
+    })
 }

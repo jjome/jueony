@@ -35,3 +35,22 @@ pub(crate) fn save_startup_view(profile: &ProfileDirectory, preference: ViewPref
     store.save(&store.load()?, preference)?;
     Ok(())
 }
+
+/// The defaults for new documents, or the built-in defaults before the profile folder exists.
+pub(crate) fn new_document_defaults(
+    profile: Option<&ProfileDirectory>,
+) -> Result<jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn Error>> {
+    let Some(profile) = profile else { return Ok(Default::default()) };
+    let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
+    Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
+}
+
+/// The store and the defaults revision that a defaults dialog saves over.
+pub(crate) fn new_document_defaults_setting(profile: &ProfileDirectory) -> Option<(
+    std::path::PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::NewDocumentDefaultsSetting,
+)> {
+    let directory = profile.ensure().ok()?;
+    let store = ViewPreferencesStore::open(&directory).ok()?;
+    let expected = store.load_new_document_defaults_setting().ok()?;
+    Some((directory, store, expected))
+}

@@ -4,20 +4,14 @@ impl WindowState {
     pub(super) fn new_document_defaults(&self) -> std::result::Result<
         jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn std::error::Error>,
     > {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
-        let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
+        crate::preference_session::new_document_defaults(self.view_profile.borrow().as_ref())
     }
 
     pub(super) fn new_document_defaults_setting(&self) -> Option<(
         PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::NewDocumentDefaultsSetting,
     )> {
         let profile = self.view_profile.borrow().clone()?;
-        let directory = profile.ensure().ok()?;
-        let store = ViewPreferencesStore::open(&directory).ok()?;
-        let expected = store.load_new_document_defaults_setting().ok()?;
-        Some((directory, store, expected))
+        crate::preference_session::new_document_defaults_setting(&profile)
     }
 
     pub(super) fn change_new_document_paper_defaults(&self, hwnd: HWND) {
@@ -85,7 +79,7 @@ impl WindowState {
         let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
             let directory = profile.ensure()?;
-            let store = ViewPreferencesStore::open(&directory)?;
+            let store = crate::preference_session::at(&directory)?;
             let check_profile = || {
                 let active = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
                 if active.as_ref() != Some(&directory) { return Err(ViewPreferencesError::Conflict); }

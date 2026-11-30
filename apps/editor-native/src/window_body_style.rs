@@ -86,6 +86,8 @@ impl super::WindowState {
 
 #[path = "window_gallery_style_shortcuts.rs"]
 mod gallery_style_shortcuts;
+#[path = "window_character_style_definition.rs"]
+mod character_style_definition;
 
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";

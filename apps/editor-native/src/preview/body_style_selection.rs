@@ -46,9 +46,47 @@ impl Preview {
         if self.body_character_style_source()? != range {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.create_body_character_style(self.version, range, name)?;
+        // N012: the new style gets a shape record of its own and the selection becomes its
+        // first linked range in the same undo step, so later definition edits reach it alone.
+        let (version, _) = self.editor.create_owned_body_character_style(self.version, range, name, true)?;
         self.refresh_formatted_body(version);
         Ok(())
+    }
+
+    /// N012: the stored link of a named character style at the current revision.
+    pub(crate) fn character_style_link(
+        &self, style: u8,
+    ) -> Result<(DocumentVersion, jueony_editor_native::CharacterStyleLink), DocumentError> {
+        Ok((self.version, self.editor.character_style_link(self.version, style)?))
+    }
+
+    /// Gives a shared character style a record of its own as one undo step.
+    pub(crate) fn dedicate_character_style(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.dedicate_character_style_shape(version, style, definition)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
+    /// Changes an owned character style definition and its linked text as one undo step.
+    pub(crate) fn set_character_style_definition(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+        change: jueony_editor_native::CharacterStyleDefinitionChange,
+    ) -> Result<jueony_editor_native::CharacterStyleDefinitionEdit, DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, edit) = self.editor.set_character_style_definition(version, style, definition, change)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(edit)
     }
 
     pub(crate) fn capture_character_style_selection(
@@ -761,7 +799,14 @@ impl Preview {
         if self.version != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.import_character_style(version, source, id, name)?;
+        // N012: an imported character style owns its record where both formats are known.
+        // A target that was never saved has no stored format, so it keeps the shared import.
+        let imported = match self.editor.import_owned_character_style(version, source, id, name) {
+            Err(DocumentError::Unsupported) if self.file_path().is_none() =>
+                self.editor.import_character_style(version, source, id, name),
+            result => result,
+        };
+        let (version, _) = imported?;
         self.refresh_formatted_body(version);
         Ok(())
     }

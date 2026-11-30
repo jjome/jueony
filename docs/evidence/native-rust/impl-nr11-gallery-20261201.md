@@ -208,3 +208,38 @@
 - 회귀: 래퍼와 앱의 `g038_*` 전부. 새 분기는 기존 판정이 모두 '지원 밖'일 때만 탄다.
 
 **남은 것.** 바탕쪽은 HWP에서 원시 레코드(`extra_child_records`)로 저장되어 모델 변경이 파일에 실리지 않을 수 있다. 그 경우 검증 2에서 거절된다. 바탕쪽을 HWP 원시 레코드까지 고쳐 쓰는 일은 엔진 저장기 범위다. 덧말·숨은 설명·메모가 든 실제 HWP/HWPX 시료로는 아직 확인하지 않았다(합성 모델 시험만 있음). 한글 2024 직접 비교는 외부 환경 필요.
+
+### N012 · 글자 스타일 정의 편집 메뉴 (구현 완료 · 미검증)
+
+nr11-style-defs가 만든 공개 API(`character_style_link`, `dedicate_character_style_shape`, `set_character_style_definition`, `create_owned_body_character_style`, `import_owned_character_style`)를 메뉴에 연결했다. 노트 `impl-nr11-style-defs-20261201.md`의 1차·2a 범위를 따른다.
+
+**사용자 동작**
+
+- **새 메뉴 '글자 스타일 정의 편집…'(1707).** 글자 스타일을 고르면 저장 연결을 읽어 흐름을 나눈다.
+  - **소유(Owned).** 바꿀 항목을 고른다. 항목은 굵게·해제, 기울임·해제, 밑줄·해제, 취소선·해제, 글자 크기(1–200pt, 소수 둘째 자리), 글자색(`#RRGGBB`)이다. 확인 창에 스타일 이름·ID, 저장 모양 ID, 바꿀 정의, 연결된 글자 수(본문·표 셀)와 예시 원문 세 개를 보여 준다. 승인하면 정의와 연결된 모든 범위를 한 편집으로 바꾼다. 같은 모양의 직접 서식과 다른 스타일은 바뀌지 않는다.
+  - **공유(SharedWithStyles).** 함께 선언한 스타일 이름을 보여 주고, 별도 모양을 만들지 묻는다. 기존 글자는 출처를 구분할 수 없어 지금 모양을 유지하며, 분리 뒤 다시 적용한 글자부터 반영된다고 안내한다. 승인하면 소유 레코드 부여가 별도 Undo 단계로 들어간다. 그 뒤 새 리비전으로 대상을 다시 잡고 위의 소유 흐름을 이어 간다.
+  - **번호·글머리표 참조(ReferencedByResources)** 와 머리말·각주·글상자 등 옮길 수 없는 참조가 남은 경우는 시작 전에 사유를 알리고 멈춘다.
+  - 확인 창이 열린 동안 문서·선택·원본 파일이 바뀌면 적용하지 않는다. 래퍼도 조회 때 받은 정의 지문으로 한 번 더 거절한다.
+- **'새 글자 스타일'.** 선택한 본문으로 만든 글자 스타일이 처음부터 자기 레코드를 가진다. 선택 범위는 같은 Undo 단계에서 첫 연결 범위가 된다(`create_owned_body_character_style(…, true)`).
+- **문서 간 글자 스타일 가져오기('문단·글자 스타일 가져오기').** 가져온 글자 스타일도 자기 레코드를 가진다. 저장한 적 없는 새 문서는 형식을 몰라 소유 가져오기를 거절하므로, 그때만 기존 공유 가져오기로 돌아간다.
+- portable v1 JSON 글자 스타일 가져오기는 기존 검토·원본 고정 경로(`import_reviewed_portable_styles`)를 유지했다. 새 소유 portable API는 경로만 받아 승인 뒤 원본 교체 보호가 약해지기 때문이다.
+
+**바꾼 파일**
+
+- 새 파일 `apps/editor-native/src/window_character_style_definition.rs`(메뉴 흐름, 입력 해석)와 `window_character_style_definition_test.rs`
+- `apps/editor-native/src/preview/body_style_selection.rs`: `character_style_link`, `dedicate_character_style`, `set_character_style_definition`. `create_body_character_style`·`import_character_style`이 소유 API를 쓴다.
+- `apps/editor-native/src/window_body_style.rs`: 모듈 선언 한 줄
+- `apps/editor-native/src/document_menu.rs`: `CharacterStyleDefinition = 1707`과 메뉴 한 줄(`CharacterStyleRename` 바로 뒤)
+- `apps/editor-native/src/window_menu_dispatch.rs`: 분기 한 줄
+
+**합본 빌드에서 실행할 시험**
+
+- 앱 기본 시험 `window::window_body_style::character_style_definition::parse_tests::n012_definition_size_and_color_inputs_are_parsed_exactly`
+- 앱 `native-isolated-desktop-tests` `window::window_body_style::character_style_definition::tests::n012_character_style_definition_menu_edits_owned_and_separates_shared_styles`: HWP·HWPX에서 다음을 확인한다.
+  - 소유 스타일: 확인 창 내용과 거절, 승인 뒤 연결 범위만 굵게. 범위 밖·같은 모양 직접 서식·다른 스타일은 그대로이고 Undo·Redo가 한 단계다.
+  - 12.5pt 입력이 연결 범위에만 적용
+  - 공유 스타일: 분리 거절, 분리와 기울임 변경이 두 단계(리비전 +2). 기존 글자 모양 유지, 두 번 Undo로 공유 상태 복귀.
+  - 확인 창이 열린 동안 바인딩 파일을 교체하면 거절
+- 회귀: `n012_imported_character_style_ordinary_save_preserves_definition_and_range`, `n012_native_body_character_style_keeps_exact_stored_shape_and_undo`, `n012_reopened_character_style_menu_uses_repointed_shape_in_both_formats`, `n012_delete_unused_character_style_menu_roundtrips_both_formats`, N011 Win32 가져오기 시험. 생성·가져오기가 소유 레코드로 바뀌었으므로 저장 모양 ID를 직접 단언하는 기대값이 있으면 확인이 필요하다.
+
+**남은 것.** 머리말·꼬리말·각주·미주·글상자·캡션의 연결 범위는 래퍼가 옮기지 않아, 그런 참조가 있으면 메뉴가 멈춘다(이야기별 소유 범위 계약 필요). Agent 경로는 연결하지 않았다. 한글 2024 대조는 외부 환경 필요.

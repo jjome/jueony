@@ -8,7 +8,11 @@
 //! * reads go through the approved read facade over the active editor;
 //! * the single edit goes through the existing approval controller — `prepare_document_review`,
 //!   the same review dialog, `AGENT_APPLY_MESSAGE` and `apply_document_review` — so the copy
-//!   check, history, read-range receipt and one-step undo are the ones every agent edit uses.
+//!   check, history, read-range receipt and one-step undo are the ones every agent edit uses;
+//! * a selection across paragraphs (one section, at most 8 ranges and 4,000 characters) runs
+//!   over one range per paragraph. Its read approval lists every range, and its proposal is one
+//!   `WindowAgentReview` over all ranges: one review window with a structure unit per range,
+//!   one copy check, one batch commit and one Undo step.
 //!
 //! No `RefCell` borrow of the run is held across a dialog, because dialogs pump messages.
 
@@ -27,11 +31,13 @@ use jueony_editor_native::{
         ModelFailure, OPENAI_BOOKMARK_MODEL, ProviderId, institutional_policy::check_configured_request,
     },
     view_preferences::DocumentContentFingerprint,
+    TextRange,
 };
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, IsChild, IsWindow, KillTimer, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MessageBoxW, PostMessageW, SetTimer,
+    IDOK, IDYES, IsChild, IsWindow, KillTimer, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_OKCANCEL, MB_YESNO, MessageBoxW,
+    PostMessageW, SetTimer,
 };
 use windows::core::{PCWSTR, w};
 use jueony_editor_native::workspaces::{ActivityRecordScope, ActivityRunId, AgentRunActivity};
@@ -79,8 +85,9 @@ struct ActiveAgentRun {
     turn: Option<usize>,
     /// The staged review carrying the proposed edit.
     review: Option<usize>,
-    /// The original and approved text of the proposal, for the read-back after the commit.
-    proposal: Option<(String, String)>,
+    /// The range, original and approved text of each proposed edit, in proposal order, for the
+    /// read-back after the commit.
+    proposals: Vec<(TextRange, String, String)>,
     replan: bool,
     /// The chat the run started from, for the separately approved run record (R10).
     activity: Option<ActivityRecordScope>,
@@ -120,23 +127,28 @@ impl WindowState {
         let Some(tab) = self.active_document_tab().map(|tab| tab.get()) else {
             return self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다.");
         };
-        let captured = self.preview.borrow().capture_agent_tool_review(None);
+        // One range inside a paragraph, or one range per paragraph of a selection across
+        // paragraphs of one section (N031: at most 8 ranges and 4,000 characters).
+        let captured = self.preview.borrow().capture_agent_scope_review();
         let review = match captured {
             Ok(review) => review,
-            Err(error) => return self.set_notice(hwnd, format!("{error} 본문 한 문단 안에서 서식이 같은 범위를 선택하세요.")),
+            Err(error) => return self.set_notice(hwnd, format!("{error} 한 구역의 본문에서 최대 8개 문단, 4,000자 안을 선택하세요.")),
         };
-        let (version, range, selected) = (review.version(), review.selection().clone(), review.selected_text().to_owned());
-        let paragraph = {
+        let (version, ranges, selected) = (review.version(), review.scope_ranges().to_vec(), review.selected_text().to_owned());
+        let paragraphs = {
             let preview = self.preview.borrow();
             let editor = preview.reference_editor();
             if editor.check_document_edit_policy(version).is_err() {
                 return self.set_notice(hwnd, "현재 문서의 편집 잠금을 확인하세요.");
             }
-            match editor.paragraph(version, range.paragraph) {
-                Ok(text) => text.to_owned(),
+            match ranges.iter().map(|range| editor.paragraph(version, range.paragraph).map(str::to_owned)).collect::<Result<Vec<_>, _>>() {
+                Ok(texts) => texts,
                 Err(_) => return self.set_notice(hwnd, "선택한 본문 문단을 읽을 수 없습니다."),
             }
         };
+        let range = ranges[0].clone();
+        let characters: usize = ranges.iter().zip(&paragraphs)
+            .map(|(range, text)| text.get(range.bytes.clone()).map_or(0, |text| text.chars().count())).sum();
         let chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
             Ok(chat) => chat,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -146,8 +158,13 @@ impl WindowState {
             return self.set_notice(hwnd, "선택 본문의 기관 전송 정책을 확인할 수 없습니다.");
         };
 
-        // 1. Local read approval of the exact selected text.
-        if !self.approve_model_read_selection(hwnd, &selected) {
+        // 1. Local read approval of the exact selected text, range by range for a span.
+        let read_approved = if review.spans_paragraphs() {
+            self.approve_agent_scope_read(hwnd, &review)
+        } else {
+            self.approve_model_read_selection(hwnd, &selected)
+        };
+        if !read_approved {
             return self.set_notice(hwnd, "본문 읽기 승인이 취소됐거나 선택 범위가 바뀌었습니다.");
         }
 
@@ -168,11 +185,16 @@ impl WindowState {
                 .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new))
         };
         let limits = RunLimits::DEFAULT;
+        let scope = match ranges.as_slice() {
+            [_] => format!("구역 {} · 문단 {} · {characters}자", range.paragraph.section + 1, range.paragraph.index + 1),
+            [.., last] => format!("구역 {} · 문단 {}–{} 중 {}개 범위 · {characters}자", range.paragraph.section + 1,
+                range.paragraph.index + 1, last.paragraph.index + 1, ranges.len()),
+            [] => return,
+        };
         let disclosure = format!(
-            "선택 본문(구역 {} · 문단 {} · {}자) 안에서만 읽은 글자를 전송합니다. 다른 문단, 파일 경로, 업무 이름은 보내지 않습니다.\r\n\
+            "선택 본문({scope}) 안에서만 읽은 글자를 전송합니다. 선택 밖의 글자, 파일 경로, 업무 이름은 보내지 않습니다.\r\n\
              이 실행은 모델 요청 최대 {}회, 문서 조회 최대 {}회, 전송 최대 {}자, {}초로 제한됩니다.\r\n\
-             편집 제안은 따로 확인한 뒤 한 번만 적용하며 한 번에 되돌릴 수 있습니다.",
-            range.paragraph.section + 1, range.paragraph.index + 1, selected.chars().count(),
+             편집 제안은 모든 범위를 한 창에서 확인한 뒤 한 번만 적용하며 한 번에 되돌릴 수 있습니다.",
             limits.model_turns, limits.tool_calls, limits.input_characters, limits.seconds,
         );
         let approved = confirm_scoped_model_request(
@@ -211,13 +233,18 @@ impl WindowState {
             Ok(port) => port,
             Err(message) => return self.set_notice(hwnd, message),
         };
-        let run = match AgentLoop::new(instruction, &paragraph, range.clone(), limits, tab) {
-            Ok(run) => run,
-            Err(_) => return self.set_notice(hwnd, "선택 범위는 4,000자 이하의 한 문단 범위여야 합니다."),
+        let started = if ranges.len() == 1 {
+            AgentLoop::new(instruction, &paragraphs[0], range, limits, tab)
+        } else {
+            let targets: Vec<(&str, _)> = paragraphs.iter().map(String::as_str).zip(ranges.iter().cloned()).collect();
+            AgentLoop::with_ranges(instruction, &targets, limits, tab)
+        };
+        let Ok(run) = started else {
+            return self.set_notice(hwnd, "선택 범위는 한 구역의 최대 8개 문단, 4,000자 이하여야 합니다.");
         };
         let (context, source) = {
             let preview = self.preview.borrow();
-            let context = ApprovedDocumentContext::from_user_approval(preview.reference_editor(), version, vec![range]);
+            let context = ApprovedDocumentContext::from_user_approval(preview.reference_editor(), version, ranges);
             (context, preview.view_source().ok())
         };
         let Ok(context) = context else {
@@ -232,7 +259,7 @@ impl WindowState {
         let activity = chat.as_ref().and_then(|chat| chat.activity_scope());
         self.agent_loop.borrow_mut().active = Some(ActiveAgentRun {
             run, context, model, port, tab, workspace, policy, source, started: Instant::now(),
-            turn: None, review: None, proposal: None, replan: false, activity,
+            turn: None, review: None, proposals: Vec::new(), replan: false, activity,
         });
         self.next_agent_turn(hwnd);
     }
@@ -286,7 +313,7 @@ impl WindowState {
         // or revision change invalidates the turn through the existing candidate dispatch check.
         let guard = if active.run.committed().is_none() {
             let preview = self.preview.borrow();
-            WindowAgentReview::capture(preview.reference_editor(), active.context.version(), active.run.range().clone(), None).ok()
+            WindowAgentReview::capture_scope(preview.reference_editor(), active.context.version(), active.run.ranges()).ok()
         } else {
             None
         };
@@ -368,30 +395,48 @@ impl WindowState {
                     self.finish_agent_loop(hwnd, None);
                 }
             }
-            LoopStep::EditProposed(edit) => self.review_agent_loop_edit(hwnd, edit),
-            // The window starts single-range runs, so a batch proposal cannot be routed here.
-            LoopStep::EditsProposed(_) => {
-                if let Some(active) = self.agent_loop.borrow_mut().active.as_mut() {
-                    active.run.fail_request();
-                }
-                self.finish_agent_loop(hwnd, None);
-            }
+            LoopStep::EditProposed(edit) => self.review_agent_loop_edits(hwnd, vec![edit]),
+            // A run over a selection across paragraphs proposes its edits as one batch.
+            LoopStep::EditsProposed(edits) => self.review_agent_loop_edits(hwnd, edits),
             LoopStep::Finished(_) => self.finish_agent_loop(hwnd, None),
         }
     }
 
-    /// Routes the run's one proposal through the existing approval controller.
-    fn review_agent_loop_edit(&self, hwnd: HWND, edit: ProposedEdit) {
+    /// Routes the run's proposal — one edit, or one edit per range of a span — through the existing
+    /// approval controller as one review, so all of it is approved, applied and undone at once.
+    fn review_agent_loop_edits(&self, hwnd: HWND, edits: Vec<ProposedEdit>) {
         let snapshot = self.agent_loop.borrow().active.as_ref().map(|active| {
-            (active.context.version(), active.policy.clone(), active.workspace.clone(), active.source.clone())
+            (active.context.version(), active.policy.clone(), active.workspace.clone(), active.source.clone(),
+                active.run.ranges().to_vec())
         });
-        let Some((version, policy, workspace, source)) = snapshot else { return };
-        let captured = WindowAgentReview::capture(self.preview.borrow().reference_editor(), version, edit.range.clone(), None);
-        let mut review = match captured {
-            Ok(review) => review,
+        let Some((version, policy, workspace, source, ranges)) = snapshot else { return };
+        let captured = {
+            let preview = self.preview.borrow();
+            let editor = preview.reference_editor();
+            WindowAgentReview::capture_scope(editor, version, &ranges).map(|review| {
+                let befores = ranges.iter().map(|range| editor.paragraph(version, range.paragraph).ok()
+                    .and_then(|text| text.get(range.bytes.clone())).map(str::to_owned)).collect::<Vec<_>>();
+                (review, befores)
+            })
+        };
+        let (mut review, befores) = match captured {
+            Ok(captured) => captured,
             Err(error) => return self.resolve_agent_loop_edit(hwnd, EditResolution::Rejected, Some(error.to_string())),
         };
-        let before = review.selected_text().to_owned();
+        // Each edit names one of the run's approved ranges, which is the review slot of the same index.
+        let mut calls = Vec::with_capacity(edits.len());
+        let mut proposals = Vec::with_capacity(edits.len());
+        for (index, edit) in edits.into_iter().enumerate() {
+            let Some((slot, Some(before))) = ranges.iter().position(|range| *range == edit.range)
+                .map(|slot| (slot, befores[slot].clone())) else {
+                return self.resolve_agent_loop_edit(hwnd, EditResolution::Rejected, Some("AI 제안이 승인한 범위를 벗어났습니다.".into()));
+            };
+            calls.push(AgentToolCall {
+                id: format!("agent-loop-edit-{index}"), name: REPLACE_BODY_TOOL.to_owned(), slot,
+                replacement: edit.replacement.clone(),
+            });
+            proposals.push((edit.range, before, edit.replacement));
+        }
         // A file-backed document in a workspace gets the read-range guard. The controller then
         // re-holds the workspace and policy at apply time and records the read-range receipt that
         // the "최근 승인 편집 결과" and "최근 승인한 본문 교체 되돌리기" commands use.
@@ -406,11 +451,7 @@ impl WindowState {
                 }
             }
         }
-        let call = AgentToolCall {
-            id: "agent-loop-edit".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
-            replacement: edit.replacement.clone(),
-        };
-        let staged = self.model_session.prepare_document_review(&self.preview.borrow(), review, |review| review.receive(vec![call]));
+        let staged = self.model_session.prepare_document_review(&self.preview.borrow(), review, |review| review.receive(calls));
         let (id, comparison) = match staged {
             Ok(staged) => staged,
             Err(message) => return self.resolve_agent_loop_edit(hwnd, EditResolution::Rejected, Some(message)),
@@ -421,10 +462,11 @@ impl WindowState {
                 return self.model_session.discard_document_review(id);
             };
             active.review = Some(id);
-            active.proposal = Some((before, edit.replacement));
+            active.proposals = proposals;
         }
         let focus = unsafe { GetFocus() };
-        // The same structure-aware review the regular agent edits use.
+        // The same structure-aware review the regular agent edits use: one structure unit per
+        // range, so a batch over several paragraphs is listed and approved in one window.
         let accepted = confirm_structured_agent_edit(
             hwnd, self.model_session.review_outline(id), &comparison.before, &comparison.after);
         restore_focus(hwnd, focus);
@@ -456,20 +498,30 @@ impl WindowState {
             }
             ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError
             | ReviewApplication::ChangedWithUnverifiedReadRange { .. } => {
-                let (before, replacement) = active.proposal.as_ref()?;
-                let range = active.run.range().clone();
-                let approved = TextStamp::of(replacement);
                 let preview = self.preview.try_borrow().ok()?;
                 // The controller already compared its own read-back. Keep its negative result.
-                let read_back = if matches!(application, ReviewApplication::ChangedWithUnverifiedReadRange { .. }) {
-                    None
-                } else {
-                    preview.applied_read_range_text(&range, approved.bytes).map(TextStamp::of)
-                };
-                EditResolution::Applied(AppliedEdit {
-                    original: active.context.version(), applied: preview.document_version(), range,
-                    before: TextStamp::of(before), approved, read_back,
-                })
+                let unverified = matches!(application, ReviewApplication::ChangedWithUnverifiedReadRange { .. });
+                let mut applied: Vec<AppliedEdit> = active.proposals.iter().map(|(range, before, replacement)| {
+                    let approved = TextStamp::of(replacement);
+                    // Earlier edits of the same paragraph in this commit shift this range.
+                    let shift = active.proposals.iter()
+                        .filter(|(other, ..)| other.paragraph == range.paragraph && other.bytes.start < range.bytes.start)
+                        .map(|(_, other_before, other_after)| other_after.len() as isize - other_before.len() as isize)
+                        .sum::<isize>();
+                    let read_back = range.bytes.start.checked_add_signed(shift).filter(|_| !unverified).and_then(|start| {
+                        let moved = TextRange { paragraph: range.paragraph, bytes: start..start };
+                        preview.applied_read_range_text(&moved, approved.bytes)
+                    }).map(TextStamp::of);
+                    AppliedEdit {
+                        original: active.context.version(), applied: preview.document_version(), range: range.clone(),
+                        before: TextStamp::of(before), approved, read_back,
+                    }
+                }).collect();
+                match applied.len() {
+                    0 => return None,
+                    1 => EditResolution::Applied(applied.remove(0)),
+                    _ => EditResolution::AppliedBatch(applied),
+                }
             }
         };
         Some(AgentReviewOutcome::Resolved(resolution, None))
@@ -544,6 +596,28 @@ impl WindowState {
             self.end_file_prompt(hwnd);
         }
         self.set_notice(hwnd, notice);
+    }
+
+    /// The local read approval of a selection across paragraphs: every range's exact text with its
+    /// address. The span must still cut into the same ranges after the dialog.
+    fn approve_agent_scope_read(&self, hwnd: HWND, review: &WindowAgentReview) -> bool {
+        let Some(ranges) = self.preview.borrow().describe_agent_scope(review) else { return false };
+        if ranges.contains('\0') {
+            return false;
+        }
+        let question = format!(
+            "AI 실행이 다음 {}개 범위의 본문을 읽고 고칠 수 있도록 승인할까요?\r\n\r\n{ranges}",
+            review.scope_ranges().len(),
+        );
+        let wide: Vec<u16> = question.encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("문서 읽기 승인"), MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        answer == IDOK && self.document_read_input_ready() && {
+            let preview = self.preview.borrow();
+            preview.matches_agent_review_selection(review)
+                && preview.describe_agent_scope(review).is_some_and(|current| current == ranges)
+        }
     }
 
     /// Asks once whether to keep the finished run in the chat it started from, then appends it

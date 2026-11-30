@@ -179,3 +179,104 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
 ### 3차 통합 때 겹칠 수 있는 공유 파일
 
 `src/model_job.rs`(재작성·G125 함수, 시험), `src/window_model_requests.rs`(A001 분기), `src/model_session.rs`(`PendingDocumentEdit`에 변형 추가 — 다른 세션이 이 `enum`을 전부 나열하는 `match`를 새로 쓰면 이 변형을 넣어야 한다), `src/agent_edit_controller.rs`, `src/review_structure.rs`, `src/document_menu.rs`(ID 2133), `src/window_menu_dispatch.rs`, `src/preview.rs`(모듈 선언).
+
+## 4차 (2026-12-01)
+
+통합 담당의 4차 지시: N031에서 "편집기 설계 때문에 막혔다"고 남긴 부분 — 창의 여러 문단 실행, 서식이 섞인 범위, 가능하면 표 셀·머리말 범위. 시작 전과 항목마다 통합 브랜치를 병합했고(`6db17e4fb`, `ec1711012`, 셋째 항목 전에는 통합 브랜치가 그대로여서 병합할 것이 없었다), 항목마다 커밋했다. 빌드·시험·GUI 실행은 하지 않았다. 아래 시험은 모두 작성만 했고 돌리지 않았다.
+
+커밋: `e823dd61e` 여러 문단 실행 · `095e81461` 서식이 섞인 범위 · `2c16c4501` 표 셀·글상자 초점 거절 · 이 절의 커밋.
+
+### N031 · 창에서 여러 문단 Agent 실행
+
+- **선택 모델**(`src/agent_scope.rs`, 라이브러리 새 모듈): `span_ranges(editor, version, start, end)`가 본문 span을 문단 경계에서 잘라 문단마다 범위 하나를 문서 순서로 돌려준다. 글자가 선택되지 않은 문단(빈 문단, 문단 끝에서 시작한 span)은 범위를 만들지 않는다. 한도는 실행이 스스로 거는 것과 같다(`AgentLoop::with_ranges`와 맞춤).
+  - 범위 최대 `MAX_SCOPES`(8)개, 선택 글자 합계 최대 `MAX_READ_CHARACTERS`(4,000)자, span이 걸친 문단 최대 `MAX_PARAGRAPHS`(40)개.
+  - 한 구역 안만. 다른 구역에 걸치면 `OtherSection`.
+  - 범위마다 `is_editable_body_selection`을 확인한다. 표 기준 문단·보호 문단이 섞이면 `NotBody`.
+  - `SpanError::describe()`가 상태 줄 문장을 준다.
+- **Preview 쪽**(`src/preview/agent_multi_range.rs`, `preview.rs`는 모듈 선언 2줄과 아래 두 곳만 고침)
+  - `agent_selection_ranges()`: `BodySelection::span`으로 현재 span을 범위 목록으로 바꾼다. `selected_bytes`(한 문단 안의 선택)는 다른 명령이 그대로 쓴다.
+  - `capture_agent_scope_review()`: 실행이 묶이는 검토를 만든다.
+  - `matches_agent_review_selection`: span 검토면 현재 span이 같은 범위들로 잘리는지 비교한다(`matches_agent_span`).
+  - `apply_agent_tool_review_with`: span 검토면 현재 span이 같을 때만 검토의 첫 범위를 선택으로 넘긴다(`agent_review_apply_selection`). 그래서 기존 `WindowAgentReview::apply`의 범위 대조가 그대로 동작한다.
+  - `describe_agent_scope()`: 읽기 승인 창에 범위마다 주소와 정확한 문구를 보여 준다.
+- **일괄 승인 창**(`src/agent_review/multi_range.rs`, `agent_review.rs`의 자식 모듈): 새 검토 타입을 만들지 않고 기존 `WindowAgentReview`를 span으로 넓혔다.
+  - `capture_scope(editor, version, ranges)`: 범위 1~8개, 한 구역에서 문단 순서대로 문단마다 하나, 표 기준 문단은 거절한다.
+  - 슬롯은 범위마다 하나다. 그래서 기존 `structure_units`가 범위마다 「본문 문단」 구조 단위 하나를 만들고, 「AI 본문 변경 확인」 구조 목록 창에 모든 범위가 한 번에 나온다(변경 비교 세션의 `review_structure` 단위 재사용).
+  - 적용은 기존 경로 그대로다. 같은 형식 사본 저장·재열기 검증(`preflight_copy`) 뒤 `replace_text_batch_for_preview`로 한 번 커밋하므로 Undo 한 번에 모든 범위가 돌아온다. 캐럿은 마지막 문단의 편집 끝으로 간다.
+  - `WindowAgentReview`에는 `span` 표시와 문단까지 담는 `caret`만 더했다.
+- **창 실행**(`src/window_agent_loop.rs`)
+  1. `capture_agent_scope_review()`로 범위들을 잡는다.
+  2. span이면 「문서 읽기 승인」 창에 범위마다 「구역·문단·글자 수 + 문구」를 보여 준다. 승인 뒤에도 같은 span·같은 문구인지 다시 확인한다.
+  3. 전송 확인 창에 「문단 a–b 중 n개 범위 · m자」를 표시한다.
+  4. 범위가 여럿이면 `AgentLoop::with_ranges`, 하나면 기존 `AgentLoop::new`로 시작한다. 승인 context에는 모든 범위를 넣는다.
+  5. 턴 가드도 `capture_scope`로 같은 범위에 묶인다.
+  6. `LoopStep::EditsProposed`는 이제 실행을 닫지 않는다. `review_agent_loop_edits`가 제안마다 범위의 slot을 찾아 한 검토(도구 호출 여러 개)로 기존 승인 경로에 올린다.
+  7. 적용 결과는 범위마다 `AppliedEdit`로 되읽어 `AppliedBatch`로 실행에 돌려준다. 같은 문단 안의 앞선 편집에 따른 이동도 계산한다.
+  8. 영수증(「최근 AI 실행 기록…」)은 2차의 여러 범위 표시를 그대로 쓴다.
+- **시험**
+  - 라이브러리: `native_n031_agent_loop::n031_window_span_cuts_into_the_ranges_a_run_can_start_with` — 빈 문단 건너뛰기, 문단 끝 시작, 한 문단 span, 역순·문자 경계·다른 구역·40문단·9범위·4,001자 거절, 결과 범위로 `with_ranges` 시작.
+  - Win32 루프백(무시 표시, 격리 데스크톱): `n031_agent_loop_menu_edits_a_selection_across_paragraphs_once_in_both_formats`
+    - 두 문단 span, 읽기 승인 1회·변경 확인 창 1회·적용 예약 1회를 확인한다.
+    - 전송 내용에 선택 밖 글자가 없는지 확인한다.
+    - 기록 `[Read, Read, ProposeEdit]`와 영수증 두 줄 확인을 본다.
+    - 같은 형식 저장 → 재열기 → 두 문단 모두 편집 상태인지 본다.
+    - Undo 한 번에 두 문단이 원문으로 돌아오는지, 원본 파일이 그대로인지 본다.
+    - 9개 문단 span은 대화상자·요청 없이 상태 줄 거절로 끝나는지 본다.
+
+### N031 · 서식이 섞인 범위
+
+엔진 코드를 읽어 확인한 동작: 교체는 삭제 뒤 같은 자리에 삽입한다. 삽입한 글자는 앞 글자의 서식을 따른다(`rhwp` `Paragraph::insert_text_at_caret`가 삽입 위치와 같은 서식 경계를 뒤로 민다). 문단 처음(0)만은 경계를 밀지 않아, 삭제 뒤 0에 남은 서식을 따른다. 그래서 구간이 시작하는 자리에 새 글자를 쓰면 앞 구간 서식이 된다.
+
+- **대응 규칙**(`src/agent_scope.rs`의 `ShapeRuns`)
+  - 저장 글자 모양 경계를 `body_range_has_single_character_shape`로 글자 쌍마다 읽는다(`ShapeRuns::capture`).
+  - `split(before, after)`가 승인된 교체 하나를 엔진 교체 여러 개로 나눈다. 새 글자는 모두 자기가 대신하는 구간 **안**에 들어간다.
+    1. 공통 앞·뒤 글자는 건드리지 않는다. 바뀐 가운데만 교체한다.
+    2. 순수 삭제는 항상 허용한다. 남는 글자는 제 서식을 지킨다.
+    3. 한 구간 안의 변경은 교체 하나다. 그 구간의 시작(범위 시작이 다른 서식 뒤이거나 문단 처음인 경우 포함)에서 시작하면 구간의 첫 옛 글자를 따로 지우고, 새 글자는 그 뒤, 즉 구간 안에 넣는다. 그래서 길이가 달라도 된다.
+    4. 여러 구간에 걸친 변경은 새 가운데 글자 수가 옛 글자 수와 같을 때만 허용한다. n번째 새 글자가 n번째 옛 글자의 구간을 받고, 구간마다 규칙 3을 따른다. 한 글자짜리 구간 뒤의 삽입은 다음 구간 첫 글자 삭제와 한 교체로 합친다(엔진 일괄 교체는 시작 위치가 겹치면 안 된다).
+  - 조각은 기존 일괄 교체(오른쪽부터 적용)와 같은 형식 사본 검증을 그대로 지나며, Undo는 한 번이다.
+- **거절 조건**: 아무것도 적용하지 않고 「AI 본문 변경 확인」 창도 열지 않는다. 오류는 `AgentEditError::MixedShape`.
+  - 범위 안 구간 시작 자리에 끼워 넣기만 하는 삽입.
+  - 범위 시작이 다른 서식 뒤일 때 그 자리 삽입.
+  - 여러 구간에 걸쳤는데 새 가운데 글자 수가 다른 변경.
+  - 한 범위의 구간이 `MAX_SHAPE_RUNS`(16)개 초과.
+- **적용 범위**: Agent 실행의 범위만 이 규칙을 쓴다.
+  - `AgentEditCapture::capture_shaped` → `AgentToolPort::begin_shaped` → `WindowAgentReview::capture_scope`. 한 범위 실행도 이제 서식이 섞여도 시작한다.
+  - 다른 메뉴(Ctrl+Shift+R 등)의 `AgentEditCapture::capture`는 바꾸지 않았다. 지금처럼 서식이 하나인 범위만 받는다.
+- **시험**
+  - 라이브러리 순수: `n031_mixed_shape_split_inserts_every_new_character_inside_its_run` — 10가지 교체·거절, 한 글자 구간 합치기, 범위 시작 규칙, 조각을 오른쪽부터 적용한 결과가 승인 문구와 같은지, 시작 위치가 겹치지 않는지.
+  - 라이브러리 엔진: `n031_mixed_shape_runs_are_read_from_stored_shapes_in_both_formats` — 굵게 구간을 저장·재열기한 뒤 경계와 시작 조건을 읽는지.
+  - R10 경계(검토·사본 검증·적용 실경로): `native_r10_context_boundary::n031_span_review_writes_a_mixed_format_range_run_by_run_with_one_undo`
+    - 거절 두 경우는 검토 전에 `MixedShape`로 끝나는지 본다.
+    - 구간을 넘는 같은 글자 수 교체를 승인하면 글자마다 굵기가 원래 구간 그대로인지 본다.
+    - 구조 단위 2개, 다른 이름 저장 → 재열기 후 굵기, Undo 한 번 뒤 원문 바이트 일치를 본다.
+
+### 표 셀·머리말 범위 실행
+
+이번 회차에는 구현하지 않았다. 막힌 곳은 실행의 주소 체계다. 실행의 wire 계약(`agent_step`의 `read`·`list`, scope 주소), `ApprovedDocumentContext` 읽기 facade, `EditScope`가 모두 본문 문단 주소(`Paragraph`)만 다룬다.
+
+필요한 일:
+
+1. 셀(`CellParagraph`)과 머리말·꼬리말 이야기 주소를 담는 scope 종류를 wire에 추가한다(엄격 도구 스키마와 `decode_action` 변경).
+2. 그 이야기만 읽는 facade를 만든다.
+3. 편집을 기존 단일 셀 검토(`prepare_simple_cell_text` → `PendingDocumentEdit::SimpleCellText`)와 머리말 검토(`prepare_header_footer_text`)로 보낸다.
+
+이 두 검토는 다른 ID의 영역이라 이 세션은 건드리지 않았다. 대신 표 셀·글상자·병합 셀이 편집 초점을 가진 동안에는 그 뒤의 본문 선택으로 실행되지 않게 `SpanError::OtherStory`로 거절하게 했다(`2c16c4501`). 머리말·꼬리말 글은 대화상자로 편집하므로 본문 선택과 섞이지 않는다.
+
+### 확인이 필요한 기존 동작 (고치지 않음)
+
+엔진 코드를 읽어 본 바로는 A003의 기존 단일 서식 경로(`AgentEditCapture::capture`)에 두 가지 의심이 있다. 이 세션의 ID가 아니어서 고치지 않았다. `ShapeRuns::split`의 규칙 3을 그 경로에 쓰면 둘 다 피할 수 있다. 실행 시험으로 확인이 필요하다.
+
+- 선택 시작이 서식 경계일 때 같은 길이 교체를 허용하는데, 새 글자가 앞 구간 서식을 물려받을 수 있다.
+- 문단 처음에서 다음 구간 직전까지의 구간 전체를 고르면 새 글자가 다음 구간 서식을 받을 수 있다.
+
+### 4차 통합 때 겹칠 수 있는 공유 파일
+
+- `src/agent_review.rs`
+  - `AgentEditError::MixedShape` 변형 추가. 이 `enum`을 전부 나열하는 `match`가 새로 생기면 넣어야 한다.
+  - `AgentEditCapture`·`AgentEditProposal` 필드.
+  - `AgentToolScope::capture_with`, `AgentToolPort::begin_shaped`, `WindowAgentReview`의 `caret`·`span` 필드와 `preview_text`·`apply`의 캐럿 줄.
+- `src/preview.rs`: 모듈 선언, `matches_agent_review_selection`, `apply_agent_tool_review_with`의 각 1~3줄.
+- `src/lib.rs`: 모듈 선언 2줄.
+- `src/window_agent_loop.rs`
+- `tests/native_r10_context_boundary.rs`: 끝에 시험 1건 추가.

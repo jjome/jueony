@@ -8,6 +8,7 @@ use jueony_editor_native::model_runtime::{
     AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OpenAiResponses,
 };
 pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
+use jueony_editor_native::agent_scope::{ShapeRuns, SplitRefusal};
 use sha2::{Digest, Sha256};
 
 #[path = "agent_bookmark.rs"]
@@ -162,6 +163,9 @@ pub(crate) mod style_rename;
 #[cfg(windows)]
 #[path = "agent_review/character_style_definition.rs"]
 pub(crate) mod character_style_definition;
+// N031: one body review over a selection across paragraphs.
+#[path = "agent_review/multi_range.rs"]
+mod multi_range;
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) use style_rename_tests::exercise_style_rename;
 
@@ -179,12 +183,15 @@ pub(crate) enum AgentEditError {
     PreflightReadback,
     SourceChanged,
     SourceUnavailable,
+    /// N031: the change cannot keep every character's stored shape in a mixed-format range.
+    MixedShape,
     Engine(DocumentError),
 }
 
 impl fmt::Display for AgentEditError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
+            Self::MixedShape => "서식이 섞인 범위는 구간마다 글자 수가 같은 교체와 삭제만 적용합니다. 서식 경계에 글자를 넣는 제안은 적용하지 않습니다.",
             Self::StaleDocument => "변경을 검토하던 문서가 닫혔거나 다른 문서가 열렸습니다.",
             Self::StaleRevision => "변경을 검토하는 동안 문서가 편집되었습니다.",
             Self::ChangedContext => "검토할 때 읽은 본문과 현재 본문이 다릅니다.",
@@ -213,9 +220,37 @@ pub(crate) struct AgentEditCapture {
     before: String,
     paragraph_digest: [u8; 32],
     starts_after_shape_transition: bool,
+    /// N031: the stored shape runs of a range captured for an agent run, which may mix shapes.
+    shape: Option<ShapeRuns>,
 }
 
 impl AgentEditCapture {
+    /// N031: an agent run's range, which may hold several stored character shapes. A proposal for
+    /// it is written run by run (`ShapeRuns::split`), or refused when that cannot keep every
+    /// character's shape.
+    pub(crate) fn capture_shaped(
+        editor: &Jueony, version: DocumentVersion, range: TextRange,
+    ) -> Result<Self, AgentEditError> {
+        let paragraph = editor.paragraph(version, range.paragraph).map_err(document_error)?;
+        let before = paragraph.get(range.bytes.clone()).ok_or(AgentEditError::InvalidRange)?;
+        if before.chars().any(char::is_control) {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        let shape = ShapeRuns::capture(editor, version, &range).map_err(|refusal| match refusal {
+            SplitRefusal::Engine(error) => document_error(error),
+            SplitRefusal::InvalidRange => AgentEditError::InvalidRange,
+            _ => AgentEditError::MixedShape,
+        })?;
+        Ok(Self {
+            version,
+            before: before.to_owned(),
+            paragraph_digest: Sha256::digest(paragraph.as_bytes()).into(),
+            starts_after_shape_transition: false,
+            shape: Some(shape),
+            range,
+        })
+    }
+
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, range: TextRange,
     ) -> Result<Self, AgentEditError> {
@@ -244,6 +279,7 @@ impl AgentEditCapture {
             before: before.to_owned(),
             paragraph_digest: Sha256::digest(paragraph.as_bytes()).into(),
             starts_after_shape_transition,
+            shape: None,
         })
     }
 
@@ -269,13 +305,21 @@ impl AgentEditCapture {
         {
             return Err(AgentEditError::InvalidReplacement);
         }
+        if let Some(shape) = &self.shape {
+            let pieces = shape.split(&self.before, &replacement).map_err(|_| AgentEditError::MixedShape)?;
+            let start = self.range.bytes.start;
+            let pieces = pieces.into_iter().map(|piece| (TextRange {
+                paragraph: self.range.paragraph, bytes: start + piece.bytes.start..start + piece.bytes.end,
+            }, piece.replacement)).collect();
+            return Ok(AgentEditProposal { capture: self, replacement, pieces: Some(pieces) });
+        }
         if self.starts_after_shape_transition
             && (self.before.chars().count() != replacement.chars().count()
                 || self.before.encode_utf16().count() != replacement.encode_utf16().count())
         {
             return Err(AgentEditError::ProtectedRange);
         }
-        Ok(AgentEditProposal { capture: self, replacement })
+        Ok(AgentEditProposal { capture: self, replacement, pieces: None })
     }
 }
 
@@ -291,6 +335,8 @@ impl fmt::Debug for AgentEditCapture {
 pub(crate) struct AgentEditProposal {
     capture: AgentEditCapture,
     replacement: String,
+    /// N031: the run-by-run engine replacements of a shaped capture, in document coordinates.
+    pieces: Option<Vec<(TextRange, String)>>,
 }
 
 pub(crate) struct AgentEditPreview<'a> {
@@ -323,6 +369,17 @@ impl AgentEditProposal {
     pub(crate) fn approve(self) -> ApprovedAgentEdit {
         ApprovedAgentEdit(self)
     }
+
+    /// The engine replacements that write this proposal: the whole range, or the run-by-run
+    /// pieces of a shaped capture. Together they leave the range holding exactly `replacement`.
+    fn requests(&self, version: DocumentVersion) -> Vec<ReplaceText<'_>> {
+        match &self.pieces {
+            Some(pieces) => pieces.iter().map(|(range, replacement)| ReplaceText {
+                version, range: range.clone(), replacement,
+            }).collect(),
+            None => vec![ReplaceText { version, range: self.capture.range.clone(), replacement: &self.replacement }],
+        }
+    }
 }
 
 impl fmt::Debug for AgentEditProposal {
@@ -345,7 +402,11 @@ impl ApprovedAgentEdit {
     pub(crate) fn apply(
         self, editor: &mut Jueony, current: DocumentVersion,
     ) -> Result<AgentEditOutcome, AgentEditError> {
-        let AgentEditProposal { capture, replacement } = self.0;
+        let AgentEditProposal { capture, replacement, pieces } = self.0;
+        // A shaped capture is written run by run through the tool batch, never as one replacement.
+        if pieces.is_some() {
+            return Err(AgentEditError::MixedShape);
+        }
         if capture.version.document != current.document {
             return Err(AgentEditError::StaleDocument);
         }
@@ -401,11 +462,19 @@ impl AgentToolScope {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
     ) -> Result<Self, AgentEditError> {
+        Self::capture_with(editor, version, ranges, AgentEditCapture::capture)
+    }
+
+    /// `capture` with the shape-aware slot capture of an agent run (N031).
+    fn capture_with(
+        editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+        slot: fn(&Jueony, DocumentVersion, TextRange) -> Result<AgentEditCapture, AgentEditError>,
+    ) -> Result<Self, AgentEditError> {
         if ranges.is_empty() || ranges.len() > MAX_BATCH_EDITS {
             return Err(AgentEditError::InvalidBatch);
         }
         let captures = ranges.iter().cloned()
-            .map(|range| AgentEditCapture::capture(editor, version, range))
+            .map(|range| slot(editor, version, range))
             .collect::<Result<_, _>>()?;
         Ok(Self { editor: editor.review_identity(), version, captures })
     }
@@ -502,11 +571,8 @@ impl ApprovedAgentTools {
         for edit in &edits {
             edit.capture.validate_context(editor, current)?;
         }
-        let requests: Vec<_> = edits.iter().filter(|edit| edit.capture.before != edit.replacement).map(|edit| ReplaceText {
-            version: current,
-            range: edit.capture.range.clone(),
-            replacement: &edit.replacement,
-        }).collect();
+        let requests: Vec<_> = edits.iter().filter(|edit| edit.capture.before != edit.replacement)
+            .flat_map(|edit| edit.requests(current)).collect();
         if !requests.is_empty() {
             check(editor, current, &requests)?;
         }
@@ -711,7 +777,10 @@ pub(crate) struct WindowAgentReview {
     selection: TextRange,
     slots: Vec<TextRange>,
     text: String,
-    caret_byte: usize,
+    /// Where the caret goes after the batch: the end of the last edited text in the selection.
+    caret: TextPosition,
+    /// The review stands for a selection across paragraphs, one slot per paragraph (N031).
+    span: bool,
 }
 
 pub(crate) struct AgentReviewText {
@@ -739,8 +808,8 @@ impl WindowAgentReview {
         }
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
-        let caret_byte = selection.bytes.start;
-        Ok(Self { citation: None, read_range_guard: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
+        let caret = TextPosition { paragraph: selection.paragraph, byte: selection.bytes.start };
+        Ok(Self { citation: None, read_range_guard: None, rewrite_scope: None, port, round, editor: editor.review_identity(), version, selection, slots, text, caret, span: false })
     }
 
     pub(crate) fn bind_rewrite_scope(&mut self, scope: next_paragraph_style::NextStyleScope) {
@@ -868,8 +937,9 @@ impl WindowAgentReview {
         let mut changed = 0;
         let single = previews.len() == 1;
         for edit in previews {
-            if single {
-                self.caret_byte = edit.range.bytes.start + edit.after.len();
+            // A span review moves the caret only for the edit in its last paragraph.
+            if single || (self.span && edit.range.paragraph == self.caret.paragraph) {
+                self.caret = TextPosition { paragraph: edit.range.paragraph, byte: edit.range.bytes.start + edit.after.len() };
             }
             let operation = match (edit.before, edit.after) {
                 (before, after) if before == after => "미변경",
@@ -920,7 +990,7 @@ impl WindowAgentReview {
             .transpose().map_err(|_| AgentToolPortError::StaleCitation)?;
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
         let approval = self.port.take_confirmation(&self.round)?;
-        let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
+        let caret = self.caret;
         let (version, page) = approval.apply_checked_with(editor, version, scope, |editor, version, requests| {
             preflight_copy(editor, version, requests, format, |copy, edited, path| {
                 copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
@@ -957,6 +1027,20 @@ impl AgentToolPort {
     pub(crate) fn begin(
         &mut self, editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
     ) -> Result<AgentToolRound, AgentToolPortError> {
+        self.begin_with(editor, version, ranges, AgentEditCapture::capture)
+    }
+
+    /// N031: a round whose slots may mix stored character shapes; proposals are written run by run.
+    pub(crate) fn begin_shaped(
+        &mut self, editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+    ) -> Result<AgentToolRound, AgentToolPortError> {
+        self.begin_with(editor, version, ranges, AgentEditCapture::capture_shaped)
+    }
+
+    fn begin_with(
+        &mut self, editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+        slot: fn(&Jueony, DocumentVersion, TextRange) -> Result<AgentEditCapture, AgentEditError>,
+    ) -> Result<AgentToolRound, AgentToolPortError> {
         if self.cancelled {
             return Err(AgentToolPortError::Cancelled);
         }
@@ -966,7 +1050,7 @@ impl AgentToolPort {
         if self.rounds == MAX_TOOL_ROUNDS {
             return Err(AgentToolPortError::RoundLimit);
         }
-        let scope = AgentToolScope::capture(editor, version, ranges).map_err(AgentToolPortError::Edit)?;
+        let scope = AgentToolScope::capture_with(editor, version, ranges, slot).map_err(AgentToolPortError::Edit)?;
         let round = AgentToolRound(Arc::new(()));
         self.pending = Some((round.clone(), ToolRoundState::Waiting(scope)));
         self.wire_cancellation = None;

@@ -521,3 +521,146 @@ fn n031_agent_loop_refuses_unsafe_multi_range_proposals_in_both_formats() {
         println!("{format:?}: unread slot, foreign slot, repeated slot, unnamed single form and a declined batch changed nothing");
     }
 }
+
+fn pasted(text: &str) -> (Jueony, DocumentVersion) {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    let version = editor.paste_body(blank, at, at, text).unwrap().version;
+    (editor, version)
+}
+
+#[test]
+fn n031_window_span_cuts_into_the_ranges_a_run_can_start_with() {
+    use jueony_editor_native::agent_scope::{SpanError, span_ranges};
+    let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+
+    // A span over three paragraphs: the empty middle one contributes no range.
+    let (editor, version) = pasted("앞 문장 끝\n\n뒤 문장 끝");
+    let ranges = span_ranges(&editor, version, at(0, "앞 ".len()), at(2, "뒤 문장".len())).unwrap();
+    assert_eq!(ranges, [
+        TextRange { paragraph: FIRST, bytes: "앞 ".len().."앞 문장 끝".len() },
+        TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0.."뒤 문장".len() },
+    ]);
+    // The same ranges start a run, so the window and the run agree on the limits.
+    let texts = ["앞 문장 끝", "뒤 문장 끝"];
+    let targets: Vec<(&str, TextRange)> = texts.into_iter().zip(ranges.iter().cloned()).collect();
+    assert!(AgentLoop::with_ranges(AgentInstruction::new("요청").unwrap(), &targets, RunLimits::DEFAULT, TAB).is_ok());
+    // A span that starts at a paragraph end skips that paragraph; a span inside one paragraph is one range.
+    assert_eq!(span_ranges(&editor, version, at(0, "앞 문장 끝".len()), at(2, 3)).unwrap(),
+        [TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..3 }]);
+    assert_eq!(span_ranges(&editor, version, at(0, 0), at(0, 3)).unwrap(), [TextRange { paragraph: FIRST, bytes: 0..3 }]);
+
+    // Refusals happen before a run, a request or a dialog.
+    assert_eq!(span_ranges(&editor, version, at(0, 3), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(2, 0), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(0, 1), at(0, 3)), Err(SpanError::InvalidSpan));
+    assert_eq!(span_ranges(&editor, version, at(0, 0),
+        TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 }), Err(SpanError::OtherSection));
+    assert_eq!(span_ranges(&editor, version, at(0, 0), at(40, 0)), Err(SpanError::TooManyParagraphs));
+    let (nine, nine_version) = pasted("가\n나\n다\n라\n마\n바\n사\n아\n자");
+    let nine_end = at(8, "자".len());
+    assert_eq!(span_ranges(&nine, nine_version, at(0, 0), at(7, "아".len())).unwrap().len(), 8);
+    assert_eq!(span_ranges(&nine, nine_version, at(0, 0), nine_end), Err(SpanError::TooManyRanges));
+    let long = format!("{}\n{}", "가".repeat(2_001), "나".repeat(2_000));
+    let (long_editor, long_version) = pasted(&long);
+    assert_eq!(span_ranges(&long_editor, long_version, at(0, 0), at(1, "나".len() * 2_000)), Err(SpanError::TooManyCharacters));
+    assert_eq!(span_ranges(&long_editor, long_version, at(0, "가".len()), at(1, "나".len() * 2_000)).unwrap().len(), 2);
+}
+
+/// Applies relative pieces right to left, as the engine's batch does.
+fn written(before: &str, pieces: &[jueony_editor_native::agent_scope::ShapedPiece]) -> String {
+    let mut text = before.to_owned();
+    let mut ordered: Vec<_> = pieces.iter().collect();
+    ordered.sort_by_key(|piece| std::cmp::Reverse(piece.bytes.start));
+    for piece in ordered {
+        text.replace_range(piece.bytes.clone(), &piece.replacement);
+    }
+    text
+}
+
+#[test]
+fn n031_mixed_shape_split_inserts_every_new_character_inside_its_run() {
+    use jueony_editor_native::agent_scope::{MAX_SHAPE_RUNS, ShapeRuns, ShapedPiece, SplitRefusal};
+    let piece = |bytes: std::ops::Range<usize>, text: &str| ShapedPiece { bytes, replacement: text.to_owned() };
+    // "나|다라|마": runs start at bytes 3 and 9 of the range.
+    const BEFORE: &str = "나다라마";
+    let runs = ShapeRuns::new(BEFORE, vec![3, 9], false, false).unwrap();
+    assert!(runs.is_mixed());
+    let cases: [(&str, Result<Vec<ShapedPiece>, SplitRefusal>); 10] = [
+        (BEFORE, Ok(vec![])),
+        // Inside one run, away from its start: one replacement.
+        ("나다X마", Ok(vec![piece(6..9, "X")])),
+        // At a run start: its first old character goes alone, the new text follows inside the run.
+        ("나XY라마", Ok(vec![piece(3..6, ""), piece(6..6, "XY")])),
+        // Pure insertion inside a run, and pure deletion across runs.
+        ("나다XYZ라마", Ok(vec![piece(6..6, "XYZ")])),
+        ("나마", Ok(vec![piece(3..9, "")])),
+        // Across runs with the same character count: one piece per run, each inside its run.
+        ("누XY무", Ok(vec![piece(0..3, "누"), piece(3..6, ""), piece(6..9, "XY"), piece(9..12, ""), piece(12..12, "무")])),
+        // Refusals: new text where a run begins, a cross-run change of another length.
+        ("나Q다라마", Err(SplitRefusal::InsertAtBoundary)),
+        ("나다라Q마", Err(SplitRefusal::InsertAtBoundary)),
+        ("누X마", Err(SplitRefusal::CrossesRuns)),
+        ("나다라마바", Ok(vec![piece(12..12, "바")])),
+    ];
+    for (after, expected) in cases {
+        let split = runs.split(BEFORE, after);
+        assert_eq!(split, expected, "{after}");
+        if let Ok(pieces) = split {
+            assert_eq!(written(BEFORE, &pieces), after, "{after}");
+            // The engine batch needs distinct starts and no overlap.
+            assert!(pieces.windows(2).all(|pair| pair[0].bytes.end <= pair[1].bytes.start
+                && pair[0].bytes.start != pair[1].bytes.start), "{after}");
+        }
+    }
+
+    // One-character runs: an insertion before the next run's first-character deletion merges.
+    let single = ShapeRuns::new("가나다", vec![3, 6], false, false).unwrap();
+    let pieces = single.split("가나다", "XYZ").unwrap();
+    assert_eq!(pieces, [piece(0..3, "X"), piece(3..6, ""), piece(6..9, "Y"), piece(9..9, "Z")]);
+    assert_eq!(written("가나다", &pieces), "XYZ");
+
+    // The range start: after another shape, and at the paragraph start.
+    let after_shape = ShapeRuns::new("가나", vec![], true, false).unwrap();
+    assert_eq!(after_shape.split("가나", "X나"), Ok(vec![piece(0..3, ""), piece(3..3, "X")]));
+    assert_eq!(after_shape.split("가나", "Q가나"), Err(SplitRefusal::InsertAtBoundary));
+    let at_start = ShapeRuns::new("가나", vec![], false, true).unwrap();
+    assert_eq!(at_start.split("가나", "Q가나"), Ok(vec![piece(0..0, "Q")]));
+    assert_eq!(at_start.split("가나", "X나"), Ok(vec![piece(0..3, ""), piece(3..3, "X")]));
+    let inside = ShapeRuns::new("가나", vec![], false, false).unwrap();
+    assert_eq!(inside.split("가나", "X나"), Ok(vec![piece(0..3, "X")]));
+
+    // Runs given out of order, off a character boundary, or too many are refused.
+    assert_eq!(ShapeRuns::new(BEFORE, vec![9, 3], false, false), Err(SplitRefusal::InvalidRange));
+    assert_eq!(ShapeRuns::new(BEFORE, vec![4], false, false), Err(SplitRefusal::InvalidRange));
+    assert_eq!(ShapeRuns::new(BEFORE, vec![0], false, false), Err(SplitRefusal::InvalidRange));
+    let many = "가".repeat(MAX_SHAPE_RUNS + 1);
+    let every = (1..=MAX_SHAPE_RUNS).map(|index| index * "가".len()).collect();
+    assert_eq!(ShapeRuns::new(&many, every, false, false), Err(SplitRefusal::TooManyRuns));
+}
+
+#[test]
+fn n031_mixed_shape_runs_are_read_from_stored_shapes_in_both_formats() {
+    use jueony_editor_native::{CharacterFormat, FontWeight, FormatBodyText, agent_scope::ShapeRuns};
+    let (mut seed, version) = pasted("가나다라마바");
+    let styled = seed.set_body_character_format(FormatBodyText {
+        version,
+        range: TextRange { paragraph: FIRST, bytes: "가나".len().."가나다라".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+    }).unwrap();
+    for format in FORMATS {
+        let mut editor = open();
+        let reopened = editor.open_document(&seed.encode_document(styled, format).unwrap()).unwrap();
+        let range = |start: &str, end: &str| TextRange { paragraph: FIRST, bytes: start.len()..end.len() };
+        // "나|다라|마" inside the paragraph; "다라" alone starts after another shape.
+        let mixed = ShapeRuns::capture(&editor, reopened, &range("가", "가나다라마")).unwrap();
+        assert_eq!(mixed.boundaries(), [3, 9]);
+        assert_eq!(mixed, ShapeRuns::new("나다라마", vec![3, 9], false, false).unwrap());
+        let bold = ShapeRuns::capture(&editor, reopened, &range("가나", "가나다라")).unwrap();
+        assert_eq!(bold, ShapeRuns::new("다라", vec![], true, false).unwrap());
+        let start = ShapeRuns::capture(&editor, reopened, &range("", "가나다")).unwrap();
+        assert_eq!(start, ShapeRuns::new("가나다", vec![6], false, true).unwrap());
+        println!("{format:?}: stored shape runs read back after reopen");
+    }
+}

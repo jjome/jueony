@@ -27,7 +27,8 @@
 ### 2차 계약 보강
 
 - 제공자 선택은 [포트 라우터](../src/model_port_router.rs)만 한다. 구조화 OpenAI 메뉴·G086 후보·N032 읽기 제안·Agent 반복 실행은 `StrictToolPort`·`UsageTextPort`·`ProviderPort`로 전송한다. 구조화 명령의 도구 계약(스키마·고정 지시·인수 검사)은 `OpenAiResponses::over_strict_port`로 주입한 포트 위에서 그대로 실행한다.
-- 한 실행은 서로 다른 문단의 승인 범위 최대 8개(합계 4,000자)를 다룰 수 있다(`AgentLoop::with_ranges`). 여러 범위 제안은 slot마다 읽은 뒤에만 받고, `resolve_batch`로 한꺼번에 승인·적용해 Undo 한 번으로 되돌린다. 창 메뉴는 본문 선택이 한 문단 안이므로 단일 범위만 시작한다.
+- 한 실행은 서로 다른 문단의 승인 범위 최대 8개(합계 4,000자)를 다룰 수 있다(`AgentLoop::with_ranges`). 여러 범위 제안은 slot마다 읽은 뒤에만 받고, `resolve_batch`로 한꺼번에 승인·적용해 Undo 한 번으로 되돌린다. 4차부터 창 메뉴도 한 구역의 여러 문단 선택을 문단마다 범위 하나로 잘라(`agent_scope::span_ranges`) 시작하고, 모든 범위를 한 「AI 본문 변경 확인」 창에서 승인해 한 번에 적용·되돌린다.
+- 4차: 실행 범위는 저장 글자 모양이 섞여도 된다. 승인한 교체는 `agent_scope::ShapeRuns::split`이 구간마다 나눠 새 글자가 자기 구간 안에 들어가게 쓰고, 그럴 수 없는 제안(구간 시작에 끼워 넣기, 구간을 넘는 길이 변경)은 적용 전에 거절한다. 표 셀·글상자·병합 셀 초점에서는 실행하지 않는다. [여러 문단 검토](../src/agent_review/multi_range.rs)
 - 실행 기록은 별도 「AI 실행 기록 저장」 확인 뒤에만, 실행을 시작한 업무 채팅의 같은 리비전·스냅샷일 때 `ChatThread.agent_runs`(스냅샷 스키마 3)에 남는다.
 - 창은 마지막 실행이 커밋한 범위의 영수증을 파일과 무관하게 보관하고, 「최근 AI 실행 기록…」에서 현재 리비전을 다시 읽어 확인 결과를 보여 준다.
 - 3차: G125·A001은 `ShapedTextPort`, 모든 공급자의 Ctrl+Shift+R 재작성은 `BodyToolPort`로 전송한다. N012 글자 스타일 정의 변경은 사용자가 고른 스타일 하나에 대해 엄격 도구 한 번을 요청하고, 표준 검토(`PendingDocumentEdit::CharacterStyleDefinition`)와 단회 적용을 지난다. [N012 메뉴](../src/window_character_style_agent.rs)

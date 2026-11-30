@@ -1185,9 +1185,11 @@ impl WindowState {
         });
         let paragraphs = match (kind, styles.len()) {
             (HeaderFooterKind::Header, 3) => "머리말 세 문단 보기",
-            (HeaderFooterKind::Header, _) => "머리말 네 문단 보기",
+            (HeaderFooterKind::Header, 4) => "머리말 네 문단 보기",
+            (HeaderFooterKind::Header, _) => "머리말 여러 문단 보기",
             (HeaderFooterKind::Footer, 3) => "꼬리말 세 문단 보기",
-            (HeaderFooterKind::Footer, _) => "꼬리말 네 문단 보기",
+            (HeaderFooterKind::Footer, 4) => "꼬리말 네 문단 보기",
+            (HeaderFooterKind::Footer, _) => "꼬리말 여러 문단 보기",
         };
         // The existing EditStory command owns the file prompt guard.
         let result = crate::story_dialog::view_paragraph_header_footer(hwnd, paragraphs, text, styles, initial);

@@ -1597,6 +1597,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
+    pub(crate) fn header_footer_view(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        RhwpWrap::header_footer_view(self.current_document(version).ok()?.document(), page, address)
+    }
+
     #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         &self, version: DocumentVersion, address: BodyNoteAddress,

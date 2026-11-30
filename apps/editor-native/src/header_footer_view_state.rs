@@ -193,10 +193,10 @@ fn two_paragraph_story_extension(kind: HeaderFooterKind) -> &'static str {
 
 /// Paragraph counts handled by the read-only multi-paragraph header/footer
 /// view. Two paragraphs keep their own record above.
-pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=4;
+pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=8;
 
-/// A directed selection in a read-only three- or four-paragraph header or
-/// footer, bound to its owner, page, text and each paragraph's format.
+/// A directed selection in a read-only header or footer of three to eight
+/// paragraphs, bound to its owner, page, text and each paragraph's format.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParagraphStorySelection {
@@ -205,10 +205,22 @@ pub struct ParagraphStorySelection {
     owner: StoryOwner,
     page: u32,
     text: DocumentContentFingerprint,
-    styles: Vec<[u8; 32]>,
+    paragraphs: u8,
+    /// Digest of the paragraphs' format digests in story order.
+    styles: [u8; 32],
     range: (usize, usize),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     evidence: Option<StoryEvidenceFingerprint>,
+}
+
+fn styles_digest(styles: &[[u8; 32]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"Jueony.StoryParagraphStyles.v1\0");
+    for style in styles {
+        hash.update(style);
+    }
+    hash.finalize().into()
 }
 
 pub type ParagraphStorySnapshot = super::footnote_view::ScopedSelectionSnapshot<ParagraphStorySelection>;
@@ -230,7 +242,8 @@ impl ParagraphStorySelection {
         }
         Some(Self {
             fingerprint, generation, owner: owner.try_into().ok()?, page,
-            text: DocumentContentFingerprint::of(text.as_bytes()), styles: styles.to_vec(), range, evidence: None,
+            text: DocumentContentFingerprint::of(text.as_bytes()), paragraphs: u8::try_from(styles.len()).ok()?,
+            styles: styles_digest(styles), range, evidence: None,
         })
     }
 
@@ -263,7 +276,7 @@ impl ViewPreferencesStore {
         let scope = self.cell_scope();
         self.load_scoped_selection(&paragraph_story_extension(story), move |selection: &ParagraphStorySelection| {
             selection.fingerprint.scope == scope && selection.owner == story
-                && STORY_VIEW_PARAGRAPHS.contains(&selection.styles.len())
+                && STORY_VIEW_PARAGRAPHS.contains(&usize::from(selection.paragraphs))
         })
     }
 
@@ -496,8 +509,15 @@ mod tests {
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles, (carriage_return, 0)).is_none());
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, "가\r\n나", &[[1; 32]; 2], (0, 0)).is_none());
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles[..2], (0, 0)).is_none());
-        let five = "가\r\n나\r\n다\r\n라\r\n마";
-        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, five, &[[1; 32]; 5], (0, 0)).is_none());
+        let eight = "가\r\n나\r\n다\r\n라\r\n마\r\n바\r\n사\r\n아";
+        let eight_styles = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32], [6; 32], [7; 32], [8; 32]];
+        let longest = ParagraphStorySelection::capture(fingerprint, generation, header, 0, eight, &eight_styles, (eight.len(), 0)).unwrap();
+        let mut reordered = eight_styles;
+        reordered.swap(6, 7);
+        assert_eq!(longest.restore(fingerprint, generation, header, 0, eight, &reordered, None), None);
+        assert!(serde_json::to_vec(&longest).unwrap().len() < 1024);
+        let nine = "가\r\n나\r\n다\r\n라\r\n마\r\n바\r\n사\r\n아\r\n자";
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, nine, &[[1; 32]; 9], (0, 0)).is_none());
         let four = "가\r\n나\r\n다\r\n라";
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, four, &[[1; 32]; 4], (four.len(), 0)).is_some());
 

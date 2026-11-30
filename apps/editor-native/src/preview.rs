@@ -1376,7 +1376,7 @@ impl Preview {
     ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, Vec<[u8; 32]>)> {
         let page = self.page()?.index;
         let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
-        let (text, styles) = self.editor.header_footer_form(self.version, page, owner)?;
+        let (text, styles) = self.editor.header_footer_view(self.version, page, owner)?;
         jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
             .then_some((self.version, page, owner, text, styles))
     }

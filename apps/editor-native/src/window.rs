@@ -196,7 +196,7 @@ use crate::{
     comparison_text::{comparison_targets, comparison_text},
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
-    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindScope},
+    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindDirection, FindScope},
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
@@ -523,6 +523,16 @@ struct FindInputs {
     query: String,
     replacement: String,
     scope: FindScope,
+    last_search: Option<(jueony_editor_native::DocumentId, FindDirection)>,
+}
+
+#[derive(Clone, Copy)]
+struct FindPrefix {
+    epoch: u64,
+    version: DocumentVersion,
+    time: u32,
+    started: Instant,
+    suffix: Option<u16>,
 }
 
 struct SeedFollowup {
@@ -674,6 +684,7 @@ struct WindowState {
     scripted_paste: Cell<Option<&'static str>>,
     find_dialog: RefCell<Option<FindDialog>>,
     find_inputs: RefCell<FindInputs>,
+    find_prefix: Cell<Option<FindPrefix>>,
     recent_menu: Cell<Option<HMENU>>,
     recent_profile: RefCell<Option<ProfileDirectory>>,
     recent_paths: RefCell<Vec<PathBuf>>,
@@ -779,6 +790,11 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_find_shortcut(self.hwnd, message) {
+            self.state.cancel_page_number_prefix(self.hwnd);
+            self.state.cancel_calendar_prefix();
+            return;
+        }
         if self.state.route_page_number_prefix(self.hwnd, message) {
             self.state.cancel_calendar_prefix();
             return;
@@ -988,6 +1004,7 @@ impl Window {
             scripted_paste: Cell::new(None),
             find_dialog: RefCell::new(None),
             find_inputs: RefCell::new(FindInputs::default()),
+            find_prefix: Cell::new(None),
             recent_menu: Cell::new(None),
             recent_profile: RefCell::new(None),
             recent_paths: RefCell::new(Vec::new()),
@@ -1098,6 +1115,7 @@ unsafe extern "system" fn window_proc(
     if matches!(message, WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERMENULOOP | WM_INITMENUPOPUP | WM_COMMAND
         | WM_CLOSE | WM_NCDESTROY | WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_IME_STARTCOMPOSITION)
     {
+        state.find_prefix.set(None);
         state.cancel_page_number_prefix(hwnd);
         state.cancel_calendar_prefix();
     }
@@ -5139,6 +5157,116 @@ impl WindowState {
         self.preview.try_borrow().is_ok_and(|preview| preview.cell_view_active())
     }
 
+    fn route_find_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_L, VK_MENU, VK_Q};
+        use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN};
+
+        let key = message.wParam.0 as u16;
+        if !matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN) {
+            return false;
+        }
+        if message.hwnd != hwnd || message.message == WM_SYSKEYDOWN {
+            self.find_prefix.set(None);
+            return false;
+        }
+        let control = pressed(VK_CONTROL.0);
+        let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
+        let starts = control && !modified && key == VK_Q.0;
+        let repeat_search = control && !modified && key == VK_L.0;
+        if self.find_prefix.get().is_none() && !starts && !repeat_search {
+            return false;
+        }
+        if !self.canvas_context_ready(hwnd) || self.file_prompt.get() || self.paint_error.get().is_some()
+            || !self.document_read_input_ready()
+        {
+            self.find_prefix.set(None);
+            return false;
+        }
+        let Some(version) = self.preview.try_borrow().ok().map(|preview| preview.document_version()) else {
+            self.find_prefix.set(None);
+            return false;
+        };
+        let epoch = self.manual_model_tab_epoch.get();
+        let repeated = message.lParam.0 & PREVIOUS_KEY_STATE != 0;
+        let prefix = self.find_prefix.take();
+        if let Some(prefix) = prefix.filter(|p| p.epoch == epoch && p.version == version) {
+            if message.message == WM_KEYUP {
+                if prefix.suffix == Some(key) {
+                    if !control && !modified {
+                        if key == VK_L.0 {
+                            self.repeat_document_find(hwnd, true);
+                        } else {
+                            let command = if key == VK_F.0 { MenuCommand::Find } else { MenuCommand::Replace };
+                            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
+                        }
+                    }
+                    return true;
+                }
+                self.find_prefix.set(Some(prefix));
+                return false;
+            }
+            if prefix.suffix == Some(key) && repeated {
+                self.find_prefix.set(Some(prefix));
+                return true;
+            }
+            let timely = if message.time == 0 || prefix.time == 0 {
+                prefix.started.elapsed() < std::time::Duration::from_millis(500)
+            } else {
+                message.time.wrapping_sub(prefix.time) < 500
+            };
+            if prefix.suffix.is_none() && timely {
+                if starts && repeated {
+                    self.find_prefix.set(Some(prefix));
+                    return true;
+                }
+                if !control && !modified && !repeated && [VK_F.0, VK_A.0, VK_L.0].contains(&key) {
+                    self.find_prefix.set(Some(FindPrefix { suffix: Some(key), ..prefix }));
+                    return true;
+                }
+            }
+        }
+        if message.message != WM_KEYDOWN {
+            return false;
+        }
+        if starts {
+            if !repeated {
+                self.find_prefix.set(Some(FindPrefix {
+                    epoch, version, time: message.time, started: Instant::now(), suffix: None,
+                }));
+            }
+            return true;
+        }
+        if repeat_search {
+            if !repeated {
+                self.repeat_document_find(hwnd, false);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn repeat_document_find(&self, hwnd: HWND, reverse: bool) {
+        if !self.find_input_ready(hwnd) { return; }
+        let mut inputs = self.find_inputs.borrow_mut();
+        let Some((document, mut direction)) = inputs.last_search else { return; };
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
+        if preview.document_version().document != document || inputs.query.is_empty()
+            || preview.has_read_only_direct_objects() || preview.has_read_only_body_span()
+        {
+            return;
+        }
+        if reverse {
+            direction = match direction {
+                FindDirection::Forward => FindDirection::Backward,
+                FindDirection::Backward => FindDirection::Forward,
+            };
+            inputs.last_search = Some((document, direction));
+        }
+        let bounds = preview.find_in_scope(inputs.scope, &inputs.query, direction);
+        drop(inputs);
+        self.finish_find(hwnd, preview, bounds);
+    }
+
     fn route_find_dialog(&self, message: &MSG) -> bool {
         let window = self.find_dialog.try_borrow().ok().and_then(|slot| slot.as_ref()?.window());
         // The native dialog may synchronously send the owner an action or close notification.
@@ -5183,6 +5311,7 @@ impl WindowState {
             return;
         }
         self.cancel_text_drag(hwnd);
+        self.preview.borrow_mut().clear_cell_search();
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
             Ok(dialog) => {
@@ -5199,7 +5328,7 @@ impl WindowState {
         });
         if closed {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                preview.clear_cell_search();
+                preview.hide_cell_search_highlight();
             }
         }
         closed
@@ -5228,7 +5357,7 @@ impl WindowState {
         let Some((event, scope)) = event else { return false };
         if matches!(event, FindDialogEvent::Closed) {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                preview.clear_cell_search();
+                preview.hide_cell_search_highlight();
                 invalidate(hwnd);
             }
             return true;
@@ -5242,18 +5371,20 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
         let mut inputs = self.find_inputs.borrow_mut();
+        let document = preview.document_version().document;
         let bounds = match event {
             FindDialogEvent::Find { query, direction } => {
+                inputs.last_search = Some((document, direction));
                 inputs.query = query;
                 inputs.scope = scope;
                 preview.find_in_scope(scope, &inputs.query, direction)
             }
             FindDialogEvent::Replace { query, replacement } => {
-                *inputs = FindInputs { query, replacement, scope };
+                *inputs = FindInputs { query, replacement, scope, last_search: Some((document, FindDirection::Forward)) };
                 preview.replace_in_scope(scope, &inputs.query, &inputs.replacement)
             }
             FindDialogEvent::ReplaceAll { query, replacement } => {
-                *inputs = FindInputs { query, replacement, scope };
+                *inputs = FindInputs { query, replacement, scope, last_search: Some((document, FindDirection::Forward)) };
                 preview.replace_all_in_scope(scope, &inputs.query, &inputs.replacement);
                 None
             }
@@ -5264,6 +5395,11 @@ impl WindowState {
             FindDialogEvent::Closed => None,
         };
         drop(inputs);
+        self.finish_find(hwnd, preview, bounds);
+        true
+    }
+
+    fn finish_find(&self, hwnd: HWND, mut preview: std::cell::RefMut<'_, Preview>, bounds: Option<[BodyCaretRect; 2]>) {
         self.sync_active_tsf(&mut preview);
         let page_index = preview.page().map(|page| page.index);
         drop(preview);
@@ -5271,7 +5407,6 @@ impl WindowState {
             self.reveal_search_match(hwnd, page_index, bounds);
         }
         invalidate(hwnd);
-        true
     }
 
     fn reveal_search_match(&self, hwnd: HWND, page_index: u32, bounds: [BodyCaretRect; 2]) {
@@ -7175,6 +7310,7 @@ impl WindowState {
     }
 
     fn begin_file_prompt(&self, hwnd: HWND) -> bool {
+        self.find_prefix.set(None);
         self.cancel_page_number_prefix(hwnd);
         self.cancel_calendar_prefix();
         // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.

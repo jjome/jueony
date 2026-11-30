@@ -20,6 +20,7 @@
 
 | 사용자 동작 | 완료 상태 | 종료 조건 |
 | --- | --- | --- |
+| 마지막 본문 검색을 같은 방향 또는 반대 방향으로 반복 | 확인 완료 · Windows | 찾기·바꾸기 연속키, 방향 전환 뒤 같은 방향 반복, 검색 창 포커스와 문서 유지. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#nr-10-찾기와-본문-편집) |
 | 로컬 AI 응답 검토 후 업무 채팅에 저장 | 확인 완료 · 합성 루프백 | 읽기 전용 원본 확인과 요청 탭 복귀, 응답 검토, 별도 저장 승인 또는 취소. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#로컬-ai-응답과-채팅-저장) |
 | 업무 트리에서 다른 폴더에 저장본 복사 | 확인 완료 · HWP·HWPX | 사본과 원본 바이트 일치, 원래 탭의 미저장 편집 유지, 취소·보호·이름 충돌 거절. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#작업-폴더-간-저장본-복사) |
 | 기존 중첩 표의 위쪽 캡션 삭제 | 확인 완료 · HWP·HWPX | 승인·취소 → 삭제 → 저장 및 재열기 → Undo, 원본과 이웃 배치 보존. [Windows 242차 증거](evidence/native-rust/nr-26-b242-windows.md) |

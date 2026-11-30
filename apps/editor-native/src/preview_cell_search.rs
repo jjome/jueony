@@ -32,6 +32,12 @@ impl Preview {
         self.cell_search = None;
     }
 
+    pub(crate) fn hide_cell_search_highlight(&mut self) {
+        if let Some(search) = &mut self.cell_search {
+            search.fragments.clear();
+        }
+    }
+
     pub(crate) fn cell_search_fragments(&self) -> &[CellSearchFragment] {
         self.cell_search.as_ref().filter(|search| search.version == self.version)
             .map_or(&[], |search| search.fragments.as_slice())
@@ -112,7 +118,7 @@ impl Preview {
             self.clear_cell_search();
             return self.replace_search_match(query, replacement);
         }
-        let Some(search) = self.active_cell_search(scope, query) else {
+        let Some(search) = self.active_cell_search(scope, query).filter(|search| !search.fragments.is_empty()) else {
             return self.find_in_scope(scope, query, FindDirection::Forward);
         };
         let result = match search.selected.clone() {

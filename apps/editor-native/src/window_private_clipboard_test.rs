@@ -10,6 +10,7 @@ const STATION: &str = "JUEONY_CLIP_TEST_STATION";
 const EXCHANGE: &str = "JUEONY_CLIP_TEST_EXCHANGE";
 const BODY_PAYLOAD: &str = "교환🚀";
 const CELL_PAYLOAD: &str = "셀 교환🧩";
+const RICH_PAYLOAD: &str = "가🚀나";
 const EDITOR: &str = "window::body_span_paste_test::private_clipboard::native_private_clipboard_editor";
 const PEER: &str = "window::body_span_paste_test::private_clipboard::native_private_clipboard_peer";
 
@@ -251,7 +252,39 @@ fn exercise_text_clipboard(station: &str, folder: &Path) {
         let undone = current();
         command(MenuCommand::Undo);
         assert_eq!(current(), undone, "copy must not add an Undo step");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        // The other process now owns HTML Format and CF_UNICODETEXT with the
+        // same text. Only choosing HTML can yield a bold rocket after reopen.
+        {
+            let mut preview = state.preview.borrow_mut();
+            preview.return_from_story(at(0, original[0].len()));
+            state.sync_active_tsf(&mut preview);
+        }
+        select_last(&key, "🙂");
+        wait_for(&exchange_marker(folder, &key, "html-ready"));
+        assert_ne!(unsafe { GetClipboardOwner() }, hwnd);
+        let before_html = current();
+        command(MenuCommand::Paste);
+        assert_eq!(current().revision, before_html.revision + 1, "{key}: {:?}", state.preview.borrow().notice());
+        let rich = saved_copy(&mut editor, format, &format!("{key}-html-pasted.{extension}"));
+        assert_eq!(editor.paragraph(rich, at(0, 0).paragraph), Ok("앞가🚀나"));
+        use jueony_editor_native::FontWeight::{Bold, Regular};
+        for (prefix, expected) in [("", Regular), ("앞", Regular), ("앞가", Bold), ("앞가🚀", Regular)] {
+            assert_eq!(editor.body_character_format_at(rich, at(0, prefix.len())).unwrap().weight, expected);
+        }
+        command(MenuCommand::Undo);
+        let restored = saved_copy(&mut editor, format, &format!("{key}-html-undone.{extension}"));
+        for (index, expected) in original.iter().enumerate() {
+            assert_eq!(editor.paragraph(restored, at(index, 0).paragraph), Ok(*expected));
+        }
+        assert_eq!(editor.body_character_format_at(restored, at(0, "앞".len())).unwrap().weight, Regular);
+        let undone = current();
+        command(MenuCommand::Undo);
+        assert_eq!(current(), undone);
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+        std::fs::write(exchange_marker(folder, &key, "html-verified"), []).unwrap();
+        println!("{extension}: peer HTML Format paste preserved mixed weights after reopen and one Undo");
 
         let key = format!("cell-{extension}");
         let path = folder.join(format!("{key}.{extension}"));
@@ -351,6 +384,13 @@ fn native_private_clipboard_peer() {
             };
             assert_eq!(runs, vec![(payload.to_owned(), false)]);
             std::fs::write(exchange_marker(&folder, &key, "cut-verified"), []).unwrap();
+            if scope == "body" {
+                let bold = "가".len().."가🚀".len();
+                clipboard.write_confirmed_text_cut(RICH_PAYLOAD, &[bold]).unwrap();
+                assert_eq!(unsafe { GetClipboardOwner() }, owner.0);
+                std::fs::write(exchange_marker(&folder, &key, "html-ready"), []).unwrap();
+                wait_for(&exchange_marker(&folder, &key, "html-verified"));
+            }
         }
     }
 }

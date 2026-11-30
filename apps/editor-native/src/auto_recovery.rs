@@ -9,6 +9,23 @@ fn log_recovery_error(error: jueony_editor_native::DraftRecoveryError) {
     eprintln!("jueony-auto-recovery {}", error.diagnostic());
 }
 
+/// Settles protected conversions that a crash interrupted before any draft is offered, so the
+/// plain drafts of an original that is already protected are gone from the start-up choice.
+/// Returns a notice when an original could not be identified and its drafts were kept.
+pub(crate) fn settle_protected_conversions(location: &ProfileDirectory) -> Option<&'static str> {
+    let root = location.recovery_root().existing().ok()??;
+    match jueony_editor_native::resume_protected_conversions(&root) {
+        Ok(outcomes) if outcomes.iter().any(|outcome| {
+            matches!(outcome, jueony_editor_native::ConversionResume::Unresolved { .. })
+        }) => Some("암호 원본 전환을 마치지 못한 문서가 있습니다. 원본을 확인할 수 있을 때까지 그 자동 복구본을 그대로 둡니다."),
+        Ok(_) => None,
+        Err(error) => {
+            eprintln!("jueony-auto-recovery phase=ConversionResume error={error:?}");
+            Some("암호 원본 전환 기록을 확인하지 못했습니다. 자동 복구본은 그대로 둡니다.")
+        }
+    }
+}
+
 #[cfg(test)]
 const QUIET_PERIOD: Duration = Duration::from_secs(AutoRecoverySchedule::NATIVE_IDLE_SECONDS as u64);
 const RETRY_PERIOD: Duration = Duration::from_secs(15);
@@ -370,5 +387,24 @@ mod tests {
         let root_store = root.existing().unwrap().unwrap();
         assert!(DraftRecovery::open(&root_store).unwrap().drafts().unwrap().is_empty());
         assert!(RecoveryUpdate::scope_notice(RecoveryScopeError::Moved).contains("다른 업무 창"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_keeps_drafts_and_warns_when_an_interrupted_conversion_cannot_be_settled() {
+        let base = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(base.path(), ProfileArea::Recovery).unwrap();
+        assert_eq!(settle_protected_conversions(&profile), None);
+        let root = profile.ensure().unwrap();
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let original = base.path().join("원본.hwp");
+        editor.save_new_file(version, original.clone()).unwrap();
+        let key = editor.recovery_scope_key(version).unwrap();
+        RecoveryScopePin::pin(&root, &root, key).unwrap().begin_conversion(&original).unwrap();
+        assert_eq!(settle_protected_conversions(&profile), None, "a plain original reverts the conversion quietly");
+        RecoveryScopePin::pin(&root, &root, key).unwrap().begin_conversion(&original).unwrap();
+        std::fs::remove_file(&original).unwrap();
+        assert!(settle_protected_conversions(&profile).is_some_and(|notice| notice.contains("암호 원본 전환")));
     }
 }

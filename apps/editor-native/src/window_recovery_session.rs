@@ -10,6 +10,8 @@ impl WindowState {
     pub(super) fn restore_on_startup_with(&self, hwnd: HWND, location: std::result::Result<ProfileDirectory, RecoveryPromptError>) {
         let transcript_focus = self.focused_recovery_chat_transcript(hwnd);
         self.file_prompt.set(true);
+        // An interrupted protected conversion is settled before any draft is offered.
+        let conversion_notice = location.as_ref().ok().and_then(crate::auto_recovery::settle_protected_conversions);
         let selected = location.and_then(|path| {
             let selected = startup_draft(hwnd, &path);
             self.start_recovery_timer(hwnd, path);
@@ -30,6 +32,11 @@ impl WindowState {
                     }
                 }
                 Err(_) => preview.show_notice("자동 복구 폴더나 안내를 열지 못했습니다."),
+            }
+            if let Some(notice) = conversion_notice
+                && preview.notice().is_none()
+            {
+                preview.show_notice(notice);
             }
         }
         self.file_prompt.set(false);

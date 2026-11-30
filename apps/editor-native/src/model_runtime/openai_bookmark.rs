@@ -859,6 +859,49 @@ impl OpenAiResponses {
             "Propose refreshing the locally reviewed stored table sum at slot 0.")
     }
 
+    /// The request continues with the current expression and number format of the local slot.
+    pub const STORED_FORMULA_EDIT_PROMPT: &str = "로컬 슬롯의 저장 수식과 표시 형식 변경을 제안하세요. 직접 셀 참조의 SUM 또는 AVERAGE만 씁니다.";
+
+    /// Returns the proposed expression and number format. The caller evaluates both on the document.
+    pub fn generate_stored_formula_edit(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(String, String), ModelFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            slot: usize,
+            expression: String,
+            format: String,
+        }
+        const FORMATS: [&str; 6] = ["%.0f", "%.1f", "%.2f", "%.0f,", "%.1f,", "%.2f,"];
+        if !request.prompt.starts_with(Self::STORED_FORMULA_EDIT_PROMPT) || request.prompt.len() > 256 {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        let arguments = self.send_strict_tool(
+            request, key, cancellation, timeout, None, "edit_stored_table_formula",
+            "Propose a direct SUM or AVERAGE cell reference expression and a number format for the stored table formula at slot 0.",
+            json!({
+                "type":"object",
+                "properties":{
+                    "slot":{"type":"integer","enum":[0]},
+                    "expression":{"type":"string","maxLength":40},
+                    "format":{"type":"string","enum":FORMATS}
+                },
+                "required":["slot","expression","format"],"additionalProperties":false
+            }),
+        )?;
+        let Arguments { slot: 0, expression, format } = serde_json::from_str(&arguments)
+            .map_err(|_| ModelFailure::InvalidResponse)?
+        else { return Err(ModelFailure::InvalidResponse) };
+        if expression.len() > 40 || !(expression.starts_with("=SUM(") || expression.starts_with("=AVERAGE("))
+            || !expression.ends_with(')') || !expression.bytes().all(|byte| byte.is_ascii_graphic())
+            || !FORMATS.contains(&format.as_str())
+        {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok((expression, format))
+    }
+
     pub const FORMULA_FILL_PROMPT: &str = "로컬 슬롯의 표 수식 채우기를 제안하세요.";
 
     pub fn generate_formula_fill(
@@ -869,6 +912,18 @@ impl OpenAiResponses {
         }
         self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_formulas",
             "Propose applying the locally prepared table formula fill at slot 0.")
+    }
+
+    pub const COPY_FILL_PROMPT: &str = "로컬 슬롯의 같은 값 채우기를 제안하세요.";
+
+    pub fn generate_copy_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::COPY_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_copies",
+            "Propose copying the locally prepared seed cell values at slot 0.")
     }
 
     pub const MONTH_FILL_PROMPT: &str = "로컬 슬롯의 한 달 간격 날짜 채우기를 제안하세요.";

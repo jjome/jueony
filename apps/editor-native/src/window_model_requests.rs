@@ -153,7 +153,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::EditLocalReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
                 | ModelCommand::LocalLayoutAudit | ModelCommand::LocalCombinedLayoutAudit | ModelCommand::LocalCellRead | ModelCommand::LocalBodyRead | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -242,9 +242,9 @@ impl WindowState {
         );
         use crate::model_job::OpenAiEditRequest;
         let split = command == ModelCommand::SplitPrimary;
-        let stored_sum = command == ModelCommand::StoredSum;
+        let stored_sum = matches!(command, ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit);
         let formula_fill = command == ModelCommand::FormulaFill;
-        let date_fill = matches!(command, ModelCommand::MonthFill | ModelCommand::DateIntervalFill);
+        let date_fill = matches!(command, ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::CopyFill);
         let section_tabs = command == ModelCommand::SectionTabs;
         let section_paper = command == ModelCommand::SectionPaper;
         let section_merge = matches!(command, ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection);
@@ -279,7 +279,7 @@ impl WindowState {
         let subdivision = matches!(command, ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision);
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
-        let mut openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
+        let mut openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
             | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision)
         {
             if provider != ProviderId::OpenAiResponses {
@@ -521,9 +521,16 @@ impl WindowState {
                 let Some(workspace) = self.month_fill_workspace() else {
                     return self.set_notice(hwnd, "현재 문서의 표를 편집할 수 없습니다.");
                 };
-                let captured = self.preview.borrow().capture_agent_stored_sum(self.active_document_tab().map(|tab| tab.get()), workspace);
+                let tab = self.active_document_tab().map(|tab| tab.get());
+                let editing = command == ModelCommand::StoredFormulaEdit;
+                let captured = if editing {
+                    self.preview.borrow().capture_agent_stored_formula_edit(tab, workspace)
+                } else {
+                    self.preview.borrow().capture_agent_stored_sum(tab, workspace)
+                };
                 match captured {
                     Ok(target) => Ok(OpenAiEditRequest::StoredSum(target)),
+                    Err(_) if editing => return self.set_notice(hwnd, "HWPX 표에서 바꿀 저장 수식 셀이나 그 바로 오른쪽 셀을 선택하세요."),
                     Err(_) => return self.set_notice(hwnd, "지원되는 HWP·HWPX 표에서 갱신할 저장 합계의 바로 오른쪽 셀을 선택하세요."),
                 }
             } else if formula_fill {
@@ -531,6 +538,16 @@ impl WindowState {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::FormulaFill(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if date_fill && command == ModelCommand::CopyFill {
+                let Some(workspace) = self.month_fill_workspace() else {
+                    return self.set_notice(hwnd, "현재 문서의 표를 편집할 수 없습니다.");
+                };
+                let tab = self.active_document_tab().map(|tab| tab.get());
+                let captured = self.preview.borrow().capture_agent_copy_fill(tab, workspace);
+                match captured {
+                    Ok(target) => Ok(OpenAiEditRequest::MonthFill(target)),
+                    Err(_) => return self.set_notice(hwnd, "글자가 있는 기준 셀에서 시작하는 행·열이나 직사각형 범위를 선택하세요."),
                 }
             } else if date_fill {
                 match self.capture_agent_date_fill_request(hwnd, command == ModelCommand::MonthFill) {

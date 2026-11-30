@@ -46,6 +46,36 @@ pub(crate) struct StoredSumReview {
     binding: (PathBuf, DocumentContentFingerprint),
     cell: CellParagraph,
     plan: StoredSumPlan,
+    /// Set when the model proposes a new expression and number format for the stored formula.
+    formula_edit: Option<FormulaEdit>,
+}
+
+/// The stored formula the request describes and, after the response, the model's proposal.
+struct FormulaEdit {
+    prompt: String,
+    expression: String,
+    format: String,
+    proposal: Option<(String, String)>,
+    bound: Option<(TablePrecision, bool)>,
+}
+
+/// The six number formats a stored table formula may use, as precision and thousands grouping.
+fn number_format(format: &str) -> Option<(TablePrecision, bool)> {
+    Some(match format {
+        "%.0f" => (TablePrecision::Integer, false), "%.0f," => (TablePrecision::Integer, true),
+        "%.1f" => (TablePrecision::OneDecimal, false), "%.1f," => (TablePrecision::OneDecimal, true),
+        "%.2f" => (TablePrecision::TwoDecimals, false), "%.2f," => (TablePrecision::TwoDecimals, true),
+        _ => return None,
+    })
+}
+
+fn number_format_label(format: &str) -> &'static str {
+    match format {
+        "%.0f" => "정수", "%.0f," => "정수·천 단위 쉼표",
+        "%.1f" => "소수 한 자리", "%.1f," => "소수 한 자리·천 단위 쉼표",
+        "%.2f" => "소수 두 자리", "%.2f," => "소수 두 자리·천 단위 쉼표",
+        _ => "기존 형식",
+    }
 }
 
 impl StoredSumReview {
@@ -54,8 +84,16 @@ impl StoredSumReview {
             StoredSumPlan::UpdateHwpx(approval) => (approval.expression(), approval.stored(), approval.calculated()),
             StoredSumPlan::SaveHwpCopy { approval, .. } => ("=SUM(A1:A2)", approval.stored(), approval.calculated()),
         };
-        let describe = |value| format!("{}행 {}열 · {formula}\n{value}",
-            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
+        let location = format!("{}행 {}열", u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
+        if let Some(edit) = &self.formula_edit {
+            let new_format = edit.proposal.as_ref().map_or("", |(_, format)| format.as_str());
+            return AgentReviewText {
+                before: format!("{location} · {} · {}\n{stored}", edit.expression, number_format_label(&edit.format)),
+                after: format!("{location} · {formula} · {}\n{calculated}", number_format_label(new_format)),
+                changed: 1,
+            };
+        }
+        let describe = |value| format!("{location} · {formula}\n{value}");
         let mut after = describe(calculated);
         if self.saves_hwp_copy() {
             after.push_str("\n새 HWP 갱신 사본으로 저장합니다.");
@@ -65,6 +103,19 @@ impl StoredSumReview {
 
     pub(crate) fn saves_hwp_copy(&self) -> bool {
         matches!(self.plan, StoredSumPlan::SaveHwpCopy { .. })
+    }
+
+    /// The request text of a formula edit, which names the current expression and format.
+    pub(crate) fn edit_prompt(&self) -> Option<&str> {
+        self.formula_edit.as_ref().map(|edit| edit.prompt.as_str())
+    }
+
+    /// Records the model's unvalidated proposal. Binding it to the document validates it.
+    pub(crate) fn with_model_proposal(mut self, expression: String, format: String) -> Self {
+        if let Some(edit) = &mut self.formula_edit {
+            edit.proposal = Some((expression, format));
+        }
+        self
     }
 
     /// The stored SUM value of the cell, and the HWP copy it is saved to, for the structure list.
@@ -105,7 +156,56 @@ impl Preview {
                 (cell, StoredSumPlan::SaveHwpCopy { binding, approval })
             }
         };
-        Ok(StoredSumReview { tab, workspace, target, binding, cell, plan })
+        Ok(StoredSumReview { tab, workspace, target, binding, cell, plan, formula_edit: None })
+    }
+
+    /// Captures the selected HWPX stored formula, or the one immediately left of the selection,
+    /// so that the model may propose a new direct expression and number format for it.
+    pub(crate) fn capture_agent_stored_formula_edit(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
+    ) -> Result<StoredSumReview, AgentEditError> {
+        if self.preferred_format() != DocumentFormat::Hwpx {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        let target = self.calculation_target().ok_or(AgentEditError::InvalidRange)?;
+        let binding = source(&self.editor, target.version)?;
+        let (cell, approval) = self.stored_formula_edit_source(&target).ok_or(AgentEditError::ProtectedRange)?;
+        let (expression, format, _) = self.editor.stored_formula_parts(target.version, cell)
+            .ok_or(AgentEditError::ProtectedRange)?;
+        number_format(format).ok_or(AgentEditError::ProtectedRange)?;
+        let prompt = format!(
+            "{} 현재 수식 {expression} · 표시 형식 {format}",
+            jueony_editor_native::model_runtime::OpenAiResponses::STORED_FORMULA_EDIT_PROMPT,
+        );
+        let formula_edit = FormulaEdit {
+            prompt, expression: expression.to_owned(), format: format.to_owned(), proposal: None, bound: None,
+        };
+        Ok(StoredSumReview {
+            tab, workspace, target, binding, cell, plan: StoredSumPlan::UpdateHwpx(approval), formula_edit: Some(formula_edit),
+        })
+    }
+
+    /// Validates the model's proposal against the current stored formula and binds its approval.
+    /// A refresh review passes through unchanged.
+    pub(crate) fn bind_agent_formula_proposal(&self, mut review: StoredSumReview) -> Result<StoredSumReview, AgentEditError> {
+        let Some(edit) = &mut review.formula_edit else { return Ok(review) };
+        let (expression, format) = edit.proposal.as_ref().ok_or(AgentEditError::InvalidReplacement)?;
+        let (precision, grouped) = number_format(format).ok_or(AgentEditError::InvalidReplacement)?;
+        if expression.len() > 64 || (*expression == edit.expression && *format == edit.format) {
+            return Err(AgentEditError::InvalidReplacement);
+        }
+        if !self.calculation_target_is_current(&review.target) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let approval = self.editor.preview_stored_direct_formula_edit(
+            review.target.version, review.cell, expression, precision, grouped,
+        ).map_err(|error| match error {
+            DocumentError::StaleVersion => AgentEditError::StaleRevision,
+            _ => AgentEditError::InvalidReplacement,
+        })?;
+        edit.bound = Some((precision, grouped));
+        review.plan = StoredSumPlan::UpdateHwpx(approval);
+        Ok(review)
     }
 
     pub(crate) fn check_agent_stored_sum(
@@ -137,10 +237,20 @@ impl Preview {
         self.check_agent_stored_sum(tab, &review)?;
         let version = review.target.version;
         let StoredSumPlan::UpdateHwpx(approval) = &review.plan else { return Err(AgentEditError::ProtectedRange) };
+        // A model proposal is applied only once it is bound to an approval for this document.
+        let edit = match &review.formula_edit {
+            None => None,
+            Some(FormulaEdit { proposal: Some((expression, _)), bound: Some(format), .. }) => Some((expression.as_str(), *format)),
+            Some(_) => return Err(AgentEditError::InvalidReplacement),
+        };
         preflight_document(
             &self.editor, version, DocumentFormat::Hwpx,
             |copy, version| {
-                let plan = copy.preview_stored_direct_formula_refresh(version, review.cell).map_err(document_error)?;
+                let plan = match edit {
+                    Some((expression, (precision, grouped))) => copy.preview_stored_direct_formula_edit(
+                        version, review.cell, expression, precision, grouped),
+                    None => copy.preview_stored_direct_formula_refresh(version, review.cell),
+                }.map_err(document_error)?;
                 if (plan.field_id(), plan.expression(), plan.stored(), plan.calculated())
                     != (approval.field_id(), approval.expression(), approval.stored(), approval.calculated())
                 {

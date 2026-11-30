@@ -3950,6 +3950,81 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
 }
 
 #[test]
+fn native_n010_fixed_value_fill_menu_cancels_applies_and_reopens_both_formats() {
+    on_test_desktop("FixedValueFill", |_| {
+        use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let menu = MenuCommand::FillTableCopies;
+        let title = "같은 값 채우기";
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let version = editor.create_document().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut version = editor.insert_table(version, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+            let table = editor.tables(version, anchor).unwrap()[0];
+            for (row, column, replacement) in [(0, 0, "결재"), (1, 0, "보류"), (1, 2, "보존")] {
+                let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let input = scratch.path().join(format!("copies-input.{ext}"));
+            let output = scratch.path().join(format!("copies-output.{ext}"));
+            let original = editor.encode_document(version, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            assert!(!edit_menu_enabled(hwnd, menu));
+            // A one-row block copies the first cell to the rest of the row.
+            click_table_cell(&window, 0, 0, false);
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert!(edit_menu_enabled(hwnd, menu));
+
+            let revision = || state.preview.borrow().paragraph_snapshot().unwrap().version.revision;
+            let count = |value| state.preview.borrow().page().unwrap().text.iter().filter(|run| run.text == value).count();
+            let before = revision();
+            answer_fill_dialog(hwnd, menu, title, IDNO.0);
+            assert_eq!(state.preview.borrow().notice(), Some("셀 채우기를 취소했습니다."));
+            assert_eq!((revision(), count("결재")), (before, 1));
+            answer_fill_dialog(hwnd, menu, title, IDYES.0);
+            assert_eq!((revision(), count("결재")), (before + 1, 3), "{ext}");
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(count("결재"), 1);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(count("결재"), 3);
+
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let filled = std::fs::read(&output).unwrap();
+            let reopened = editor.open_document(&filled).unwrap();
+            let table = editor.tables(reopened, anchor).unwrap()[0];
+            for (row, column, value) in [(0, 1, "결재"), (0, 2, "결재"), (1, 0, "보류"), (1, 1, ""), (1, 2, "보존")] {
+                let cell = CellParagraph { table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value, "{ext} {row},{column}");
+            }
+            // Repeating the same fill changes nothing.
+            click_table_cell(&window, 0, 0, false);
+            for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+                shortcut(state, hwnd, key.0, false, false);
+            }
+            let before = revision();
+            answer_fill_dialog(hwnd, menu, title, IDYES.0);
+            assert_eq!(state.preview.borrow().notice(), Some("채울 값이 기존 셀 값과 같습니다."));
+            assert_eq!(revision(), before);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+#[test]
 fn native_n010_date_grid_menu_round_trips_both_formats() {
     exercise_native_n010_grid_fill::<true>("N010DateGrid");
 }

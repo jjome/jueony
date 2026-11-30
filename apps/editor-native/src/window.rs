@@ -457,6 +457,8 @@ enum ModelCommand {
     InsertSimpleColumn,
     FormulaFill,
     StoredSum,
+    StoredFormulaEdit,
+    CopyFill,
     MonthFill,
     DateIntervalFill,
     SectionTabs,

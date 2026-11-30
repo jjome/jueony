@@ -224,7 +224,8 @@ impl OpenAiEditRequest {
             Self::MasterLine(..) => OpenAiResponses::MASTER_LINE_PROMPT,
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::FormulaFill(_) => OpenAiResponses::FORMULA_FILL_PROMPT,
-            Self::StoredSum(_) => OpenAiResponses::STORED_SUM_PROMPT,
+            Self::StoredSum(target) => target.edit_prompt().unwrap_or(OpenAiResponses::STORED_SUM_PROMPT),
+            Self::MonthFill(target) if target.is_copy_fill() => OpenAiResponses::COPY_FILL_PROMPT,
             Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
@@ -465,12 +466,17 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiMasterLine(tab, target))
                 }
+                OpenAiEditRequest::StoredSum(target) if target.edit_prompt().is_some() => provider
+                    .generate_stored_formula_edit(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|(expression, format)| ModelOutput::OpenAiStoredSum(target.with_model_proposal(expression, format))),
                 OpenAiEditRequest::StoredSum(target) => provider.generate_stored_sum(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiStoredSum(target)),
                 OpenAiEditRequest::FormulaFill(target) => provider.generate_formula_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiFormulaFill(target)),
                 OpenAiEditRequest::MonthFill(target) => {
-                    let result = if target.is_month_shortcut() {
+                    let result = if target.is_copy_fill() {
+                        provider.generate_copy_fill(request, &key, cancellation, REQUEST_TIMEOUT)
+                    } else if target.is_month_shortcut() {
                         provider.generate_month_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     } else {
                         provider.generate_date_interval_fill(request, &key, cancellation, REQUEST_TIMEOUT)

@@ -23,9 +23,15 @@ impl MonthFillTarget {
         self.month_shortcut
     }
 
+    /// A fixed-value fill shares this review: the seed text is copied unchanged.
+    pub(crate) fn is_copy_fill(&self) -> bool {
+        matches!(self.proposal.kind, TableFillKind::Copies)
+    }
+
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let describe = |values: Vec<&str>| {
             let interval = match self.proposal.kind {
+                TableFillKind::Copies => "같은 값 복사".to_owned(),
                 TableFillKind::Dates(TableDateStep::Days(1)) => "하루".to_owned(),
                 TableFillKind::Dates(TableDateStep::Days(7)) => "한 주".to_owned(),
                 TableFillKind::Dates(TableDateStep::Years(1)) => "1년".to_owned(),
@@ -82,7 +88,19 @@ impl Preview {
         {
             return Err(AgentEditError::InvalidRange);
         }
-        let kind = TableFillKind::Dates(step);
+        self.capture_agent_table_fill(tab, workspace, TableFillKind::Dates(step), month_shortcut)
+    }
+
+    /// Captures a fixed-value fill of the selected line or rectangle for Agent review.
+    pub(crate) fn capture_agent_copy_fill(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
+    ) -> Result<MonthFillTarget, AgentEditError> {
+        self.capture_agent_table_fill(tab, workspace, TableFillKind::Copies, false)
+    }
+
+    fn capture_agent_table_fill(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, kind: TableFillKind, month_shortcut: bool,
+    ) -> Result<MonthFillTarget, AgentEditError> {
         let (selection, date_grid) = self.agent_date_fill_selection().ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
@@ -143,25 +161,32 @@ impl Preview {
         self.check_agent_month_fill(tab, &target)?;
         let selection = target.proposal.selection;
         let TableFillSelection { first, through, version, page } = selection;
-        let TableFillKind::Dates(step) = target.proposal.kind else { return Err(AgentEditError::InvalidRange); };
+        let kind = target.proposal.kind;
+        if matches!(kind, TableFillKind::Integers) { return Err(AgentEditError::InvalidRange); }
         preflight_document(
             &self.editor, version, target.format,
             |copy, copy_version| {
-                let (values, edit) = if selection.is_grid() {
-                    let top_left = selection.top_left();
-                    let bottom_right = selection.bottom_right();
-                    (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
-                        .map_err(document_error)?,
-                        TableValueEdit::FillDateGrid { top_left, bottom_right, step })
-                } else {
-                    (copy.preview_table_dates(copy_version, first, through, step).map_err(document_error)?,
-                        TableValueEdit::FillDates { seed: first, through, step })
+                let (values, edit) = match kind {
+                    TableFillKind::Copies => (copy.preview_table_copies(copy_version, first, through)
+                        .map_err(document_error)?, TableValueEdit::FillCopies { first, through }),
+                    TableFillKind::Dates(step) if selection.is_grid() => {
+                        let top_left = selection.top_left();
+                        let bottom_right = selection.bottom_right();
+                        (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
+                            .map_err(document_error)?,
+                            TableValueEdit::FillDateGrid { top_left, bottom_right, step })
+                    }
+                    TableFillKind::Dates(step) => (copy.preview_table_dates(copy_version, first, through, step)
+                        .map_err(document_error)?, TableValueEdit::FillDates { seed: first, through, step }),
+                    TableFillKind::Integers => return Err(AgentEditError::InvalidRange),
                 };
                 if values != target.proposal.values {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 let receipt = copy.edit_table_values(copy_version, edit).map_err(document_error)?;
-                if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) if n == target.changed) {
+                if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) | TableValueOutcome::CopiesFilled(n)
+                    if n == target.changed)
+                {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 for ((cell, _), result) in target.targets.iter().zip(&target.proposal.values) {

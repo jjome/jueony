@@ -156,6 +156,37 @@ struct ColumnPlan {
     right: bool,
 }
 
+/// The merged owners whose width the column edit changes. The native edit lays their
+/// paragraphs out again at the new width, so only their line records may differ from the model plan.
+fn widened_owners(before: &Table, index: u16, insert: bool) -> Vec<(u16, u16)> {
+    before.cells.iter().filter(|cell| {
+        let end = cell.col + cell.col_span;
+        if insert { cell.col < index && end > index } else { cell.col_span > 1 && cell.col <= index && end > index }
+    }).map(|cell| (cell.row, cell.col)).collect()
+}
+
+/// Copies the line records of the re-laid-out owners from the edited table into the expected one.
+/// Every other paragraph field must still match the independently computed result.
+fn copy_reflowed_lines(expected: &mut Table, actual: &Table, owners: &[(u16, u16)]) -> Result<(), EditDocumentError> {
+    for &(row, column) in owners {
+        let (Some(wanted), Some(found)) = (expected.cell_index_at(row, column), actual.cell_index_at(row, column)) else {
+            return Err(EditDocumentError::EditFailed);
+        };
+        let found = &actual.cells[found];
+        let wanted = &mut expected.cells[wanted];
+        if (wanted.row, wanted.col) != (row, column) || (found.row, found.col) != (row, column)
+            || wanted.paragraphs.len() != found.paragraphs.len()
+        {
+            return Err(EditDocumentError::EditFailed);
+        }
+        for (before, after) in wanted.paragraphs.iter_mut().zip(&found.paragraphs) {
+            before.line_segs.clone_from(&after.line_segs);
+            before.source_line_seg_vertical_pos.clone_from(&after.source_line_seg_vertical_pos);
+        }
+    }
+    Ok(())
+}
+
 /// Only the table's width may change. Everything outside it keeps its place.
 fn verify_column_layout(
     core: &DocumentCore, address: TableAddress, wanted: &GridTracks, old: &LayoutState, old_frame: Rect,
@@ -274,9 +305,10 @@ impl EngineDocument {
             ))
         };
         let preserved = outside_table(&self.core)?;
-        let ColumnPlan { before, wanted, expected, selected, right, .. } = plan;
+        let ColumnPlan { before, wanted, mut expected, selected, right, .. } = plan;
+        let (rows, columns) = (expected.row_count, expected.col_count);
         let new_width = expected.common.width;
-        let expected_digest = record_digest(&expected);
+        let widened = widened_owners(&before, index, insert);
         self.atomic_edit(|core| {
             if insert {
                 core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, selected, right)
@@ -287,9 +319,12 @@ impl EngineDocument {
             let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control] else {
                 return Err(EditFailed);
             };
-            if !reseal_hwp_width(table, &before, new_width) || record_digest(table) != expected_digest
-                || outside_table(core)? != preserved
-            {
+            if !reseal_hwp_width(table, &before, new_width) {
+                return Err(EditFailed);
+            }
+            copy_reflowed_lines(&mut expected, table, &widened)?;
+            let expected_digest = record_digest(&expected);
+            if record_digest(table) != expected_digest || outside_table(core)? != preserved {
                 return Err(EditFailed);
             }
             verify_column_layout(core, address, &wanted, &old_layout, old_frame)?;
@@ -307,7 +342,7 @@ impl EngineDocument {
             }
             verify_column_layout(&reopened.core, address, &wanted, &old_layout, old_frame)
         })?;
-        Ok((expected.row_count, expected.col_count))
+        Ok((rows, columns))
     }
 
     /// HWPX keeps every surviving cell paragraph ID and gives new blank cells fresh IDs.
@@ -361,10 +396,10 @@ impl EngineDocument {
             table.delete_column(index)
         }.map_err(|_| UnsupportedContent)?;
         stamp(table)?;
-        let expected_digest = section_model_digest(&expected_section);
         let resources = document_resource_state(model);
         let derived = Arc::new(HwpxColumnIds { body: Vec::new(), cells: Vec::new(), derived: true });
         let (rows, columns) = (plan.expected.row_count, plan.expected.col_count);
+        let widened = widened_owners(&plan.before, index, insert);
         let ColumnPlan { selected, right, wanted, .. } = plan;
         self.atomic_edit(|core| {
             if insert {
@@ -376,6 +411,10 @@ impl EngineDocument {
             let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control]
                 else { return Err(EditFailed) };
             stamp(table)?;
+            let Control::Table(planned) = &mut expected_section.paragraphs[anchor.paragraph].controls[address.control]
+                else { return Err(EditFailed) };
+            copy_reflowed_lines(planned, table, &widened)?;
+            let expected_digest = section_model_digest(&expected_section);
             let verify = |core: &DocumentCore| {
                 if section_model_digest(&core.document().sections[anchor.section]) != expected_digest
                     || document_resource_state(core.document()) != resources

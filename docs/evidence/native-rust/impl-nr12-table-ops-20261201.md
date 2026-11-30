@@ -124,3 +124,56 @@
 - `apps/editor-native/src/preview.rs` — `insert_table_row`, `insert_table_column` 본문과 `TableFillKind`·채우기 미리보기·적용 분기
 - `apps/editor-native/src/agent_simple_row.rs`, `agent_empty_row_delete.rs`, `preview_month_fill_agent.rs`, `preview_table_calculation.rs`
 - `engine/rhwp-wrap/src/lib.rs`(타입 하나, 메서드 세 개), `rhwp/table_rows.rs`·`table_columns.rs`(모듈 선언), `rhwp/table_fill.rs`, `table_dates.rs`, `table_integers.rs`
+
+## 2차 구현 (통합 담당 요청 목록)
+
+각 항목 전에 `claude/native-integration-20261201`를 합쳤다. 빌드·테스트는 여전히 실행하지 않았다. 새 메뉴 ID는 2290·2291이다(2240은 1차의 같은 값 채우기). 엔진 패치 하나를 추가했으므로 통합 담당이 준비 엔진 소스를 다시 만들어야 한다.
+
+### N007 — 부분 구현
+
+| 커밋 | 사용자 동작 | 합본 실행 표적 |
+| --- | --- | --- |
+| `5a63c384e` | **HWPX 병합 표의 일반 열 추가·삭제.** 병합 셀이 격자를 정확히 채운 한 쪽 HWPX 표에서 빈 열을 넣고 지운다. 살아남는 모든 셀 문단의 XML ID를 그대로 두고, 새 빈 셀에는 기존 최대 ID 다음 값을 준다. 같은 형식 저장본을 다시 열어 구역 모델 전체와 배치가 같아야 적용한다. 이후 저장도 모델의 현재 ID로 저장하며, 나중 편집으로 ID가 없는 문단이 생기면 일반 HWPX 저장으로 돌아간다. 패키지에 바인딩되지 않은 부분(HWP5 출처 표시 포함)이 있으면 거절한다. | 래퍼 `table_columns::span_grid::tests::n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses`, `n007_span_grid_hwpx_column_refuses_an_unbound_package_part`, 편집기 `tests/native_merged_table_grid.rs::n007_column_insert_extends_title_merge_and_reverses_in_both_formats` |
+| `aad03e8b2` | **병합 표용 열 추가 AI(1646)·빈 열 삭제 AI(1652).** 병합 셀이 있는 표에서 병합되지 않은 셀을 선택하면 같은 승인·사본 검증 경로로 열을 넣거나 빈 열을 지운다. 승인 화면에 병합 유지 문구를 붙인다. 기존 A036·A038 HWP 2×2·2×3 경로가 먼저다. | Win32 `column_wire::native_openai_n007_merged_title_column_insert_and_delete`(양형식, 열 추가→빈 열 삭제→Undo 두 번), 회귀 `n007_a036_hwp_no_trailing_body_strict_preflight`, `native_openai_a038_*` |
+| `04cbe13ec` | **반복 제목과 병합이 함께 있는 표.** 반복 제목 행의 병합이 제목/본문 경계를 넘지 않으면 본문 행을 넣고 지운다. 제목 행 편집은 기존 전용 경로에 남기고, 본문은 한 행 이상 남긴다. 반복 제목 설정과 셀 제목 표시는 그대로다. | 래퍼 `table_rows::span_grid::tests::n007_span_grid_repeated_title_table_edits_body_rows_only_in_both_formats` |
+
+엔진 패치: `engine/patches/<z 175개>-n007-span-grid-cell-ids.patch`. `serializer/hwpx/mod.rs`에 `serialize_hwpx_with_bound_table_cell_ids`(셀 주소·문단 순번별 ID를 검사하고 기존 ID 고정 저장 경로를 쓰는 공개 함수)를 추가한다. 기존 함수는 건드리지 않았다. 고정 엔진 사본의 해당 파일에 `git apply --check`로만 적용 가능성을 확인했다.
+
+남은 것과 이유:
+- **다쪽 병합 표**: 병합 셀이 쪽 경계에서 잘린 조각의 배치 대조와 반복 제목 투영이 함께 필요하다. 현재 격자 판정은 한 쪽 렌더 트랙만 증명한다.
+- **병합 셀 안쪽 행 삽입으로 병합 쪼개기**: 1차 노트에 적은 항목이지만 한글은 병합 셀 안쪽에 행을 넣으면 병합을 늘린다. 이 구현도 그렇게 동작한다. 쪼개는 동작은 한글과 달라 구현하지 않는다.
+- 한글 2024 대조: **외부 환경 필요**.
+
+### N009 — 부분 구현
+
+| 커밋 | 사용자 동작 | 합본 실행 표적 |
+| --- | --- | --- |
+| `bbe1ea93e` | **AI가 저장 수식 식과 표시 형식을 제안(1918의 AI 판).** 새 메뉴 "OpenAI 선택 또는 왼쪽 셀의 저장 수식·표시 형식 변경 제안…"(2290). HWPX에서 선택 셀 또는 왼쪽 셀의 저장 수식을 잡고, 고정 문구와 **현재 수식·형식만** 보낸다. 셀 값은 보내지 않는다. 도구 `edit_stored_table_formula`는 `slot`, `expression`(40자 이하 `=SUM(`·`=AVERAGE(`), `format`(여섯 형식 중 하나)을 받는다. 응답은 문서에서 다시 계산해 승인 화면에 이전·새 수식, 형식, 값을 보이고, 사본 저장·재열기를 거쳐 한 번의 Undo로 적용한다. 같은 수식·형식이나 계산할 수 없는 식은 거절한다. 기존 갱신 AI(1845)와 같은 검토·적용 경로를 쓴다. | Win32 `stored_sum_winhttp_test::native_openai_n009_stored_sum_refresh_uses_a_local_plan`의 새 시나리오 `apply-selected`(수식 셀 자체 선택), `apply-average`(AVERAGE 갱신), `edit`(AI 제안 AVERAGE·소수 한 자리 → 21.0 저장·재열기·Undo/Redo) |
+
+남은 것과 이유:
+- 일반 HWP 저장 수식 편집과 여러 쪽 표는 기존 보호를 유지한다.
+- 실제 OpenAI 응답 품질: **외부 환경 필요**(실계정).
+- 한글 2024 계산 결과 대조: **외부 환경 필요**.
+
+### N010 — 부분 구현
+
+| 커밋 | 사용자 동작 | 합본 실행 표적 |
+| --- | --- | --- |
+| `d63493ed1` | **같은 값 채우기 AI.** 새 메뉴 "OpenAI 선택 표의 같은 값 채우기 제안…"(2291). 기준 셀 글자를 보내지 않고 고정 문구만 보낸다. 날짜 채우기 AI와 같은 검토 화면(간격 "같은 값 복사")·사본 검증·단일 Undo로 적용한다. **Win32 시험** 세 개를 추가했다. | Win32 `window_tabs_test::native_n010_fixed_value_fill_menu_cancels_applies_and_reopens_both_formats`(수동 메뉴 취소·적용·Undo/Redo·재열기·반복 무변경), `column_wire::native_openai_n010_copy_fill_applies_the_reviewed_values_in_both_formats`(AI 취소·적용·재열기), `column_wire::native_openai_n010_month_fill_beside_a_merged_title_in_both_formats`(병합 제목 아래 2×3 날짜 AI 채우기·병합 영역 불변·Undo) |
+
+남은 것과 이유:
+- **중첩 표 채우기**: 채우기 선택(`table_fill_selection`)과 엔진 계획이 최상위 본문 표만 다룬다. 중첩 표 주소(`NestedTableAddress`)로 날짜·정수·같은 값을 계획하고 쓰는 엔진 포트와 선택 경로가 새로 필요하다. 중첩 표 편집 영역은 N006 세션과 겹친다.
+- **병합 대표 셀을 기준·대상으로 하는 채우기**: 한 줄 선택이 병합 셀의 여러 칸을 지날 때 값 배치 규칙(한 번만 쓸지, 칸 수만큼 건너뛸지)을 먼저 정해야 한다. 지금은 병합 셀이 끼면 바꾸지 않고 거절한다.
+- 한글 2024 대조: **외부 환경 필요**.
+
+### 2차에서 겹칠 수 있는 공유 파일
+
+- `apps/editor-native/src/window.rs`(`ModelCommand`에 `StoredFormulaEdit`, `CopyFill`), `window_model_requests.rs`(명령 목록 세 곳과 요청 분기 두 곳), `window_menu_dispatch.rs`(두 줄), `document_menu.rs`(명령 두 개·항목 두 줄)
+- `apps/editor-native/src/model_job.rs`(프롬프트·응답 분기), `model_runtime/openai_bookmark.rs`(도구 두 개), `agent_edit_controller.rs`(`prepare_stored_sum` 한 줄)
+- `apps/editor-native/src/preview_table_calculation.rs`, `preview_month_fill_agent.rs`, `agent_simple_column.rs`, `agent_empty_column_delete.rs`
+- 시험 파일: `window_agent_simple_column_wire_test.rs`, `window_agent_stored_sum_winhttp_test.rs`, `window_tabs_test.rs`(새 함수 하나)
+- 엔진: `rhwp/table_columns.rs`(`HwpxColumnIds`의 `derived`), `rhwp/table_columns/span_grid.rs`, `rhwp/table_rows/span_grid.rs`, `rhwp/table_fill.rs`, `engine/patches/`의 새 패치
+
+### 2차 수정: HWP 병합 표 열 삽입의 EditFailed
+
+통합 담당이 `0a98896ef`에서 래퍼 `n007_span_grid_hwp_column_insert_extends_title_merge_and_reverses`가 `Err(EditFailed)`로 실패함을 알렸다. 새 엔진 패치와는 무관하다(HWP 경로는 일반 HWP 저장을 쓴다). 원인은 고정 엔진의 `insert_table_column_native`·`delete_table_column_native`가 너비가 바뀐 병합 대표 셀(이 시험의 제목 셀)의 문단을 새 너비로 다시 조판해 줄 기록(`line_segs`, `source_line_seg_vertical_pos`)을 바꾸는데, 독립 계획(`Table::insert_column`)에는 그 변경이 없어 셀 다이제스트가 달랐던 것이다. 이제 HWP·HWPX 두 경로 모두 편집 직후 너비가 바뀐 병합 대표 셀의 줄 기록만 실제 결과에서 계획으로 옮기고, 나머지 모든 필드는 그대로 대조한다. 기존 `apply_table_geometry`의 다시 조판한 셀 처리와 같은 규칙이다. 같은 시험과 HWPX 열 시험, 편집기 `n007_column_insert_extends_title_merge_and_reverses_in_both_formats`를 다시 실행하면 된다.

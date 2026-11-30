@@ -265,6 +265,10 @@ impl DraftRecovery {
 
 /// Whether the engine marks the last of `paragraphs` paragraphs of `item` as a supported edit target.
 pub fn story_item_supported(item: &crate::PageTextBox, paragraphs: usize) -> bool {
+    // Captioned boxes carry their own count; the plain flags stay unset for them.
+    if paragraphs >= 2 && item.captioned_story_paragraphs == Some(paragraphs) {
+        return true;
+    }
     match paragraphs {
         2 => item.restorable_second_paragraph,
         3 => item.restorable_middle_paragraph,

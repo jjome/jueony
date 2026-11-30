@@ -8,6 +8,10 @@ use jueony_editor_native::{
 
 /// Whether the engine marks the last of `paragraphs` paragraphs as the supported edit target.
 fn story_item_supported(item: &PageTextBox, paragraphs: usize) -> bool {
+    // Captioned boxes carry their own count; the plain flags stay unset for them.
+    if paragraphs >= 2 && item.captioned_story_paragraphs == Some(paragraphs) {
+        return true;
+    }
     match paragraphs {
         2 => item.restorable_second_paragraph,
         3 => item.restorable_middle_paragraph,
@@ -200,6 +204,78 @@ mod tests {
 
     fn two_paragraph_fixture(second: &str) -> Vec<u8> {
         story_fixture(&[plain_runs(second)])
+    }
+
+    /// The story of [`story_fixture`] in a text box that also has a bottom caption.
+    fn captioned_story_fixture(added: &[String]) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let source = story_fixture(added);
+        let mut input = zip::ZipArchive::new(Cursor::new(source.as_slice())).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let at = {
+                    let document = roxmltree::Document::parse(&xml).unwrap();
+                    let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
+                    let rectangle = drawing.parent().filter(|node| node.tag_name().name() == "rect").unwrap();
+                    rectangle.children().find(|node| node.tag_name().name() == "shapeComment").unwrap().range().start
+                };
+                xml.insert_str(at, r#"<hp:caption side="BOTTOM" fullSz="0" width="9000" gap="850" lastWidth="9000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>글상자 캡션</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#);
+                output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                output.raw_copy_file(entry).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn captioned_two_paragraph_text_box_view_and_draft_restore_in_both_formats() {
+        let fixture = captioned_story_fixture(&[plain_runs("나😀끝")]);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("captioned.{extension}"));
+            let drafts = scratch.path().join("drafts");
+            std::fs::create_dir(&drafts).unwrap();
+            let mut writer = jueony_editor_native::open();
+            let seed = writer.open_document(&fixture).unwrap();
+            let bytes = writer.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let item = {
+                let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("{format:?}: one text box") };
+                *item
+            };
+            assert_eq!(item.captioned_story_paragraphs, Some(2), "{format:?} {item:?}");
+            assert!(!item.restorable_second_paragraph, "{format:?}");
+            let center = (item.bounds.x + item.bounds.width / 2.0, item.bounds.y + item.bounds.height / 4.0);
+            assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{format:?}");
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.paragraph, capture.original.as_str()), (1, "나😀끝"), "{format:?}");
+            assert!(preview.saved_text_box_view_matches(&capture), "{format:?}");
+            assert_eq!(preview.selected_text_box_paragraphs().map(|(_, text)| text).as_deref(), Some("가😀다\r\n나😀끝"));
+            let owner = capture.owner();
+
+            assert_eq!(preview.apply_selected_text_box_text(capture, "나😀끝!"), Ok(true), "{format:?}");
+            let range = (0, "나😀".len());
+            preview.remember_draft_text_box(owner, range);
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            assert_eq!(snapshot.text_box_selection().and_then(|selection| selection.restore_story(owner, &["가😀다", "나😀끝!"])),
+                Some(range), "{format:?}");
+            let store = DraftRecovery::open(&drafts).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let mut restored = Preview::new().unwrap();
+            restored.restore_untitled(&DraftRecovery::open(&drafts).unwrap().read(&id).unwrap().unwrap()).unwrap();
+            let capture = restored.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.owner(), capture.original.as_str()), (owner, "나😀끝!"), "{format:?}");
+            assert_eq!(restored.draft_text_box_range(&capture), Some(range), "{format:?}");
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
+        }
     }
 
     /// `object-stories.hwpx` holds one direct text box with the paragraph "가😀다".

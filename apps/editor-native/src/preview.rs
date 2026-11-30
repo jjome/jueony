@@ -1531,12 +1531,14 @@ impl Preview {
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
             let (Some(item), None) = (matching.next(), matching.next()) else { return false; };
-            match captured.paragraph {
+            let plain = match captured.paragraph {
                 1 => item.restorable_second_paragraph,
                 2 => item.restorable_middle_paragraph,
                 3..=15 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
                 _ => false,
-            }
+            };
+            plain || ((1..=15).contains(&captured.paragraph)
+                && item.captioned_story_paragraphs == captured.paragraph.checked_add(1))
         })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
@@ -1546,12 +1548,13 @@ impl Preview {
         let page = self.page()?;
         let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
         let item = matching.next()?;
-        if matching.next().is_some() || !match capture.paragraph {
+        if matching.next().is_some() || !(match capture.paragraph {
             1 => item.restorable_second_paragraph,
             2 => item.restorable_middle_paragraph,
             3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
             _ => false,
-        } {
+        } || ((1..=15).contains(&capture.paragraph)
+            && item.captioned_story_paragraphs == capture.paragraph.checked_add(1))) {
             return None;
         }
         let mut displayed = String::new();

@@ -933,6 +933,8 @@ pub struct PageTextBox {
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
     pub restorable_plain_paragraph_count: Option<usize>,
+    /// Two to sixteen paragraphs of a captioned direct text box story; see the engine flag.
+    pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
 }
 

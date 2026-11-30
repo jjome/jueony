@@ -953,6 +953,9 @@ pub struct PageTextBox {
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
     pub restorable_plain_paragraph_count: Option<usize>,
+    /// Paragraph count of a captioned, unrotated direct text box story whose last paragraph
+    /// is a supported edit target; two to sixteen paragraphs.
+    pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
 }
 

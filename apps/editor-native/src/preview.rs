@@ -220,8 +220,9 @@ pub struct Preview {
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
     /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
     cell_text_box_draft: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress, DraftTextBoxSelection)>,
-    /// N015 click points and hits of text-bearing children in one direct group.
-    group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
+    /// N015 click points and hits of text-bearing children in one direct group, including
+    /// children of a group one level below it.
+    group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::GroupTextHit)>)>,
     /// N014·G091 the group child edited last, published with unsaved recovery drafts.
     group_draft: Option<group_draft::GroupDraft>,
     restored_group_child: Option<(DocumentVersion, u32, jueony_editor_native::PageRect)>,

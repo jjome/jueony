@@ -39,7 +39,6 @@ use super::WindowState;
 use crate::{
     document_tabs::DocumentTabId,
     model_job::google_account::institution_policy_configured,
-    profile_directory::{ProfileArea, ProfileDirectory},
 };
 
 const LINK_TIMER: usize = 0x4E32_3024;
@@ -161,14 +160,6 @@ fn launch_default_browser(owner: HWND, url: &str) -> bool {
     launched > 32
 }
 
-fn open_account_store(create: bool) -> Result<Option<(PathBuf, GoogleAccountStore)>, Box<dyn std::error::Error>> {
-    let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
-    let directory = if create { Some(location.ensure()?) } else { location.existing()? };
-    let Some(directory) = directory else { return Ok(None) };
-    let store = GoogleAccountStore::open(&directory)?;
-    Ok(Some((directory, store)))
-}
-
 fn save_connection(
     directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, record: &GoogleAccountRecord,
 ) -> Result<bool, GoogleAccountError> {
@@ -276,7 +267,7 @@ impl WindowState {
         if self.google_account_scope(hwnd).as_ref() != Some(&scope) {
             return self.set_notice(hwnd, "확인하는 동안 탭이나 업무가 바뀌어 Google 계정 연결을 시작하지 않았습니다.");
         }
-        let (directory, seen) = match open_account_store(true) {
+        let (directory, seen) = match crate::credential_session::open_google_account_store(true) {
             Ok(Some((directory, store))) => match store.fingerprint(registration.slot()) {
                 Ok(seen) => (directory, seen),
                 Err(error) => return self.set_notice(hwnd, GoogleAccountError::from(error).to_string()),
@@ -325,7 +316,7 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let slot = registration.slot();
-        let (directory, store) = match open_account_store(false) {
+        let (directory, store) = match crate::credential_session::open_google_account_store(false) {
             Ok(Some(opened)) => opened,
             Ok(None) => return self.set_notice(hwnd, NOT_CONNECTED),
             Err(error) => return self.set_notice(hwnd, error.to_string()),

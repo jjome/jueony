@@ -3,6 +3,7 @@
 //! routes are replaced by a local stand-in, so no request leaves the computer.
 use super::*;
 use crate::model_job::load_saved_key;
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use jueony_editor_native::{
     model_runtime::{
         ProviderId,

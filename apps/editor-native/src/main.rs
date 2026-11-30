@@ -15,6 +15,8 @@ mod clipboard;
 #[cfg(windows)]
 mod comparison_text;
 #[cfg(windows)]
+mod credential_session;
+#[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;

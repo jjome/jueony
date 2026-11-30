@@ -853,41 +853,21 @@ impl Host {
     pub(crate) fn body_line_range(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<std::ops::Range<usize>> {
-        self.current_document(version).ok()?.engine_document().body_line_range(page, rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        })
+        RhwpWrap::body_line_range(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]
     pub(crate) fn visible_body_line_end(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<(std::ops::Range<usize>, Option<crate::BodyCaretRect>)> {
-        let (range, caret) = self.current_document(version).ok()?.engine_document().visible_body_line_end(
-            page, rhwp_wrap::TextPosition {
-                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-                byte: at.byte,
-            },
-        )?;
-        Some((range, caret.map(|caret| crate::BodyCaretRect {
-            page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height,
-        })))
+        RhwpWrap::visible_body_line_end(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]
     pub(crate) fn viewport_body_line(
         &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
     ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
-        let [x, y, width, height] = viewport;
-        let (target, start, affinity) = self.current_document(version).ok()?.engine_document()
-            .viewport_body_line(page, rhwp_wrap::Rect { x, y, width, height }, end)?;
-        let at = TextPosition {
-            paragraph: Paragraph { section: target.paragraph.section, index: target.paragraph.paragraph },
-            byte: target.byte,
-        };
-        Some((at, start, affinity.map(|caret| crate::BodyCaretRect {
-            page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height,
-        })))
+        RhwpWrap::viewport_body_line(self.current_document(version).ok()?.engine_document(), page, viewport, end)
     }
 
     pub(crate) fn body_span_fragments(

@@ -172,6 +172,31 @@ impl RhwpWrap {
     }
 }
 
+#[cfg(windows)]
+impl RhwpWrap {
+    /// UTF-8 byte range of the laid-out body line that holds the position on this page.
+    pub(crate) fn body_line_range(document: &Document, page: u32, at: TextPosition) -> Option<Range<usize>> {
+        document.body_line_range(page, engine_position(at))
+    }
+
+    /// The visible source line and its wrapped trailing caret, when the layout verifies it.
+    pub(crate) fn visible_body_line_end(
+        document: &Document, page: u32, at: TextPosition,
+    ) -> Option<(Range<usize>, Option<BodyCaretRect>)> {
+        let (range, caret) = document.visible_body_line_end(page, engine_position(at))?;
+        Some((range, caret.map(app_caret)))
+    }
+
+    /// First or last complete ordinary body line inside a page-local viewport of x, y, width and height.
+    pub(crate) fn viewport_body_line(
+        document: &Document, page: u32, viewport: [f64; 4], end: bool,
+    ) -> Option<(TextPosition, usize, Option<BodyCaretRect>)> {
+        let [x, y, width, height] = viewport;
+        let (target, start, affinity) = document.viewport_body_line(page, rhwp_wrap::Rect { x, y, width, height }, end)?;
+        Some((app_position(target), start, affinity.map(app_caret)))
+    }
+}
+
 impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {

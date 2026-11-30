@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, IsChild, IsWindow, KillTimer, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MessageBoxW, PostMessageW, SetTimer,
 };
 use windows::core::{PCWSTR, w};
-use jueony_editor_native::workspaces::{ActivityRecordScope, ActivityRunId, AgentRunActivity, WorkspaceStore};
+use jueony_editor_native::workspaces::{ActivityRecordScope, ActivityRunId, AgentRunActivity};
 
 use super::window_agent_review::AGENT_APPLY_MESSAGE;
 use super::{ModelPreferences, WindowState, load_window_model_key, read_range_policy_snapshot, workspace_session_fixture};

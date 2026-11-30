@@ -139,3 +139,13 @@ pub(crate) fn save_calendar_format(
     profile.ensure().ok().and_then(|directory| ViewPreferencesStore::open(&directory).ok())
         .is_some_and(|store| store.save_calendar_format(format).is_ok())
 }
+
+/// The common snippet store and the revision a snippet dialog saves over.
+pub(crate) fn common_snippets(profile: &ProfileDirectory) -> Option<(
+    std::path::PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::CommonSnippetSetting,
+)> {
+    let directory = profile.ensure().ok()?;
+    let store = ViewPreferencesStore::open(&directory).ok()?;
+    let expected = store.load_common_snippets().ok()?;
+    Some((directory, store, expected))
+}

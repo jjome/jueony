@@ -117,6 +117,72 @@ pub enum CharacterStyleRange {
     NestedCell(NestedCellRange),
 }
 
+/// Whether the text that stores a character style's shape can be attributed
+/// to that style alone. HWP and HWPX keep no style ID on a run: the stored
+/// character-shape ID is the only durable link to the definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CharacterStyleOwnership {
+    /// No other style declares the shape. Direct formatting never resolves to
+    /// a shape that a character style declares, so every run that stores it
+    /// belongs to this style.
+    Owned,
+    /// These other style definitions declare the same shape. Their text and
+    /// this style's text cannot be told apart.
+    SharedWithStyles(Vec<u8>),
+    /// A numbering head or bullet draws with the same shape.
+    ReferencedByResources,
+}
+
+/// One stretch of text that stores the shape declared by a character style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterStyleLinkedRange {
+    /// The body paragraph, or the body paragraph that anchors the table.
+    pub anchor: BodyParagraph,
+    pub in_table: bool,
+    /// UTF-8 bytes in the paragraph that holds the text.
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
+/// The stored link between a named character style and the text using it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterStyleLink {
+    /// The character-shape record ID the style declares.
+    pub shape: u16,
+    /// Identity of the declaration and its shape content. A definition edit
+    /// must present the value read from the current document.
+    pub definition: [u8; 32],
+    pub ownership: CharacterStyleOwnership,
+    /// Text in body paragraphs and table cells that a definition edit moves.
+    pub linked: Vec<CharacterStyleLinkedRange>,
+    /// Stored references a definition edit cannot move: other stories such as
+    /// headers, notes and text boxes, and positions that hold no text.
+    pub other_references: usize,
+}
+
+/// Properties to change in a character style definition. `None` keeps the value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CharacterStyleDefinitionChange {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    /// Turns the bottom underline on or off. Its colour and line shape stay.
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
+    /// Size in hundredths of a point, from 100 through 20000.
+    pub size: Option<i32>,
+    /// Text colour as red, green and blue.
+    pub text_color: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterStyleDefinitionEdit {
+    pub changed: bool,
+    /// The character-shape record the style declares after the edit.
+    pub shape: u16,
+    /// Linked text ranges that received the new definition.
+    pub ranges: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CellSearchFragment {
     pub page_index: u32,
@@ -2028,6 +2094,30 @@ impl Document {
         &mut self, range: CharacterStyleRange, style: u8,
     ) -> Result<bool, EditDocumentError> {
         self.inner.apply_character_style(range, style)
+    }
+
+    /// Reads whether a named character style owns its stored shape and which
+    /// text ranges store that shape.
+    pub fn character_style_link(&self, style: u8) -> Result<CharacterStyleLink, EditDocumentError> {
+        self.inner.character_style_link(style)
+    }
+
+    /// Gives a character style its own copy of the shape it declares, so later
+    /// applications are linked to this style alone. Text that already stores
+    /// the previous shape is left as it is.
+    pub fn dedicate_character_style_shape(
+        &mut self, style: u8, definition: [u8; 32],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.dedicate_character_style_shape(style, definition)
+    }
+
+    /// Changes an owned character style definition and moves its linked text
+    /// to the new definition in one edit. Shared or externally referenced
+    /// definitions and a stale `definition` identity are refused unchanged.
+    pub fn set_character_style_definition(
+        &mut self, style: u8, definition: [u8; 32], change: CharacterStyleDefinitionChange,
+    ) -> Result<CharacterStyleDefinitionEdit, EditDocumentError> {
+        self.inner.set_character_style_definition(style, definition, change)
     }
 
     /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.

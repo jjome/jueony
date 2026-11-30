@@ -744,14 +744,7 @@ impl Host {
     pub(crate) fn body_span_clipboard_text(
         &self, version: DocumentVersion, start: TextPosition, end: TextPosition, cut: bool,
     ) -> Result<String, DocumentError> {
-        let position = |at: TextPosition| rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        };
-        let document = self.current_document(version)?.document();
-        let result = if cut { document.body_span_cut_text(position(start), position(end)) }
-            else { document.body_span_plain_text(position(start), position(end)) };
-        result.map_err(crate::adapters::edit_error)
+        RhwpWrap::body_span_text(self.current_document(version)?.document(), start, end, cut)
     }
 
     pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
@@ -773,14 +766,7 @@ impl Host {
     pub(crate) fn read_body_section_projection(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
-        let at = |position: TextPosition| rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: position.paragraph.section, paragraph: position.paragraph.index },
-            byte: position.byte,
-        };
-        let read = self.current_document(version)?.document().read_body_section_span(at(start), at(end))
-            .map_err(crate::adapters::edit_error)?;
-        let fragments = read.fragments(page).map_err(crate::adapters::edit_error)?;
-        Ok((read.plain_text(), fragments.into_iter().map(crate::adapters::app_search_fragment).collect()))
+        RhwpWrap::read_body_section_projection(self.current_document(version)?.document(), page, start, end)
     }
 
     pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<crate::model::ComparisonSourceTable<'_>>, DocumentError> {

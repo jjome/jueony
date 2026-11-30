@@ -153,6 +153,26 @@ fn png_page_error(error: EditDocumentError) -> DocumentError {
 }
 
 impl RhwpWrap {
+    /// Plain text of an ordered body span. The cut form also requires that one edit can join the range.
+    pub(crate) fn body_span_text(
+        document: &Document, start: TextPosition, end: TextPosition, cut: bool,
+    ) -> Result<String, DocumentError> {
+        let (start, end) = (engine_position(start), engine_position(end));
+        let text = if cut { document.body_span_cut_text(start, end) } else { document.body_span_plain_text(start, end) };
+        text.map_err(edit_error)
+    }
+
+    /// Read-only text and highlight fragments for ordered endpoints in different sections.
+    pub(crate) fn read_body_section_projection(
+        document: &Document, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
+        let read = document.read_body_section_span(engine_position(start), engine_position(end)).map_err(edit_error)?;
+        let fragments = read.fragments(page).map_err(edit_error)?;
+        Ok((read.plain_text(), fragments.into_iter().map(app_search_fragment).collect()))
+    }
+}
+
+impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
         rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)

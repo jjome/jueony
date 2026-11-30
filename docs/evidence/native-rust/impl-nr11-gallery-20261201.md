@@ -447,3 +447,67 @@ nr11-style-defs 노트가 넘긴 질문이다. 거절 대상은 `g038_refuses_op
 - **N012 Agent 경로**: nr21-agent-loop 담당 파일이다.
 - **한글 2024 대조**: 외부 환경 필요
 - **번호·글머리표 분리의 실창 시험**: 공개 API로는 번호 머리나 글머리표가 글자 스타일 레코드를 가리키는 문서를 만들 수 없다. 그래서 래퍼 시험만 있다.
+
+## 5차 (2026-12-01) · G038 HWP 바탕쪽 엔진 변경
+
+통합 담당의 5차 지시로 4차에 남긴 'HWP 바탕쪽'을 엔진 패치, 래퍼 검증, 시험으로 구현했다. 시작 전에 `claude/native-integration-20261201`(`92963ad0e`)을 합쳤다. 엔진 원본은 통합 worktree의 준비된 원본(`.claude/worktrees/integration/build/rhwp-wrap/pinned-rhwp`)을 읽기만 했다. 빌드·시험은 실행하지 않았다. 다만 패치 형식은 확인했다: 스크래치의 LF 사본과 CRLF 사본 모두에 `git apply --check --whitespace=error-all`이 통과했고, 적용 결과가 수정본과 같았고, 역적용 확인도 통과했다.
+
+| 단계 | 상태 | 커밋 |
+| --- | --- | --- |
+| 엔진 패치 | 작성 · 미검증 | `d26cdec04` |
+| 래퍼 검증 | 구현 완료 · 미검증 | `b2754cdd4` |
+| 앱 공개 API 시험 | 작성 · 미검증 | `864870314` |
+
+### 문제
+
+HWP에서 연 바탕쪽은 `SectionDef.extra_child_records`에 원시 목록(최상위 `LIST_HEADER`와 그 문단 레코드)으로 남는다. 파서는 같은 레코드에서 `master_pages` 모델을 읽는다. 그런데 HWP 기록기(`serializer/control.rs`의 `serialize_section_def`)는 원시 목록이 있으면 그대로 쓰고 모델을 쓰지 않는다. 그래서 바탕쪽 모델 변경이 파일에 실리지 않았다. G038 이동은 저장 대조에서 이를 발견해 거절했다. 엔진의 스타일 삭제·순서 재배치(`style_references.rs`)도 바탕쪽 모델을 고치지만 같은 이유로 HWP 파일에 실리지 않았다.
+
+### 엔진 패치
+
+패치 이름은 z 231개 + `-g038-hwp-master.patch`다. `-g038-hwp-master-pages.patch`로 하면 파일 이름이 259자가 되어 Windows 이름 길이 한도(255자)를 넘는다. 그래서 줄였다. 이름은 253자이고 정렬상 z 230개(nr16) 뒤, z 233개(nr23-rect-fill) 앞이다. 뒤 패치는 `shape.rs`만 고치므로 겹치지 않는다. 형식은 `a/src/...`·`b/src/...`이고 LF이며 줄 끝 공백이 없다. 빈 원본 줄의 문맥은 공백 하나로, `.gitattributes`가 허용하는 형식이다.
+
+엔진의 기존 raw 봉인 계약(구역 `SectionSeal`, 컨트롤 하위 raw 봉인)을 바탕쪽 원시 목록에 그대로 적용했다.
+
+- `src/model/document.rs`: `SectionDef.raw_master_pages_seal: Option<[u8; 32]>`를 추가했다. `#[serde(skip)]`라 구역 모델 다이제스트에 실리지 않는다. 엔진 안의 `SectionDef` 리터럴 49곳은 모두 `..Default::default()`를 써서 컴파일에 영향이 없음을 확인했다.
+- `src/model/raw_provenance.rs`
+  - `seal_body_raw_provenance`(로드 픽스업과 첫 paginate 뒤 호출)가 구역의 `section_def`와 첫 문단의 `Control::SectionDef` 사본을 봉인한다.
+  - `SectionDef::seal_raw_master_pages`: 최상위 `LIST_HEADER` 수와 확장이 아닌 바탕쪽 수가 같을 때만 `record_digest(&master_pages)`로 봉인한다. 영역 0×0 목록(파서가 건너뛰는 메모 상자)이나 확장 바탕쪽이 섞이면 봉인하지 않으며, 종전대로 원시를 쓴다.
+  - `raw_master_pages_start`: 원시 목록 시작 위치
+  - `stale_raw_master_pages_start`: 봉인과 현재 모델이 다를 때만 그 위치를 준다.
+  - 엔진 시험 `jueony_g038_master_page_raw_seal_follows_the_model`: 무변경, 모델 변경, 0×0 목록, HWPX 출처를 확인한다.
+- `src/serializer/body_text.rs`: 구역을 모델에서 다시 쓸 때 첫 문단의 구역 정의가 stale이면 그 원시 목록을 뺀 사본으로 쓴다(`without_stale_master_page_lists`). 그러면 기존 `serialize_section_def`가 모델에서 바탕쪽을 만든다. 원시 목록 앞의 다른 레코드는 그대로 쓴다. 목록 머리의 문단 수가 모델과 다르면 그 머리도 모델에서 다시 만든다.
+
+엔진 자체 바탕쪽 편집(`master_pages.rs`)이 원시 목록을 지우는 방식과 같은 경계(최상위 목록과 그 하위 레코드)를 쓴다. 이 방식은 기록 경로에서 판정하고 모델을 바꾸지 않는다. 원본 바탕쪽을 바꾸지 않은 문서는 봉인이 맞으므로 원시 바이트를 그대로 쓴다.
+
+### 래퍼 (`style_order_all.rs`)
+
+- **저장 대조.** 이동한 HWP 바탕쪽은 모델에서 새로 기록되므로, 저장본 대조의 구역 다이제스트에서 봉인된 바탕쪽의 원시 목록만 뺀다(`comparable_section_digest`). 바탕쪽 모델(문단·스타일 ID·원문)은 다이제스트에 남아 계획과 같아야 한다.
+- **원시 목록 재현 확인.** 바탕쪽 참조가 바뀌는 HWP 이동이면, 저장·재열기한 기준 문서의 봉인을 일부러 어긋나게 해 모델에서 다시 쓴다. 다시 연 원시 목록이 기준 문서의 원시 목록과 바이트까지 같아야 한다(`master_page_references_change`, `force_master_page_rewrite`, `raw_master_lists`). 모델이 원시 목록의 모든 내용을 담는다는 확인이며, 다르면 이동 전에 거절한다. 한컴 원본처럼 모델이 다 담지 못하는 바탕쪽은 종전처럼 거절된다. 손실이 생기는 방향으로는 열리지 않는다.
+- 같은 문서에서 두 번째 이동도 된다. 확인 기준이 현재 문서를 저장·재열기한 사본이기 때문이다.
+
+### 시험
+
+- 엔진: `model::raw_provenance::tests::jueony_g038_master_page_raw_seal_follows_the_model`
+- 래퍼: `rhwp::style_order_all::tests::g038_hwp_master_page_references_reach_the_file`
+  - 시료 만들기: 엔진의 바탕쪽 편집(`set_master_page_text_native`)으로 바탕쪽을 만들고 그 문단을 뒤 스타일로 지정한다. HWP로 저장해 다시 열면 봉인된 원시 목록이 생긴다.
+  - HWP·HWPX에서 확인한다(봉인은 HWP에만 있음).
+    - 이동 `Ok(true)`
+    - 재열기 뒤 바탕쪽 스타일 ID가 이동 결과다(파일 반영)
+    - 선언 교환
+    - 되돌리는 두 번째 이동
+    - 원시 목록 바이트가 원래와 같다
+    - 체크포인트 복원으로 원래 바이트
+- 앱: `apps/editor-native/tests/g038_hwp_master_page_style_order.rs`(Windows)
+  - 시료 만들기: 공개 API로 스타일 두 개와 공용 바탕쪽 글(`set_section_master_line`)을 만든다. HWPX의 `Contents/masterpage*.xml`에서 바탕쪽 문단을 뒤 스타일로 바꾼 뒤 HWP 파일로 저장해 연다.
+  - 확인
+    - `move_paragraph_style` 뒤 저장한 HWP의 바탕쪽 스타일 ID(HWPX 투영으로 읽음)
+    - 바탕쪽 글, 선언 교환
+    - 두 번째 이동
+    - Undo 두 단계 뒤 원래 바이트, 연 파일 불변
+- 회귀: 래퍼·앱의 `g038_*` 전부, HWP 원시 바이트 보존 관련 엔진 시험(`raw_provenance`, `serializer::body_text`)
+
+### 남은 것과 위험
+
+- 이제 엔진의 다른 바탕쪽 모델 변경도 HWP 파일에 실린다. 스타일 삭제·순서 재배치나 로드 뒤 다시 paginate하며 바탕쪽 모델이 바뀌는 경우가 그렇다. 그때 그 바탕쪽은 원시 바이트 대신 모델 기록이 되며, 이전에는 변경이 조용히 사라지던 곳이다. 모델이 담지 못한 원시 내용이 있으면 이 경로에서 빠질 수 있다. G038 이동은 위의 재현 확인으로 막지만, 엔진의 다른 명령은 확인하지 않는다. 통합 실행에서 HWP 바탕쪽 왕복 시험을 함께 봐 주기 바란다.
+- 확장 바탕쪽(구역 끝 목록, 확장 플래그)과 0×0 목록이 섞인 구역 정의는 봉인하지 않는다. 그 바탕쪽 참조가 바뀌는 이동은 종전대로 거절된다.
+- 한컴 원본 HWP 바탕쪽의 재현 확인 통과 여부는 실제 문서로만 알 수 있다(외부 시료 필요).

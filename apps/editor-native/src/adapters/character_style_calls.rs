@@ -32,4 +32,17 @@ impl RhwpWrap {
         });
         document.import_owned_portable_character_style(&style, saved_format).map_err(edit_error)
     }
+
+    /// N011: imports a checked portable package, building the shapes the target lacks.
+    #[cfg(windows)]
+    pub(crate) fn import_portable_styles_constructing(
+        document: &mut Document, styles: &crate::model::PortableStyles, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        let package = engine_calls::engine_portable_styles(styles);
+        let saved_format = saved_format.map(|format| match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        });
+        document.import_portable_styles_constructing(&package, saved_format).map_err(edit_error)
+    }
 }

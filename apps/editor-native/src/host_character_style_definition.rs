@@ -65,6 +65,22 @@ impl Host {
         self.editing.import_owned_portable_character_style(document, version, &styles, saved_format)
     }
 
+    /// N011: reads a portable v1 style file and imports it, building the
+    /// paragraph and character shapes the document lacks.
+    #[cfg(windows)]
+    pub(crate) fn import_portable_styles_constructing(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.current_document(version)?;
+        let (_package_hold, styles) = crate::workspaces::hold_portable_styles(
+            source, crate::workspaces::PortableStyleScope::AllSupported,
+        ).map_err(|_| DocumentError::Unsupported)?;
+        let _source_hold = self.hold_bound_source(version)?;
+        let saved_format = self.files.get(&version.document).map(FileBinding::format);
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_portable_styles_constructing(document, version, &styles, saved_format)
+    }
+
     /// Holds a bound file while the edit runs, like the style rename command.
     #[cfg(windows)]
     fn hold_bound_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {

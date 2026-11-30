@@ -17,6 +17,9 @@ type Formats = (DocumentFormat, DocumentFormat);
 // N012: created and imported character styles that start with their own record.
 #[path = "owned_character_style.rs"]
 mod owned_character_style;
+// N011: portable v1 packages whose shapes the target lacks.
+#[path = "portable_construction.rs"]
+mod portable_construction;
 
 /// Record counts of the target before any resource was appended.
 struct OriginalCounts {
@@ -288,14 +291,32 @@ impl EngineDocument {
             char_shape_id,
             lock_form: false,
         };
-        planned.styles.push(added.clone());
+        let _ = failed;
+        self.install_copied_styles(planned, original, vec![added], format)
+    }
+
+    /// Appends the resources planned after `original` and the given styles in
+    /// one edit, then saves and reopens a copy in `format` and compares every
+    /// appended record. Returns the ID of the first added style.
+    pub(super) fn install_copied_styles(
+        &mut self, mut planned: DocInfo, original: OriginalCounts, added: Vec<Style>, format: DocumentFormat,
+    ) -> Result<u8, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let document = self.core.document();
+        if added.is_empty() || !doc_info_can_rebuild(document) || document.layout_profile().hwp3_native_layout() {
+            return Err(unsupported);
+        }
+        let id = u8::try_from(document.doc_info.styles.len()).map_err(|_| unsupported)?;
+        u8::try_from(document.doc_info.styles.len() + added.len() - 1).map_err(|_| unsupported)?;
+        planned.styles.extend(added.iter().cloned());
         planned.raw_stream_dirty = true;
         let expected = document_resource_state_with_doc_info(document, &planned);
         let sections = other_section_state(document, usize::MAX);
         let section_models: Vec<_> = document.sections.iter().map(section_model_digest).collect();
         let raw = document.doc_info.raw_stream.as_deref().map(bytes_digest);
         let seal = document.doc_info.raw_provenance.clone();
-        let added_digest = record_digest(&added);
+        let added_digests: Vec<_> = added.iter().map(record_digest).collect();
         self.atomic_edit(move |core| {
             {
                 // Unused definitions do not change layout. Applying the style
@@ -313,7 +334,7 @@ impl EngineDocument {
                 {
                     faces.extend_from_slice(&added[*from..]);
                 }
-                resources.styles.push(added);
+                resources.styles.extend(added);
                 resources.raw_stream_dirty = true;
             }
             let document = core.document();
@@ -333,7 +354,7 @@ impl EngineDocument {
             }
             let reopened = Self::open(&saved.into_bytes()).map_err(|_| unsupported)?;
             let result = reopened.core.document();
-            verify_copied_resources(&planned, &result.doc_info, &original, id, added_digest)?;
+            verify_copied_resources(&planned, &result.doc_info, &original, id, &added_digests)?;
             if !result.sections.iter().map(section_model_digest).eq(section_models) {
                 return Err(failed);
             }
@@ -496,13 +517,17 @@ fn font_fingerprint(font: &Font) -> [u8; 32] {
 
 /// Compares every appended record with the copy that was saved and reopened.
 fn verify_copied_resources(
-    planned: &DocInfo, saved: &DocInfo, original: &OriginalCounts, id: u8, added_digest: [u8; 32],
+    planned: &DocInfo, saved: &DocInfo, original: &OriginalCounts, first: u8, added_digests: &[[u8; 32]],
 ) -> Result<(), EditDocumentError> {
     let failed = EditDocumentError::EditFailed;
-    let mut style = saved.styles.get(usize::from(id)).ok_or(failed)?.clone();
-    style.raw_data = None;
-    if record_digest(&style) != added_digest
-        || saved.border_fills.len() != planned.border_fills.len()
+    for (offset, digest) in added_digests.iter().enumerate() {
+        let mut style = saved.styles.get(usize::from(first) + offset).ok_or(failed)?.clone();
+        style.raw_data = None;
+        if record_digest(&style) != *digest {
+            return Err(failed);
+        }
+    }
+    if saved.border_fills.len() != planned.border_fills.len()
         || saved.tab_defs.len() != planned.tab_defs.len()
         || saved.numberings.len() != planned.numberings.len()
         || saved.bullets.len() != planned.bullets.len()

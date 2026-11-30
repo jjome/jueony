@@ -56,4 +56,15 @@ impl Jueony {
     ) -> Result<(DocumentVersion, u8), DocumentError> {
         self.host.import_owned_portable_character_style(version, source)
     }
+
+    /// N011: imports a portable v1 style file as one undoable edit. Unlike
+    /// `import_portable_styles`, it builds paragraph shapes, character
+    /// shapes, tab definitions and basic borders the document lacks, and
+    /// accepts them only when they project back to exactly the file's values.
+    #[cfg(windows)]
+    pub fn import_portable_styles_building_shapes(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_portable_styles_constructing(version, source)
+    }
 }

@@ -80,4 +80,19 @@ impl Editing<RhwpWrap> {
             crate::contracts::DocumentApprovals::import_owned_portable_character_style(engine, document, styles, saved_format)
         })
     }
+
+    /// N011: imports a checked portable package as one undoable edit, building
+    /// the paragraph and character shapes the document lacks.
+    #[cfg(windows)]
+    pub(crate) fn import_portable_styles_constructing(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion,
+        styles: &crate::model::PortableStyles, saved_format: Option<crate::contracts::DocumentFormat>,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |_, document| {
+            RhwpWrap::import_portable_styles_constructing(document, styles, saved_format)
+        })
+    }
 }

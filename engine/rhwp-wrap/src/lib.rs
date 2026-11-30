@@ -2289,6 +2289,17 @@ impl Document {
         self.inner.import_owned_character_style(&source.inner, style, name)
     }
 
+    /// Imports a portable v1 package like `import_portable_styles_with_validation_format`.
+    /// When no existing shapes match, builds the paragraph shape, character
+    /// shape, tab definition and basic border from the package values and
+    /// requires their portable projection to equal the package. Fonts must be
+    /// declared in the target; outline-linked styles keep the strict rules.
+    pub fn import_portable_styles_constructing(
+        &mut self, package: &PortableStylePackage, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.import_portable_styles_constructing(package, saved_format)
+    }
+
     /// Imports a portable v1 character style onto a record of its own.
     pub fn import_owned_portable_character_style(
         &mut self, style: &PortableParagraphStyleDefinition, saved_format: Option<DocumentFormat>,

@@ -192,3 +192,18 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 - **못 한 것.**
   - 그림 글머리표와 그림 채우기 테두리: 이진 자산(BinData) 복사 계약이 필요하다. 자산 목록, HWPX 매니페스트, 자산 ID 재배정을 함께 다뤄야 해서 거절로 남겼다.
   - 엔진 카탈로그가 편집 불가로 표시하는 번호 정의: HWPX 확장 머리 8–10이 표준 표현과 다른 경우 등
+
+### N011-2b portable v1 JSON 가져오기 확장
+
+- **사용자 동작.** 기관·사용자 스타일 파일(portable v1)의 스타일이 대상 문서의 어느 모양과도 정확히 맞지 않아도 가져올 수 있다.
+  - 대상 문서의 바탕글 모양을 바탕으로 문단 모양·글자 모양·사용자 탭·기본 실선 테두리와 단색 배경을 새로 만든다.
+  - 정렬, 백분율 줄 간격, 좌우 여백·첫 줄, 줄 나눔·쪽 나눔 플래그, 탭, 문단·글자 테두리, 글꼴·크기·색·밑줄·취소선·그림자·장평·자간 등을 반영한다.
+  - 만든 레코드는 다시 portable 값으로 투영해 파일 값과 완전히 같을 때만 설치한다. 그 뒤 형식별 저장·재열기로 대조하고, 한 번의 Undo 단계가 된다.
+  - 글꼴은 이름으로 찾으며 대상에 선언돼 있어야 한다. 개요 연결 문단 스타일은 기존 엄격 규칙을 따른다.
+- **기존 동작과의 관계.** 기존 `import_portable_styles`(기관 스타일마당과 서식 메뉴가 쓰는 경로)는 바꾸지 않았다. 새 경로는 따로 연다: 래퍼 `Document::import_portable_styles_constructing`, 앱 `Jueony::import_portable_styles_building_shapes(version, path)`. 스타일마당이나 메뉴에서 새 경로로 바꿀지는 nr11-gallery가 정한다.
+- **바꾼 파일.**
+  - `engine/rhwp-wrap/src/rhwp/portable_construction.rs`(새 파일)
+  - `style_resource_copy.rs`: 여러 스타일을 한 편집으로 설치하는 `install_copied_styles`로 일반화했고, 기존 `install_copied_style`이 이를 부른다.
+  - `lib.rs` 메서드 한 개
+  - 앱의 N012 파일 네 개(어댑터·편집·호스트·공개 API)에 각 함수 한 개
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`

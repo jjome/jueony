@@ -23,6 +23,11 @@ fn fixture(editor: &mut Jueony, texts: &[(u16, u16, &str)], start: (u16, u16), e
     ).unwrap();
     let table = created.table;
     let mut version = created.version;
+    // Explicit row heights taller than one text line make every stored track the rendered track.
+    for (row, height) in [(0, 2400), (1, 2600), (2, 2800)] {
+        let (width, _) = editor.table_cell_size(version, cell(table, row, 0)).unwrap();
+        version = editor.set_table_cell_size(version, cell(table, row, 0), (width, PageLength(height))).unwrap();
+    }
     for &(row, column, replacement) in texts {
         version = editor.replace_cell_text(ReplaceCellText {
             version, range: CellTextRange { paragraph: cell(table, row, column), bytes: 0..0 }, replacement,

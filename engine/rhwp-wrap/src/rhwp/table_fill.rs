@@ -1,7 +1,8 @@
 use ::rhwp::{DocumentCore, model::{control::Control, table::TablePageBreak}};
 
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument, ResolvedCellParagraph};
-use super::table_rows::{simple_grid_page, simple_table_anchor};
+use super::table_rows::span_grid::{grid_tracks, rendered_grid_frame};
+use super::table_rows::{complete_grid_page, simple_grid_page, simple_table_anchor};
 use crate::{CellParagraph, EditDocumentError, TableAddress};
 
 impl EngineDocument {
@@ -20,17 +21,46 @@ impl EngineDocument {
         simple_grid_page(&self.core, address, table.row_count, table.col_count)?.ok_or(UnsupportedContent)
     }
 
+    /// The page of a flat table, or of a one-page table whose merged cells tile its grid exactly.
+    /// Rectangular fills still resolve every seed and destination as an unmerged cell.
+    pub(super) fn fill_grid_page(&self, address: TableAddress) -> Result<u32, EditDocumentError> {
+        use EditDocumentError::UnsupportedContent;
+        if let Ok(page) = self.flat_fill_grid_page(address) {
+            return Ok(page);
+        }
+        let table = body_table(&self.core, address).ok_or(UnsupportedContent)?;
+        let count = usize::from(table.row_count) * usize::from(table.col_count);
+        if !simple_table_anchor(&self.core, address) || count > 200 || self.core.page_count() != 1 {
+            return Err(UnsupportedContent);
+        }
+        let tracks = grid_tracks(table, true).ok_or(UnsupportedContent)?;
+        rendered_grid_frame(&self.core, address, table, &tracks)?;
+        let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+        complete_grid_page(&self.core, address, table.row_count, table.col_count, &coordinates)?
+            .ok_or(UnsupportedContent)
+    }
+
     pub(super) fn apply_table_grid_fill(
         &mut self, address: TableAddress, page: u32, plan: &[(CellParagraph, String)],
     ) -> Result<usize, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
         let count = self.core.page_count();
+        let tracks = body_table(&self.core, address).and_then(|table| grid_tracks(table, true));
         self.apply_table_fill_checked(address, plan, |core| {
             let table = body_table(core, address).ok_or(UnsupportedContent)?;
+            // For a flat table these are the row-major coordinates of every cell.
+            let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
             if core.page_count() != count
-                || simple_grid_page(core, address, table.row_count, table.col_count)? != Some(page)
+                || complete_grid_page(core, address, table.row_count, table.col_count, &coordinates)? != Some(page)
             {
                 return Err(UnsupportedContent);
+            }
+            // A merged table keeps its stored tracks and the rendered cells stay on them.
+            if let Some(tracks) = &tracks {
+                if grid_tracks(table, true).as_ref() != Some(tracks) {
+                    return Err(UnsupportedContent);
+                }
+                rendered_grid_frame(core, address, table, tracks)?;
             }
             Ok(())
         })

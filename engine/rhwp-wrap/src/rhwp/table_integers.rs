@@ -47,7 +47,7 @@ impl EngineDocument {
         if first.paragraph != 0 || right - left < 2 || bottom >= table.row_count || right >= table.col_count {
             return Err(InvalidRange);
         }
-        let page = self.flat_fill_grid_page(first.table)?;
+        let page = self.fill_grid_page(first.table)?;
         let mut plan = Vec::new();
         for row in top..=bottom {
             for column in left..=right {

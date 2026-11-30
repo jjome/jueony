@@ -906,6 +906,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// One paragraph of a text box in a cell paragraph of a direct body table.
+    fn cell_text_box_text<'a>(
+        &self, _document: &'a Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_text_box_text(
+        &self, _document: &mut Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+        _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn header_footer_text<'a>(
         &self, document: &'a Self::Document, address: HeaderFooterAddress,
     ) -> Result<&'a str, DocumentError>;

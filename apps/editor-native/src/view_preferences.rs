@@ -2066,3 +2066,6 @@ pub mod rectangle_object_mix;
 
 #[path = "group_child_order.rs"]
 pub mod group_child_order;
+
+#[path = "cell_text_box_view.rs"]
+pub mod cell_text_box_view;

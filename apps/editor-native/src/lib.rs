@@ -129,7 +129,7 @@ pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMeta
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{
-    PageBasicRectangle, PageRotatedTextBox, PageTextBox, RectangleAxis, RectangleSelection, TextBoxStoryRuns,
+    CellTextBoxAddress, PageBasicRectangle, PageCellTextBox, PageRotatedTextBox, PageTextBox, RectangleAxis, RectangleSelection, TextBoxStoryRuns,
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyScript, BodyTextMatches, BodyUnderline, CellEditReceipt,

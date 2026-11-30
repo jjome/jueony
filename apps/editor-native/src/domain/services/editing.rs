@@ -1537,6 +1537,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn cell_text_box_text<'a>(
+        &self, document: &'a EngineDocument<E>, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.cell_text_box_text(&document.document, owner, paragraph)
+    }
+
+    /// Replaces text in one cell text box paragraph and records one history entry when it changes.
+    pub(crate) fn replace_cell_text_box_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::CellTextBoxAddress,
+        paragraph: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_cell_text_box_text(document, owner, paragraph, bytes, replacement).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn header_footer_text<'a>(
         &self, document: &'a EngineDocument<E>, address: HeaderFooterAddress,
     ) -> Result<&'a str, DocumentError> {

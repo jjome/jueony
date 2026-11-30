@@ -913,6 +913,26 @@ pub struct DocumentPage {
     pub basic_rectangle_set: Vec<PageBasicRectangle>,
     /// Direct text boxes painted with a rotation, kept apart from `text_boxes`.
     pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+    /// Direct text boxes in a cell paragraph of a direct body table.
+    pub cell_text_boxes: Vec<PageCellTextBox>,
+}
+
+/// A direct text box anchored in a paragraph of one cell of a direct body table.
+/// `table` names the table control in its body paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellTextBoxAddress {
+    pub table: BodyObjectAddress,
+    pub cell: usize,
+    pub paragraph: usize,
+    pub control: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageCellTextBox {
+    pub owner: CellTextBoxAddress,
+    pub bounds: PageRect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
 }
 
 /// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.

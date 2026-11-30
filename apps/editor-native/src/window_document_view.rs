@@ -16,6 +16,8 @@ use super::*;
 
 #[path = "window_rectangle_set_view.rs"]
 mod rectangle_set_view;
+#[path = "window_cell_text_box_view.rs"]
+mod cell_text_box_view;
 
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
@@ -617,6 +619,9 @@ impl WindowState {
         let group_is_selected = self.group_text_highlight.borrow().is_some();
         if group_is_selected {
             return self.view_group_text_box(hwnd);
+        }
+        if self.view_cell_text_box(hwnd) {
+            return;
         }
         let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {
             return self.set_notice(hwnd, "평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요.");

@@ -75,7 +75,7 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --lib adapters::engine_
 
 | 커밋 | 옮긴 경계 지점 | 바꾼 파일 |
 | --- | --- | --- |
-| `c0d9089b6` | 머리말·꼬리말·뿌리 각주의 이야기 서식 근거. 어댑터가 `StoryEvidence`를 바로 만든다. `StoryEvidence::from_engine`을 없앴다 | `engine_calls.rs`, `rhwp_wrap.rs`, `host.rs`, `jueony.rs`, `story_evidence.rs` |
+| `c0d9089b6`, `47588861c` | 머리말·꼬리말·뿌리 각주의 이야기 서식 근거. 어댑터가 `StoryEvidence`를 바로 만든다. `StoryEvidence::from_engine`을 없앴다. `story_evidence` 모듈이 Windows 전용이라 어댑터·host 함수도 `#[cfg(windows)]`로 바꿨다 | `engine_calls.rs`, `rhwp_wrap.rs`, `host.rs`, `jueony.rs`, `story_evidence.rs` |
 | `ff6590775` | N012 글자 스타일 연결·정의 변경의 공개 타입. `CharacterStyleLink`·`CharacterStyleOwnership`·`CharacterStyleLinkedRange`·`CharacterStyleDefinitionChange`·`CharacterStyleDefinitionEdit`를 Jueony 모델이 소유하고 `jueony_editor_native::`로 공개한다. 필드 이름은 래퍼와 같다 | `domain/model.rs`, `lib.rs`, `engine_calls.rs`, `domain/services/character_style_definition.rs`, `host_character_style_definition.rs`, `jueony_character_style_definition.rs`, `tests/n012_character_style_definition.rs` |
 | `3412fbd0f` | 저장 SUM 비교 표. `ComparisonSumTable`·`ComparisonSumCell`·`ComparisonStoredSum` 모델 타입 | `domain/model.rs`, `engine_calls.rs`, `host.rs`, `jueony.rs`, `document_compare.rs`(2줄) |
 | `27d78c6ea` | 업무 양식의 평면 표·직접 이야기. 새 `adapters/form_projection.rs`의 `TableFormProjection`·`StoryFormProjection`이 구조 근거를 숨기고 행을 `FormSourceRow`(Jueony 주소)로 준다 | `form_projection.rs`(신규), `rhwp_wrap.rs`, `host.rs`, `jueony.rs`, `business_form_fields.rs` |

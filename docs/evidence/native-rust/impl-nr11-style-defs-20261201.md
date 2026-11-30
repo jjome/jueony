@@ -333,3 +333,25 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 - **한글 2024 설치본 대조**: 외부 환경 필요.
 - **N012의 Win32 메뉴**: nr11-gallery 담당이다.
 - **G038 1×1 표 이동의 기대값**: nr11-gallery 담당이다.
+
+## 5차 작업
+
+### 5-1 N011 그림 글머리표 가져오기
+
+- **사용자 동작.** HWPX 문서에서 HWPX 문서로 그림 글머리표 문단 스타일을 가져오면 글머리표 그림(내장 자산)도 복사된다.
+  - 대상에 같은 바이트의 그림이 있으면 그것을 재사용한다.
+  - 저장·재열기 뒤 글머리표가 대상 그림을 가리키는지, 그림 바이트가 같은지, 저장된 글머리표 XML이 같은지 대조한다.
+- **엔진 규칙 확인(준비된 원본을 읽기만 함, 패치 없음).**
+  - HWPX 기록기는 자산 항목 ID를 `image{저장 ID}`로 짓는다.
+  - HWPX 판독기는 글머리표의 `<hh:img binaryItemIDRef="imageN">`에서 N을 `image_bullet`에 넣고, `<hh:bullet>` 안쪽 XML 전체를 `raw_para_head`에 보존한다.
+  - 기록기는 이미지 참조를 그 원시 XML로만 쓴다(원시가 없으면 `useImage`만 쓴다).
+  - 렌더러는 그림 글머리표를 그리지 않는다.
+- **구현.**
+  - `image_assets.rs`: 자산 계획을 `AssetPlanner`로 묶어 테두리(위치 참조)와 글머리표(저장 ID 참조)가 함께 쓴다. `prepare_style_source`가 스타일이 닿는 HWPX 그림 글머리표의 자산을 계획하고, 원시 XML의 `binaryItemIDRef`(정확히 하나)와 `image_bullet`을 대상 저장 ID로 바꾼다. 그렇게 할 수 없는 그림 글머리표는 음수 ID로 표시한다.
+  - `style_resource_copy.rs`의 `plan_copied_bullet`: 준비된 그림 글머리표만 받는다. 글자 모양을 복사한 뒤 원시 XML의 `charPrIDRef`(정확히 하나)를 대상 ID로 바꾼다. 같은 원시 XML·지문의 대상 글머리표는 재사용한다.
+  - 검증은 그림 글머리표의 원시 XML 동일성을 추가로 대조한다.
+- **거절로 남긴 것.** 바꾼 내용 없이 거절한다.
+  - HWP 문서의 그림 글머리표: HWP에는 저장 XML이 없다. 이미지 ID가 `image_bullet`과 `image_data[3]` 중 어디인지 엔진 판독기·기록기·검증기가 정하지 않았다. 엔진 검증기도 'image bullet reference encoding requires a separate contract'로 거절한다.
+  - 형식 사이 복사: HWP→HWPX는 원시 XML이 없어 기록기가 이미지를 쓰지 못하고, HWPX→HWP는 HWP 의미가 정해지지 않았다.
+  - HWP 의미는 한글이 만든 그림 글머리표 HWP 표본으로 확인해야 한다(외부 표본 필요).
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::image_assets::tests::n011_hwpx_picture_bullet_copies_its_picture_and_rewrites_its_references`. 기존 `n011_image_filled_border_copies_its_picture_asset_in_four_transfers`도 같은 자산 계획을 쓴다.

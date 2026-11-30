@@ -352,6 +352,16 @@ impl EngineDocument {
         if staged.inner.layout(crate::PageRange(pages)).map_err(|_| failed)? != before {
             return Err(failed);
         }
+        // The replacement must keep the planned model as it is, or the edit below
+        // would fail after the fact. Refuse it before editing, as the plain path does.
+        let planned_sections: Vec<_> = planned.sections.iter().map(section_model_digest).collect();
+        let planned_styles = style_signatures(&planned);
+        let replaced = staged.inner.core.document();
+        if replaced.sections.iter().map(section_model_digest).collect::<Vec<_>>() != planned_sections
+            || style_signatures(replaced) != planned_styles
+        {
+            return Err(failed);
+        }
 
         // Saving the plan must equal saving the unchanged document with the same remap.
         let saved = reopen(&staged)?;
@@ -392,8 +402,6 @@ impl EngineDocument {
             return Err(failed);
         }
 
-        let planned_sections: Vec<_> = planned.sections.iter().map(section_model_digest).collect();
-        let planned_styles = style_signatures(&planned);
         self.atomic_edit(move |core| {
             core.set_document(planned);
             let actual = core.document();

@@ -110,3 +110,10 @@ pub(crate) fn local_selection_summary(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_selection_summary(target, selection, prompt, consent)
 }
+
+/// Form field suggestions on the local model.
+pub(crate) fn local_form_suggestions(
+    names: Vec<String>, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_form_suggestions(names, selection, prompt, consent)
+}

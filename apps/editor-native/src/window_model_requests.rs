@@ -1358,7 +1358,7 @@ impl WindowState {
                 None if layout.is_some() => crate::model_launch::layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
-                None => ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
+                None => crate::model_launch::chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             if job.is_ok() {
                 self.read_suggestion_scope.replace(read_scope);

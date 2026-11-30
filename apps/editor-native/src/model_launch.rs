@@ -55,3 +55,11 @@ pub(crate) fn layout_audit(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_openai_layout_audit(target, selection, prompt, consent, key)
 }
+
+/// A chat answer or a body rewrite with the provider the user selected.
+pub(crate) fn chat_or_rewrite(
+    selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    references: Option<ModelReferenceData>, rewrite: bool,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, references, rewrite)
+}

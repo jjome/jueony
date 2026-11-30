@@ -63,6 +63,8 @@ pub enum GoogleAccountError {
     TimedOut,
     ScopeNotGranted,
     ReconsentRequired,
+    /// A lapsed lease is being renewed off the window thread. The next request can use it.
+    Renewing,
     Rejected(u16),
     Network(ModelFailure),
     InvalidReply,
@@ -86,6 +88,7 @@ impl fmt::Display for GoogleAccountError {
             TimedOut => output.write_str("Google 계정 연결 시간이 초과되었습니다."),
             ScopeNotGranted => output.write_str("Google 계정이 Gemini 사용 권한을 허용하지 않았습니다."),
             ReconsentRequired => output.write_str("Google 계정 연결이 만료되었거나 철회되었습니다. 다시 연결하세요."),
+            Renewing => output.write_str("Google 계정 토큰을 갱신하고 있습니다. 잠시 뒤 다시 요청하세요."),
             Rejected(status) => write!(output, "Google 인증 서버가 HTTP {status}로 응답했습니다."),
             Network(failure) => write!(output, "Google 인증 서버에 연결하지 못했습니다. {failure}"),
             InvalidReply => output.write_str("Google 인증 서버의 응답을 해석할 수 없습니다."),
@@ -104,18 +107,16 @@ impl From<CredentialError> for GoogleAccountError {
     }
 }
 
-impl From<google_desktop_oauth::Error> for GoogleAccountError {
-    fn from(error: google_desktop_oauth::Error) -> Self {
-        use google_desktop_oauth::Error::*;
-        match error {
-            Configuration => Self::InvalidConfiguration,
-            ApprovalRequired => Self::ApprovalRequired,
-            Entropy | Loopback => Self::Unavailable,
-            InvalidCallback => Self::InvalidCallback,
-            Denied => Self::Denied,
-            Closed => Self::Cancelled,
-            TimedOut => Self::TimedOut,
-        }
+fn callback_error(error: google_desktop_oauth::Error) -> GoogleAccountError {
+    use google_desktop_oauth::Error::*;
+    match error {
+        Configuration => GoogleAccountError::InvalidConfiguration,
+        ApprovalRequired => GoogleAccountError::ApprovalRequired,
+        Entropy | Loopback => GoogleAccountError::Unavailable,
+        InvalidCallback => GoogleAccountError::InvalidCallback,
+        Denied => GoogleAccountError::Denied,
+        Closed => GoogleAccountError::Cancelled,
+        TimedOut => GoogleAccountError::TimedOut,
     }
 }
 
@@ -384,7 +385,7 @@ impl GoogleConnection {
         }
         let (pending, authorization_url) = Pending::start_registered(
             (registration.client_id(), registration.project()), false, |_| true, approved,
-        )?;
+        ).map_err(callback_error)?;
         if !authorization_url.starts_with(AUTHORIZATION_PREFIX) {
             return Err(GoogleAccountError::InvalidConfiguration);
         }
@@ -407,7 +408,7 @@ impl GoogleConnection {
     /// Cancellation closes the receiver and stops before or during the exchange.
     pub fn complete(self, cancellation: &Cancellation) -> Result<GoogleAccountRecord, GoogleAccountError> {
         let Self { pending, client_id, project, client_secret, token_endpoint, .. } = self;
-        let grant = pending.wait(|| cancellation.is_cancelled())?;
+        let grant = pending.wait(|| cancellation.is_cancelled()).map_err(callback_error)?;
         if grant.client_id != client_id || grant.project != project {
             return Err(GoogleAccountError::InvalidCallback);
         }
@@ -500,11 +501,46 @@ pub fn connection_status(
 ///
 /// A token inside its lease is returned without any network use. A lapsed one is renewed once
 /// with the stored grant and saved, unless another window changed the record meanwhile.
+/// Renewal waits on the network, so a window thread uses `leased_access` instead.
 pub fn stored_access(
     store: &GoogleAccountStore, registration: &GoogleDesktopRegistration,
     institution_policy_configured: bool, cancellation: &Cancellation,
 ) -> Result<Option<ApiKey>, GoogleAccountError> {
     access_at(OAuthEndpoint::TOKEN, store, registration, institution_policy_configured, cancellation, unix_now()?)
+}
+
+/// What a window can use right now without any network request.
+pub enum LeasedAccess {
+    NotConnected,
+    Ready(ApiKey),
+    /// The lease is ending and a stored grant can renew it. Call `stored_access` off the
+    /// window thread to renew it.
+    RenewalNeeded,
+}
+
+/// Reads the stored lease only. A lapsed lease without a grant asks for the browser again.
+pub fn leased_access(
+    store: &GoogleAccountStore, registration: &GoogleDesktopRegistration, now: u64,
+) -> Result<LeasedAccess, GoogleAccountError> {
+    let Some(record) = store.read(registration.slot())? else { return Ok(LeasedAccess::NotConnected) };
+    if let Some(token) = live_token(&record, now) {
+        return bearer(registration, token).map(LeasedAccess::Ready);
+    }
+    if record.refresh_token().is_none() {
+        return Err(GoogleAccountError::ReconsentRequired);
+    }
+    Ok(LeasedAccess::RenewalNeeded)
+}
+
+/// The access token while it stays valid for at least the renewal margin.
+fn live_token(record: &GoogleAccountRecord, now: u64) -> Option<&str> {
+    record.access_at(now.saturating_add(REFRESH_MARGIN))?;
+    record.access_at(now)
+}
+
+fn bearer(registration: &GoogleDesktopRegistration, token: &str) -> Result<ApiKey, GoogleAccountError> {
+    ApiKey::google_account_bearer(Zeroizing::new(token.to_owned()), registration.project())
+        .map_err(|_| GoogleAccountError::InvalidReply)
 }
 
 fn access_at(
@@ -514,14 +550,8 @@ fn access_at(
     let slot = registration.slot();
     let seen = store.fingerprint(slot)?;
     let Some(record) = store.read(slot)? else { return Ok(None) };
-    let bearer = |token: &str| {
-        ApiKey::google_account_bearer(Zeroizing::new(token.to_owned()), registration.project())
-            .map(Some).map_err(|_| GoogleAccountError::InvalidReply)
-    };
-    if record.access_at(now.saturating_add(REFRESH_MARGIN)).is_some() {
-        if let Some(token) = record.access_at(now) {
-            return bearer(token);
-        }
+    if let Some(token) = live_token(&record, now) {
+        return bearer(registration, token).map(Some);
     }
     if institution_policy_configured {
         return Err(GoogleAccountError::PolicyBlocked);
@@ -531,7 +561,7 @@ fn access_at(
         return Err(GoogleAccountError::Changed);
     }
     let token = renewed.access_at(renewed.issued_at()).ok_or(GoogleAccountError::InvalidReply)?;
-    bearer(token)
+    bearer(registration, token).map(Some)
 }
 
 #[cfg(test)]

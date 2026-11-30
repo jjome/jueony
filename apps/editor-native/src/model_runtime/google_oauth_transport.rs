@@ -22,7 +22,7 @@ impl OAuthEndpoint {
         Self { host: GOOGLE_OAUTH_HOST, port: 443, secure: true, path: "/revoke" };
 
     /// A test-local stand-in for one of the two fixed routes.
-    #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
+    #[cfg(all(test, feature = "model-loopback-tests"))]
     pub(in crate::model_runtime) fn loopback(official: Self, port: u16) -> Self {
         Self { host: "127.0.0.1", port, secure: false, path: official.path }
     }
@@ -128,7 +128,11 @@ pub(in crate::model_runtime) fn post_form(
         }
         body.extend_from_slice(&chunk);
     };
-    lock(&state.read).fill(0);
+    // Clear the shared chunk only when no read is outstanding. After a failure WinHTTP may
+    // still own it until the request handle closes.
+    if result.is_ok() {
+        lock(&state.read).fill(0);
+    }
     result?;
     budget.remaining()?;
     Ok(FormReply { status, body })

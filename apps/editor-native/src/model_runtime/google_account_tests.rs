@@ -151,7 +151,7 @@ fn every_failure_has_a_message_without_configuration_or_token_text() {
     use GoogleAccountError::*;
     for failure in [
         NotConfigured, InvalidConfiguration, PolicyBlocked, ApprovalRequired, Unavailable, InvalidCallback,
-        Denied, Cancelled, TimedOut, ScopeNotGranted, ReconsentRequired, Rejected(400),
+        Denied, Cancelled, TimedOut, ScopeNotGranted, ReconsentRequired, Renewing, Rejected(400),
         Network(ModelFailure::Transport(12029)), InvalidReply, Changed, Clock,
         Storage(CredentialError::Damaged),
     ] {
@@ -213,6 +213,33 @@ fn stored_access_is_served_from_the_lease_without_any_network_use() {
     // Another registration never sees this record.
     let other = GoogleDesktopRegistration::new(CLIENT.to_owned(), "other-quota".to_owned(), None).unwrap();
     assert!(access_at(unreachable, &store, &other, false, &cancellation, issued + 10).unwrap().is_none());
+}
+
+#[test]
+fn window_lease_check_never_renews_and_names_what_is_needed() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = GoogleAccountStore::open(scratch.path()).unwrap();
+    let registration = registration(None);
+    let issued = 1_800_000_000;
+    assert!(matches!(leased_access(&store, &registration, issued), Ok(LeasedAccess::NotConnected)));
+
+    let renewable = GoogleAccountRecord::new(issued, 3600, Zeroizing::new(ACCESS.to_owned()),
+        Some(Zeroizing::new(REFRESH.to_owned()))).unwrap();
+    assert_eq!(store.write_if_unchanged(registration.slot(), None, &renewable), Ok(true));
+    let before = store.fingerprint(registration.slot()).unwrap();
+    let Ok(LeasedAccess::Ready(key)) = leased_access(&store, &registration, issued + 10) else {
+        panic!("a live lease is ready without renewal");
+    };
+    assert_eq!((key.expose(), key.quota_project()), (ACCESS, Some(PROJECT)));
+    let late = issued + 3600 - REFRESH_MARGIN;
+    assert!(matches!(leased_access(&store, &registration, late), Ok(LeasedAccess::RenewalNeeded)));
+    assert!(matches!(leased_access(&store, &registration, issued + 7200), Ok(LeasedAccess::RenewalNeeded)));
+    assert_eq!(store.fingerprint(registration.slot()).unwrap(), before);
+
+    let access_only = GoogleAccountRecord::new(issued, 3600, Zeroizing::new(ACCESS.to_owned()), None).unwrap();
+    assert_eq!(store.write_if_unchanged(registration.slot(), before, &access_only), Ok(true));
+    assert!(matches!(leased_access(&store, &registration, issued + 10), Ok(LeasedAccess::Ready(_))));
+    assert!(matches!(leased_access(&store, &registration, late), Err(GoogleAccountError::ReconsentRequired)));
 }
 
 #[test]

@@ -9,6 +9,8 @@
 //! fingerprint that the user reviewed, and refuses to fill a form whose file or field list
 //! changed until the template is linked again.
 
+#[path = "business_template_link.rs"]
+pub mod form_link;
 #[path = "business_template_store.rs"]
 mod store;
 #[path = "business_template_review.rs"]

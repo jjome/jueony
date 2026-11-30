@@ -343,6 +343,54 @@ fn r11_business_templates_keep_their_own_workspace_snapshot_beside_macro_definit
 }
 
 #[test]
+fn r11_macro_definition_links_a_form_only_through_the_form_link_boundary() {
+    for (_, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("definitions");
+        fs::create_dir(&profile).unwrap();
+        let workspace = new_workspace(scratch.path(), "합성 업무");
+        let source = scratch.path().join(format!("linked.{extension}"));
+        let original = write_form(&source, &["부서: DEPT"]);
+        let macros = MacroStore::open(&profile).unwrap();
+        let definition = macros.save(workspace, "부서 치환", "DEPT", "${department}").unwrap();
+        let snapshot = profile.join(format!("macro-definitions-{}.json", workspace.get()));
+        let v1 = fs::read(&snapshot).unwrap();
+
+        let (form, link) = form_link::inspect_candidate(source.clone()).unwrap();
+        assert!(form_link::storable(&link));
+        assert!(matches!(form_link::hold_reviewed(None), Ok(None)));
+        assert!(matches!(form_link::hold_reviewed(Some((&form, &link))), Ok(Some(_))));
+        assert!(form_link::open_linked(&link).is_ok());
+
+        let linked = macros.set_local_template(workspace, &definition, Some((&form, &link))).unwrap();
+        assert_eq!(linked.local_template(), Some(&link));
+        let saved: Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+        assert_eq!(saved["schema"], json!(2));
+        assert_eq!(saved["definitions"][0]["local_template"], serde_json::to_value(&link).unwrap());
+        assert!(MacroStore::open(&profile).unwrap().list(workspace).unwrap() == [linked.clone()]);
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        // The same bytes in another file are not the reviewed form for either side of the boundary.
+        let retired = scratch.path().join(format!("retired.{extension}"));
+        fs::rename(&source, &retired).unwrap();
+        fs::copy(&retired, &source).unwrap();
+        assert_eq!(form_link::open_linked(&link).err(), Some(FileError::ExternalChange));
+        let (replaced, _) = form_link::inspect_candidate(source.clone()).unwrap();
+        assert_eq!(form_link::hold_reviewed(Some((&replaced, &link))).err(), Some(FileError::ExternalChange));
+        assert!(matches!(
+            macros.set_local_template(workspace, &linked, Some((&replaced, &link))),
+            Err(crate::macro_store::MacroStoreError::ChangedTemplate)
+        ));
+        assert!(MacroStore::open(&profile).unwrap().list(workspace).unwrap() == [linked.clone()]);
+
+        // Detaching restores the exact native v1 definition bytes.
+        let detached = macros.set_local_template(workspace, &linked, None).unwrap();
+        assert!(detached.local_template().is_none());
+        assert_eq!(fs::read(&snapshot).unwrap(), v1);
+    }
+}
+
+#[test]
 fn n040_template_kinds_are_read_only_from_their_exact_labels() {
     for kind in BusinessTemplateKind::ALL {
         assert_eq!(BusinessTemplateKind::parse_label(&format!(" {} ", kind.label())), Some(kind));

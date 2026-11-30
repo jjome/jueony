@@ -1618,6 +1618,7 @@ impl WindowState {
             };
             directory.and_then(|directory| directory.existing()).map_err(|error| error.to_string())
         });
+        let agent_loop = self.agent_loop_review_outcome(id, &application);
         use jueony_editor_native::workspaces::ActivityEditOutcome;
         let outcome = match &application {
             ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError
@@ -1663,6 +1664,9 @@ impl WindowState {
         }
         if let Some(outcome) = outcome {
             self.finish_candidate_activity(hwnd, None, Some(id), outcome);
+        }
+        if let Some(agent_loop) = agent_loop {
+            self.resume_agent_loop(hwnd, agent_loop);
         }
     }
 }

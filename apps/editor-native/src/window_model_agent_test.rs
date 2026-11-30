@@ -16,6 +16,9 @@ mod story_creation;
 #[path = "n032_model_replan_test.rs"]
 mod n032_model_replan_test;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_loop_test.rs"]
+mod n031_agent_loop_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_section_merge_wire_test.rs"]
 mod section_merge_wire;
 #[cfg(feature = "model-loopback-tests")]

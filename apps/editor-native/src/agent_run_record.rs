@@ -94,7 +94,7 @@ impl RunEnd {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRunRecord {
     pub limits: RunLimits,
-    /// Requests handed to the model port, including one that was cancelled or failed.
+    /// Turns the run started, including one cancelled, failed or blocked before sending.
     pub model_turns: usize,
     /// Tools the run executed, in order.
     pub tools: Vec<ToolKind>,

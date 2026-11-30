@@ -664,3 +664,83 @@ fn n031_mixed_shape_runs_are_read_from_stored_shapes_in_both_formats() {
         println!("{format:?}: stored shape runs read back after reopen");
     }
 }
+
+#[test]
+fn n031_story_run_names_its_story_and_reads_only_the_approved_cell_text() {
+    use jueony_editor_native::{
+        agent_context::{StoryKind, StoryLabel},
+        agent_story::{ApprovedStoryContext, StoryReadFacade},
+    };
+    const CELL: &str = "셀 첫 문장";
+    const PRIVATE: &str = "PRIVATE_CELL 둘째 문단";
+    let story_first = Paragraph { section: 0, index: 0 };
+    let range = TextRange { paragraph: story_first, bytes: "셀 ".len().."셀 첫".len() };
+    let label = || StoryLabel::new(StoryKind::TableCell, "구역 1 · 문단 2의 표 · 1행 2열").unwrap();
+    assert!(StoryLabel::new(StoryKind::Header, "").is_err());
+    assert!(StoryLabel::new(StoryKind::Header, "줄\n바꿈").is_err());
+
+    let (mut editor, version) = pasted("본문 PRIVATE_BODY");
+    let mut context = ApprovedStoryContext::from_user_approval(
+        &editor, version, label(), vec![CELL.to_owned(), PRIVATE.to_owned()], vec![range.clone()],
+    ).unwrap();
+    // A range outside the story's paragraphs never becomes an approval.
+    assert!(ApprovedStoryContext::from_user_approval(&editor, version, label(), vec![CELL.to_owned()],
+        vec![TextRange { paragraph: Paragraph { section: 0, index: 1 }, bytes: 0..1 }]).is_err());
+    assert!(ApprovedStoryContext::from_user_approval(&editor, version, label(), vec![CELL.to_owned()],
+        vec![TextRange { paragraph: Paragraph { section: 1, index: 0 }, bytes: 0..1 }]).is_err());
+
+    let instruction = || AgentInstruction::new("이 셀 낱말을 다듬어 주세요.").unwrap();
+    let mut run = AgentLoop::with_story(instruction(), label(), &[(CELL, range.clone())], RunLimits::DEFAULT, TAB).unwrap();
+    assert_eq!(run.story().map(StoryLabel::kind), Some(StoryKind::TableCell));
+    let elapsed = Duration::from_secs(1);
+    let turn = |run: &mut AgentLoop, context: &mut ApprovedStoryContext, editor: &Jueony, reply: &str| {
+        let payload = run.begin_turn(&StoryReadFacade::new(editor, context), false, TAB, elapsed, ModelPlanApproval::Initial).unwrap();
+        let step = run.receive_reply(&mut StoryReadFacade::new(editor, context), false, TAB, Ok(reply));
+        (payload, step)
+    };
+    let read = json!({ "action": "read", "paragraph": story_first, "start": 2, "count": 1 }).to_string();
+    let (start, step) = turn(&mut run, &mut context, &editor, &read);
+    // The payload names the story and its local address, and carries no text before a read.
+    assert!(start.contains(r#""story""#) && start.contains(r#""table_cell""#) && start.contains("1행 2열"), "{start}");
+    assert!(!start.contains('첫') && !start.contains("PRIVATE"));
+    assert_eq!(step, LoopStep::Observed(ToolKind::Read));
+    let (observed, step) = turn(&mut run, &mut context, &editor, &propose("처음").unwrap());
+    assert!(observed.contains('첫') && !observed.contains("PRIVATE"), "{observed}");
+    let LoopStep::EditProposed(edit) = step else { panic!("proposal: {step:?}") };
+    assert_eq!((&edit.range, edit.replacement.as_str()), (&range, "처음"));
+    let verified = AppliedEdit {
+        original: version, applied: version, range: range.clone(),
+        before: TextStamp::of("첫"), approved: TextStamp::of("처음"), read_back: Some(TextStamp::of("처음")),
+    };
+    assert_eq!(run.edit_resolved(EditResolution::Applied(verified)), LoopStep::Observed(ToolKind::ProposeEdit));
+    let (applied, step) = turn(&mut run, &mut context, &editor, &complete("셀을 고쳤습니다.").unwrap());
+    assert!(applied.contains(r#""kind":"applied""#) && applied.contains(r#""story""#));
+    assert_eq!(step, LoopStep::Finished(RunEnd::Completed));
+
+    // Reads outside the approved cell range, or in a body section, close the run unchanged.
+    for outside in [
+        json!({ "action": "read", "paragraph": { "section": 0, "index": 1 }, "start": 0, "count": 4 }),
+        json!({ "action": "read", "paragraph": { "section": 1, "index": 0 }, "start": 0, "count": 1 }),
+    ] {
+        let mut context = ApprovedStoryContext::from_user_approval(
+            &editor, version, label(), vec![CELL.to_owned(), PRIVATE.to_owned()], vec![range.clone()],
+        ).unwrap();
+        let mut run = AgentLoop::with_story(instruction(), label(), &[(CELL, range.clone())], RunLimits::DEFAULT, TAB).unwrap();
+        let (_, step) = turn(&mut run, &mut context, &editor, &outside.to_string());
+        assert_eq!(step, LoopStep::Finished(RunEnd::OutsideScope), "{outside}");
+        assert_eq!(context.characters_read(), 0);
+    }
+
+    // A proposal before reading the range, and any later revision, close it too.
+    let mut context = ApprovedStoryContext::from_user_approval(
+        &editor, version, label(), vec![CELL.to_owned(), PRIVATE.to_owned()], vec![range.clone()],
+    ).unwrap();
+    let mut run = AgentLoop::with_story(instruction(), label(), &[(CELL, range.clone())], RunLimits::DEFAULT, TAB).unwrap();
+    let (_, step) = turn(&mut run, &mut context, &editor, &propose("처음").unwrap());
+    assert_eq!(step, LoopStep::Finished(RunEnd::UnreadEdit));
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    editor.paste_body(version, at, at, "!").unwrap();
+    let mut run = AgentLoop::with_story(instruction(), label(), &[(CELL, range.clone())], RunLimits::DEFAULT, TAB).unwrap();
+    let refused = run.begin_turn(&StoryReadFacade::new(&editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial);
+    assert_eq!(refused, Err(TurnRefusal::Ended(RunEnd::Stale)));
+}

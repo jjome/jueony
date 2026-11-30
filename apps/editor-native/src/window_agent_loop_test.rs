@@ -372,3 +372,149 @@ fn n031_agent_loop_menu_edits_a_selection_across_paragraphs_once_in_both_formats
         assert!(state.preview.borrow().notice().is_some_and(|notice| notice.contains("최대 8개")));
     });
 }
+
+/// N031 5차: a story run over a direct table cell and over a header, each through its own
+/// existing review shown in the same approval window, with one Undo and a same-format reopen.
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in_both_formats() {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    use jueony_editor_native::{
+        CellParagraph, CellTextPosition, CellTextRange, HeaderFooterPages, PageLength, ReplaceCellText,
+        ReplaceHeaderFooterText,
+    };
+    on_test_desktop("N031AgentLoopStory", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = crate::profile_directory::ProfileDirectory::for_current_user(
+            crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 표 셀·머리말 AI 실행 업무" }).unwrap() else { panic!("workspace") };
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(selection.clone())).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("allow.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"]
+        }]}).to_string()).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+
+        // A 2×2 table whose first cell holds the selected text and whose neighbour stays local.
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let table = seed.insert_table_with_width(blank, at, 2, 2, PageLength(24000)).unwrap();
+        let cell = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
+        let mut celled = table.version;
+        for (paragraph, replacement) in [(cell, "셀ABCD값"), (CellParagraph { column: 1, ..cell }, "PRIVATE_NEIGHBOR")] {
+            celled = seed.replace_cell_text(ReplaceCellText {
+                version: celled, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        // A document whose only direct header is one plain line; the body caret stays collapsed.
+        let blank = seed.create_document().unwrap();
+        let header = seed.create_header_footer(blank, 0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+        let headed = seed.replace_header_footer_text(ReplaceHeaderFooterText {
+            version: header.version, address: header.address, bytes: 0..0, replacement: "HEAD_ABCD",
+        }).unwrap();
+
+        let complete = step("story-done", json!({"action":"complete","answer":"한 곳을 고쳤습니다."}));
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for story in ["cell", "header"] {
+                let original = seed.encode_document(if story == "cell" { celled } else { headed }, format).unwrap();
+                let file = scratch.path().join(format!("agent-loop-{story}.{ext}"));
+                std::fs::write(&file, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(file.clone())));
+                let (read, propose, before, after) = if story == "cell" {
+                    state.preview.borrow_mut().select_simple_cell_text_for_test(
+                        CellTextPosition { paragraph: cell, byte: "셀ABCD".len() }, "셀".len());
+                    (json!({"action":"read","paragraph":{"section":0,"index":0},"start":1,"count":4}),
+                        json!({"action":"propose_edit","replacement":"WXYZ"}), "셀ABCD값", "셀WXYZ값")
+                } else {
+                    (json!({"action":"read","paragraph":{"section":0,"index":0},"start":0,"count":9}),
+                        json!({"action":"propose_edit","replacement":"HEAD_WXYZ"}), "HEAD_ABCD", "HEAD_WXYZ")
+                };
+                // The live story text of this case: the cell paragraph or the page's header.
+                let story_text = |editor: &jueony_editor_native::Jueony, version| if story == "cell" {
+                    editor.cell_paragraph(version, cell).unwrap().to_owned()
+                } else {
+                    let address = editor.page_header_footer(version, 0, HeaderFooterKind::Header).unwrap().unwrap();
+                    editor.header_footer_text(version, address).unwrap().to_owned()
+                };
+                let responses = vec![step("story-read", read), step("story-edit", propose), complete.clone()];
+                let rounds = responses.len();
+                LOOP_DIALOGS.set([0; 5]);
+                DECLINE_EDIT.set(false);
+                KEEP_RECORD.set(false);
+                let timer = unsafe { SetTimer(Some(owner), 776, 20, Some(answer_agent_loop_dialog)) };
+                assert_ne!(timer, 0);
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                let (port, wire, server) = openai_server_with_statuses(responses, false, None);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelAgentLoop));
+                assert!(state.has_active_agent_run(), "{ext}/{story}: {:?}", state.preview.borrow().notice());
+                let mut payloads = Vec::new();
+                for round in 0..rounds {
+                    let body: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                    payloads.push(body["input"].as_str().unwrap().to_owned());
+                    wait_for_worker(state);
+                    let id = state.model_session.test_worker().unwrap().id;
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                    if round == 1 {
+                        // The story's own review, in the same approval window, then one queued apply.
+                        let mut msg = MSG::default();
+                        assert!(unsafe {
+                            PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                        }.as_bool(), "{ext}/{story}: apply queue");
+                        unsafe { DispatchMessageW(&msg); }
+                    }
+                }
+                server.join().unwrap();
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                set_institutional_policy_fixture(None);
+
+                // The payload names the story; only the approved range's text is ever sent.
+                let kind = if story == "cell" { r#""table_cell""# } else { r#""header""# };
+                assert!(payloads[0].contains(r#""story""#) && payloads[0].contains(kind), "{}", payloads[0]);
+                assert!(!payloads[0].contains("ABCD"));
+                assert!(payloads[1].contains("ABCD"));
+                for payload in &payloads {
+                    assert!(!payload.contains("PRIVATE") && !payload.contains("agent-loop-") && !payload.contains('값'), "{payload}");
+                }
+                assert!(payloads[2].contains(r#""kind":"applied""#) && payloads[2].contains(r#""verified":true"#));
+                let record = state.last_agent_run_record().unwrap();
+                assert!(record.is_consistent(), "{record:?}");
+                assert_eq!((record.end, record.edit, record.model_turns), (RunEnd::Completed, RunEdit::AppliedVerified, rounds));
+                assert_eq!(record.tools, [ToolKind::Read, ToolKind::ProposeEdit]);
+                assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 1, 1]);
+                assert!(!state.has_active_agent_run() && !state.model_session.has_request() && !state.model_session.has_review());
+
+                let applied = state.preview.borrow().document_version();
+                assert_eq!(story_text(state.preview.borrow().reference_editor(), applied), after);
+                let saved = state.preview.borrow().reference_editor().encode_document(applied, format).unwrap();
+                let reopened_file = scratch.path().join(format!("agent-loop-{story}-reopened.{ext}"));
+                std::fs::write(&reopened_file, &saved).unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let reopened_version = reopened.open_file(reopened_file).unwrap();
+                assert_eq!(story_text(&reopened, reopened_version), after);
+                menu(owner, MenuCommand::Undo);
+                let undone = state.preview.borrow().document_version();
+                assert_eq!(story_text(state.preview.borrow().reference_editor(), undone), before);
+                assert_eq!(std::fs::read(&file).unwrap(), original);
+                println!("{ext}/{story}: story run read, reviewed, applied once, reopened and undone: {record:?}");
+            }
+        }
+    });
+}

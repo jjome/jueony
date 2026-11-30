@@ -225,3 +225,17 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 앱 N012 파일 네 개에 각 함수 한 개
 - **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_style_moves_its_section_outline_definition_when_the_target_has_no_outline_text`
 - **못 한 것.** 여러 구역 문서는 거절한다. 구역마다 개요 정의가 달라 어느 구역에 둘지 사용자 선택이 필요하다.
+
+### 통합 시험 실패 수정 · G038 HWP 평문 스타일 이동의 사전 거절
+
+- **증상.** `0a98896ef`에서 `rhwp::paragraph_alignment::tests::g038_refuses_opaque_style_records_and_special_stories`가 실패했다. 새 문서를 바로 HWP로 저장·재연 뒤 문단 스타일을 옮기면 `UnsupportedContent` 대신 `EditFailed`가 났다.
+- **원인 조사.** 기준 `e9481b385`부터 `0a98896ef`까지 이동 경로는 바뀌지 않았다. 확인한 범위: `move_paragraph_style`, 공개 래퍼, 머리말·각주·미주·표·중첩·글상자 확인 함수, `check_style_reference_resources`, 새 문서 생성, 엔진 패치. 1차 커밋 `e0cad48b5`가 이 파일에서 고친 곳은 가져오기 보조 함수와 모듈 선언뿐이다.
+  - 이동 전 확인 단계는 이 문서에서 `EditFailed`를 낼 수 없다. 따라서 평문 경로의 마지막 단계(`set_document` 뒤 모델 비교)가 실패한 것으로 판단했다. 직접 실행하지 못해 원인 단정은 아니다.
+  - 기존 기록상 이 시험이 마지막으로 통과한 것은 257 엔진 캐시(2026-11-27, `4c572425c`)다. 이후 268 엔진에서 DocInfo 기록 판정이 이 문서를 더는 불투명으로 보지 않게 되었을 가능성이 있다.
+- **수정.** `move_paragraph_style`의 평문 경로에서, 편집하기 전에 특수 이야기 경로와 같은 방식(새 문서 코어에 계획 모델을 설정하고 자원·구역 상태 비교)으로 시험한다. 실패하면 `UnsupportedContent`로 거절해 '이동 전 거절' 계약을 지킨다. 성공하는 기존 HWP 이동은 같은 단계를 그대로 통과한다(`g038_style_order_preserves_links_and_remote_body_in_both_formats`).
+- **바꾼 파일.** `engine/rhwp-wrap/src/rhwp/paragraph_alignment.rs`의 `move_paragraph_style` 끝 부분에 `else` 블록 하나를 넣었다. nr11-gallery의 G038 확장과 같은 함수다.
+- **재실행 표적.**
+  - `g038_refuses_opaque_style_records_and_special_stories`
+  - `g038_style_order_preserves_links_and_remote_body_in_both_formats`
+  - 나머지 `g038_*` 전체
+  - 이 시험이 여전히 실패하면, 실패 지점은 평문 경로가 아니라 다른 갈래다. 그때는 `RUST_TEST_THREADS=1` 단독 실행 결과로 다시 확인해야 한다.

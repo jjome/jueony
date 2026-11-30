@@ -963,6 +963,19 @@ impl EngineDocument {
                     None => {}
                 }
             }
+        } else {
+            // A plain body move has no format readback. Stage the same
+            // replacement first, as the story paths do, so a document whose
+            // model the rebuild would change (for example a new document
+            // saved straight to HWP) is refused before anything is edited.
+            let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| unsupported)?;
+            staged.inner.core.set_document(planned.clone());
+            let staged = staged.inner.core.document();
+            if document_resource_state(staged) != expected_resources
+                || other_section_state(staged, usize::MAX) != expected_sections
+            {
+                return Err(unsupported);
+            }
         }
         self.atomic_edit(move |core| {
             core.set_document(planned);

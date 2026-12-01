@@ -7,17 +7,43 @@ use serde_json::{Value, json};
 const TOOL: &str = "merge_adjacent_body_sections";
 const PROMPT: &str = "로컬에서 확인한 인접 본문 구역 합치기를 제안하세요.";
 
+/// 이 루프백 시험이 다루는 구역 편집.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wire {
+    /// 인접 본문 구역 합치기(A026).
+    Merge,
+    /// 앞뒤 구역 사이의 빈 구역 삭제(R04·A027).
+    RemoveMiddle,
+    /// 마지막 빈 구역 삭제(G064).
+    RemoveFinal,
+}
+
 #[test]
 fn native_openai_a026_section_merge() {
-    window_tabs_test::on_worker_desktop("native_openai_a026_section_merge", || exercise(false));
+    window_tabs_test::on_worker_desktop("native_openai_a026_section_merge", || exercise(Wire::Merge));
 }
 
 #[test]
 fn native_openai_r04_remove_empty_middle_section() {
-    window_tabs_test::on_worker_desktop("native_openai_r04_remove_empty_middle_section", || exercise(true));
+    window_tabs_test::on_worker_desktop("native_openai_r04_remove_empty_middle_section", || exercise(Wire::RemoveMiddle));
 }
 
-fn exercise(remove: bool) {
+#[test]
+fn a027_agent_remove_empty_middle_section_over_the_loopback_model_port() {
+    window_tabs_test::on_worker_desktop(
+        "a027_agent_remove_empty_middle_section_over_the_loopback_model_port", || exercise(Wire::RemoveMiddle),
+    );
+}
+
+#[test]
+fn g064_agent_remove_final_empty_section_over_the_loopback_model_port() {
+    window_tabs_test::on_worker_desktop(
+        "g064_agent_remove_final_empty_section_over_the_loopback_model_port", || exercise(Wire::RemoveFinal),
+    );
+}
+
+fn exercise(wire: Wire) {
+        let remove = wire != Wire::Merge;
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
@@ -37,13 +63,18 @@ fn exercise(remove: bool) {
             let first = Paragraph { section: 0, index: 0 };
             let middle = Paragraph { section: 1, index: 0 };
             let blank = author.create_document().unwrap();
+            // 마지막 빈 구역은 "앞" | 빈 구역, 중간 빈 구역은 "앞" | 빈 구역 | "뒤"다. 빈 구역은 어느 쪽이든 2구역이다.
+            let final_section = wire == Wire::RemoveFinal;
             let authored = author.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞임뒤",
+                version: blank, range: TextRange { paragraph: first, bytes: 0..0 },
+                replacement: if final_section { "앞임" } else { "앞임뒤" },
             }).unwrap();
-            let first_break = author.insert_section_break(authored, TextPosition { paragraph: first, byte: "앞".len() }).unwrap();
-            let second_break = author.insert_section_break(first_break.version, TextPosition { paragraph: middle, byte: "임".len() }).unwrap();
+            let mut broken = author.insert_section_break(authored, TextPosition { paragraph: first, byte: "앞".len() }).unwrap().version;
+            if !final_section {
+                broken = author.insert_section_break(broken, TextPosition { paragraph: middle, byte: "임".len() }).unwrap().version;
+            }
             author.replace_text(ReplaceText {
-                version: second_break.version,
+                version: broken,
                 range: TextRange { paragraph: middle, bytes: 0.."임".len() },
                 replacement: "",
             }).unwrap()
@@ -52,7 +83,7 @@ fn exercise(remove: bool) {
         };
         let invoke = || menu(owner, if remove { MenuCommand::ModelRemoveEmptySection } else { MenuCommand::ModelSectionMerge });
         let (tool, prompt) = if remove {
-            ("remove_empty_body_section", "로컬에서 확인한 빈 중간 구역 삭제를 제안하세요.")
+            ("remove_empty_body_section", "로컬에서 확인한 빈 본문 구역 삭제를 제안하세요.")
         } else { (TOOL, PROMPT) };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -143,27 +174,40 @@ fn exercise(remove: bool) {
                 if has_apply { unsafe { DispatchMessageW(&queued); } }
                 if case == "apply" {
                     assert_eq!(stamp().revision, before.revision + 1);
+                    if wire == Wire::RemoveFinal {
+                        // 마지막 구역을 지우면 캐럿은 앞 구역 끝으로 간다.
+                        use jueony_editor_native::{Paragraph, TextPosition};
+                        assert_eq!(state.preview.borrow().body_insertion().unwrap().1,
+                            TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "앞".len() });
+                    }
+                    // 편집 뒤·되돌린 뒤 쪽 수와 남아 있어야 하는 글자.
+                    let (edited_pages, undone_pages, kept) = match wire {
+                        Wire::Merge => (3, 4, "오른쪽"),
+                        Wire::RemoveMiddle => (2, 3, "뒤"),
+                        Wire::RemoveFinal => (1, 2, "앞"),
+                    };
                     let original_layout = if remove {
                         let opened = author.open_document(&original).unwrap();
-                        Some(author.page_layout(opened, 0..3).unwrap())
+                        Some(author.page_layout(opened, 0..undone_pages).unwrap())
                     } else { None };
-                    for (phase, pages) in [("edited", if remove { 2 } else { 3 }), ("undo", if remove { 3 } else { 4 })] {
+                    for (phase, pages) in [("edited", edited_pages), ("undo", undone_pages)] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
                         let copy = scratch.path().join(format!("{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
                         let saved = author.open_file(copy).unwrap();
                         let layout = author.page_layout(saved, 0..pages).unwrap();
                         assert_eq!(layout.total_pages, pages);
-                        assert!(layout.pages.iter().flat_map(|page| &page.text)
-                            .any(|run| run.text == if remove { "뒤" } else { "오른쪽" }));
+                        assert!(layout.pages.iter().flat_map(|page| &page.text).any(|run| run.text == kept));
                         if let Some(original) = &original_layout {
                             if phase == "undo" {
                                 assert_eq!(&layout, original);
                             } else {
                                 assert_eq!(layout.pages[0], original.pages[0]);
-                                let mut last = original.pages[2].clone();
-                                last.index = 1;
-                                assert_eq!(layout.pages[1], last);
+                                if wire == Wire::RemoveMiddle {
+                                    let mut last = original.pages[2].clone();
+                                    last.index = 1;
+                                    assert_eq!(layout.pages[1], last);
+                                }
                             }
                         }
                     }

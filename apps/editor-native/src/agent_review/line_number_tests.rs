@@ -171,3 +171,68 @@ pub(crate) fn exercise_line_number_wire_with(authorize: impl Fn(), confirm: impl
     assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), baseline);
     assert_eq!(std::fs::read(source).unwrap(), original);
 }
+
+#[test]
+fn g058_agent_line_number_target_queues_changed_fields_preflights_hwpx_and_refuses_hwp_and_columns() {
+    use crate::review_structure::{StructureKind, StructureOperation};
+    use jueony_editor_native::{DocumentError, LineNumberRestart, PageLength};
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫째둘째",
+    }).unwrap();
+    fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
+
+    // HWP는 제외한다: 현재 줄 번호를 읽지 못하므로 제안 대상을 만들 수 없다.
+    let mut editor = open();
+    let hwp = editor.open_document(&fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap()).unwrap();
+    assert!(editor.section_line_numbers(hwp, 0).is_err());
+
+    let original = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("g058.hwpx");
+    std::fs::write(&source, &original).unwrap();
+    let base = editor.open_file(source.clone()).unwrap();
+    let baseline = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
+    // 다단 구역도 제외한다(단일 단 일반 본문만).
+    let columns = editor.open_document(&original).unwrap();
+    let columns = editor.set_section_columns(columns, 0, 2, PageLength(1200)).unwrap();
+    assert!(editor.section_line_numbers(columns, 0).is_err());
+
+    let before = editor.section_line_numbers(base, 0).unwrap();
+    let neighbor = editor.section_line_numbers(base, 1).unwrap();
+    for restart in [LineNumberRestart::Page, LineNumberRestart::Section] {
+        let settings = SectionLineNumbers { enabled: true, restart, start: 5, interval: 5, distance: 600 };
+        let target = LineNumberTarget { owner: Arc::new(()), tab: Some(1), current: (base, 0, before), settings };
+        // 구조 목록에는 바뀐 설정 칸마다 구역 단위 하나가 올라간다.
+        let units = target.structure_units();
+        assert!(!units.is_empty(), "{restart:?}");
+        for unit in &units {
+            assert!(matches!(unit.kind, StructureKind::Section) && matches!(unit.operation, StructureOperation::Replace));
+            assert_eq!(unit.location, "1구역 · 줄 번호");
+        }
+        assert_eq!(units.iter().any(|unit| unit.after.ends_with("마다 재시작")), restart != before.restart, "{restart:?}");
+        assert_eq!(target.comparison().changed, 1);
+        // 사본에서만 적용·저장·재열기를 확인한다.
+        target.preflight(&editor).unwrap_or_else(|error| panic!("{restart:?}: {error}"));
+        assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable), "{restart:?}: the dry run edits a copy");
+        assert_eq!(editor.encode_document(base, DocumentFormat::Hwpx).unwrap(), baseline);
+    }
+
+    // 승인한 설정은 한 번에 적용되고, 오래된 버전으로는 다시 적용되지 않는다.
+    let settings = SectionLineNumbers { enabled: true, restart: LineNumberRestart::Page, start: 5, interval: 5, distance: 600 };
+    let edited = editor.set_section_line_numbers(base, 0, settings).unwrap();
+    assert_eq!(edited.revision, base.revision + 1);
+    assert_eq!(editor.set_section_line_numbers(base, 0, settings), Err(DocumentError::StaleVersion));
+    let output = scratch.path().join("g058-saved.hwpx");
+    editor.save_new_file(edited, output.clone()).unwrap();
+    let mut other = open();
+    let reopened = other.open_file(output).unwrap();
+    assert_eq!(other.section_line_numbers(reopened, 0), Ok(settings), "page restart reopens");
+    assert_eq!(other.section_line_numbers(reopened, 1), Ok(neighbor), "the other section is unchanged");
+    assert_eq!(other.encode_document(reopened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss), "HWP stays excluded");
+    let undone = editor.undo(edited).unwrap();
+    assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), baseline);
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}

@@ -3035,6 +3035,12 @@ fn native_inline_picture_highlight_restores_only_exact_saved_files() {
             assert!(window.state.preview.borrow_mut().begin_text_drag(
                 bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
             ).is_some());
+            // Only a picture selection whose frame was painted is saved (N015 receipt). A click in
+            // the window paints it at once (window_pointer_drag.rs); this selection is made in the
+            // preview, so the hidden window is shown and drawn before the view is saved.
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            assert!(!window.state.preview.borrow().has_unpainted_inline_picture_selection(), "{format:?}: painted selection");
             window.state.persist_document_view();
             drop(window);
             let reopened = open();

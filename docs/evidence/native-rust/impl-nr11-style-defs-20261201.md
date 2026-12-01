@@ -449,3 +449,17 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `window_body_font` 모듈의 다른 설정 지점(n023 두 시험의 프로필·DPI, G113의 자체 가드)도 같은 가드로 바꿨다. 되돌리는 시점은 원래와 같다.
   - 다른 모듈의 설정 지점 약 280곳(`MACRO_TEST_PROFILE`만 279곳)은 바꾸지 않았다. 스레드 격리 때문에 누수를 막는 효과가 없다. 블록 안 설정을 가드로 바꾸면 값의 수명이 짧아져 시험이 깨질 위험만 있다.
 - **다음 전체 실행에서 볼 것.** G120이 실패하면 stderr의 `G120 failed after …` 줄에 나오는 개체 수가 10,000에 가까운지 본다.
+
+### A029·A030·A039·G021 검증 시험(`7b9ea39ba` 기준)
+
+네 ID 모두 제품 구현이 이미 있다. 따라서 이번에는 제품 코드를 바꾸지 않고, ID로 시작하는 시험만 더했다. 공개 `Jueony` API(편집기 통합 시험)와 데스크톱 없는 Preview 시험이다. 입력값은 제품 검증 경계에서 가져왔다(글자 크기 100–20000, 줄 간격 100–300%, 글꼴 ID는 선언 범위, 여백 1pt = 200단위). 실행하지 않았다.
+
+| ID | 새 시험 | 확인 내용 |
+| --- | --- | --- |
+| A029 | `tests/native_character_format.rs`: `a029_body_font_and_character_formats_save_reopen_undo_and_refuse_stale_or_invalid_input` | HWP·HWPX 각각: 굵게·기울임, 밑줄, 취소선, 크기, 글자색, 글꼴 ID를 선택 범위에만 적용한다. 낡은 버전, 글자 경계가 아닌 범위, 범위 밖 크기, 없는 글꼴 ID는 거절된다. 저장·재열기를 확인하고, 여섯 편집을 한 단계씩 취소해 원래 값으로 돌아오며, 다시 실행된다. |
+| A030 | `tests/native_paragraph_geometry.rs`: `a030_body_paragraph_formats_save_reopen_undo_and_refuse_stale_or_invalid_input` | HWP·HWPX 각각: 정렬, 백분율 줄 간격, 여백·들여쓰기·문단 앞뒤 간격을 적용한다. 낡은 버전, 범위 밖 줄 간격(99·301), 없는 문단은 거절된다. 같은 값은 편집으로 기록되지 않는다. 저장·재열기를 확인하고, 세 편집을 한 단계씩 취소하며, 다시 실행된다. |
+| A039 | `tests/native_paragraph_style_creation.rs`: `a039_existing_paragraph_style_applies_with_reopen_undo_and_refusals_in_both_formats` | HWP·HWPX 각각: 저장된 '본문' 스타일을 문단 전체에 적용한다. 이모지의 직접 밑줄과 직접 가운데 정렬은 유지된다. 없는 ID, 글자 스타일 ID, 없는 문단, 낡은 버전은 거절되고, 현재 스타일을 다시 고르면 무변경이다. 저장·재열기, 취소, 다시 실행을 확인한다. |
+| G021 | `src/preview/g021_paragraph_measure_test.rs`: `g021_paragraph_measure_steps_one_point_with_limit_refusal_undo_and_reopen_in_both_formats` | Preview에서 왼쪽·오른쪽·첫 줄·양쪽 키가 각각 1pt, 한 단계 편집이다. 0에서 더 줄이면 무변경 안내가 나온다. HWP·HWPX 저장·재열기와 한 단계씩 취소를 확인한다. 저장된 값이 범위 밖(음수 왼쪽 여백)이면 그 여백을 움직이는 키는 양쪽 키까지 통째로 거절되고, 첫 줄은 계속 조절된다. |
+| G021 | `src/window_paragraph_measure.rs`의 `g021_chords`: `g021_each_chord_moves_one_measure_by_one_point` | 키 조합 표 전체: 각 조합이 한 측정값을 1pt 움직인다. 공개 표 설정은 양쪽 쌍만 뒤집는다. Ctrl+Shift+E·O는 PDF 내보내기·열기에 남는다. |
+
+- **범위 밖.** Agent 승인 경로(`native_openai_a029/a030/a039_*`)와 G021의 Win32 키 전달(`g021_paragraph_measure_keys_roundtrip_and_preserve_input_target`)은 기존 데스크톱 시험이 맡는다. 999pt 상한은 쪽 너비를 넘는 배치를 만들 수 있어 이번 시험에 넣지 않았다. 한글 2024 대조는 외부 환경 몫이다.

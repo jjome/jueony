@@ -53,3 +53,49 @@ fn page_border_policy_round_trips_without_changing_background_or_line_numbers() 
         assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
     }
 }
+
+/// G053: a border scope and its inclusions, saved to disk, read back from the file unchanged,
+/// leave the neighbour and the page geometry alone, and survive a later body paste and save.
+#[test]
+fn g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_formats() {
+    use jueony_editor_native::{Paragraph, TextPosition};
+
+    let mut editor = open();
+    let fixture = editor.open_document(include_bytes!("fixtures/section-default-tabs.hwpx")).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let input = scratch.path().join(format!("g053-input.{extension}"));
+        let input_bytes = editor.encode_document(fixture, format).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let started = editor.open_file(input.clone()).unwrap();
+        let geometry = editor.page_layout(started, 0..2).unwrap();
+        let neighbor = editor.section_page_border_policy(started, 1).unwrap();
+        let mut policy = editor.section_page_border_policy(started, 0).unwrap();
+        policy.pages = PageBorderPages::FirstOnly;
+        policy.both = PageBorderInclusion { header: true, footer: true };
+        policy.odd = PageBorderInclusion { header: true, footer: false };
+        policy.even = PageBorderInclusion { header: false, footer: true };
+        let applied = editor.set_section_page_border_policy(started, 0, policy)
+            .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        assert_eq!(applied.revision, started.revision + 1);
+
+        let output = scratch.path().join(format!("g053-policy.{extension}"));
+        editor.save_new_file(applied, output.clone()).unwrap();
+        let saved = std::fs::read(&output).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.encode_document(reopened, format).unwrap(), saved, "{format:?}: reopen keeps the bytes");
+        assert_eq!(editor.section_page_border_policy(reopened, 0), Ok(policy), "{format:?}");
+        assert_eq!(editor.section_page_border_policy(reopened, 1), Ok(neighbor), "{format:?}");
+        assert_eq!(editor.page_layout(reopened, 0..2).unwrap(), geometry, "{format:?}");
+
+        let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let output = scratch.path().join(format!("g053-pasted.{extension}"));
+        editor.save_new_file(pasted, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert!(editor.paragraph(again, at.paragraph).unwrap().starts_with("붙임"), "{format:?}");
+        assert_eq!(editor.section_page_border_policy(again, 0), Ok(policy), "{format:?}");
+        assert_eq!(editor.section_page_border_policy(again, 1), Ok(neighbor), "{format:?}");
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}

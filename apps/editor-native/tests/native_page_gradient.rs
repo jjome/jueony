@@ -85,3 +85,86 @@ fn two_color_page_background_round_trips_in_each_format() {
         assert_eq!(editor.section_page_border_policy(original_version, 0), Ok(policy));
     }
 }
+
+/// G054: a two-color page background with an odd-page override, saved to disk, reads back from
+/// the file with the same paint, keeps it through a later body paste, and a solid revert of one
+/// parity survives the next reopen while the other parity keeps its gradient.
+#[test]
+fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_both_formats() {
+    use jueony_editor_native::{Paragraph, TextPosition as At};
+
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫째둘째셋째",
+    }).unwrap();
+    fixture.insert_section_break(TextPosition { paragraph, byte: "첫째둘째".len() }).unwrap();
+    fixture.insert_page_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
+    let common = PageGradient { start: [11, 45, 177], end: [240, 214, 81], angle: 90 };
+    let odd = PageGradient { start: [195, 57, 108], end: [48, 217, 150], angle: 0 };
+    let base_color = Some([230, 232, 237]);
+    let at = At { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let input = scratch.path().join(format!("g054-input.{extension}"));
+        let input_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let source = editor.open_file(input.clone()).unwrap();
+        let source = editor.set_section_solid_background(source, 0, base_color).unwrap();
+        let original = editor.page_layout(source, 0..3).unwrap();
+        let common_applied = editor.set_section_page_gradient(source, 0, None, common).unwrap();
+        let applied = editor.set_section_page_gradient(common_applied, 0, Some(BackgroundParity::Odd), odd).unwrap();
+
+        let output = scratch.path().join(format!("g054-gradient.{extension}"));
+        editor.save_new_file(applied, output.clone()).unwrap();
+        let saved = std::fs::read(&output).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.encode_document(reopened, format).unwrap(), saved, "{format:?}: reopen keeps the bytes");
+        let pages = editor.page_layout(reopened, 0..3).unwrap();
+        let check = |editor: &jueony_editor_native::Jueony, version, label: &str| {
+            assert_eq!(editor.section_page_gradient(version, 0, None), Ok(Some(common)), "{format:?} {label}");
+            assert_eq!(editor.section_page_gradient(version, 0, Some(BackgroundParity::Odd)), Ok(Some(odd)), "{format:?} {label}");
+            assert_eq!(editor.section_page_gradient(version, 0, Some(BackgroundParity::Even)), Ok(Some(common)), "{format:?} {label}");
+            assert_eq!(editor.section_page_gradient(version, 1, None), Ok(None), "{format:?} {label}");
+            let layout = editor.page_layout(version, 0..3).unwrap();
+            assert_eq!(layout.pages[2], original.pages[2], "{format:?} {label}: the next section is untouched");
+            for (index, expected) in [odd, common].into_iter().enumerate() {
+                let page = &layout.pages[index];
+                assert!(page.solid_background.is_none(), "{format:?} {label} page {index}");
+                let paint = page.gradient_background.as_ref().unwrap();
+                assert_eq!(paint.stops.first().unwrap(), &(0.0, expected.start), "{format:?} {label} page {index}");
+                assert_eq!(paint.stops.last().unwrap(), &(1.0, expected.end), "{format:?} {label} page {index}");
+            }
+        };
+        check(&editor, reopened, "reopened");
+
+        let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let output = scratch.path().join(format!("g054-pasted.{extension}"));
+        editor.save_new_file(pasted, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(again, at.paragraph), Ok("붙임둘째"), "{format:?}");
+        check(&editor, again, "after paste");
+        let painted = editor.page_layout(again, 0..3).unwrap();
+        for index in 0..2 {
+            assert_eq!(painted.pages[index].gradient_background, pages.pages[index].gradient_background, "{format:?} page {index}");
+        }
+
+        let reverted = editor.replace_section_page_gradient(again, 0, Some(BackgroundParity::Odd), base_color).unwrap();
+        assert_eq!(reverted.revision, again.revision + 1);
+        let output = scratch.path().join(format!("g054-reverted.{extension}"));
+        editor.save_new_file(reverted, output.clone()).unwrap();
+        let last = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_parity_background(last, 0, BackgroundParity::Odd), Ok(base_color), "{format:?}");
+        assert_eq!(editor.section_page_gradient(last, 0, Some(BackgroundParity::Even)), Ok(Some(common)), "{format:?}");
+        let layout = editor.page_layout(last, 0..3).unwrap();
+        assert!(layout.pages[0].gradient_background.is_none(), "{format:?}: the odd page is solid again");
+        assert_eq!(layout.pages[0].solid_background.as_ref().map(|(_, color)| *color), base_color, "{format:?}");
+        assert_eq!(layout.pages[1].gradient_background, pages.pages[1].gradient_background, "{format:?}");
+        assert_eq!(layout.pages[2], original.pages[2], "{format:?}");
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}

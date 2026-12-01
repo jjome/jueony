@@ -16,7 +16,9 @@ use ::rhwp::DocumentCore;
 use super::super::preservation::{
     copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
-use super::super::table_rows::span_grid::{grid_tracks, rendered_grid_frame, GridTracks, MAX_COLUMNS};
+use super::super::table_rows::span_grid::{
+    grid_tracks, rendered_grid_frame, verify_new_document_save, GridTracks, MAX_COLUMNS,
+};
 use super::super::table_rows::{simple_table_anchor, take_table};
 use super::super::{body_table, EngineDocument};
 use super::{
@@ -309,6 +311,7 @@ impl EngineDocument {
         let (rows, columns) = (expected.row_count, expected.col_count);
         let new_width = expected.common.width;
         let widened = widened_owners(&before, index, insert);
+        let new_document = self.opened_format.is_none();
         self.atomic_edit(|core| {
             if insert {
                 core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, selected, right)
@@ -328,6 +331,14 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             verify_column_layout(core, address, &wanted, &old_layout, old_frame)?;
+            if new_document {
+                // An unsaved model is not the one its save reads back. The save must keep the
+                // grid and draw the page as the editor does.
+                let table = body_table(core, address).ok_or(EditFailed)?;
+                let frame = rendered_grid_frame(core, address, table, &wanted)?;
+                let saved = verify_new_document_save(core, address, &wanted, frame)?;
+                return verify_column_layout(&saved.core, address, &wanted, &old_layout, old_frame);
+            }
             let encoded = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
             if !encoded.content_loss().is_empty() {
                 return Err(EditFailed);

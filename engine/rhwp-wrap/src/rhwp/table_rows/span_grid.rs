@@ -323,8 +323,37 @@ fn matches_deleted_span_row(before: &Table, after: &Table, index: u16, removed: 
     after.cells.len() == survivors
 }
 
+/// A new document has never been saved, so its model is not the one a save reads back, and a
+/// model comparison with the reopened save cannot prove an edit. Its HWP save must instead keep
+/// the edited grid, every cell's span and text, and the drawn table frame. Returns the reopened save.
+pub(in crate::rhwp) fn verify_new_document_save(
+    core: &DocumentCore, address: TableAddress, tracks: &GridTracks, frame: Rect,
+) -> Result<EngineDocument, EditDocumentError> {
+    use EditDocumentError::{EditFailed, UnsupportedContent};
+    fn cells(table: &Table) -> Vec<((u16, u16, u16, u16), Vec<&str>)> {
+        table.cells.iter().map(|cell| {
+            ((cell.row, cell.col, cell.row_span, cell.col_span), cell.paragraphs.iter().map(|p| p.text.as_str()).collect())
+        }).collect()
+    }
+    let live = body_table(core, address).ok_or(EditFailed)?;
+    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+    if !output.content_loss().is_empty() {
+        return Err(UnsupportedContent);
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+    let table = body_table(&saved.core, address).ok_or(EditFailed)?;
+    if saved.core.page_count() != 1 || cells(table) != cells(live)
+        || grid_tracks(table, false).as_ref() != Some(tracks)
+        || rendered_grid_frame(&saved.core, address, table, tracks)? != frame
+    {
+        return Err(UnsupportedContent);
+    }
+    Ok(saved)
+}
+
+/// `format` is the opened file's format. `None` is a new document, proved by its HWP save.
 fn verify_row_edit(
-    core: &DocumentCore, address: TableAddress, format: DocumentFormat, table: &Table, tracks: &GridTracks,
+    core: &DocumentCore, address: TableAddress, format: Option<DocumentFormat>, table: &Table, tracks: &GridTracks,
     old_frame: Rect, inserted_row: Option<u16>,
 ) -> Result<(), EditDocumentError> {
     use EditDocumentError::UnsupportedContent;
@@ -332,6 +361,9 @@ fn verify_row_edit(
     if !same_table_origin_and_width(old_frame, frame) {
         return Err(UnsupportedContent);
     }
+    let Some(format) = format else {
+        return verify_new_document_save(core, address, tracks, frame).map(|_| ());
+    };
     match format {
         DocumentFormat::Hwp => {
             let saved = reopen_hwp_table_geometry(core, address, inserted_row)?;
@@ -434,7 +466,7 @@ impl EngineDocument {
     /// The new row takes the height of the row it displaces, or of the last row when appending.
     fn insert_span_grid_row(&mut self, address: TableAddress, index: u16) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let format = self.span_grid_format();
+        let format = self.opened_format;
         let (table, tracks) = self.span_grid_table(address)?;
         if index > table.row_count {
             return Err(InvalidRange);
@@ -473,7 +505,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, empty_only: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let format = self.span_grid_format();
+        let format = self.opened_format;
         let (table, tracks) = self.span_grid_table(address)?;
         if index >= table.row_count || (empty_only && index + 1 >= table.row_count) {
             return Err(InvalidRange);

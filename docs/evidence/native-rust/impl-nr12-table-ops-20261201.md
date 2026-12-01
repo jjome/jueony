@@ -282,3 +282,11 @@
 
 - **`native_stored_formula_refresh.rs::n009_direct_average_refresh_matches_a_disposable_copy_and_reopens`의 `EngineFailure`** (`cc144ad47`): 고정 엔진의 `commit_formula_plan`은 계산식을 고칠 때뿐 아니라 결과만 갱신할 때도 필드의 매개변수 XML 캐시를 지우고(`raw_parameters_xml = None`) 결과를 다시 조판한다. 래퍼의 `apply_stored_sum_refresh`는 계산식 편집과 AVERAGE 갱신을 같은 형식 HWPX 저장·재열기로 증명한다. 그런데 기대 모델 보정(재열기에서 다시 생기는 캐시, 행 캐시가 없던 셀의 생성된 줄이 HWPX 저장에서 빠지는 것)은 편집에만 적용했다. 그래서 AVERAGE 갱신은 늘 구역 다이제스트 불일치(`EditFailed` → `EngineFailure`)로 끝났다. 이 경로를 실제로 지나는 시험은 이것 하나뿐이었다. 두 보정을 편집과 AVERAGE 갱신 모두에 적용했다. 생성된 줄을 빼는 보정은 기존처럼 두 쪽의 SVG가 같을 때만 받는다. 적용 단계마다 `unwrap`에 단계 이름을 남겼다.
 - **`native_table_copies.rs::n010_fixed_value_copy_beside_a_merged_title_refuses_the_title_in_both_formats`의 `Unsupported`**: 시료 단계가 아니라 사각 채우기 자체가 거절됐다. 원인은 7차와 같다. 행 크기를 바꾼 새 표는 표 높이 여분을 지니고, 그리는 쪽은 그 여분을 마지막 행에 더한다. 격자 판정이 이를 거절했다. 6차 작업의 `875ba9c3e`(채우기를 그려진 행으로 읽음)가 이 경로를 고친다. 이 시험은 새 표 경로를 그대로 덮도록 시료를 바꾸지 않았고, 형식과 단계 이름만 남겼다(`a79a3273d`).
+
+### 6차 추가 수정 2: 저장하지 않은 새 문서의 병합 행 삽입 `Unsupported`
+
+통합 `08d01b63b`에서 `native_new_merged_table.rs::n007_new_document_merged_table_inserts_and_deletes_rows_and_columns_as_single_edits`가 첫 행 삽입에서 `Unsupported`로 실패했다. 같은 파일의 채우기 시험은 통과했으므로, 그려진 행 읽기(`settled_rows`)는 새 표에서 동작한다.
+
+- **원인(코드 읽기)**: 새 문서의 증명 형식을 HWP로 두면서 열린 HWP와 같은 증명을 썼다. `reopen_hwp_table_geometry`는 메모리의 구역 모델 전체를 HWP 저장·재열기 모델과 다이제스트로 비교한다. 한 번도 저장하지 않은 새 문서의 모델은 저장본이 읽어 들이는 정규화된 모델이 아니다. 그래서 이 비교는 늘 실패해 `UnsupportedContent`를 냈다. 래퍼 병합 격자 시험은 시료를 먼저 저장·재열기해 이 차이를 만나지 않았다. 열 경로의 HWP 재열기 비교(`record_digest(saved)`, 표 밖 구역 다이제스트)도 같은 이유로 실패했을 것이다.
+- **수정** (`d67848ae9`): `opened_format`이 없는 새 문서는 `verify_new_document_save`로 증명한다. HWP로 저장해 다시 열고 다음을 확인한다. 내용 손실 없음, 한 쪽, 모든 셀의 위치·병합·문단 글자가 같음, 저장 격자(`grid_tracks`)가 계획과 같음, 그려진 표 틀이 같음. 열 경로는 다시 연 저장본에서 열 배치 검사(`verify_column_layout`)도 한다. 열린 HWP·HWPX 파일의 증명은 바뀌지 않았다.
+- 이 진단은 실행 없이 코드로만 내렸다. 행 확정 단계의 배치 동일성 판정에서 거절되는 경우는 이 수정으로 풀리지 않는다. 다음 실행에서 같은 메시지가 나오면 그 단계를 보면 된다.

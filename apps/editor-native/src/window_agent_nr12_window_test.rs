@@ -1,0 +1,218 @@
+//! NR-12 AI table menus in a real window on an isolated desktop. Each command is chosen from the
+//! menu, answered by the OpenAI loopback with one strict tool call, reviewed in the window,
+//! declined once, approved once and checked on the shown page, then undone once, in HWP and HWPX.
+//! The shared watchdog closes any dialog left unanswered and fails the test with its step.
+
+use super::*;
+use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+use crate::profile_directory::MACRO_TEST_PROFILE;
+use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
+use jueony_editor_native::{
+    CellParagraph, CellTextRange, DocumentPage, DocumentVersion, Jueony, PageLength, PageRect, Paragraph, ReplaceCellText,
+    TableAddress, TableSpanEdit, TextPosition,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+const HOST: Paragraph = Paragraph { section: 0, index: 0 };
+const FORMATS: [(DocumentFormat, &str); 2] = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+
+/// Sends OpenAI requests to the loopback and writes the institutional policy that allows the
+/// prompt upload. Returns the policy file.
+fn connect_loopback(window: &Window, scratch: &Path) -> PathBuf {
+    MACRO_TEST_PROFILE.set(Some(scratch.to_owned()));
+    let (owner, state) = (window.hwnd, &window.state);
+    state.enable_document_tabs(owner).unwrap();
+    unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+    let (fallback, _) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: scratch.to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+    state.last_provider.set(ProviderId::OpenAiResponses);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let policy = scratch.join("policy.json");
+    let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+    }]}).to_string()).unwrap();
+    policy
+}
+
+/// Writes `texts` into the first paragraphs of cells of `table`, one recorded edit each.
+fn write_cells(author: &mut Jueony, mut version: DocumentVersion, table: TableAddress, texts: &[(u16, u16, &str)]) -> DocumentVersion {
+    for &(row, column, replacement) in texts {
+        version = author.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 },
+            replacement,
+        }).unwrap_or_else(|error| panic!("fixture text at {row},{column}: {error:?}")).version;
+    }
+    version
+}
+
+/// A new document with one table of `width` in its first paragraph, the cell texts and an optional merge.
+fn authored_table(
+    (rows, columns): (u16, u16), width: PageLength, texts: &[(u16, u16, &str)], merge: Option<((u16, u16), (u16, u16))>,
+) -> (Jueony, DocumentVersion, TableAddress) {
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let created = author.insert_table_with_width(blank, TextPosition { paragraph: HOST, byte: 0 }, rows, columns, width)
+        .unwrap_or_else(|error| panic!("fixture table: {error:?}"));
+    let mut version = write_cells(&mut author, created.version, created.table, texts);
+    if let Some((start, end)) = merge {
+        version = author.edit_table_span(version, created.table, TableSpanEdit::Merge { start, end })
+            .unwrap_or_else(|error| panic!("fixture merge: {error:?}"));
+    }
+    (author, version, created.table)
+}
+
+/// Saves `version` in `format` at `path` and opens that file in a new document tab.
+fn open_tab(window: &Window, author: &Jueony, version: DocumentVersion, format: DocumentFormat, path: &Path) -> Vec<u8> {
+    let bytes = author.encode_document(version, format).unwrap_or_else(|error| panic!("{format:?} save: {error:?}"));
+    std::fs::write(path, &bytes).unwrap();
+    assert!(window.state.create_document_tab(window.hwnd, Some(path.to_owned())), "open {}", path.display());
+    bytes
+}
+
+fn stamp(window: &Window) -> DocumentVersion {
+    window.state.preview.borrow().page_with_version().unwrap().0
+}
+
+fn shown(window: &Window) -> DocumentPage {
+    window.state.preview.borrow().page().unwrap().clone()
+}
+
+/// The text drawn inside `bounds`, in page order.
+fn words_in(page: &DocumentPage, bounds: PageRect) -> String {
+    page.text.iter().filter(|run| {
+        let (x, y) = (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0);
+        x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+    }).map(|run| run.text.as_str()).collect()
+}
+
+/// The text drawn in an unmerged cell of `table` on the shown page.
+fn cell_words(window: &Window, table: TableAddress, row: u16, column: u16) -> String {
+    let page = shown(window);
+    let bounds = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (table, row, column))
+        .unwrap_or_else(|| panic!("no unmerged cell at {row},{column} on the shown page")).bounds;
+    words_in(&page, bounds)
+}
+
+/// The origins of the merged cells of `table` on the shown page.
+fn merged_origins(window: &Window, table: TableAddress) -> Vec<(u16, u16)> {
+    shown(window).merged_cells.iter().filter(|cell| cell.table == table).map(|cell| (cell.row, cell.column)).collect()
+}
+
+/// Chooses an AI menu command through `invoke`, approves sending the prompt, answers from the
+/// OpenAI loopback with one call of `tool`, and answers the document review: approved or declined.
+/// An apply the approval queued is dispatched. Returns what the review dialog showed.
+fn ask(window: &Window, policy: &Path, tool: &str, prompt: &str, arguments: &Value, approve: bool, invoke: impl FnOnce())
+    -> Option<[String; 3]>
+{
+    let (owner, state) = (window.hwnd, &window.state);
+    let call = json!({"type":"function_call","status":"completed","call_id":"call_nr12","name":tool,"arguments":arguments.to_string()});
+    let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
+    let (release, gate) = mpsc::channel();
+    let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+    OPENAI_WIRE.set(Some(port));
+    set_institutional_policy_fixture(Some(policy.to_owned().into_os_string()));
+    with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+    set_institutional_policy_fixture(None);
+    window_tabs_test::fail_on_modal_hook_failure();
+    assert!(state.model_session.has_request(), "{tool}: no request was sent: {:?}", state.preview.borrow().notice());
+    let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+    release.send(()).unwrap();
+    server.join().unwrap();
+    wait_for_worker(state);
+    let worker = state.model_session.test_worker().unwrap().id;
+    assert!(sent["input"].as_str().is_some_and(|input| input.starts_with(prompt)), "{tool}: {}", sent["input"]);
+    assert_eq!(sent["tools"].as_array().unwrap().len(), 1, "{tool}");
+    assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
+    REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
+    assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+    unsafe { let _ = KillTimer(Some(owner), 127); }
+    window_tabs_test::fail_on_modal_hook_failure();
+    assert!(REVIEW_ACTION.take().is_none(), "{tool}: the review did not open: {:?}", state.preview.borrow().notice());
+    let observed = OBSERVED.take();
+    let mut queued = MSG::default();
+    if unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool() {
+        assert!(approve, "{tool}: a declined review queues no apply");
+        unsafe { DispatchMessageW(&queued); }
+    }
+    assert!(!state.model_session.has_request() && !state.model_session.has_review(), "{tool}");
+    observed
+}
+
+/// One AI menu command on the open tab: declined once, then approved once and checked, then
+/// undone once. The source file is never written.
+#[allow(clippy::too_many_arguments)]
+fn step(
+    window: &Window, policy: &Path, source: (&Path, &[u8]), tool: &str, prompt: &str, arguments: Value,
+    select: impl Fn(), invoke: impl Fn(), check: impl FnOnce(Option<[String; 3]>),
+) {
+    select();
+    let before = stamp(window);
+    ask(window, policy, tool, prompt, &arguments, false, &invoke);
+    assert_eq!(stamp(window), before, "{tool}: the declined review changes nothing");
+    select();
+    let observed = ask(window, policy, tool, prompt, &arguments, true, &invoke);
+    assert_eq!(stamp(window).revision, before.revision + 1, "{tool}: one applied revision: {:?}",
+        window.state.preview.borrow().notice());
+    check(observed);
+    menu(window.hwnd, MenuCommand::Undo);
+    assert_eq!(stamp(window), before, "{tool}: one undo returns to the document before");
+    assert!(std::fs::read(source.0).unwrap() == source.1, "{tool}: the source file is kept");
+}
+
+#[test]
+fn n007_agent_window_rows_and_columns_beside_a_merged_title_in_both_formats() {
+    window_tabs_test::on_worker_desktop("n007_agent_window_rows_and_columns_beside_a_merged_title_in_both_formats", exercise_n007);
+}
+
+fn exercise_n007() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N007 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    // Row 0 is one title over four columns. Row 2 and column 2 are blank, so each can come out.
+    let texts = [(0, 0, "일정표"), (1, 0, "가"), (1, 1, "나"), (1, 3, "끝"), (3, 0, "다"), (3, 1, "라"), (3, 3, "끝")];
+    let (author, seed, table) = authored_table((4, 4), PageLength(27_000), &texts, Some(((0, 0), (0, 3))));
+    let owner = window.hwnd;
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("n007.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        let click = |row, column| window_tabs_test::click_table_cell(&window, row, column, false);
+        let words = |row, column| cell_words(&window, table, row, column);
+        assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
+
+        // A row below a body cell: the rows under it move down and the title stays one cell.
+        step(&window, &policy, source, "insert_simple_table_row", OpenAiResponses::SIMPLE_ROW_PROMPT, json!({"slot":0}),
+            || click(1, 1), || menu(owner, MenuCommand::ModelInsertSimpleRow), |_| {
+                assert_eq!(words(2, 1), "", "{ext}: the new row");
+                assert_eq!(words(4, 1), "라", "{ext}: the last row moved down");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
+            });
+        // The blank row between the body rows.
+        step(&window, &policy, source, "delete_empty_table_row", OpenAiResponses::EMPTY_ROW_DELETE_PROMPT, json!({"slot":0}),
+            || click(2, 1), || menu(owner, MenuCommand::ModelDeleteEmptyRow), |_| {
+                assert_eq!(words(2, 1), "라", "{ext}: the last row moved up");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
+            });
+        // A column right of a body cell: the title widens over it.
+        step(&window, &policy, source, "insert_simple_table_column", OpenAiResponses::SIMPLE_COLUMN_PROMPT, json!({"slot":0}),
+            || click(1, 1), || menu(owner, MenuCommand::ModelInsertSimpleColumn), |_| {
+                assert_eq!(words(1, 2), "", "{ext}: the new column");
+                assert_eq!(words(1, 4), "끝", "{ext}: the last column moved right");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
+            });
+        // The blank column under the title.
+        step(&window, &policy, source, "delete_empty_table_column", OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT, json!({"slot":0}),
+            || click(1, 2), || menu(owner, MenuCommand::ModelDeleteEmptyColumn), |_| {
+                assert_eq!(words(1, 2), "끝", "{ext}: the last column moved left");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
+            });
+    }
+    FIXTURE.take();
+}

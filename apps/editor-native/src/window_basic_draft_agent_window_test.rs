@@ -11,7 +11,7 @@ use jueony_editor_native::{
     model_runtime::OPENAI_BOOKMARK_MODEL as MODEL,
 };
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN};
 
@@ -23,9 +23,23 @@ const LETTER_BODY: &str =
 /// The change outline list of the structured review (`CHANGE_OUTLINE` in `model_dialog_change_outline.rs`).
 const CHANGE_OUTLINE: i32 = 127;
 
+/// The refusal notices of `start_basic_draft_request` before anything is sent.
+const NOT_EMPTY_NOTICE: &str = "표가 없는 빈 본문 문단의 처음에 캐럿을 놓고, 편집 잠금을 확인하세요.";
+const NO_CARET_NOTICE: &str = "초안을 넣을 빈 본문 문단의 처음에 캐럿을 놓으세요.";
+const BEFORE: &str = "앞 문단 기준";
+
 thread_local! {
     /// The review window's title and change outline rows, read just before the review is answered.
     static SEEN_REVIEW: RefCell<Option<(String, Vec<String>)>> = const { RefCell::new(None) };
+    /// Dialogs a refused menu opened, each closed at once.
+    static OPENED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Closes and counts any dialog the menu opens: a refusal before sending opens none.
+unsafe extern "system" fn close_any_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some(dialog) = owned_popup(owner) else { return };
+    OPENED.set(OPENED.get() + 1);
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
 }
 
 unsafe extern "system" fn review_draft(owner: HWND, message: u32, timer: usize, time: u32) {
@@ -193,6 +207,64 @@ fn g089_agent_window_fills_declines_approves_and_undoes_a_basic_letter_in_both_f
         drop(watchdog);
         set_institutional_policy_fixture(None);
         FIXTURE.take();
+        MACRO_TEST_PROFILE.take();
+    });
+}
+
+/// G089 Agent window: the refusals before anything is sent show their own notice, because each
+/// check ends its preview borrow before `set_notice` (which shows nothing while one is held). A
+/// caret at the start of a paragraph with text, then a text selection: no dialog opens, nothing
+/// is sent and the document keeps its revision. The refusal after the reply (a failed staging) has
+/// no window trigger: it repeats the target checks the reply handler has just passed at the same
+/// revision and caret.
+#[test]
+#[ignore = "requires an inactive Win32 desktop"]
+fn g089_agent_window_refusals_before_sending_show_their_notices_in_both_formats() {
+    on_test_desktop("G089AgentWindowRefusals", |_| {
+        use crate::selection::Direction::Right;
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (state, owner) = (&window.state, window.hwnd);
+        let watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "G089 agent window refusal steps".to_owned());
+        state.enable_document_tabs(owner).unwrap();
+        let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let filled = seed.paste_body(blank, start, start, &format!("{BEFORE}\n\n{AFTER}")).unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode_document(filled, format).unwrap();
+            let source = scratch.path().join(format!("g089-refusal.{ext}"));
+            std::fs::write(&source, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(source.clone())));
+            assert_eq!(paragraphs(state), [BEFORE, "", AFTER], "{ext}");
+            assert_eq!(state.preview.borrow().agent_body_insert_position().unwrap().1, start, "{ext}: caret before the text");
+            let before = state.preview.borrow().document_version();
+            OPENED.set(0);
+            let timer = unsafe { SetTimer(Some(owner), 128, 25, Some(close_any_dialog)) };
+            assert_ne!(timer, 0);
+            // The two notices differ, so each assertion sees the notice of its own step.
+            for (step, expected) in [("text", NOT_EMPTY_NOTICE), ("selection", NO_CARET_NOTICE)] {
+                if step == "selection" {
+                    let mut preview = state.preview.borrow_mut();
+                    preview.move_horizontal(Right, true);
+                    state.sync_active_tsf(&mut preview);
+                    assert!(preview.agent_body_insert_position().is_err(), "{ext}: a selection is no insertion point");
+                }
+                menu(owner, MenuCommand::ModelBasicDraftAgent);
+                fail_on_modal_hook_failure();
+                assert_eq!(state.preview.borrow().notice(), Some(expected), "{ext} {step}");
+                assert_eq!(OPENED.get(), 0, "{ext} {step}: a refusal opens no dialog");
+                assert!(!state.model_session.has_request() && !state.agent_loop_busy(), "{ext} {step}: nothing was sent");
+                assert!(state.preview.borrow().is_current_version(before), "{ext} {step}: the document changed");
+            }
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{ext}: the opened file is untouched");
+            println!("{format:?} G089 agent window refusals: verified");
+        }
+        drop(watchdog);
         MACRO_TEST_PROFILE.take();
     });
 }

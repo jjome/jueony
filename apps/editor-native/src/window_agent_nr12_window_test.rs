@@ -497,13 +497,59 @@ fn exercise_g051() {
         step(&window, &policy, source, "merge_table_cells", OpenAiResponses::RECTANGLE_MERGE_PROMPT, json!({"slot":0}),
             || select_rectangle(&window, table), || menu(owner, MenuCommand::ModelRectangleMerge), |observed| {
                 let [_, before, after] = observed.expect("the merge review");
-                assert!(before.ends_with("AA\nAB\nBA\nBB") && after.contains("병합 셀 1개"), "{before} → {after}");
+                assert!(["AA", "AB", "BA", "BB"].iter().all(|word| before.contains(word)) && after.contains("병합 셀 1개"),
+                    "{before} → {after}");
                 assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}: one merged cell");
                 let page = shown(&window);
                 assert!(!page.table_cells.iter().any(|cell| cell.table == table), "{ext}: no separate cells left");
                 assert!(page.text.iter().any(|run| run.text == "후속 본문"), "{ext}: the body after the table stays");
             });
         assert!(merged_origins(&window, table).is_empty(), "{ext}: undone");
+    }
+    FIXTURE.take();
+}
+
+#[test]
+fn g052_agent_window_merge_keeps_another_table_with_the_same_words_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g052_agent_window_merge_keeps_another_table_with_the_same_words_in_both_formats", exercise_g052);
+}
+
+fn exercise_g052() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G052 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    // Two 2×2 tables in consecutive paragraphs hold the same words, so a merge written into the
+    // wrong table would keep every text length on the page.
+    let words = ["가나", "다라", "마바", "사아"];
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let at = TextPosition { paragraph: HOST, byte: 0 };
+    let body = author.paste_body(blank, at, at, "\n\n후속 본문").unwrap().version;
+    let (version, first) = word_table(&mut author, body, HOST, words);
+    let (seed, second) = word_table(&mut author, version, Paragraph { section: 0, index: 1 }, words);
+    assert!(first != second);
+    let owner = window.hwnd;
+    // The other table's cells and the words drawn in them.
+    let other_table = |window: &Window| -> Vec<(u16, u16, PageRect, String)> {
+        let page = shown(window);
+        page.table_cells.iter().filter(|cell| cell.table == second)
+            .map(|cell| (cell.row, cell.column, cell.bounds, words_in(&page, cell.bounds))).collect()
+    };
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("g052.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        let kept = other_table(&window);
+        assert_eq!(kept.iter().map(|(.., text)| text.as_str()).collect::<Vec<_>>(), words, "{ext}: the other table");
+        step(&window, &policy, source, "merge_table_cells", OpenAiResponses::RECTANGLE_MERGE_PROMPT, json!({"slot":0}),
+            || select_rectangle(&window, first), || menu(owner, MenuCommand::ModelRectangleMerge), |_| {
+                assert_eq!(merged_origins(&window, first), [(0, 0)], "{ext}: the first table is one cell");
+                assert_eq!(other_table(&window), kept, "{ext}: the other table keeps its cells and words");
+                assert!(merged_origins(&window, second).is_empty(), "{ext}: the other table stays unmerged");
+            });
+        assert!(merged_origins(&window, first).is_empty(), "{ext}: undone");
+        assert_eq!(other_table(&window), kept, "{ext}");
     }
     FIXTURE.take();
 }

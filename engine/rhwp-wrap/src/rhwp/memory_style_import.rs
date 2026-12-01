@@ -151,3 +151,61 @@ impl EngineDocument {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, EditDocumentError, NewDocument,
+        TextRange,
+    };
+
+    const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const NAME: &str = "N013 기관 제목";
+    const TEXT: &str = "저장 전🙂본문";
+
+    /// A one-style package exported from an HWPX copy of a new document.
+    fn package() -> crate::PortableStylePackage {
+        let mut author = new_document(NewDocument::default()).unwrap();
+        let style = author.create_paragraph_style(0, NAME).unwrap();
+        let author = open_document(&author.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(
+            &author.inner.export_portable_paragraph_styles(&[style], false, None).unwrap(),
+        ).unwrap();
+        let style = &package["styles"][0];
+        crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
+            definition: crate::PortableParagraphStyleDefinition {
+                name: NAME.into(),
+                english_name: style["englishName"].as_str().unwrap_or("").to_owned(),
+                paragraph: style["para"].clone(),
+                character: style["char"].clone(),
+            },
+            next_package_index: 0,
+        }])
+    }
+
+    #[test]
+    fn n013_in_memory_import_holds_for_both_first_saves() {
+        let package = package();
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let first = document.inner.core.document().doc_info.styles.len();
+        let checkpoint = document.checkpoint().unwrap();
+        let ids = document.import_portable_styles_before_first_save(&package)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(ids, vec![u8::try_from(first).unwrap()]);
+        assert!(document.paragraph_style_declarations().contains(&(ids[0], NAME.into())));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_style_declarations().contains(&(ids[0], NAME.into())), "{format:?}");
+            assert_eq!(reopened.paragraph_text(BODY), Ok(TEXT), "{format:?}");
+        }
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(document.inner.core.document().doc_info.styles.len(), first, "one edit");
+
+        // A document opened from a file proves the import in its own format.
+        let mut opened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(opened.import_portable_styles_before_first_save(&package), Err(EditDocumentError::UnsupportedContent));
+    }
+}

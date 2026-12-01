@@ -312,3 +312,83 @@ fn a014_basic_bullet_creation_reopens_undoes_once_and_refuses_invalid_characters
         assert_eq!(editor.encode_document(redone, format).unwrap(), created_bytes, "{format:?} Redo");
     }
 }
+
+/// A015: stored numbering and bullet definitions applied to and cleared from paragraphs. A shared
+/// definition stays with the neighbour when one paragraph is cleared, a paragraph takes one list
+/// kind at a time, the result survives a reopen, and every step undoes once.
+#[test]
+fn a015_stored_numbering_and_bullet_apply_and_clear_keep_shared_definitions_in_both_formats() {
+    let second = Paragraph { index: 1, ..BODY };
+    let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+    let plain: Result<Option<ParagraphNumbering>, DocumentError> = Ok(None);
+    let numbered: Result<Option<ParagraphNumbering>, DocumentError> = Ok(numbering);
+    for format in FORMATS {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: BODY, byte: 0 };
+        let text = editor.paste_body(blank, at, at, "첫 목록🙂\n이웃 목록").unwrap().version;
+        // A stored bullet: declared on the first paragraph, cleared, and saved.
+        let opened = reopen(&mut editor, text, format);
+        let character = editor.new_basic_bullet_characters(opened, BODY).unwrap()[0];
+        let (bulleted, bullet) = editor.create_basic_bullet(opened, BODY, character).unwrap();
+        let cleared = editor.set_paragraph_bullet(bulleted, BODY, None).unwrap();
+        let stored = reopen(&mut editor, cleared, format);
+        let declarations = editor.paragraph_bullet_declarations(stored).unwrap();
+        assert!(declarations.contains(&(bullet, character)), "{format:?}: {declarations:?}");
+        let count = editor.paragraph_numbering_definition_count(stored).unwrap();
+        let before = editor.encode_document(stored, format).unwrap();
+
+        // Unknown definitions and levels are refused unchanged.
+        let unknown = Some(ParagraphNumbering { definition_id: u16::MAX, level: 0 });
+        assert_eq!(editor.set_paragraph_numbering(stored, BODY, unknown), Err(DocumentError::InvalidRange), "{format:?}");
+        let too_deep = Some(ParagraphNumbering { definition_id: 1, level: 7 });
+        assert_eq!(editor.set_paragraph_numbering(stored, BODY, too_deep), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.set_paragraph_bullet(stored, BODY, Some(u16::MAX)), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.encode_document(stored, format).unwrap(), before, "{format:?}");
+
+        // Both paragraphs share the stored numbering; applying it again is not an edit.
+        let first = editor.set_paragraph_numbering(stored, BODY, numbering).unwrap();
+        assert_eq!(editor.set_paragraph_numbering(stored, second, numbering), Err(DocumentError::StaleVersion), "{format:?}");
+        assert_eq!(editor.set_paragraph_numbering(first, BODY, numbering), Ok(first), "{format:?}: the same numbering");
+        let shared = editor.set_paragraph_numbering(first, second, numbering).unwrap();
+        assert_eq!(editor.set_paragraph_bullet(shared, BODY, Some(bullet)), Err(DocumentError::Unsupported),
+            "{format:?}: a numbered paragraph takes no bullet until its numbering is cleared");
+        // Clearing one paragraph keeps the shared definition and the neighbour's numbering.
+        let unnumbered = editor.set_paragraph_numbering(shared, BODY, None).unwrap();
+        assert_eq!(editor.paragraph_numbering(unnumbered, BODY), plain, "{format:?}");
+        assert_eq!(editor.paragraph_numbering(unnumbered, second), numbered, "{format:?}: the neighbour keeps its numbering");
+        assert_eq!(editor.paragraph_numbering_definition_count(unnumbered), Ok(count), "{format:?}: the definition stays");
+        // The stored bullet applies to the cleared paragraph.
+        let rebulleted = editor.set_paragraph_bullet(unnumbered, BODY, Some(bullet)).unwrap();
+        assert_eq!(editor.set_paragraph_bullet(rebulleted, BODY, Some(bullet)), Ok(rebulleted), "{format:?}: the same bullet");
+        assert_eq!(editor.set_paragraph_numbering(rebulleted, BODY, numbering), Err(DocumentError::Unsupported),
+            "{format:?}: a bulleted paragraph takes no numbering until its bullet is cleared");
+
+        let reopened = reopen(&mut editor, rebulleted, format);
+        assert_eq!(editor.paragraph_bullet(reopened, BODY), Ok(Some(bullet)), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering(reopened, second), numbered, "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("첫 목록🙂"), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, second), Ok("이웃 목록"), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(count), "{format:?} reopened");
+        assert_eq!(editor.paragraph_bullet_declarations(reopened).as_ref(), Ok(&declarations), "{format:?} reopened");
+        // Clearing the bullet in the saved copy keeps its definition and the neighbour.
+        let unbulleted = editor.set_paragraph_bullet(reopened, BODY, None).unwrap();
+        assert_eq!(editor.paragraph_bullet(unbulleted, BODY), Ok(None), "{format:?}");
+        assert_eq!(editor.paragraph_bullet_declarations(unbulleted).as_ref(), Ok(&declarations), "{format:?}");
+        assert_eq!(editor.paragraph_numbering(unbulleted, second), numbered, "{format:?}");
+
+        // Each step undoes once: the bullet, the clearing, the neighbour, then the first paragraph.
+        let mut version = rebulleted;
+        for (step, expected) in [
+            ("bullet", (plain, numbered)), ("clear", (numbered, numbered)),
+            ("neighbour", (numbered, plain)), ("first", (plain, plain)),
+        ] {
+            version = editor.undo(version).unwrap();
+            let actual = (editor.paragraph_numbering(version, BODY), editor.paragraph_numbering(version, second));
+            assert_eq!(actual, expected, "{format:?}: Undo {step}");
+        }
+        assert_eq!(editor.encode_document(version, format).unwrap(), before, "{format:?}: back to the stored input");
+        let redone = editor.redo(version).unwrap();
+        assert_eq!(editor.paragraph_numbering(redone, BODY), numbered, "{format:?} Redo");
+    }
+}

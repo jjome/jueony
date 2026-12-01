@@ -262,44 +262,61 @@ mod win32_tests {
     use std::{cell::Cell, fs, time::{Duration, Instant}};
 
     use super::{fixture::*, *};
+    use crate::file_dialog::modal_test::{ModalWatchdog, contained};
     use crate::model_job::{load_saved_key, remember_key};
     use crate::profile_directory::MACRO_TEST_PROFILE;
-    use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
+    use crate::window::{MenuCommand, Window, window_tabs_test::{fail_on_modal_hook_failure, on_worker_desktop}};
     use jueony_editor_native::model_runtime::ApiKey;
-    use windows::Win32::{
-        Foundation::WPARAM,
-        UI::WindowsAndMessaging::{
-            GW_ENABLEDPOPUP, GW_OWNER, GetWindow, GetWindowTextW, IDCANCEL, KillTimer, SW_SHOWNOACTIVATE, SendMessageW,
-            SetTimer, ShowWindow, WM_COMMAND,
+    use windows::{
+        Win32::{
+            Foundation::WPARAM,
+            UI::WindowsAndMessaging::{
+                FindWindowExW, GetWindowThreadProcessId, IDCANCEL, IsWindowVisible, KillTimer, SW_SHOWNOACTIVATE,
+                SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
+            },
         },
+        core::w,
     };
 
     thread_local! {
         static ANSWER: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
     }
 
-    unsafe extern "system" fn answer_preview(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Some((accept, deadline)) = ANSWER.get() else { return };
-        let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&popup| {
-            popup != owner && unsafe { GetWindow(popup, GW_OWNER) }.ok() == Some(owner)
-        }).filter(|&popup| {
-            let mut title = [0u16; 64];
-            let len = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
-            title[..len].iter().copied().eq(PREVIEW_TITLE.encode_utf16())
-        });
-        let Some(popup) = popup else {
-            if Instant::now() >= deadline {
-                // Leave ANSWER set so the caller reports the missing preview.
-                let _ = unsafe { KillTimer(Some(owner), timer) };
+    /// The visible preview box of `owner`'s thread, found by dialog class and
+    /// title. Other popups the window owns, such as tooltips, can come before
+    /// it among the window's owned popups, so the owner's first enabled popup
+    /// is not used.
+    fn preview_box(owner: HWND) -> Option<HWND> {
+        let thread = unsafe { GetWindowThreadProcessId(owner, None) };
+        let title: Vec<u16> = PREVIEW_TITLE.encode_utf16().chain([0]).collect();
+        let mut after = None;
+        while let Ok(window) = unsafe { FindWindowExW(None, after, w!("#32770"), PCWSTR(title.as_ptr())) } {
+            after = Some(window);
+            if unsafe { GetWindowThreadProcessId(window, None) } == thread && unsafe { IsWindowVisible(window) }.as_bool() {
+                return Some(window);
             }
-            return;
-        };
-        ANSWER.set(None);
-        unsafe {
-            let _ = KillTimer(Some(owner), timer);
-            let button = if accept { IDOK } else { IDCANCEL };
-            SendMessageW(popup, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
         }
+        None
+    }
+
+    unsafe extern "system" fn answer_preview(owner: HWND, _: u32, timer: usize, _: u32) {
+        contained("R14 legacy key preview answer", (), || {
+            let Some((accept, deadline)) = ANSWER.get() else { return };
+            let Some(popup) = preview_box(owner) else {
+                if Instant::now() >= deadline {
+                    // Leave ANSWER set so the caller reports the missing preview. The
+                    // watchdog closes whatever other box is waiting.
+                    let _ = unsafe { KillTimer(Some(owner), timer) };
+                }
+                return;
+            };
+            ANSWER.set(None);
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                let button = if accept { IDOK } else { IDCANCEL };
+                SendMessageW(popup, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+            }
+        });
     }
 
     fn choose(hwnd: HWND, accept: bool) {
@@ -308,6 +325,8 @@ mod win32_tests {
         assert_ne!(timer, 0);
         unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportLegacyModelKeys as usize)), None); }
         let _ = unsafe { KillTimer(Some(hwnd), timer) };
+        // A box the watchdog had to close is the reason for what follows.
+        fail_on_modal_hook_failure();
         assert!(ANSWER.take().is_none(), "the legacy key preview did not open on its owner");
     }
 
@@ -322,8 +341,13 @@ mod win32_tests {
             let (state, hwnd) = (&window.state, window.hwnd);
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let menu = || unsafe {
-                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportLegacyModelKeys as usize)), None);
+            // Any box nothing answers for 20 s is cancelled and fails the test instead of hanging it.
+            let _watchdog = ModalWatchdog::start(hwnd, || "R14 legacy model key menu steps".to_owned());
+            let menu = || {
+                unsafe {
+                    SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportLegacyModelKeys as usize)), None);
+                }
+                fail_on_modal_hook_failure();
             };
             let notice = || state.preview.borrow().notice().map(str::to_owned);
             let (openai, claude) = (ProviderId::OpenAiResponses, ProviderId::AnthropicMessages);

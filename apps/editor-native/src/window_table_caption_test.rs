@@ -5337,8 +5337,9 @@ fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
             std::fs::rename(&original_file, &source).unwrap();
             draw(3);
 
+            // Since cc4ffdee2 a second character would continue at the updated caret, so this
+            // inserts exactly one syllable.
             character('한');
-            character('글');
             let after = state.preview.borrow().document_version();
             assert_eq!(after.revision, before.revision + 1);
             assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀한다");

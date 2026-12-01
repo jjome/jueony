@@ -64,7 +64,8 @@ fn g091_f2_backspace_and_delete_remove_one_emoji_in_both_formats() {
                 std::fs::remove_file(&source).unwrap();
                 std::fs::rename(&original_file, &source).unwrap();
                 draw(target);
-                key(action.0);
+                // Since cc4ffdee2 a second key would delete again at the updated caret, so this
+                // removes exactly the emoji.
                 key(action.0);
                 {
                     let preview = state.preview.borrow();

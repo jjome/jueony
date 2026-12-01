@@ -29,9 +29,10 @@ enum SectionAction {
     RemoveEmpty { source: jueony_editor_native::view_preferences::VerifiedViewSource, last: bool },
 }
 
-/// 캐럿 구역 뒤에 구역이 더 없는지. 구역의 첫 문단은 언제나 있으므로 그 문단으로 확인한다.
+/// 캐럿 구역 뒤에 구역이 더 없는지. 없는 구역의 용지 조회만 `InvalidRange`가 되고,
+/// 용지를 지원하지 않는 다음 구역은 다른 오류라 마지막으로 보지 않는다.
 fn is_last_section(editor: &Jueony, version: DocumentVersion, section: usize) -> bool {
-    editor.paragraph(version, jueony_editor_native::Paragraph { section: section + 1, index: 0 }).is_err()
+    matches!(editor.section_page_setup(version, section + 1), Err(jueony_editor_native::DocumentError::InvalidRange))
 }
 
 impl SectionMergeReview {

@@ -73,7 +73,7 @@ nr21-agent-loop이 12-02 0시 이후 통합에 넣은 커밋을 병합된 코드
 | `d8dcac810` | `decode_action` JSON 객체 검사 | 문제 없음. 배열·문자열·숫자·`null`, 이어 붙인 두 객체는 `Malformed`다. 중복 키는 `WireAction` 파싱에서 계속 실패한다. 기존 g018·r10 기대값(`UnknownAction`·`FieldMismatch`·`Malformed`·`InvalidText`)은 바뀌지 않는다. |
 | `d8dcac810` | `g083_agent_step_replies_are_read_only_from_one_json_object` | 문제 없음. `Paragraph`는 Windows에서 `Serialize`이고, 세 객체는 각 단계로 풀린다. |
 | `d8dcac810` | `n031_agent_positional_array_replies_end_the_run_unread_and_unchanged_in_both_formats` | 문제 없음. `agent_loop.rs` 308–315행에서 `Malformed`는 `RunEnd::InvalidResponse`로 끝나고 읽기·검토가 없다. |
-| `e2aa66203` | `g083_agent_window_text_port_…`, `n031_agent_window_span_…` | 문제 없음. 탁상 클로저는 캡처가 없다. `ModalWatchdog`이 있다. `gpt-4o`는 `supports_tool(StrictFunction)`이 거짓이라 텍스트 포트로 가고 `tool_choice`가 없다. 텍스트 응답은 요청 모델로 귀속된다(`openai.rs` 269행). 되돌리기 뒤 판은 새로 읽는다. 대화상자 수는 기존 N031 시험과 같다. |
+| `e2aa66203` | `g083_agent_window_text_port_…`, `n031_agent_window_span_…` | 문제 없음. 데스크톱 함수 클로저는 캡처가 없다. `ModalWatchdog`이 있다. `gpt-4o`는 `supports_tool(StrictFunction)`이 거짓이라 텍스트 포트로 가고 `tool_choice`가 없다. 텍스트 응답은 요청 모델로 귀속된다(`openai.rs` 269행). 되돌리기 뒤 판은 새로 읽는다. 대화상자 수는 기존 N031 시험과 같다. |
 | `e16d96ab6` | 좁은 용지 본문 폭에 표 맞춤 | 문제 없음. `PlainTable`이 `Copy`라 검토 클로저 뒤에도 `table`을 쓸 수 있다. `SectionPageSetup`·`PageMargins`도 `Copy`다. |
 | `e16d96ab6` | `g129_docx_table_copy_fits_the_table_to_an_a5_portrait_body` | 문제 없음. 기존 Letter 가로 표 시험과 같은 모양이다. |
 | `b1e34294f` | 여러 구역 고지·`source_sections` | 문제 없음. 크레이트 안 `Reviewed` 리터럴(`docx_copy.rs` 716행)도 `sections`를 받았다. |

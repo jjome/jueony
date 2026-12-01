@@ -2469,6 +2469,46 @@ mod tests {
         }
     }
 
+    /// G098: real stored rows (2000 and 2800, with the merge equal to their sum) under a frame
+    /// 100 units taller do not say which row the renderer stretches. The drawn rows are not
+    /// settled into the stored rows, and neither the crossing row edit nor the merged grid
+    /// edit changes the file. A new table, whose rows store only the cell padding, still settles.
+    #[test]
+    fn g098_taller_frame_over_real_rows_is_not_settled_and_keeps_the_source_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut sample = vertical_fixture();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            {
+                let section = &mut sample.core.document_mut().sections[0];
+                let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                table.common.height = 4900;
+                if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+                    bytes.copy_from_slice(&4900_u32.to_le_bytes());
+                }
+            }
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let table = body_table(&document.core, address).unwrap();
+            assert_eq!((table.common.height, table.get_raw_row_heights()), (4900, vec![2000, 2800]), "{format:?}");
+            assert!(span_grid::settled_rows(&document.core, address).is_none(), "{format:?}: not settled");
+            let before = document.encode(format).unwrap();
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            assert!(document.insert_table_row(address, 1).is_err(), "{format:?}: crossing insertion");
+            assert!(document.edit_span_grid(address, crate::SpanGridEdit::InsertRow { index: 1 }).is_err(),
+                "{format:?}: merged grid insertion");
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+            assert_eq!(document.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
+
+            // A new merged table stores only the cell padding in its rows and still settles.
+            let mut created = EngineDocument::create(NewDocument::default()).unwrap();
+            let fresh = create_table(&mut created);
+            created.core.merge_table_cells_native(0, 0, fresh.control, 0, 0, 1, 0).unwrap();
+            let reopened = EngineDocument::open(&created.encode(format).unwrap()).unwrap();
+            let fresh = reopened.tables_in_paragraph(FIRST).unwrap()[0];
+            assert!(span_grid::settled_rows(&reopened.core, fresh).is_some(), "{format:?}: a new table settles");
+        }
+    }
+
     #[test]
     fn row_insertion_preserves_direct_styles_and_native_preferred_sizes_after_each_file_reopen() {
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();

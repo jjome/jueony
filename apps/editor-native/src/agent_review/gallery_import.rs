@@ -264,7 +264,11 @@ pub(crate) mod tests {
         let mut store = WorkspaceStore::open(&workspace).unwrap();
         store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
         let active = store.state().active_workspace().unwrap().get();
+        (workspace, active, write_gallery_profile(folder, format))
+    }
 
+    /// The profile of [`gallery_fixture`] alone, written into `folder` as `gallery.json`.
+    pub(crate) fn write_gallery_profile(folder: &Path, format: DocumentFormat) -> PathBuf {
         let mut author = open();
         let blank = author.create_document().unwrap();
         let mut version = blank;
@@ -289,7 +293,7 @@ pub(crate) mod tests {
             "id": "test.n013.agent", "name": "합성 기관 보고서", "organization": "합성 기관",
             "gallery": gallery, "shortcuts": [],
         })).unwrap()).unwrap();
-        (workspace, active, profile)
+        profile
     }
 
     /// A target document with one body paragraph opened from a file written as `format`, or a

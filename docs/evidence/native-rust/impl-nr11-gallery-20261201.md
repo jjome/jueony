@@ -882,3 +882,36 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 - N013에서 기관 프로필의 번호 선언은 이 제안으로 배정하지 않는다. 번호 배정은 기존 메뉴 1705와 1899가 맡는다.
 - 메뉴 ID는 다른 세션과 겹치지 않도록 2141·2142를 골랐다.
 - 실제 공급자, 정규 설치, 한글 2024 대조는 외부 확인으로 남는다.
+
+## N011·N013 · Agent 병합 점검과 창 시험 (통합 `222229d42` 뒤)
+
+빌드·시험은 실행하지 않았다.
+
+**병합 뒤 점검**
+
+- 모든 세션의 Agent 차수를 합친 통합 `222229d42`를 빨리 감기로 받았다. 내 변경을 아래 공유 지점과 대조했다. 고칠 것은 없었다.
+  - 메뉴 ID: 2141·2142는 겹치지 않는다. 다른 세션은 2134 `ModelAgentRecipe`를 썼다.
+  - 디스패치 갈래와 `PendingDocumentEdit::{StyleImport, GalleryImport}`, 확인 목록, 구조 단위·종류 갈래, `prepare_*`와 적용 갈래가 모두 한 번씩 있다.
+  - `AgentLoopSlot::transfer_request`가 그대로 있다. 다른 세션이 더한 G089 `draft_request`와 함께, 작업 중 판정·응답 차례 판정·응답 처리에 각각 한 번씩 들어 있다. `agent_loop_busy`는 `pub(super)`가 되었고 내 호출은 그대로 맞다.
+  - `agent_context.rs`·`agent_loop.rs`의 프로토콜 변경(G018 지원하지 않는 단계, N029 구조별 수신)은 Agent 루프 단계 해석에만 쓰인다. 내 두 메뉴는 그 해석을 거치지 않는 단일 엄격 도구 호출이라 영향이 없다.
+  - 다른 세션이 N011·N013 Agent 경로를 따로 만든 곳은 없다.
+  - 내가 부르는 함수(`confirm_scoped_model_request`, `strict_turn_port`, `agent_turn`, `confirm_staged_agent_review`, `next_style_scope`, `preflight_document` 등)의 서명도 바뀌지 않았다.
+
+**격리 데스크톱 창 시험** (`window_agent_style_transfer_test.rs`)
+
+| ID | 시험 | 커밋 |
+|---|---|---|
+| N011 | `n011_agent_window_style_import_declines_once_applies_once_and_undoes_in_both_formats` | `1086d82eb` |
+| N013 | `n013_agent_window_gallery_import_declines_once_applies_once_and_undoes_in_both_formats` | `c5390405e` |
+
+- 두 시험 모두 HWP와 HWPX에서 같은 순서로 확인한다.
+  1. 메뉴를 보내고, 로컬 선택에 답한다. N011은 원본 경로 창, N013은 프로필 선택 후크다.
+  2. 전송 동의 한 번에 답한다(`with_review_driver`).
+  3. 엄격 호출 한 번이 로컬 목록만 싣고, 문서 본문과 파일 이름은 싣지 않는지 확인한다.
+  4. 합성 Responses 루프백으로 응답한다.
+  5. 표준 검토 "AI 본문 변경 확인"의 전후 내용을 읽는다.
+  6. 한 번 거절해 문서가 그대로인지 보고, 한 번 승인한다. 적용 메시지를 두 번 보내도 한 번만 적용된다.
+  7. 저장·재열기 뒤 스타일을 확인하고, 실행 취소 한 번으로 되돌린다.
+- N013은 창 프로필에 활성 업무를 두고, 거절과 승인에 서로 다른 항목을 써서 고른 항목만 가져오는지도 본다. 이를 위해 검토 시험의 프로필 작성 부분을 `write_gallery_profile`로 나눴다.
+- 데스크톱 클로저는 아무것도 캡처하지 않는다. 창에는 공유 응답 없는 대화상자 감시(`ModalWatchdog`)를 건다.
+- 기존 승인 대화상자 구동기(`drive_bookmark_dialog`, `REVIEW_ACTION`)를 쓰도록 `window_agent_bookmark_test.rs`의 `model-loopback-tests` 아래에 모듈 한 줄로 붙였다.

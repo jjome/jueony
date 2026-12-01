@@ -987,6 +987,19 @@ impl OpenAiResponses {
             "Propose applying the locally specified page border scope and inclusion to slot 0.")
     }
 
+    /// G054: the colors, angle and parity stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_GRADIENT_PROMPT: &str = "로컬 슬롯의 구역 두 색 그러데이션 배경 적용을 제안하세요.";
+
+    pub fn generate_section_gradient(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_GRADIENT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_page_gradient",
+            "Propose applying the locally specified two-color page gradient to slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

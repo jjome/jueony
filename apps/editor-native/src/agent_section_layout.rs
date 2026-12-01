@@ -8,8 +8,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, PageBorderInclusion, PageBorderPages,
-    SectionPageBorderPolicy, view_preferences::DocumentContentFingerprint,
+    BackgroundParity, DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, PageBorderInclusion,
+    PageBorderPages, PageGradient, SectionPageBorderPolicy, view_preferences::DocumentContentFingerprint,
 };
 
 use super::{AgentEditError, AgentReviewText, document_error, preflight_document, verify_copy};
@@ -21,36 +21,44 @@ type Binding = (PathBuf, DocumentContentFingerprint);
 pub(crate) enum SectionLayoutKind {
     /// G053: the page border scope and header/footer inclusion of the current section.
     PageBorder,
+    /// G054: a two-color gradient page background of both, odd or even pages.
+    Gradient,
 }
 
 /// The exact change the user chose locally. It is never sent to the model.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SectionLayoutChange {
     PageBorder(SectionPageBorderPolicy),
+    /// `None` paints both parities.
+    Gradient(Option<BackgroundParity>, PageGradient),
 }
 
 /// What a change reads back from a document.
 #[derive(Clone, Debug, PartialEq)]
 enum SectionLayoutState {
     PageBorder(SectionPageBorderPolicy),
+    Gradient(Option<PageGradient>),
 }
 
 impl SectionLayoutChange {
     pub(crate) fn kind(&self) -> SectionLayoutKind {
         match self {
             Self::PageBorder(_) => SectionLayoutKind::PageBorder,
+            Self::Gradient(..) => SectionLayoutKind::Gradient,
         }
     }
 
     fn read(&self, editor: &Jueony, version: DocumentVersion, section: usize) -> Result<SectionLayoutState, DocumentError> {
         Ok(match self {
             Self::PageBorder(_) => SectionLayoutState::PageBorder(editor.section_page_border_policy(version, section)?),
+            Self::Gradient(parity, _) => SectionLayoutState::Gradient(editor.section_page_gradient(version, section, *parity)?),
         })
     }
 
     fn expected(&self) -> SectionLayoutState {
         match self {
             Self::PageBorder(policy) => SectionLayoutState::PageBorder(*policy),
+            Self::Gradient(_, gradient) => SectionLayoutState::Gradient(Some(*gradient)),
         }
     }
 
@@ -58,6 +66,16 @@ impl SectionLayoutChange {
     fn apply(&self, editor: &mut Jueony, version: DocumentVersion, section: usize) -> Result<DocumentVersion, DocumentError> {
         match self {
             Self::PageBorder(policy) => editor.set_section_page_border_policy(version, section, *policy),
+            Self::Gradient(parity, gradient) => editor.set_section_page_gradient(version, section, *parity, *gradient),
+        }
+    }
+
+    /// The pages a gradient paints, as written in the approval text.
+    fn scope(&self) -> &'static str {
+        match self {
+            Self::Gradient(Some(BackgroundParity::Odd), _) => "홀수 쪽",
+            Self::Gradient(Some(BackgroundParity::Even), _) => "짝수 쪽",
+            _ => "양쪽",
         }
     }
 }
@@ -105,6 +123,7 @@ impl SectionLayoutReview {
         use jueony_editor_native::model_runtime::OpenAiResponses;
         match self.kind() {
             SectionLayoutKind::PageBorder => OpenAiResponses::SECTION_PAGE_BORDER_PROMPT,
+            SectionLayoutKind::Gradient => OpenAiResponses::SECTION_GRADIENT_PROMPT,
         }
     }
 
@@ -121,7 +140,7 @@ impl SectionLayoutReview {
     pub(crate) fn structure_kind(&self) -> crate::review_structure::StructureKind {
         use crate::review_structure::StructureKind;
         match self.kind() {
-            SectionLayoutKind::PageBorder => StructureKind::Section,
+            SectionLayoutKind::PageBorder | SectionLayoutKind::Gradient => StructureKind::Section,
         }
     }
 
@@ -132,7 +151,8 @@ impl SectionLayoutReview {
         let kind = self.structure_kind();
         let mut text = ReviewTextBuilder::default();
         text.both(&format!("{section}구역 · "));
-        for ((separator, name, old), (_, _, new)) in fields(&self.before).into_iter().zip(fields(&self.change.expected())) {
+        let (old, new) = (fields(&self.before, &self.change), fields(&self.change.expected(), &self.change));
+        for ((separator, name, old), (_, _, new)) in old.into_iter().zip(new) {
             text.both(separator);
             if old != new {
                 text.unit(StructureUnit::replace(kind, &format!("{section}구역 · {name}"), &old, &new));
@@ -193,8 +213,14 @@ impl SectionLayoutReview {
 }
 
 /// The written fields of a state: the text before each, its name in the structure list, its value.
-fn fields(state: &SectionLayoutState) -> Vec<(&'static str, &'static str, String)> {
+fn fields(state: &SectionLayoutState, change: &SectionLayoutChange) -> Vec<(&'static str, &'static str, String)> {
+    let color = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
     match state {
+        SectionLayoutState::Gradient(gradient) => {
+            let value = gradient.map_or_else(|| "그러데이션 없음".to_owned(),
+                |gradient| format!("{} → {} · {}도", color(gradient.start), color(gradient.end), gradient.angle));
+            vec![("", "두 색 그러데이션", format!("{} {value}", change.scope()))]
+        }
         SectionLayoutState::PageBorder(policy) => {
             let pages = match policy.pages {
                 PageBorderPages::All => "모든 쪽",
@@ -382,5 +408,22 @@ mod tests {
             assert_eq!(reader.section_page_border_policy(reopened, 1), source.section_page_border_policy(original, 1));
             assert_eq!(reader.page_layout(reopened, 0..2), source.page_layout(original, 0..2));
         });
+    }
+
+    #[test]
+    fn g054_agent_gradient_runs_through_an_injected_port_and_applies_once_in_both_formats() {
+        const COMMON: PageGradient = PageGradient { start: [0x12, 0xAB, 0x34], end: [0x34, 0x90, 0xE5], angle: 90 };
+        fn fixture(author: &mut Jueony) -> DocumentVersion {
+            author.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap()
+        }
+        exercise("g054", fixture, "set_section_page_gradient", |_, _| SectionLayoutChange::Gradient(None, COMMON),
+            |reader, reopened, source, original| {
+                assert_eq!(reader.section_page_gradient(reopened, 1, None), source.section_page_gradient(original, 1, None));
+                let pages = reader.page_layout(reopened, 0..1).unwrap();
+                let paint = pages.pages[0].gradient_background.as_ref().expect("the first page is painted");
+                assert_eq!(paint.stops.first().unwrap(), &(0.0, COMMON.start));
+                assert_eq!(paint.stops.last().unwrap(), &(1.0, COMMON.end));
+                assert_eq!(reader.page_layout(reopened, 1..2), source.page_layout(original, 1..2));
+            });
     }
 }

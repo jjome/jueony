@@ -343,6 +343,7 @@ pub(crate) enum MenuCommand {
     ModelTableRowSplit = 1692,
     ModelSectionPaper = 1691,
     ModelSectionPageBorder = 1694,
+    ModelSectionGradient = 1695,
     ModelCreateBasicNumbering = 1683,
     ModelCreateBasicBullet = 1682,
     ModelChangeStoredList = 1684,
@@ -838,6 +839,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),
         (MenuCommand::ModelSectionPaper, w!("OpenAI 현재 구역 용지 설정 제안…")),
         (MenuCommand::ModelSectionPageBorder, w!("OpenAI 현재 구역 쪽 테두리 범위 제안…")),
+        (MenuCommand::ModelSectionGradient, w!("OpenAI 구역 두 색 그러데이션 제안…")),
         (MenuCommand::ModelSectionMerge, w!("OpenAI 이전 구역과 합치기 제안…")),
         (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 본문 구역 삭제 제안…")),
         (MenuCommand::ModelCreateHeader, w!("OpenAI 빈 머리말 만들기 제안…")),
@@ -1399,6 +1401,7 @@ mod tests {
             (1590, MenuCommand::SectionRangePageSetup),
             (1591, MenuCommand::SectionPngBackground),
             (1694, MenuCommand::ModelSectionPageBorder),
+            (1695, MenuCommand::ModelSectionGradient),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

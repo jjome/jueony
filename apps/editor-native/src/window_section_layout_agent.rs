@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_review::section_layout::{SectionLayoutChange, SectionLayoutKind, SectionLayoutTarget};
-use jueony_editor_native::{PageBorderInclusion, PageBorderPages};
+use jueony_editor_native::{BackgroundParity, PageBorderInclusion, PageBorderPages};
 
 impl WindowState {
     /// NR-13: asks locally for the exact section layout change a model menu proposes, then
@@ -30,6 +30,30 @@ impl WindowState {
                 ).map_err(|error| error.to_string())? else { return Ok(None) };
                 SectionLayoutChange::PageBorder(super::window_page_border_policy::parse_policy(&value)
                     .ok_or("표시 범위와 세 포함 값을 쉼표로 구분해 입력하세요.")?)
+            }
+            SectionLayoutKind::Gradient => {
+                let (_, current) = self.preview.borrow().current_page_gradient(None)
+                    .map_err(|_| "그림이나 복합 배경이 있는 구역에는 두 색 그러데이션을 적용할 수 없습니다.".to_owned())?;
+                let color = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+                let initial = current.map(|gradient| format!("0, {}, {}, {}", color(gradient.start), color(gradient.end), gradient.angle))
+                    .unwrap_or_else(|| "0, #FFFFFF, #BDD7EE, 90".into());
+                let Some(value) = crate::story_dialog::edit_single_line(
+                    hwnd, &format!("AI {section}구역 두 색 그러데이션"),
+                    "범위(0 양쪽/1 홀수 쪽/2 짝수 쪽), 시작 #RRGGBB, 끝 #RRGGBB, 각도(0–360)",
+                    &initial,
+                ).map_err(|error| error.to_string())? else { return Ok(None) };
+                let parsed = value.split_once(',').and_then(|(scope, rest)| {
+                    let parity = match scope.trim() {
+                        "0" => None,
+                        "1" => Some(BackgroundParity::Odd),
+                        "2" => Some(BackgroundParity::Even),
+                        _ => return None,
+                    };
+                    super::window_page_gradient::parse_gradient(rest).map(|gradient| (parity, gradient))
+                });
+                let (parity, gradient) = parsed
+                    .ok_or("범위와 서로 다른 두 #RRGGBB 색, 0–360 각도를 쉼표로 구분해 입력하세요.")?;
+                SectionLayoutChange::Gradient(parity, gradient)
             }
         };
         let preview = self.preview.borrow();

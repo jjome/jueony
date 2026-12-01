@@ -434,6 +434,8 @@ impl WindowState {
             MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),
             MenuCommand::ModelSectionPageBorder => self.run_model_command(hwnd, ModelCommand::SectionLayout(
                 crate::agent_review::section_layout::SectionLayoutKind::PageBorder), None),
+            MenuCommand::ModelSectionGradient => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::Gradient), None),
             MenuCommand::ModelSectionBreak => self.run_model_command(hwnd, ModelCommand::SectionBreak, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionMerge => self.run_model_command(hwnd, ModelCommand::SectionMerge, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),

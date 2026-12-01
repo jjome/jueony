@@ -512,6 +512,7 @@ impl ModelJob {
                     use crate::agent_review::section_layout::SectionLayoutKind;
                     let result = match target.review.kind() {
                         SectionLayoutKind::PageBorder => provider.generate_section_page_border(request, &key, cancellation, REQUEST_TIMEOUT),
+                        SectionLayoutKind::Gradient => provider.generate_section_gradient(request, &key, cancellation, REQUEST_TIMEOUT),
                     };
                     result.map(|()| ModelOutput::OpenAiSectionLayout(target))
                 }

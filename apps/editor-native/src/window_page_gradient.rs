@@ -51,7 +51,7 @@ fn parse_change(input: &str) -> Option<GradientChange> {
     parse_gradient(input).map(GradientChange::Gradient)
 }
 
-fn parse_gradient(input: &str) -> Option<PageGradient> {
+pub(super) fn parse_gradient(input: &str) -> Option<PageGradient> {
     let mut fields = input.split(',').map(str::trim);
     let start = parse_solid_background(fields.next()?).ok()??;
     let end = parse_solid_background(fields.next()?).ok()??;

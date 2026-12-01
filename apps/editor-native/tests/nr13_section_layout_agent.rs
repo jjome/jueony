@@ -83,3 +83,9 @@ fn g053_agent_page_border_contract_sends_only_the_fixed_prompt_and_slot() {
     check_contract(OpenAiResponses::SECTION_PAGE_BORDER_PROMPT, "set_section_page_border",
         OpenAiResponses::generate_section_page_border);
 }
+
+#[test]
+fn g054_agent_gradient_contract_sends_only_the_fixed_prompt_and_slot() {
+    check_contract(OpenAiResponses::SECTION_GRADIENT_PROMPT, "set_section_page_gradient",
+        OpenAiResponses::generate_section_gradient);
+}

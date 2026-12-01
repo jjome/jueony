@@ -418,10 +418,13 @@ mod tests {
             }
         }
 
-        // Keep one owner HWND across formats so WM_DESTROY cannot end the next modal.
+        // Keep one owner HWND across formats so WM_DESTROY cannot end the next modal. Dropping the
+        // owner returns to this caller without posting WM_QUIT (see
+        // `partial_window_startup_releases_owned_menu_without_posting_quit`), so no quit may leak
+        // into the next test on this thread.
         drop(window);
         let mut quit = MSG::default();
-        assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+        assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
     }
 
     fn answer_paper(

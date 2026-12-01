@@ -392,6 +392,15 @@ pub(crate) trait DocumentApprovals: DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// One verified line three or more group levels below a root body group.
+    #[cfg(windows)]
+    fn replace_deep_group_text_line(
+        &self, _document: &mut Self::Document, _format: super::DocumentFormat, _point: (f64, f64),
+        _hit: &crate::DeepGroupTextHit, _original: &str, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// A detached HWPX review copy with one blank direct story in its second section.
     #[cfg(windows)]
     fn encode_blank_story_review_copy(

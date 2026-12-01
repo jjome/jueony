@@ -32,6 +32,12 @@ impl Preview {
         self.deep_group_text_view(point.0, point.1).filter(|(current, _)| current == hit)
     }
 
+    /// The click point of the selected deep group line while it still hits the same line.
+    pub(crate) fn selected_deep_group_point(&self) -> Option<(f64, f64)> {
+        self.selected_deep_group_text_box_view()?;
+        self.deep_group_focus.as_ref().map(|(_, _, point, _)| *point)
+    }
+
     pub(crate) fn has_deep_group_focus(&self) -> bool {
         self.deep_group_focus.as_ref().is_some_and(|(version, page, _, _)| {
             *version == self.version && self.page().is_some_and(|current| current.index == *page)

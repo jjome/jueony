@@ -1761,6 +1761,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_nested_group_text_line(version, point, hit, original, replacement, preflight)
     }
 
+    /// Replaces the line of a text box three or more group levels below a root body group;
+    /// `preflight` checks the change on a same-format copy without touching the document.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_deep_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DeepGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        self.host.replace_deep_group_text_line(version, point, hit, original, replacement, preflight)
+    }
+
     pub fn replace_body_object_text(
         &mut self, request: ReplaceBodyObjectText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

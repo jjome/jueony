@@ -564,3 +564,14 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - G042: HWP 행 균등 후 그려진 높이의 0.05 DIP 일치, 같은 균등 재실행의 무변경 버전.
 - A047: HWP로 저장한 세로 병합 분할, HWP에서 `protect`·`lock`·`pageBreak` 유지.
 - G044: 크기 보호 표의 HWP 저장·재열기, 같은 경로의 동일 사본 교체가 `StaleVersion`이 되는 것.
+
+## Agent 연결: A047·N005·N006·G132 (통합 `963dd78f1` 위)
+
+빌드·시험은 실행하지 않았다. 네 항목 모두 CONNECTED NR-12 항목(N003 등)과 같은 네 단계로 잇는다: 모델 포트 라우터를 지나는 엄격 도구 요청 1건, 사본에서의 로컬 확인과 구조 단위가 있는 검토 대기열, 다시 확인하는 승인, 낡은 판을 거절하고 실패하면 원본을 지키는 되돌릴 수 있는 적용 1회. 시험은 `<id>_agent_…` 이름으로, 합성 `StrictToolPort`를 `ModelJob::spawn_openai_edit_with`에 주입한다.
+
+### A047 — 병합 셀 증거 격자 분할 Agent
+
+- 경로: 기존 N003 `ModelSplitPrimary`(1614) → `split_primary_merged_cell` 고정 슬롯 0.
+- 빠졌던 부분과 수정(`agent_split_primary.rs`): 검토 전 사본 분할이 없었다(승인 때만 있었다). 이제 `SplitPrimaryTarget::propose`가 같은 형식 사본을 나누고 저장·재열기해 배치를 비교한 뒤에만 검토를 만든다. HWP의 세로 병합을 검토에서 "가로 병합 셀"로 적던 것을 두 형식 모두 "세로 병합 셀"로 고쳤다(HWPX만 병합 주 셀 문단 검사를 건너뛰는 규칙은 그대로).
+- 시험 `src/a047_agent_test.rs`: `a047_agent_split_of_merged_lower_row_restores_unequal_columns_in_both_formats`(narrow-table 아래 행), `a047_agent_split_of_vertical_merge_restores_unequal_rows_in_both_formats`(g098 세로 병합). 도구 이름·스키마·동의·모델, 다른 슬롯·추가 인자·문자열 슬롯·깨진 응답 거절, 사본 분할 저장 실패 시 무변경·이력 없음, 구조 단위 1개(TableCell·Replace), 승인 뒤 선택 변경·판 변경 거절, 판 +1 적용·같은 형식 재열기·Undo/Redo 바이트·원본 파일 보존.
+- 처음 실행 때 확인될 가정: HWP 세로 병합 주 셀이 `merged_primary_paragraph`를 통과하고 HWP 사본이 `verify_copy`를 통과하는 것(이 경로의 HWP 세로 실행은 처음이다).

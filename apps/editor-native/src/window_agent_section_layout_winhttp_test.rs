@@ -5,7 +5,7 @@
 
 use super::*;
 use jueony_editor_native::model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, OpenAiResponses};
-use jueony_editor_native::{DocumentFormat, DocumentVersion, Jueony};
+use jueony_editor_native::{DocumentFormat, DocumentVersion, Jueony, Paragraph, TextPosition};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -252,6 +252,48 @@ fn g054_agent_window_gradient_declines_approves_and_undoes_in_both_formats() {
                 let pages = reader.page_layout(saved, 0..1).unwrap();
                 assert!(pages.pages[0].gradient_background.is_some(), "the first page is painted");
                 assert_eq!(reader.page_layout(saved, 1..2), source.page_layout(original, 1..2));
+            },
+        });
+    });
+}
+
+/// Three one-page sections, "첫째", "둘째" and "셋째", from a new document.
+fn three_sections(author: &mut Jueony) -> DocumentVersion {
+    let blank = author.create_document().unwrap();
+    let first = Paragraph { section: 0, index: 0 };
+    let at = TextPosition { paragraph: first, byte: 0 };
+    let text = author.paste_body(blank, at, at, "첫째둘째셋째").unwrap().version;
+    let split = author.insert_section_break(text, TextPosition { paragraph: first, byte: "첫째".len() }).unwrap().version;
+    let second = Paragraph { section: 1, index: 0 };
+    author.insert_section_break(split, TextPosition { paragraph: second, byte: "둘째".len() }).unwrap().version
+}
+
+#[test]
+fn g056_agent_window_section_range_paper_declines_approves_and_undoes_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g056_agent_window_section_range_paper_declines_approves_and_undoes_in_both_formats", || {
+        use jueony_editor_native::{PageLength, PageOrientation};
+        run(&Case {
+            label: "g056",
+            command: MenuCommand::ModelSectionPaperRange,
+            prompt: OpenAiResponses::SECTION_PAPER_RANGE_PROMPT,
+            tool: "set_section_paper_range",
+            seed: three_sections,
+            answers: &[("AI 용지 적용 구역 범위", Answer::Text("1, 2")), ("AI 1–2 구역 용지 설정", Answer::Paper)],
+            local: &["56693", "첫째"],
+            shown: "가로",
+            read: |editor, version| format!("{:?}", (0..3).map(|section| editor.section_page_setup(version, section)).collect::<Vec<_>>()),
+            check: |reader, saved, source, original| {
+                let mut expected = source.section_page_setup(original, 0).unwrap();
+                expected.orientation = PageOrientation::Landscape;
+                expected.paper_width = PageLength(56693);
+                expected.margins.left = PageLength(7200);
+                assert_eq!(reader.section_page_setup(saved, 0), Ok(expected));
+                assert_eq!(reader.section_page_setup(saved, 1), Ok(expected));
+                assert_eq!(reader.section_page_setup(saved, 2), source.section_page_setup(original, 2));
+                let pages = reader.page_layout(saved, 0..3).unwrap();
+                assert_eq!(pages.total_pages, 3);
+                assert!(pages.pages[0].size.width > pages.pages[0].size.height);
+                assert_eq!(reader.page_layout(saved, 2..3), source.page_layout(original, 2..3));
             },
         });
     });

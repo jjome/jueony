@@ -7596,7 +7596,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn undo_text_box_edit_at_caret(
         &mut self, applied: DocumentVersion, owner: BodyObjectAddress, acp: u32,
     ) -> Result<Option<DocumentVersion>, DocumentError> {
-        if self.version != applied || self.visible_selected_text_box() != Some(owner) {
+        // N014: a rotated one-line box in caret mode undoes the same way as a plain box.
+        let rotated = self.displayed_rotated_text_box(owner).is_some();
+        if self.version != applied || (self.visible_selected_text_box() != Some(owner) && !rotated) {
             return Err(DocumentError::StaleVersion);
         }
         let index = self.page().ok_or(DocumentError::Unsupported)?.index;
@@ -7604,17 +7606,26 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let version = self.editor.undo(applied)?;
         self.cancel_pending_input();
         let restored = document_page(&self.editor, version, index).ok().filter(|page| {
-            let [text_box] = page.text_boxes.as_slice() else { return false; };
-            text_box.owner == owner && text_box.restorable_selection
-                && text_box.story_runs.and_then(|runs| crate::render::rectangle_story_caret_run(page, runs, acp)).is_some()
-                && self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
-                    .is_ok_and(|text| text_box_caret_byte(text, acp).is_some())
+            let plain = match page.text_boxes.as_slice() {
+                [text_box] => text_box.owner == owner && text_box.restorable_selection
+                    && text_box.story_runs.and_then(|runs| crate::render::rectangle_story_caret_run(page, runs, acp)).is_some()
+                    && self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
+                        .is_ok_and(|text| text_box_caret_byte(text, acp).is_some()),
+                _ => false,
+            };
+            plain || (rotated && self.rotated_caret_survives(page, version, owner, acp))
         });
         if let Some(page) = restored {
             self.version = version;
             self.text_box_focus = Some((version, index, owner));
             self.page = Some(page);
             self.notice = None;
+            // The rotated caret is shown from the draft range, so it follows the undone text.
+            let byte = self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0).ok()
+                .and_then(|text| text_box_caret_byte(text, acp));
+            if let Some(byte) = byte.filter(|_| rotated) {
+                self.remember_draft_text_box(owner, (byte, byte));
+            }
             Ok(Some(version))
         } else {
             let caret = self.adjusted_caret(version);

@@ -11,11 +11,17 @@ impl WindowState {
             return None;
         }
         let preview = self.preview.try_borrow().ok()?;
-        let owner = preview.visible_selected_text_box()?;
-        let [item] = preview.page()?.text_boxes.as_slice() else { return None };
-        if item.owner != owner || !item.restorable_selection || item.story_runs.is_none() {
-            return None;
-        }
+        let owner = match preview.visible_selected_text_box() {
+            Some(owner) => {
+                let [item] = preview.page()?.text_boxes.as_slice() else { return None };
+                if item.owner != owner || !item.restorable_selection || item.story_runs.is_none() {
+                    return None;
+                }
+                owner
+            }
+            // N014: a rotated one-line box whose restored caret is shown takes input there.
+            None => preview.rotated_text_box_caret()?.0,
+        };
         Some(crate::render::SelectedTextBoxFrame {
             owner, version: preview.document_version(), tab: self.active_document_tab(),
         })
@@ -64,20 +70,44 @@ impl WindowState {
             }
             return true;
         }
+        // N014: typing a letter or digit on the shown restored caret of a rotated one-line box
+        // enters caret mode there; the key's WM_CHAR then reaches the caret as one edit.
+        let typed = (u16::from(b'0')..=u16::from(b'9')).contains(&key) || (u16::from(b'A')..=u16::from(b'Z')).contains(&key);
+        if typed && !pressed(VK_CONTROL.0) && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+            && let Some(target) = self.rectangle_caret_target(hwnd)
+        {
+            let rotated = self.preview.borrow().rotated_text_box_caret()
+                .filter(|(owner, _)| *owner == target.owner).map(|(_, acp)| acp);
+            if let Some(acp) = rotated {
+                if flags.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.enter_rectangle_caret(hwnd, target, acp);
+                }
+                return false;
+            }
+        }
         if key != VK_F2.0 || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) {
             return false;
         }
         let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
         if flags.0 & PREVIOUS_KEY_STATE == 0 {
-            self.rectangle_caret_painted.set(false);
-            let acp = self.preview.borrow().recovered_text_box_caret_acp(target.owner).unwrap_or(0);
-            self.rectangle_caret_acp.set(acp);
-            self.story_writes_suspended.set(true);
-            self.rectangle_caret.set(Some(target));
-            self.clear_tsf_viewport();
-            invalidate(hwnd);
+            let acp = {
+                let preview = self.preview.borrow();
+                preview.recovered_text_box_caret_acp(target.owner)
+                    .or_else(|| preview.rotated_text_box_caret().filter(|(owner, _)| *owner == target.owner).map(|(_, acp)| acp))
+                    .unwrap_or(0)
+            };
+            self.enter_rectangle_caret(hwnd, target, acp);
         }
         true
+    }
+
+    fn enter_rectangle_caret(&self, hwnd: HWND, target: crate::render::SelectedTextBoxFrame, acp: u32) {
+        self.rectangle_caret_painted.set(false);
+        self.rectangle_caret_acp.set(acp);
+        self.story_writes_suspended.set(true);
+        self.rectangle_caret.set(Some(target));
+        self.clear_tsf_viewport();
+        invalidate(hwnd);
     }
 
     pub(super) fn clear_rectangle_caret(&self) -> bool {
@@ -152,7 +182,7 @@ impl WindowState {
                 self.rectangle_caret_undo.set(Some((scope, applied, acp)));
                 let updated_scope = crate::render::SelectedTextBoxFrame { version: applied, ..scope };
                 if self.rectangle_caret_target(hwnd) == Some(updated_scope)
-                    && let Some(next) = self.preview.borrow().draft_text_box_caret_acp(scope.owner)
+                    && let Some(next) = self.preview.borrow().text_box_caret_acp_for(scope.owner)
                 {
                     self.rectangle_caret.set(Some(updated_scope));
                     self.rectangle_caret_acp.set(next);

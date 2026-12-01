@@ -382,11 +382,18 @@ fn n040_agent_refuses_failed_turns_stale_reviews_and_locks_and_keeps_the_origina
         // A review of an earlier revision is refused once the document changes, before anything is written.
         let values = target.parse(&reply()).unwrap();
         let stale = target.stage(&editor, &values).unwrap();
+        let stale_at_review = target.stage(&editor, &values).unwrap();
         let edited = editor.replace_text(ReplaceText {
             version, range: TextRange { paragraph: Paragraph { index: 1, ..BODY }, bytes: 0..0 }, replacement: "변경 ",
         }).unwrap();
         assert_eq!(stale.approve().apply(&mut editor, edited), Err(FormAgentError::ChangedContext), "{extension}");
         assert_eq!(target.stage(&editor, &values).err(), Some(FormAgentError::ChangedContext), "{extension}");
+        // The earlier revision's policy check fails as stale: that is a changed document, never a lock.
+        assert_eq!(stale_at_review.approve().apply(&mut editor, version), Err(FormAgentError::ChangedContext), "{extension}");
+        let earlier = FormAgentTarget::capture(&editor, version, format).err();
+        assert_eq!(earlier, Some(FormAgentError::ChangedContext), "{extension}");
+        let shown = earlier.unwrap().to_string();
+        assert!(shown.contains("바뀌어") && !shown.contains("잠금"), "{extension}: {shown}");
         let changed = body_texts(&editor, edited);
         assert_eq!(changed[1], format!("변경 {}", original[1]), "{extension}");
 

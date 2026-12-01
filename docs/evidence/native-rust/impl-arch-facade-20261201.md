@@ -443,7 +443,7 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
 
 ```powershell
 cargo test --manifest-path apps/editor-native/Cargo.toml --test native_r04_engine_isolation
-cargo test --manifest-path apps/editor-native/Cargo.toml --lib adapters::tests adapters::recipe_engine_calls::tests adapters::engine_calls::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib -- adapters::tests adapters::recipe_engine_calls::tests adapters::engine_calls::tests
 ```
 
 남은 것:

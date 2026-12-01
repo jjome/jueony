@@ -984,8 +984,8 @@ mod tests {
         assert_eq!(reads.get(), before);
     }
 
-    /// A profile with one workspace and its linked folder, for the G084 checks.
-    fn g084_workspace(root: &Path) -> (WorkspaceStore, WorkspaceId, FolderId, PathBuf) {
+    /// A profile with one workspace and its linked folder, for the G084 and R07 checks.
+    fn linked_workspace(root: &Path) -> (WorkspaceStore, WorkspaceId, FolderId, PathBuf) {
         let linked = root.join("linked");
         let profile = root.join("profile");
         std::fs::create_dir(&linked).unwrap();
@@ -1001,7 +1001,7 @@ mod tests {
     #[test]
     fn g084_selected_search_cites_only_the_chosen_source_and_reports_no_answer() {
         let scratch = tempfile::tempdir().unwrap();
-        let (mut store, workspace, folder, linked) = g084_workspace(scratch.path());
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
         let text = "보일러 교체 예산 3,200만 원 🧾";
         write(&linked.join("chosen.hwpx"), text);
         // The same text in a file that was not selected is never read or cited.
@@ -1034,7 +1034,7 @@ mod tests {
     #[test]
     fn g084_selected_search_refuses_an_old_citation_after_the_source_changes() {
         let scratch = tempfile::tempdir().unwrap();
-        let (mut store, workspace, folder, linked) = g084_workspace(scratch.path());
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
         let file = linked.join("rules.hwp");
         write(&file, "승강기 점검 주기 6개월");
         let path = FolderRelativePath::parse(Path::new("rules.hwp")).unwrap();
@@ -1067,7 +1067,7 @@ mod tests {
         use jueony_editor_native::{CellParagraph, CellTextRange, ReplaceCellText, TextPosition};
 
         let scratch = tempfile::tempdir().unwrap();
-        let (mut store, workspace, folder, linked) = g084_workspace(scratch.path());
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
         let mut editor = open();
         let blank = editor.create_document().unwrap();
         let body = Paragraph { section: 0, index: 0 };
@@ -1114,7 +1114,7 @@ mod tests {
         use jueony_editor_native::TextPosition;
 
         let scratch = tempfile::tempdir().unwrap();
-        let (mut store, workspace, folder, linked) = g084_workspace(scratch.path());
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
         let files = [
             ("current.hwpx", "발행일: 2026-11-01 | 버전: 2", "본관 승강기 교체 공사 완료 예정일은 2026-12-08이다."),
             ("old.hwp", "발행일: 2026-11-01 | 버전: 1 | 상태: 구본", "본관 승강기 교체 공사 완료 예정일은 2026-12-01이다."),
@@ -1141,5 +1141,138 @@ mod tests {
         let old = sources.search(&mut store, &reader, "본관 승강기 교체 공사 이전 완료 예정일", true).unwrap().citations;
         assert_eq!(sources.read(&old[0]).unwrap(), (files[1].0, files[1].2));
         assert!(sources.search(&mut store, &reader, "수장고 소방 공사 최신 완료 예정일", true).unwrap().citations.is_empty());
+    }
+
+    #[test]
+    fn r07_linked_search_reads_only_the_active_workspace_folder() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (mut store, owner, folder, linked) = linked_workspace(scratch.path());
+        let foreign_linked = scratch.path().join("foreign");
+        std::fs::create_dir(&foreign_linked).unwrap();
+        let WorkspaceChange::WorkspaceCreated(foreign) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 타 업무" }).unwrap()
+        else { panic!("workspace") };
+        let foreign_folder = store.attach_folder(foreign, &foreign_linked).unwrap();
+        write(&linked.join("기준.hwpx"), "업무 기준 12,000");
+        write(&foreign_linked.join("기준.hwpx"), "업무 기준 34,000");
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner }).unwrap();
+        let path = FolderRelativePath::parse(Path::new("기준.hwpx")).unwrap();
+        // A folder of another workspace cannot be read through this workspace.
+        assert!(store.read_linked_original_snapshot(owner, foreign_folder, &path).is_err());
+
+        let reads = RefCell::new(Vec::new());
+        let reader = |store: &WorkspaceStore, workspace, root, requested: &FolderRelativePath| {
+            reads.borrow_mut().push((workspace, root));
+            store.read_linked_original_snapshot(workspace, root, requested)
+        };
+        let mut sources = NativeSources::new(&store, owner, store.state().revision(), folder, vec![path.clone()]).unwrap();
+        let found = sources.search(&mut store, &reader, "업무 기준", false).unwrap().citations;
+        assert_eq!(found.len(), 1);
+        assert_eq!(sources.preview(&mut store, &reader, &found[0]).unwrap(), "업무 기준");
+        assert!(sources.search(&mut store, &reader, "34,000", false).unwrap().citations.is_empty(),
+            "the same file name in another workspace is out of scope");
+        assert!(sources.search(&mut store, &reader, "냉방 예산", true).unwrap().citations.is_empty());
+        assert!(reads.borrow().iter().all(|&read| read == (owner, folder)));
+
+        // After a switch the earlier selection stops before reading anything.
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+        let before = reads.borrow().len();
+        assert!(sources.search(&mut store, &reader, "업무 기준", false).is_err());
+        assert!(sources.preview(&mut store, &reader, &found[0]).is_err());
+        assert_eq!(reads.borrow().len(), before);
+        let mut other = NativeSources::new(&store, foreign, store.state().revision(), foreign_folder, vec![path]).unwrap();
+        assert_eq!(other.search(&mut store, &reader, "34,000", false).unwrap().citations.len(), 1);
+        assert!(other.read(&found[0]).is_err(), "a citation from another workspace is refused");
+    }
+
+    #[test]
+    fn r07_an_open_unsaved_tab_is_searched_instead_of_its_saved_file() {
+        use jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
+        let file = linked.join("열림.hwpx");
+        write(&file, "SAVED 12,000");
+        let path = FolderRelativePath::parse(Path::new("열림.hwpx")).unwrap();
+        let mut editor = open();
+        let opened = editor.open_file(file.clone()).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let live = editor.replace_text(ReplaceText {
+            version: opened, range: TextRange { paragraph, bytes: 0.."SAVED 12,000".len() }, replacement: "LIVE 34,000",
+        }).unwrap();
+        let revision = store.state().revision();
+        let snapshot = OpenReferenceSnapshot::capture(&mut store, workspace, revision, folder, &path, 1, &editor, live, &file)
+            .unwrap().expect("the open tab is the selected file");
+        assert_eq!(snapshot.find("LIVE 34,000").unwrap().citations.len(), 1);
+        assert!(snapshot.find("SAVED 12,000").unwrap().citations.is_empty());
+
+        // A search that does not use the open tab reads the saved file.
+        let reader = |store: &WorkspaceStore, owner, root, requested: &FolderRelativePath| {
+            store.read_linked_original_snapshot(owner, root, requested)
+        };
+        let mut disk = NativeSources::new(&store, workspace, revision, folder, vec![path.clone()]).unwrap();
+        assert_eq!(disk.search(&mut store, &reader, "SAVED 12,000", false).unwrap().citations.len(), 1);
+        assert!(disk.search(&mut store, &reader, "LIVE 34,000", false).unwrap().citations.is_empty());
+
+        // Another selected name is not this tab, and the snapshot stays bound to its tab and version.
+        let other = FolderRelativePath::parse(Path::new("다른.hwpx")).unwrap();
+        assert!(OpenReferenceSnapshot::capture(&mut store, workspace, revision, folder, &other, 1, &editor, live, &file)
+            .unwrap().is_none());
+        assert!(snapshot.verify(&mut store, 1, &editor, live).is_ok());
+        assert!(snapshot.verify(&mut store, 2, &editor, live).is_err());
+        assert!(snapshot.verify(&mut store, 1, &editor, opened).is_err());
+        // A replaced original refuses the open-tab source as well.
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::rename(&file, file.with_extension("parked")).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        assert!(snapshot.verify(&mut store, 1, &editor, live).is_err());
+        assert_eq!(editor.paragraph(live, paragraph).unwrap(), "LIVE 34,000");
+    }
+
+    #[test]
+    fn r07_an_approved_table_cell_citation_is_rechecked_against_its_original_before_it_leaves() {
+        use jueony_editor_native::{CellParagraph, CellTextRange, ReplaceCellText, TextPosition};
+        use crate::reference_approval::check_reference_source;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let (mut store, workspace, folder, linked) = linked_workspace(scratch.path());
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let mut version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "검사 결과",
+        }).unwrap();
+        version = editor.insert_table(version, TextPosition { paragraph: body, byte: "검사 결과".len() }, 1, 2).unwrap();
+        let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "합격 34,000",
+        }).unwrap().version;
+        let file = linked.join("결과.hwpx");
+        let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&file, &original).unwrap();
+
+        let path = FolderRelativePath::parse(Path::new("결과.hwpx")).unwrap();
+        let reader = |store: &WorkspaceStore, owner, root, requested: &FolderRelativePath| {
+            store.read_linked_original_snapshot(owner, root, requested)
+        };
+        let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, vec![path]).unwrap();
+        let citation = sources.search(&mut store, &reader, "34,000", false).unwrap().citations.remove(0);
+        assert_eq!(citation.location(), DocumentSourceLocation::Cell(cell));
+        assert_eq!(citation_location(&citation),
+            format!("1구역 2번째 문단의 표 1 · 행 1 · 열 2 · 셀 문단 1 · UTF-8 {}..{}", "합격 ".len(), "합격 34,000".len()));
+        let selection = sources.into_selection(citation).unwrap();
+        assert_eq!(selection.citation.location(), DocumentSourceLocation::Cell(cell));
+        assert!(check_reference_source(&mut store, &selection).is_ok());
+
+        // Changed text on disk refuses the approved citation; the same bytes written back pass again.
+        write(&file, "다른 결과");
+        assert!(check_reference_source(&mut store, &selection).is_err());
+        std::fs::write(&file, &original).unwrap();
+        assert!(check_reference_source(&mut store, &selection).is_ok());
+        // A later workspace state refuses it even with unchanged bytes.
+        store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap();
+        assert!(check_reference_source(&mut store, &selection).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
     }
 }

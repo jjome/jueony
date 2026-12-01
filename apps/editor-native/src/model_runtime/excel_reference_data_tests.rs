@@ -288,3 +288,44 @@ fn approved_native_and_excel_evidence_stays_in_user_data_across_workspaces() {
     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: native_workspace }).unwrap();
     assert!(matches!(workbook.read_citation(&mut store, &cell), Err(TemporaryReferenceError::WrongChat)));
 }
+
+#[test]
+fn g126_excel_reference_cites_the_sheet_and_cell_and_refuses_a_changed_workbook() {
+    use serde_json::{Value, json};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("단가.xlsx");
+    fs::write(&path, fixture("worksheets/current.xml", "이전", "12480")).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+    let book = ExcelReference::attach(&mut store, &path).unwrap();
+    // Hidden sheets are not extracted, so their copy of the value is never cited.
+    assert_eq!(book.sheet_names(&mut store).unwrap(), ["이전", "현행"]);
+    let (hits, more) = book.find(&mut store, "12480").unwrap();
+    assert!(!more);
+    let [hit] = hits.as_slice() else { panic!("{} hits", hits.len()) };
+    assert_eq!((hit.sheet(), hit.cell(), hit.bytes()), ("현행", "B1", 0..5));
+    assert_eq!(book.read_citation(&mut store, hit).unwrap(), "12480");
+    let (previous, _) = book.find(&mut store, "36000").unwrap();
+    assert_eq!(previous.iter().map(|hit| (hit.sheet(), hit.cell())).collect::<Vec<_>>(), [("이전", "B1")]);
+    // No answer: a formula result is not a stored value, and an absent value is not found.
+    assert!(book.cite_cell(&mut store, "현행", "D1").unwrap().is_none());
+    assert!(book.find(&mut store, "144000").unwrap().0.is_empty());
+    assert!(book.find(&mut store, "99999").unwrap().0.is_empty());
+
+    let model = ModelSelection::gemini("gemini-g126".into()).unwrap();
+    let approved = book.capture_review(&mut store, &model, hit).unwrap().approve();
+    let payload = book.consume_approval(&mut store, &model, approved).unwrap().encode(&model).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap(), json!({
+        "type": "jueony_reference_data", "citations": [{
+            "label": "단가.xlsx", "location": {"kind": "excel_cell", "sheet": "현행", "cell": "B1"},
+            "bytes": {"start": 0, "end": 5}, "excerpt": "12480",
+        }]
+    }));
+
+    let stale = book.capture_review(&mut store, &model, hit).unwrap().approve();
+    fs::write(&path, fixture("worksheets/current.xml", "이전", "12490")).unwrap();
+    assert!(matches!(book.find(&mut store, "12480"), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(book.read_citation(&mut store, hit), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(book.consume_approval(&mut store, &model, stale), Err(TemporaryReferenceError::SourceChanged)));
+}

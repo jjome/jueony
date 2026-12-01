@@ -44,6 +44,10 @@ pub struct Scenario {
     pub excluded: &'static [&'static str],
 }
 
+thread_local! {
+    pub(super) static OPEN_NATIVE_ORIGINAL: Cell<bool> = const { Cell::new(false) };
+}
+
 pub fn drive_reference<T>(
     owner: HWND, scenario: Scenario, decide: impl FnMut() -> bool + 'static, invoke: impl FnOnce() -> T,
 ) -> (T, u8) {
@@ -95,6 +99,8 @@ pub fn with_background_search<T>(invoke: impl FnOnce() -> T) -> T {
     result
 }
 
+// `TEST_REVIEW_WORK_AREA` exists only in the isolated-desktop test build.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub fn with_constrained_review<T>(area: windows::Win32::Foundation::RECT, invoke: impl FnOnce() -> T) -> T {
     use crate::reference_review_dialog::TEST_REVIEW_WORK_AREA;
     let previous = TEST_REVIEW_WORK_AREA.replace(Some(area));
@@ -287,6 +293,15 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
         if text(control(dialog, 110)) != scenario.needle {
             return false;
         }
+        if OPEN_NATIVE_ORIGINAL.replace(false) {
+            let button = control(dialog, 120);
+            if button.is_invalid() || !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(button) }.as_bool() {
+                return false;
+            }
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, 120, 0);
+            return true;
+        }
         if let Some((inspect, review)) = SELECTED_SEARCH.take() {
             let accept = inspect(dialog);
             if accept && let Some(review) = review {
@@ -348,9 +363,12 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             || scenario.excluded.iter().any(|text| excerpts.contains(text)) {
             return false;
         }
-        if let Some(area) = crate::reference_review_dialog::TEST_REVIEW_WORK_AREA.get()
-            && !review_fits_work_area(dialog, area)
-        {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let outside_work_area = crate::reference_review_dialog::TEST_REVIEW_WORK_AREA.get()
+            .is_some_and(|area| !review_fits_work_area(dialog, area));
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests")))]
+        let outside_work_area = false;
+        if outside_work_area {
             return false;
         }
         PASSED.set(PASSED.get() + 1);
@@ -364,6 +382,7 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
     true
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 fn review_fits_work_area(dialog: HWND, area: windows::Win32::Foundation::RECT) -> bool {
     use windows::Win32::{
         Foundation::RECT,

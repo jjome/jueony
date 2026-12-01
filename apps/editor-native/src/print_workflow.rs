@@ -1,10 +1,12 @@
 use crate::n_up::NUpMode;
 use crate::print_dialog::{PrintDialogError, PrintSettings};
+use crate::print_preview::ApprovedPreviewLayout;
 use crate::print_raster::{PrintRasterError, render_page_sequence};
 use crate::print_sink::{GdiPrintJob, PrintScale, PrintSinkError, QueuedPrintJob};
 use std::fmt;
 use std::io;
 use std::ops::{ControlFlow, Range};
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
 const RASTER_DPI: u32 = 300;
@@ -16,11 +18,13 @@ pub(crate) enum PrintWorkflowError {
     Queue(PrintSinkError),
     RenderAbortUnconfirmed { render: PrintRasterError, abort: PrintSinkError },
     NoPages,
+    PreviewLayout(String),
 }
 
 impl fmt::Display for PrintWorkflowError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PreviewLayout(error) => output.write_str(error),
             Self::Device(error) => write!(output, "인쇄 장치를 열 수 없습니다. {error:?}"),
             Self::Render(error) => write!(output, "인쇄 쪽을 그릴 수 없습니다. {error:?}"),
             Self::Queue(error) => write!(output, "인쇄 큐에 전송하지 못했습니다. {error:?}"),
@@ -53,9 +57,48 @@ pub(crate) fn start_print_with_options(
     name: String,
     mode: NUpMode,
     order: PageOrder,
+    scale: PrintScale,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print".into())
-        .spawn(move || submit_pdf(&pdf, settings, &name, mode, order))
+        .spawn(move || {
+            let pages = subset_pages(settings.pages(), order)?;
+            submit_pdf(&pdf, settings, &name, mode, pages, scale, None, None)
+        })
+}
+
+pub(crate) fn start_print_preview(
+    pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, layout: ApprovedPreviewLayout, name: String,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    start_preview_output(pdf, settings, name, Some(layout), None)
+}
+
+#[cfg(test)]
+pub(crate) fn start_virtual_preview_output_for_test(
+    pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, layout: ApprovedPreviewLayout, name: String, output: PathBuf,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    if settings.device_name_for_test() != "Microsoft Print to PDF" || !output.is_absolute() || output.exists() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "test requires Microsoft Print to PDF and a new absolute output path"));
+    }
+    start_preview_output(pdf, settings, name, Some(layout), Some(output))
+}
+
+fn start_preview_output(
+    pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, name: String, layout: Option<ApprovedPreviewLayout>, output: Option<PathBuf>,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    thread::Builder::new().name("jueony-print-preview-output".into()).spawn(move || {
+        let pages = settings.pages();
+        if let Some(layout) = layout {
+            if let Some((sheet_pdf, stock)) = layout.compose_selected_sheets(&pdf, pages.clone())
+                .map_err(PrintWorkflowError::PreviewLayout)?
+            {
+                let relative = (0..pages.end - pages.start).collect();
+                return submit_pdf(&sheet_pdf, settings, &name, NUpMode::One, relative,
+                    PrintScale::ActualSize, output.as_deref(), Some(stock));
+            }
+        }
+        submit_pdf(&pdf, settings, &name, NUpMode::One, pages.collect(),
+            PrintScale::ActualSize, output.as_deref(), None)
+    })
 }
 
 fn submit_pdf(
@@ -63,14 +106,22 @@ fn submit_pdf(
     settings: PrintSettings,
     name: &str,
     mode: NUpMode,
-    order: PageOrder,
+    pages: Vec<u32>,
+    scale: PrintScale,
+    output: Option<&Path>,
+    stock: Option<(f32, f32)>,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
-    let pages = subset_pages(settings.pages(), order)?;
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
     let device = match mode {
-        NUpMode::One => settings.open_dc(),
+        NUpMode::One if stock.is_none() => settings.open_dc(),
+        NUpMode::One => settings.open_dc_for_composed_sheets(),
         NUpMode::Two | NUpMode::Four => settings.open_dc_for_composed_sheets(),
     }.map_err(PrintWorkflowError::Device)?;
+    if let Some(stock) = stock {
+        if !crate::print_sink::matches_preview_stock(device.handle(), stock).map_err(PrintWorkflowError::Queue)? {
+            return Err(PrintWorkflowError::PreviewLayout("프린터의 용지 크기와 방향을 미리보기와 같게 설정하세요.".into()));
+        }
+    }
     let mut job = None;
     let mut queue_error = None;
     let rendered = render_page_sequence(pdf, pages.iter().copied(), RASTER_DPI, |page| {
@@ -78,7 +129,7 @@ fn submit_pdf(
             // `device` outlives the job and is used exclusively on this worker thread.
             let started = unsafe {
                 GdiPrintJob::begin_sequence(
-                    device.handle(), name, PrintScale::ActualSize, pages.clone(), mode,
+                    device.handle(), name, scale, pages.clone(), mode, output,
                 )
             };
             match started {

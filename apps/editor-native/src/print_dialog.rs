@@ -177,6 +177,11 @@ pub(crate) struct PrintSettings {
 }
 
 impl PrintSettings {
+    #[cfg(test)]
+    pub(crate) fn device_name_for_test(&self) -> String {
+        String::from_utf16_lossy(self.device_name.strip_suffix(&[0]).unwrap_or(&self.device_name))
+    }
+
     pub(crate) fn pages(&self) -> Range<u32> {
         self.pages.clone()
     }

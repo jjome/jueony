@@ -155,18 +155,34 @@ impl BasicListCreateReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = format!("구역 {} · 문단 {} · 리비전 {}",
-            self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision);
-        let before = match &self.before {
-            Some(BasicListState::Numbering(_, value)) => numbering_label(*value),
-            Some(BasicListState::Bullet(definitions, value)) => bullet_label(*value, definitions),
-            None => "목록 없음".into(),
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The number or bullet of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let paragraph = self.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+        let (before, listed) = match &self.before {
+            Some(BasicListState::Numbering(_, value)) => (numbering_label(*value), value.is_some()),
+            Some(BasicListState::Bullet(definitions, value)) => (bullet_label(*value, definitions), value.is_some()),
+            None => ("목록 없음".into(), false),
         };
-        AgentReviewText {
-            before: format!("{target}\n{before}"),
-            after: format!("{target}\n{}", self.list.description(self.before.as_ref())),
-            changed: 1,
-        }
+        let after = self.list.description(self.before.as_ref());
+        let unit = if listed {
+            StructureUnit::replace(StructureKind::List, &location, &before, &after)
+        } else {
+            StructureUnit::insert(StructureKind::List, &location, &after)
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(&format!("{location} · 리비전 {}\n", self.version.revision)).sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn check(

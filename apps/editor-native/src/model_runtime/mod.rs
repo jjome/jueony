@@ -17,12 +17,18 @@ mod candidate_observation;
 mod chat_model_settings;
 #[cfg(windows)]
 mod gemini;
-#[cfg(all(windows, test, feature = "model-loopback-tests"))]
+#[cfg(windows)]
+pub mod google_account;
+#[cfg(windows)]
 mod google_desktop_oauth;
-#[cfg(all(windows, test, feature = "model-loopback-tests"))]
+#[cfg(windows)]
 mod google_desktop_registration;
 #[cfg(windows)]
 mod hyperclova;
+#[cfg(windows)]
+pub mod live_diagnostics;
+#[cfg(windows)]
+pub mod tool_support;
 #[cfg(windows)]
 mod openai;
 #[cfg(windows)]
@@ -32,6 +38,8 @@ mod reference_data;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
 pub mod model_credentials;
+#[cfg(windows)]
+pub mod legacy_connections;
 #[cfg(windows)]
 mod winhttp;
 #[cfg(windows)]
@@ -56,6 +64,8 @@ pub use openai_compatible::OpenAiCompatibleLoopback;
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
 mod tests;
+#[cfg(all(test, windows))]
+mod provider_boundary_tests;
 
 #[cfg(windows)]
 fn is_blank_model_text(text: &str) -> bool {
@@ -157,7 +167,7 @@ impl ModelSelection {
     }
 }
 
-pub struct ApiKey(Zeroizing<String>);
+pub struct ApiKey(Zeroizing<String>, Option<Box<str>>);
 
 impl ApiKey {
     pub fn new(value: String) -> Result<Self, ModelFailure> {
@@ -167,7 +177,30 @@ impl ApiKey {
         {
             return Err(ModelFailure::InvalidCredential);
         }
-        Ok(Self(value))
+        Ok(Self(value, None))
+    }
+
+    /// Wraps a short-lived Google account access token with its quota project.
+    /// Only the Gemini transport sends this value, as a bearer credential.
+    #[cfg(windows)]
+    fn google_account_bearer(token: Zeroizing<String>, project: &str) -> Result<Self, ModelFailure> {
+        let valid_project = (6..=30).contains(&project.len())
+            && project.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if token.is_empty() || token.len() > 4096 || !token.bytes().all(|byte| byte.is_ascii_graphic())
+            || !valid_project
+        {
+            return Err(ModelFailure::InvalidCredential);
+        }
+        Ok(Self(token, Some(project.into())))
+    }
+
+    /// True for a connected-account access token, which is never written to an API key slot.
+    pub fn is_account_access(&self) -> bool {
+        self.1.is_some()
+    }
+
+    fn quota_project(&self) -> Option<&str> {
+        self.1.as_deref()
     }
 
     fn expose(&self) -> &str {
@@ -279,6 +312,96 @@ pub trait ProviderPort {
         _timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
         Err(ModelFailure::ReferenceDataUnsupported)
+    }
+}
+
+/// One function the provider must call exactly once, with arguments matching `parameters`.
+#[cfg(windows)]
+pub struct StrictTool<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub parameters: serde_json::Value,
+}
+
+/// A provider request whose only accepted reply is one completed call of the given tool.
+/// The caller decodes and validates the returned JSON arguments before any local use.
+#[cfg(windows)]
+pub trait StrictToolPort {
+    fn call_strict_tool(
+        &self,
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        tool: StrictTool<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<String, ModelFailure>;
+
+    /// G131: whether this port may be sent a strict tool request for `selection`. A run asks
+    /// before every send. Adapters answer from `tool_support`. A port that does not answer is
+    /// refused, so a new port cannot reach a model without tool support by omission.
+    fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+        false
+    }
+}
+
+#[cfg(windows)]
+mod ports;
+#[cfg(windows)]
+pub use ports::{BodyToolPort, ShapedTextPort, TextShape};
+
+/// Text generation that also reports the provider's token usage (G086 bounded candidates).
+#[cfg(windows)]
+pub trait UsageTextPort {
+    /// `max_output_tokens` caps one bounded candidate request. `None` keeps the adapter default.
+    fn generate_counted(
+        &self,
+        request: GenerationRequest<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+        max_output_tokens: Option<u32>,
+    ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure>;
+}
+
+// A shared port is the port it points to. Jobs receive ports as `Arc<dyn … + Send + Sync>`.
+impl<T: ProviderPort + ?Sized> ProviderPort for Arc<T> {
+    fn generate(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        (**self).generate(request, key, cancellation, timeout)
+    }
+
+    #[cfg(windows)]
+    fn generate_with_references(
+        &self, request: GenerationRequest<'_>, references: ModelReferenceData, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        (**self).generate_with_references(request, references, key, cancellation, timeout)
+    }
+}
+
+#[cfg(windows)]
+impl<T: StrictToolPort + ?Sized> StrictToolPort for Arc<T> {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        (**self).call_strict_tool(request, references, tool, key, cancellation, timeout)
+    }
+
+    fn supports_strict_tool(&self, selection: &ModelSelection) -> bool {
+        (**self).supports_strict_tool(selection)
+    }
+}
+
+#[cfg(windows)]
+impl<T: UsageTextPort + ?Sized> UsageTextPort for Arc<T> {
+    fn generate_counted(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        max_output_tokens: Option<u32>,
+    ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> {
+        (**self).generate_counted(request, key, cancellation, timeout, max_output_tokens)
     }
 }
 

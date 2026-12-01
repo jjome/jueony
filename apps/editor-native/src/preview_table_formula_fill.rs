@@ -1,11 +1,15 @@
 use super::*;
-use jueony_editor_native::{TableFormulaFill, TablePrecision};
+use jueony_editor_native::TableFormulaFill;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormulaFillTarget(pub(super) TableFillSelection);
 
 impl FormulaFillTarget {
     pub(super) fn request(self, template: &str) -> TableFormulaFill<'_> {
+        self.formatted_request(template, CalculationFormat::default())
+    }
+
+    fn formatted_request(self, template: &str, format: CalculationFormat) -> TableFormulaFill<'_> {
         let (first, through) = if self.0.is_grid() {
             (self.0.top_left(), self.0.bottom_right())
         } else {
@@ -13,7 +17,7 @@ impl FormulaFillTarget {
         };
         TableFormulaFill {
             first, through, template,
-            precision: TablePrecision::TwoDecimals, group_thousands: false,
+            precision: format.precision, group_thousands: format.group_thousands,
         }
     }
 }
@@ -32,35 +36,41 @@ impl Preview {
     }
 
     pub(crate) fn preview_formula_value_fill(
-        &self, target: FormulaFillTarget, template: &str,
+        &self, target: FormulaFillTarget, template: &str, format: CalculationFormat,
     ) -> Result<(String, Vec<String>), DocumentError> {
         if self.formula_fill_target() != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
-        let values = self.editor.preview_table_formula_values(target.0.version, target.request(template))?;
+        let values = self.editor.preview_table_formula_values(target.0.version, target.formatted_request(template, format))?;
         Ok((formula_fill_summary(&values)?, values))
     }
 
     pub(crate) fn apply_formula_fill(
         &mut self, target: FormulaFillTarget, template: &str, approved: &str,
     ) -> Result<(), DocumentError> {
+        self.apply_formatted_formula_fill(target, template, CalculationFormat::default(), approved)
+    }
+
+    pub(crate) fn apply_formatted_formula_fill(
+        &mut self, target: FormulaFillTarget, template: &str, format: CalculationFormat, approved: &str,
+    ) -> Result<(), DocumentError> {
         if self.preview_formula_fill(target, template)? != approved {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.fill_table_formulas(target.0.version, target.request(template))?;
+        let version = self.editor.fill_table_formulas(target.0.version, target.formatted_request(template, format))?;
         let caret = TextPosition { paragraph: target.0.first.table.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())
     }
 
     pub(crate) fn apply_formula_value_fill(
-        &mut self, target: FormulaFillTarget, template: &str, approved: &[String],
+        &mut self, target: FormulaFillTarget, template: &str, format: CalculationFormat, approved: &[String],
     ) -> Result<bool, DocumentError> {
         if self.formula_fill_target() != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
         let receipt = self.editor.edit_table_values(target.0.version,
-            TableValueEdit::FillFormulaValues { request: target.request(template), approved })?;
+            TableValueEdit::FillFormulaValues { request: target.formatted_request(template, format), approved })?;
         let TableValueOutcome::FormulaValuesFilled(changed) = receipt.outcome else { return Err(DocumentError::EngineFailure); };
         if changed == 0 { return Ok(false); }
         let caret = TextPosition { paragraph: target.0.first.table.anchor, byte: 0 };

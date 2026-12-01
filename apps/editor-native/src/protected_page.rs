@@ -22,13 +22,13 @@ pub struct ProtectedFirstPage {
     number: u32,
     width: f64,
     height: f64,
-    runs: Vec<rhwp_wrap::PageTextRun>,
+    runs: Vec<crate::PageTextRun>,
     #[cfg(feature = "native-isolated-desktop-tests")]
     paint_fonts: std::cell::Cell<(usize, usize)>,
 }
 
 impl ProtectedFirstPage {
-    pub(crate) fn new(source: Arc<FileBinding>, page: rhwp_wrap::Page) -> Result<Self, FileError> {
+    pub(crate) fn new(source: Arc<FileBinding>, page: crate::adapters::protected_format::ProtectedPage) -> Result<Self, FileError> {
         let width = page.size.width;
         let height = page.size.height;
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
@@ -92,10 +92,10 @@ impl ProtectedFirstPage {
                 let height = -(run.font_size * scale).round().clamp(1.0, 512.0) as i32;
                 let text = Zeroizing::new(run.text.encode_utf16().collect::<Vec<_>>());
                 let weight = match run.font_weight {
-                    rhwp_wrap::FontWeight::Regular => FW_NORMAL,
-                    rhwp_wrap::FontWeight::Bold => FW_BOLD,
+                    crate::FontWeight::Regular => FW_NORMAL,
+                    crate::FontWeight::Bold => FW_BOLD,
                 };
-                let italic = u32::from(run.font_slant == rhwp_wrap::FontSlant::Italic);
+                let italic = u32::from(run.font_slant == crate::FontSlant::Italic);
                 let font = unsafe {
                     CreateFontW(height, 0, 0, 0, weight.0 as i32, italic, 0, 0, DEFAULT_CHARSET,
                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, 0, PCWSTR::null())

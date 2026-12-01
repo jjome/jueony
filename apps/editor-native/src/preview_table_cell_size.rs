@@ -121,6 +121,11 @@ pub(crate) struct TableCellTarget {
     text_focus: Option<CellFocus>,
 }
 
+impl TableCellTarget {
+    /// G047·G048·G049: the first selected cell, which the table geometry Agent seals.
+    pub(crate) fn cell(&self) -> CellParagraph { self.cell }
+}
+
 pub(crate) struct CellMarginTarget {
     primary: TableCellTarget,
     adjacent: Option<CellParagraph>,
@@ -184,6 +189,23 @@ impl Preview {
             return Ok(true);
         }
         self.apply_to_table_cell(target, apply)
+    }
+
+    pub(crate) fn apply_local_trailing_title_row(&mut self, prepared: PreparedSimpleRow) -> Result<bool, DocumentError> {
+        if !prepared.review.inserts_trailing_title() {
+            return Err(DocumentError::InvalidRange);
+        }
+        // The first body row used for approval becomes the address of the
+        // inserted title row. Start at byte zero of its empty paragraph.
+        let cell = prepared.target.cell;
+        let path = CellTablePath::new(cell.table, &[]).map_err(|_| DocumentError::InvalidRange)?;
+        let changed = self.apply_agent_simple_row(prepared)?;
+        if changed && self.editor.cell_paragraph(self.version, cell) == Ok("") {
+            self.set_cell_view(path, CellViewLocation::Caret {
+                cell: CellCoordinate { row: cell.row, column: cell.column }, paragraph: 0, byte: 0,
+            });
+        }
+        Ok(changed)
     }
 
     pub(crate) fn prepare_agent_empty_row_delete(
@@ -585,12 +607,30 @@ impl Preview {
         (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
         crate::agent_review::AgentEditError,
     > {
+        self.prepare_agent_cell_padding_change(Some(units))
+    }
+
+    /// G045: an Agent review that returns the selected cell to the table default margins.
+    pub(crate) fn prepare_agent_cell_padding_reset(&self) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
+        self.prepare_agent_cell_padding_change(None)
+    }
+
+    fn prepare_agent_cell_padding_change(&self, units: Option<[i16; 4]>) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
         use crate::agent_review::{AgentEditError, agent_cell_padding::CellPaddingReview, agent_cell_width::Selection};
         let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut text) = CellPaddingReview::prepare(&self.editor, selection, units)?;
+        let (review, mut text) = match units {
+            Some(units) => CellPaddingReview::prepare(&self.editor, selection, units)?,
+            None => CellPaddingReview::prepare_reset(&self.editor, selection)?,
+        };
         text.before = format!("{name}\r\n{}", text.before);
         text.after = format!("{name}\r\n{}", text.after);
         Ok((target, review, text))
@@ -650,12 +690,46 @@ impl Preview {
         if original == replacement {
             return Ok(false);
         }
+        // Hold the verified binding through the in-memory edit so a late
+        // replacement or write lock cannot invalidate the reviewed source.
+        let _source = if self.file_path().is_some() {
+            let source = self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?;
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+            Some(source)
+        } else { None };
         let cell = CellParagraph { paragraph, ..target.selection };
         let version = self.editor.replace_merged_primary_paragraph(self.version, cell, original, replacement)?;
         let caret = TextPosition { paragraph: cell.table.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         self.merged_cell = Some((version, target.selection));
         Ok(true)
+    }
+
+    pub(crate) fn review_local_merged_field_text(
+        &self, target: &MergedParagraphTarget, captured: crate::agent_review::ReplacePrimaryTarget, replacement: String,
+    ) -> Result<(crate::agent_review::ReplacePrimaryReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, ReplacePrimaryCall};
+        self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
+        let format = self.preferred_format();
+        let (review, comparison) = captured.propose(&self.editor, target.version, target.page, Some(target.selection), format,
+            &[ReplacePrimaryCall { slot: 0, replacement }])?;
+        review.preflight(&self.editor, target.version, target.page, target.selection, format)?;
+        Ok((review, comparison))
+    }
+
+    pub(crate) fn apply_local_merged_field_text(
+        &mut self, target: &MergedParagraphTarget, reviewed: crate::agent_review::ReplacePrimaryReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
+        let format = self.preferred_format();
+        let version = reviewed.approve().apply(&mut self.editor, target.version, target.page, target.selection, format)?;
+        let caret = TextPosition { paragraph: target.selection.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.merged_cell = Some((version, target.selection));
+        Ok(())
     }
 
     fn deletable_table_cell(&self, by_row: bool) -> Option<CellParagraph> {
@@ -848,25 +922,41 @@ impl Preview {
         Some(CellMarginTarget { primary, adjacent: Some(peer) })
     }
 
-    pub(crate) fn adjust_cell_paragraph_margins(
-        &mut self, target: CellMarginTarget, left: i32, right: i32,
+    pub(crate) fn adjust_cell_paragraph_measure(
+        &mut self, target: CellMarginTarget, left: i32, right: i32, indent: i32,
     ) -> Result<bool, DocumentError> {
         if let Some(peer) = target.adjacent {
+            if indent != 0 { return Err(DocumentError::Unsupported); }
             return self.apply_to_table_cell(target.primary, |editor, version, cell| {
                 editor.adjust_adjacent_cell_paragraph_margins(version, [cell, peer], left, right)
             });
         }
         const LIMIT: i32 = 999 * 200;
-        let measure = |value: i32, delta| {
-            (0..=LIMIT).contains(&value).then(|| value.saturating_add(delta).clamp(0, LIMIT))
+        let measure = |value: i32, delta, minimum| {
+            (minimum..=LIMIT).contains(&value).then(|| value.saturating_add(delta).clamp(minimum, LIMIT))
                 .ok_or(DocumentError::Unsupported)
         };
         self.apply_to_table_cell(target.primary, |editor, version, cell| {
             let geometry = editor.cell_paragraph_geometry(version, cell)?;
-            let left = measure(geometry.margin_left, left)?;
-            let right = measure(geometry.margin_right, right)?;
+            if indent != 0 {
+                let indent = measure(geometry.indent, indent, -LIMIT)?;
+                return editor.set_cell_paragraph_indent(version, cell, indent);
+            }
+            let left = measure(geometry.margin_left, left, 0)?;
+            let right = measure(geometry.margin_right, right, 0)?;
             editor.set_cell_paragraph_margins(version, cell, left, right)
         })
+    }
+
+    /// 셀 캐럿이 있는 셀 문단의 정렬(N021 표 셀의 Ctrl+Shift+L·C, 편집 › 문단 정렬).
+    /// 셀 블록 두 칸 대상은 받지 않는다. 래퍼는 왼쪽·가운데·오른쪽만 셀에 적용한다.
+    pub(crate) fn align_cell_paragraph(
+        &mut self, target: CellMarginTarget, alignment: jueony_editor_native::ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        if target.adjacent.is_some() || self.cell_focus.is_none() {
+            return Err(DocumentError::Unsupported);
+        }
+        self.apply_to_table_cell(target.primary, |editor, version, cell| editor.set_cell_alignment(version, cell, alignment))
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]
@@ -904,6 +994,12 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn direct_cell_block_for_size_shortcut(&self) -> bool {
+        self.cell_view_location().is_some_and(|(path, location)| {
+            path.owners().is_empty() && matches!(location, CellViewLocation::Block { .. })
+        })
+    }
+
     pub(crate) fn equal_columns_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {
         self.equal_table_sizes_target(false)
     }
@@ -937,19 +1033,13 @@ impl Preview {
     pub(crate) fn apply_equal_columns(
         &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.equalize_columns(version, cell.table, rows, columns)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.equalize_columns(version, cell.table, rows, columns))
     }
 
     pub(crate) fn apply_equal_rows(
         &mut self, (target, columns, rows): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_rows(version, cell.table, columns, rows))
+        self.apply_table_geometry(target, |editor, version, cell| editor.equalize_rows(version, cell.table, columns, rows))
     }
 
     pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellTarget, (PageLength, PageLength))> {
@@ -1005,13 +1095,7 @@ impl Preview {
     pub(crate) fn apply_table_outer_margin(
         &mut self, target: TableCellTarget, margin: [i16; 4],
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.set_table_outer_margin(version, cell.table, margin)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_outer_margin(version, cell.table, margin))
     }
 
     pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
@@ -1029,26 +1113,29 @@ impl Preview {
     pub(crate) fn apply_table_cell_size(
         &mut self, target: TableCellTarget, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            // The same path can name a different table after an external save.
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.set_table_cell_size(version, cell, size)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
     }
 
     pub(crate) fn apply_table_cell_padding(
         &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
     }
 
     pub(crate) fn apply_table_default_padding(
         &mut self, target: TableCellTarget, padding: [i16; 4],
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
+    }
+
+    fn apply_table_geometry(
+        &mut self, target: TableCellTarget,
+        edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            crate::agent_review::verify_bound_source(editor, version).map_err(|_| DocumentError::StaleVersion)?;
+            edit(editor, version, cell)
+        })
     }
 
     pub(crate) fn verify_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {

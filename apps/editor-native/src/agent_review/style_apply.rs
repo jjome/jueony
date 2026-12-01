@@ -67,12 +67,27 @@ impl ApplyStyleReview {
 
     pub(crate) fn comparison(&self, editor: &Jueony) -> Result<AgentReviewText, AgentEditError> {
         let names = editor.paragraph_style_declarations(self.version).map_err(document_error)?;
+        let describe = |id| unique_name(&names, id).map(|name| format!("{name} (#{id})"));
+        let text = self.structured(&describe(self.before)?, &describe(self.after)?);
+        Ok(AgentReviewText { before: text.before, after: text.after, changed: 1 })
+    }
+
+    /// The paragraph style of one body paragraph, by style number, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        // Without an editor the styles are named by number. The unit starts the text either way.
+        self.structured(&format!("#{}", self.before), &format!("#{}", self.after)).units
+    }
+
+    /// Writes the approval text for the two style labels and places its unit from them.
+    fn structured(&self, before: &str, after: &str) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let paragraph = self.selection.caret.paragraph;
-        let describe = |id| {
-            let name = unique_name(&names, id)?;
-            Ok(format!("구역 {} · 문단 {}\n문단 스타일 {} (#{id})", paragraph.section + 1, paragraph.index + 1, name))
-        };
-        Ok(AgentReviewText { before: describe(self.before)?, after: describe(self.after)?, changed: 1 })
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+        let (before, after) = (format!("문단 스타일 {before}"), format!("문단 스타일 {after}"));
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Style, &location, &before, &after))
+            .both(&location).both("\n").sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {

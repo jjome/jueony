@@ -15,7 +15,7 @@ const POINTS_PER_DIP: f32 = 0.75;
 const IMAGE_NAMES: [Name<'static>; 4] = [Name(b"P0"), Name(b"P1"), Name(b"P2"), Name(b"P3")];
 const TARGET_EXISTS: &str = "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.";
 
-pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin, path: PathBuf) -> Result<(), String> {
+pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin, path: PathBuf) -> Result<PathBuf, String> {
     // The target may have appeared after the save dialog closed. The writer
     // still enforces exclusive publication if it appears during rendering.
     if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
@@ -23,16 +23,21 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: Outp
     {
         return Err(TARGET_EXISTS.to_owned());
     }
-    let bytes = impose(source, pages, mode, stock, margin)?;
-    write_new_pdf(path, &bytes).map_err(|error| match error {
+    let imposed;
+    let bytes = if mode == NUpMode::One {
+        source
+    } else {
+        imposed = impose(source, pages, mode, stock, margin)?;
+        &imposed
+    };
+    write_new_pdf(path, bytes).map_err(|error| match error {
         FileError::TargetExists => TARGET_EXISTS,
         FileError::InvalidTarget => "확장자가 .pdf인 새 파일 이름을 선택하세요.",
-        _ => "모아찍기 PDF 사본을 저장하지 못했습니다.",
-    }.to_owned())?;
-    Ok(())
+        _ => "PDF 사본을 저장하지 못했습니다.",
+    }.to_owned())
 }
 
-fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<Vec<u8>, String> {
+pub(super) fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<Vec<u8>, String> {
     let invalid = || "모아찍기 PDF의 쪽을 배치할 수 없습니다.".to_owned();
     let per_sheet = mode.pages_per_sheet();
     if pages.is_empty() || pages.len() > crate::print_dialog::MAX_PREVIEW_PAGES || mode == NUpMode::One {

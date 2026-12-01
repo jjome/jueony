@@ -1,0 +1,159 @@
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -131,6 +131,7 @@ pub struct SerializeContext {
+     /// 문서 전역 문단 ID 카운터 — `<hp:p id="...">` 에 발급한다.
+     para_id_counter: u32,
+     pub(crate) checked_body_para_ids: Option<Vec<u32>>,
++    pub(crate) checked_cell_para_ids: Option<std::collections::HashMap<usize, u32>>,
+     /// HWP3 전용 Hyperlink control을 HWPX `fieldBegin`으로 승격할 때 쓰는 ID.
+     /// HWP3 원본에는 HWPX field ID가 없으므로, 기존 Field ID와 충돌 가능성이 낮은
+     /// 상위 범위를 문서 내에서 단조 감소시켜 링크마다 다른 값을 발급한다.
+@@ -200,6 +201,7 @@ impl Default for SerializeContext {
+             para_page_num_pos_emitted: false,
+             para_id_counter: 0,
+             checked_body_para_ids: None,
++            checked_cell_para_ids: None,
+             generated_hyperlink_id: u32::MAX,
+             sub_list_depth: 0,
+             body_coldef_template_pending: false,
+@@ -482,6 +484,22 @@ impl SerializeContext {
+         id
+     }
+ 
++    pub(crate) fn checked_cell_para_id(
++        &mut self, paragraph: &crate::model::paragraph::Paragraph,
++    ) -> Result<u32, crate::serializer::SerializeError> {
++        let Some(ids) = self.checked_cell_para_ids.as_mut() else {
++            return Ok(self.next_para_id());
++        };
++        ids.remove(&(std::ptr::from_ref(paragraph) as usize)).ok_or_else(||
++            crate::serializer::SerializeError::UnsupportedInput("BOUND_HWPX_CELL_OWNER".into()))
++    }
++
++    pub(crate) fn checked_cell_ids_complete(&self) -> bool {
++        self.checked_cell_para_ids.as_ref().is_none_or(|ids| {
++            ids.is_empty() && self.para_id_counter == 0
++        })
++    }
++
+     pub(crate) fn body_para_id(&mut self, index: usize) -> u32 {
+         match &self.checked_body_para_ids {
+             Some(ids) => ids[index],
+diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
+--- a/src/serializer/hwpx/table.rs
++++ b/src/serializer/hwpx/table.rs
+@@ -375,7 +375,7 @@ fn write_sub_list_paragraphs<W: Write>(
+ 
+         let (runs, linesegs, advance) = render_paragraph_parts(para, vert_cursor, ctx);
+         vert_cursor = advance;
+-        let pid = ctx.next_para_id();
++        let pid = ctx.checked_cell_para_id(para)?;
+         let mut p_xml = render_hp_p_open(para, pid, sid);
+         // [#5873] 셀 안 구역 나누기 — #4056 의 본문 경로와 같은 보완.
+         if let Some(crate::model::control::Control::SectionDef(sd)) = para
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -88,7 +88,7 @@ pub(crate) fn serialize_hwpx_with_caption_rows157_and_password(doc:&Document,p:&
+ pub(crate) fn serialize_hwpx_with_stamped_rows163(doc:&Document,p:&current_stamped_rows163::CurrentStampedRowsProjection163<'_>)->Result<SerializedDocument,SerializeError>{serialize_hwpx_with_projection(doc,RowProjection::Stamped163(p))}
+ pub(crate) fn serialize_hwpx_with_stamped_rows163_and_password(doc:&Document,p:&current_stamped_rows163::CurrentStampedRowsProjection163<'_>,password:&[u8])->Result<SerializedDocument,SerializeError>{let serialized=serialize_hwpx_with_stamped_rows163(doc,p)?;let(plain,loss)=serialized.into_parts();Ok(SerializedDocument::new(encrypt_hwpx_bytes(&plain,password)?,loss))}
+ fn serialize_hwpx_with_projection(doc:&Document,projection:RowProjection<'_,'_>)->Result<SerializedDocument,SerializeError>{
+-    serialize_hwpx_with_checked_body_ids(doc, projection, None)
++    serialize_hwpx_with_checked_body_ids(doc, projection, None, None)
+ }
+ 
+ pub(crate) fn serialize_hwpx_with_bound_plain_body_ids(
+@@ -116,11 +116,73 @@ pub(crate) fn serialize_hwpx_with_bound_plain_body_ids(
+     } else {
+         RowProjection::Legacy(legacy)
+     };
+-    serialize_hwpx_with_checked_body_ids(doc, rows, Some(ids))
++    serialize_hwpx_with_checked_body_ids(doc, rows, Some(ids), None)
++}
++
++/// Save a staged 2x2 or 2x3 table with caller-verified IDs keyed by current cell address.
++/// The caller owns source binding, fresh-ID allocation, and same-format readback.
++pub fn serialize_hwpx_with_bound_disjoint_column_ids(
++    doc: &Document, body_ids: &[u32], cell_ids: &[(u16, u16, u32)],
++) -> Result<SerializedDocument, SerializeError> {
++    use crate::model::control::Control;
++    use crate::model::paragraph::Paragraph;
++
++    let unsupported = || SerializeError::UnsupportedInput("BOUND_HWPX_INSERTED_COLUMN_IDS".into());
++    let [section] = doc.sections.as_slice() else { return Err(unsupported()); };
++    if section.paragraphs.is_empty() || section.paragraphs.len() != body_ids.len()
++        || !section.section_def.master_pages.is_empty() || !section.section_def.extra_child_records.is_empty()
++    {
++        return Err(unsupported());
++    }
++    let mut used = HashSet::new();
++    let mut table = None;
++    let read_id = |paragraph: &Paragraph| {
++        let bytes = paragraph.raw_header_extra.get(6..10)?;
++        Some(u32::from_le_bytes(bytes.try_into().ok()?))
++    };
++    for (paragraph, &id) in section.paragraphs.iter().zip(body_ids) {
++        if read_id(paragraph) != Some(id) || !used.insert(id) { return Err(unsupported()); }
++        for control in &paragraph.controls {
++            match control {
++                Control::SectionDef(definition) if definition.master_pages.is_empty()
++                    && definition.extra_child_records.is_empty() => {}
++                Control::ColumnDef(_) => {}
++                Control::Table(target) if table.is_none() => table = Some(target),
++                _ => return Err(unsupported()),
++            }
++        }
++    }
++    let table = table.ok_or_else(unsupported)?;
++    let slots: &[(u16, u16, u16)] = match (table.row_count, table.col_count, table.cells.len()) {
++        (2, 2, 3) => &[(0, 0, 2), (0, 1, 1), (1, 1, 1)],
++        (2, 3, 5) => &[(0, 0, 2), (0, 1, 1), (0, 2, 1), (1, 1, 1), (1, 2, 1)],
++        _ => return Err(unsupported()),
++    };
++    if table.caption.is_some() || table.common.locked || table.common.size_protect
++        || cell_ids.len() != slots.len()
++    {
++        return Err(unsupported());
++    }
++    let mut ids = std::collections::HashMap::new();
++    for &(row, col, row_span) in slots {
++        let [cell] = table.cells.iter().filter(|cell| (cell.row, cell.col) == (row, col))
++            .collect::<Vec<_>>()[..] else { return Err(unsupported()); };
++        let [paragraph] = cell.paragraphs.as_slice() else { return Err(unsupported()); };
++        let [(_, _, id)] = cell_ids.iter().filter(|&&(r, c, _)| (r, c) == (row, col))
++            .collect::<Vec<_>>()[..] else { return Err(unsupported()); };
++        if (cell.row_span, cell.col_span) != (row_span, 1) || !paragraph.controls.is_empty()
++            || read_id(paragraph) != Some(*id) || !used.insert(*id)
++        {
++            return Err(unsupported());
++        }
++        ids.insert(std::ptr::from_ref(paragraph) as usize, *id);
++    }
++    serialize_hwpx_with_checked_body_ids(doc, RowProjection::Legacy(None), Some(body_ids), Some(ids))
+ }
+ 
+ fn serialize_hwpx_with_checked_body_ids(
+     doc: &Document, projection: RowProjection<'_, '_>, body_ids: Option<&[u32]>,
++    cell_ids: Option<std::collections::HashMap<usize, u32>>,
+ ) -> Result<SerializedDocument, SerializeError> {
+     use static_assets::*;
+     // Malformed native preview bytes have an opaque HWP owner, not XML text.
+@@ -134,6 +196,7 @@ fn serialize_hwpx_with_checked_body_ids(
+     // 1-pass: ID 풀 구성
+     let mut ctx = SerializeContext::collect_from_document(doc);
+     ctx.checked_body_para_ids = body_ids.map(<[u32]>::to_vec);
++    ctx.checked_cell_para_ids = cell_ids;
+     ctx.current_standard_rows=match projection{
+         RowProjection::A021(row) => {
+             if !ctx.preserve_native_source_synthetic_rows || !ctx.line_segs_on_paragraph_axis {
+@@ -389,6 +452,9 @@ fn serialize_hwpx_with_checked_body_ids(
+         z.write_deflated(crate::model::document::HWP3_ORIGIN_HWPX_MARKER_PATH, marker)?;
+     }
+ 
++    if !ctx.checked_cell_ids_complete() {
++        return Err(SerializeError::UnsupportedInput("BOUND_HWPX_CELL_IDS_INCOMPLETE".into()));
++    }
+     // 참조 정합성 단언 (Stage 1+)
+     ctx.assert_all_refs_resolved()?;
+ 

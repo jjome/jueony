@@ -55,19 +55,11 @@ impl Preview {
     ) -> Result<(HeaderFooterDeletionReview, crate::agent_review::AgentReviewText), DocumentError> {
         let target = self.header_footer_for_deletion(kind)?.ok_or(DocumentError::Unsupported)?;
         self.check_header_footer_deletion_context(&target)?;
-        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let pages = match target.address.pages {
-            HeaderFooterPages::All => "모든 쪽",
-            HeaderFooterPages::Odd => "홀수 쪽",
-            HeaderFooterPages::Even => "짝수 쪽",
-        };
-        let scope = format!("{}구역 · {pages} {name} · 현재 {}쪽", target.address.anchor.section + 1, u64::from(target.page) + 1);
-        let comparison = crate::agent_review::AgentReviewText {
-            before: format!("{scope}\r\n{}", if target.original.is_empty() { "(빈 내용)" } else { &target.original }),
-            after: format!("{scope} 직접 선언 삭제\r\n이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다. 이전 구역의 정의가 표시될 수 있습니다."),
-            changed: 1,
-        };
-        Ok((HeaderFooterDeletionReview { tab, target, provider: None }, comparison))
+        // The target found for `kind` carries that kind, which names it in the text.
+        let review = HeaderFooterDeletionReview { tab, target, provider: None };
+        let text = review.structured();
+        let comparison = crate::agent_review::AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        Ok((review, comparison))
     }
 
     pub(crate) fn prepare_provider_header_footer_deletion(
@@ -145,13 +137,8 @@ impl HeaderFooterCreationReview {
     }
 
     pub(crate) fn comparison(&self) -> crate::agent_review::AgentReviewText {
-        let kind = match self.kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let section = self.caret.paragraph.section + 1;
-        crate::agent_review::AgentReviewText {
-            before: format!("{section}구역에 {kind} 없음"),
-            after: format!("{section}구역의 전체 쪽에 빈 {kind} 선언"),
-            changed: 1,
-        }
+        let text = self.structured();
+        crate::agent_review::AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 }
 
@@ -446,6 +433,134 @@ impl Preview {
         let ApprovedHeaderFooterBold(review) = approved;
         self.check_header_footer_bold_review(active_tab, &review)?;
         self.bold_header_footer(review.target)
+    }
+}
+
+/// Typed units of the header and footer approvals, for the approval window's structure list.
+mod structure_units {
+    use super::*;
+    use crate::agent_review::AgentReviewText;
+    use crate::review_structure::{BuiltReviewText, ReviewTextBuilder, StructureKind, StructureUnit};
+
+    fn kind_label(kind: HeaderFooterKind) -> &'static str {
+        match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" }
+    }
+
+    /// The address the approval text gives a direct header or footer of all pages.
+    fn all_pages(target: &HeaderFooterSelection) -> String {
+        format!("구역 {} · 전체 쪽 {}", target.address.anchor.section + 1, kind_label(target.address.kind))
+    }
+
+    fn text(built: BuiltReviewText) -> AgentReviewText {
+        AgentReviewText { before: built.before, after: built.after, changed: 1 }
+    }
+
+    impl HeaderFooterTextReview {
+        /// The approval text, written with its structure unit.
+        pub(crate) fn review_text(&self) -> AgentReviewText {
+            text(self.structured())
+        }
+
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            self.structured().units
+        }
+
+        fn structured(&self) -> BuiltReviewText {
+            let location = all_pages(&self.target);
+            let (before, after) = (self.target.original.as_str(), self.replacement.as_str());
+            let unit = match (before.is_empty(), after.is_empty()) {
+                (true, false) => StructureUnit::insert(StructureKind::HeaderFooter, &location, after),
+                (false, true) => StructureUnit::delete(StructureKind::HeaderFooter, &location, before),
+                _ => StructureUnit::replace(StructureKind::HeaderFooter, &location, before, after),
+            };
+            let mut built = ReviewTextBuilder::default();
+            built.unit(unit).both(&location).both("\n").sides(before, after);
+            built.finish()
+        }
+    }
+
+    impl HeaderFooterBoldReview {
+        /// The approval text, written with its structure unit.
+        pub(crate) fn review_text(&self) -> AgentReviewText {
+            text(self.structured())
+        }
+
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            self.structured().units
+        }
+
+        fn structured(&self) -> BuiltReviewText {
+            let location = all_pages(&self.target);
+            let label = |bold| if bold { "굵게" } else { "보통" };
+            let (before, after) = self.comparison();
+            let mut built = ReviewTextBuilder::default();
+            built.unit(StructureUnit::replace(StructureKind::HeaderFooter, &location, label(before), label(after)))
+                .both(&location).both(" · ").sides(label(before), label(after));
+            built.finish()
+        }
+    }
+
+    impl HeaderFooterAlignmentReview {
+        /// The approval text, written with its structure unit.
+        pub(crate) fn review_text(&self) -> AgentReviewText {
+            text(self.structured())
+        }
+
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            self.structured().units
+        }
+
+        fn structured(&self) -> BuiltReviewText {
+            let location = all_pages(&self.target);
+            let label = |alignment| format!("{} 정렬", crate::comparison_text::alignment_label(alignment));
+            let (before, after) = self.comparison();
+            let (before, after) = (label(before), label(after));
+            let mut built = ReviewTextBuilder::default();
+            built.unit(StructureUnit::replace(StructureKind::HeaderFooter, &location, &before, &after))
+                .both(&location).both(" · ").sides(&before, &after);
+            built.finish()
+        }
+    }
+
+    impl HeaderFooterCreationReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            self.structured().units
+        }
+
+        /// The approval text of a new empty declaration and its unit.
+        pub(super) fn structured(&self) -> BuiltReviewText {
+            let (section, kind) = (self.caret.paragraph.section + 1, kind_label(self.kind));
+            let declared = format!("{section}구역의 전체 쪽에 빈 {kind} 선언");
+            let mut built = ReviewTextBuilder::default();
+            built.unit(StructureUnit::insert(StructureKind::HeaderFooter, &format!("{section}구역 {kind}"), &declared))
+                .sides(&format!("{section}구역에 {kind} 없음"), &declared);
+            built.finish()
+        }
+    }
+
+    impl HeaderFooterDeletionReview {
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            self.structured().units
+        }
+
+        /// The approval text of removing a direct declaration and its unit.
+        pub(super) fn structured(&self) -> BuiltReviewText {
+            let target = &self.target;
+            let pages = match target.address.pages {
+                HeaderFooterPages::All => "모든 쪽",
+                HeaderFooterPages::Odd => "홀수 쪽",
+                HeaderFooterPages::Even => "짝수 쪽",
+            };
+            let location = format!("{}구역 · {pages} {} · 현재 {}쪽", target.address.anchor.section + 1,
+                kind_label(target.address.kind), u64::from(target.page) + 1);
+            let original = if target.original.is_empty() { "(빈 내용)" } else { target.original.as_str() };
+            let mut built = ReviewTextBuilder::default();
+            built.unit(StructureUnit::delete(StructureKind::HeaderFooter, &location, original))
+                .both(&location)
+                .sides(&format!("\r\n{original}"),
+                    " 직접 선언 삭제\r\n이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다. 이전 구역의 정의가 표시될 수 있습니다.");
+            built.finish()
+        }
     }
 }
 

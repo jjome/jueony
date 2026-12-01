@@ -10,15 +10,20 @@ pub use cell_search_geometry::ReadBodySectionSpan;
 mod nested_cell;
 mod body_fonts;
 mod character_style;
+mod character_style_link;
 mod columns;
 mod header_footer;
 pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 pub(crate) mod header_footer_view;
+pub(crate) mod story_evidence;
 mod master_page;
 mod page_background;
 mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
+mod column_break;
+mod multi_column_break;
+mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;
 pub(super) mod line_numbers;
@@ -31,10 +36,18 @@ pub(super) mod page_hide;
 pub(super) mod page_remove;
 pub(super) mod page_paper_paste;
 mod paragraph_alignment;
+mod style_order_all;
+mod memory_style_import;
 mod outline_binding;
 mod pictures;
 mod section_break;
 mod objects;
+mod cell_text_box;
+mod nested_group_edit;
+mod group_shape_hit;
+mod deep_group;
+mod deep_group_edit;
+mod rectangle_fill;
 pub(super) mod page_number_position;
 pub(super) mod rectangle_fragment;
 mod preservation;
@@ -97,6 +110,7 @@ pub(super) struct EngineDocument {
     opened_format: Option<DocumentFormat>,
     page_hide_identity: Arc<()>,
     bound_hwpx_body_ids: Option<Vec<u32>>,
+    bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -104,6 +118,7 @@ pub(super) struct EngineCheckpoint(Arc<()>);
 struct CheckpointEntry {
     snapshot: u32,
     token: Weak<()>,
+    bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
 }
 
 impl EngineDocument {
@@ -114,7 +129,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -130,7 +145,7 @@ impl EngineDocument {
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {
@@ -841,6 +856,7 @@ impl EngineDocument {
         self.checkpoints.push(CheckpointEntry {
             snapshot: self.core.save_snapshot_native(),
             token: Arc::downgrade(&token),
+            bound_hwpx_column_ids: self.bound_hwpx_column_ids.clone(),
         });
         Ok(EngineCheckpoint(token))
     }
@@ -849,6 +865,7 @@ impl EngineDocument {
         let index = self.checkpoint_index(checkpoint)?;
         self.core.restore_snapshot_native(self.checkpoints[index].snapshot)
             .map_err(|_| CheckpointError::RestoreFailed)?;
+        self.bound_hwpx_column_ids = self.checkpoints[index].bound_hwpx_column_ids.clone();
         Ok(())
     }
 
@@ -913,11 +930,12 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let rectangles = include_content.then(|| objects::preview_basic_rectangles(&self.core, &tree.root, size)).flatten();
-        let (basic_rectangle, basic_rectangle_pair, basic_rectangle_triple) = match rectangles {
-            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None, None),
-            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair), None),
-            Some(objects::BasicRectangles::Triple(triple)) => (None, None, Some(triple)),
-            None => (None, None, None),
+        let (basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set) = match rectangles {
+            Some(objects::BasicRectangles::Single(rectangle)) => (Some(rectangle), None, None, Vec::new()),
+            Some(objects::BasicRectangles::Pair(pair)) => (None, Some(pair), None, Vec::new()),
+            Some(objects::BasicRectangles::Triple(triple)) => (None, None, Some(triple), Vec::new()),
+            Some(objects::BasicRectangles::Set(set)) => (None, None, None, set),
+            None => (None, None, None, Vec::new()),
         };
         let mut page = Page {
             png_background: self.project_png_background(index, &tree.root),
@@ -953,10 +971,16 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
-            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple,
+            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set,
+            rotated_text_boxes: Vec::new(),
+            cell_text_boxes: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
+        if include_content {
+            // Cell text boxes may lie under table cells, where the hit clip above stops.
+            cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
+        }
         Ok(page)
     }
 
@@ -1076,6 +1100,11 @@ impl EngineDocument {
 
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         self.check_encode_format(format)?;
+        if format == DocumentFormat::Hwpx {
+            if let Some(ids) = &self.bound_hwpx_column_ids {
+                return ids.encode(&self.core).map_err(|_| EncodeDocumentError::SerializationFailed);
+            }
+        }
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
             DocumentFormat::Hwpx => match self.bound_hwpx_table_cut_ids_for_export() {
@@ -1094,7 +1123,7 @@ impl EngineDocument {
         &self, format: DocumentFormat, password: &[u8],
     ) -> Result<Vec<u8>, EncodeDocumentError> {
         self.check_encode_format(format)?;
-        if password.is_empty() {
+        if password.is_empty() || (format == DocumentFormat::Hwpx && self.bound_hwpx_column_ids.is_some()) {
             return Err(EncodeDocumentError::SerializationFailed);
         }
         let document = match format {
@@ -1164,7 +1193,7 @@ pub(super) fn authenticated_document(
     let core = reopen_password_protected_copy(bytes, format, password)?;
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
-        bound_hwpx_body_ids: None,
+        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
     })
 }
 
@@ -1442,7 +1471,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
             checkpoints: Vec::new(),
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
-            bound_hwpx_body_ids: None,
+            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
         };
         authenticated.apply(crate::DocumentEdit::ReplaceText {
             range: crate::TextRange { paragraph, bytes: 0..0 },
@@ -1981,6 +2010,7 @@ fn collect_preview(
         return;
     }
     let mut story = None;
+    let mut rotated_story = None;
     match &node.node_type {
         RenderNodeType::TextRun(run) if include_content && !run.is_vertical && run.rotation == 0.0 => {
             let text = run.display_or_text();
@@ -2019,6 +2049,13 @@ fn collect_preview(
                     story = Some((page.text_boxes.len(), page.text.len()));
                 }
                 page.text_boxes.push(text_box);
+            } else if let Some(rotated) = hit_clip.and_then(|clip| objects::preview_rotated_text_box(core, node, rectangle, clip)) {
+                // A one-paragraph rotated box proves its runs like an unrotated box, inside its
+                // unrotated frame, so a restored caret can be placed on them.
+                if rotated.story_paragraphs == Some(1) {
+                    rotated_story = Some((page.rotated_text_boxes.len(), page.text.len()));
+                }
+                page.rotated_text_boxes.push(rotated);
             }
         }
         RenderNodeType::Equation(equation) if include_content => {
@@ -2066,7 +2103,13 @@ fn collect_preview(
     if let Some((item, first)) = story {
         let textbox = page.text_boxes[item];
         page.text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
-            core, node, page.index, textbox, first, &page.text[first..],
+            core, node, page.index, textbox.owner, textbox.bounds, first, &page.text[first..],
+        );
+    }
+    if let Some((item, first)) = rotated_story {
+        let rotated = page.rotated_text_boxes[item];
+        page.rotated_text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
+            core, node, page.index, rotated.owner, rotated.frame, first, &page.text[first..],
         );
     }
 }

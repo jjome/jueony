@@ -1124,7 +1124,39 @@ mod tests {
         }
         let mut other = open_document(&fixture().encode(format).unwrap()).unwrap();
         let before = other.encode(format).unwrap();
-        assert_eq!(other.move_paragraph_style(1, 2), Err(EditDocumentError::UnsupportedContent));
+        // G038 all-owner path in both formats: both sections, the odd header, the even
+        // footer and the second section's header move together as one edit. The HWP
+        // copy of this new document was refused until the blank template's track-change
+        // record became known content (`6d9ae1965`); it now passes the same proof.
+        let names = other.paragraph_style_declarations();
+        let name = |id: u8| names.iter().find(|(candidate, _)| *candidate == id).unwrap().1.clone();
+        let swap = |id: u8| match id { 1 => 2, 2 => 1, id => id };
+        let next = [other.next_paragraph_style(1).unwrap(), other.next_paragraph_style(2).unwrap()];
+        let pages = 0..other.inner.core.page_count();
+        let layout = other.inner.layout(crate::PageRange(pages.clone())).unwrap();
+        let addresses = assert_current_declarations(&other);
+        let stories = [addresses.0, addresses.1, addresses.2];
+        let expected_stories: Vec<_> = stories.iter().map(|&address| {
+            let mut story = plain_paragraph(&other.inner.core, address).unwrap().clone();
+            story.style_id = swap(story.style_id);
+            story
+        }).collect();
+        let undo = other.checkpoint().unwrap();
+        assert_eq!(other.move_paragraph_style(1, 2), Ok(true), "{format:?} {kind:?}");
+        let saved = open_document(&other.encode(format).unwrap()).unwrap();
+        let moved = saved.paragraph_style_declarations();
+        assert!(moved.contains(&(1, name(2))) && moved.contains(&(2, name(1))), "{format:?}: {moved:?}");
+        assert_eq!(saved.next_paragraph_style(2), Ok(next[0].map(swap)), "{format:?}");
+        assert_eq!(saved.next_paragraph_style(1), Ok(next[1].map(swap)), "{format:?}");
+        assert_eq!(assert_current_declarations(&saved), addresses, "{format:?}");
+        for (address, expected) in stories.iter().zip(&expected_stories) {
+            assert_eq!(record_digest(plain_paragraph(&saved.inner.core, *address).unwrap()), record_digest(expected),
+                "{format:?}: the story record with its style renumbered");
+        }
+        assert_eq!(saved.header_footer_text(addresses.0).unwrap(), "가🙂다");
+        assert_eq!(saved.inner.layout(crate::PageRange(pages)).unwrap(), layout);
+        // One undo step restores the document byte for byte.
+        other.restore_checkpoint(&undo).unwrap();
         assert_eq!(other.encode(format).unwrap(), before);
     }
 

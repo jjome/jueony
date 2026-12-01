@@ -1,0 +1,203 @@
+diff --git a/src/model/document.rs b/src/model/document.rs
+index 01164a2..80130a7 100644
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -370,6 +370,11 @@ pub struct SectionDef {
+     pub extra_child_records: Vec<RawRecord>,
+     /// 바탕쪽 (extra_child_records에서 파싱, 렌더링 전용)
+     pub master_pages: Vec<MasterPage>,
++    /// [jueony G038] 로드 끝에 봉인한 바탕쪽 모델 다이제스트. `extra_child_records` 의
++    /// 바탕쪽 원시 목록이 이 모델을 그대로 나타낼 때만 채운다(`seal_raw_master_pages`).
++    /// 봉인 필드라 모델 다이제스트에서 빠진다.
++    #[serde(skip)]
++    pub raw_master_pages_seal: Option<[u8; 32]>,
+ }
+ 
+ impl Document {
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+index dfe5145..9cecc07 100644
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -503,15 +503,117 @@ impl crate::model::document::Document {
+             // synthetic-owner walker above never observes reset inputs.
+             observe_loaded_reset_inputs(&mut section.paragraphs,
+                 reset_contexts.get(index).copied().flatten(),native_plain_spacing);
++            // [jueony G038] 바탕쪽 원시 목록 봉인 — 구역 정의와 첫 문단의 컨트롤 사본 모두.
++            section.section_def.seal_raw_master_pages();
++            for paragraph in &mut section.paragraphs {
++                for control in &mut paragraph.controls {
++                    if let crate::model::control::Control::SectionDef(definition) = control {
++                        definition.seal_raw_master_pages();
++                    }
++                }
++            }
+             section.seal_raw_provenance();
+         }
+     }
+ }
+ 
++// ===========================================================================
++// [jueony G038] SectionDef 바탕쪽 원시 목록 봉인
++// ===========================================================================
++//
++// HWP 원본의 바탕쪽은 SectionDef 의 `extra_child_records` 에 원시 목록(LIST_HEADER 와
++// 그 문단 레코드)으로 남고, 파서는 같은 레코드에서 `master_pages` 모델을 읽는다.
++// 저장기는 원시 목록이 있으면 모델을 쓰지 않으므로, 바탕쪽 모델 변경(스타일 참조
++// 재배치 등)이 파일에 실리지 않았다. 구역 raw_stream 과 같은 계약으로 로드 끝에
++// 바탕쪽 모델을 봉인하고, 저장 때 모델이 봉인과 다르면 원시 목록 대신 모델을 쓴다.
++
++impl crate::model::document::SectionDef {
++    fn raw_master_page_list_level(&self) -> Option<u16> {
++        self.extra_child_records
++            .iter()
++            .filter(|raw| raw.tag_id == crate::parser::tags::HWPTAG_LIST_HEADER)
++            .map(|raw| raw.level)
++            .min()
++    }
++
++    /// 바탕쪽 원시 목록이 시작하는 `extra_child_records` 위치 — 가장 얕은
++    /// LIST_HEADER 가 처음 나오는 곳. 파서는 그 뒤 레코드를 모두 바탕쪽으로 읽는다.
++    pub fn raw_master_pages_start(&self) -> Option<usize> {
++        let top = self.raw_master_page_list_level()?;
++        self.extra_child_records
++            .iter()
++            .position(|raw| raw.tag_id == crate::parser::tags::HWPTAG_LIST_HEADER && raw.level == top)
++    }
++
++    /// 로드 끝에 호출 — 원시 목록의 최상위 LIST_HEADER 마다 확장이 아닌 바탕쪽 하나가
++    /// 파싱된 경우에만 봉인한다. 영역 0×0 목록(파서가 건너뛰는 메모 상자)이나 확장
++    /// 바탕쪽이 섞이면 모델로 원시 목록을 되살릴 수 없으므로 봉인하지 않는다. 그런
++    /// 구역 정의는 종전대로 원시 레코드를 쓴다.
++    pub fn seal_raw_master_pages(&mut self) {
++        let lists = match self.raw_master_page_list_level() {
++            Some(top) => self
++                .extra_child_records
++                .iter()
++                .filter(|raw| raw.tag_id == crate::parser::tags::HWPTAG_LIST_HEADER && raw.level == top)
++                .count(),
++            None => 0,
++        };
++        let sealable = lists > 0
++            && lists == self.master_pages.len()
++            && self.master_pages.iter().all(|page| !page.is_extension);
++        self.raw_master_pages_seal = sealable.then(|| record_digest(&self.master_pages));
++    }
++
++    /// 봉인한 바탕쪽 모델이 바뀌었으면 원시 바탕쪽 목록의 시작 위치. 그 뒤 레코드는
++    /// 바뀐 모델과 어긋난 원본 사본이므로 저장기는 이를 빼고 모델에서 다시 쓴다.
++    /// 봉인이 없거나(합성 IR·HWPX 출처·봉인하지 않은 원시 목록) 모델이 같으면 None.
++    pub fn stale_raw_master_pages_start(&self) -> Option<usize> {
++        let seal = self.raw_master_pages_seal?;
++        if seal == record_digest(&self.master_pages) || self.master_pages.iter().any(|page| page.is_extension) {
++            return None;
++        }
++        self.raw_master_pages_start()
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn jueony_g038_master_page_raw_seal_follows_the_model() {
++        use crate::model::document::{RawRecord, SectionDef};
++        use crate::model::header_footer::MasterPage;
++        use crate::model::paragraph::Paragraph;
++        use crate::parser::tags::{HWPTAG_CTRL_DATA, HWPTAG_LIST_HEADER, HWPTAG_PARA_HEADER};
++
++        let raw = |tag_id, level| RawRecord { tag_id, level, data: vec![1] };
++        let mut definition = SectionDef::default();
++        definition.extra_child_records =
++            vec![raw(HWPTAG_CTRL_DATA, 2), raw(HWPTAG_LIST_HEADER, 2), raw(HWPTAG_PARA_HEADER, 3)];
++        definition.master_pages =
++            vec![MasterPage { paragraphs: vec![Paragraph::default()], ..Default::default() }];
++        definition.seal_raw_master_pages();
++        assert!(definition.raw_master_pages_seal.is_some());
++        assert_eq!(definition.raw_master_pages_start(), Some(1));
++        assert_eq!(definition.stale_raw_master_pages_start(), None, "무변경이면 원시 목록을 쓴다");
++        definition.master_pages[0].paragraphs[0].style_id = 3;
++        assert_eq!(definition.stale_raw_master_pages_start(), Some(1), "모델이 바뀌면 원시 목록을 뺀다");
++
++        // 원시 목록 수와 바탕쪽 수가 다르면(0×0 메모 상자) 봉인하지 않는다.
++        let mut memo = definition.clone();
++        memo.extra_child_records.push(raw(HWPTAG_LIST_HEADER, 2));
++        memo.seal_raw_master_pages();
++        assert_eq!(memo.raw_master_pages_seal, None);
++        assert_eq!(memo.stale_raw_master_pages_start(), None);
++
++        // 원시 목록이 없으면(HWPX 출처) 봉인하지 않는다.
++        let mut hwpx = SectionDef::default();
++        hwpx.master_pages = definition.master_pages.clone();
++        hwpx.seal_raw_master_pages();
++        assert_eq!(hwpx.raw_master_pages_seal, None);
++    }
++
+     #[test]
+     fn digest_changes_when_model_changes() {
+         let mut di = DocInfo::default();
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index 2b37627..8d55711 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -117,6 +117,11 @@ fn serialize_section_inner(section: &Section, version: Option<u32>) -> Vec<u8> {
+             Some(clone)
+         }
+     });
++    // [jueony G038] HWP 원본 바탕쪽은 구역 정의의 원시 목록으로 다시 쓰인다. 봉인한
++    // 바탕쪽 모델이 바뀌었으면 그 목록을 뺀 사본으로 써서 `serialize_section_def` 가
++    // 모델에서 바탕쪽을 다시 만들게 한다(model::raw_provenance 의 바탕쪽 봉인).
++    let first_para_with_secd =
++        without_stale_master_page_lists(section.paragraphs.first(), first_para_with_secd);
+     for (i, para) in section.paragraphs.iter().enumerate() {
+         let is_last = i == para_count - 1 && !has_memo_tail;
+         let para_ref = if i == 0 {
+@@ -144,6 +149,48 @@ fn serialize_section_inner(section: &Section, version: Option<u32>) -> Vec<u8> {
+     write_records(&records)
+ }
+ 
++/// [jueony G038] 첫 문단의 구역 정의 컨트롤에서 모델과 어긋난 바탕쪽 원시 목록을 뺀
++/// 사본. 어긋난 것이 없으면 준비된 사본을 그대로 돌려준다. 원시 목록 머리의 문단
++/// 수가 모델과 다르면 그 머리도 모델에서 다시 만든다.
++fn without_stale_master_page_lists(
++    first: Option<&Paragraph>,
++    prepared: Option<Paragraph>,
++) -> Option<Paragraph> {
++    let stale = |paragraph: &Paragraph| {
++        paragraph.controls.iter().any(|control| {
++            matches!(control, Control::SectionDef(definition)
++                if definition.stale_raw_master_pages_start().is_some())
++        })
++    };
++    let mut paragraph = match prepared {
++        Some(paragraph) if !stale(&paragraph) => return Some(paragraph),
++        Some(paragraph) => paragraph,
++        None => match first {
++            Some(first) if stale(first) => first.clone(),
++            _ => return None,
++        },
++    };
++    for control in &mut paragraph.controls {
++        let Control::SectionDef(definition) = control else {
++            continue;
++        };
++        let Some(start) = definition.stale_raw_master_pages_start() else {
++            continue;
++        };
++        definition.extra_child_records.truncate(start);
++        for page in &mut definition.master_pages {
++            let count = page
++                .raw_list_header
++                .get(..2)
++                .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
++            if count.is_some_and(|count| usize::from(count) != page.paragraphs.len()) {
++                page.raw_list_header.clear();
++            }
++        }
++    }
++    Some(paragraph)
++}
++
+ fn serialize_master_page_tail(section: &Section, records: &mut Vec<Record>) {
+     // HWPX LAST_PAGE master page is an extension master page. Hancom HWP5 files store
+     // extension master pages after the body paragraph stream as level-1 LIST_HEADER

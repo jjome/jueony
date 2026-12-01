@@ -27,6 +27,98 @@ impl BodyStyleSelection {
 }
 
 impl Preview {
+    pub(crate) fn body_character_style_source(&self) -> Result<TextRange, DocumentError> {
+        if self.cell_has_focus() || self.cell_view_active() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let CharacterStyleSelection::Body { anchor, caret } = self.current_character_style_selection()? else {
+            return Err(DocumentError::InvalidRange);
+        };
+        if anchor.paragraph != caret.paragraph {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(TextRange { paragraph: caret.paragraph, bytes: anchor.byte.min(caret.byte)..anchor.byte.max(caret.byte) })
+    }
+
+    pub(crate) fn create_body_character_style(
+        &mut self, range: TextRange, name: &str,
+    ) -> Result<(), DocumentError> {
+        if self.body_character_style_source()? != range {
+            return Err(DocumentError::StaleVersion);
+        }
+        // N012: the new style gets a shape record of its own and the selection becomes its
+        // first linked range in the same undo step, so later definition edits reach it alone.
+        let (version, _) = self.editor.create_owned_body_character_style(self.version, range, name, true)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
+    /// N012: the stored link of a named character style at the current revision.
+    pub(crate) fn character_style_link(
+        &self, style: u8,
+    ) -> Result<(DocumentVersion, jueony_editor_native::CharacterStyleLink), DocumentError> {
+        Ok((self.version, self.editor.character_style_link(self.version, style)?))
+    }
+
+    /// Gives a shared character style a record of its own as one undo step.
+    pub(crate) fn dedicate_character_style(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.dedicate_character_style_shape(version, style, definition)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
+    /// Gives a shared character style a record of its own and moves the picked
+    /// linked ranges to it, as one undo step.
+    pub(crate) fn separate_character_style_ranges(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32], listed: usize, picked: &[usize],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.separate_character_style_ranges(version, style, definition, listed, picked)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
+    /// Moves a character style's text off the record numbering heads or
+    /// bullets also draw with, as one undo step.
+    pub(crate) fn separate_character_style_from_resources(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, _) = self.editor.separate_character_style_from_resources(version, style, definition)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(())
+    }
+
+    /// Changes an owned character style definition and its linked text as one undo step.
+    pub(crate) fn set_character_style_definition(
+        &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
+        change: jueony_editor_native::CharacterStyleDefinitionChange,
+    ) -> Result<jueony_editor_native::CharacterStyleDefinitionEdit, DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (next, edit) = self.editor.set_character_style_definition(version, style, definition, change)?;
+        if next != version {
+            self.refresh_formatted_body(next);
+        }
+        Ok(edit)
+    }
+
     pub(crate) fn capture_character_style_selection(
         &self,
     ) -> Result<(CharacterStyleSelection, Vec<(u8, String)>), DocumentError> {
@@ -49,6 +141,18 @@ impl Preview {
                 return Err(DocumentError::InvalidRange);
             }
             CharacterStyleSelection::NestedCell { address, anchor, caret }
+        } else if let Some(focus) = self.cell_focus {
+            let (_, range) = self.simple_cell_text_selection().map_err(|_| DocumentError::InvalidRange)?;
+            let cell = range.paragraph;
+            let address = NestedCellAddress {
+                anchor: cell.table.anchor,
+                path: vec![CellPathStep {
+                    control: cell.table.control, row: cell.row, column: cell.column, paragraph: cell.paragraph,
+                }],
+            };
+            CharacterStyleSelection::NestedCell {
+                address, anchor: focus.anchor.ok_or(DocumentError::InvalidRange)?, caret: focus.caret.byte,
+            }
         } else {
             let anchor = self.selection.anchor().ok_or(DocumentError::InvalidRange)?;
             let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
@@ -70,6 +174,14 @@ impl Preview {
         let version = self.editor.apply_character_style(self.version, selection, style)?;
         if version != self.version {
             let nested = self.formatting_cell_view();
+            if self.cell_focus.is_some() {
+                let focus = self.cell_focus;
+                if self.restore_cell_focus(version).is_some() {
+                    self.cell_focus = focus;
+                    return Ok(());
+                }
+                self.cell_focus = None;
+            }
             self.refresh_formatted_body(version);
             if let Some((path, location, Some(anchor))) = nested {
                 self.set_nested_text_selection(path.clone(), location, anchor)
@@ -115,6 +227,28 @@ impl Preview {
     pub(crate) fn gallery_paragraph_style(&self) -> Result<jueony_editor_native::ParagraphStyleBasics, DocumentError> {
         self.check_body_style_target()?;
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
+    }
+
+    pub(crate) fn import_gallery_styles(
+        &mut self, store: &mut WorkspaceStore, review: &jueony_editor_native::workspaces::StyleGalleryPreview,
+        source: &std::path::Path,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.gallery_paragraph_style()?;
+        let (version, imported) = if self.file_path().is_none() {
+            // N013: a never-saved document must accept the import in both save formats.
+            self.editor.import_reviewed_gallery_styles_before_first_save(self.version, store, review, source)?
+        } else if self.has_unsaved_changes() {
+            return Err(DocumentError::Unsupported);
+        } else {
+            self.editor.import_reviewed_gallery_styles(self.version, store, review, source)?
+        };
+        self.refresh_formatted_body(version);
+        Ok(imported)
+    }
+
+    /// Whether the gallery import targets a never-saved document.
+    pub(crate) fn gallery_import_before_first_save(&self) -> bool {
+        self.file_path().is_none()
     }
 
     pub(crate) fn gallery_next_is_self(&self, style: &jueony_editor_native::ParagraphStyleBasics) -> Option<bool> {
@@ -174,6 +308,33 @@ impl Preview {
         keys.replace(&self.editor, store, self.version, change)
     }
 
+    /// Resolves the number declarations of a reviewed institution profile for this document.
+    pub(crate) fn review_gallery_style_shortcuts(
+        &self, store: &mut WorkspaceStore, review: &jueony_editor_native::workspaces::StyleGalleryPreview,
+        source: &std::path::Path,
+    ) -> Result<Vec<jueony_editor_native::user_style_shortcuts::DeclaredShortcut>, ShortcutError> {
+        UserStyleShortcuts::review_declared(&self.editor, store, self.version, review, source)
+    }
+
+    pub(crate) fn replace_declared_user_style_shortcuts(
+        &self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore,
+        expected: &[Option<StyleChoice>; 10], declared: &[(u8, StyleChoice)],
+    ) -> Result<(), ShortcutError> {
+        keys.replace_declared(&self.editor, store, self.version, expected, declared)
+    }
+
+    /// Applies a just-imported paragraph style only while the opened file is still the bound source.
+    pub(crate) fn apply_imported_body_style_selection(
+        &mut self, captured: BodyStyleSelection, style_id: u8,
+    ) -> Result<(), DocumentError> {
+        // A never-saved document has no source; its revision and selection still bind the edit.
+        let _source = match self.file_path() {
+            Some(_) => Some(self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?),
+            None => None,
+        };
+        self.apply_body_style_selection(captured, style_id)
+    }
+
     pub(crate) fn apply_user_style_shortcut(
         &mut self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore, digit: u8,
     ) -> Result<(), ShortcutError> {
@@ -189,6 +350,18 @@ impl Preview {
         &self,
     ) -> Result<(DocumentVersion, Vec<(u8, String)>), DocumentError> {
         Ok((self.version, self.editor.paragraph_style_declarations(self.version)?))
+    }
+
+    pub(crate) fn delete_unused_character_style(&mut self, id: u8) -> Result<(), DocumentError> {
+        let version = self.editor.delete_unused_character_style(self.version, id)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
+    pub(crate) fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), DocumentError> {
+        let version = self.editor.delete_unused_paragraph_style(self.version, id)?;
+        self.refresh_formatted_body(version);
+        Ok(())
     }
 
     pub(crate) fn move_body_style(
@@ -362,6 +535,17 @@ impl Preview {
         let (version, caret) = self.agent_body_insert_position()?;
         crate::agent_review::paragraph_decoration::ParagraphDecorationReview::prepare(
             &self.editor, version, caret, scope, self.preferred_format(), kind, color,
+        )
+    }
+
+    /// A016: proposes removing the current paragraph's background or border.
+    pub(crate) fn prepare_paragraph_decoration_clear_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        kind: crate::agent_review::paragraph_decoration::ParagraphDecoration,
+    ) -> Result<crate::agent_review::paragraph_decoration::ParagraphDecorationReview, crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        crate::agent_review::paragraph_decoration::ParagraphDecorationReview::prepare_clear(
+            &self.editor, version, caret, scope, self.preferred_format(), kind,
         )
     }
 
@@ -643,6 +827,12 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn rename_stored_character_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
+        let version = self.editor.rename_character_style(self.version, id, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn stored_character_styles(&self) -> Result<Vec<(u8, String)>, DocumentError> {
         self.editor.character_style_declarations(self.version)
     }
@@ -663,9 +853,25 @@ impl Preview {
         if self.version != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.import_character_style(version, source, id, name)?;
+        // N012: an imported character style owns its record where both formats are known.
+        // A target that was never saved has no stored format, so it keeps the shared import.
+        let imported = match self.editor.import_owned_character_style(version, source, id, name) {
+            Err(DocumentError::Unsupported) if self.file_path().is_none() =>
+                self.editor.import_character_style(version, source, id, name),
+            result => result,
+        };
+        let (version, _) = imported?;
         self.refresh_formatted_body(version);
         Ok(())
+    }
+
+    pub(crate) fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_portable_paragraph_style_roots(version, roots, path)
     }
 
     pub(crate) fn export_portable_styles(
@@ -711,11 +917,12 @@ impl Preview {
 
     pub(crate) fn import_portable_styles(
         &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &jueony_editor_native::workspaces::PortableStyleImportReview,
     ) -> Result<(), DocumentError> {
         if self.version != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.import_portable_styles(version, source)?;
+        let (version, _) = self.editor.import_reviewed_portable_styles(version, source, review)?;
         self.refresh_formatted_body(version);
         Ok(())
     }
@@ -732,10 +939,23 @@ impl Preview {
     }
 
     pub(crate) fn capture_body_style_selection(&self) -> Result<BodyStyleSelection, DocumentError> {
+        self.capture_body_style_target(false)
+    }
+
+    pub(crate) fn capture_body_style_application(&self) -> Result<BodyStyleSelection, DocumentError> {
+        self.check_body_style_target()?;
+        self.capture_body_style_target(true)
+    }
+
+    fn capture_body_style_target(&self, allow_caret: bool) -> Result<BodyStyleSelection, DocumentError> {
         if self.cell_view_active() {
             return Err(DocumentError::Unsupported);
         }
-        let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
+        let bytes = match self.selected_bytes()? {
+            Some(range) => range,
+            None if allow_caret => self.caret.byte..self.caret.byte,
+            None => return Err(DocumentError::InvalidRange),
+        };
         let range = TextRange { paragraph: self.caret.paragraph, bytes };
         Ok(BodyStyleSelection {
             owner: self.formatting_owner.clone(),
@@ -773,9 +993,14 @@ impl Preview {
         if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
         }
-        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
-            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
-        {
+        let current = self.selected_bytes()?;
+        let matches_range = if captured.range.bytes.is_empty() {
+            self.check_body_style_target()?;
+            current.is_none() && self.caret.byte == captured.range.bytes.start
+        } else {
+            current.as_ref() == Some(&captured.range.bytes)
+        };
+        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph || !matches_range {
             return Err(DocumentError::InvalidRange);
         }
         Ok(())

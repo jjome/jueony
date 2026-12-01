@@ -1,0 +1,23 @@
+diff --git a/src/renderer/image_resolver.rs b/src/renderer/image_resolver.rs
+index 11aa634..e20d28b 100644
+--- a/src/renderer/image_resolver.rs
++++ b/src/renderer/image_resolver.rs
+@@ -431,7 +431,8 @@ pub fn cmyk_jpeg_bytes_to_png_bytes(data: &[u8]) -> Option<Vec<u8>> {
+     })
+ }
+ 
+-pub(crate) fn bmp_bytes_to_png_bytes(data: &[u8]) -> Option<Vec<u8>> {
++/// [NR-23] Public so the editor wrapper can show an embedded BMP in its PNG preview layer.
++pub fn bmp_bytes_to_png_bytes(data: &[u8]) -> Option<Vec<u8>> {
+     memoized(Conversion::Bmp, data, || {
+         use image::ImageFormat;
+ 
+@@ -551,7 +552,7 @@ pub(crate) fn dos_eps_preview_bytes(data: &[u8]) -> Option<(&'static str, Vec<u8
+ ///
+ /// 브라우저와 rsvg는 SVG `<image>` 내부의 `data:image/tiff` URI를 안정적으로
+ /// 렌더링하지 못하므로, SVG/Canvas/HTML 임베딩 전에 PNG로 변환한다.
+-pub(crate) fn tiff_bytes_to_png_bytes(data: &[u8]) -> Option<Vec<u8>> {
++pub fn tiff_bytes_to_png_bytes(data: &[u8]) -> Option<Vec<u8>> {
+     memoized(Conversion::Tiff, data, || {
+         use image::ImageFormat;
+ 

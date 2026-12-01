@@ -1,0 +1,83 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn insert_png(&self, hwnd: HWND) {
+        let insertion = self.preview.borrow().picture_insertion();
+        let Ok((version, at, setup)) = insertion else {
+            return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
+        };
+        // NR-23 4차: the picture command takes PNG, JPEG, BMP and TIFF files.
+        let path = match crate::image_file_dialog::open_picture(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        self.apply_png_path(hwnd, (version, at, setup), &path);
+    }
+
+    pub(super) fn insert_table(&self, hwnd: HWND) {
+        let base = self.preview.borrow().body_insertion();
+        let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
+        let source_tab = self.active_document_tab();
+        let source_tab_epoch = self.manual_model_tab_epoch.get();
+        let options = match insert_table_options(hwnd) {
+            Ok(Some(options)) => options,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if self.active_document_tab() != source_tab || self.manual_model_tab_epoch.get() != source_tab_epoch
+            || self.tsf_is_composing()
+        {
+            return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
+        }
+        let result = self.preview.borrow_mut().insert_table(base, options.dimensions, options.width);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::InvalidTableWidth) => self.set_notice(hwnd, "너비가 현재 본문 폭이나 선택한 칸 수에 맞지 않습니다."),
+            Err(DocumentError::TableCreationWouldChangeLayout) => self.set_notice(hwnd, "이 크기의 표를 현재 본문 한 쪽에 놓을 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 표를 만들 수 없습니다."),
+        }
+    }
+
+    pub(super) fn insert_symbol(&self, hwnd: HWND) {
+        if self.tsf_is_composing() { return; }
+        let symbol = match choose_symbol(hwnd) {
+            Ok(Some(symbol)) => symbol,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if self.tsf_is_composing() { return; }
+        let mut preview = self.preview.borrow_mut();
+        if preview.insert_character(symbol) {
+            self.sync_active_tsf(&mut preview);
+            invalidate(hwnd);
+        }
+    }
+
+    pub(super) fn apply_png_path(
+        &self, hwnd: HWND, insertion: (DocumentVersion, TextPosition, SectionPageSetup), path: &Path,
+    ) {
+        let (version, at, setup) = insertion;
+        let inserted = read_png(path).and_then(|png| {
+            // A PNG keeps its header-based size; other formats are measured by the insertion checks.
+            let size = if png.starts_with(b"\x89PNG\r\n\x1a\n") {
+                inline_dimensions(&png, setup)?
+            } else {
+                crate::picture_input::picture_dimensions(&png, setup)?
+            };
+            self.preview.borrow_mut().insert_picture(version, at, size, &png)
+        });
+        match inserted {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::ImageLimit) => self.set_notice(hwnd, "그림은 16MB 이하이고 가로·세로가 4096픽셀 이하여야 합니다."),
+            Err(DocumentError::InvalidImage) => self.set_notice(hwnd, "PNG·JPEG·BMP·TIFF 그림 파일을 읽을 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 그림을 넣을 수 없습니다."),
+        }
+    }
+}

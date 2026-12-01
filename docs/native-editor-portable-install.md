@@ -36,6 +36,57 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 성공하면 설치 폴더, 버전, 확인 지문 및 편집기 경로를 반환한다. 패키지에 CLI가 있으면 그 경로도 반환한다. 설치 스크립트의 쓰기 범위는 지정한 설치 폴더의 새 버전과 해당 설치의 스테이징 폴더다. 실제 편집기 실행은 기존 Windows 사용자 프로필 규칙을 따른다. [프로필 위치](../apps/editor-native/.dosa/profile_directory.md)
 
+## 기관 자산 선언으로 키트 게시 제한
+
+준비 환경에서 기관 배포용 키트를 만들 때 `-InstitutionDeclaration`과 `-ExpectedInstitutionDeclarationSha256`를 함께 지정할 수 있다. [기관 자산 선언 형식](evidence/native-rust/nr-25-n045-institution-kit.md)
+
+```powershell
+$kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -OutputDirectory $kitDirectory `
+  -InstitutionDeclaration $absoluteDeclarationPath `
+  -ExpectedInstitutionDeclarationSha256 $trustedDeclarationSha256
+```
+
+생성기는 복사된 앱 패키지, 동봉한 Poppler, 설치 스크립트와 선언의 자산 목록을 스테이징에서 검사한다. 불일치하면 최종 키트 폴더를 게시하지 않는다. 성공 시 `InstitutionDeclarationSha256`을 반환한다. 선언은 배포 관리자가 별도로 승인하고 전달하는 파일로 유지한다. Poppler를 동봉할 때는 기존 두 Poppler 인수도 지정한다.
+
+기관 배포용 정책을 동봉하려면 키트 생성에 `-InstitutionPolicyPath $absolutePolicyPath`도 지정한다. 승인된 선언의 자산 목록에 `institution/policy.json`과 정책의 SHA-256을 넣고, `runtimePaths.institutionPolicy`에 같은 상대 경로를 지정한다. 생성기는 정책을 스테이징에 복사한 뒤 선언의 지문과 승인 목적지를 확인한다. 성공 결과의 `InstitutionPolicyPath`는 동봉된 경로를 반환한다. 이 단계에서는 정책을 앱이나 사용자 세션에 적용하지 않는다.
+
+## 설치 전 읽기 전용 점검
+
+기관망으로 키트를 옮긴 뒤 설치하지 않고 로컬 패키지의 지문과 설치 예정 위치를 확인하려면 `-CheckOnly`를 지정한다. 실제 설치와 같은 패키지 검증, 로컬 경로 검사, 같은 버전 폴더의 충돌 검사를 수행한다.
+
+```powershell
+$plan = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -CheckOnly
+$plan.PlannedDirectory
+```
+
+`PreflightPassed`는 검사 시점의 패키지와 경로가 조건을 충족했다는 뜻이다. 설치 폴더를 만들지 않으므로 대상의 실제 쓰기 권한이나 남은 공간, 편집기 실행 가능 여부는 확인하지 않는다. 설치할 때는 같은 인수에서 `-CheckOnly`를 빼면 검사를 다시 수행한 뒤 설치한다.
+
+## 설치 직후 편집기 열기
+
+실제 설치 명령에 `-LaunchEditor`를 추가하면 검증된 버전 폴더에서 편집기를 바로 시작하고 `EditorProcessId`를 반환한다. 같은 PowerShell에서 검증해 설정한 Poppler와 설치 명령에 전달한 기관 정책 경로·지문은 편집기 프로세스에 상속된다. 기존 설치를 다시 검증해 열려면 `-ReuseVerifiedInstall -LaunchEditor`를 함께 지정한다. `-CheckOnly`와는 함께 쓸 수 없다. 프로세스 시작이 실패해도 검증을 마치고 게시한 설치는 유지된다.
+
+## 이미 설치된 동일 패키지 사용
+
+자동화에서 설치 명령을 다시 실행할 때 `-ReuseVerifiedInstall`을 지정하면 동일한 버전 경로의 설치를 재사용할 수 있다.
+
+```powershell
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -ReuseVerifiedInstall
+$installed.Reused
+```
+
+기존 폴더는 동일한 신뢰 매니페스트 지문, 파일 목록, 각 파일의 SHA-256을 다시 확인한 뒤 반환한다. 지문이 다르거나 파일이 변경됐으면 실패한다. 재사용 시에는 파일을 복사하거나 기존 설정을 변경하지 않는다. 새 버전 경로가 없으면 정상 설치를 수행한다. `-CheckOnly`와 함께 사용하면 기존 설치가 확인됐을 때 `ExistingInstallVerified`를 반환한다. 이 옵션을 생략하면 동일 버전 경로는 기존대로 충돌로 처리한다.
+
 ## 사용 계약과 로컬 IPR
 
 1. 기존 패키지 검증기로 입력 매니페스트의 신뢰 지문, 파일 목록, 각 파일의 바이트와 GUI 실행 파일을 검증한다.
@@ -57,18 +108,43 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 격리 검수에서는 합성 익스포트와 worktree의 전용 임시 대상 폴더를 사용한다. 미리보기의 업무 요약과 SHA-256을 확인한 뒤 가져오기 인수로 전달한다.
 
+## 기관 전송 정책 오프라인 점검
+
+관리자가 제공한 정책을 배포하기 전에 업무 CLI의 `inspect-institution-policy`로 확인할 수 있다. 이 명령은 정책 파일의 절대 로컬 경로를 받고, 앱이 실제 요청에 쓰는 정책 해석 규칙으로 검증한다.
+
+```powershell
+& $installed.WorkspaceCommandLineExecutable inspect-institution-policy $absolutePolicyPath
+```
+
+출력에는 정책 바이트의 SHA-256, 전체 차단 여부, 목적지 수와 목적지별 모델 항목 수가 들어간다. 배포 관리자가 별도로 제공한 지문과 비교한다. 이 명령은 정책을 설치하거나 사용자 설정을 저장하지 않으며 서버에 연결하지 않는다. 실제 앱에서는 관리자가 기존 `JUEONY_INSTITUTION_POLICY` 설정으로 해당 파일을 지정한다.
+
+설치할 때 `-InstitutionPolicyPath` 및 `-ExpectedInstitutionPolicySha256`를 함께 지정하면, 신뢰 지문과 일치하는 기존 정책 파일을 성공한 설치 또는 동일 패키지 재사용 뒤 현재 PowerShell 세션에 연결한다.
+
+```powershell
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -InstitutionPolicyPath $absolutePolicyPath `
+  -ExpectedInstitutionPolicySha256 $trustedPolicySha256
+$installed.InstitutionPolicy
+```
+
+나중에 이 세션에서 시작하는 편집기가 `JUEONY_INSTITUTION_POLICY` 경로와 `JUEONY_INSTITUTION_POLICY_SHA256` 신뢰 지문을 상속한다. 앱은 한 번 열어 읽은 정책 바이트의 SHA-256을 확인하고 그 바이트를 해석한다. 지문 형식이 잘못됐거나 파일이 없거나 지문이 달라지면 전송을 차단한다. 기존에 정책 경로만 지정하는 배포도 계속 지원한다. 정책 파일과 설치 패키지에는 쓰지 않으며 Windows 사용자나 시스템 환경에도 저장하지 않는다. `-CheckOnly`는 같은 정책 파일을 확인하고 경로와 지문을 반환하되 세션 설정을 적용하지 않는다. 정책의 해석과 요청별 허가 여부는 실제 앱에서 기존 정책 규칙으로 검사한다.
+
 ## PDF 참고자료
 
 기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.
 
-아래 진단은 해시를 대조한 다음 현재 Windows에서 합성 PDF의 첫 페이지를 추출한다. 편집기를 시작하는 PowerShell 세션의 `JUEONY_PDFTOTEXT`에 진단이 반환한 절대 경로를 지정한다. PATH에서 EXE를 찾을 수 있어도 명시 설정 전에는 PDF 참고자료를 표시하지 않는다.
+아래 진단은 해시를 대조한 다음 현재 Windows에서 합성 PDF의 첫 페이지를 추출한다. 편집기를 시작할 PowerShell 세션에서 `-ConfigureSession`을 지정하면 검증된 절대 경로가 `JUEONY_PDFTOTEXT`에 설정된다. PATH에서 EXE를 찾을 수 있어도 명시 설정 전에는 PDF 참고자료를 표시하지 않는다.
 
 ```powershell
 $pdf = & ./Test-NativeEditorPoppler.ps1 -Directory ./poppler `
-  -ExpectedManifestSha256 $trustedPopplerManifestSha256 -PdfFixture $syntheticPdf
-$env:JUEONY_PDFTOTEXT = $pdf.PdfTextTool
+  -ExpectedManifestSha256 $trustedPopplerManifestSha256 -PdfFixture $syntheticPdf -ConfigureSession
 & $installed.EditorExecutable
 ```
+
+키트 생성 결과의 `PopplerDirectory`와 `PopplerVerifier`는 키트에 실제 포함된 자산과 검증기 위치를 반환한다. `-ConfigureSession`은 지문 확인과 요청한 합성 PDF 진단이 모두 성공한 뒤 현재 PowerShell 세션에만 절대 경로를 설정한다. `-PdfFixture`를 생략하면 실행 없이 지문을 확인하고 경로를 연결한다. 연결 후에 자산을 교체했다면 다시 검증한다.
 
 PDF 검색에는 활성 업무·채팅과 합성 또는 승인된 자료가 있는 연결 폴더가 필요하다. PDF 검색·발췌는 로컬에서 수행된다. AI 외부 전송은 별도의 승인 경로를 거친다.
 

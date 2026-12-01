@@ -72,14 +72,15 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
         modal_test::DOCUMENT_OPEN_STAGE.set("shell-showing");
         let cancel = modal_test::DOCUMENT_OPEN_CANCEL.replace(false);
         let selected = modal_test::drive_form_save(&dialog, owner, &path, cancel);
-        if cancel {
+        // Under the window procedure a failed check must not unwind; see `modal_test::HOOK_FAILURE`.
+        modal_test::contained("document open stage", (), || if cancel {
             assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-owned");
             assert!(selected.is_none());
             modal_test::DOCUMENT_OPEN_STAGE.set("shell-cancelled");
         } else {
             assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-accepted");
             modal_test::DOCUMENT_OPEN_STAGE.set("shell-returned");
-        }
+        });
         return Ok(selected);
     }
     selected_path(&dialog, owner)
@@ -137,6 +138,21 @@ pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, F
     let dialog = configured_input_dialog("이 요청에 첨부할 참고 파일", &[COMDLG_FILTERSPEC {
         pszName: w!("참고 파일 (*.hwp; *.hwpx; *.txt; *.md)"),
         pszSpec: w!("*.hwp;*.hwpx;*.txt;*.md"),
+    }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = TEMPORARY_REFERENCE_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
+/// The one reference file an AI reference question searches (N033·G084·G126).
+pub(crate) fn open_reference_question_source(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("AI 질문에 쓸 참고 파일", &[COMDLG_FILTERSPEC {
+        pszName: w!("참고 파일 (*.hwp; *.hwpx; *.txt; *.md; *.docx; *.xlsx)"),
+        pszSpec: w!("*.hwp;*.hwpx;*.txt;*.md;*.docx;*.xlsx"),
     }])?;
     unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -250,7 +266,7 @@ pub(crate) fn save_style_gallery(owner: HWND) -> Result<Option<PathBuf>, FileDia
 }
 
 pub(crate) fn manual_macro_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, exporting, w!("본문·정렬 기록 (*.json)"), w!("본문·정렬 기록 내보내기"), "본문·정렬 기록 가져오기")
+    macro_exchange_path(owner, exporting, w!("반복 작업 기록 (*.json)"), w!("반복 작업 기록 내보내기"), "반복 작업 기록 가져오기")
 }
 
 pub(crate) fn legacy_body_exchange_path(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -307,7 +323,7 @@ pub(crate) fn save_new_document(
     let selected = show_new_document_dialog(&dialog, owner)?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if selected.is_some() && let Some(after_selection) = modal_test::AFTER_DOCUMENT_SAVE_SELECTION.take() {
-        after_selection();
+        modal_test::contained("after document save selection", (), after_selection);
     }
     Ok(selected)
 }
@@ -342,7 +358,7 @@ pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if selected.is_some() {
         if let Some(after_selection) = modal_test::AFTER_PASSWORD_COPY_SELECTION.take() {
-            after_selection();
+            modal_test::contained("after password copy selection", (), after_selection);
         }
     }
     Ok(selected)
@@ -361,7 +377,7 @@ pub(crate) fn save_cell_endnote_document(owner: HWND, format: DocumentFormat) ->
     let selected = save_same_format_copy(owner, format, w!("다른 이름으로 저장"))?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if selected.is_some() && let Some(after_selection) = modal_test::AFTER_CELL_ENDNOTE_SAVE_SELECTION.take() {
-        after_selection();
+        modal_test::contained("after cell endnote save selection", (), after_selection);
     }
     Ok(selected)
 }

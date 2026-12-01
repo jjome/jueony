@@ -134,6 +134,14 @@ fn recovery_menu_discards_only_v3_target_with_unusable_companion() {
             restore_g091_delete_fixture(&window, &location);
             assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
             assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+            // Since 869a19016 a restored draft stays owned by the window that opened it until the
+            // document is replaced, so the manager refuses to discard it while it is open. Close the
+            // restored document first; the discard below then acts on an unowned target.
+            assert!(store.try_claim_restore(&target).unwrap().is_none(), "the restored draft is owned while open");
+            window.state.preview.borrow_mut().new_document_with_defaults(Default::default()).unwrap();
+            window.state.document_view.take();
+            window.state.sync_active_tsf(&mut window.state.preview.borrow_mut());
+            assert!(store.try_claim_restore(&target).unwrap().is_some(), "closing the document releases the draft");
             // Keep a concurrent reader open without FILE_SHARE_DELETE in the failure case.
             let held_reader = (format == DocumentFormat::Hwp)
                 .then(|| fs::OpenOptions::new().read(true).share_mode(3).open(&companion).unwrap());
@@ -1573,7 +1581,8 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                     assert!(store.read(&draft).unwrap().unwrap().source_origin().is_some());
                     let entry = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
                         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-                    assert_eq!(&fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
+                    // A draft of a saved document records its verified origin and the original's identity.
+                    assert_eq!(&fs::read(entry).unwrap()[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.

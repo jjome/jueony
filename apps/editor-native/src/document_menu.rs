@@ -106,9 +106,18 @@ pub(crate) enum MenuCommand {
     AppendPngBodyPage = 1628,
     ParagraphStyle = 1509,
     ParagraphStyleRename = 1582,
+    DeleteUnusedParagraphStyle = 1922,
     ParagraphStyleAlignment = 1852,
+    ParagraphStyleNext = 1908,
     UserStyleShortcuts = 1637,
     PreviewStyleGallery = 1701,
+    ImportStyleGallery = 1899,
+    ApplyStyleGalleryShortcuts = 1705,
+    ParagraphBothMarginKeys = 1706,
+    CharacterStyleDefinition = 1707,
+    CharacterStyleCreate = 1902,
+    CharacterStyleRename = 1916,
+    DeleteUnusedCharacterStyle = 1934,
     CharacterStyle = 1575,
     ParagraphFirstLineIndent = 1510,
     SectionTwoColumns = 1511,
@@ -118,10 +127,12 @@ pub(crate) enum MenuCommand {
     SectionOneColumn = 1514,
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
+    DeletePicture = 1942,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
     EditFootnote = 1550,
     EditEndnote = 1551,
+    ViewBodyEndnote = 1900,
     ViewDirectCellEndnote = 1862,
     PreviousEndnote = 1552,
     NextEndnote = 1553,
@@ -134,6 +145,8 @@ pub(crate) enum MenuCommand {
     EditTextBox = 1522,
     ViewTextBoxParagraphs = 1838,
     AuditCells = 1523,
+    EditCellBlockFocus = 1931,
+    ResetStartupView = 1929,
     ExportStartupView = 1527,
     ImportStartupView = 1528,
     RenameBodyBookmark = 1554,
@@ -150,6 +163,7 @@ pub(crate) enum MenuCommand {
     ParagraphSolidBorder = 1613,
     ExportParagraphStyle = 1530,
     ExportPortableParagraphStyles = 1886,
+    ExportPortableParagraphStyleBundle = 1928,
     ImportPortableParagraphStyles = 1887,
     ExportParagraphOutlineBinding = 1893,
     ImportParagraphOutlineBinding = 1894,
@@ -161,6 +175,7 @@ pub(crate) enum MenuCommand {
     NextBodyMemo = 1562,
     PreviousFootnote = 1563,
     NextFootnote = 1564,
+    AddEndnote = 1935,
     AddFootnote = 1565,
     SectionLineNumbers = 1566,
     FindBodyBookmark = 1567,
@@ -201,6 +216,7 @@ pub(crate) enum MenuCommand {
     ModelSubdivideThirds = 1825,
     ModelSubdivideVerticalThirds = 1827,
     ModelSubdivideBoundedGrid = 1831,
+    ModelSubdivideChosenGrid = 1967,
     ModelSubdivideWide = 1634,
     ModelSubdivideTall = 1635,
     ModelSubdivideGrid = 1636,
@@ -215,9 +231,7 @@ pub(crate) enum MenuCommand {
     PasteBodyPagePaper = 1668,
     AgentCreateHeader = 1669,
     AgentCreateFooter = 1670,
-    #[cfg(test)]
     ModelCreateHeader = 1865,
-    #[cfg(test)]
     ModelCreateFooter = 1866,
     ModelDeleteHeader = 1867,
     ModelDeleteFooter = 1868,
@@ -231,14 +245,31 @@ pub(crate) enum MenuCommand {
     AgentParagraphBorder = 1679,
     AgentCreateBasicBullet = 1674,
     ModelJoinTables = 1798,
+    /// G047: equal column widths over a full-height block through the Agent.
+    ModelEqualColumns = 1976,
+    /// G048: the width of the selected column in millimetres through the Agent.
+    ModelColumnWidthMm = 1977,
+    /// G049: equal row heights over a full-width block through the Agent.
+    ModelEqualRows = 1978,
     ImportDocxCopy = 1801,
     SavePasswordCopy = 1851,
+    // R05: 열린 평문 원본을 같은 경로의 암호 원본으로 바꾼다.
+    ProtectOriginal = 1854,
+    // R05: 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보고 버리거나 둔다.
+    ResolveInterruptedConversions = 1855,
     ImportPdfCopy = 1802,
     ImportPdfOcrCopy = 1803,
     DeleteOpenAiKey = 1804,
     DeleteClaudeKey = 1805,
     DeleteGeminiKey = 1806,
     DeleteHyperClovaKey = 1807,
+    ImportLegacyModelKeys = 1971,
+    ReopenPreviousTabs = 1972,
+    ViewCellFootnote = 1973,
+    NextCellFootnote = 1974,
+    ViewTextBoxFootnote = 1975,
+    ConnectGeminiGoogleAccount = 2241,
+    DisconnectGeminiGoogleAccount = 2242,
     ModelOpenAiCompatible = 1819,
     ModelReadSeed = 1828,
     ModelReadParagraph = 1830,
@@ -266,8 +297,23 @@ pub(crate) enum MenuCommand {
     ModelInsertSimpleColumn = 1646,
     ReadSelection = 1700,
     ModelReadSuggestion = 1654,
+    ModelAgentLoop = 2131,
+    ModelAgentRunRecord = 2132,
+    ModelCharacterStyleDefinition = 2133,
+    ModelStyleImport = 2141,
+    ModelBasicDraftAgent = 2310,
+    ModelReferenceQuestion = 2311,
+    ModelGalleryImport = 2142,
+    ModelAgentRecipe = 2134,
     ReplaceNestedWord = 1797,
     ReplaceNestedTopCaption = 1826,
+    DeleteNestedTopCaption = 1843,
+    CreateNestedBottomCaption = 1937,
+    InsertEquation = 1921,
+    CreateNestedTopCaption = 1932,
+    DeleteNestedBottomCaption = 1933,
+    EditEquation = 1940,
+    DeleteEquation = 1941,
     ReplaceNestedBottomCaption = 1834,
     ReplaceNestedSideCaption = 1839,
     ModelPageHide = 1650,
@@ -282,6 +328,8 @@ pub(crate) enum MenuCommand {
     ModelMonthFill = 1824,
     ModelFormulaFill = 1837,
     ModelStoredSum = 1845,
+    ModelStoredFormulaEdit = 2290,
+    ModelCopyFill = 2291,
     ModelDateIntervalFill = 1841,
     ModelLayoutAudit = 1660,
     ModelCombinedLayoutAudit = 1844,
@@ -296,8 +344,21 @@ pub(crate) enum MenuCommand {
     ModelNestedTopCaption = 1832,
     ModelNestedBottomCaption = 1835,
     ModelNestedSideCaption = 1840,
+    ModelCreateNestedTopCaption = 1961,
+    ModelCreateNestedBottomCaption = 1962,
+    ModelDeleteNestedTopCaption = 1963,
+    ModelDeleteNestedBottomCaption = 1964,
+    ReadDeepNestedCell = 1965,
+    ReplaceDeepNestedWord = 1966,
+    ModelNestedCellText = 1968,
+    ModelNestedSpanMerge = 1969,
+    ModelNestedSpanSplit = 1980,
     ModelTableRowSplit = 1692,
     ModelSectionPaper = 1691,
+    ModelSectionPageBorder = 1694,
+    ModelSectionGradient = 1695,
+    ModelSectionPaperRange = 1696,
+    ModelMasterPosition = 1697,
     ModelCreateBasicNumbering = 1683,
     ModelCreateBasicBullet = 1682,
     ModelChangeStoredList = 1684,
@@ -306,6 +367,8 @@ pub(crate) enum MenuCommand {
     ModelParagraphOutline = 1657,
     ModelBodyCandidates = 1702,
     WorkspaceNavigationPane = 1703,
+    OpenWorkspaceReference = 1930,
+    RefreshWorkspaceDocuments = 1936,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     EditMergedPrimaryParagraph = 1753,
@@ -326,14 +389,48 @@ pub(crate) enum MenuCommand {
     OpenReviewBundle = 1872,
     ArchiveReviewBundle = 1873,
     FillTableDatesWeekly = 1874,
+    FillTableDatesDayInterval = 1909,
+    FillTableCopies = 2240,
+    DeleteVerticalMergeEmptyRow = 1910,
+    InsertVerticalMergeEmptyRow = 1911,
+    InsertTrailingRepeatedTitleRow = 1912,
+    DeleteTrailingEmptyRepeatedTitleRow = 1913,
     FillTableFormulaValues = 1876,
     SaveHwpSumCopy = 1879,
     OpenReviewBundleAttachment = 1880,
     FillBodyFormFields = 1882,
+    BusinessTemplates = 1960,
     NewDocumentPaperDefaults = 1875,
     ExportNewDocumentDefaults = 1877,
     ImportNewDocumentDefaults = 1878,
     NewDocumentFontDefaults = 1881,
+    // NR-16 N019·N021: 키로만 실행하던 기능의 메뉴 항목과 대응표 창. 2160~2179를 쓴다.
+    PasteChoice = 2160,
+    DeleteSelection = 2161,
+    FindNext = 2162,
+    ToggleCellBlock = 2163,
+    ExpandBlockSelection = 2164,
+    BodySuperscript = 2165,
+    BodySubscript = 2166,
+    BodySizeLarger = 2167,
+    BodySizeSmaller = 2168,
+    ZoomIn = 2169,
+    ZoomOut = 2170,
+    NextDocumentTab = 2171,
+    PreviousDocumentTab = 2172,
+    ShowShortcutMatrix = 2173,
+    ShowHangulCommandMap = 2174,
+    SelectBlockColumns = 2175,
+    SelectBlockRows = 2176,
+    QuickHangingIndent = 2177,
+    NormalCharacterShape = 2178,
+    InsertColumnBreak = 2179,
+    PreviousCaretPosition = 2180,
+    NextCaretPosition = 2181,
+    ToggleBasicToolbar = 2182,
+    ToggleFormatToolbar = 2183,
+    CustomizeToolbars = 2184,
+    InsertMultiColumnBreak = 2185,
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
@@ -344,8 +441,17 @@ pub(crate) enum MenuCommand {
     ModelShowReadRangeResult = 1890,
     ModelLocalLayoutAudit = 1891,
     ModelLocalCellRead = 1892,
+    ModelLocalBodyRead = 1903,
+    ModelReopenLocalSummary = 1904,
+    ModelClearLocalSummary = 1905,
+    ResumeReferenceSearch = 1917,
+    EditStoredTableFormula = 1918,
+    EditMergedPrimaryFieldText = 1919,
+    ModelUndoReadRangeEdit = 1906,
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
+    PrintFit = 1950,
+    CurrentDocumentHistory = 1920,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -375,17 +481,19 @@ const FONT_ITEMS: MenuItems = &[
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
-        (MenuCommand::New, w!("새 문서\tCtrl+N")),
+        (MenuCommand::New, w!("새 문서\tAlt+N / Ctrl+N")),
         (MenuCommand::Open, w!("열기\tCtrl+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
+        (MenuCommand::CurrentDocumentHistory, w!("현재 문서의 버전 이력…")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
+        (MenuCommand::ProtectOriginal, w!("원본에 암호 걸기…")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
-        (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::PageSetup, w!("용지 설정\tF7")),
         (MenuCommand::NewDocumentPaperDefaults, w!("새 문서 용지 기본값…")),
         (MenuCommand::NewDocumentFontDefaults, w!("새 문서 글꼴 기본값…")),
         (MenuCommand::ExportNewDocumentDefaults, w!("새 문서 기본값 백업…")),
@@ -418,11 +526,13 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ArchiveReviewBundle, w!("문서 검토 묶음 보관...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::PrintFit, w!("인쇄 가능 영역에 맞춰 인쇄…")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::AutoRecoverySettings, w!("자동 복구 저장 설정...")),
+        (MenuCommand::ResolveInterruptedConversions, w!("중단된 암호 전환 기록 정리…")),
         (MenuCommand::AuditCells, w!("쪽의 표 셀 검사")),
         (MenuCommand::CompareBody, w!("문서 본문·일반 표 비교")),
         (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
@@ -431,33 +541,56 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("편집(&E)"), &[
         (MenuCommand::Undo, w!("실행 취소\tCtrl+Z")),
         (MenuCommand::Redo, w!("다시 실행\tCtrl+Y")),
-        (MenuCommand::Cut, w!("잘라내기\tCtrl+X")),
+        (MenuCommand::Cut, w!("잘라내기\tCtrl+X / Shift+Delete")),
         (MenuCommand::CaptureBodyFormat, w!("본문 모양 복사")),
         (MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용...")),
         (MenuCommand::Copy, w!("복사\tCtrl+C")),
         (MenuCommand::SelectAllBody, w!("전체 선택\tCtrl+A")),
+        (MenuCommand::ExpandBlockSelection, w!("블록 확대\tF3")),
         (MenuCommand::ReadSelection, w!("선택 범위 읽기 확인")),
-        (MenuCommand::ReplaceNestedWord, w!("중첩 셀 한 단어 바꾸기…")),
+        (MenuCommand::ReplaceNestedWord, w!("중첩 셀 한 줄 바꾸기…")),
+        (MenuCommand::ReadDeepNestedCell, w!("깊은 중첩 셀 경로 확인·읽기…")),
+        (MenuCommand::ReplaceDeepNestedWord, w!("깊은 중첩 셀 한 줄 바꾸기…")),
         (MenuCommand::ReplaceNestedTopCaption, w!("중첩 표 위쪽 캡션 바꾸기…")),
+        (MenuCommand::CreateNestedTopCaption, w!("중첩 표 위쪽 캡션 추가…")),
+        (MenuCommand::DeleteNestedTopCaption, w!("중첩 표 위쪽 캡션 삭제…")),
+        (MenuCommand::DeleteNestedBottomCaption, w!("중첩 표 아래쪽 캡션 삭제…")),
+        (MenuCommand::CreateNestedBottomCaption, w!("중첩 표 아래쪽 캡션 추가…")),
         (MenuCommand::ReplaceNestedBottomCaption, w!("중첩 표 아래쪽 캡션 바꾸기…")),
         (MenuCommand::ReplaceNestedSideCaption, w!("중첩 표 왼쪽·오른쪽 캡션 바꾸기…")),
         (MenuCommand::Paste, w!("붙여넣기\tCtrl+V")),
+        (MenuCommand::PasteChoice, w!("골라 붙이기…\tCtrl+Alt+V")),
+        (MenuCommand::DeleteSelection, w!("지우기\tCtrl+E / Delete")),
         (MenuCommand::RegisterCommonSnippet, w!("선택 본문을 상용구로 등록…")),
         (MenuCommand::InsertCommonSnippet, w!("상용구 넣기…")),
         (MenuCommand::ManageCommonSnippets, w!("상용구 편집·삭제…")),
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::BodySuperscript, w!("위 첨자\tAlt+Shift+P")),
+        (MenuCommand::BodySubscript, w!("아래 첨자\tAlt+Shift+S")),
+        (MenuCommand::BodySizeLarger, w!("글자 크게\tCtrl+] / Alt+Shift+E")),
+        (MenuCommand::BodySizeSmaller, w!("글자 작게\tCtrl+[ / Alt+Shift+R")),
+        (MenuCommand::NormalCharacterShape, w!("보통 모양\tAlt+Shift+C")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphStyleRename, w!("문단 스타일 관리…")),
+        (MenuCommand::DeleteUnusedParagraphStyle, w!("미사용 문단 스타일 삭제…")),
         (MenuCommand::ParagraphStyleAlignment, w!("문단 스타일 정의 정렬…")),
+        (MenuCommand::ParagraphStyleNext, w!("다음 문단 스타일 설정…")),
         (MenuCommand::UserStyleShortcuts, w!("사용자 스타일 번호 배정…")),
         (MenuCommand::PreviewStyleGallery, w!("기관 스타일 프로필 미리보기…")),
+        (MenuCommand::ImportStyleGallery, w!("기관 문단 스타일 가져오기…")),
+        (MenuCommand::ApplyStyleGalleryShortcuts, w!("기관 프로필 번호 선언 적용…")),
+        (MenuCommand::CharacterStyleCreate, w!("새 글자 스타일")),
+        (MenuCommand::CharacterStyleRename, w!("글자 스타일 이름 변경…")),
+        (MenuCommand::CharacterStyleDefinition, w!("글자 스타일 정의 편집…")),
+        (MenuCommand::DeleteUnusedCharacterStyle, w!("미사용 글자 스타일 삭제…")),
         (MenuCommand::CharacterStyle, w!("글자 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단·글자 스타일 가져오기")),
         (MenuCommand::ExportParagraphStyle, w!("문단·글자 스타일 사본 내보내기...")),
         (MenuCommand::ExportPortableParagraphStyles, w!("스타일 내보내기 (.json)…")),
+        (MenuCommand::ExportPortableParagraphStyleBundle, w!("문단 스타일 묶음 내보내기 (.json)…")),
         (MenuCommand::ImportPortableParagraphStyles, w!("스타일 가져오기 (.json)…")),
         (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
         (MenuCommand::CreateBasicNumbering, w!("새 기본 문단 번호…")),
@@ -471,14 +604,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CreateBasicBullet, w!("새 기본 글머리표…")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
+        (MenuCommand::ParagraphBothMarginKeys, w!("문단 양쪽 여백 키 방향 (Ctrl+F7/F8)…")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
-        (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
-        (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::QuickHangingIndent, w!("빠른 내어쓰기\tShift+Tab")),
+        (MenuCommand::Find, w!("본문 찾기\tCtrl+Q,F / Ctrl+F")),
+        (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+F2 / Ctrl+Q,A / Ctrl+H")),
+        (MenuCommand::FindNext, w!("다음 찾기\tCtrl+L")),
+        (MenuCommand::PreviousCaretPosition, w!("이전 커서 위치\tCtrl+=")),
+        (MenuCommand::NextCaretPosition, w!("다음 커서 위치\tCtrl+Shift+=")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
+        // 쪽 나누기·구역 나누기·이전 구역과 합치기는 붙어 있어야 한다(구역 합치기 Win32 시험).
+        (MenuCommand::InsertColumnBreak, w!("단 나누기\tCtrl+Shift+Enter")),
+        (MenuCommand::InsertMultiColumnBreak, w!("다단 설정 나누기…\tCtrl+Alt+Enter")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
         (MenuCommand::RemoveBodyPage, w!("현재 본문 쪽 삭제...")),
         (MenuCommand::HideBodyPage, w!("현재 쪽 감추기 설정…")),
@@ -490,9 +631,13 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PasteInlinePng, w!("본문 PNG 붙여넣기 (앱 전용)...")),
         (MenuCommand::CapturePngBodyPage, w!("현재 본문 쪽 복사 (텍스트와 PNG)")),
         (MenuCommand::AppendPngBodyPage, w!("본문과 PNG를 문서 끝에 새 쪽으로 붙이기...")),
-        (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
+        (MenuCommand::InsertPng, w!("PNG 그림 넣기\tCtrl+N,I")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
+        (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
+        (MenuCommand::InsertEquation, w!("수식 넣기…\tCtrl+N,M")),
         (MenuCommand::InspectEquation, w!("선택 수식 정보")),
+        (MenuCommand::EditEquation, w!("선택 수식 편집…")),
+        (MenuCommand::DeleteEquation, w!("선택 수식 삭제…")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::ConvertTabularText, w!("탭 구분 문자열을 표로")),
         (MenuCommand::ConvertTableToText, w!("표를 탭 구분 문자열로")),
@@ -509,18 +654,25 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
+        (MenuCommand::ToggleCellBlock, w!("셀 블록\tF5")),
+        (MenuCommand::SelectBlockColumns, w!("칸 전체 블록\tF7")),
+        (MenuCommand::SelectBlockRows, w!("줄 전체 블록\tF8")),
+        (MenuCommand::EditCellBlockFocus, w!("셀 블록의 현재 셀 편집	Enter")),
         (MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게")),
         (MenuCommand::EqualTableRows, w!("선택한 행 높이 같게")),
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
         (MenuCommand::TableOuterMargin, w!("표 바깥 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
+        (MenuCommand::EditStoredTableFormula, w!("저장 수식과 표시 형식 편집…")),
         (MenuCommand::SaveHwpSumCopy, w!("HWP 수식 갱신 사본 저장...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
+        (MenuCommand::FillTableCopies, w!("같은 값 채우기…")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
+        (MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (일·주·월·년 간격 지정)…")),
         (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),
         (MenuCommand::FillTableDatesYearly, w!("날짜 채우기 (한 해씩)...")),
         (MenuCommand::SplitTableCell, w!("셀 나누기")),
@@ -531,12 +683,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::JoinTableWithNext, w!("다음 표 붙이기…")),
         (MenuCommand::SplitTableAtRow, w!("선택한 행 위에서 표 나누기")),
         (MenuCommand::DeleteTableRow, w!("선택한 행 삭제")),
+        (MenuCommand::DeleteVerticalMergeEmptyRow, w!("세로 병합 표 가운데 빈 행 삭제…")),
+        (MenuCommand::InsertVerticalMergeEmptyRow, w!("세로 병합을 유지하며 빈 행 추가…")),
+        (MenuCommand::InsertTrailingRepeatedTitleRow, w!("마지막 반복 제목 뒤에 빈 제목 행 추가…")),
+        (MenuCommand::DeleteTrailingEmptyRepeatedTitleRow, w!("마지막 빈 반복 제목 행 삭제…")),
         (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
         (MenuCommand::EditMergedPrimaryParagraph, w!("병합 셀 문단 교체…")),
-        (MenuCommand::AddFootnote, w!("새 각주 삽입")),
+        (MenuCommand::EditMergedPrimaryFieldText, w!("병합 셀의 누름틀 밖 문구 교체…")),
+        (MenuCommand::AddFootnote, w!("새 각주 삽입\tCtrl+N,N")),
+        (MenuCommand::AddEndnote, w!("새 미주 삽입\tCtrl+N,E")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
+        (MenuCommand::ViewBodyEndnote, w!("캐럿 위치의 미주 첫 문단 보기")),
         (MenuCommand::ViewDirectCellEndnote, w!("표 셀 미주 읽기")),
+        (MenuCommand::ViewCellFootnote, w!("표 셀 각주 보기")),
+        (MenuCommand::NextCellFootnote, w!("표 셀 다음 각주 보기\tCtrl+G,N")),
+        (MenuCommand::ViewTextBoxFootnote, w!("글상자 각주 보기")),
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
@@ -572,9 +734,19 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::FitWidth, w!("폭 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
+        (MenuCommand::ZoomIn, w!("화면 확대\tCtrl++")),
+        (MenuCommand::ZoomOut, w!("화면 축소\tCtrl+-")),
         (MenuCommand::SetZoomPercent, w!("확대율 지정…")),
         (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
+        (MenuCommand::NextDocumentTab, w!("다음 문서 탭\tCtrl+Tab")),
+        (MenuCommand::PreviousDocumentTab, w!("이전 문서 탭\tCtrl+Shift+Tab")),
+        (MenuCommand::ToggleBasicToolbar, w!("기본 도구 상자")),
+        (MenuCommand::ToggleFormatToolbar, w!("서식 도구 상자")),
+        (MenuCommand::CustomizeToolbars, w!("도구 상자 사용자 설정…")),
+        (MenuCommand::ShowShortcutMatrix, w!("단축키 일람…")),
+        (MenuCommand::ShowHangulCommandMap, w!("한글 명령 대응표…")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
+        (MenuCommand::ResetStartupView, w!("시작 보기를 쪽 맞춤으로 복원")),
         (MenuCommand::ExportStartupView, w!("시작 보기 백업")),
         (MenuCommand::ImportStartupView, w!("시작 보기 가져오기")),
     ]),
@@ -582,9 +754,13 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
         (MenuCommand::WorkspaceNavigationPane, w!("업무 패널")),
+        (MenuCommand::RefreshWorkspaceDocuments, w!("작업 문서 목록 새로 고침")),
+        (MenuCommand::ReopenPreviousTabs, w!("이전에 열었던 문서 다시 열기")),
+        (MenuCommand::OpenWorkspaceReference, w!("선택한 참고 원본 읽기 전용으로 열기…")),
         (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
+        (MenuCommand::BusinessTemplates, w!("기관 양식 업무 템플릿...")),
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),
@@ -600,10 +776,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelEditReadParagraph, w!("읽은 본문의 선택 구간 교체 제안…")),
         (MenuCommand::ModelEditLocalReadParagraph, w!("읽은 선택 구간의 로컬 교체 제안…")),
         (MenuCommand::ModelShowReadRangeResult, w!("최근 승인 편집 결과…")),
+        (MenuCommand::ModelUndoReadRangeEdit, w!("최근 승인한 본문 교체 되돌리기")),
         (MenuCommand::DeleteOpenAiKey, w!("OpenAI 저장 키 삭제…")),
         (MenuCommand::DeleteClaudeKey, w!("Claude 저장 키 삭제…")),
         (MenuCommand::DeleteGeminiKey, w!("Gemini 저장 키 삭제…")),
         (MenuCommand::DeleteHyperClovaKey, w!("HyperCLOVA X 저장 키 삭제…")),
+        (MenuCommand::ImportLegacyModelKeys, w!("이전 편집기의 모델 키 가져오기…")),
+        (MenuCommand::ConnectGeminiGoogleAccount, w!("Gemini Google 계정 연결…")),
+        (MenuCommand::DisconnectGeminiGoogleAccount, w!("Gemini Google 계정 연결 해제…")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
         (MenuCommand::ModelBookmark, w!("OpenAI 점 책갈피 제안…")),
         (MenuCommand::ModelBookmarkRename, w!("OpenAI 점 책갈피 이름 변경 제안…")),
@@ -612,14 +792,26 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelBodyCandidates, w!("OpenAI 선택 본문 후보 비교…")),
         (MenuCommand::ModelBodyDraft, w!("OpenAI 새 문서 본문 초안…")),
         (MenuCommand::ModelReadSuggestion, w!("OpenAI 선택 본문 읽기 제안…")),
+        (MenuCommand::ModelAgentLoop, w!("AI로 선택 범위 읽고 고치기(단계 실행)…")),
+        (MenuCommand::ModelAgentRunRecord, w!("최근 AI 실행 기록…")),
+        (MenuCommand::ModelAgentRecipe, w!("AI로 업무 반복 명령 고르기…")),
+        (MenuCommand::ModelCharacterStyleDefinition, w!("OpenAI 글자 스타일 정의 변경 제안…")),
+        (MenuCommand::ModelStyleImport, w!("OpenAI 다른 문서의 문단 스타일 가져오기 제안…")),
+        (MenuCommand::ModelBasicDraftAgent, w!("OpenAI 공문·계획·결과 보고 기본 초안 채우기…")),
+        (MenuCommand::ModelReferenceQuestion, w!("OpenAI 첨부 참고 파일로 질문하기…")),
+        (MenuCommand::ModelGalleryImport, w!("OpenAI 기관 스타일마당 항목 가져오기 제안…")),
         (MenuCommand::ModelLayoutAudit, w!("OpenAI 현재 쪽 표 넘침 읽기 제안…")),
         (MenuCommand::ModelLocalLayoutAudit, w!("로컬 모델로 현재 쪽 표 넘침 제안…")),
         (MenuCommand::ModelLocalCellRead, w!("로컬 모델로 선택한 셀 문구 요약…")),
+        (MenuCommand::ModelLocalBodyRead, w!("로컬 모델로 선택한 본문 요약…")),
+        (MenuCommand::ModelReopenLocalSummary, w!("최근 승인한 로컬 요약 다시 보기…")),
+        (MenuCommand::ModelClearLocalSummary, w!("최근 승인한 로컬 요약 지우기")),
         (MenuCommand::ModelCombinedLayoutAudit, w!("OpenAI 선택 본문과 표 배치 읽기 제안…")),
         (MenuCommand::ModelLocalCombinedLayoutAudit, w!("로컬 모델로 선택 본문과 표 넘침 제안…")),
         (MenuCommand::ModelSubdivideThirds, w!("OpenAI HWP/HWPX 셀 가로 3등분 제안…")),
         (MenuCommand::ModelSubdivideVerticalThirds, w!("OpenAI HWPX 셀 세로 3등분 제안…")),
         (MenuCommand::ModelSubdivideBoundedGrid, w!("OpenAI 셀 행·열 지정 분할 제안…")),
+        (MenuCommand::ModelSubdivideChosenGrid, w!("OpenAI 셀 격자 분할 제안…")),
         (MenuCommand::ModelSubdivideWide, w!("OpenAI 비병합 셀 1×2 분할 제안…")),
         (MenuCommand::ModelSubdivideTall, w!("OpenAI 비병합 셀 2×1 분할 제안…")),
         (MenuCommand::ModelInsertRepeatedBodyRow, w!("OpenAI 반복 제목 뒤 첫 본문 행 앞에 빈 행 추가 제안…")),
@@ -648,19 +840,37 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelNestedTopCaption, w!("OpenAI 중첩 표 위쪽 캡션 바꾸기 제안…")),
         (MenuCommand::ModelNestedBottomCaption, w!("OpenAI 중첩 표 아래쪽 캡션 바꾸기 제안…")),
         (MenuCommand::ModelNestedSideCaption, w!("OpenAI 중첩 표 왼쪽·오른쪽 캡션 바꾸기 제안…")),
+        (MenuCommand::ModelCreateNestedTopCaption, w!("OpenAI 중첩 표 위쪽 캡션 추가 제안…")),
+        (MenuCommand::ModelCreateNestedBottomCaption, w!("OpenAI 중첩 표 아래쪽 캡션 추가 제안…")),
+        (MenuCommand::ModelDeleteNestedTopCaption, w!("OpenAI 중첩 표 위쪽 캡션 삭제 제안…")),
+        (MenuCommand::ModelDeleteNestedBottomCaption, w!("OpenAI 중첩 표 아래쪽 캡션 삭제 제안…")),
+        (MenuCommand::ModelNestedCellText, w!("OpenAI 중첩 셀 한 줄 바꾸기 제안…")),
+        (MenuCommand::ModelNestedSpanMerge, w!("OpenAI 중첩 표 한 행 셀 병합 제안…")),
+        (MenuCommand::ModelNestedSpanSplit, w!("OpenAI 중첩 표 병합 셀 나누기 제안…")),
         (MenuCommand::ModelTableRowSplit, w!("OpenAI 행 경계에서 표 나누기 제안…")),
         (MenuCommand::ModelSectionColumns, w!("OpenAI 구역 단 설정 제안…")),
         (MenuCommand::ModelSectionBreak, w!("OpenAI 본문 구역 나누기 제안…")),
         (MenuCommand::ModelTablePageBreak, w!("OpenAI 표 쪽 나눔 모드 변경 제안…")),
         (MenuCommand::ModelJoinTables, w!("OpenAI 다음 표 붙이기 제안…")),
+        (MenuCommand::ModelEqualColumns, w!("OpenAI 표 열 너비 같게 제안…")),
+        (MenuCommand::ModelColumnWidthMm, w!("OpenAI 표 열 너비(mm) 지정 제안…")),
+        (MenuCommand::ModelEqualRows, w!("OpenAI 표 행 높이 같게 제안…")),
         (MenuCommand::ModelFormulaFill, w!("OpenAI 선택 표의 수식 채우기 제안…")),
-        (MenuCommand::ModelStoredSum, w!("OpenAI 왼쪽 셀의 저장 합계 갱신 제안…")),
+        (MenuCommand::ModelStoredSum, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식 갱신 제안…")),
+        (MenuCommand::ModelStoredFormulaEdit, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식·표시 형식 변경 제안…")),
         (MenuCommand::ModelMonthFill, w!("OpenAI 선택 표의 한 달 간격 날짜 채우기 제안…")),
         (MenuCommand::ModelDateIntervalFill, w!("OpenAI 선택 표의 하루·한 주·1년 간격 날짜 채우기 제안…")),
+        (MenuCommand::ModelCopyFill, w!("OpenAI 선택 표의 같은 값 채우기 제안…")),
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),
         (MenuCommand::ModelSectionPaper, w!("OpenAI 현재 구역 용지 설정 제안…")),
+        (MenuCommand::ModelSectionPageBorder, w!("OpenAI 현재 구역 쪽 테두리 범위 제안…")),
+        (MenuCommand::ModelSectionGradient, w!("OpenAI 구역 두 색 그러데이션 제안…")),
+        (MenuCommand::ModelSectionPaperRange, w!("OpenAI 구역 범위 용지 설정 제안…")),
+        (MenuCommand::ModelMasterPosition, w!("OpenAI 한 줄 바탕쪽 위치 제안…")),
         (MenuCommand::ModelSectionMerge, w!("OpenAI 이전 구역과 합치기 제안…")),
-        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 중간 구역 삭제 제안…")),
+        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 본문 구역 삭제 제안…")),
+        (MenuCommand::ModelCreateHeader, w!("OpenAI 빈 머리말 만들기 제안…")),
+        (MenuCommand::ModelCreateFooter, w!("OpenAI 빈 꼬리말 만들기 제안…")),
         (MenuCommand::AgentCreateHeader, w!("빈 머리말 만들기 검토…")),
         (MenuCommand::AgentCreateFooter, w!("빈 꼬리말 만들기 검토…")),
         (MenuCommand::ModelDeleteHeader, w!("OpenAI 직접 선언 머리말 삭제 제안…")),
@@ -698,8 +908,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelReplacePrimaryChar, w!("OpenAI 병합 셀 한 글자 교체 제안…")),
         (MenuCommand::ModelSimpleCellText, w!("OpenAI 선택 셀 문구 교체 제안…")),
         (MenuCommand::ModelSimpleCellTextWithExcel, w!("OpenAI Excel 인용으로 선택 셀 교체 제안…")),
-        (MenuCommand::ModelReplacePrimary, w!("OpenAI 가로 병합 셀 문구 교체 제안…")),
+        (MenuCommand::ModelReplacePrimary, w!("OpenAI 병합 셀 문구 교체 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
+        (MenuCommand::ResumeReferenceSearch, w!("원래 요청 탭에서 참고 검색 다시 시작…")),
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
 ];
@@ -741,31 +952,48 @@ pub(crate) fn refresh_font_submenu(menu: HMENU, available: [bool; 7]) {
     }
 }
 
-pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
+pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_active_edit: impl FnOnce() -> bool) {
+    let (undo, redo) = preview.map_or((false, false), Preview::history_menu_availability);
+    let has_calculation_target = preview.is_some_and(|preview| preview.calculation_target().is_some());
+    let allows_edit = (undo || redo || has_calculation_target) && allows_active_edit();
+    MenuCommand::Undo.set_available(menu, undo && allows_edit);
+    MenuCommand::Redo.set_available(menu, redo && allows_edit);
+
     MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
+    MenuCommand::ParagraphStyleNext.set_available(menu, preview.is_some_and(|preview| {
+        preview.current_style_rename_id().is_some()
+    }));
+    MenuCommand::CharacterStyleCreate.set_available(menu, preview.is_some_and(|preview| {
+        preview.body_character_style_source().is_ok()
+    }));
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
         preview.capture_character_style_selection().is_ok()
     }));
     MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.is_some_and(|preview| {
-        preview.selected_text_box_paragraphs().is_some()
+        preview.selected_text_box_paragraphs().is_some() || preview.selected_cell_text_box_view().is_some()
+            || preview.selected_deep_group_text_box_view().is_some()
     }));
+    MenuCommand::EditCellBlockFocus.set_available(menu,
+        allows_edit && preview.is_some_and(Preview::can_edit_direct_cell_block_focus));
     MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
     MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
     let formula_fill_available = preview.is_some_and(|preview| preview.formula_fill_target().is_some());
     MenuCommand::FillTableFormulas.set_available(menu, formula_fill_available);
     MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
-    let calculation_available = preview.is_some_and(|preview| preview.calculation_target().is_some()) && allows_calculation();
+    let calculation_available = has_calculation_target && allows_edit;
     MenuCommand::CalculateTableCell.set_available(menu, calculation_available);
+    MenuCommand::EditStoredTableFormula.set_available(menu, calculation_available);
     MenuCommand::SaveHwpSumCopy.set_available(menu, calculation_available && preview.is_some_and(|preview| {
         preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp
             && !preview.has_unsaved_changes()
     }));
     MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+    MenuCommand::FillTableCopies.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Copies)));
     let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
-    for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesWeekly,
+    for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesWeekly, MenuCommand::FillTableDatesDayInterval,
         MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
         command.set_available(menu, date_available);
     }
@@ -779,6 +1007,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
     MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
     MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
+    MenuCommand::EditMergedPrimaryFieldText.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
     let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
     MenuCommand::TableCellPadding.set_available(menu, padding_available);
     MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
@@ -871,6 +1100,60 @@ mod tests {
     use std::collections::HashSet;
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemID, GetSubMenu};
 
+    /// G012: each top-level menu opens from the keyboard through its own Alt mnemonic, and every
+    /// command item shows a name. A shortcut after the tab is never empty. (A shortcut label may
+    /// repeat across contexts: F7 is page setup in the body and the whole-column block in a cell.)
+    #[test]
+    fn g012_top_level_menus_have_distinct_keyboard_mnemonics_and_named_items() {
+        let text = |value: PCWSTR| unsafe { value.to_string() }.unwrap();
+        let mut letters = HashSet::new();
+        for (heading, items) in MENUS {
+            let heading = text(*heading);
+            let marks: Vec<_> = heading.match_indices('&').collect();
+            assert_eq!(marks.len(), 1, "{heading}: one mnemonic");
+            let letter = heading[marks[0].0 + 1..].chars().next().unwrap();
+            assert!(letter.is_ascii_uppercase(), "{heading}: an ASCII letter follows the mnemonic mark");
+            assert!(letters.insert(letter), "{heading}: mnemonic {letter} is already used by another menu");
+            for (command, title) in items.iter() {
+                let title = text(*title);
+                let (name, keys) = title.split_once('\t').unwrap_or((title.as_str(), "x"));
+                assert!(!name.trim().is_empty(), "{command:?} shows a name");
+                assert!(!keys.trim().is_empty(), "{command:?} advertises an empty shortcut");
+            }
+        }
+        assert_eq!(letters.len(), MENUS.len());
+        for (command, title) in ALIGNMENT_ITEMS.iter().chain(FONT_ITEMS) {
+            assert!(!text(*title).trim().is_empty(), "{command:?} shows a name");
+        }
+    }
+
+    /// A021 agent: the provider's empty header and footer creation is
+    /// published on the AI menu just before the local creation review, and its
+    /// IDs decode to the provider commands.
+    #[test]
+    fn a021_agent_creation_menu_items_are_installed_beside_the_local_review() {
+        let (menu, _recent) = create_menu_bar().unwrap();
+        let (group, items) = MENUS.iter().enumerate()
+            .find_map(|(group, (_, items))| {
+                items.iter().any(|(command, _)| *command == MenuCommand::ModelCreateHeader).then_some((group, *items))
+            })
+            .expect("a menu lists the provider creation");
+        let popup = unsafe { GetSubMenu(menu.0, group as i32) };
+        let at = items.iter().position(|(command, _)| *command == MenuCommand::ModelCreateHeader).unwrap();
+        let expected = [
+            (MenuCommand::ModelCreateHeader, 1865, "OpenAI 빈 머리말 만들기 제안…"),
+            (MenuCommand::ModelCreateFooter, 1866, "OpenAI 빈 꼬리말 만들기 제안…"),
+            (MenuCommand::AgentCreateHeader, 1669, "빈 머리말 만들기 검토…"),
+        ];
+        for (offset, (command, id, label)) in expected.into_iter().enumerate() {
+            let (listed, text) = items[at + offset];
+            assert_eq!(listed, command);
+            assert_eq!(unsafe { text.to_string() }.unwrap(), label);
+            assert_eq!(unsafe { GetMenuItemID(popup, (at + offset) as i32) }, id);
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id as usize), LPARAM(0)), Some(command));
+        }
+    }
+
     #[test]
     fn win32_menu_ids_match_only_genuine_menu_commands() {
         let (menu, recent) = create_menu_bar().unwrap();
@@ -907,17 +1190,15 @@ mod tests {
             }
         }
         assert!(!ids.contains(&900));
-        for id in [1867, 1868] {
-            assert!(ids.contains(&id), "A022 deletion menu ID {id} must be installed");
-        }
-        for id in [1865, 1866] {
-            assert!(!ids.contains(&id), "A021 creation menu ID {id} must stay unpublished");
+        for id in [1865, 1866, 1867, 1868] {
+            assert!(ids.contains(&id), "A021 creation and A022 deletion menu ID {id} must be installed");
         }
         assert!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_none());
         for (id, command) in [
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),
             (1070, MenuCommand::CalculateTableCell),
+            (1918, MenuCommand::EditStoredTableFormula),
             (1500, MenuCommand::InsertSectionBreak),
             (1575, MenuCommand::CharacterStyle),
             (1582, MenuCommand::ParagraphStyleRename),
@@ -959,8 +1240,12 @@ mod tests {
             (1888, MenuCommand::CheckLocalModelConnection),
             (1889, MenuCommand::ModelEditLocalReadParagraph),
             (1890, MenuCommand::ModelShowReadRangeResult),
+            (1906, MenuCommand::ModelUndoReadRangeEdit),
             (1891, MenuCommand::ModelLocalLayoutAudit),
             (1892, MenuCommand::ModelLocalCellRead),
+            (1903, MenuCommand::ModelLocalBodyRead),
+            (1904, MenuCommand::ModelReopenLocalSummary),
+            (1905, MenuCommand::ModelClearLocalSummary),
             (1897, MenuCommand::ModelLocalCombinedLayoutAudit),
             (1893, MenuCommand::ExportParagraphOutlineBinding),
             (1894, MenuCommand::ImportParagraphOutlineBinding),
@@ -986,6 +1271,7 @@ mod tests {
             (1825, MenuCommand::ModelSubdivideThirds),
             (1827, MenuCommand::ModelSubdivideVerticalThirds),
             (1831, MenuCommand::ModelSubdivideBoundedGrid),
+            (1967, MenuCommand::ModelSubdivideChosenGrid),
             (1634, MenuCommand::ModelSubdivideWide),
             (1635, MenuCommand::ModelSubdivideTall),
             (1636, MenuCommand::ModelSubdivideGrid),
@@ -999,12 +1285,26 @@ mod tests {
             (1832, MenuCommand::ModelNestedTopCaption),
             (1835, MenuCommand::ModelNestedBottomCaption),
             (1840, MenuCommand::ModelNestedSideCaption),
+            (1961, MenuCommand::ModelCreateNestedTopCaption),
+            (1962, MenuCommand::ModelCreateNestedBottomCaption),
+            (1963, MenuCommand::ModelDeleteNestedTopCaption),
+            (1964, MenuCommand::ModelDeleteNestedBottomCaption),
+            (1965, MenuCommand::ReadDeepNestedCell),
+            (1966, MenuCommand::ReplaceDeepNestedWord),
+            (1968, MenuCommand::ModelNestedCellText),
+            (1969, MenuCommand::ModelNestedSpanMerge),
+            (1980, MenuCommand::ModelNestedSpanSplit),
+            (1937, MenuCommand::CreateNestedBottomCaption),
+            (1932, MenuCommand::CreateNestedTopCaption),
+            (1933, MenuCommand::DeleteNestedBottomCaption),
             (1692, MenuCommand::ModelTableRowSplit),
             (1667, MenuCommand::ModelSectionMerge),
             (1864, MenuCommand::ModelRemoveEmptySection),
             (1668, MenuCommand::PasteBodyPagePaper),
             (1669, MenuCommand::AgentCreateHeader),
             (1670, MenuCommand::AgentCreateFooter),
+            (1865, MenuCommand::ModelCreateHeader),
+            (1866, MenuCommand::ModelCreateFooter),
             (1867, MenuCommand::ModelDeleteHeader),
             (1868, MenuCommand::ModelDeleteFooter),
             (1671, MenuCommand::AgentDeleteHeader),
@@ -1017,14 +1317,26 @@ mod tests {
             (1679, MenuCommand::AgentParagraphBorder),
             (1674, MenuCommand::AgentCreateBasicBullet),
             (1798, MenuCommand::ModelJoinTables),
+            (1976, MenuCommand::ModelEqualColumns),
+            (1977, MenuCommand::ModelColumnWidthMm),
+            (1978, MenuCommand::ModelEqualRows),
             (1801, MenuCommand::ImportDocxCopy),
             (1851, MenuCommand::SavePasswordCopy),
+            (1854, MenuCommand::ProtectOriginal),
+            (1855, MenuCommand::ResolveInterruptedConversions),
             (1802, MenuCommand::ImportPdfCopy),
             (1803, MenuCommand::ImportPdfOcrCopy),
             (1804, MenuCommand::DeleteOpenAiKey),
             (1805, MenuCommand::DeleteClaudeKey),
             (1806, MenuCommand::DeleteGeminiKey),
             (1807, MenuCommand::DeleteHyperClovaKey),
+            (1971, MenuCommand::ImportLegacyModelKeys),
+            (1972, MenuCommand::ReopenPreviousTabs),
+            (1973, MenuCommand::ViewCellFootnote),
+            (1974, MenuCommand::NextCellFootnote),
+            (1975, MenuCommand::ViewTextBoxFootnote),
+            (2241, MenuCommand::ConnectGeminiGoogleAccount),
+            (2242, MenuCommand::DisconnectGeminiGoogleAccount),
             (1818, MenuCommand::AgentCellFill),
             (1817, MenuCommand::AgentCellVerticalAlignment),
             (1816, MenuCommand::ModelCellAlignment),
@@ -1047,8 +1359,17 @@ mod tests {
             (1646, MenuCommand::ModelInsertSimpleColumn),
             (1700, MenuCommand::ReadSelection),
             (1654, MenuCommand::ModelReadSuggestion),
+            (2131, MenuCommand::ModelAgentLoop),
+            (2132, MenuCommand::ModelAgentRunRecord),
+            (2133, MenuCommand::ModelCharacterStyleDefinition),
+            (2141, MenuCommand::ModelStyleImport),
+            (2310, MenuCommand::ModelBasicDraftAgent),
+            (2311, MenuCommand::ModelReferenceQuestion),
+            (2142, MenuCommand::ModelGalleryImport),
+            (2134, MenuCommand::ModelAgentRecipe),
             (1797, MenuCommand::ReplaceNestedWord),
             (1826, MenuCommand::ReplaceNestedTopCaption),
+            (1843, MenuCommand::DeleteNestedTopCaption),
             (1834, MenuCommand::ReplaceNestedBottomCaption),
             (1839, MenuCommand::ReplaceNestedSideCaption),
             (1650, MenuCommand::ModelPageHide),
@@ -1082,8 +1403,13 @@ mod tests {
             (1702, MenuCommand::ModelBodyCandidates),
             (1703, MenuCommand::WorkspaceNavigationPane),
             (1751, MenuCommand::DeleteTableRow),
+            (1910, MenuCommand::DeleteVerticalMergeEmptyRow),
+            (1911, MenuCommand::InsertVerticalMergeEmptyRow),
+            (1912, MenuCommand::InsertTrailingRepeatedTitleRow),
+            (1913, MenuCommand::DeleteTrailingEmptyRepeatedTitleRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1753, MenuCommand::EditMergedPrimaryParagraph),
+            (1919, MenuCommand::EditMergedPrimaryFieldText),
             (1754, MenuCommand::ConvertTabularText),
             (1755, MenuCommand::ConvertTableToText),
             (1756, MenuCommand::ConvertCommaTextToTable),
@@ -1111,6 +1437,10 @@ mod tests {
             (1589, MenuCommand::DocumentFocusView),
             (1590, MenuCommand::SectionRangePageSetup),
             (1591, MenuCommand::SectionPngBackground),
+            (1694, MenuCommand::ModelSectionPageBorder),
+            (1695, MenuCommand::ModelSectionGradient),
+            (1696, MenuCommand::ModelSectionPaperRange),
+            (1697, MenuCommand::ModelMasterPosition),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

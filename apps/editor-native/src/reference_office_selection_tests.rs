@@ -763,7 +763,7 @@ fn exercise_excel_original(registered: bool) {
     };
     let search = Search {
         background: None,
-        original: Some(OriginalActions { bind: &bind, open: &open }),
+        original: Some(OriginalActions { bind: &bind, open: &open, pending_tab: None }),
         bound_original: RefCell::new(None), count: 1, questions: false, refresh: false,
         last_mode: Cell::new(None), find: Some(&find), preview: &preview, results: RefCell::new(None),
         selected: RefCell::new(None), insufficient: Cell::new(false),

@@ -103,6 +103,88 @@ pub enum CharacterStyleSelection {
     NestedCell { address: crate::NestedCellAddress, anchor: usize, caret: usize },
 }
 
+/// Who else stores the character shape that a named character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CharacterStyleOwnership {
+    /// No other style declares the shape, so every run that stores it belongs to this style.
+    Owned,
+    /// These other style definitions declare the same shape, and their text cannot be told apart.
+    SharedWithStyles(Vec<u8>),
+    /// A numbering head or bullet draws with the same shape.
+    ReferencedByResources,
+}
+
+/// The story that holds a linked character range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CharacterStyleStory {
+    /// Body paragraphs, including table cells anchored in the body.
+    Body,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    /// Hidden comments and field memos.
+    Memo,
+    TextBox,
+    /// Table, picture and drawing captions.
+    Caption,
+    MasterPage,
+}
+
+/// One stretch of text, in any story, that stores the shape a character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLinkedRange {
+    /// The body paragraph that anchors the story's outermost control. For a
+    /// master page it is the first paragraph of its section.
+    pub anchor: Paragraph,
+    pub story: CharacterStyleStory,
+    /// The text is in a table cell of that story.
+    pub in_table: bool,
+    /// UTF-8 bytes in the paragraph that holds the text.
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
+/// The stored link between a named character style and the text using it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLink {
+    /// The character-shape record ID the style declares.
+    pub shape: u16,
+    /// Identity of the declaration and its shape content. A definition edit
+    /// must present the value read from the current document.
+    pub definition: [u8; 32],
+    pub ownership: CharacterStyleOwnership,
+    /// Text in body paragraphs and table cells that a definition edit moves.
+    pub linked: Vec<CharacterStyleLinkedRange>,
+    /// Stored references outside the listed text, such as paragraph-end marks
+    /// and overlapped characters. An owned style's definition edit moves them too.
+    pub other_references: usize,
+}
+
+/// Properties to change in a character style definition. `None` keeps the value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionChange {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    /// Turns the bottom underline on or off. Its colour and line shape stay.
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
+    /// Size in hundredths of a point, from 100 through 20000.
+    pub size: Option<i32>,
+    /// Text colour as red, green and blue.
+    pub text_color: Option<[u8; 3]>,
+}
+
+/// What one character style definition edit changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionEdit {
+    pub changed: bool,
+    /// The character-shape record the style declares after the edit.
+    pub shape: u16,
+    /// Linked text ranges that received the new definition.
+    pub ranges: usize,
+}
+
 /// Identifies a live document in this process. Reopening a file issues a fresh ID.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub(crate) u64);
@@ -297,6 +379,54 @@ pub(crate) struct ComparisonSourceCell<'a> {
     pub paragraphs: Vec<&'a str>,
 }
 
+/// A comparison table whose cells may hold one stored SUM field.
+pub(crate) struct ComparisonSumTable<'a> {
+    pub address: TableAddress,
+    pub dimensions: (u16, u16),
+    pub cells: Vec<ComparisonSumCell<'a>>,
+}
+
+pub(crate) struct ComparisonSumCell<'a> {
+    pub start: (u16, u16),
+    pub paragraphs: Vec<&'a str>,
+    pub stored_sum: Option<ComparisonStoredSum<'a>>,
+}
+
+/// The stored expression, precision and cached value of one SUM field.
+pub(crate) struct ComparisonStoredSum<'a> {
+    pub field_id: u32,
+    pub expression: &'a str,
+    pub precision: &'a str,
+    pub value: &'a str,
+}
+
+/// One validated plain v1 style definition from a Jueony style package.
+/// The paragraph and character fields keep the package's canonical JSON objects.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleDefinition {
+    pub name: String,
+    pub english_name: String,
+    pub paragraph: serde_json::Value,
+    pub character: serde_json::Value,
+}
+
+/// A portable paragraph style and the index of its next style in the same package.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleEntry {
+    pub definition: PortableStyleDefinition,
+    pub next_package_index: usize,
+}
+
+/// A supported standalone package after its names, fields and local links were checked.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PortableStyles {
+    Paragraphs(Vec<PortableStyleEntry>),
+    Character(PortableStyleDefinition),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDimensions {
     pub rows: u16,
@@ -353,6 +483,10 @@ pub enum TableValueEdit<'a> {
     FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
     FillDatesTwoRows { top_left: CellParagraph, step: TableDateStep },
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
+    /// Copy `first` along one row or column, or each row's left cell across a rectangle.
+    FillCopies { first: CellParagraph, through: (u16, u16) },
+    /// Fill one line or rectangle of a nested table. `first` is the selection's first cell by its full path.
+    FillNested { first: &'a crate::NestedCellAddress, through: (u16, u16), fill: NestedTableFill },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -360,6 +494,19 @@ pub enum TableValueOutcome {
     Calculated(String),
     FormulaValuesFilled(usize),
     DatesFilled(usize),
+    CopiesFilled(usize),
+    NestedFilled(usize),
+}
+
+/// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedTableFill {
+    /// Dates after each line's first cell.
+    Dates(TableDateStep),
+    /// Integers after each line's first two cells.
+    Integers,
+    /// The text of each line's first cell.
+    Copies,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,6 +519,20 @@ pub struct TableValueReceipt {
 pub enum TableSpanEdit {
     Merge { start: (u16, u16), end: (u16, u16) },
     Split { cell: (u16, u16) },
+}
+
+/// One row or column edit of a one-page table whose merged cells tile its grid exactly.
+/// Merged cells that cross the edited row or column grow or shrink with it and keep their content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MergedTableEdit {
+    /// Insert a blank row that becomes row `index`. The row count appends a row.
+    InsertRow { index: u16 },
+    /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    DeleteRow { row: u16, empty_only: bool },
+    /// Insert a blank column that becomes column `index`. HWPX keeps every surviving paragraph ID.
+    InsertColumn { index: u16 },
+    /// Delete one column. With `empty_only`, every removed cell must be blank and the last column is kept.
+    DeleteColumn { column: u16, empty_only: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -589,8 +750,27 @@ pub struct SectionPageSetup {
     pub margins: PageMargins,
 }
 
+/// N014: the line of a text box three or more group levels below a root body group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepGroupTextHit {
+    pub group: BodyObjectAddress,
+    /// The child index at each group level below the root group.
+    pub path: Vec<usize>,
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: PageRect,
+}
+
+/// N015: a direct child of a root body group under a point, of any shape kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DirectGroupShapeHit {
+    pub group: BodyObjectAddress,
+    pub child: usize,
+    pub bounds: PageRect,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectGroupTextHit {
+    pub root_bounds: Option<PageRect>,
     pub group: BodyObjectAddress,
     pub child: usize,
     pub utf16: std::ops::Range<usize>,
@@ -747,6 +927,55 @@ pub struct DocumentPage {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two eligible direct rectangles in address order; empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
+    /// Direct text boxes painted with a rotation, kept apart from `text_boxes`.
+    pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+    /// Direct text boxes in a cell paragraph of a direct body table.
+    pub cell_text_boxes: Vec<PageCellTextBox>,
+}
+
+/// A direct text box anchored in a paragraph of one cell of a direct body table.
+/// `table` names the table control in its body paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellTextBoxAddress {
+    pub table: BodyObjectAddress,
+    pub cell: usize,
+    pub paragraph: usize,
+    pub control: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageCellTextBox {
+    pub owner: CellTextBoxAddress,
+    pub bounds: PageRect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+}
+
+/// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRotatedTextBox {
+    pub owner: BodyObjectAddress,
+    pub frame: PageRect,
+    pub rotation: f64,
+    /// Axis-aligned bounds of the rotated frame, clipped to the body.
+    pub bounds: PageRect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+    /// The page runs of a one-paragraph box on one line, inside its unrotated frame.
+    pub story_runs: Option<TextBoxStoryRuns>,
+}
+
+impl PageRotatedTextBox {
+    /// Whether a page point lies inside the rotated frame.
+    pub fn hits(&self, x: f64, y: f64) -> bool {
+        let (cx, cy) = (self.frame.x + self.frame.width / 2.0, self.frame.y + self.frame.height / 2.0);
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (dx, dy) = (x - cx, y - cy);
+        let (ux, uy) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        ux.abs() * 2.0 < self.frame.width && uy.abs() * 2.0 < self.frame.height
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,6 +1031,9 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
+    pub restorable_plain_paragraph_count: Option<usize>,
+    /// Two to sixteen paragraphs of a captioned direct text box story; see the engine flag.
+    pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
 }
 

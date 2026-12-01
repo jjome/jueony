@@ -394,7 +394,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                     if auto_tabs {
                         assert!(old.contains("자동 왼쪽 0 · 자동 오른쪽 1"));
                         assert!(new.contains("자동 왼쪽 1 · 자동 오른쪽 0"));
-                        assert!(new.contains("6000 HWPUNIT · 정렬 0 · 채움 0"));
+                        assert!(!old.contains("HWPUNIT") && !new.contains("HWPUNIT"));
                     }
                     if scenario == "left-margin-only" {
                         assert_eq!(initial_geometry.margin_right, 0);
@@ -415,7 +415,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         _ if background => "문단 배경 #123456",
                         _ if border => "문단 실선 테두리 #123456",
                         "tabs-fractional" | "tabs-decline" => "3543 HWPUNIT · 정렬 0 · 채움 0",
-                        _ if auto_tabs => "12000 HWPUNIT · 정렬 1 · 채움 2",
+                        _ if auto_tabs => "자동 왼쪽 1 · 자동 오른쪽 0",
                         _ if tabs => "34016 HWPUNIT · 정렬 0 · 채움 0",
                         _ => "가운데",
                     }));

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "note": "Files that New-NativeEditorOfflineKit.ps1 -IncludeInstitutionTools copies into a kit, relative to the scripts directory and to the kit root. New-NativeEditorInstitutionDeclaration.ps1 declares the same files as institution assets.",
+  "files": [
+    "Start-NativeEditorInstitution.ps1",
+    "Test-NativeEditorAllowedServers.ps1",
+    "Test-NativeEditorInstitutionKit.ps1",
+    "Test-NativeEditorOfflineEndpoints.ps1",
+    "Test-NativeEditorOfflineRun.ps1",
+    "native-offline/endpoint-classification.json"
+  ]
+}

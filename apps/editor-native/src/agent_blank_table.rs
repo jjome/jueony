@@ -62,12 +62,25 @@ impl BlankTableReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The new empty table in an empty body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let location = format!("{}쪽 · 구역 {} · 문단 {}", self.page + 1, self.at.paragraph.section + 1,
             self.at.paragraph.index + 1);
         let width = self.width.map_or_else(|| "기본 너비".into(), |width| format!("{} HWPUNIT", width.0));
-        AgentReviewText { before: format!("{location} · 빈 본문 문단"),
-            after: format!("{location} · 빈 표 {}행 × {}열 · {width}", self.dimensions.rows, self.dimensions.columns),
-            changed: 1 }
+        let table = format!("빈 표 {}행 × {}열 · {width}", self.dimensions.rows, self.dimensions.columns);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::insert(StructureKind::Table, &location, &table))
+            .both(&location).both(" · ").sides("빈 본문 문단", &table);
+        text.finish()
     }
 
     fn insert(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {

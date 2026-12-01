@@ -3,6 +3,9 @@ use crate::macro_store::{MacroDefinition, MacroStore, MacroStoreError};
 use crate::workspaces::WorkspaceId;
 use serde::{Deserialize, Serialize};
 
+#[path = "manual_recipe_extension.rs"]
+mod recipe_extension;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ManualTarget {
     Body(TextRange),
@@ -93,6 +96,26 @@ enum Step {
     SetMasterPosition { slot: u8 },
     ReplaceMasterLine { slot: u8 },
     DeleteMasterLine { slot: u8 },
+    SetSectionPageBorder { slot: u8 },
+    SetSectionParityBackground { slot: u8 },
+    CreateMasterLine { slot: u8 },
+    SetCellFill { slot: u8 },
+    SetCellPadding { slot: u8 },
+    SetCellSize { slot: u8 },
+    SetTableMargins { slot: u8 },
+    ReplaceObjectText { slot: u8 },
+    SetPageNumberPosition { slot: u8 },
+    SetPageHide { slot: u8 },
+    SetSectionGradient { slot: u8 },
+    SetSectionPngBackground { slot: u8 },
+    InsertSectionBreak { slot: u8 },
+    MergeSections { slot: u8 },
+    EditTableSpan { slot: u8 },
+    ReplaceNestedCellText { slot: u8 },
+    ReplaceEquationScript { slot: u8 },
+    EditNestedTableSpan { slot: u8 },
+    SetRectangleFill { slot: u8 },
+    ResizeInlinePicture { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -171,7 +194,7 @@ impl PreparedManualRequest {
                 => Step::SetSectionColumns { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
-            _ => return Err(ManualModelError::InvalidPlan),
+            _ => recipe_extension::step(&recipe, &context.target, slot).ok_or(ManualModelError::InvalidPlan)?,
         };
         let source_fingerprint = match step {
             Step::ReplaceCell { .. } => {
@@ -183,6 +206,7 @@ impl PreparedManualRequest {
             | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. }
             | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. }
             | Step::ReplaceMasterLine { .. } | Step::DeleteMasterLine { .. } => Some(document_fingerprint(editor, &context)?),
+            step if recipe_extension::owns(step) => Some(document_fingerprint(editor, &context)?),
             _ => None,
         };
         let prepared = Self {
@@ -231,6 +255,7 @@ impl PreparedManualRequest {
 
     pub fn can_save_recording(&self) -> bool {
         matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_) | ManualTarget::Rectangle(_) | ManualTarget::SectionPaper(_) | ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) | ManualTarget::SectionColumns(_) | ManualTarget::MasterLine(_))
+            || recipe_extension::owns(self.plan.steps[0])
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {
@@ -250,6 +275,7 @@ impl PreparedManualRequest {
         crate::macro_recipe::check_bound_source(editor, current.version)
             .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(error)))?;
         match &current.target {
+            _ if recipe_extension::owns(self.plan.steps[0]) => recipe_extension::check(self, editor, current),
             ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::ReplaceCell { .. }) => {
                 if self.source_fingerprint != Some(review_flat_cell(&self.recipe, editor, current, *cell)?) {
                     return Err(ManualModelError::ChangedContext);
@@ -423,6 +449,9 @@ impl ApprovedManualTransmission {
 
 impl ManualReplayReview {
     pub fn local_review(&self, editor: &Jueony) -> Result<(String, String), ManualModelError> {
+        if recipe_extension::owns(self.0.plan.steps[0]) {
+            return recipe_extension::review_text(&self.0, editor);
+        }
         if let ManualTarget::MasterLine(at) = self.0.context.target {
             let section = at.paragraph.section;
             let version = self.0.context.version;
@@ -636,6 +665,9 @@ impl ApprovedManualReplay {
         self.0.check(store, editor, current)?;
         let version = current.version;
         let publish = |recipe: &DocumentMacro| store.insert_recording_for_reviewed_definition(destination, recipe);
+        if recipe_extension::owns(self.0.plan.steps[0]) {
+            return recipe_extension::apply_and_save(&self.0, editor, current, publish)?.map_err(ManualModelError::Store);
+        }
         if let ManualTarget::InlinePng(owner) = current.target {
             return self.0.recipe.preview_recorded_inline_png_resize(editor, version, owner)
                 .and_then(|review| review.approve().record(editor, version, publish))
@@ -721,6 +753,9 @@ impl ApprovedManualReplay {
     ) -> Result<DocumentVersion, ManualModelError> {
         self.0.check(store, editor, current)?;
         let version = current.version;
+        if recipe_extension::owns(self.0.plan.steps[0]) {
+            return recipe_extension::apply(&self.0, editor, current);
+        }
         match &current.target {
             ManualTarget::Table(cell) => match self.0.plan.steps[0] {
                 Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)

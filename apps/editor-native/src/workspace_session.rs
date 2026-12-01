@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use jueony_editor_native::{
     macro_store::{MacroDefinition, MacroStore, MacroStoreError, final_two_line::FinalTwoLineRecording},
-    workspaces::{ThreadId, Workspace, WorkspaceId, WorkspaceStore},
+    workspaces::{ThreadId, Workspace, WorkspaceId, WorkspaceStore, WorkspaceStoreError},
 };
 
 use crate::chat_record::ChatModelContext;
@@ -102,5 +102,159 @@ impl WorkspaceSession {
     pub(crate) fn model_context(directory: Option<PathBuf>) -> Result<Option<ChatModelContext>, Box<dyn Error>> {
         let Some(session) = Self::existing(directory)? else { return Ok(None) };
         Ok(ChatModelContext::from_store(session.directory, session.store)?)
+    }
+}
+
+/// Workspace store access for the editor window (R12). The window asks here instead of opening
+/// the store itself.
+impl WorkspaceSession {
+    /// The store in a workspace folder that the caller already resolved.
+    pub(crate) fn store_at(directory: &std::path::Path) -> Result<WorkspaceStore, WorkspaceStoreError> {
+        WorkspaceStore::open(directory)
+    }
+
+    /// The store in the workspace folder next to a profile area, when that folder exists.
+    pub(crate) fn existing_store(profile: &ProfileDirectory) -> Option<WorkspaceStore> {
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).existing().ok()??;
+        WorkspaceStore::open(&workspace_dir).ok()
+    }
+
+    /// The active workspace in the workspace folder next to a profile area, when the folder exists.
+    pub(crate) fn existing_active_workspace(profile: &ProfileDirectory) -> Option<WorkspaceId> {
+        Self::existing_store(profile)?.state().active_workspace()
+    }
+
+    /// The active workspace after creating the workspace folder next to a profile area. The outer
+    /// `None` means that the folder or the store could not be opened.
+    pub(crate) fn ensured_active_workspace(profile: &ProfileDirectory) -> Option<Option<WorkspaceId>> {
+        let workspaces = profile.with_area(ProfileArea::Workspaces);
+        Some(WorkspaceStore::open(&workspaces.ensure().ok()?).ok()?.state().active_workspace())
+    }
+
+    /// Holds the workspace activation snapshot that an unprotected copy was approved against.
+    pub(crate) fn guard_activation_snapshot(
+        directory: &std::path::Path, active: Option<u64>, revision: u64,
+    ) -> Result<std::fs::File, WorkspaceStoreError> {
+        WorkspaceStore::open(directory).and_then(|mut store| {
+            store.guard_workspace_activation_snapshot(active, revision)
+        })
+    }
+
+    /// Runs one protected original operation while the workspace folder stays held.
+    pub(crate) fn with_protected_original_policy<R>(
+        directory: &std::path::Path,
+        operation: impl FnOnce(&mut WorkspaceStore, jueony_editor_native::workspaces::LinkedFileIdentity)
+            -> Result<R, jueony_editor_native::FileError>,
+    ) -> Result<R, jueony_editor_native::FileError> {
+        WorkspaceStore::with_protected_original_policy(directory, operation)
+    }
+
+    /// The macro store of a workspace profile area, creating its folder first.
+    pub(crate) fn macro_store(location: &ProfileDirectory) -> Result<MacroStore, Box<dyn Error>> {
+        Ok(MacroStore::open(&location.ensure()?)?)
+    }
+
+    /// The macro store in a macro definition folder that the caller already resolved.
+    pub(crate) fn macro_store_at(directory: &std::path::Path) -> Result<MacroStore, MacroStoreError> {
+        MacroStore::open(directory)
+    }
+
+    /// The business template store in a template folder that the caller already resolved.
+    pub(crate) fn business_template_store_at(
+        directory: &std::path::Path,
+    ) -> Result<jueony_editor_native::business_template::BusinessTemplateStore, jueony_editor_native::business_template::BusinessTemplateError> {
+        jueony_editor_native::business_template::BusinessTemplateStore::open(directory)
+    }
+
+    /// The reopen list of one workspace in a workspace folder that the caller already resolved.
+    pub(crate) fn open_tab_store_at(
+        directory: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::workspaces::OpenTabStore, jueony_editor_native::workspaces::OpenTabsError> {
+        jueony_editor_native::workspaces::OpenTabStore::open(directory, workspace)
+    }
+
+    /// Reads a manual recording exchange file for one workspace before the user approves it.
+    pub(crate) fn preview_manual_macro_import(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::manual_exchange::ManualImport, MacroStoreError> {
+        MacroStore::preview_manual_import(source, workspace)
+    }
+
+    /// Reads a final two-line recording exchange file for one workspace before the user approves it.
+    pub(crate) fn preview_final_two_line_import(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::final_two_line::FinalTwoLineImport, MacroStoreError> {
+        MacroStore::preview_final_two_line_import(source, workspace)
+    }
+
+    /// Reads an earlier replacement definition export for one workspace before the user approves it.
+    pub(crate) fn preview_macro_definition_export(
+        source: &std::path::Path, workspace: WorkspaceId,
+    ) -> Result<jueony_editor_native::macro_store::MacroDefinitionImport, MacroStoreError> {
+        MacroStore::preview_definition_export(source, workspace)
+    }
+
+    /// Reads an earlier launcher profile before the user approves importing it.
+    pub(crate) fn preview_legacy_profile(
+        source: &std::path::Path,
+    ) -> Result<jueony_editor_native::workspaces::LegacyProfilePreview, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_profile(source)
+    }
+
+    /// Counts the documents an earlier launcher profile would reopen as tabs.
+    pub(crate) fn preview_legacy_documents(source: &std::path::Path) -> Result<usize, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_documents(source)
+    }
+}
+
+/// Rechecks that the workspace a macro flow captured is still active at the same revision.
+pub(crate) fn current_macro_workspace(
+    store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    store.refresh()?;
+    if store.state().active_workspace() == Some(workspace) && store.state().revision() == revision {
+        Ok(())
+    } else {
+        Err("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    #[test]
+    fn r12_macro_workspace_check_rejects_a_workspace_changed_by_another_handle() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceSession::store_at(scratch.path()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        let revision = store.state().revision();
+        assert!(current_macro_workspace(&mut store, workspace, revision).is_ok());
+
+        // Another window creates and activates a workspace. The first handle sees it on refresh.
+        let mut other = WorkspaceSession::store_at(scratch.path()).unwrap();
+        other.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        assert!(current_macro_workspace(&mut store, workspace, revision).is_err());
+    }
+
+    #[test]
+    fn r12_workspace_reads_leave_a_missing_folder_alone_until_asked_to_create_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        assert!(WorkspaceSession::existing_store(&profile).is_none());
+        assert_eq!(WorkspaceSession::existing_active_workspace(&profile), None);
+        assert!(profile.with_area(ProfileArea::Workspaces).existing().unwrap().is_none());
+
+        assert!(WorkspaceSession::ensured_active_workspace(&profile).is_some(), "the folder and store open");
+        let directory = profile.with_area(ProfileArea::Workspaces).existing().unwrap().unwrap();
+        let mut store = WorkspaceSession::store_at(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "업무" }).unwrap();
+        let active = store.state().active_workspace();
+        assert!(active.is_some());
+        assert!(WorkspaceSession::existing_store(&profile).is_some());
+        assert_eq!(WorkspaceSession::existing_active_workspace(&profile), active);
+        assert_eq!(WorkspaceSession::ensured_active_workspace(&profile), Some(active));
     }
 }

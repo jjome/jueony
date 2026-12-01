@@ -6,7 +6,7 @@ use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
 #[cfg(windows)]
 use crate::adapters::{BoundHwpSumCopy, BoundHwpxRectangleCut, BoundHwpxTableCut};
-use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
+use crate::contracts::{DocumentApprovals, DocumentEngine, DocumentError, DocumentFormat, DocumentReads, DocumentStyleReads};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::pdf_file::write_new_pdf;
@@ -28,6 +28,25 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEdit
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
+#[path = "host_recipe_extension.rs"]
+mod recipe_extension;
+// N012: stored character style link and definition edits.
+#[path = "host_character_style_definition.rs"]
+mod character_style_definition;
+// N013: institution styles in a document that has never been saved.
+#[path = "host_gallery_before_save.rs"]
+mod gallery_before_save;
+// R05: encode, verified publication and follow-up in one save order.
+#[path = "host_save.rs"]
+pub(crate) mod save;
+// R05: plain original to protected original inside a pinned recovery scope.
+#[cfg(windows)]
+#[path = "host_protected_conversion.rs"]
+pub(crate) mod protected_conversion;
+#[cfg(test)]
+#[path = "host_a001_test.rs"]
+mod a001_tests;
+
 #[cfg(windows)]
 pub enum PreparedFileOpen {
     Plain(PreparedPlainFile),
@@ -37,7 +56,7 @@ pub enum PreparedFileOpen {
 #[cfg(windows)]
 pub struct PreparedPlainFile {
     file: FileBinding,
-    document: rhwp_wrap::Document,
+    document: <RhwpWrap as DocumentEngine>::Document,
 }
 
 #[cfg(windows)]
@@ -64,20 +83,20 @@ pub(crate) struct Host {
 impl Host {
     pub(crate) fn a038_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| {
-            doc.engine_document().a038_hwp_empty_tail(crate::adapters::engine_table(table))
+            self.engine().a038_hwp_empty_tail(doc.engine_document(), table)
         })
     }
 
     pub(crate) fn a036_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| {
-            doc.engine_document().a036_hwp_empty_tail(crate::adapters::engine_table(table))
+            self.engine().a036_hwp_empty_tail(doc.engine_document(), table)
         })
     }
 
     pub(crate) fn preview_stored_sum_refresh(
-        &self, version: DocumentVersion, source: CellParagraph,
+        &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumPlan, DocumentError> {
-        RhwpWrap::preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source)
+        self.engine().preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source, include_average)
     }
 
     pub(crate) fn apply_stored_sum_refresh(
@@ -88,43 +107,53 @@ impl Host {
         self.editing.apply_stored_sum_refresh(doc, source, approved)
     }
 
+    pub(crate) fn preview_stored_formula_edit(
+        &self, version: DocumentVersion, source: CellParagraph, expression: &str, format: &str,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        self.engine().preview_stored_formula_edit(self.current_document(version)?.engine_document(), source, expression, format)
+    }
+
     pub(crate) fn stored_formula_parts(&self, version: DocumentVersion, source: CellParagraph) -> Option<(&str, &str, &str)> {
-        RhwpWrap::stored_formula_parts(self.current_document(version).ok()?.engine_document(), source)
+        self.engine().stored_formula_parts(self.current_document(version).ok()?.engine_document(), source)
     }
 
     pub(crate) fn stored_table_formula(&self, version: DocumentVersion, source: CellParagraph) -> Option<&str> {
-        RhwpWrap::stored_table_formula(self.current_document(version).ok()?.engine_document(), source)
+        self.engine().stored_table_formula(self.current_document(version).ok()?.engine_document(), source)
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_owners(
         &self, version: DocumentVersion, id: u8,
     ) -> Result<crate::ParagraphStyleOwners, DocumentError> {
-        crate::adapters::RhwpWrap::paragraph_style_owners(self.current_document(version)?.engine_document(), id)
+        self.engine().paragraph_style_owners(self.current_document(version)?.engine_document(), id)
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {
-        crate::adapters::RhwpWrap::paragraph_style_shape_ids(self.current_document(version)?.engine_document(), style)
+        self.engine().paragraph_style_shape_ids(self.current_document(version)?.engine_document(), style)
     }
 
     #[cfg(windows)]
     pub(crate) fn merged_primary_paragraph_shape_ids(
         &self, version: DocumentVersion, target: CellParagraph,
     ) -> Result<(u8, u16, u32), DocumentError> {
-        crate::adapters::merged_primary_paragraph_shape_ids(self.current_document(version)?.engine_document(), target)
+        self.engine().merged_primary_paragraph_shape_ids(self.current_document(version)?.engine_document(), target)
     }
 
     #[cfg(windows)]
     pub(crate) fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
-        Ok(crate::adapters::RhwpWrap::inline_png_view_stamp(self.current_document(version)?.engine_document(), owner))
+        Ok(self.engine().inline_png_view_stamp(self.current_document(version)?.engine_document(), owner))
     }
     #[cfg(windows)]
     pub(crate) fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {
-        self.current_document(version)?.engine_document()
-            .verify_table_title_layout(crate::adapters::engine_table(table), page)
-            .map_err(|_| DocumentError::Unsupported)
+        self.engine().verify_table_title_layout(self.current_document(version)?.engine_document(), table, page)
     }
+
+    /// The injected document engine. Host reads go through its contract methods.
+    fn engine(&self) -> &RhwpWrap {
+        self.editing.engine()
+    }
+
     pub(crate) fn open() -> Self {
         Self {
             editing: Editing::new(factory::give()),
@@ -152,8 +181,7 @@ impl Host {
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| {
-            let document = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
-                .map_err(|_| DocumentError::InvalidRange)?;
+            let document = editing.engine().create_with_defaults(paper, font_ids)?;
             editing.create_from(id, document)
         })
     }
@@ -178,16 +206,31 @@ impl Host {
         &self, version: DocumentVersion, paragraph: Paragraph,
     ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
         let id = self.paragraph_style(version, paragraph)?;
-        crate::adapters::RhwpWrap::stored_paragraph_style_basics(self.current_document(version)?.engine_document(), id)
+        self.engine().stored_paragraph_style_basics(self.current_document(version)?.engine_document(), id)
     }
 
     #[cfg(windows)]
     pub(crate) fn match_paragraph_style_basics(
         &self, version: DocumentVersion, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {
-        crate::adapters::RhwpWrap::match_paragraph_style_basics(
+        self.engine().match_paragraph_style_basics(
             self.current_document(version)?.engine_document(), expected, fonts,
         )
+    }
+
+    /// Reads one stored paragraph style as canonical portable shapes without publishing a file.
+    /// A document that was never saved must read the same from both save formats.
+    #[cfg(windows)]
+    pub(crate) fn stored_portable_paragraph_shapes(
+        &self, version: DocumentVersion, style: u8,
+    ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
+        let Some(format) = self.portable_style_source_format(version) else {
+            return self.stored_portable_paragraph_shapes_before_first_save(version, style);
+        };
+        let exported = self.engine().export_portable_paragraph_styles(
+            self.current_document(version)?.engine_document(), &[style], false, Some(format),
+        )?;
+        crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)
     }
 
     pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
@@ -205,9 +248,44 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn delete_unused_character_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_unused_character_style(doc, version, id)
+    }
+
+    pub(crate) fn delete_unused_paragraph_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_unused_paragraph_style(doc, version, id)
+    }
+
     pub(crate) fn move_paragraph_style(
         &mut self, version: DocumentVersion, from: u8, to: u8,
     ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.move_paragraph_style(doc, version, from, to)
     }
@@ -239,6 +317,20 @@ impl Host {
         self.editing.set_plain_body_style_alignment(document, version, id, shape, alignment)
     }
 
+    pub(crate) fn rename_character_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.rename_character_style(document, version, id, name)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -253,8 +345,27 @@ impl Host {
     pub(crate) fn apply_character_style(
         &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        #[cfg(windows)]
+        let _source = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose()
+            .map_err(|_| DocumentError::StaleVersion)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.apply_character_style(document, version, selection, style)
+    }
+
+    pub(crate) fn create_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_body_character_style(doc, version, range, name)
     }
 
     pub(crate) fn create_paragraph_style(
@@ -279,6 +390,41 @@ impl Host {
         self.current_document(version)?;
         let (_source_hold, styles) = crate::workspaces::hold_portable_styles(source, scope)
             .map_err(|_| DocumentError::Unsupported)?;
+        self.import_resolved_portable_styles(version, &styles)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn import_reviewed_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &crate::workspaces::PortableStyleImportReview,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        use crate::workspaces::StyleGalleryPreviewError;
+        self.current_document(version)?;
+        let (_source_hold, styles) = review.hold(source).map_err(|error| match error {
+            StyleGalleryPreviewError::SourceChanged => DocumentError::StaleVersion,
+            _ => DocumentError::Unsupported,
+        })?;
+        self.import_resolved_portable_styles(version, &styles)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn import_reviewed_gallery_styles(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        use crate::workspaces::StyleGalleryPreviewError;
+        self.current_document(version)?;
+        store.with_reviewed_gallery_styles(review, source, |styles| self.import_resolved_portable_styles(version, styles))
+            .map_err(|error| match error {
+                StyleGalleryPreviewError::WorkspaceChanged | StyleGalleryPreviewError::SourceChanged => DocumentError::StaleVersion,
+                _ => DocumentError::Unsupported,
+            })?
+    }
+
+    #[cfg(windows)]
+    fn import_resolved_portable_styles(
+        &mut self, version: DocumentVersion, styles: &crate::model::PortableStyles,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         let _target_hold = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
                 FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
@@ -286,7 +432,8 @@ impl Host {
                 _ => DocumentError::EngineFailure,
             })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.import_portable_styles(doc, version, &styles)
+        let saved_format = self.files.get(&version.document).map(FileBinding::format);
+        self.editing.import_portable_styles(doc, version, styles, saved_format)
     }
 
     pub(crate) fn import_paragraph_style(
@@ -391,6 +538,13 @@ impl Host {
         self.editing.set_paragraph_solid_background(document, version, paragraph, color)
     }
 
+    pub(crate) fn clear_paragraph_decoration(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, border: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clear_paragraph_decoration(document, version, paragraph, border)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
     }
@@ -462,9 +616,7 @@ impl Host {
                 FileError::PermissionDenied => DocumentError::ProtectedDocument,
                 _ => DocumentError::EngineFailure,
             })?;
-        let level = document.engine_document().checked_body_outline_binding_level(
-            rhwp_wrap::BodyParagraph { section: paragraph.section, paragraph: paragraph.index }, &bytes,
-        ).map_err(crate::adapters::edit_error)?;
+        let level = self.engine().checked_body_outline_binding_level(document.engine_document(), paragraph, &bytes)?;
         self.set_paragraph_outline(version, paragraph, Some(level))
     }
 
@@ -480,11 +632,25 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| {
+            let mut document = editing.open(id, bytes)?;
+            document.seal_content();
+            Ok(document)
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn document_content_read_only(&self, version: DocumentVersion) -> Result<bool, DocumentError> {
+        Ok(self.current_document(version)?.content_read_only())
+    }
+
+    #[cfg(windows)]
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
-        match RhwpWrap.open(&bytes) {
+        match self.engine().open(&bytes) {
             Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
-            Err(DocumentError::ProtectedDocument) if rhwp_wrap::is_password_protected(&bytes) =>
+            Err(DocumentError::ProtectedDocument) if self.engine().is_password_protected(&bytes) =>
                 Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
             Err(error) => Err(FileError::Document(error)),
         }
@@ -552,12 +718,12 @@ impl Host {
         if file.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
         let _policy = document.hold_edit_policy().map_err(FileError::Document)?;
         let source = file.hold_verified_source()?;
-        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > BoundHwpSumCopy::MAX_SOURCE_BYTES {
+        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > <RhwpWrap as DocumentApprovals>::HWP_SUM_SOURCE_LIMIT {
             return Err(FileError::Document(DocumentError::Unsupported));
         }
         let binding = file.verified_streaming_view_source()?;
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ExternalChange)?;
-        let copy = RhwpWrap::prepare_bound_hwp_sum_copy(document.engine_document(), &original, target)
+        let copy = self.engine().prepare_bound_hwp_sum_copy(document.engine_document(), &original, target)
             .map_err(FileError::Document)?;
         Ok((source, binding, copy))
     }
@@ -576,13 +742,13 @@ impl Host {
         approved_binding: &crate::view_preferences::VerifiedViewSource, approved: &BoundHwpSumCopy,
         path: PathBuf,
     ) -> Result<SaveReceipt, FileError> {
-        let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
+        let (source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
         if &binding != approved_binding || &copy != approved { return Err(FileError::ExternalChange); }
         let _policy = self.current_document(version).map_err(FileError::Document)?
             .hold_edit_policy().map_err(FileError::Document)?;
-        let mut destination = FileBinding::new_target(path)?;
-        if destination.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
-        destination.save(version, copy.bytes())
+        // The original held since staging is handed to the copy stage and kept until publication.
+        save::save_copy(path, version, Some(DocumentFormat::Hwp), |_| Ok((copy.bytes().to_vec(), ())), || Ok(Some(source)))
+            .map(|(receipt, ())| receipt)
     }
 
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
@@ -596,6 +762,15 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn check_document_edit_policy(&self, version: DocumentVersion) -> Result<(), DocumentError> {
         self.current_document(version)?.hold_edit_policy().map(drop)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn history_availability(&self, version: DocumentVersion) -> (bool, bool) {
+        let Ok(document) = self.current_document(version) else { return (false, false) };
+        if document.content_read_only() || document.edit_policy.as_ref().is_some_and(|(profile, _)| profile.is_none()) {
+            return (false, false);
+        }
+        document.history_availability()
     }
 
     pub(crate) fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
@@ -612,55 +787,33 @@ impl Host {
     pub(crate) fn body_span_clipboard_text(
         &self, version: DocumentVersion, start: TextPosition, end: TextPosition, cut: bool,
     ) -> Result<String, DocumentError> {
-        let position = |at: TextPosition| rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        };
-        let document = self.current_document(version)?.document();
-        let result = if cut { document.body_span_cut_text(position(start), position(end)) }
-            else { document.body_span_plain_text(position(start), position(end)) };
-        result.map_err(crate::adapters::edit_error)
+        self.engine().body_span_text(self.current_document(version)?.document(), start, end, cut)
     }
 
     pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
-        let edge = self.current_document(version).ok()?.document().single_section_body_edge(end)?;
-        Some(TextPosition {
-            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
-            byte: edge.byte,
-        })
+        self.engine().single_section_body_edge(self.current_document(version).ok()?.document(), end)
     }
 
     pub(crate) fn body_document_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
-        let edge = self.current_document(version).ok()?.document().body_document_edge(end)?;
-        Some(TextPosition {
-            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
-            byte: edge.byte,
-        })
+        self.engine().body_document_edge(self.current_document(version).ok()?.document(), end)
     }
 
     pub(crate) fn read_body_section_projection(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
-        let at = |position: TextPosition| rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: position.paragraph.section, paragraph: position.paragraph.index },
-            byte: position.byte,
-        };
-        let read = self.current_document(version)?.document().read_body_section_span(at(start), at(end))
-            .map_err(crate::adapters::edit_error)?;
-        let fragments = read.fragments(page).map_err(crate::adapters::edit_error)?;
-        Ok((read.plain_text(), fragments.into_iter().map(crate::adapters::app_search_fragment).collect()))
+        self.engine().read_body_section_projection(self.current_document(version)?.document(), page, start, end)
     }
 
     pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<crate::model::ComparisonSourceTable<'_>>, DocumentError> {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
-        self.current_document(version).ok()?.engine_document().comparison_source_sum_table(max_cells)
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
+        self.engine().comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
-        RhwpWrap::flat_table_form(self.current_document(version)?.document())
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
+        self.engine().flat_table_form(self.current_document(version)?.document())
     }
 
     pub(crate) fn source_locations(
@@ -715,10 +868,12 @@ impl Host {
         displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
     ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        // Borrow only the engine field: the document map is mutably borrowed here.
+        let engine = self.editing.engine();
         self.editing.replace_batch_projected(doc, version, requests, |candidate| {
-            RhwpWrap::page_after_caret(candidate, caret, displayed)
+            engine.page_after_caret(candidate, caret, displayed)
                 .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
-                .or_else(|_| validate(RhwpWrap.layout(candidate, 0..1)?, 0))
+                .or_else(|_| validate(engine.layout(candidate, 0..1)?, 0))
         })
     }
 
@@ -735,25 +890,21 @@ impl Host {
     pub(crate) fn body_line_range(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<std::ops::Range<usize>> {
-        self.current_document(version).ok()?.engine_document().body_line_range(page, rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        })
+        self.engine().body_line_range(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]
     pub(crate) fn visible_body_line_end(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<(std::ops::Range<usize>, Option<crate::BodyCaretRect>)> {
-        let (range, caret) = self.current_document(version).ok()?.engine_document().visible_body_line_end(
-            page, rhwp_wrap::TextPosition {
-                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-                byte: at.byte,
-            },
-        )?;
-        Some((range, caret.map(|caret| crate::BodyCaretRect {
-            page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height,
-        })))
+        self.engine().visible_body_line_end(self.current_document(version).ok()?.engine_document(), page, at)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn viewport_body_line(
+        &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
+    ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
+        self.engine().viewport_body_line(self.current_document(version).ok()?.engine_document(), page, viewport, end)
     }
 
     pub(crate) fn body_span_fragments(
@@ -799,6 +950,34 @@ impl Host {
         self.editing.insert_page_break(document, version, at)
     }
 
+    pub(crate) fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_column_break(document, at))
+    }
+
+    pub(crate) fn insert_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_column_break(document, version, at)
+    }
+
+    pub(crate) fn region_columns_at(
+        &self, version: DocumentVersion, at: Paragraph,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.editing.region_columns_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_multi_column_break(document, at))
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_multi_column_break(document, version, at, count, gap)
+    }
+
     pub(crate) fn split_paragraph(
         &mut self,
         version: DocumentVersion,
@@ -831,15 +1010,7 @@ impl Host {
     pub(crate) fn section_break_fingerprint(
         &self, version: DocumentVersion, at: TextPosition,
     ) -> Result<[u8; 32], DocumentError> {
-        self.current_document(version)?.engine_document().section_break_fingerprint(rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        }).map_err(|error| match error {
-            rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
-                DocumentError::InvalidRange,
-            rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-            _ => DocumentError::EngineFailure,
-        })
+        self.engine().section_break_fingerprint(self.current_document(version)?.engine_document(), at)
     }
 
     pub(crate) fn insert_section_break(
@@ -873,8 +1044,7 @@ impl Host {
     ) -> Result<(), DocumentError> {
         let source = origin.current_document(source)?.engine_document();
         let target = self.current_document(target)?.engine_document();
-        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
-        if target.matching_cross_document_body_weight_copy_format(source, body(source_paragraph), body(target_paragraph)) == Ok(true) {
+        if self.engine().matching_cross_document_body_weight_copy_format(target, source, source_paragraph, target_paragraph) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -885,8 +1055,7 @@ impl Host {
         &self, version: DocumentVersion, source: Paragraph, target: Paragraph,
     ) -> Result<(), DocumentError> {
         let document = self.current_document(version)?.engine_document();
-        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
-        if document.matching_body_weight_copy_format(body(source), body(target)) == Ok(true) {
+        if self.engine().matching_body_weight_copy_format(document, source, target) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -894,23 +1063,21 @@ impl Host {
     }
 
     pub(crate) fn body_page_paper_source(&self, version: DocumentVersion, page: u32) -> Result<Paragraph, DocumentError> {
-        let paragraph = self.current_document(version)?.engine_document()
-            .body_page_paper_source(page).map_err(|_| DocumentError::Unsupported)?;
-        Ok(Paragraph { section: paragraph.section, index: paragraph.paragraph })
+        self.engine().body_page_paper_source(self.current_document(version)?.engine_document(), page)
     }
 
     pub(crate) fn preview_body_page_paper_paste(
         &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
-    ) -> Result<rhwp_wrap::BodyPagePaperPaste, DocumentError> {
+    ) -> Result<crate::adapters::engine_calls::BodyPagePaperPastePlan, DocumentError> {
         let source = origin.current_document(source)?.engine_document();
-        self.current_document(target)?.engine_document()
-            .preview_body_page_paper_paste(source, source_page, target_page)
-            .map_err(|_| DocumentError::Unsupported)
+        self.engine().preview_body_page_paper_paste(
+            self.current_document(target)?.engine_document(), source, source_page, target_page,
+        )
     }
 
     pub(crate) fn apply_body_page_paper_paste(
         &mut self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
-        approved: &rhwp_wrap::BodyPagePaperPaste,
+        approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         self.current_document(source)?;
         self.current_document(target)?;
@@ -922,7 +1089,7 @@ impl Host {
 
     pub(crate) fn apply_body_page_paper_paste_from(
         &mut self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
-        approved: &rhwp_wrap::BodyPagePaperPaste,
+        approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         let source = origin.current_document(source)?.engine_document();
         self.current_document(target)?;
@@ -954,13 +1121,7 @@ impl Host {
     pub(crate) fn section_merge_fingerprint(
         &self, version: DocumentVersion, right: usize,
     ) -> Result<[u8; 32], DocumentError> {
-        self.current_document(version)?.engine_document().section_merge_fingerprint(right)
-            .map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
-                    DocumentError::InvalidRange,
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                _ => DocumentError::EngineFailure,
-            })
+        self.engine().section_merge_fingerprint(self.current_document(version)?.engine_document(), right)
     }
 
     pub(crate) fn merge_section_boundary(
@@ -1000,7 +1161,7 @@ impl Host {
         let document = self.current_document(version)?;
         let _policy = document.hold_edit_policy()?;
         let (source, bytes) = self.bound_hwpx_cut_source(version)?;
-        let cut = RhwpWrap::prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
+        let cut = self.engine().prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
         Ok((source, cut))
     }
 
@@ -1011,7 +1172,7 @@ impl Host {
         let source = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
         let metadata = source.metadata().map_err(|_| DocumentError::StaleVersion)?;
         if metadata.permissions().readonly() { return Err(DocumentError::ProtectedDocument); }
-        if metadata.len() > RhwpWrap::HWPX_RECTANGLE_ZIP_LIMIT { return Err(DocumentError::Unsupported); }
+        if metadata.len() > <RhwpWrap as DocumentApprovals>::HWPX_PACKAGE_LIMIT { return Err(DocumentError::Unsupported); }
         let (_, bytes) = file.verified_history_source(version).map_err(|_| DocumentError::StaleVersion)?;
         file.validate_format(&bytes).map_err(|_| DocumentError::Unsupported)?;
         Ok((source, bytes))
@@ -1024,8 +1185,8 @@ impl Host {
         if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
             let (_source, cut) = self.stage_bound_hwpx_rectangle_cut(version, owner)?;
             let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            return self.editing.commit_object_cut(doc, version, |_, document| {
-                RhwpWrap::commit_bound_hwpx_rectangle_cut(document, cut, fragment)
+            return self.editing.commit_object_cut(doc, version, |engine, document| {
+                engine.commit_bound_hwpx_rectangle_cut(document, cut, fragment)
             });
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1080,7 +1241,7 @@ impl Host {
         let document = self.current_document(version)?;
         let _policy = document.hold_edit_policy()?;
         let (source, bytes) = self.bound_hwpx_cut_source(version)?;
-        let cut = RhwpWrap::prepare_bound_hwpx_table_cut(document.document(), &bytes, table)?;
+        let cut = self.engine().prepare_bound_hwpx_table_cut(document.document(), &bytes, table)?;
         Ok((source, cut))
     }
 
@@ -1091,8 +1252,8 @@ impl Host {
         if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
             let (_source, cut) = self.stage_bound_hwpx_table_cut(version, table)?;
             let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            return self.editing.commit_object_cut(doc, version, |_, document| {
-                RhwpWrap::commit_bound_hwpx_table_cut(document, cut, fragment)
+            return self.editing.commit_object_cut(doc, version, |engine, document| {
+                engine.commit_bound_hwpx_table_cut(document, cut, fragment)
             });
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1142,6 +1303,20 @@ impl Host {
         self.editing.make_body_png_inline(document, version, owner)
     }
 
+    pub(crate) fn floating_png_placement(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.editing.floating_png_placement(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn edit_floating_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_floating_png(document, version, owner, edit)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
@@ -1157,43 +1332,32 @@ impl Host {
 
     pub(crate) fn export_png_page_transfer(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
-    ) -> Result<rhwp_wrap::PortablePngBodyPage, DocumentError> {
-        let anchor = rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index };
-        self.current_document(version)?.engine_document().export_png_body_page(
-            page, rhwp_wrap::PictureAddress { anchor, control: owner.control },
-        ).map_err(|_| DocumentError::Unsupported)
+    ) -> Result<crate::adapters::engine_calls::PngBodyPageTransfer, DocumentError> {
+        self.engine().export_png_page_transfer(self.current_document(version)?.engine_document(), page, owner)
     }
 
     pub(crate) fn check_png_page_transfer_target(
-        &self, version: DocumentVersion, evidence: &rhwp_wrap::PortablePngBodyPage, at: TextPosition,
+        &self, version: DocumentVersion, evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<(), DocumentError> {
-        let paragraph = rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index };
-        self.current_document(version)?.engine_document().check_portable_png_body_page(
-            evidence, rhwp_wrap::TextPosition { paragraph, byte: at.byte },
-        ).map_err(|_| DocumentError::Unsupported)
+        self.engine().check_png_page_transfer_target(self.current_document(version)?.engine_document(), evidence, at)
     }
 
     pub(crate) fn append_png_page_transfer(
-        &mut self, version: DocumentVersion, evidence: &rhwp_wrap::PortablePngBodyPage, at: TextPosition,
+        &mut self, version: DocumentVersion, evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
         self.current_document(version)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.append_png_page_with(document, at, |document, at| {
-            document.append_portable_png_body_page(evidence, at)
-        })
+        self.editing.append_png_page_transfer(document, evidence, at)
     }
 
     pub(crate) fn inspect_png_body_page(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
-    ) -> Result<rhwp_wrap::SinglePngBodyPage, DocumentError> {
-        let anchor = rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index };
-        self.current_document(version)?.engine_document().inspect_single_png_body_page(
-            page, rhwp_wrap::PictureAddress { anchor, control: owner.control },
-        ).map_err(|_| DocumentError::Unsupported)
+    ) -> Result<crate::adapters::engine_calls::PngBodyPageSource, DocumentError> {
+        self.engine().inspect_png_body_page(self.current_document(version)?.engine_document(), page, owner)
     }
 
     pub(crate) fn append_png_body_page(
-        &mut self, version: DocumentVersion, source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+        &mut self, version: DocumentVersion, source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
         self.current_document(version)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1265,6 +1429,23 @@ impl Host {
         self.editing.resize_inline_png_with_recording(document, version, owner, size, publish)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat, page: u32,
+owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_inline_equation_script(doc, format, page, owner, original, script)
+    }
+
+    pub(crate) fn insert_clipboard_equation(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_clipboard_equation(document, version, at, format, script)
+    }
+
     pub(crate) fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
         height: crate::model::PageLength, png: &[u8],
@@ -1284,19 +1465,35 @@ impl Host {
     pub(crate) fn two_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<Option<String>, DocumentError> {
-        RhwpWrap::two_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().two_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn three_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {
-        RhwpWrap::three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+    }
+
+    pub(crate) fn extended_root_footnote_view(&self, version: DocumentVersion, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
+        self.engine().extended_root_footnote_view(self.current_document(version)?.document(), page, address)
+    }
+
+    pub(crate) fn page_cell_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError> {
+        self.engine().page_cell_footnote_views(self.current_document(version)?.document(), page)
+    }
+
+    pub(crate) fn page_text_box_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        self.engine().page_text_box_footnote_views(self.current_document(version)?.document(), page)
     }
 
     pub(crate) fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {
-        RhwpWrap::four_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().four_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn body_note_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
@@ -1429,11 +1626,90 @@ impl Host {
         self.editing.body_object_text(self.current_document(version)?, owner, story, paragraph)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        let format = self.bound_file_format(version).map_err(|_| DocumentError::StaleVersion)?;
+        let source = self.hold_verified_source(version).map_err(|_| DocumentError::StaleVersion)?;
+        if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::Unsupported);
+        }
+        if preflight {
+            let bytes = self.editing.encode(self.current_document(version)?, format)?;
+            let mut copy = self.engine().open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            return self.engine().replace_group_text_line(&mut copy, format, point, hit, original, replacement)
+                .map(|changed| (version, changed));
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_group_text_line(doc, format, point, hit, original, replacement)
+            .map(|updated| (updated, updated != version))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_nested_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::NestedGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        let format = self.bound_file_format(version).map_err(|_| DocumentError::StaleVersion)?;
+        let source = self.hold_verified_source(version).map_err(|_| DocumentError::StaleVersion)?;
+        if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::Unsupported);
+        }
+        if preflight {
+            let bytes = self.editing.encode(self.current_document(version)?, format)?;
+            let mut copy = self.engine().open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            return crate::contracts::DocumentApprovals::replace_nested_group_text_line(
+                self.engine(), &mut copy, format, point, hit, original, replacement,
+            ).map(|changed| (version, changed));
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_nested_group_text_line(doc, format, point, hit, original, replacement)
+            .map(|updated| (updated, updated != version))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_deep_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DeepGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        let format = self.bound_file_format(version).map_err(|_| DocumentError::StaleVersion)?;
+        let source = self.hold_verified_source(version).map_err(|_| DocumentError::StaleVersion)?;
+        if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::Unsupported);
+        }
+        if preflight {
+            let bytes = self.editing.encode(self.current_document(version)?, format)?;
+            let mut copy = self.engine().open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            return crate::contracts::DocumentApprovals::replace_deep_group_text_line(
+                self.engine(), &mut copy, format, point, hit, original, replacement,
+            ).map(|changed| (version, changed));
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_deep_group_text_line(doc, format, point, hit, original, replacement)
+            .map(|updated| (updated, updated != version))
+    }
+
     pub(crate) fn replace_body_object_text(
         &mut self, request: ReplaceBodyObjectText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_body_object_text(doc, request)
+    }
+
+    pub(crate) fn cell_text_box_text(
+        &self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.editing.cell_text_box_text(self.current_document(version)?, owner, paragraph)
+    }
+
+    pub(crate) fn replace_cell_text_box_text(
+        &mut self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_text_box_text(doc, version, owner, paragraph, bytes, replacement)
     }
 
     pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
@@ -1443,17 +1719,44 @@ impl Host {
     pub(crate) fn two_paragraph_header_footer(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {
-        RhwpWrap::two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
+        self.engine().two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
     }
 
     pub(crate) fn header_footer_form(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
-        RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
+        self.engine().header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
-        RhwpWrap::direct_story_form(self.current_document(version)?.document())
+    pub(crate) fn header_footer_view(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        self.engine().header_footer_view(self.current_document(version).ok()?.document(), page, address)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn root_footnote_story_evidence(
+        &self, version: DocumentVersion, address: BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.engine().root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn header_footer_story_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.engine().header_footer_story_evidence(self.current_document(version).ok()?.document(), address)
+    }
+
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
+        self.engine().direct_story_form(self.current_document(version)?.document())
+    }
+
+    pub(crate) fn prove_inline_png_placement(
+        &self, saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<crate::contracts::InlinePngPlacementProof> {
+        self.engine().prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
     }
 
     pub(crate) fn direct_page_header_footer(
@@ -1533,6 +1836,14 @@ impl Host {
     pub(crate) fn delete_table_strip(
         &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.current_document(version)?;
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_table_strip(doc, version, cell, by_row)
     }
@@ -1570,6 +1881,22 @@ impl Host {
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_empty_table_column(doc, version, table, column)
+    }
+
+    pub(crate) fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.current_document(version)?;
+        // Hold the verified file through the edit, as the plain strip deletion does.
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_merged_table_grid(doc, version, table, edit)
     }
 
     pub(crate) fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
@@ -1717,6 +2044,19 @@ impl Host {
         self.editing.preview_table_integers(self.current_document(version)?, first, through)
     }
 
+    pub(crate) fn preview_table_copies(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_copies(self.current_document(version)?, first, through)
+    }
+
+    pub(crate) fn preview_nested_table_fill(
+        &self, version: DocumentVersion, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_nested_table_fill(self.current_document(version)?, first, through, fill)
+    }
+
     pub(crate) fn fill_table_integers(
         &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
@@ -1836,6 +2176,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_cell_paragraph_margins(document, version, cell, left, right)
+    }
+
+    pub(crate) fn set_cell_paragraph_indent(
+        &mut self, version: DocumentVersion, cell: CellParagraph, indent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_paragraph_indent(document, version, cell, indent)
     }
 
     pub(crate) fn adjust_adjacent_cell_paragraph_margins(
@@ -1971,6 +2318,14 @@ impl Host {
         selected_column: u16,
         side: TableColumnSide,
     ) -> Result<TableColumnReceipt, DocumentError> {
+        self.current_document(version)?;
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_table_column(doc, version, table, selected_column, side)
     }
@@ -2097,6 +2452,44 @@ impl Host {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version { return Err(DocumentError::StaleVersion); }
         self.editing.replace_positioned_nested_caption(doc, page, address, source, replacement, direction)
+    }
+
+    pub(crate) fn inspect_nested_vertical_caption_creation(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        self.editing.inspect_nested_vertical_caption_creation(self.current_document(version)?, page, address, direction)
+    }
+
+    pub(crate) fn create_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let file = self.files.get(&version.document).ok_or(DocumentError::StaleVersion)?;
+        let source_guard = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
+        if source_guard.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_nested_vertical_caption(doc, page, address, direction, text)
+    }
+
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        self.editing.inspect_nested_vertical_caption_removal(self.current_document(version)?, page, address, direction)
+    }
+
+    pub(crate) fn remove_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, source: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let file = self.files.get(&version.document).ok_or(DocumentError::StaleVersion)?;
+        let source_guard = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
+        if source_guard.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_nested_vertical_caption(doc, page, address, direction, source)
     }
 
     pub(crate) fn find_nested_cell_text(
@@ -2260,6 +2653,15 @@ impl Host {
         self.editing.set_body_script(doc, version, range, script)
     }
 
+    pub(crate) fn set_plain_body_character_shape(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_plain_body_character_shape(doc, version, range)
+    }
+
     pub(crate) fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
         self.editing.body_font_size_at(self.current_document(version)?, at)
     }
@@ -2315,41 +2717,55 @@ impl Host {
     pub(crate) fn page_after_caret(
         &self, version: DocumentVersion, at: TextPosition, displayed: u32,
     ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
-        RhwpWrap::page_after_caret(self.current_document(version)?.document(), at, displayed)
+        self.engine().page_after_caret(self.current_document(version)?.document(), at, displayed)
     }
 
     #[cfg(windows)]
     pub(crate) fn group_text_hit(&self, version: DocumentVersion, page: u32, x: f64, y: f64)
         -> Option<crate::GroupTextHit> {
-        RhwpWrap::group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn nested_group_text_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<crate::NestedGroupTextHit> {
-        RhwpWrap::nested_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().nested_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn direct_group_text_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
-        RhwpWrap::direct_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().direct_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn direct_group_shape_hit(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        self.engine().direct_group_shape_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn nested_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)> {
-        RhwpWrap::nested_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().nested_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn deep_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        self.engine().deep_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn direct_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {
-        RhwpWrap::direct_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().direct_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
@@ -2430,6 +2846,22 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_default_tab_spacing(document, version, section, spacing)
+    }
+
+    /// G068: the section tab change of an approved agent edit, recorded only after the page at
+    /// `caret` (or the first page) of the changed document passed `validate`.
+    pub(crate) fn set_section_default_tab_spacing_for_preview(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        // Borrow only the engine field: the document map is mutably borrowed here.
+        let engine = self.editing.engine();
+        self.editing.set_section_default_tab_spacing_projected(doc, version, section, spacing, |candidate| {
+            engine.page_after_caret(candidate, caret, displayed)
+                .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                .or_else(|_| validate(engine.layout(candidate, 0..1)?, 0))
+        })
     }
 
     pub(crate) fn project_table_cells(
@@ -2681,8 +3113,8 @@ impl Host {
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_pair(style)
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = self.engine().export_portable_paragraph_styles(document, &[style], true, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_pair(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2694,8 +3126,21 @@ impl Host {
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_styles(style)
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = self.engine().export_portable_paragraph_styles(document, &[style], false, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
+            crate::workspaces::read_portable_paragraph_styles(&bytes)
+                .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+            Ok(bytes)
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.publish_portable_json(version, path, |document| {
+            let bytes = self.engine().export_portable_paragraph_styles(document, roots, false, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2707,8 +3152,8 @@ impl Host {
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_styles(style)
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = self.engine().export_portable_styles(document, style, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2720,10 +3165,13 @@ impl Host {
         &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            document.export_body_outline_binding(rhwp_wrap::BodyParagraph {
-                section: paragraph.section, paragraph: paragraph.index,
-            }).map_err(|error| FileError::Document(crate::adapters::edit_error(error)))
+            self.engine().export_body_outline_binding(document, paragraph).map_err(FileError::Document)
         })
+    }
+
+    #[cfg(windows)]
+    fn portable_style_source_format(&self, version: DocumentVersion) -> Option<DocumentFormat> {
+        self.files.get(&version.document).map(FileBinding::format)
     }
 
     #[cfg(windows)]
@@ -2751,12 +3199,9 @@ impl Host {
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         let source = self.current_document(version).map_err(FileError::Document)?;
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        let (bytes, id) = self.editing.paragraph_style_copy(source, style, name).map_err(FileError::Document)?;
-        Ok((target.save(version, &bytes)?, id))
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
+            self.editing.paragraph_style_copy(source, style, name)
+        }, || Ok(None))
     }
 
     #[cfg(windows)]
@@ -2765,7 +3210,6 @@ impl Host {
         password: &[u8], confirmation: &[u8],
     ) -> Result<SaveReceipt, crate::PasswordCopyError> {
         use crate::PasswordCopyError;
-        use rhwp_wrap::EncodeDocumentError;
 
         if password.is_empty() || password != confirmation {
             return Err(PasswordCopyError::InvalidConfirmation);
@@ -2775,42 +3219,25 @@ impl Host {
         if source.format() != format || crate::file_storage::path_format(&path) != Some(format) {
             return Err(FileError::FormatMismatch.into());
         }
-        let mut target = FileBinding::new_target(path)?;
-        let engine_format = match format {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let bytes = document.engine_document().encode_password_protected_copy(engine_format, password)
-            .map_err(|error| FileError::Document(match error {
-                EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-                EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-            }))?;
-        let _source_guard = source.hold_verified_source()?;
-        Ok(target.save(version, &bytes)?)
+        // The bound original is held from the end of encoding until the copy is published.
+        let engine = self.engine();
+        save::save_copy(path, version, Some(format), |format| {
+            engine.encode_password_protected_copy(document.engine_document(), format, password).map(|bytes| (bytes, ()))
+        }, || source.hold_verified_source().map(Some))
+            .map(|(receipt, ())| receipt).map_err(Into::into)
     }
 
     pub(crate) fn export_character_style_copy(
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         let source = self.current_document(version).map_err(FileError::Document)?;
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        let (bytes, id) = self.editing.character_style_copy(source, style, name).map_err(FileError::Document)?;
-        Ok((target.save(version, &bytes)?, id))
-    }
-
-    fn encode_bound_save(&self, version: DocumentVersion) -> Result<Vec<u8>, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();
-        self.editing.encode(document, format).map_err(FileError::Document)
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
+            self.editing.character_style_copy(source, style, name)
+        }, || Ok(None))
     }
 
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save(version, &bytes)
+        self.save_bound_in_order(version, |_, _, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]
@@ -2844,9 +3271,7 @@ impl Host {
         &mut self, version: DocumentVersion,
         record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,
     ) -> Result<(SaveReceipt, Result<(), E>), FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save_with_history(version, &bytes, record)
+        self.save_bound_in_order(version, |receipt, bytes, _, _| record(receipt, bytes))
     }
 
     #[cfg(windows)]
@@ -2855,6 +3280,15 @@ impl Host {
         let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
         file.verify_source()?;
         Ok(file.history_stamp())
+    }
+
+    /// The identity of the bound original, checked against the file before it is returned.
+    #[cfg(windows)]
+    pub(crate) fn recovery_scope_key(&self, version: DocumentVersion) -> Result<crate::RecoveryScopeKey, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        file.verify_source()?;
+        file.recovery_scope_key().map(crate::RecoveryScopeKey).ok_or(FileError::NoFileBinding)
     }
 
     #[cfg(windows)]
@@ -2874,29 +3308,10 @@ impl Host {
     }
 
     #[cfg(windows)]
-    pub(crate) fn restore_bound_history(
-        &mut self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
-    ) -> Result<(SaveReceipt, Option<[u8; 32]>), FileError> {
-        let policy = self.current_document(version).map_err(FileError::Document)?.edit_policy.clone();
-        if let Some((bound_profile, path)) = &policy {
-            let matches_profile = bound_profile.as_ref().and_then(|directory| directory.canonicalize().ok())
-                .is_some_and(|directory| directory == profile);
-            if !matches_profile || path.as_path() != self.bound_save_path(version)? {
-                return Err(FileError::Document(DocumentError::ProtectedDocument));
-            }
-        }
-        let id = allocate_document_id().map_err(FileError::Document)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.validate_format(bytes)?;
-        let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
-        restored.edit_policy = policy;
-        let receipt = file.save(restored.version(), bytes)?;
-        let stamp = file.history_stamp();
-        let file = self.files.remove(&version.document).expect("verified binding");
-        self.documents.remove(&version.document);
-        self.documents.insert(id, restored);
-        self.files.insert(id, file);
-        Ok((receipt, stamp))
+    pub(crate) fn verified_bound_history_bytes(&self, version: DocumentVersion) -> Result<(SaveReceipt, Vec<u8>), FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?
+            .verified_history_source(version).map_err(|_| FileError::ExternalChange)
     }
 
     #[cfg(windows)]
@@ -2904,21 +3319,10 @@ impl Host {
         &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
         record: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
-        if let Some(path) = new_path {
-            let document = self.current_document(version).map_err(FileError::Document)?;
-            let mut target = FileBinding::new_target(path)?;
-            let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-            let receipt = target.save(version, &bytes)?;
-            let result = record(&receipt, &bytes, None, target.history_stamp());
-            self.files.insert(version.document, target);
-            return Ok((receipt, result));
+        match new_path {
+            Some(path) => self.save_new_in_order(version, path, |receipt, bytes, after| record(receipt, bytes, None, after)),
+            None => self.save_bound_in_order(version, record),
         }
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        let before = file.history_stamp();
-        let receipt = file.save(version, &bytes)?;
-        let result = record(&receipt, &bytes, before, file.history_stamp());
-        Ok((receipt, result))
     }
 
     /// Writes an isolated A021 review copy without rebinding the source document.
@@ -2936,35 +3340,23 @@ impl Host {
             return Ok(false);
         }
 
-        let _source_guard = file.hold_verified_source()?;
+        let source_guard = file.hold_verified_source()?;
         if &file.verified_streaming_view_source()? != source {
             return Err(FileError::ExternalChange);
         }
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ReadFailed)?;
-        let kind = match kind {
-            HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
-            HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
-        };
-        let Some(bytes) = rhwp_wrap::encode_blank_story_review_copy(&original, kind)
-            .map_err(|_| FileError::Document(DocumentError::EngineFailure))?
+        // The review copy derives from the saved original, so it is encoded before a target exists:
+        // a source outside the writer's contract returns false without touching the target.
+        let Some(bytes) = self.engine().encode_blank_story_review_copy(&original, kind).map_err(FileError::Document)?
         else {
             return Ok(false);
         };
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        target.save(version, &bytes)?;
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| Ok((bytes, ())), || Ok(Some(source_guard)))?;
         Ok(true)
     }
 
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        let mut target = FileBinding::new_target(path)?;
-        let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-        let receipt = target.save(version, &bytes)?;
-        self.files.insert(version.document, target);
-        Ok(receipt)
+        self.save_new_in_order(version, path, |_, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]

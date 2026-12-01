@@ -1,5 +1,5 @@
 use super::*;
-use crate::clipboard::WindowsClipboard;
+use crate::clipboard::{PasteInput, WindowsClipboard};
 use std::ffi::c_void;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -8,7 +8,11 @@ use windows::core::{BOOL, PWSTR};
 
 const STATION: &str = "JUEONY_CLIP_TEST_STATION";
 const EXCHANGE: &str = "JUEONY_CLIP_TEST_EXCHANGE";
-const PAYLOAD: &str = "교환🚀";
+const BODY_PAYLOAD: &str = "교환🚀";
+const CELL_PAYLOAD: &str = "셀 교환🧩";
+const RICH_PAYLOAD: &str = "가🚀나";
+const EDITOR: &str = "window::body_span_paste_test::private_clipboard::native_private_clipboard_editor";
+const PEER: &str = "window::body_span_paste_test::private_clipboard::native_private_clipboard_peer";
 
 windows::core::link!("user32.dll" "system" fn CreateWindowStationW(name: PCWSTR, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
 windows::core::link!("user32.dll" "system" fn SetProcessWindowStation(station: HANDLE) -> BOOL);
@@ -102,7 +106,7 @@ impl Drop for PeerProcess {
 fn start_peer(station: &str) -> PeerProcess {
     let exe = std::env::current_exe().unwrap();
     let path = wide(exe.to_str().unwrap());
-    let mut command = wide(&format!("\"{}\" --ignored native_private_clipboard_peer --nocapture --test-threads=1", exe.display()));
+    let mut command = wide(&format!("\"{}\" --exact {PEER} --ignored --nocapture --test-threads=1", exe.display()));
     let mut desktop = wide(&format!("{station}\\Exchange"));
     let startup = StartupInfo {
         size: size_of::<StartupInfo>() as u32, desktop: PWSTR(desktop.as_mut_ptr()), ..Default::default()
@@ -123,7 +127,7 @@ fn native_private_clipboard_roundtrip() {
     let folder = tempfile::tempdir().unwrap();
     let station = format!("JueonyClipboard-{}", std::process::id());
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "native_private_clipboard_editor", "--nocapture", "--test-threads=1"])
+        .args(["--exact", EDITOR, "--ignored", "--nocapture", "--test-threads=1"])
         .env(STATION, station).env(EXCHANGE, folder.path()).output().unwrap();
     print!("{}", String::from_utf8_lossy(&output.stdout));
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -155,51 +159,201 @@ pub(in crate::window) fn enter_private_clipboard_station() -> String {
 }
 
 fn exercise_text_clipboard(station: &str, folder: &Path) {
+    use jueony_editor_native::{CellTextPosition, CellTextRange, DocumentSourceLocation, ReplaceCellText};
+
     let peer = start_peer(station);
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(folder.to_owned()));
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;
     let mut editor = open();
     let original = ["앞🙂", "중간 한글", "끝뒤"];
     let blank = editor.create_document().unwrap();
-    let version = editor.paste_body(blank, at(0, 0), at(0, 0), &original.join("\n")).unwrap().version;
+    let body = editor.paste_body(blank, at(0, 0), at(0, 0), &original.join("\n")).unwrap().version;
+    let blank = editor.create_document().unwrap();
+    let table = editor.insert_table(blank, at(0, 0), 1, 2).unwrap();
+    let cells: Vec<_> = editor.source_locations(table).unwrap().filter_map(|source| match source {
+        DocumentSourceLocation::Cell(cell) => Some(cell),
+        _ => None,
+    }).collect();
+    let [cell, neighbor] = cells.as_slice() else { panic!("exactly two direct editable cells are required") };
+    let (cell, neighbor) = (*cell, *neighbor);
+    assert_eq!((cell.table, cell.row, cell.column), (neighbor.table, 0, 0));
+    assert_eq!((neighbor.row, neighbor.column), (0, 1));
+    let table = editor.replace_cell_text(ReplaceCellText {
+        version: table, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한🙂글",
+    }).unwrap().version;
+    let pristine_neighbor = "이웃 셀🧪";
+    let table = editor.replace_cell_text(ReplaceCellText {
+        version: table, range: CellTextRange { paragraph: neighbor, bytes: 0..0 }, replacement: pristine_neighbor,
+    }).unwrap().version;
+
+    let command = |command: MenuCommand| unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+    };
+    let current = || state.preview.borrow().document_version();
+    let select_last = |key: &str, payload: &str| {
+        for _ in payload.chars() {
+            window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
+        }
+        let preview = state.preview.borrow();
+        let selection = preview.text_snapshot().unwrap();
+        let anchor = selection.anchor.expect("the pasted payload must have a selection anchor");
+        let range = selection.caret.min(anchor)..selection.caret.max(anchor);
+        assert_eq!(selection.text.get(range), Some(payload), "{key}: exact payload selection before copy and cut");
+    };
+    let saved_copy = |editor: &mut Jueony, format: DocumentFormat, name: &str| {
+        let bytes = {
+            let preview = state.preview.borrow();
+            preview.reference_editor().encode_document(preview.document_version(), format).unwrap()
+        };
+        let path = folder.join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        editor.open_file(path).unwrap()
+    };
+
     for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-        let path = folder.join(format!("clipboard.{extension}"));
-        let bytes = editor.encode_document(version, format).unwrap();
+        let key = format!("body-{extension}");
+        let path = folder.join(format!("{key}.{extension}"));
+        let bytes = editor.encode_document(body, format).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let reopened = editor.open_document(&bytes).unwrap();
         state.open_document_path(hwnd, path.clone());
         let start = editor.caret_rect(reopened, at(0, "앞".len())).unwrap();
         let end = editor.caret_rect(reopened, at(2, "끝".len())).unwrap();
         {
-            // This station has no display. Prepare the same directional span through Preview.
             let mut preview = state.preview.borrow_mut();
             let drag = preview.begin_text_drag(end.x, end.y + end.height / 2.0).unwrap();
             assert!(preview.extend_text_drag(drag, start.x, start.y + start.height / 2.0));
             assert!(preview.has_body_span());
             state.sync_active_tsf(&mut preview);
         }
-        let command = |command: MenuCommand| unsafe {
-            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
-        };
-        wait_for(&folder.join(format!("{extension}.ready")));
+        let baseline = current();
+        wait_for(&exchange_marker(folder, &key, "ready"));
         command(MenuCommand::Paste);
-        assert_saved(&window, &mut editor, &path, &["앞교환🚀뒤"]);
-        for _ in PAYLOAD.chars() {
-            window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
-        }
-        command(MenuCommand::Copy);
-        assert_eq!(unsafe { GetClipboardOwner() }, hwnd);
-        std::fs::write(folder.join(format!("{extension}.copied")), []).unwrap();
-        wait_for(&folder.join(format!("{extension}.verified")));
+        let pasted = current();
+        assert_eq!(pasted.revision, baseline.revision + 1, "{key}: {:?}", state.preview.borrow().notice());
+        let saved = saved_copy(&mut editor, format, &format!("{key}-pasted.{extension}"));
+        assert_eq!(editor.paragraph(saved, at(0, 0).paragraph), Ok("앞교환🚀뒤"));
+        assert!(editor.paragraph(saved, at(1, 0).paragraph).is_err());
+        select_last(&key, BODY_PAYLOAD);
+        copy_and_cut_roundtrip(folder, &key, hwnd, &command, &current);
+        let saved = saved_copy(&mut editor, format, &format!("{key}-cut.{extension}"));
+        assert_eq!(editor.paragraph(saved, at(0, 0).paragraph), Ok("앞뒤"));
         command(MenuCommand::Undo);
-        assert_saved(&window, &mut editor, &path, &original);
-        println!("{extension}: separate process supplied CF_UNICODETEXT, editor copied it back, paste and Undo re-opened");
+        let saved = saved_copy(&mut editor, format, &format!("{key}-undo-cut.{extension}"));
+        assert_eq!(editor.paragraph(saved, at(0, 0).paragraph), Ok("앞교환🚀뒤"));
+        command(MenuCommand::Undo);
+        let saved = saved_copy(&mut editor, format, &format!("{key}-undo-paste.{extension}"));
+        for (index, value) in original.iter().enumerate() {
+            assert_eq!(editor.paragraph(saved, at(index, 0).paragraph), Ok(*value));
+        }
+        assert!(editor.paragraph(saved, at(original.len(), 0).paragraph).is_err());
+        let undone = current();
+        command(MenuCommand::Undo);
+        assert_eq!(current(), undone, "copy must not add an Undo step");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        // The other process now owns HTML Format and CF_UNICODETEXT with the
+        // same text. Only choosing HTML can yield a bold rocket after reopen.
+        {
+            let mut preview = state.preview.borrow_mut();
+            preview.return_from_story(at(0, original[0].len()));
+            state.sync_active_tsf(&mut preview);
+        }
+        select_last(&key, "🙂");
+        wait_for(&exchange_marker(folder, &key, "html-ready"));
+        assert_ne!(unsafe { GetClipboardOwner() }, hwnd);
+        let before_html = current();
+        command(MenuCommand::Paste);
+        assert_eq!(current().revision, before_html.revision + 1, "{key}: {:?}", state.preview.borrow().notice());
+        let rich = saved_copy(&mut editor, format, &format!("{key}-html-pasted.{extension}"));
+        assert_eq!(editor.paragraph(rich, at(0, 0).paragraph), Ok("앞가🚀나"));
+        use jueony_editor_native::FontWeight::{Bold, Regular};
+        for (prefix, expected) in [("", Regular), ("앞", Regular), ("앞가", Bold), ("앞가🚀", Regular)] {
+            assert_eq!(editor.body_character_format_at(rich, at(0, prefix.len())).unwrap().weight, expected);
+        }
+        command(MenuCommand::Undo);
+        let restored = saved_copy(&mut editor, format, &format!("{key}-html-undone.{extension}"));
+        for (index, expected) in original.iter().enumerate() {
+            assert_eq!(editor.paragraph(restored, at(index, 0).paragraph), Ok(*expected));
+        }
+        assert_eq!(editor.body_character_format_at(restored, at(0, "앞".len())).unwrap().weight, Regular);
+        let undone = current();
+        command(MenuCommand::Undo);
+        assert_eq!(current(), undone);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        std::fs::write(exchange_marker(folder, &key, "html-verified"), []).unwrap();
+        println!("{extension}: peer HTML Format paste preserved mixed weights after reopen and one Undo");
+
+        let key = format!("cell-{extension}");
+        let path = folder.join(format!("{key}.{extension}"));
+        let bytes = editor.encode_document(table, format).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let at_cell = |byte| editor.cell_caret_rect(reopened, CellTextPosition { paragraph: cell, byte }).unwrap();
+        let (start, end) = (at_cell("한".len()), at_cell("한🙂".len()));
+        {
+            let mut preview = state.preview.borrow_mut();
+            let drag = preview.begin_text_drag(end.x, end.y + end.height / 2.0).unwrap();
+            assert!(preview.extend_text_drag(drag, start.x, start.y + start.height / 2.0));
+            let selected = preview.text_snapshot().unwrap();
+            assert_eq!((selected.paragraph, selected.caret, selected.anchor),
+                (DocumentSourceLocation::Cell(cell), "한".len(), Some("한🙂".len())));
+            state.sync_active_tsf(&mut preview);
+        }
+        let baseline = current();
+        wait_for(&exchange_marker(folder, &key, "ready"));
+        command(MenuCommand::Paste);
+        let pasted = current();
+        assert_eq!(pasted.revision, baseline.revision + 1, "{key}: {:?}", state.preview.borrow().notice());
+        let check_cell = |editor: &mut Jueony, step: &str, expected| {
+            let saved = saved_copy(editor, format, &format!("{key}-{step}.{extension}"));
+            assert_eq!(editor.cell_paragraph(saved, cell), Ok(expected));
+            assert_eq!(editor.cell_paragraph(saved, neighbor), Ok(pristine_neighbor), "{key}/{step}: sibling cell");
+        };
+        check_cell(&mut editor, "pasted", "한셀 교환🧩글");
+        select_last(&key, CELL_PAYLOAD);
+        copy_and_cut_roundtrip(folder, &key, hwnd, &command, &current);
+        check_cell(&mut editor, "cut", "한글");
+        command(MenuCommand::Undo);
+        check_cell(&mut editor, "undo-cut", "한셀 교환🧩글");
+        command(MenuCommand::Undo);
+        check_cell(&mut editor, "undo-paste", "한🙂글");
+        let undone = current();
+        command(MenuCommand::Undo);
+        assert_eq!(current(), undone);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{extension}: independent clipboard peer, body span and direct cell paste, Unicode copy, Unicode/HTML cut, independent Undo and original file protection");
     }
     assert_eq!(unsafe { WaitForSingleObject(peer.0, 5_000) }, 0);
     let mut code = 1;
     assert!(unsafe { GetExitCodeProcess(peer.0, &mut code) }.as_bool());
     assert_eq!(code, 0);
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
+fn exchange_marker(folder: &Path, key: &str, stage: &str) -> PathBuf {
+    folder.join(format!("{key}.{stage}"))
+}
+
+fn copy_and_cut_roundtrip(
+    folder: &Path, key: &str, hwnd: HWND,
+    command: &impl Fn(MenuCommand), current: &impl Fn() -> jueony_editor_native::DocumentVersion,
+) {
+    let before = current();
+    command(MenuCommand::Copy);
+    assert_eq!(current(), before);
+    assert_eq!(unsafe { GetClipboardOwner() }, hwnd);
+    std::fs::write(exchange_marker(folder, key, "copied"), []).unwrap();
+    wait_for(&exchange_marker(folder, key, "copy-verified"));
+
+    command(MenuCommand::Cut);
+    assert_eq!(current().revision, before.revision + 1);
+    assert_eq!(unsafe { GetClipboardOwner() }, hwnd);
+    std::fs::write(exchange_marker(folder, key, "cut"), []).unwrap();
+    wait_for(&exchange_marker(folder, key, "cut-verified"));
 }
 
 #[test]
@@ -214,11 +368,29 @@ fn native_private_clipboard_peer() {
     }.unwrap());
     let mut clipboard = WindowsClipboard(owner.0);
     for extension in ["hwp", "hwpx"] {
-        clipboard.write(PAYLOAD).unwrap();
-        std::fs::write(folder.join(format!("{extension}.ready")), []).unwrap();
-        wait_for(&folder.join(format!("{extension}.copied")));
-        assert_ne!(unsafe { GetClipboardOwner() }, owner.0);
-        assert_eq!(clipboard.read().unwrap().as_deref(), Some(PAYLOAD));
-        std::fs::write(folder.join(format!("{extension}.verified")), []).unwrap();
+        for (scope, payload) in [("body", BODY_PAYLOAD), ("cell", CELL_PAYLOAD)] {
+            let key = format!("{scope}-{extension}");
+            clipboard.write(payload).unwrap();
+            std::fs::write(exchange_marker(&folder, &key, "ready"), []).unwrap();
+            wait_for(&exchange_marker(&folder, &key, "copied"));
+            assert_ne!(unsafe { GetClipboardOwner() }, owner.0);
+            assert_eq!(clipboard.read().unwrap().as_deref(), Some(payload));
+            std::fs::write(exchange_marker(&folder, &key, "copy-verified"), []).unwrap();
+            wait_for(&exchange_marker(&folder, &key, "cut"));
+            assert_ne!(unsafe { GetClipboardOwner() }, owner.0);
+            assert_eq!(clipboard.read().unwrap().as_deref(), Some(payload));
+            let PasteInput::Html(runs) = clipboard.read_paste().unwrap() else {
+                panic!("cut publishes a Confirmed HTML Format alongside CF_UNICODETEXT");
+            };
+            assert_eq!(runs, vec![(payload.to_owned(), false)]);
+            std::fs::write(exchange_marker(&folder, &key, "cut-verified"), []).unwrap();
+            if scope == "body" {
+                let bold = "가".len().."가🚀".len();
+                clipboard.write_confirmed_text_cut(RICH_PAYLOAD, &[bold]).unwrap();
+                assert_eq!(unsafe { GetClipboardOwner() }, owner.0);
+                std::fs::write(exchange_marker(&folder, &key, "html-ready"), []).unwrap();
+                wait_for(&exchange_marker(&folder, &key, "html-verified"));
+            }
+        }
     }
 }

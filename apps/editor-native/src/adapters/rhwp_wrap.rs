@@ -25,6 +25,20 @@ pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
 #[path = "hwpx_rectangle_package.rs"]
 mod hwpx_rectangle_package;
+#[cfg(windows)]
+#[path = "protected_format.rs"]
+pub(crate) mod protected_format;
+#[path = "engine_calls.rs"]
+pub(crate) mod engine_calls;
+// N012: character styles created or imported on a record of their own.
+#[path = "character_style_calls.rs"]
+mod character_style_calls;
+#[path = "form_projection.rs"]
+pub(crate) mod form_projection;
+#[path = "recipe_engine_calls.rs"]
+mod recipe_engine_calls;
+#[path = "engine_queries.rs"]
+mod engine_queries;
 
 pub(crate) struct RhwpWrap;
 
@@ -103,8 +117,8 @@ impl RhwpWrap {
         document.commit_bound_hwpx_table_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
     }
 
-    pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
-        document.flat_table_form().map_err(edit_error)
+    pub(crate) fn flat_table_form(document: &Document) -> Result<form_projection::TableFormProjection, DocumentError> {
+        document.flat_table_form().map(form_projection::TableFormProjection).map_err(edit_error)
     }
 
     #[cfg(windows)]
@@ -149,10 +163,12 @@ impl RhwpWrap {
     }
 
     pub(crate) fn preview_stored_sum_refresh(
-        document: &Document, source: CellParagraph,
+        document: &Document, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumPlan, DocumentError> {
-        document.preview_stored_sum_refresh(engine_cell(source)).map(StoredSumPlan)
-            .ok_or(DocumentError::Unsupported)
+        let source = engine_cell(source);
+        let plan = if include_average { document.preview_stored_direct_formula_refresh(source) }
+            else { document.preview_stored_sum_refresh(source) };
+        plan.map(StoredSumPlan).ok_or(DocumentError::Unsupported)
     }
 
     pub(crate) fn apply_stored_sum_refresh(
@@ -165,6 +181,13 @@ impl RhwpWrap {
                 EditDocumentError::InvalidRange => DocumentError::StaleVersion,
                 _ => DocumentError::EngineFailure,
             })
+    }
+
+    pub(crate) fn preview_stored_formula_edit(
+        document: &Document, source: CellParagraph, expression: &str, format: &str,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        document.preview_stored_direct_formula_edit(engine_cell(source), expression, format)
+            .map(StoredSumPlan).ok_or(DocumentError::Unsupported)
     }
 }
 
@@ -248,6 +271,7 @@ impl RhwpWrap {
         Some(match document.group_text_hit(page, x, y)? {
             rhwp_wrap::GroupTextHit::Direct(hit) => crate::GroupTextHit::Direct(crate::DirectGroupTextHit {
                 group: owner(hit.group), child: hit.child, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+                root_bounds: hit.root_bounds.map(page_rect),
             }),
             rhwp_wrap::GroupTextHit::Nested(hit) => crate::GroupTextHit::Nested(crate::NestedGroupTextHit {
                 group: owner(hit.group), children: hit.children, utf16: hit.utf16, bounds: page_rect(hit.bounds),
@@ -271,10 +295,29 @@ impl RhwpWrap {
         document.direct_group_text_hit(page, x, y).map(Self::app_direct_group_text_hit)
     }
 
+    pub(crate) fn direct_group_shape_hit(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        document.direct_group_shape_hit(page, x, y).map(|hit| crate::DirectGroupShapeHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            child: hit.child, bounds: page_rect(hit.bounds),
+        })
+    }
+
     pub(crate) fn direct_group_text_view(
         document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {
         document.direct_group_text_view(page, x, y).map(|(hit, text)| (Self::app_direct_group_text_hit(hit), text))
+    }
+
+    pub(crate) fn deep_group_text_view(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        let (hit, text) = document.deep_group_text_view(page, x, y)?;
+        Some((crate::DeepGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            path: hit.path, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+        }, text))
     }
 
     pub(crate) fn nested_group_text_view(
@@ -287,8 +330,87 @@ impl RhwpWrap {
         }, text))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        document: &mut Document, format: DocumentFormat, page: u32, owner: BodyObjectAddress,
+original: &str, script: Option<&str>,
+    ) -> Result<bool, DocumentError> {
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let owner = engine_body_object(owner);
+        match script {
+            Some(script) => document.replace_inline_equation_script(format, page, owner, original, script),
+            None => document.delete_inline_equation(format, page, owner, original).map(|()| true),
+        }.map_err(edit_error)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        let (engine_hit, current) = document.direct_group_text_view(0, point.0, point.1)
+            .ok_or(DocumentError::StaleVersion)?;
+        if current != original || Self::app_direct_group_text_hit(engine_hit.clone()) != *hit {
+            return Err(DocumentError::StaleVersion);
+        }
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.replace_direct_group_text_line(format, point, &engine_hit, original, replacement)
+            .map_err(edit_error)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_nested_group_text_line(
+        document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::NestedGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        let (engine_hit, current) = document.nested_group_text_view(0, point.0, point.1)
+            .ok_or(DocumentError::StaleVersion)?;
+        let app_hit = crate::NestedGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(engine_hit.group.anchor), control: engine_hit.group.control },
+            children: engine_hit.children, utf16: engine_hit.utf16.clone(), bounds: page_rect(engine_hit.bounds),
+        };
+        if current != original || app_hit != *hit {
+            return Err(DocumentError::StaleVersion);
+        }
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.replace_nested_group_text_line(format, point, &engine_hit, original, replacement)
+            .map_err(edit_error)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_deep_group_text_line(
+        document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::DeepGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        let (engine_hit, current) = document.deep_group_text_view(0, point.0, point.1)
+            .ok_or(DocumentError::StaleVersion)?;
+        let app_hit = crate::DeepGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(engine_hit.group.anchor), control: engine_hit.group.control },
+            path: engine_hit.path.clone(), utf16: engine_hit.utf16.clone(), bounds: page_rect(engine_hit.bounds),
+        };
+        if current != original || app_hit != *hit {
+            return Err(DocumentError::StaleVersion);
+        }
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.replace_deep_group_text_line(format, point, &engine_hit, original, replacement)
+            .map_err(edit_error)
+    }
+
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
+            root_bounds: hit.root_bounds.map(page_rect),
             group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
             child: hit.child,
             utf16: hit.utf16,
@@ -417,16 +539,27 @@ pub(crate) fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> cr
     }
 }
 
+fn engine_vertical_caption(direction: crate::NestedVerticalCaption) -> rhwp_wrap::NestedVerticalCaption {
+    match direction {
+        crate::NestedVerticalCaption::Top => rhwp_wrap::NestedVerticalCaption::Top,
+        crate::NestedVerticalCaption::Bottom => rhwp_wrap::NestedVerticalCaption::Bottom,
+    }
+}
+
 fn engine_caption_direction(direction: crate::NestedCaptionDirection) -> rhwp_wrap::NestedCaptionDirection {
     match direction {
-        crate::NestedCaptionDirection::Vertical(vertical) => {
-            rhwp_wrap::NestedCaptionDirection::Vertical(match vertical {
-                crate::NestedVerticalCaption::Top => rhwp_wrap::NestedVerticalCaption::Top,
-                crate::NestedVerticalCaption::Bottom => rhwp_wrap::NestedVerticalCaption::Bottom,
-            })
-        }
+        crate::NestedCaptionDirection::Vertical(vertical) =>
+            rhwp_wrap::NestedCaptionDirection::Vertical(engine_vertical_caption(vertical)),
         crate::NestedCaptionDirection::Left => rhwp_wrap::NestedCaptionDirection::Left,
         crate::NestedCaptionDirection::Right => rhwp_wrap::NestedCaptionDirection::Right,
+    }
+}
+
+fn engine_nested_fill(fill: crate::model::NestedTableFill) -> rhwp_wrap::NestedTableFill {
+    match fill {
+        crate::model::NestedTableFill::Dates(step) => rhwp_wrap::NestedTableFill::Dates(engine_table_date_step(step)),
+        crate::model::NestedTableFill::Integers => rhwp_wrap::NestedTableFill::Integers,
+        crate::model::NestedTableFill::Copies => rhwp_wrap::NestedTableFill::Copies,
     }
 }
 
@@ -696,6 +829,22 @@ fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
 
+fn open_error(error: OpenDocumentError) -> DocumentError {
+    match error {
+        OpenDocumentError::UnsupportedFormat => DocumentError::Unsupported,
+        OpenDocumentError::ProtectedDocument => DocumentError::ProtectedDocument,
+        OpenDocumentError::InvalidDocument => DocumentError::InvalidDocument,
+        OpenDocumentError::OpenFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn encode_error(error: EncodeDocumentError) -> DocumentError {
+    match error {
+        EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+        EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+    }
+}
+
 pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
@@ -745,6 +894,12 @@ fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress 
     rhwp_wrap::BodyObjectAddress {
         anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
         control: owner.control,
+    }
+}
+
+fn engine_cell_text_box(owner: crate::CellTextBoxAddress) -> rhwp_wrap::CellTextBoxAddress {
+    rhwp_wrap::CellTextBoxAddress {
+        table: engine_body_object(owner.table), cell: owner.cell, paragraph: owner.paragraph, control: owner.control,
     }
 }
 
@@ -952,6 +1107,14 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.paragraph_style_declarations())
     }
 
+    fn delete_unused_character_style(&self, doc: &mut Document, id: u8) -> Result<(), DocumentError> {
+        doc.delete_unused_character_style(id).map_err(edit_error)
+    }
+
+    fn delete_unused_paragraph_style(&self, doc: &mut Document, id: u8) -> Result<(), DocumentError> {
+        doc.delete_unused_paragraph_style(id).map_err(edit_error)
+    }
+
     fn move_paragraph_style(&self, doc: &mut Document, from: u8, to: u8) -> Result<bool, DocumentError> {
         doc.move_paragraph_style(from, to).map_err(edit_error)
     }
@@ -980,6 +1143,10 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, id: u8, shape: u16, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError> {
         document.set_plain_body_style_alignment(id, shape, engine_paragraph_alignment(alignment)).map_err(edit_error)
+    }
+
+    fn rename_character_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
+        document.rename_character_style(id, name).map_err(edit_error)
     }
 
     fn rename_paragraph_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
@@ -1016,26 +1183,43 @@ impl DocumentEngine for RhwpWrap {
         document.apply_character_style(target, style).map_err(edit_error)
     }
 
+    fn create_body_character_style(
+        &self, document: &mut Document, range: crate::TextRange, name: &str,
+    ) -> Result<u8, DocumentError> {
+        document.create_body_character_style(rhwp_wrap::TextRange {
+            paragraph: body_paragraph(range.paragraph), bytes: range.bytes,
+        }, name).map_err(edit_error)
+    }
+
     fn create_paragraph_style(&self, document: &mut Document, source: u8, name: &str) -> Result<u8, DocumentError> {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, document: &mut Document, styles: &rhwp_wrap::PortableStylePackage,
+        &self, document: &mut Document, styles: &crate::model::PortableStyles,
+        saved_format: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
-        document.import_portable_styles(styles).map_err(edit_error)
+        let saved_format = saved_format.map(|format| match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        });
+        let styles = engine_calls::engine_portable_styles(styles);
+        document.import_portable_styles_with_validation_format(&styles, saved_format).map_err(edit_error)
     }
 
     fn import_paragraph_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_paragraph_style(source, style, name).map_err(edit_error)
+        // N011: reuse exact target resources first, then append the missing
+        // basic border, tab, numbering, bullet and shape records.
+        document.import_paragraph_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn import_character_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_character_style(source, style, name).map_err(edit_error)
+        document.import_character_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn set_paragraph_style(
@@ -1083,6 +1267,14 @@ impl DocumentEngine for RhwpWrap {
     fn set_paragraph_solid_background(&self, doc: &mut Document, paragraph: Paragraph, color: [u8; 3]) -> Result<bool, DocumentError> {
         doc.set_body_paragraph_solid_background(body_paragraph(paragraph), color)
             .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn clear_paragraph_solid_background(&self, doc: &mut Document, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        doc.clear_body_paragraph_solid_background(body_paragraph(paragraph)).map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn clear_paragraph_solid_border(&self, doc: &mut Document, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        doc.clear_body_paragraph_solid_border(body_paragraph(paragraph)).map(|edit| edit.changed).map_err(edit_error)
     }
 
     fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
@@ -1317,6 +1509,21 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn edit_merged_table_grid(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        use crate::model::MergedTableEdit;
+        use rhwp_wrap::SpanGridEdit;
+        let edit = match edit {
+            MergedTableEdit::InsertRow { index } => SpanGridEdit::InsertRow { index },
+            MergedTableEdit::DeleteRow { row, empty_only } => SpanGridEdit::DeleteRow { row, empty_only },
+            MergedTableEdit::InsertColumn { index } => SpanGridEdit::InsertColumn { index },
+            MergedTableEdit::DeleteColumn { column, empty_only } => SpanGridEdit::DeleteColumn { column, empty_only },
+        };
+        document.edit_span_grid(engine_table(table), edit)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn can_join_table_with_next(&self, document: &Document, front: TableAddress, rear: TableAddress) -> bool {
         document.can_join_table_with_next(engine_table(front), engine_table(rear))
     }
@@ -1413,6 +1620,19 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
     }
 
+    fn preview_nested_table_fill(
+        &self, document: &Document, first: &crate::NestedCellAddress, through: (u16, u16), fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_nested_table_fill(&engine_nested_cell(first), through, engine_nested_fill(fill))
+            .map_err(table_date_error)
+    }
+
+    fn preview_table_copies(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_copies(engine_cell(first), through).map_err(edit_error)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError> {
@@ -1455,6 +1675,15 @@ impl DocumentEngine for RhwpWrap {
                 let changed = document.fill_table_date_grid(engine_cell(top_left), bottom_right, engine_table_date_step(step))
                     .map_err(table_date_error)?;
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillCopies { first, through } => {
+                let changed = document.fill_table_copies(engine_cell(first), through).map_err(edit_error)?;
+                Ok((TableValueOutcome::CopiesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillNested { first, through, fill } => {
+                let changed = document.fill_nested_table(&engine_nested_cell(first), through, engine_nested_fill(fill))
+                    .map_err(table_date_error)?;
+                Ok((TableValueOutcome::NestedFilled(changed), changed != 0))
             }
         }
     }
@@ -1559,6 +1788,10 @@ impl DocumentEngine for RhwpWrap {
 
     fn set_cell_paragraph_margins(&self, document: &mut Document, cell: CellParagraph, left: i32, right: i32) -> Result<bool, DocumentError> {
         document.set_cell_paragraph_margins(engine_cell(cell), left, right).map_err(edit_error)
+    }
+
+    fn set_cell_paragraph_indent(&self, document: &mut Document, cell: CellParagraph, indent: i32) -> Result<bool, DocumentError> {
+        document.set_cell_paragraph_indent(engine_cell(cell), indent).map_err(edit_error)
     }
 
     fn adjust_adjacent_cell_paragraph_margins(
@@ -1940,12 +2173,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn open(&self, bytes: &[u8]) -> Result<Document, DocumentError> {
-        rhwp_wrap::open_document(bytes).map_err(|error| match error {
-            OpenDocumentError::UnsupportedFormat => DocumentError::Unsupported,
-            OpenDocumentError::ProtectedDocument => DocumentError::ProtectedDocument,
-            OpenDocumentError::InvalidDocument => DocumentError::InvalidDocument,
-            OpenDocumentError::OpenFailed => DocumentError::EngineFailure,
-        })
+        rhwp_wrap::open_document(bytes).map_err(open_error)
     }
 
     fn checkpoint(&self, document: &mut Document) -> Result<DocumentCheckpoint, DocumentError> {
@@ -2109,13 +2337,31 @@ impl DocumentEngine for RhwpWrap {
         fn digest_evidence<const RUNS: usize>(evidence: rhwp_wrap::NestedTopCaptionEvidence<RUNS>)
             -> Result<(DocumentFormat, String, [u8; 32]), DocumentError>
         {
-            let [ancestor] = evidence.owner.ancestors.as_slice() else { return Err(DocumentError::Unsupported) };
             let mut digest = Sha256::new();
-            digest.update(b"jueony/nested-top-caption/1\0");
-            for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph,
-                ancestor.control, ancestor.cell, ancestor.paragraph, evidence.owner.control]
-            {
-                digest.update((value as u64).to_le_bytes());
+            match evidence.owner.ancestors.as_slice() {
+                // Depth one keeps its recorded layout, so existing recordings still replay.
+                [ancestor] => {
+                    digest.update(b"jueony/nested-top-caption/1\0");
+                    for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph,
+                        ancestor.control, ancestor.cell, ancestor.paragraph, evidence.owner.control]
+                    {
+                        digest.update((value as u64).to_le_bytes());
+                    }
+                }
+                [] => return Err(DocumentError::Unsupported),
+                // A deeper owner names every step under its own tag, length first.
+                ancestors => {
+                    digest.update(b"jueony/nested-top-caption/2\0");
+                    for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph, ancestors.len()] {
+                        digest.update((value as u64).to_le_bytes());
+                    }
+                    for step in ancestors {
+                        for value in [step.control, step.cell, step.paragraph] {
+                            digest.update((value as u64).to_le_bytes());
+                        }
+                    }
+                    digest.update((evidence.owner.control as u64).to_le_bytes());
+                }
             }
             digest.update(evidence.resolved_format);
             digest.update(evidence.caption_width.to_le_bytes());
@@ -2149,6 +2395,38 @@ impl DocumentEngine for RhwpWrap {
         document.replace_positioned_nested_caption(
             page, &engine_nested_cell(address), source, replacement, engine_caption_direction(direction),
         ).map_err(edit_error)
+    }
+
+    fn inspect_nested_vertical_caption_creation(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        document.prepare_nested_vertical_caption_creation(page, &engine_nested_cell(address), engine_vertical_caption(direction))
+            .map(|_| ()).map_err(edit_error)
+    }
+
+    fn create_nested_vertical_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
+    ) -> Result<(), DocumentError> {
+        let address = engine_nested_cell(address);
+        let approval = document.prepare_nested_vertical_caption_creation(page, &address, engine_vertical_caption(direction)).map_err(edit_error)?;
+        document.create_nested_vertical_caption(page, &address, approval, text).map_err(edit_error)
+    }
+
+    fn inspect_nested_vertical_caption_removal(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        document.prepare_nested_vertical_caption_removal(page, &engine_nested_cell(address), engine_vertical_caption(direction))
+            .map(|target| target.text().to_owned()).map_err(edit_error)
+    }
+
+    fn remove_nested_vertical_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+        source: &str,
+    ) -> Result<(), DocumentError> {
+        let address = engine_nested_cell(address);
+        let target = document.prepare_nested_vertical_caption_removal(page, &address, engine_vertical_caption(direction)).map_err(edit_error)?;
+        if target.text() != source { return Err(DocumentError::StaleVersion); }
+        document.remove_nested_vertical_caption(page, &address, target).map_err(edit_error)
     }
 
     fn delete_cell_word(
@@ -2224,6 +2502,30 @@ impl DocumentEngine for RhwpWrap {
     fn insert_page_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
         let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
+    }
+
+    fn can_insert_column_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_column_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_column_break(at).map_err(edit_error)?)
+    }
+
+    fn region_columns_at(&self, document: &Document, at: Paragraph) -> Result<(u8, crate::PageLength), DocumentError> {
+        document.region_columns_at(body_paragraph(at)).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(edit_error)
+    }
+
+    fn can_insert_multi_column_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_multi_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_multi_column_break(
+        &self, document: &mut Document, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_multi_column_break(at, count, rhwp_wrap::PageLength(gap.0)).map_err(edit_error)?)
     }
 
     fn split_paragraph(
@@ -2373,6 +2675,35 @@ impl DocumentEngine for RhwpWrap {
         document.make_body_png_inline(picture_address(owner)).map_err(picture_error)
     }
 
+    fn floating_png_placement(
+        &self, document: &Document, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        let placement = document.floating_png_placement(picture_address(owner)).map_err(picture_error)?;
+        Ok(crate::floating_picture_editing::FloatingPicturePlacement {
+            horizontal_offset: placement.horizontal_offset,
+            vertical_offset: placement.vertical_offset,
+            z_order: placement.z_order,
+            over_text: placement.over_text,
+        })
+    }
+
+    fn edit_floating_png(
+        &self, document: &mut Document, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        use crate::floating_picture_editing::FloatingPictureEdit as Edit;
+        let address = picture_address(owner);
+        let order = match edit {
+            Edit::Move(dx, dy) => return document.move_floating_png(address, dx, dy).map_err(picture_error),
+            Edit::OverText(over) => return document.set_floating_png_over_text(address, over).map_err(picture_error),
+            Edit::Forward => rhwp_wrap::ObjectOrder::Forward,
+            Edit::Backward => rhwp_wrap::ObjectOrder::Backward,
+            Edit::Front => rhwp_wrap::ObjectOrder::Front,
+            Edit::Back => rhwp_wrap::ObjectOrder::Back,
+        };
+        document.reorder_floating_png(address, order).map_err(picture_error)
+    }
+
     fn rectangle_size(
         &self, document: &Document, page: u32, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {
@@ -2424,11 +2755,20 @@ impl DocumentEngine for RhwpWrap {
     fn inline_png_size(
         &self, document: &Document, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {
-        let picture = document.body_png_picture(picture_address(owner)).map_err(picture_error)?;
-        if !picture.inline {
+        let address = picture_address(owner);
+        let (inline, width, height) = match document.body_png_picture(address) {
+            Ok(picture) => (picture.inline, picture.width, picture.height),
+            // NR-23 4차: an inline JPEG, BMP or TIFF that the preview now shows has the same size contract.
+            Err(rhwp_wrap::PictureError::InvalidPng) => {
+                let image = document.body_picture_image(address).map_err(picture_error)?;
+                (image.inline, image.width, image.height)
+            }
+            Err(error) => return Err(picture_error(error)),
+        };
+        if !inline {
             return Err(DocumentError::Unsupported);
         }
-        Ok((PageLength(picture.width.0), PageLength(picture.height.0)))
+        Ok((PageLength(width.0), PageLength(height.0)))
     }
 
     fn resize_inline_png(
@@ -2438,8 +2778,13 @@ impl DocumentEngine for RhwpWrap {
         if previous == size {
             return Ok(false);
         }
-        document.resize_inline_png(picture_address(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
-            .map_err(picture_error)?;
+        let address = picture_address(owner);
+        let (width, height) = (rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0));
+        if document.body_png_picture(address).is_ok() {
+            document.resize_inline_png(address, width, height)
+        } else {
+            document.resize_inline_picture(address, width, height)
+        }.map_err(picture_error)?;
         Ok(true)
     }
 
@@ -2452,6 +2797,16 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<TextPosition, DocumentError> {
         let at = document.remove_cut_inline_png(picture_address(owner), png).map_err(picture_error)?;
         Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
+    }
+
+    fn insert_clipboard_equation(
+        &self, document: &mut Document, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), DocumentError> {
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.insert_clipboard_equation(engine_position(at), format, script).map_err(edit_error)
     }
 
     fn insert_inline_png(
@@ -2714,6 +3069,20 @@ impl DocumentEngine for RhwpWrap {
         }.map_err(edit_error)
     }
 
+    fn cell_text_box_text<'a>(
+        &self, document: &'a Self::Document, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        document.cell_text_box_text(engine_cell_text_box(owner), paragraph).map_err(edit_error)
+    }
+
+    fn replace_cell_text_box_text(
+        &self, document: &mut Self::Document, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_cell_text_box_text(engine_cell_text_box(owner), paragraph, bytes, replacement)
+            .map_err(edit_error)
+    }
+
     fn header_footer_text<'a>(&self, document: &'a Document, address: HeaderFooterAddress) -> Result<&'a str, DocumentError> {
         document.header_footer_text(engine_footer(address)).map_err(footer_error)
     }
@@ -2783,10 +3152,7 @@ impl DocumentEngine for RhwpWrap {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        document.encode(format).map_err(|error| match error {
-            EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-            EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-        })
+        document.encode(format).map_err(encode_error)
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
@@ -2946,6 +3312,11 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_script(range, script).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn set_plain_body_character_shape(&self, document: &mut Document, range: TextRange) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_plain_body_character_shape(range).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn body_font_size_at(&self, document: &Document, at: TextPosition) -> Result<i32, DocumentError> {
         document.body_font_size_at(engine_position(at)).map_err(character_query_error)
     }
@@ -3074,6 +3445,39 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 fill: item.fill,
                 stroke: item.stroke,
             })),
+            basic_rectangle_set: page.basic_rectangle_set.into_iter().map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }).collect(),
+            rotated_text_boxes: page.rotated_text_boxes.into_iter().map(|item| crate::model::PageRotatedTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                frame: page_rect(item.frame),
+                rotation: item.rotation,
+                bounds: page_rect(item.bounds),
+                story_paragraphs: item.story_paragraphs,
+                story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
+                    first: runs.first, count: runs.count, utf16_len: runs.utf16_len,
+                }),
+            }).collect(),
+            cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
+                owner: crate::CellTextBoxAddress {
+                    table: BodyObjectAddress {
+                        anchor: Paragraph { section: item.owner.table.anchor.section, index: item.owner.table.anchor.paragraph },
+                        control: item.owner.table.control,
+                    },
+                    cell: item.owner.cell, paragraph: item.owner.paragraph, control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                story_paragraphs: item.story_paragraphs,
+            }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
@@ -3083,6 +3487,8 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 restorable_selection: item.restorable_selection,
                 restorable_second_paragraph: item.restorable_second_paragraph,
                 restorable_middle_paragraph: item.restorable_middle_paragraph,
+                restorable_plain_paragraph_count: item.restorable_plain_paragraph_count,
+                captioned_story_paragraphs: item.captioned_story_paragraphs,
                 story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
                     first: runs.first,
                     count: runs.count,
@@ -3123,6 +3529,31 @@ impl RhwpWrap {
         document.three_paragraph_footnote_view(page, engine_note(address)).map_err(note_error)
     }
 
+    pub(crate) fn extended_root_footnote_view(document: &Document, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
+        document.extended_root_footnote_view(page, engine_note(address)).map_err(note_error)
+    }
+
+    pub(crate) fn page_cell_footnote_views(
+        document: &Document, page: u32,
+    ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError> {
+        let views = document.page_cell_footnote_views(page).map_err(note_error)?;
+        Ok(views.into_iter().map(|view| crate::note_editing::CellFootnoteView {
+            cell: app_cell(view.cell), control: view.control, number: view.number,
+            text: view.text, style_fingerprints: view.style_fingerprints,
+        }).collect())
+    }
+
+    pub(crate) fn page_text_box_footnote_views(
+        document: &Document, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        let views = document.page_text_box_footnote_views(page).map_err(note_error)?;
+        Ok(views.into_iter().map(|view| crate::note_editing::TextBoxFootnoteView {
+            owner: crate::BodyObjectAddress { anchor: app_paragraph(view.owner.anchor), control: view.owner.control },
+            paragraph: view.paragraph, control: view.control, number: view.number,
+            text: view.text, style_fingerprints: view.style_fingerprints,
+        }).collect())
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         document: &Document, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {
@@ -3143,8 +3574,31 @@ impl RhwpWrap {
         Some((form.text, form.style_fingerprints))
     }
 
-    pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
-        document.direct_story_form().map_err(edit_error)
+    pub(crate) fn header_footer_view(
+        document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        let view = document.header_footer_view(page, engine_footer(address))?;
+        Some((view.text, view.style_fingerprints))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn root_footnote_story_evidence(
+        document: &Document, address: BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.root_footnote_format_evidence(engine_note(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn header_footer_story_evidence(
+        document: &Document, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.header_footer_format_evidence(engine_footer(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
+    }
+
+    pub(crate) fn direct_story_form(document: &Document) -> Result<form_projection::StoryFormProjection, DocumentError> {
+        document.direct_story_form().map(form_projection::StoryFormProjection).map_err(edit_error)
     }
 
     pub(crate) fn page_after_caret(
@@ -3174,5 +3628,140 @@ mod tests {
     #[test]
     fn layout_failure_maps_to_engine_failure() {
         assert_eq!(layout_error(LayoutDocumentError::LayoutFailed), DocumentError::EngineFailure);
+    }
+
+    /// R04: every wrapper error the adapter receives becomes one Jueony error. A missing target is
+    /// an invalid range or page, content the build cannot handle is unsupported, and a failed
+    /// update or recovery is an engine failure. A change to one mapping fails here first.
+    #[test]
+    fn every_wrapper_error_translates_to_its_jueony_error() {
+        use DocumentError as D;
+        for (error, expected) in [
+            (OpenDocumentError::UnsupportedFormat, D::Unsupported), (OpenDocumentError::ProtectedDocument, D::ProtectedDocument),
+            (OpenDocumentError::InvalidDocument, D::InvalidDocument), (OpenDocumentError::OpenFailed, D::EngineFailure),
+        ] { assert_eq!(open_error(error), expected); }
+        for (error, expected) in [
+            (EncodeDocumentError::ContentLoss, D::ContentLoss), (EncodeDocumentError::SerializationFailed, D::EngineFailure),
+        ] { assert_eq!(encode_error(error), expected); }
+        for (error, expected) in [
+            (LayoutDocumentError::InvalidPageRange, D::InvalidPageRange), (LayoutDocumentError::LayoutFailed, D::EngineFailure),
+        ] { assert_eq!(layout_error(error), expected); }
+        for error in [ReadDocumentError::ParagraphNotFound, ReadDocumentError::InvalidRange] {
+            assert_eq!(read_error(error), D::InvalidRange);
+        }
+        {
+            use EditDocumentError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidRange, D::InvalidRange), (InvalidTableSize, D::InvalidRange),
+                (UnsupportedContent, D::Unsupported), (EditFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(edit_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::PictureError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (PictureNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange),
+                (InvalidPng, D::InvalidImage), (ImageLoadFailed, D::InvalidImage), (ImageLimit, D::ImageLimit),
+                (InvalidSize, D::InvalidPageGeometry), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(picture_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyNoteError::*;
+            for (error, expected) in [
+                (BodyNotFound, D::InvalidRange), (NoteNotFound, D::InvalidRange), (InvalidRange, D::InvalidRange),
+                (UnsupportedContent, D::Unsupported), (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(note_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyFieldError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidText, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(body_field_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyBookmarkError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidName, D::InvalidRange), (InvalidPosition, D::InvalidRange),
+                (DuplicateName, D::Unsupported), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(bookmark_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyMemoError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidText, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(memo_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::HeaderFooterError::*;
+            for (error, expected) in [
+                (PageNotFound, D::InvalidPageRange), (SectionNotFound, D::InvalidRange), (StoryNotFound, D::InvalidRange),
+                (InvalidRange, D::InvalidRange), (AlreadyDeclared, D::HeaderFooterAlreadyDeclared),
+                (AmbiguousDeclaration, D::Unsupported), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(footer_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::CellGeometryError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange), (InvalidPoint, D::InvalidPoint),
+                (PageOutOfRange, D::InvalidPageRange), (UnsupportedContent, D::Unsupported),
+                (GeometryUnavailable, D::EngineFailure),
+            ] { assert_eq!(cell_geometry_error(error), expected); }
+        }
+        for (error, expected) in [
+            (rhwp_wrap::TableDateFillError::InvalidRange, D::InvalidRange),
+            (rhwp_wrap::TableDateFillError::InvalidDate, D::InvalidTableDate),
+            (rhwp_wrap::TableDateFillError::Edit(EditDocumentError::EditFailed), D::EngineFailure),
+            (rhwp_wrap::TableDateFillError::Edit(EditDocumentError::UnsupportedContent), D::Unsupported),
+        ] { assert_eq!(table_date_error(error), expected); }
+        for (error, expected) in [
+            (rhwp_wrap::TableCalculationError::InvalidTarget, D::InvalidRange),
+            (rhwp_wrap::TableCalculationError::InvalidFormula, D::InvalidTableFormula),
+            (rhwp_wrap::TableCalculationError::Edit(EditDocumentError::RecoveryFailed), D::EngineFailure),
+            (rhwp_wrap::TableCalculationError::Edit(EditDocumentError::ParagraphNotFound), D::InvalidRange),
+        ] { assert_eq!(table_calculation_error(error), expected); }
+        {
+            use rhwp_wrap::CharacterFormatQueryError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+            ] { assert_eq!(character_query_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::PageSetupError::*;
+            for (error, expected) in [
+                (SectionNotFound, D::InvalidRange), (InvalidGeometry, D::InvalidPageGeometry), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(page_setup_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::TableStructureError::*;
+            for (error, expected) in [
+                (TableNotFound, D::InvalidRange), (InvalidRowIndex, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(table_structure_error(error), expected); }
+        }
+        for (error, expected) in [
+            (rhwp_wrap::PdfExportError::InvalidPageRange, D::InvalidPageRange),
+            (rhwp_wrap::PdfExportError::RenderFailed, D::EngineFailure),
+        ] { assert_eq!(pdf_export_error(error), expected); }
+    }
+
+    /// R04: normal and invalid input through the engine contract, with Jueony errors only.
+    #[test]
+    fn the_engine_contract_opens_its_own_bytes_and_translates_invalid_input() {
+        let engine = RhwpWrap;
+        let document = engine.create().unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = engine.encode(&document, format).unwrap();
+            assert!(engine.open(&bytes).is_ok(), "{format:?}");
+        }
+        assert_eq!(engine.open(&[]).err(), Some(DocumentError::InvalidDocument));
+        assert_eq!(engine.open(b"plain text, not a document").err(), Some(DocumentError::Unsupported));
+        // A compound-file header with nothing behind it is a corrupt HWP, not an unknown format.
+        assert_eq!(engine.open(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).err(), Some(DocumentError::InvalidDocument));
+        assert_eq!(engine.layout(&document, 5..6).err(), Some(DocumentError::InvalidPageRange));
     }
 }

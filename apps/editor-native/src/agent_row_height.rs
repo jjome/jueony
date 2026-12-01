@@ -8,6 +8,8 @@ pub(crate) struct RowHeightReview {
     owner: SplitPrimaryTarget,
     height: PageLength,
     width: PageLength,
+    /// The structure list rows, recorded while the previous height and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedRowHeight(RowHeightReview);
@@ -44,13 +46,19 @@ impl RowHeightReview {
             }
             Ok(())
         })?;
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let location = format!("{}행 {}열에서 선택한 행 전체", cell.row + 1, cell.column + 1);
-        let review = AgentReviewText {
-            before: format!("{location} · 높이 {:.3} mm", f64::from(original.0) * 25.4 / 7200.0),
-            after: format!("{location} · 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0),
-            changed: 2,
-        };
-        Ok((Self { owner, height, width }, review))
+        let millimetres = |length: PageLength| format!("높이 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
+        let (old, new) = (millimetres(original), millimetres(height));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::Table, &location, &old, &new),
+            &location, " · ", &old, &new);
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 2 };
+        Ok((Self { owner, height, width, units: text.units }, review))
+    }
+
+    /// The height of the selected row, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

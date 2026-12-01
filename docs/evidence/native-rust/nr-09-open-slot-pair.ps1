@@ -1,9 +1,22 @@
 param(
     [string]$Output, [string]$HostLog, [string]$OldKit, [string]$NewKit,
     [string]$FixtureDirectory, [switch]$SyntheticScheduling,
-    [ValidateSet('e2b459cd','a43c59f9')][string]$PortableNewProduct='e2b459cd'
+    [ValidateSet('e2b459cd','a43c59f9')][string]$PortableNewProduct='e2b459cd',
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$NewKitCommit,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NewKitManifestSha256
 )
 $ErrorActionPreference = 'Stop'
+if (($NewKitCommit -or $NewKitManifestSha256) -and
+    (!$NewKitCommit -or !$NewKitManifestSha256 -or $PSBoundParameters.ContainsKey('PortableNewProduct'))) {
+    throw 'Use both sealed candidate inputs without -PortableNewProduct.'
+}
+$newProduct = if ($NewKitCommit) { $NewKitCommit.ToLowerInvariant() } else { $PortableNewProduct }
+$candidateSeal = $NewKitManifestSha256.ToUpperInvariant()
+$candidateArguments = if ($NewKitCommit) {
+    @{ NewKitCommit=$NewKitCommit; NewKitManifestSha256=$candidateSeal }
+} else {
+    @{ PortableNewProduct=$PortableNewProduct }
+}
 
 function Get-NextPair($Records) {
     foreach ($format in 'hwp','hwpx') {
@@ -68,7 +81,10 @@ $deadline = [datetimeoffset]::Parse((Get-Content $clockFile -Raw).Trim()).UtcDat
 $records = @(Get-ChildItem $Output -Filter 'pair-*.json' -File | ForEach-Object {
     Get-Content $_.FullName -Raw | ConvertFrom-Json
 })
-if ($records | Where-Object { !$_.phase -or !$_.firstProduct -or $_.newProduct -ne $PortableNewProduct }) {
+if ($records | Where-Object {
+    !$_.phase -or !$_.firstProduct -or $_.newProduct -cne $newProduct -or
+        [string]$_.candidateManifestSha256 -cne $candidateSeal
+}) {
     throw 'Use a new output directory for this balanced product comparison.'
 }
 $pair = Get-NextPair $records
@@ -110,8 +126,9 @@ function Test-Coverage($Rows, [datetime]$Start, [datetime]$End) {
 $name = "pair-$($pair.format)-$($pair.index)"
 $path = Join-Path $Output "$name.json"
 $dir = Join-Path $Output $name
-$row = [ordered]@{ format=$pair.format; index=$pair.index; phase=$pair.phase; firstProduct=$pair.firstProduct; newProduct=$PortableNewProduct;
+$row = [ordered]@{ format=$pair.format; index=$pair.index; phase=$pair.phase; firstProduct=$pair.firstProduct; newProduct=$newProduct;
     profileId=$profileId; status='missing'; reason='observer did not finish'; observations=0 }
+if ($candidateSeal) { $row.candidateManifestSha256 = $candidateSeal }
 function Save-Pair { $row | ConvertTo-Json -Depth 6 | Set-Content $path }
 Save-Pair
 
@@ -133,8 +150,8 @@ if (!$ready -or [datetime]::UtcNow -ge $latestStart) {
 
 try {
     & "$PSScriptRoot/nr-09-installed-open-73.ps1" -PortableE2b459cd -PairFormat $pair.format -PairIndex $pair.index `
-        -FirstProduct $pair.firstProduct -PortableNewProduct $PortableNewProduct `
-        -OldKit $OldKit -NewKit $NewKit -FixtureDirectory $FixtureDirectory -Output $dir
+        -FirstProduct $pair.firstProduct `
+        -OldKit $OldKit -NewKit $NewKit -FixtureDirectory $FixtureDirectory -Output $dir @candidateArguments
     $row.reason = 'host coverage unavailable'
 } catch {
     $row.reason = $_.Exception.Message

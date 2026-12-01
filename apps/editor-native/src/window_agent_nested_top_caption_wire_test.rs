@@ -226,6 +226,8 @@ fn native_openai_n006_nested_top_caption() {
                         assert!(REVIEW_ACTION.take().is_none(), "{extension}/{case}: {:?}", state.preview.borrow().notice());
                         let [_, old, new] = OBSERVED.take().unwrap();
                         assert!(old.contains(original_caption) && new.contains(replacement));
+                        assert!(old.contains(&format!("캡션 문구: 1줄 · {}자", original_caption.chars().count())));
+                        assert!(new.contains(&format!("캡션 문구: 1줄 · {}자", replacement.chars().count())));
                         assert!(old.contains(label) && new.contains(label));
                     }
                     assert_eq!(stamp(), before, "approval is separate from the model response");
@@ -291,3 +293,6 @@ fn native_openai_n006_nested_top_caption() {
         FIXTURE.take();
     });
 }
+
+#[path = "window_agent_nested_caption_lifecycle_wire_test.rs"]
+mod lifecycle;

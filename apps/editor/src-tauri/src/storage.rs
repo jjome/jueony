@@ -278,6 +278,19 @@ impl DocumentFile {
         })
     }
 
+    /// The bound file's identity on its volume without its content, for recovery scope pins.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn recovery_scope_key(&self) -> Option<[u8; 32]> {
+        self.fingerprint.map(|fingerprint| {
+            let mut digest = Sha256::new();
+            digest.update(b"Jueony.RecoveryScope.v1\0");
+            digest.update(fingerprint.identity.volume_serial.to_le_bytes());
+            digest.update(fingerprint.identity.file_id);
+            digest.finalize().into()
+        })
+    }
+
     pub fn has_existing_target(&self) -> bool {
         self.fingerprint.is_some()
     }

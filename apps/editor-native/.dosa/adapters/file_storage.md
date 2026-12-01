@@ -9,3 +9,5 @@
 ## 로컬 IPR
 
 `FileBinding::save`에서 출력 형식을 확인하고 바이트를 쓴다. `DocumentFile::write`가 성공하면 확인된 버전과 파일 경로를 반환한다. 충돌이나 갱신 이후 결과 불확실은 각각 다른 실패로 표현한다. 저장 실패 시 호출자가 현재 편집 문서와 바인딩 정보를 계속 보유한다. [구현](../../src/adapters/file_storage.rs)
+
+암호 보호 원본의 세션(`ProtectedFileOpen`, `PreparedUnprotectedCopy`, `ProtectedCopyEditSession`, `ProtectedFileReadSession`)은 `src/adapters/protected_file.rs`로 분리했다. 이 세션들도 바인딩의 `read_bound_bytes`·`check_write_outcome`·`write_verified`만 사용하므로, 원본 확인·검증 게시·읽기 확인 래치는 이 어댑터 하나가 소유한다. 형식 바이트는 [암호 보호 형식 어댑터](protected_format.md)가 만든다.

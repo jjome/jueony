@@ -14,13 +14,24 @@ pub(crate) struct PageHideTarget {
 
 impl PageHideTarget {
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// Each page element whose hiding changes on the current page, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the line of each changed setting.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let anchor = self.plan.paragraph();
-        let scope = format!("{}쪽 · {}구역 · 본문 {}문단", self.plan.page() + 1, anchor.section + 1, anchor.index + 1);
-        let mut before = scope.clone();
-        let mut after = scope;
-        let current = self.plan.flags();
-        let proposed = self.flags;
-        let value = |hidden| if hidden { "감춤" } else { "표시" };
+        let location = format!("{}쪽 · {}구역 · 본문 {}문단", self.plan.page() + 1, anchor.section + 1, anchor.index + 1);
+        let (current, proposed) = (self.plan.flags(), self.flags);
+        let value = |name: &str, hidden: bool| format!("{name} {}", if hidden { "감춤" } else { "표시" });
+        let mut text = ReviewTextBuilder::default();
+        text.both(&location);
         for (name, old, new) in [
             ("머리말", current.header, proposed.header),
             ("꼬리말", current.footer, proposed.footer),
@@ -30,11 +41,11 @@ impl PageHideTarget {
             ("쪽 번호", current.page_number, proposed.page_number),
         ] {
             if old != new {
-                before.push_str(&format!("\n{name} {}", value(old)));
-                after.push_str(&format!("\n{name} {}", value(new)));
+                let (old, new) = (value(name, old), value(name, new));
+                text.both("\n").unit(StructureUnit::replace(StructureKind::Page, &location, &old, &new)).sides(&old, &new);
             }
         }
-        AgentReviewText { before, after, changed: 1 }
+        text.finish()
     }
 
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {

@@ -83,6 +83,7 @@ const CELL_VERTICAL_ALIGNMENT_RECORDING: u16 = 681;
 const RECORD_PNG_RESIZE: u16 = 641;
 const RUN_PNG_RESIZE: u16 = 642;
 const PNG_PLACEMENT_RECORDING: u16 = 685;
+const RECIPE_EXTENSION: u16 = 697;
 const RECORD_PARAGRAPH_STYLE: u16 = 643;
 const RUN_PARAGRAPH_STYLE: u16 = 644;
 const RECORD_HEADING_REPEAT: u16 = 645;
@@ -155,6 +156,7 @@ pub(crate) enum MacroLibraryAction {
     RecordPngResize(usize),
     RunPngResize(usize),
     PngPlacementRecording(usize),
+    RecipeExtension(usize),
     RecordParagraphStyle(usize),
     RunParagraphStyle(usize),
     RecordSimpleRow(usize),
@@ -190,7 +192,7 @@ pub(crate) enum MacroLibraryAction {
     RunBackground(usize),
     SaveBlankTable(usize),
     RunBlankTable(usize),
-    BasicDraft(jueony_editor_native::business_form::BasicDraft),
+    BasicDraft(jueony_editor_native::business_template::drafts::BasicDraft),
     Delete(usize),
     DeleteRecording(usize),
     Rename(usize),
@@ -322,7 +324,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (DRAFT_LETTER | DRAFT_PLAN | DRAFT_RESULTS, 0) => {
-            use jueony_editor_native::business_form::BasicDraft;
+            use jueony_editor_native::business_template::drafts::BasicDraft;
             let kind = match id {
                 DRAFT_LETTER => BasicDraft::OfficialLetter,
                 DRAFT_PLAN => BasicDraft::Plan,
@@ -336,6 +338,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (REPLAY_LEGACY_BODY, 0) => close_with(window, state, MacroLibraryAction::ReplayLegacyBody),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
+        (RECIPE_EXTENSION, 0) => choose_displayed(window, state, id),
         (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK | COPY_FORM_FROM_FILE | COPY_FORM_STORY | REGISTERED_FORM | CELL_VERTICAL_ALIGNMENT_RECORDING, 0) =>
             choose_displayed(window, state, id),
         (NESTED_BOTTOM_CAPTION_END | NESTED_CAPTION_END | RECORD_MASTER_LINE | RUN_MASTER_LINE | RUN_MASTER_LINE_INSTITUTION | RECORD_FIXED_COLUMNS | RUN_FIXED_COLUMNS | RECORD_SECTION_LINE_NUMBERS | RUN_SECTION_LINE_NUMBERS | RECORD_SECTION_TABS | RUN_SECTION_TABS | CELL_BOLD_RECORDING | CELL_CENTER_RECORDING | CELL_LEFT_RECORDING | CELL_RIGHT_RECORDING | RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | REQUEST_MANUAL_MODEL_COLUMNS_REMAP | REQUEST_MANUAL_MODEL_SAVE | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | PNG_PLACEMENT_RECORDING | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_LEFT_COLUMN | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | RECORD_EMPTY_ROW_DELETE | RUN_EMPTY_ROW_DELETE | RENAME | DELETE | DELETE_RECORDING, 0) => choose_displayed(window, state, id),
@@ -429,6 +432,8 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
+    let recipe_extension = unsafe { GetDlgItem(Some(window), RECIPE_EXTENSION.into())? };
+    let _ = unsafe { EnableWindow(recipe_extension, definition.is_some()) };
     for id in [RUN_FINAL_TWO_LINE, EXPORT_FINAL_TWO_LINE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, has_evidence) };
@@ -499,6 +504,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RECORD_PNG_RESIZE => MacroLibraryAction::RecordPngResize(index),
         RUN_PNG_RESIZE => MacroLibraryAction::RunPngResize(index),
         PNG_PLACEMENT_RECORDING => MacroLibraryAction::PngPlacementRecording(index),
+        RECIPE_EXTENSION => MacroLibraryAction::RecipeExtension(index),
         RECORD_PARAGRAPH_STYLE => MacroLibraryAction::RecordParagraphStyle(index),
         RUN_PARAGRAPH_STYLE => MacroLibraryAction::RunParagraphStyle(index),
         RECORD_SIMPLE_ROW => MacroLibraryAction::RecordSimpleRow(index),
@@ -652,8 +658,8 @@ fn native_template() -> Vec<u32> {
         (RUN_RECTANGLE_AXIS, BUTTON, [278, 463, 92, 18], TAB, "사각형 기록 실행"),
         (RECORD_SIMPLE_ROW, BUTTON, [278, 486, 92, 18], TAB, "표 빈 행 기록"),
         (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),
-        (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "본문·정렬 기록 내보내기"),
-        (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "본문·정렬 기록 가져오기"),
+        (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "반복 작업 기록 내보내기"),
+        (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "반복 작업 기록 가져오기"),
         (REPLAY_LEGACY_BODY, BUTTON, [278, 532, 92, 18], TAB, "레거시 본문 재생"),
         (REQUEST_MANUAL_MODEL_SAVE, BUTTON, [278, 555, 92, 18], TAB, "AI 재생과 기록 저장"),
         (REQUEST_MANUAL_MODEL, BUTTON, [12, 555, 124, 18], TAB, "업무 기록 AI 요청"),
@@ -680,6 +686,7 @@ fn native_template() -> Vec<u32> {
         (CELL_RIGHT_RECORDING, BUTTON, [191, 693, 84, 18], TAB, "셀 가로 오른쪽"),
         (CELL_VERTICAL_ALIGNMENT_RECORDING, BUTTON, [279, 693, 91, 18], TAB, "셀 세로 정렬 기록·실행"),
         (PNG_PLACEMENT_RECORDING, BUTTON, [12, 716, 124, 18], TAB, "PNG 배치 기록·실행"),
+        (RECIPE_EXTENSION, BUTTON, [145, 716, 124, 18], TAB, "구역·쪽·표·개체 기록·실행"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

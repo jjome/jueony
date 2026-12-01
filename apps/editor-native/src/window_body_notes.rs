@@ -1,0 +1,114 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn add_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        if !self.active_document_allows_cell_edit() {
+            return;
+        }
+        let result = self.preview.borrow_mut().add_note(kind);
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        match result {
+            Ok(()) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, format!("현재 본문 위치에 {name}를 넣을 수 없습니다. 본문 캐럿 위치와 문단 스타일을 확인하세요.")),
+        }
+    }
+
+    pub(super) fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let result = self.preview.borrow_mut().move_between_notes(kind, forward);
+        match result {
+            Ok(true) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {
+                let boundary = if forward { "마지막" } else { "첫" };
+                self.set_notice(hwnd, format!("{boundary} {name}입니다."));
+            }
+            Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
+        }
+    }
+
+    pub(super) fn view_body_endnote(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote);
+        let text = match captured {
+            Ok(Some((_, _, text))) => text,
+            Ok(None) => return self.set_notice(hwnd, "볼 본문 미주 표시 위치에 캐럿을 놓으세요."),
+            Err(_) => return self.set_notice(hwnd, "현재 위치의 미주를 하나로 확인할 수 없습니다."),
+        };
+        let result = crate::story_dialog::inspect_text(
+            hwnd, "본문 미주 첫 문단 보기", "캐럿 위치의 본문 미주", &text,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if result.is_err() {
+            self.set_notice(hwnd, "본문 미주 보기 창을 열 수 없습니다.");
+        }
+    }
+
+    pub(super) fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        // With a body text box selected, the footnote command opens that box's footnote.
+        if kind == BodyNoteKind::Footnote && self.show_text_box_footnote(hwnd) {
+            return;
+        }
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let tab = self.active_document_tab();
+        if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 본문 미주를 편집할 수 없습니다.");
+        }
+        let captured = self.preview.borrow().body_note_for_edit(kind);
+        let (version, address, original) = match captured {
+            Ok(Some(captured)) => captured,
+            Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
+            Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
+        };
+        use crate::preview::ReadOnlyFootnoteDialog;
+        let view = self.preview.borrow().read_only_footnote_dialog_text(version, address);
+        match view {
+            Some(ReadOnlyFootnoteDialog::Two(text)) => return self.view_paragraph_footnote::<2>(hwnd, version, address, &text),
+            Some(ReadOnlyFootnoteDialog::Three(text)) => return self.view_paragraph_footnote::<3>(hwnd, version, address, &text),
+            Some(ReadOnlyFootnoteDialog::Four(text)) => return self.view_paragraph_footnote::<4>(hwnd, version, address, &text),
+            Some(ReadOnlyFootnoteDialog::Extended(text)) => return self.view_paragraph_footnote::<0>(hwnd, version, address, &text),
+            None => {}
+        }
+        if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
+        }
+        let opened = self.open_body_note_view(version, address);
+        let edited = crate::story_dialog::edit_tracked_single_line(
+            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+            opened.as_ref().map(|view| view.range),
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let (edited, range) = match edited {
+            Ok(result) => result,
+            Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
+        };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, format!("본문 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
+        }
+        if let (Some(opened), Some(range)) = (opened, range) {
+            self.persist_body_note_view(opened, version, address, range);
+        }
+        let Some(edited) = edited else { return };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, format!("보호된 문서에서는 본문 {name}를 편집할 수 없습니다."));
+        }
+        let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+}

@@ -12,6 +12,72 @@ mod reference_review_dialog;
 mod reference_selection_dialog;
 #[path = "../src/story_dialog.rs"]
 mod story_dialog;
+// `clipboard.rs` and `story_dialog.rs` refer to these crate-root modules of the editor binary.
+#[path = "../src/picture_input.rs"]
+mod picture_input;
+
+// `story_dialog.rs` only needs the COM apartment guard from `file_dialog.rs`. That file has nested
+// modules that do not resolve under `#[path]`, so this mirrors its `DialogApartment` exactly.
+mod file_dialog {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+
+    pub(crate) struct DialogApartment;
+
+    impl DialogApartment {
+        pub(crate) fn enter() -> windows::core::Result<Self> {
+            // Both successful initialization and an existing STA require a matching CoUninitialize.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()? };
+            Ok(Self)
+        }
+    }
+
+    impl Drop for DialogApartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+// `reference_selection_dialog.rs` reopens the workspace store through the editor's workspace
+// session. That module needs the editor's profile layer, so this mirrors `store_at` exactly.
+mod workspace_session {
+    #[allow(dead_code)]
+    pub(crate) struct WorkspaceSession;
+
+    impl WorkspaceSession {
+        pub(crate) fn store_at(
+            directory: &std::path::Path,
+        ) -> Result<jueony_editor_native::workspaces::WorkspaceStore, jueony_editor_native::workspaces::WorkspaceStoreError> {
+            jueony_editor_native::workspaces::WorkspaceStore::open(directory)
+        }
+    }
+}
+
+// `story_dialog.rs` runs its owned-focus tests on an isolated desktop through `crate::window`.
+// This is the same desktop setup as `window_tabs_test::on_test_desktop`, without the window shell.
+#[cfg(feature = "native-isolated-desktop-tests")]
+mod window {
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::core::PCWSTR;
+
+    pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+            mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        let (address, result) = std::thread::spawn(move || {
+            let name: Vec<_> = format!("Jueony-{label}-{}", std::process::id()).encode_utf16().chain([0]).collect();
+            // Read and write desktop objects and allow test windows and menus.
+            let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
+            assert!(!desktop.is_invalid(), "{}", windows::core::Error::from_thread());
+            (desktop.0.addr(), std::panic::catch_unwind(|| exercise(desktop.0.addr())))
+        }).join().unwrap();
+        let close = unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.ok();
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        close.expect("CloseDesktop must release the isolated test handle");
+    }
+}
 
 use std::{fs, path::Path};
 

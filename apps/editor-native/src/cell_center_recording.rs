@@ -40,6 +40,15 @@ impl CellSideAlignmentChange {
         matches!(self.alignment, ParagraphAlignment::Left | ParagraphAlignment::Right)
             && self.source.valid_for(self.alignment)
     }
+
+    #[cfg(windows)]
+    pub(super) fn exchange_label(&self) -> Option<&'static str> {
+        match self.alignment {
+            ParagraphAlignment::Left => Some("표 셀 왼쪽 정렬"),
+            ParagraphAlignment::Right => Some("표 셀 오른쪽 정렬"),
+            _ => None,
+        }
+    }
 }
 
 pub struct CellAlignmentProposal {
@@ -140,7 +149,10 @@ impl DocumentMacro {
 #[test]
 fn n038_cell_center_recording_replays_only_the_reviewed_cell_in_both_formats() {
     use super::CellCenterProposal;
-    use crate::{CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition, open};
+    use crate::{
+        CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition, macro_store::MacroStore, open,
+        workspaces::{WorkspaceCommand, WorkspaceStore},
+    };
 
     let mut seed = open();
     let blank = seed.create_document().unwrap();
@@ -155,6 +167,13 @@ fn n038_cell_center_recording_replays_only_the_reviewed_cell_in_both_formats() {
         version: initial, range: CellTextRange { paragraph: neighbor, bytes: 0..0 }, replacement: "이웃",
     }).unwrap().version;
     let scratch = tempfile::tempdir().unwrap();
+    let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "셀 정렬 교환" }).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let receiver_path = scratch.path().join("receiver");
+    std::fs::create_dir(&receiver_path).unwrap();
+    let sender = MacroStore::open(scratch.path()).unwrap();
+    let receiver = MacroStore::open(&receiver_path).unwrap();
     for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let source = scratch.path().join(format!("source.{extension}"));
         let bytes = seed.encode_document(initial, format).unwrap();
@@ -187,6 +206,51 @@ fn n038_cell_center_recording_replays_only_the_reviewed_cell_in_both_formats() {
         let undone = editor.undo(edited).unwrap();
         assert_eq!(editor.cell_alignment(undone, target), Ok(before));
         assert!(editor.undo(undone).is_err());
+
+        let exchange = |suffix, recipe: &DocumentMacro, label| {
+            let name = format!("{extension}-{suffix}");
+            let json = scratch.path().join(format!("{name}.json"));
+            sender.save_recording(workspace, &name, recipe).unwrap();
+            let definition = receiver.save(workspace, &name, "전", "후").unwrap();
+            sender.export_manual_recording(workspace, &name, recipe, &json).unwrap();
+            let reviewed = MacroStore::preview_manual_import(&json, workspace).unwrap();
+            assert_eq!(reviewed.label(), label);
+            receiver.import_manual_recording_for_reviewed_definition(&json, workspace, &reviewed, &definition).unwrap();
+            let loaded = receiver.load_recording(workspace, &name).unwrap().unwrap();
+            assert_eq!(&loaded, recipe);
+            loaded
+        };
+        let recipe = exchange("center", &recipe, "표 셀 가운데 정렬");
+
+        let mut aligned = open();
+        for (alignment, suffix, label) in [
+            (ParagraphAlignment::Left, "left", "표 셀 왼쪽 정렬"),
+            (ParagraphAlignment::Right, "right", "표 셀 오른쪽 정렬"),
+        ] {
+            let current = aligned.open_document(&bytes).unwrap();
+            let version = if before == alignment {
+                aligned.set_cell_alignment(current, target, ParagraphAlignment::Center).unwrap()
+            } else {
+                current
+            };
+            let input = aligned.encode_document(version, format).unwrap();
+            let version = aligned.open_document(&input).unwrap();
+            let mut side = None;
+            let proposal = CellAlignmentProposal::preview_alignment(&aligned, version, target, format, alignment, None).unwrap();
+            let changed = proposal.apply_confirmed(&mut aligned, version, target, format, Some(|recipe: &DocumentMacro| {
+                side = Some(recipe.clone());
+                Ok::<(), ()>(())
+            })).unwrap().unwrap();
+            assert_eq!(aligned.cell_alignment(changed, target), Ok(alignment));
+            let loaded = exchange(suffix, &side.unwrap(), label);
+            let prior = aligned.open_document(&input).unwrap();
+            assert!(loaded.preview_recorded_cell_alignment(&aligned, prior, neighbor, format).is_err());
+            let reviewed = loaded.preview_recorded_cell_alignment(&aligned, prior, target, format).unwrap();
+            let replayed = reviewed.apply_confirmed(&mut aligned, prior, target, format,
+                None::<fn(&DocumentMacro) -> Result<(), ()>>).unwrap().unwrap();
+            assert_eq!(aligned.cell_alignment(replayed, target), Ok(alignment));
+            assert_eq!(aligned.cell_alignment(replayed, neighbor), Ok(unchanged));
+        }
 
         let mut replay = open();
         let current = replay.open_document(&bytes).unwrap();

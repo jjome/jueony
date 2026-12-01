@@ -198,4 +198,47 @@ mod tests {
         assert!(matches!(reviewed.save(&target, "approval"), Err(PdfCopyError::SaveCopy(_))));
         assert_eq!(fs::read(target).unwrap(), original);
     }
+
+    /// G129: PDF pages keep their order, each source page starts a new output page, and the copy
+    /// uses the default paper in one section — PDF page geometry is a disclosed loss, because the
+    /// text extractor returns no page sizes.
+    #[test]
+    fn g129_pdf_copy_keeps_page_order_on_disclosed_default_paper() {
+        use crate::{DocumentError, PageOrientation, Paragraph};
+        assert!(LOSSES.iter().any(|loss| loss.starts_with("Original geometry")));
+        assert!(LOSSES.iter().any(|loss| loss.contains("reading order")));
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("ordered.hwpx");
+        let pages = [["첫 쪽 가", "첫 쪽 나"], ["둘째 쪽 다", "둘째 쪽 라"], ["셋째 쪽 마", "셋째 쪽 바"]];
+        let reviewed = Reviewed {
+            source_hash: "source".into(), plan_hash: "approval".into(),
+            pages: pages.iter().map(|lines| lines.iter().map(|line| (*line).to_owned()).collect()).collect(),
+            empty_pages: Vec::new(),
+        };
+        reviewed.save(&target, "approval").unwrap();
+
+        let defaults = {
+            let mut blank = open();
+            let version = blank.create_document().unwrap();
+            blank.section_page_setup(version, 0).unwrap()
+        };
+        let mut editor = open();
+        let version = editor.open_file(target).unwrap();
+        assert_eq!(editor.section_page_setup(version, 0).unwrap(), defaults);
+        assert_eq!(defaults.orientation, PageOrientation::Portrait);
+        assert_eq!(editor.section_page_setup(version, 1), Err(DocumentError::InvalidRange));
+        // Lines follow the extraction order across the page starts.
+        let lines: Vec<String> = (0..)
+            .map_while(|index| editor.paragraph(version, Paragraph { section: 0, index }).ok().map(str::to_owned))
+            .filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, pages.concat());
+        let layout = editor.page_layout(version, 0..3).unwrap();
+        assert_eq!(layout.total_pages, 3);
+        for (index, page) in layout.pages.iter().enumerate() {
+            let text = page.text.iter().map(|run| run.text.as_str()).collect::<String>();
+            assert!(text.contains(pages[index][0]) && text.contains(pages[index][1]), "page {index}: {text}");
+            assert!((page.size.width - f64::from(defaults.paper_width.0) / 75.0).abs() < 0.05, "page {index}");
+            assert!((page.size.height - f64::from(defaults.paper_height.0) / 75.0).abs() < 0.05, "page {index}");
+        }
+    }
 }

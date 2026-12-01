@@ -5,7 +5,7 @@ use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
-use crate::model_dialog::confirm_agent_edit;
+use crate::model_dialog::confirm_structured_agent_edit;
 use jueony_editor_native::TableDateStep;
 use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
@@ -15,6 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, WM_APP};
 
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
+/// G048: the notice when the column width Agent is asked on an HWP document.
+pub(super) const AGENT_COLUMN_WIDTH_HWPX_ONLY: &str = "열 너비(mm) 제안은 HWPX 문서의 표에서만 사용할 수 있습니다.";
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedRowWorkspace(Option<(
@@ -22,6 +24,12 @@ pub(crate) struct RepeatedRowWorkspace(Option<(
 )>);
 
 impl RepeatedRowWorkspace {
+    /// A document outside every workspace, for review tests that run without a window.
+    #[cfg(test)]
+    pub(crate) fn unbound() -> Self {
+        Self(None)
+    }
+
     fn from_store(store: Option<&jueony_editor_native::workspaces::WorkspaceStore>) -> Self {
         Self(store.map(|store| {
             (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())
@@ -84,7 +92,8 @@ impl WindowState {
             let selection = self.preview.borrow().agent_date_fill_selection()
                 .ok_or("날짜 기준 셀이 있는 행·열이나 직사각형 범위를 선택하세요.")?;
             let Some(input) = crate::story_dialog::edit_single_line(
-                hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년, 3 = 한 주. 간격과 날짜는 전송되지 않습니다.", "1",
+                hwnd, "AI 표 날짜 채우기 간격",
+                "1 = 하루, 2 = 1년, 3 = 한 주. 직접 입력: 일 -2, 월 2, 년 3. 간격과 날짜는 전송되지 않습니다.", "1",
             ).map_err(|error| error.to_string())? else { return Ok(None); };
             if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace)
                 || self.preview.borrow().agent_date_fill_selection() != Some(selection)
@@ -95,10 +104,23 @@ impl WindowState {
                 "1" => TableDateStep::Days(1),
                 "2" => TableDateStep::Years(1),
                 "3" => TableDateStep::Days(7),
-                _ => return Err("하루는 1, 1년은 2, 한 주는 3을 입력하세요.".into()),
+                value => {
+                    let mut parts = value.split_ascii_whitespace();
+                    let (Some(unit), Some(count), None) = (parts.next(), parts.next(), parts.next()) else {
+                        return Err("1, 2, 3 또는 단위와 0이 아닌 정수를 입력하세요. 예: 월 -2".into());
+                    };
+                    let count = count.parse::<i32>().ok().filter(|count| *count != 0)
+                        .ok_or("날짜 간격은 0이 아닌 정수여야 합니다.")?;
+                    match unit {
+                        "일" => TableDateStep::Days(count),
+                        "월" => TableDateStep::Months(count),
+                        "년" => TableDateStep::Years(count),
+                        _ => return Err("날짜 간격 단위로 일, 월, 년 중 하나를 입력하세요.".into()),
+                    }
+                }
             }
         };
-        self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step)
+        self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step, month_shortcut)
             .map(Some).map_err(|error| error.to_string())
     }
 
@@ -280,6 +302,32 @@ impl WindowState {
         preview.prepare_agent_cell_width(width).map(Some).map_err(|error| error.to_string())
     }
 
+    /// G048: the new width of the selected cell's column is entered locally, parsed as the size
+    /// dialog parses it, and the cell is captured only afterwards; nothing is sent before both pass.
+    pub(super) fn capture_agent_column_width_geometry(&self, hwnd: HWND) -> Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        if !self.active_document_allows_cell_edit() {
+            return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        // The Agent changes HWPX column widths only, so an HWP document is refused before the entry.
+        if self.preview.borrow().preferred_format() != jueony_editor_native::DocumentFormat::Hwpx {
+            return Err(AGENT_COLUMN_WIDTH_HWPX_ONLY.into());
+        }
+        let (target, _) = self.preview.borrow().table_cell_size_target().ok_or("본문 표 셀 하나를 선택하세요.")?;
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 열 너비(mm) 제안", "선택한 열의 새 너비(mm)를 입력하세요.", "");
+        let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
+        let width = crate::page_setup_dialog::parse_mm(&value).filter(|width| width.0 > 0)
+            .ok_or("유효한 열 너비(mm)를 입력하세요.")?;
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
+        }
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        preview.capture_agent_column_width(tab.get(), width)
+            .map(|captured| Some(crate::model_job::OpenAiEditRequest::TableGeometry(tab.get(), captured)))
+            .map_err(|error| error.to_string())
+    }
+
     pub(super) fn capture_agent_row_height_request(&self, hwnd: HWND) -> Result<Option<crate::preview::table_cell_size::PreparedRowHeight>, String> {
         let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
         if !self.active_document_allows_cell_edit() {
@@ -306,15 +354,20 @@ impl WindowState {
             return Err("HWPX 일반 본문 표의 셀 하나를 선택하세요.".into());
         }
         let (target, _) = self.preview.borrow().table_cell_padding_target().ok_or("HWPX 일반 본문 표의 셀 하나를 선택하세요.")?;
-        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안", "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm).", "");
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안",
+            "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm). 비워 두면 표 기본값으로 되돌립니다.", "");
         let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
-        let units = super::window_table_cell_padding::parse_padding(&value).flatten().ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
+        // An empty value returns the cell to the table default, as in the manual dialog (G045).
+        let units = super::window_table_cell_padding::parse_padding(&value).ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
         if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
         let preview = self.preview.borrow();
         preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
-        preview.prepare_agent_cell_padding(units).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
+        match units {
+            Some(units) => preview.prepare_agent_cell_padding(units),
+            None => preview.prepare_agent_cell_padding_reset(),
+        }.map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
     }
 
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
@@ -329,12 +382,46 @@ impl WindowState {
     }
 
     pub(super) fn confirm_prepared_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow) {
+        self.confirm_simple_row(hwnd, prepared, false);
+    }
+
+    pub(super) fn run_local_reviewed_row_insert(
+        &self, hwnd: HWND, insertion: crate::agent_review::agent_simple_row::RowInsertion,
+    ) {
+        use crate::agent_review::agent_simple_row::RowInsertion;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 행을 추가할 수 없습니다.");
+        }
+        let Some((tab, workspace)) = self.active_document_tab().zip(self.repeated_row_workspace().ok()) else {
+            return self.set_notice(hwnd, "업무와 문서 탭을 확인하세요.");
+        };
+        let prepared = self.preview.borrow().prepare_agent_simple_row(Some(tab), insertion);
+        match prepared {
+            Ok(prepared) if insertion == RowInsertion::AfterLastRepeatedTitleRow
+                && !prepared.review.inserts_trailing_title() =>
+            {
+                self.set_notice(hwnd, "마지막 반복 제목 뒤에 추가하려면 첫 본문 행에서 셀을 선택하세요.");
+            }
+            Ok(mut prepared) => {
+                prepared.repeated_workspace = Some(workspace);
+                self.confirm_simple_row(hwnd, prepared, true);
+            }
+            Err(_) if insertion == RowInsertion::AfterLastRepeatedTitleRow =>
+                self.set_notice(hwnd, "반복 제목 뒤에 빈 제목 행을 추가할 수 있는 첫 본문 셀을 선택하세요."),
+            Err(_) => self.set_notice(hwnd, "행을 추가할 수 있는 세로 병합 경계의 오른쪽 셀을 선택하세요."),
+        }
+    }
+
+    fn confirm_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow, local: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.simple_row_target_is_current(&prepared) {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_row(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_simple_row(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -353,7 +440,12 @@ impl WindowState {
         let before_last_title = prepared.review.inserts_before_last_title();
         let trailing_title = prepared.review.inserts_trailing_title();
         self.run_edit_key(hwnd, |preview| {
-            match preview.apply_agent_simple_row(prepared) {
+            let applied = if local && trailing_title {
+                preview.apply_local_trailing_title_row(prepared)
+            } else {
+                preview.apply_agent_simple_row(prepared)
+            };
+            match applied {
                 Ok(_) if before_last_title => preview.show_notice("마지막 제목 행 바로 앞에 빈 제목 행을 추가했습니다."),
                 Ok(_) if trailing_title => preview.show_notice("마지막 제목과 첫 본문 사이에 빈 제목 행을 추가했습니다."),
                 Ok(_) if title => preview.show_notice("반복 제목 맨 위에 빈 제목 행을 추가했습니다."),
@@ -376,6 +468,35 @@ impl WindowState {
     }
 
     pub(super) fn confirm_prepared_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete) {
+        self.confirm_empty_row_delete(hwnd, prepared, false);
+    }
+
+    pub(super) fn run_local_reviewed_row_delete(
+        &self, hwnd: HWND, kind: crate::agent_review::agent_empty_row_delete::RowDeletion,
+    ) {
+        use crate::agent_review::agent_empty_row_delete::RowDeletion;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 행을 삭제할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let workspace = match self.repeated_row_workspace() {
+            Ok(workspace) => workspace,
+            Err(_) => return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다."),
+        };
+        let prepared = self.preview.borrow().prepare_agent_empty_row_delete(tab, Some(workspace), kind);
+        match prepared {
+            Ok(prepared) => self.confirm_empty_row_delete(hwnd, prepared, true),
+            Err(_) if kind == RowDeletion::LastTitle =>
+                self.set_notice(hwnd, "지원되는 표의 마지막 빈 반복 제목 행에서 셀을 선택하세요."),
+            Err(_) => self.set_notice(hwnd, "지원되는 세로 병합 표의 오른쪽 가운데 빈 셀을 선택하세요."),
+        }
+    }
+
+    fn confirm_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete, local: bool) {
         use crate::agent_review::agent_empty_row_delete::RowDeletion;
         if self.file_prompt.get() || self.tsf_is_composing() || !self.empty_row_delete_target_is_current(&prepared) {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
@@ -384,7 +505,8 @@ impl WindowState {
         self.file_prompt.set(true);
         let kind = prepared.review.kind();
         let repeated = kind == RowDeletion::RepeatedBody;
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind);
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after, kind, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -418,7 +540,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_empty_column_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_empty_column_delete(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -458,7 +581,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_column(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_simple_column(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -495,7 +619,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_width(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_width(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -526,7 +650,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_row_height(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_row_height(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -558,7 +682,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -660,7 +784,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -692,7 +816,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -761,7 +885,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -823,7 +947,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -857,7 +981,7 @@ impl WindowState {
         };
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -954,8 +1078,11 @@ impl WindowState {
             if !current {
                 return Err("검토 대상 문서 또는 선택 범위가 바뀌었습니다.".into());
             }
+            use crate::review_structure::{StructureKind, StructureSource};
+            let source = review.structure_units()
+                .map_or_else(|| StructureSource::from(StructureKind::Paragraph), StructureSource::Typed);
             if !crate::model_dialog::inspect_agent_candidate(
-                hwnd, index + 1, candidates.len(), &comparison.before, &comparison.after,
+                hwnd, index + 1, candidates.len(), source, &comparison.before, &comparison.after,
             ).map_err(|error| error.to_string())? || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
                 return Ok(None);
             }
@@ -1068,6 +1195,49 @@ impl WindowState {
             .map(Some).map_err(|error| error.to_string())
     }
 
+    /// N005: seals the selected plain body cell without a grid, then takes the short instruction
+    /// the model chooses rows and columns from. Only the instruction is sent with the fixed prompt.
+    pub(super) fn capture_agent_chosen_subdivision_request(
+        &self, hwnd: HWND,
+    ) -> Result<Option<(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, String)>, String> {
+        use crate::agent_review::agent_cell_subdivision::{CHOSEN_GRID_INSTRUCTION_CHARS, chosen_grid_prompt};
+        let scope = self.subdivision_thirds_scope().ok_or("편집 가능한 문서 탭에서 셀을 선택하세요.")?;
+        let selection = self.preview.borrow().capture_agent_chosen_subdivision(scope.clone())
+            .map_err(|error| error.to_string())?;
+        let label = format!(
+            "선택한 셀을 어떻게 나눌지 한 줄로 적으세요 (최대 {CHOSEN_GRID_INSTRUCTION_CHARS}자, 예: 세 항목을 두 줄로). \
+             모델이 각 축 1~8의 행·열을 제안하며 이 지시만 전송합니다."
+        );
+        let input = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 격자 분할 제안", &label, "")
+            .map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let prompt = chosen_grid_prompt(&input)
+            .ok_or_else(|| format!("분할 지시는 1~{CHOSEN_GRID_INSTRUCTION_CHARS}자의 한 줄 문구로 입력하세요."))?;
+        if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
+            return Err("검토하던 문서나 업무가 바뀌었습니다.".into());
+        }
+        self.preview.borrow().verify_agent_subdivision_selection(&selection).map_err(|error| error.to_string())?;
+        Ok(Some((selection, prompt)))
+    }
+
+    /// N005: the model's grid for the sealed cell goes through the same dry run, review, approval
+    /// and apply as the fixed grids. A grid outside the shared gate leaves the document unchanged.
+    pub(super) fn review_agent_chosen_subdivision(
+        &self, hwnd: HWND, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection,
+        rows: u16, columns: u16,
+    ) {
+        if selection.scope() != self.subdivision_thirds_scope().as_ref() {
+            return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
+        }
+        let prepared = self.preview.borrow().prepare_agent_chosen_subdivision(selection, rows, columns);
+        match prepared {
+            Ok(target) => self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }])),
+            Err(crate::agent_review::AgentEditError::InvalidRange) => self.set_notice(hwnd,
+                format!("모델이 지원하지 않는 {rows}행 × {columns}열 분할을 제안해 문서를 바꾸지 않았습니다.")),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
     pub(super) fn review_agent_subdivision(
         &self, hwnd: HWND, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,
@@ -1143,7 +1313,7 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
-    pub(super) fn capture_agent_next_style(
+    pub(super) fn choose_next_style_review(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::next_paragraph_style::NextStyleReview>, String> {
         let scope = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
@@ -1239,7 +1409,7 @@ impl WindowState {
         use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1";
+        let label = "1~9 서식 · 10 배경색/없음 · 11 왼쪽 탭 mm · 12 실선색/없음 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
@@ -1273,17 +1443,30 @@ impl WindowState {
             return preview.prepare_paragraph_tabs_review(scope, tabs)
                 .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
         }
+        if option == Some("14") {
+            // A017: the whole tab setting in the manual paragraph-tab format, so user stops
+            // of every alignment and leader, several stops, or none (clearing) can be proposed.
+            let tabs = input.trim_start().strip_prefix("14").and_then(super::window_paragraph_tabs::parse_tabs)
+                .ok_or("탭 목록은 14 자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0 형식으로 입력하세요. 사용자 탭을 지우려면 위치 없이 자동 탭만 입력하세요.")?;
+            return preview.prepare_paragraph_tabs_review(scope, tabs)
+                .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
+        }
         let decoration = match option {
             Some("10") => Some(ParagraphDecoration::Background),
             Some("12") => Some(ParagraphDecoration::Border),
             _ => None,
         };
         if let Some(kind) = decoration {
-            let color = fields.next().and_then(|color| super::parse_solid_background(color).ok().flatten())
-                .filter(|_| fields.next().is_none())
-                .ok_or("배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB로 입력하세요.")?;
-            return preview.prepare_paragraph_decoration_review(scope, kind, color)
-                .map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
+            const DECORATION_INPUT: &str = "배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB, 지우기는 10 없음 또는 12 없음으로 입력하세요.";
+            let value = fields.next().filter(|_| fields.next().is_none()).ok_or(DECORATION_INPUT)?;
+            // A016: "없음" proposes removing the background or the border.
+            let review = if value == "없음" {
+                preview.prepare_paragraph_decoration_clear_review(scope, kind)
+            } else {
+                let color = super::parse_solid_background(value).ok().flatten().ok_or(DECORATION_INPUT)?;
+                preview.prepare_paragraph_decoration_review(scope, kind, color)
+            };
+            return review.map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
         }
         let choice = ParagraphFormatChoice::from_input(&input)
             .ok_or("1/2/3 정렬, 4 뒤6pt, 5/6/7 앞/뒤/첫줄 pt, 8 좌우 pt, 9 줄 간격 100~300%를 입력하세요.")?;
@@ -1449,7 +1632,8 @@ impl WindowState {
             }
         };
         let original_focus = unsafe { GetFocus() };
-        let accepted = confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(
+            hwnd, self.model_session.review_outline(id), &comparison.before, &comparison.after);
         let declined = matches!(&accepted, Ok(false));
         restore_review_focus(hwnd, original_focus);
 
@@ -1536,6 +1720,7 @@ impl WindowState {
             };
             directory.and_then(|directory| directory.existing()).map_err(|error| error.to_string())
         });
+        let agent_loop = self.agent_loop_review_outcome(id, &application);
         use jueony_editor_native::workspaces::ActivityEditOutcome;
         let outcome = match &application {
             ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError
@@ -1581,6 +1766,9 @@ impl WindowState {
         }
         if let Some(outcome) = outcome {
             self.finish_candidate_activity(hwnd, None, Some(id), outcome);
+        }
+        if let Some(agent_loop) = agent_loop {
+            self.resume_agent_loop(hwnd, agent_loop);
         }
     }
 }

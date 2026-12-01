@@ -21,6 +21,10 @@ mod paragraph_tabs_tests;
 #[path = "agent_edit_controller_paragraph_decoration_test.rs"]
 mod paragraph_decoration_tests;
 
+#[cfg(test)]
+#[path = "agent_edit_controller_strict_port_test.rs"]
+pub(crate) mod strict_port_tests;
+
 pub(crate) enum ReviewDecision {
     Ignored,
     Queue,
@@ -151,6 +155,15 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    /// G047·G048·G049: stages a locally captured HWPX table geometry change after its dry run.
+    pub(crate) fn prepare_table_geometry(
+        &self, preview: &Preview, tab: u64, target: crate::agent_review::agent_table_geometry::TableGeometryTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_table_geometry(tab, target)
+            .map(|(review, text)| (PendingDocumentEdit::TableGeometry(tab, review), text))
+            .map_err(|error| error.to_string()))
+    }
+
     pub(crate) fn prepare_join_tables(
         &self, preview: &Preview, target: crate::agent_review::JoinTablesTarget,
         tab: Option<u64>,
@@ -194,6 +207,8 @@ impl ModelSession {
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
             preview.check_agent_stored_sum(tab, &target).map_err(|error| error.to_string())?;
+            // A proposed expression and format must evaluate on this document before review.
+            let target = preview.bind_agent_formula_proposal(target).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
             Ok((PendingDocumentEdit::StoredSum(target), comparison))
         })
@@ -240,6 +255,30 @@ impl ModelSession {
         })
     }
 
+    /// N006: stages the confirmed nested cell line replacement after rechecking it.
+    pub(crate) fn prepare_nested_cell_text(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        review: crate::preview::nested_table_read::NestedCellTextReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_nested_cell_text(scope, &review).map_err(|error| error.to_string())?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::NestedCellText(review), comparison))
+        })
+    }
+
+    /// G132: stages the confirmed nested merge or split after rechecking it.
+    pub(crate) fn prepare_nested_span(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        review: crate::preview::nested_table_read::NestedSpanReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_nested_span(scope, &review).map_err(|error| error.to_string())?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::NestedSpan(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_table_row_split(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         review: crate::preview::table_cell_size::TableRowSplitReview,
@@ -268,6 +307,17 @@ impl ModelSession {
             preview.check_agent_section_paper(tab, &target).map_err(|error| error.to_string())?;
             let comparison = target.review.comparison();
             Ok((PendingDocumentEdit::SectionPaper(target), comparison))
+        })
+    }
+
+    /// NR-13: stages a section layout change the model proposed for the regular review and single apply.
+    pub(crate) fn prepare_section_layout(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::section_layout::SectionLayoutTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_layout(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.review.comparison();
+            Ok((PendingDocumentEdit::SectionLayout(target), comparison))
         })
     }
 
@@ -308,14 +358,7 @@ impl ModelSession {
             if tab != original_tab || !preview.check_agent_solid_background(&target) {
                 return Err("확인한 단색 배경 구역이나 문서가 바뀌었습니다.".into());
             }
-            let change = target.review();
-            let describe = |color: Option<[u8; 3]>| color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
-                .unwrap_or_else(|| "배경 없음".into());
-            let comparison = AgentReviewText {
-                before: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.before)),
-                after: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.after)),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::SolidBackground(original_tab, target), comparison))
         })
     }
@@ -328,22 +371,51 @@ impl ModelSession {
             if tab != original_tab || !preview.check_agent_master_line(&target) {
                 return Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into());
             }
-            let (page, anchor) = target.scope();
-            let (before, after) = target.comparison();
-            let scope = format!(
-                "{}구역 바탕쪽 · 기준 {}쪽 · 본문 {}문단",
-                anchor.section + 1, page + 1, anchor.index + 1,
-            );
-            let describe = |text: Option<&str>| match text {
-                Some(text) => format!("{scope}\n바탕쪽 문구 1개\n{text}"),
-                None => format!("{scope}\n바탕쪽 문구 없음"),
-            };
-            let comparison = AgentReviewText {
-                before: describe(before),
-                after: describe(after),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::MasterLine(original_tab, target), comparison))
+        })
+    }
+
+    /// N012: pins the named style, its link and every linked range, preflights the change on a
+    /// same-format copy and stages it for the regular review and single apply.
+    pub(crate) fn prepare_character_style_definition(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        call: &crate::agent_review::character_style_definition::CharacterStyleDefinitionCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            if scope.0.is_none() {
+                return Err("현재 문서 탭이 없습니다.".to_owned());
+            }
+            let (review, comparison) = preview.review_character_style_definition(scope, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::CharacterStyleDefinition(review), comparison))
+        })
+    }
+
+    /// N011: pins the chosen source style, the source bytes, this document's style list and the
+    /// tab and workspace scope, preflights the import on a same-format copy and stages it for the
+    /// regular review and single apply.
+    pub(crate) fn prepare_style_import(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        source: crate::agent_review::style_import::StyleImportSource,
+        call: &crate::agent_review::style_import::StyleImportCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_style_import(scope, source, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::StyleImport(review), comparison))
+        })
+    }
+
+    /// N013: pins the chosen gallery entry, the workspace, this document's style lists and the tab
+    /// and workspace scope, preflights the import on a same-format copy and stages it for the
+    /// regular review and single apply.
+    pub(crate) fn prepare_gallery_import(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        source: crate::agent_review::gallery_import::GalleryImportSource,
+        call: &crate::agent_review::gallery_import::GalleryImportCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_gallery_import(scope, source, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::GalleryImport(review), comparison))
         })
     }
 
@@ -366,24 +438,7 @@ impl ModelSession {
             if tab != original_tab || preview.check_header_footer_alignment_review(&target).is_err() {
                 return Err("확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.".into());
             }
-            use jueony_editor_native::{HeaderFooterKind, ParagraphAlignment};
-            let (section, kind) = target.scope();
-            let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-            let label = |alignment| match alignment {
-                ParagraphAlignment::Justify => "양쪽 정렬",
-                ParagraphAlignment::Left => "왼쪽 정렬",
-                ParagraphAlignment::Right => "오른쪽 정렬",
-                ParagraphAlignment::Center => "가운데 정렬",
-                ParagraphAlignment::Distribute => "배분 정렬",
-                ParagraphAlignment::Split => "나눔 정렬",
-            };
-            let section = section + 1;
-            let (before, after) = target.comparison();
-            let comparison = AgentReviewText {
-                before: format!("구역 {section} · 전체 쪽 {kind} · {}", label(before)),
-                after: format!("구역 {section} · 전체 쪽 {kind} · {}", label(after)),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::HeaderFooterAlignment(original_tab, target), comparison))
         })
     }
@@ -488,16 +543,8 @@ impl ModelSession {
         self.stage_internal_review(|| {
             preview.check_header_footer_bold_review(tab, &target)
                 .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
-            let (section, kind) = target.scope();
-            let kind = match kind { jueony_editor_native::HeaderFooterKind::Header => "머리말", jueony_editor_native::HeaderFooterKind::Footer => "꼬리말" };
-            let label = |bold| if bold { "굵게" } else { "보통" };
-            let (before, after) = target.comparison();
-            let scope = format!("구역 {} · 전체 쪽 {kind}", section + 1);
-            Ok((PendingDocumentEdit::HeaderFooterBold(target), AgentReviewText {
-                before: format!("{scope} · {}", label(before)),
-                after: format!("{scope} · {}", label(after)),
-                changed: 1,
-            }))
+            let comparison = target.review_text();
+            Ok((PendingDocumentEdit::HeaderFooterBold(target), comparison))
         })
     }
 
@@ -630,15 +677,7 @@ impl ModelSession {
         self.stage_internal_review(|| {
             preview.check_header_footer_text_review(tab, &target)
                 .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
-            let (section, kind) = target.scope();
-            let kind = match kind { jueony_editor_native::HeaderFooterKind::Header => "머리말", jueony_editor_native::HeaderFooterKind::Footer => "꼬리말" };
-            let (before, after) = target.comparison();
-            let scope = format!("구역 {} · 전체 쪽 {kind}", section + 1);
-            let comparison = AgentReviewText {
-                before: format!("{scope}\n{before}"),
-                after: format!("{scope}\n{after}"),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::HeaderFooterText(target), comparison))
         })
     }
@@ -756,6 +795,14 @@ impl ModelSession {
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }
+            PendingDocumentEdit::TableGeometry(captured, review) => {
+                if tab != Some(captured) {
+                    Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_table_geometry(captured, review.approve())
+                        .map(|()| true).map_err(|error| error.to_string())
+                }
+            }
             PendingDocumentEdit::TablePageBreak(captured, review) => {
                 if tab != Some(captured) {
                     Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
@@ -821,12 +868,20 @@ impl ModelSession {
             PendingDocumentEdit::PositionedNestedCaption(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string())
             }),
+            PendingDocumentEdit::NestedCellText(review) => next_style_scope().and_then(|scope| {
+                preview.apply_agent_nested_cell_text(scope, review).map_err(|error| error.to_string())
+            }),
+            PendingDocumentEdit::NestedSpan(review) => next_style_scope().and_then(|scope| {
+                preview.apply_agent_nested_span(scope, review).map_err(|error| error.to_string())
+            }),
             PendingDocumentEdit::TableRowSplit(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_table_row_split(scope, review).map_err(|error| error.to_string())
             }),
             PendingDocumentEdit::SectionColumns(review) => preview.apply_agent_section_columns(tab, review)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionPaper(target) => preview.apply_agent_section_paper(tab, target)
+                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SectionLayout(target) => preview.apply_agent_section_layout(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionBreak(target) => preview.apply_agent_section_break(tab, target)
                 .map_err(|error| error.to_string()),
@@ -885,6 +940,16 @@ impl ModelSession {
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_reviewed_style_rename(tab, target.approve_fixed()).map_err(|error| error.to_string()))
+                .map(|()| true),
+            // N012 rechecks the tab and workspace like the other NR-11 reviews.
+            PendingDocumentEdit::CharacterStyleDefinition(review) => next_style_scope()
+                .and_then(|scope| preview.apply_character_style_definition(scope, review.approve()).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::StyleImport(review) => next_style_scope()
+                .and_then(|scope| preview.apply_style_import(review.approve(), scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::GalleryImport(review) => next_style_scope()
+                .and_then(|scope| preview.apply_gallery_import(review.approve(), scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

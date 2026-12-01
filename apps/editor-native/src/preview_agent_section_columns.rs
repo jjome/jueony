@@ -22,11 +22,34 @@ impl SectionColumnsTarget {
 
 impl SectionColumnsReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let (section, current) = self.target.initial();
-        let label = |(count, gap): (u8, PageLength)| {
-            format!("{section}구역 · {}쪽\n동일 너비 {count}단 · 간격 {} HWPUNIT", self.target.page + 1, gap.0)
-        };
-        AgentReviewText { before: label(current), after: label(self.next), changed: 1 }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The column count and gap of the current section that change, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the count and at the gap when each changes.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let (section, (count, gap)) = self.target.initial();
+        let (next_count, next_gap) = self.next;
+        let location = format!("{section}구역 · {}쪽", self.target.page + 1);
+        let (old_count, new_count) = (format!("동일 너비 {count}단"), format!("동일 너비 {next_count}단"));
+        let (old_gap, new_gap) = (format!("간격 {} HWPUNIT", gap.0), format!("간격 {} HWPUNIT", next_gap.0));
+        let mut text = ReviewTextBuilder::default();
+        text.both(&location).both("\n");
+        if old_count != new_count {
+            text.unit(StructureUnit::replace(StructureKind::Section, &location, &old_count, &new_count));
+        }
+        text.sides(&old_count, &new_count).both(" · ");
+        if old_gap != new_gap {
+            text.unit(StructureUnit::replace(StructureKind::Section, &format!("{location} · 단"), &old_gap, &new_gap));
+        }
+        text.sides(&old_gap, &new_gap);
+        text.finish()
     }
 }
 

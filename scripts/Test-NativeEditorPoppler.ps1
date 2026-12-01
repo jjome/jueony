@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Directory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
-    [string]$PdfFixture
+    [string]$PdfFixture,
+    [switch]$ConfigureSession
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,4 +86,13 @@ if ($PdfFixture) {
         $child.Dispose()
     }
 }
-[pscustomobject]@{ Status = $status; Directory = $root; PdfTextTool = $exe; ManifestSha256 = $digest }
+if ($ConfigureSession) {
+    $env:JUEONY_PDFTOTEXT = $exe
+}
+[pscustomobject]@{
+    Status = $status
+    Directory = $root
+    PdfTextTool = $exe
+    ManifestSha256 = $digest
+    SessionConfigured = $ConfigureSession.IsPresent
+}

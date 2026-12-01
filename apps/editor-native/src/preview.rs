@@ -8,8 +8,52 @@ use jueony_editor_native::macro_replay::manual_model::{
 use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
+#[path = "preview/rectangle_set_view.rs"]
+mod rectangle_set_view;
+#[path = "preview/rectangle_object_mix.rs"]
+mod rectangle_object_mix;
+#[path = "preview/group_child_order.rs"]
+mod group_child_order;
+#[path = "preview/group_draft.rs"]
+mod group_draft;
+#[path = "preview/cell_text_box.rs"]
+mod cell_text_box;
+#[path = "preview/rotated_text_box.rs"]
+mod rotated_text_box;
+#[path = "preview/draft_pages.rs"]
+mod draft_pages;
+#[path = "preview/captioned_text_box.rs"]
+mod captioned_text_box;
+#[path = "preview/deep_group.rs"]
+mod deep_group;
+#[cfg(test)]
+#[path = "preview/equation_properties_test.rs"]
+mod equation_properties_test;
+#[path = "preview/text_box_story_draft.rs"]
+mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
+#[path = "preview/protected_conversion.rs"]
+mod protected_conversion;
+#[cfg(test)]
+#[path = "preview/agent_port_harness_test.rs"]
+mod agent_port_harness_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    /// G068 window tests: the page of the next approved agent section tab change fails to
+    /// render after it was drawn, as an engine failure would, so the change must not be recorded.
+    pub(crate) static FAIL_NEXT_SECTION_TABS_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+#[path = "preview/g068_agent_render_test.rs"]
+mod g068_agent_render_test;
+#[cfg(test)]
+#[path = "preview/g069_agent_section_tabs_test.rs"]
+mod g069_agent_section_tabs_test;
+#[cfg(test)]
+#[path = "preview/g070_agent_terminal_owner_test.rs"]
+mod g070_agent_terminal_owner_test;
+pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -31,11 +75,18 @@ mod selection_read;
 pub(crate) use selection_read::LocalCellReadTarget;
 
 use std::ops::Range;
+use jueony_editor_native::PageRect;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;
 #[path = "preview_format_copy.rs"]
 mod format_copy;
+#[cfg(test)]
+#[path = "preview/g021_paragraph_measure_test.rs"]
+mod g021_paragraph_measure_test;
+#[cfg(test)]
+#[path = "preview/nr12_agent_tests.rs"]
+mod nr12_agent_tests;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};
@@ -47,6 +98,10 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/cell_block_span.rs"]
+mod cell_block_span;
+#[path = "preview/hangul_editing.rs"]
+mod hangul_editing;
 #[path = "preview/body_size.rs"]
 mod body_size;
 #[path = "preview/agent_body_weight.rs"]
@@ -55,6 +110,14 @@ mod agent_body_weight;
 mod agent_body_paragraph_format;
 #[path = "preview/body_style_selection.rs"]
 pub(crate) mod body_style_selection;
+#[path = "preview/nested_table_fill.rs"]
+mod nested_table_fill;
+#[path = "preview/character_style_agent.rs"]
+mod character_style_agent;
+#[path = "preview/style_transfer_agent.rs"]
+mod style_transfer_agent;
+#[path = "preview/agent_multi_range.rs"]
+mod agent_multi_range;
 #[path = "preview/nested_table_read.rs"]
 pub(crate) mod nested_table_read;
 
@@ -98,6 +161,8 @@ use crate::text_store::ParagraphSnapshot;
 pub(crate) mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
+#[path = "preview_table_geometry_agent.rs"]
+mod table_geometry_agent;
 #[path = "preview_table_cell_size.rs"]
 pub(crate) mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;
@@ -151,6 +216,9 @@ struct TextCut {
 mod agent_section_columns;
 pub(crate) use agent_section_columns::SectionColumnsReview;
 
+#[path = "preview_agent_section_layout.rs"]
+mod agent_section_layout;
+
 pub(crate) struct AuditSource {
     editor: Arc<()>,
     file: Option<PathBuf>,
@@ -163,6 +231,7 @@ pub(crate) enum RectangleMacroProposal {
 
 pub struct Preview {
     formatting_owner: Arc<()>,
+    linked_original_name: Option<String>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
     version: DocumentVersion,
@@ -176,13 +245,28 @@ pub struct Preview {
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
     mixed_object_focus: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
-    direct_object_triple: std::cell::Cell<Option<picture_pair_view::DirectObjectTriple>>,
-    pending_direct_object_triple: std::cell::Cell<Option<picture_pair_view::PendingDirectObjectTriple>>,
+    direct_object_triple: std::cell::RefCell<Option<picture_pair_view::DirectObjectTriple>>,
+    pending_direct_object_triple: std::cell::RefCell<Option<picture_pair_view::PendingDirectObjectTriple>>,
     pending_mixed_object_restore: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N015 click order over the page's mixed rectangle, picture and equation set.
+    rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N014 text box in a direct table cell, read and viewed through its cell path.
+    cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
+    /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
+    cell_text_box_draft: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress, DraftTextBoxSelection)>,
+    /// N014 a text box three or more group levels deep, with the click point that hit its line.
+    deep_group_focus: Option<(DocumentVersion, u32, (f64, f64), jueony_editor_native::DeepGroupTextHit)>,
+    /// N015 click points and hits of children in one direct group: text runs of direct and
+    /// one-level nested children, and direct Rectangle children picked by their shape.
+    group_child_order: Option<(DocumentVersion, u32,
+        Vec<((f64, f64), jueony_editor_native::view_preferences::group_child_order::GroupChildHit)>)>,
+    /// N014·G091 the group child edited last, published with unsaved recovery drafts.
+    group_draft: Option<group_draft::GroupDraft>,
+    restored_group_child: Option<(DocumentVersion, u32, jueony_editor_native::PageRect)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
@@ -206,14 +290,20 @@ mod cell_search;
 #[path = "preview_agent_blank_table.rs"]
 mod agent_blank_table;
 
+#[path = "preview_agent_basic_draft.rs"]
+mod agent_basic_draft;
+
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
 mod history_restore;
+#[path = "preview_recipe_extension.rs"]
+pub(crate) mod recipe_extension;
 
 pub(crate) enum ReadOnlyFootnoteDialog {
     Two(String),
     Three(String),
     Four(String),
+    Extended(String),
 }
 
 #[derive(PartialEq, Eq)]
@@ -321,13 +411,15 @@ pub(crate) struct TableFillSelection {
 pub(crate) enum TableFillKind {
     Integers,
     Dates(TableDateStep),
+    /// Copy the first cell's text, or each row's left cell across a rectangle.
+    Copies,
 }
 
 impl TableFillKind {
     fn minimum_distance(self) -> u16 {
         match self {
             Self::Integers => 2,
-            Self::Dates(_) => 1,
+            Self::Dates(_) | Self::Copies => 1,
         }
     }
 }
@@ -355,6 +447,8 @@ pub(crate) struct TableFillPreview {
     editor: Arc<()>,
     selection: TableFillSelection,
     pub(crate) values: Vec<String>,
+    /// The first cell's full path when the block lies inside a nested table.
+    nested: Option<jueony_editor_native::NestedCellAddress>,
 }
 
 pub(crate) enum GradientChange {
@@ -397,6 +491,7 @@ impl Preview {
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
+            linked_original_name: None,
             format_copy_source: None,
             editor,
             version,
@@ -410,13 +505,20 @@ impl Preview {
             picture_focus: None,
             picture_pair_focus: None,
             mixed_object_focus: std::cell::Cell::new(None),
-            direct_object_triple: std::cell::Cell::new(None),
-            pending_direct_object_triple: std::cell::Cell::new(None),
+            direct_object_triple: std::cell::RefCell::new(None),
+            pending_direct_object_triple: std::cell::RefCell::new(None),
             pending_mixed_object_restore: std::cell::Cell::new(None),
             equation_focus: None,
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
+            rectangle_object_mix: None,
+            cell_text_box_focus: None,
+            cell_text_box_draft: None,
+            deep_group_focus: None,
+            group_child_order: None,
+            group_draft: None,
+            restored_group_child: None,
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
@@ -494,6 +596,25 @@ impl Preview {
         self.editor.direct_group_text_view(self.version, page.index, x, y)
     }
 
+    pub(crate) fn replace_group_text_line(
+        &mut self, point: (f64, f64), hit: &jueony_editor_native::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<bool, DocumentError> {
+        if self.content_read_only() || self.page().map(|page| page.index) != Some(0) {
+            return Err(DocumentError::Unsupported);
+        }
+        let (updated, changed) = self.editor.replace_group_text_line(
+            self.version, point, hit, original, replacement, preflight,
+        )?;
+        if updated != self.version {
+            self.refresh_story_page(updated);
+        }
+        if changed && !preflight {
+            self.remember_group_draft(point, group_draft::GroupDraftChild::Direct(hit.clone()), replacement);
+        }
+        Ok(changed)
+    }
+
     pub fn page(&self) -> Option<&DocumentPage> {
         self.page.as_ref()
     }
@@ -506,6 +627,70 @@ impl Preview {
         let page = first_page(&preview.editor, receipt.version)?;
         preview.publish_body_edit(receipt, Ok(page));
         Ok(preview)
+    }
+
+    pub(crate) fn content_read_only(&self) -> bool {
+        self.editor.document_content_read_only(self.version).unwrap_or(true)
+    }
+
+    pub(crate) fn linked_original_name(&self) -> Option<&str> {
+        self.linked_original_name.as_deref()
+    }
+
+    pub(crate) fn new_read_only_reference(bytes: &[u8], name: String) -> Result<Self, DocumentError> {
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_read_only_document(bytes)?;
+        preview.activate_document(version)?;
+        preview.saved_version = Some(version);
+        preview.linked_original_name = Some(name);
+        Ok(preview)
+    }
+
+    pub(crate) fn new_linked_original(
+        snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
+    ) -> Result<(Self, (f32, f32)), DocumentError> {
+        let mut preview = Self::new_read_only_reference(&snapshot.bytes, snapshot.file_name)?;
+        let version = preview.document_version();
+        preview.editor.source_text(version, snapshot.location)?;
+        let caret = match snapshot.location {
+            DocumentSourceLocation::Body(paragraph) => {
+                let position = TextPosition { paragraph, byte: 0 };
+                let caret = preview.editor.caret_rect(version, position)?;
+                preview.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
+                caret
+            }
+            DocumentSourceLocation::Cell(paragraph) => preview.focus_linked_original_cell(paragraph)
+                .ok_or(DocumentError::Unsupported)?,
+        };
+        if preview.page().map(|page| page.index) != Some(caret.page_index) {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        Ok((preview, (caret.x as f32, caret.y as f32)))
+    }
+
+    fn focus_linked_original_cell(&mut self, paragraph: CellParagraph) -> Option<BodyCaretRect> {
+        let version = self.version;
+        let path = CellTablePath::new(paragraph.table, &[]).ok()?;
+        let cell = CellCoordinate { row: paragraph.row, column: paragraph.column };
+        let location = CellViewLocation::Caret { cell, paragraph: paragraph.paragraph.try_into().ok()?, byte: 0 };
+        // Use the exact direct-cell locator from history and the read-only view resolver.
+        let caret = self.editor.cell_caret_rect(version, CellTextPosition { paragraph, byte: 0 }).ok()?;
+        let resolver = self.editor.cell_view_resolver(version).ok()?;
+        let rendered = resolver.caret(&path, location)?;
+        let (page, block) = resolver.block(&path, cell, cell)?;
+        let [bounds] = block.as_slice() else { return None };
+        if page != caret.page_index || rendered.page_index != page
+            || rendered.x != caret.x || rendered.y != caret.y || rendered.height != caret.height
+            || !(bounds.x..bounds.x + bounds.width).contains(&caret.x)
+            || !(bounds.y..bounds.y + bounds.height).contains(&caret.y)
+        {
+            return None;
+        }
+        self.publish_cell_view(CellViewFocus {
+            version, path, location, text_anchor: None, page, caret: Some(rendered),
+            block: Vec::new(), input_field: None,
+        })?;
+        Some(caret)
     }
 
     pub(crate) fn new_reviewed_document_copy(bytes: &[u8], format: DocumentFormat) -> Result<Self, DocumentError> {
@@ -664,6 +849,14 @@ impl Preview {
         )
     }
 
+    pub(crate) fn preview_background_at_selected_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<(usize, jueony_editor_native::macro_replay::SectionBackgroundProposal), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        recording.preview_background_at_selected_section(&self.editor, version, at.paragraph.section)
+    }
+
+    #[cfg(test)]
     pub(crate) fn preview_recorded_background(
         &self, recording: &DocumentMacro,
     ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
@@ -835,13 +1028,13 @@ impl Preview {
 
     pub(crate) fn preview_section_line_numbers_macro(
         &self, captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), request: Result<jueony_editor_native::SectionLineNumbers, &DocumentMacro>,
-    ) -> Result<jueony_editor_native::macro_replay::SectionLineNumbersProposal, ReplayError> {
+    ) -> Result<(usize, jueony_editor_native::macro_replay::SectionLineNumbersProposal), ReplayError> {
         if self.current_section_line_numbers().ok() != Some(captured) {
             return Err(ReplayError::ChangedSectionLineNumbers);
         }
         match request {
-            Ok(settings) => jueony_editor_native::macro_replay::SectionLineNumbersProposal::preview(&self.editor, captured.0, captured.1, settings),
-            Err(recipe) => recipe.preview_recorded_section_line_numbers(&self.editor, captured.0, captured.1),
+            Ok(settings) => jueony_editor_native::macro_replay::SectionLineNumbersProposal::preview(&self.editor, captured.0, captured.1, settings).map(|proposal| (captured.1, proposal)),
+            Err(recipe) => recipe.preview_section_line_numbers_at_selected_section(&self.editor, captured.0, captured.1),
         }
     }
 
@@ -948,11 +1141,33 @@ impl Preview {
     pub(crate) fn apply_agent_section_tabs(
         &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
     ) -> Result<bool, crate::agent_review::AgentEditError> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if FAIL_NEXT_SECTION_TABS_RENDER.replace(false) {
+            return self.apply_agent_section_tabs_with(tab, target, |layout, index| {
+                validate_page(layout, index)?;
+                Err(DocumentError::EngineFailure)
+            });
+        }
+        self.apply_agent_section_tabs_with(tab, target, validate_page)
+    }
+
+    /// G068: the approved spacing is recorded only together with the page it shows. When that
+    /// page cannot be rendered, the document, the page, caret, selection, dirty state and both
+    /// history stacks stay as they were; the page kept on screen is the one rendered before the
+    /// change and is not checked against the refused spacing.
+    fn apply_agent_section_tabs_with(
+        &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
+        validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
+    ) -> Result<bool, crate::agent_review::AgentEditError> {
         self.check_agent_section_tabs(tab, &target)?;
         let section = self.caret.paragraph.section;
         let approved = target.review.authorize(true).ok_or(crate::agent_review::AgentEditError::ChangedContext)?;
-        let version = approved.apply(&mut self.editor, self.version, section)?;
-        self.refresh_formatted_body(version);
+        let displayed = self.page().map_or(0, |page| page.index);
+        let (version, page) = approved.apply_for_preview(&mut self.editor, self.version, section, self.caret, displayed, validate)?;
+        let Some(page) = page else { return Ok(false) };
+        self.version = version;
+        self.page = Some(page);
+        self.notice = None;
         Ok(true)
     }
 
@@ -1155,6 +1370,13 @@ impl Preview {
         SectionPageSetupProposal::preview(&self.editor, version, section, updated)
     }
 
+    pub(crate) fn preview_section_paper_at_selected_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<(usize, SectionPageSetupProposal), ReplayError> {
+        recording.preview_section_paper_at_selected_section(&self.editor, self.version, self.active_section())
+    }
+
+    #[cfg(test)]
     pub(crate) fn preview_recorded_section(
         &self, recording: &DocumentMacro,
     ) -> Result<SectionPageSetupProposal, ReplayError> {
@@ -1260,6 +1482,78 @@ impl Preview {
         let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
         let (text, styles) = self.editor.two_paragraph_header_footer(self.version, page, owner)?;
         Some((self.version, page, owner, text, styles))
+    }
+
+    /// Reads the displayed header or footer when it is a fully rendered plain
+    /// story of three or four paragraphs, with each paragraph's format digest.
+    pub(crate) fn paragraph_header_footer(
+        &self, kind: HeaderFooterKind,
+    ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, Vec<[u8; 32]>)> {
+        let page = self.page()?.index;
+        let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
+        let (text, styles) = self.editor.header_footer_view(self.version, page, owner)?;
+        jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
+            .then_some((self.version, page, owner, text, styles))
+    }
+
+    /// Reads a footnote of a direct table cell drawn on the displayed page,
+    /// with its drawn number and each paragraph's format digest: the one in
+    /// the caret's cell, otherwise the only cell footnote on the page. Every
+    /// footnote on the page must be drawn whole.
+    pub(crate) fn cell_footnote_view(
+        &self,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        use jueony_editor_native::note_editing::CellFootnoteView;
+        let page = self.page()?.index;
+        let views = self.editor.page_cell_footnote_views(self.version, page).ok()?;
+        let caret = self.cell_focus.as_ref().map(|focus| focus.caret.paragraph);
+        Some((self.version, page, CellFootnoteView::choose(views, caret)?))
+    }
+
+    /// Reads the footnote of the body text box selected on the displayed page,
+    /// by click or for its caret, when it is the box's only footnote and the
+    /// page's footnotes pass the page proof.
+    pub(crate) fn text_box_footnote_view(
+        &self,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::TextBoxFootnoteView)> {
+        let (version, selected_page, owner) = self.text_box_focus?;
+        let page = self.page()?.index;
+        if version != self.version || page != selected_page {
+            return None;
+        }
+        let views = self.editor.page_text_box_footnote_views(self.version, page).ok()?;
+        let view = views.into_iter().find(|view| view.owner == owner)?;
+        Some((self.version, page, view))
+    }
+
+    /// Selects a body text box drawn on the displayed page the way a click on
+    /// it does. Isolated desktop tests only.
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn select_text_box_for_test(&mut self, owner: BodyObjectAddress) -> bool {
+        let Some(page) = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner)).map(|page| page.index)
+        else {
+            return false;
+        };
+        let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+        if self.set_pointer_selection(caret, caret).is_none() {
+            return false;
+        }
+        self.text_box_focus = Some((self.version, page, owner));
+        true
+    }
+
+    /// The cell footnote after `current` (cell paragraph and control) in the
+    /// same cell on the displayed page, wrapping to the cell's first one; the
+    /// one `cell_footnote_view` chooses when `current` is absent or gone.
+    pub(crate) fn next_cell_footnote_view(
+        &self, current: Option<(CellParagraph, usize)>,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        use jueony_editor_native::note_editing::CellFootnoteView;
+        let page = self.page()?.index;
+        let views = self.editor.page_cell_footnote_views(self.version, page).ok()?;
+        let next = current.and_then(|current| CellFootnoteView::next_after(views.clone(), current));
+        let caret = self.cell_focus.as_ref().map(|focus| focus.caret.paragraph);
+        Some((self.version, page, next.or_else(|| CellFootnoteView::choose(views, caret))?))
     }
 
     pub(crate) fn header_footer_for_deletion(
@@ -1396,29 +1690,49 @@ impl Preview {
     }
 
     pub(crate) fn saved_text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
-        if captured.paragraph == 0 {
-            return self.text_box_view_matches(captured);
+        if let Some(rotated) = self.displayed_rotated_text_box(captured.owner) {
+            return rotated.story_paragraphs == captured.paragraph.checked_add(1)
+                && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured);
         }
-        captured.paragraph == 1
-            && self.page().is_some_and(|page| {
-                let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
-                matches!((matching.next(), matching.next()),
-                    (Some(item), None) if item.restorable_second_paragraph)
-            })
+        if captured.paragraph == 0 {
+            return self.text_box_view_matches(captured) || self.captioned_single_view_matches(captured);
+        }
+        self.page().is_some_and(|page| {
+            let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
+            let (Some(item), None) = (matching.next(), matching.next()) else { return false; };
+            let plain = match captured.paragraph {
+                1 => item.restorable_second_paragraph,
+                2 => item.restorable_middle_paragraph,
+                3..=15 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
+                _ => false,
+            };
+            plain || ((1..=15).contains(&captured.paragraph)
+                && item.captioned_story_paragraphs == captured.paragraph.checked_add(1))
+        })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
     pub(crate) fn selected_text_box_paragraphs(&self) -> Option<(SelectedCaptionEdit, String)> {
         let capture = self.selected_text_box_for_edit().ok()?;
         let page = self.page()?;
-        let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
-        let item = matching.next()?;
-        if matching.next().is_some() || !match capture.paragraph {
-            1 => item.restorable_second_paragraph,
-            2 => item.restorable_middle_paragraph,
-            _ => false,
-        } {
-            return None;
+        let rotated = self.displayed_rotated_text_box(capture.owner)
+            .map(|item| capture.paragraph >= 1 && item.story_paragraphs == capture.paragraph.checked_add(1));
+        if let Some(supported) = rotated {
+            if !supported {
+                return None;
+            }
+        } else {
+            let mut matching = page.text_boxes.iter().filter(|item| item.owner == capture.owner);
+            let item = matching.next()?;
+            if matching.next().is_some() || !(match capture.paragraph {
+                1 => item.restorable_second_paragraph,
+                2 => item.restorable_middle_paragraph,
+                3..=15 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
+                _ => false,
+            } || ((1..=15).contains(&capture.paragraph)
+                && item.captioned_story_paragraphs == capture.paragraph.checked_add(1))) {
+                return None;
+            }
         }
         let mut displayed = String::new();
         for paragraph in 0..capture.paragraph {
@@ -1440,7 +1754,7 @@ impl Preview {
 
     fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
         self.page().is_some_and(|page| match page.index {
-            0 => self.page_has_unique_restorable_text_box(owner),
+            0 => self.page_has_unique_restorable_text_box(owner) || self.page_has_unique_captioned_single(owner),
             1 => matches!(page.text_boxes.as_slice(), [item]
                 if item.owner == owner && item.restorable_selection)
                 && self.draft_text_box_second_page(owner).is_some(),
@@ -1525,7 +1839,9 @@ impl Preview {
                 || self.page().is_some_and(|page| page.index >= 2 && matches!(page.text_boxes.as_slice(), [_]))
                     && self.text_box_view_matches(current)))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
-            .and_then(|selection| Some((self.version, self.page()?.index, selection)));
+            .and_then(|selection| Some((self.version, self.page()?.index, selection)))
+            .or_else(|| self.story_draft_selection(owner, range))
+            .or_else(|| self.rotated_draft_selection(owner, range));
     }
 
     pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
@@ -1535,6 +1851,25 @@ impl Preview {
             && (self.supports_draft_text_box(captured.owner)
                 || (page >= 2 && self.text_box_view_matches(captured))))
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
+            .or_else(|| self.story_draft_range(captured))
+            .or_else(|| self.rotated_draft_range(captured))
+    }
+
+    pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
+        self.recovered_format?;
+        self.draft_text_box_caret_acp(owner)
+    }
+
+    pub(crate) fn draft_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
+        let capture = self.selected_text_box_for_edit().ok()?;
+        if capture.owner != owner || capture.paragraph != 0 { return None; }
+        let (anchor, focus) = self.draft_text_box_range(&capture)?;
+        if anchor != focus { return None; }
+        let acp = u32::try_from(capture.original.get(..focus)?.encode_utf16().count()).ok()?;
+        let page = self.page()?;
+        let [item] = page.text_boxes.as_slice() else { return None; };
+        if item.owner != owner { return None; }
+        crate::render::rectangle_story_caret_run(page, item.story_runs?, acp).map(|_| acp)
     }
 
     pub(crate) fn visible_selected_text_box(&self) -> Option<BodyObjectAddress> {
@@ -1575,6 +1910,7 @@ impl Preview {
         if edited == capture.original {
             return Ok(false);
         }
+        let _source = self.hold_text_box_edit_source(capture.version)?;
         let (bytes, replacement) = story_difference(&capture.original, edited);
         self.replace_selected_text_box_text(capture, bytes, replacement)
     }
@@ -1605,8 +1941,13 @@ impl Preview {
         &mut self, owner: BodyObjectAddress, acp: u32, character: char,
     ) -> Result<bool, DocumentError> {
         let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
-        let _source = self.hold_text_box_caret_source(capture.version)?;
-        self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
+        let _source = self.hold_text_box_edit_source(capture.version)?;
+        let changed = self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))?;
+        if changed {
+            let caret = byte + character.len_utf8();
+            self.remember_draft_text_box(owner, (caret, caret));
+        }
+        Ok(changed)
     }
 
     pub(crate) fn delete_at_selected_text_box_caret(
@@ -1619,11 +1960,16 @@ impl Preview {
             capture.original[byte..].chars().next().map(|character| byte..byte + character.len_utf8())
         };
         let Some(bytes) = bytes else { return Ok(false) };
-        let _source = self.hold_text_box_caret_source(capture.version)?;
-        self.replace_selected_text_box_text(capture, bytes, "")
+        let _source = self.hold_text_box_edit_source(capture.version)?;
+        let caret = bytes.start;
+        let changed = self.replace_selected_text_box_text(capture, bytes, "")?;
+        if changed {
+            self.remember_draft_text_box(owner, (caret, caret));
+        }
+        Ok(changed)
     }
 
-    fn hold_text_box_caret_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {
+    fn hold_text_box_edit_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {
         self.file.as_ref().map(|_| self.editor.hold_verified_source(version)).transpose()
             .map_err(|_| DocumentError::StaleVersion)
     }
@@ -1647,7 +1993,8 @@ impl Preview {
             paragraph: capture.paragraph, bytes, replacement,
         })?;
         self.refresh_story_page(version);
-        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner))
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner)
+            || page.rotated_text_boxes.iter().any(|item| item.owner == capture.owner))
             .map(|page| (version, page.index, capture.owner));
         Ok(version != capture.version)
     }
@@ -1847,6 +2194,9 @@ impl Preview {
         if self.picture_placement_for_owner(capture.owner) != Some(capture) {
             return Err(DocumentError::StaleVersion);
         }
+        // The confirmation dialog can outlive the file bound to this preview.
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(capture.version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
         let version = self.editor.make_body_png_inline(capture.version, capture.owner)?;
         if version == capture.version {
             return Ok(false);
@@ -1908,6 +2258,10 @@ impl Preview {
     fn commit_picture_resize(
         &mut self, capture: PictureResize, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
+        // The size dialog pumps messages. Hold the verified file through the edit,
+        // so a replacement at the same path cannot authorize a stale picture.
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(capture.version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
         let updated = self.editor.resize_inline_png(capture.version, capture.owner, size)?;
         if updated == capture.version {
             return Ok(false);
@@ -1963,8 +2317,22 @@ impl Preview {
             2 => self.editor.two_paragraph_footnote_view(version, page, address),
             3 => self.editor.three_paragraph_footnote_view(version, page, address).map(Some),
             4 => self.editor.four_paragraph_footnote_view(version, page, address).map(Some),
+            0 => self.editor.extended_root_footnote_view(version, page, address).map(Some),
             _ => Err(DocumentError::Unsupported),
         }
+    }
+
+    /// Story evidence of a root footnote or header/footer, for the text a saved
+    /// selection addresses. Regenerated paragraph identities are not part of it.
+    pub(crate) fn story_evidence(
+        &self, version: DocumentVersion, owner: jueony_editor_native::story_evidence::StoryOwner, text: &str,
+    ) -> Option<jueony_editor_native::story_evidence::StoryEvidenceFingerprint> {
+        use jueony_editor_native::story_evidence::StoryOwner;
+        let evidence = match owner {
+            StoryOwner::HeaderFooter(address) => self.editor.header_footer_story_evidence(version, address),
+            StoryOwner::RootFootnote(address) => self.editor.root_footnote_story_evidence(version, address),
+        }?;
+        evidence.fingerprint(text)
     }
 
     pub(crate) fn read_only_footnote_dialog_text(
@@ -1977,8 +2345,12 @@ impl Preview {
             Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Two(text)),
             Err(DocumentError::Unsupported) => match self.paragraph_footnote_view::<3>(version, address) {
                 Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Three(text)),
-                Err(DocumentError::Unsupported) => self.paragraph_footnote_view::<4>(version, address)
-                    .ok().flatten().map(ReadOnlyFootnoteDialog::Four),
+                Err(DocumentError::Unsupported) => match self.paragraph_footnote_view::<4>(version, address) {
+                    Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Four(text)),
+                    Err(DocumentError::Unsupported) => self.paragraph_footnote_view::<0>(version, address)
+                        .ok().flatten().map(ReadOnlyFootnoteDialog::Extended),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => None,
@@ -2102,9 +2474,9 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn add_footnote(&mut self) -> Result<(), DocumentError> {
+    pub(crate) fn add_note(&mut self, kind: jueony_editor_native::note_editing::BodyNoteKind) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
-        let receipt = self.editor.add_body_note(version, at, jueony_editor_native::note_editing::BodyNoteKind::Footnote)?;
+        let receipt = self.editor.add_body_note(version, at, kind)?;
         self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: at }));
         Ok(())
     }
@@ -2152,9 +2524,10 @@ impl Preview {
     pub(crate) fn restore_input_field_view(
         &self, stored: jueony_editor_native::view_preferences::input_field_view::InputFieldView,
         fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
         version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField,
     ) -> Option<(usize, usize)> {
-        stored.restore(fingerprint, &self.editor, version, field)
+        stored.restore_bound(fingerprint, generation, &self.editor, version, field)
     }
 
     pub(crate) fn replace_input_field_value(
@@ -2367,6 +2740,7 @@ impl Preview {
         if displayed.pictures.len() != 1 || displayed.pictures[0].owner != Some(owner)
             || !displayed.tables.is_empty() || !displayed.text_boxes.is_empty() || !displayed.equations.is_empty()
             || displayed.basic_rectangle.is_some() || displayed.basic_rectangle_pair.is_some() || displayed.basic_rectangle_triple.is_some()
+            || !displayed.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -2679,15 +3053,12 @@ impl Preview {
         if body.encode_utf16().count() > 512 || body.contains('\0') {
             return Err(AgentEditError::ProtectedRange);
         }
-        let (left, right) = body.split_at_checked(at.byte).ok_or(AgentEditError::InvalidRange)?;
+        let text = crate::agent_review::section_break_text(page, at, &body).ok_or(AgentEditError::InvalidRange)?;
         let approval = self.editor.preview_section_break(version, at).map_err(document_error)?;
         Ok(SectionBreakTarget {
             owner: self.story_view_owner(), tab, version, at, page, approval,
-            text: crate::agent_review::AgentReviewText {
-                before: format!("{}쪽 · {}구역\n{body}", page + 1, at.paragraph.section + 1),
-                after: format!("{left}\n[새 구역]\n{right}"),
-                changed: 1,
-            },
+            text: crate::agent_review::AgentReviewText { before: text.before, after: text.after, changed: 1 },
+            units: text.units,
         })
     }
 
@@ -3034,7 +3405,8 @@ impl Preview {
         if self.body_insertion()? != (version, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
+        // NR-23 4차: PNG keeps the PNG checks; JPEG, BMP and TIFF use the same insertion checks.
+        let version = self.editor.insert_inline_picture(version, at, size.0, size.1, png)?;
         self.apply_edit(Ok(EditReceipt { version, caret: at }));
         Ok(())
     }
@@ -3153,6 +3525,33 @@ impl Preview {
             next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
         }
         self.set_body_selection(next, anchor, true);
+    }
+
+    pub(crate) fn apply_selected_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat,
+selected: &jueony_editor_native::PageEquation, script: Option<&str>,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.preferred_format() != format
+            || self.selected_equation() != Some(selected) || self.content_read_only()
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let page = self.page().ok_or(DocumentError::Unsupported)?.index;
+        let _source = self.hold_text_box_edit_source(version)?;
+        if let Some(source) = &_source
+            && source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        let updated = self.editor.replace_inline_equation_script(
+            version, format, page, selected.owner, &selected.script, script,
+        )?;
+        if updated != version {
+            self.refresh_story_page(updated);
+            self.equation_focus = self.page().filter(|page| page.equations.iter().any(|item| item.owner == selected.owner))
+                .map(|page| (updated, page.index, selected.owner));
+        }
+        Ok(updated != version)
     }
 
     pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
@@ -3345,6 +3744,11 @@ impl Preview {
         self.rectangle_focus = None;
         self.rectangle_pair_focus = None;
         self.clear_rectangle_triple_focus();
+        self.rectangle_object_mix = None;
+        self.cell_text_box_focus = None;
+        self.group_child_order = None;
+        self.deep_group_focus = None;
+        self.restored_group_child = None;
     }
 
     pub(crate) fn clear_pointer_object_focus(&mut self) {
@@ -3399,6 +3803,31 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            // Rotated boxes are hit inside their rotated frame and stay read-only for F2 input.
+            page.rotated_text_boxes.iter().rev().find(|item| item.hits(x, y)).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.text_box_focus = Some((version, page, owner));
+            self.show_notice("회전한 글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            // A text box in a table cell is chosen before the cell itself takes the click.
+            page.cell_text_boxes.iter().rev().find(|item| {
+                let bounds = item.bounds;
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            }).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.table.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.cell_text_box_focus = Some((version, page, owner));
+            self.show_notice("표 셀 글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, hit)) = self.deep_group_hit_at(x, y) {
+            self.deep_group_focus = Some((version, page, (x, y), hit));
+            self.show_notice("세 단계 이상 묶인 그룹 안 글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some((page, rectangle)) = self.page().and_then(|page| {
             page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))
@@ -3912,6 +4341,30 @@ impl Preview {
         self.set_cell_view(path, location).is_some()
     }
 
+    pub(crate) fn can_edit_direct_cell_block_focus(&self) -> bool {
+        self.direct_cell_block_edit_location().is_some()
+    }
+
+    pub(crate) fn edit_direct_cell_block_focus(&mut self) {
+        if let Some((path, caret)) = self.direct_cell_block_edit_location() {
+            self.set_cell_view(path, caret);
+        }
+    }
+
+    fn direct_cell_block_edit_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
+        let (path, location) = self.cell_view_location()?;
+        let CellViewLocation::Block { focus, .. } = location else { return None; };
+        if !path.owners().is_empty() { return None; }
+        let cell = CellParagraph {
+            table: path.root(), row: focus.row, column: focus.column, paragraph: 0,
+        };
+        self.editor.cell_paragraph(self.version, cell).ok()?;
+        let rect = self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph: cell, byte: 0 }).ok()?;
+        (self.page()?.index == rect.page_index).then_some((path, CellViewLocation::Caret {
+            cell: focus, paragraph: 0, byte: 0,
+        }))
+    }
+
     pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
         self.move_cell_view_with_selection(dx, dy, false);
     }
@@ -4009,12 +4462,16 @@ impl Preview {
         })
     }
 
+    /// A straight block is offered by its shape, and the review reports a bad seed.
+    /// A rectangle continues every row from its own seeds, so it is offered only when
+    /// the whole rectangle has a valid plan. An empty row or a value past the range keeps it off.
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
-            || self.manual_fill_grid_selection(kind).is_some()
+            || (self.manual_fill_grid_selection(kind).is_some() && self.preview_manual_table_fill(kind).is_ok())
+            || self.nested_fill_selection(kind).is_some()
     }
 
-    fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+    pub(crate) fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
         self.table_fill_grid_selection().filter(|selection| {
             selection.first.column.abs_diff(selection.through.1) >= kind.minimum_distance()
         })
@@ -4050,12 +4507,16 @@ impl Preview {
     }
 
     pub(crate) fn preview_manual_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
+        if let Some((selection, first)) = self.nested_fill_selection(kind) {
+            return self.preview_nested_table_fill(kind, selection, first);
+        }
         let Some(selection) = self.manual_fill_grid_selection(kind) else { return self.preview_table_fill(kind); };
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(selection.version, selection.first, selection.through),
             TableFillKind::Dates(step) => self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step),
+            TableFillKind::Copies => self.editor.preview_table_copies(selection.version, selection.first, selection.through),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values, nested: None })
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
@@ -4064,11 +4525,15 @@ impl Preview {
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
+            TableFillKind::Copies => self.editor.preview_table_copies(version, first, through),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values, nested: None })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
+        if proposal.nested.is_some() {
+            return self.apply_nested_table_fill(proposal);
+        }
         let current = if proposal.selection.is_grid() { self.manual_fill_grid_selection(proposal.kind) }
             else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) || current != Some(proposal.selection)
@@ -4092,6 +4557,13 @@ impl Preview {
                 };
                 let receipt = self.editor.edit_table_values(version, edit)?;
                 let TableValueOutcome::DatesFilled(changed) = receipt.outcome else {
+                    return Err(DocumentError::EngineFailure);
+                };
+                (receipt.version, changed)
+            }
+            TableFillKind::Copies => {
+                let receipt = self.editor.edit_table_values(version, TableValueEdit::FillCopies { first, through })?;
+                let TableValueOutcome::CopiesFilled(changed) = receipt.outcome else {
                     return Err(DocumentError::EngineFailure);
                 };
                 (receipt.version, changed)
@@ -4179,6 +4651,9 @@ impl Preview {
         if let Some((path, edit)) = self.nested_table_span_request(split) {
             return self.editor.can_edit_nested_table_span(self.version, path, edit);
         }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.editor.can_edit_table_span(self.version, path.root(), edit);
+        }
         self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
     }
 
@@ -4264,6 +4739,34 @@ impl Preview {
         Ok(target)
     }
 
+    /// N005: seals the selected plain body cell without a grid, for the model to choose one.
+    /// A copy of the document must accept some split of the cell before anything is sent.
+    pub(crate) fn capture_agent_chosen_subdivision(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
+    ) -> Result<crate::agent_review::agent_cell_subdivision::SubdivisionSelection, AgentEditError> {
+        let selection = self.capture_agent_subdivision_selection(scope)?;
+        selection.check_splittable(&self.editor, self.version)?;
+        Ok(selection)
+    }
+
+    /// The sealed cell is still the selected cell of the same document version, page and source.
+    pub(crate) fn verify_agent_subdivision_selection(
+        &self, selection: &crate::agent_review::agent_cell_subdivision::SubdivisionSelection,
+    ) -> Result<(), AgentEditError> {
+        let target = self.subdivision_target_in_format(selection.format()).ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        selection.verify(&self.editor, target, page)
+    }
+
+    /// N005: binds the model's grid to the sealed cell. The review then runs the copy dry run.
+    pub(crate) fn prepare_agent_chosen_subdivision(
+        &self, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection, rows: u16, columns: u16,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = selection.chosen_grid(rows, columns)?;
+        self.verify_agent_subdivision_target(&target)?;
+        Ok(target)
+    }
+
     pub(crate) fn verify_agent_subdivision_target(
         &self, sealed: &crate::agent_review::SubdivisionTarget,
     ) -> Result<(), AgentEditError> {
@@ -4327,6 +4830,9 @@ impl Preview {
             let cell = CellCoordinate { row, column };
             self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell });
             return;
+        }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.apply_direct_block_span(path, edit);
         }
         let Some((table, edit)) = self.table_span_request(split) else {
             return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");
@@ -4400,13 +4906,21 @@ impl Preview {
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 행을 넣지 않았습니다.");
         }
-        let Ok(receipt) = self.editor.insert_table_row(self.version, address.table, row) else {
-            return self.show_notice("현재 표에 행을 넣을 수 없습니다.");
+        let (version, table) = match self.editor.insert_table_row(self.version, address.table, row) {
+            Ok(receipt) => (receipt.version, receipt.table),
+            // A merged table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => match self.editor.edit_merged_table_grid(
+                self.version, address.table, jueony_editor_native::MergedTableEdit::InsertRow { index: row },
+            ) {
+                Ok((version, _)) => (version, address.table),
+                Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+            },
+            Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table, row: if below { address.row } else { next_row }, ..address
+            table, row: if below { address.row } else { next_row }, ..address
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
     }
 
     pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
@@ -4417,19 +4931,29 @@ impl Preview {
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 열을 넣지 않았습니다.");
         }
-        let receipt = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
-            Ok(receipt) => receipt,
+        let (version, table, inserted_column) = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
+            Ok(receipt) => (receipt.version, receipt.table, receipt.inserted_column),
             Err(DocumentError::TableColumnWouldChangeLayout) => {
                 return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+            }
+            // A merged table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => {
+                let index = source.column.saturating_add(u16::from(side == TableColumnSide::Right));
+                match self.editor.edit_merged_table_grid(
+                    self.version, source.table, jueony_editor_native::MergedTableEdit::InsertColumn { index },
+                ) {
+                    Ok((version, _)) => (version, source.table, index),
+                    Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+                }
             }
             Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table,
-            column: source.column + u16::from(receipt.inserted_column <= source.column),
+            table,
+            column: source.column + u16::from(inserted_column <= source.column),
             ..source
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
     }
 
     fn finish_table_structure(&mut self, version: DocumentVersion, caret: CellTextPosition, notice: &str) {
@@ -4973,11 +5497,17 @@ impl Preview {
 
     pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext, save_as: Option<&str>) -> Result<(), ManualModelError> {
         let inserts_left_column = approved.inserts_left_table_column();
+        let structure_caret = approved.structure_caret();
         let version = match save_as {
             Some(name) => approved.apply_and_save_as(store, &mut self.editor, current, name)?,
             None => approved.apply(store, &mut self.editor, current)?,
         };
         self.cancel_pending_input();
+        if let Some(caret) = structure_caret {
+            // A section split or merge can move or remove the old caret paragraph.
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            return Ok(());
+        }
         match &current.target {
             ManualTarget::Body(_) => {
                 let caret = self.adjusted_caret(version);
@@ -5535,7 +6065,7 @@ impl Preview {
         let result = match command {
             ClipboardCommand::Copy | ClipboardCommand::Cut =>
                 self.copy_or_cut(clipboard, command == ClipboardCommand::Cut, &tab_unchanged),
-            ClipboardCommand::Paste => self.paste(clipboard),
+            ClipboardCommand::Paste => self.paste(clipboard, &tab_unchanged),
         };
         if let Err(error) = result {
             self.show_notice(match error {
@@ -5562,6 +6092,12 @@ impl Preview {
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        if let Some([MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)]) = self.mixed_object_owners() {
+            if cut {
+                return Err(ClipboardError::UnsupportedTarget);
+            }
+            return self.copy_equation_pair_scripts(clipboard, [first, second], tab_unchanged);
+        }
         if let Some(table) = self.selected_whole_table_for_copy() {
             if cut {
                 return self.cut_whole_table(clipboard, table, tab_unchanged);
@@ -5592,6 +6128,12 @@ impl Preview {
         }
         if cut && self.picture_focus.is_some() {
             return self.cut_inline_png(clipboard, tab_unchanged);
+        }
+        if !cut && self.picture_focus.is_some() {
+            return self.copy_inline_png(clipboard, tab_unchanged);
+        }
+        if !cut && self.equation_focus.is_some() {
+            return self.copy_equation_script(clipboard, tab_unchanged);
         }
         if self.has_picture_focus() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
@@ -5630,6 +6172,128 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_confirmed_text_cut(&target.text, &bold)?;
         self.finish_text_cut(target)
+    }
+
+    fn copy_inline_png(&self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let unavailable = ClipboardError::UnsupportedTarget;
+        if self.has_ordered_object_selection() || !tab_unchanged() {
+            return Err(unavailable);
+        }
+        let (version, page, owner) = self.picture_focus.ok_or(unavailable)?;
+        if version != self.version { return Err(unavailable); }
+        let document_page = self.page().filter(|current| current.index == page).ok_or(unavailable)?;
+        let mut matches = document_page.pictures.iter().filter(|picture| picture.owner == Some(owner));
+        let picture = matches.next().filter(|picture| picture.inline && !picture.png.is_empty()).ok_or(unavailable)?;
+        if matches.next().is_some() { return Err(unavailable); }
+        let stamp = self.editor.inline_png_view_stamp(version, owner)
+            .map_err(|_| unavailable)?.ok_or(unavailable)?;
+        let payload = jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&picture.png);
+        let same_frame = self.painted_object_owners.borrow().as_ref().is_some_and(|(drawn, index, painted)| {
+            if *drawn != version || *index != page { return false; }
+            let mut receipts = painted.pictures.iter().filter(|item| item.owner == owner);
+            receipts.next().is_some_and(|item| item.payload == payload) && receipts.next().is_none()
+        });
+        if stamp.0 != payload || !same_frame {
+            return Err(unavailable);
+        }
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| unavailable)?;
+        if !tab_unchanged() { return Err(unavailable); }
+        clipboard.write_png(&picture.png)
+    }
+
+    fn copy_equation_pair_scripts(
+        &self, clipboard: &mut impl TextClipboard, owners: [BodyObjectAddress; 2],
+        tab_unchanged: &impl Fn() -> bool,
+    ) -> Result<(), ClipboardError> {
+        let unsupported = ClipboardError::UnsupportedTarget;
+        if !tab_unchanged() || !self.has_painted_equation_pair(owners) {
+            return Err(unsupported);
+        }
+        let page = self.page().ok_or(unsupported)?;
+        let script = |owner| {
+            let equation = page.equations.iter().find(|item| item.owner == owner).ok_or(unsupported)?;
+            if equation.script.is_empty() || equation.script.len() > 4096
+                || equation.script.chars().any(char::is_control)
+            {
+                return Err(unsupported);
+            }
+            Ok(equation.script.as_str())
+        };
+        let [first, second] = owners;
+        let text = format!("{}\r\n{}", script(first)?, script(second)?);
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version))
+            .transpose().map_err(|_| unsupported)?;
+        if !tab_unchanged() {
+            return Err(unsupported);
+        }
+        // Keep each script separate without advertising a single-equation clipboard object.
+        clipboard.write(&text)
+    }
+
+    fn copy_equation_script(&self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let unsupported = ClipboardError::UnsupportedTarget;
+        if self.has_ordered_object_selection() || !tab_unchanged() {
+            return Err(unsupported);
+        }
+        let equation = self.selected_equation().filter(|item| !item.script.is_empty()).ok_or(unsupported)?;
+        let expected = crate::render::PaintedEquation::from_equation(equation).ok_or(unsupported)?;
+        let same_frame = self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
+            if *version != self.version || self.page().is_none_or(|page| page.index != *index) {
+                return false;
+            }
+            let mut owners = painted.equations.iter().filter(|item| item.owner == equation.owner);
+            owners.next() == Some(&expected) && owners.next().is_none()
+        });
+        if !same_frame { return Err(unsupported); }
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version))
+            .transpose().map_err(|_| unsupported)?;
+        if !tab_unchanged() { return Err(unsupported); }
+        clipboard.write_equation(&equation.script)
+    }
+
+    pub(crate) fn inline_png_deletion_target(&self) -> Option<(DocumentVersion, BodyObjectAddress, PageRect)> {
+        if self.content_read_only() || self.has_ordered_object_selection()
+            || self.editor.check_document_edit_policy(self.version).is_err()
+        {
+            return None;
+        }
+        Some((self.version, self.selected_caption_owner()?, self.picture_selection_bounds()?))
+    }
+
+    pub(crate) fn selected_inline_png_bytes(
+        &self, target: (DocumentVersion, BodyObjectAddress, PageRect),
+    ) -> Result<Vec<u8>, DocumentError> {
+        if self.inline_png_deletion_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editor.inline_png_for_cut(target.0, target.1)
+    }
+
+    pub(crate) fn delete_selected_inline_png(
+        &mut self, target: (DocumentVersion, BodyObjectAddress, PageRect), png: &[u8],
+    ) -> Result<(), DocumentError> {
+        if self.inline_png_deletion_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, owner, _) = target;
+        let source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(file) = &source
+            && file.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.remove_cut_inline_png(version, owner, png)?;
+        self.cancel_pending_input();
+        self.picture_focus = None;
+        self.clear_picture_pair_focus();
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
@@ -5827,6 +6491,8 @@ impl Preview {
                 PasteFormat::Table => self.has_table_paste_target() && self.empty_paste_host(self.version, self.caret),
                 PasteFormat::Html => self.has_html_paste_target(),
                 PasteFormat::Unicode => true,
+                PasteFormat::Png => self.picture_insertion().is_ok(),
+                PasteFormat::Equation => self.equation_paste_insertion().is_ok(),
             }
     }
 
@@ -5849,11 +6515,61 @@ impl Preview {
         self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)
     }
 
-    fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+    fn equation_paste_insertion(&self) -> Result<(DocumentVersion, TextPosition), ClipboardError> {
+        let (version, at) = self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+        if self.editor.paragraph(version, at.paragraph).is_ok_and(|text| at.byte == text.len()) {
+            Ok((version, at))
+        } else {
+            Err(ClipboardError::UnsupportedTarget)
+        }
+    }
+
+    pub(crate) fn equation_menu_insertion(&self) -> Result<(DocumentVersion, TextPosition), ClipboardError> {
+        if !self.has_paste_target() || self.has_rectangle_focus() || self.block_selection_active()
+            || self.editor.check_document_edit_policy(self.version).is_err()
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        self.equation_paste_insertion()
+    }
+
+    pub(crate) fn apply_equation_insertion(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), ClipboardError> {
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+        let version = self.editor.insert_clipboard_equation(version, at, format, script)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(())
+    }
+
+    fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
+            PasteInput::Equation(script) => {
+                let (version, at) = self.equation_paste_insertion()?;
+                if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
+                return self.apply_equation_insertion(version, at, self.preferred_format(), &script);
+            }
+            PasteInput::Png(png) => {
+                let (version, at, setup) = self.picture_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if png.len() as u64 > crate::picture_input::MAX_PNG_BYTES { return Err(ClipboardError::TooLarge); }
+                let size = crate::picture_input::inline_dimensions(&png, setup).map_err(|error| match error {
+                    DocumentError::ImageLimit => ClipboardError::TooLarge,
+                    DocumentError::InvalidImage => ClipboardError::UnsupportedFormat,
+                    _ => ClipboardError::UnsupportedTarget,
+                })?;
+                let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+                    .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
+                self.insert_picture(version, at, size, &png).map_err(|_| ClipboardError::UnsupportedTarget)?;
+                self.cancel_pending_input();
+                return Ok(());
+            }
             PasteInput::Rectangle(fragment) => {
                 let (version, at) = self.rectangle_paste_insertion()?;
                 let edit = self.editor.insert_plain_rectangle_fragment(version, at, &fragment)
@@ -5991,6 +6707,9 @@ impl Preview {
     }
 
     pub(crate) fn matches_agent_review_selection(&self, review: &WindowAgentReview) -> bool {
+        if review.spans_paragraphs() {
+            return self.matches_agent_span(review);
+        }
         review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
     }
 
@@ -6116,7 +6835,10 @@ impl Preview {
         Ok(())
     }
 
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    /// Places the cell caret through the same check a click uses. Isolated
+    /// desktop tests only; the cell footnote view test needs it without the
+    /// model loopback feature.
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn select_simple_cell_text_for_test(&mut self, caret: CellTextPosition, anchor: usize) {
         assert_eq!(self.set_cell_selection(caret, anchor), Some(true));
     }
@@ -6244,7 +6966,7 @@ impl Preview {
         &mut self, review: WindowAgentReview,
         validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
     ) -> Result<bool, AgentToolPortError> {
-        let selection = self.agent_selection().ok().flatten();
+        let selection = self.agent_review_apply_selection(&review);
         let format = self.preferred_format();
         let displayed = self.page().map_or(0, |page| page.index);
         let (receipt, page) = review.apply(&mut self.editor, self.version, selection, format, displayed, validate)?;
@@ -6368,7 +7090,8 @@ impl Preview {
         let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
-                && self.supports_draft_text_box(selection.owner())
+                && (self.supports_draft_text_box(selection.owner()) || self.holds_story_draft(*selection)
+                    || self.holds_rotated_draft(*selection))
         }).map(|(_, _, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
             .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
@@ -6383,12 +7106,14 @@ impl Preview {
             captured_at_ms,
         };
         let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
-            .with_text_box_selection(selection).with_metadata(metadata);
+            .with_text_box_selection(selection.or_else(|| self.cell_text_box_draft_selection(version))
+                .or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
         if let Some((captured, page, selection)) = self.draft_text_box
             && self.has_unsaved_changes() && self.version == version && captured == version
             && page >= 2 && self.page().is_some_and(|current| current.index == page)
             && self.selected_text_box_for_edit().is_ok_and(|current| {
-                self.text_box_view_matches(&current) && selection.restore(current.owner, &current.original).is_some()
+                (self.text_box_view_matches(&current) && selection.restore(current.owner, &current.original).is_some())
+                    || self.holds_later_story(&current, selection)
             })
         {
             snapshot.prepare_later_text_box_selection(page, selection);
@@ -6564,6 +7289,7 @@ impl Preview {
         self.recovered_format = Some(snapshot.format());
         if let Some((index, selection)) = snapshot.captured_text_box_selection() {
             if let Some((page, caret)) = Self::later_text_box_target(&self.editor, version, index, selection)
+                .or_else(|| Self::later_story_target(&self.editor, version, index, selection))
                 && self.set_pointer_selection(caret, caret).is_some()
             {
                 self.page = Some(page);
@@ -6591,6 +7317,15 @@ impl Preview {
                 self.page = Some(page);
                 self.text_box_focus = Some((version, index, owner));
                 self.draft_text_box = Some((version, index, selection));
+            } else if snapshot.has_verified_integrity_envelope() {
+                // A multi-paragraph story binds its range to every paragraph of the same owner.
+                if !self.restore_story_draft(version, selection) {
+                    // A rotated box binds its range to the painted rotation as well; a group
+                    // child binds it to its child path. Each reader rejects the others' digests.
+                    if !self.restore_rotated_draft(version, selection) && !self.restore_cell_text_box_draft(version, selection) {
+                        self.restore_group_draft(version, selection);
+                    }
+                }
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");
@@ -6608,16 +7343,26 @@ impl Preview {
                 return Err(error);
             }
         };
+        self.show_document(version, page);
+        Ok(())
+    }
+
+    /// Shows `version` from `page` and drops the view state of the document shown before. The
+    /// caller has already closed that document, or the engine closed it.
+    fn show_document(&mut self, version: DocumentVersion, page: DocumentPage) {
         self.version = version;
+        self.linked_original_name = None;
         self.release_recovery_claim();
         self.draft_text_box = None;
+        self.group_draft = None;
+        self.cell_text_box_draft = None;
+        self.restored_group_child = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();
         self.cell_focus = None;
         self.page = Some(page);
         self.cancel_pending_input();
-        Ok(())
     }
 
     pub fn save_file(&mut self) -> Result<(), FileError> {
@@ -6675,6 +7420,10 @@ impl Preview {
             .and_then(|profile| profile.ensure()).ok();
         #[allow(unreachable_code)]
         self.editor.bind_workspace_edit_policy(version, profile, path.to_owned());
+    }
+
+    pub(crate) fn hold_pdf_output_source(&self) -> Result<Option<std::fs::File>, FileError> {
+        self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version)).transpose()
     }
 
     pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
@@ -6951,6 +7700,13 @@ impl Preview {
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
 
+    pub(crate) fn history_menu_availability(&self) -> (bool, bool) {
+        if self.has_read_only_body_span() || self.has_read_only_direct_objects() {
+            return (false, false);
+        }
+        self.editor.history_availability(self.version)
+    }
+
     pub fn restore_history(&mut self, redo: bool) {
         self.cancel_pending_input();
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
@@ -6964,6 +7720,47 @@ impl Preview {
             }
             Err(DocumentError::HistoryUnavailable) => self.show_notice("이동할 편집 이력이 없습니다."),
             Err(_) => self.show_notice("편집 이력을 적용할 수 없습니다."),
+        }
+    }
+
+    pub(crate) fn undo_text_box_edit_at_caret(
+        &mut self, applied: DocumentVersion, owner: BodyObjectAddress, acp: u32,
+    ) -> Result<Option<DocumentVersion>, DocumentError> {
+        // N014: a rotated one-line box in caret mode undoes the same way as a plain box.
+        let rotated = self.displayed_rotated_text_box(owner).is_some();
+        if self.version != applied || (self.visible_selected_text_box() != Some(owner) && !rotated) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let index = self.page().ok_or(DocumentError::Unsupported)?.index;
+        let _source = self.hold_text_box_edit_source(applied)?;
+        let version = self.editor.undo(applied)?;
+        self.cancel_pending_input();
+        let restored = document_page(&self.editor, version, index).ok().filter(|page| {
+            let plain = match page.text_boxes.as_slice() {
+                [text_box] => text_box.owner == owner && text_box.restorable_selection
+                    && text_box.story_runs.and_then(|runs| crate::render::rectangle_story_caret_run(page, runs, acp)).is_some()
+                    && self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
+                        .is_ok_and(|text| text_box_caret_byte(text, acp).is_some()),
+                _ => false,
+            };
+            plain || (rotated && self.rotated_caret_survives(page, version, owner, acp))
+        });
+        if let Some(page) = restored {
+            self.version = version;
+            self.text_box_focus = Some((version, index, owner));
+            self.page = Some(page);
+            self.notice = None;
+            // The rotated caret is shown from the draft range, so it follows the undone text.
+            let byte = self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0).ok()
+                .and_then(|text| text_box_caret_byte(text, acp));
+            if let Some(byte) = byte.filter(|_| rotated) {
+                self.remember_draft_text_box(owner, (byte, byte));
+            }
+            Ok(Some(version))
+        } else {
+            let caret = self.adjusted_caret(version);
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            Ok(None)
         }
     }
 
@@ -7435,10 +8232,22 @@ mod tests {
                 .env(CHILD, "1")
                 .output()
                 .expect("launch the Win32 macro test process");
-            assert!(
-                child.status.success(), "Win32 macro test process failed ({}):\n{}\n{}",
-                child.status, String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr),
-            );
+            if !child.status.success() {
+                // Long child logs are truncated by the runner, so the panic comes first and only
+                // the end of each stream follows it.
+                let (stdout, stderr) = (String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+                let panic: Vec<&str> = stderr.lines().chain(stdout.lines())
+                    .skip_while(|line| !line.contains("panicked at")).take(16).collect();
+                let tail = |text: &str| {
+                    let lines: Vec<&str> = text.lines().collect();
+                    lines[lines.len().saturating_sub(40)..].join("\n")
+                };
+                panic!(
+                    "Win32 macro test process failed ({}); child panic:\n{}\n--- child stderr (last 40 lines) ---\n{}\n--- child stdout (last 40 lines) ---\n{}",
+                    child.status, if panic.is_empty() { "(no panic line)".to_owned() } else { panic.join("\n") },
+                    tail(&stderr), tail(&stdout),
+                );
+            }
             return;
         }
         #[cfg(feature = "native-isolated-desktop-tests")]
@@ -8227,6 +9036,94 @@ mod tests {
         preview.restore_history(false);
         assert!(preview.page().unwrap().table_cells.is_empty());
         assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(START.paragraph));
+    }
+
+    /// G123: a table/cell size target captured for one cell is refused once the selection or the
+    /// document version changed, before anything is written. An unchanged size makes no history.
+    /// A normal size applies to the whole column as one undoable edit on one page, and the same
+    /// format reopens with it. The source file stays as it was.
+    #[test]
+    fn g123_cell_size_target_refuses_stale_selection_and_version_and_round_trips_both_formats() {
+        let scratch = tempfile::tempdir().unwrap();
+        let click = |preview: &mut Preview, row: u16, column: u16| {
+            let layout = document_page(&preview.editor, preview.version, 0).unwrap();
+            let cell = layout.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
+            let (x, y) = (cell.bounds.x + cell.bounds.width / 2.0, cell.bounds.y + cell.bounds.height / 2.0);
+            preview.page = Some(layout);
+            assert!(preview.begin_text_drag(x, y).is_some(), "click {row},{column}");
+        };
+        // About 40 mm in HWP units.
+        let narrow = PageLength(11_339);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut made = Preview::new().unwrap();
+            let base = made.body_insertion().unwrap();
+            made.insert_table(base, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+            assert!(made.committed_unit('가' as u16));
+            let source = scratch.path().join(format!("g123.{extension}"));
+            made.save_new_file(source.clone()).unwrap();
+            drop(made);
+            let original = std::fs::read(&source).unwrap();
+
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let table = preview.editor.tables(preview.version, START.paragraph).unwrap()[0];
+            let at = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let opened = preview.version;
+            click(&mut preview, 0, 1);
+            let (target, (width, height)) = preview.table_cell_size_target().expect("one body cell");
+            assert_eq!(preview.apply_table_cell_size(target, (width, height)), Ok(false), "{format:?}: unchanged");
+            assert_eq!(preview.version, opened, "{format:?}");
+
+            // Another cell is selected after the target was captured.
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            click(&mut preview, 1, 1);
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Err(DocumentError::StaleVersion), "{format:?}");
+            assert_eq!(preview.version, opened, "{format:?}: selection change");
+
+            // The document changed after the target was captured.
+            click(&mut preview, 0, 1);
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            assert!(preview.committed_unit('나' as u16));
+            let typed = preview.version;
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Err(DocumentError::StaleVersion), "{format:?}");
+            assert_eq!(preview.version, typed, "{format:?}: version change");
+            preview.restore_history(false);
+            assert_eq!(preview.editor.cell_paragraph(preview.version, at(0, 1)).unwrap(), "", "{format:?}");
+            assert!(std::fs::read(&source).unwrap() == original, "{format:?}: refusals keep the source");
+
+            // A fresh target applies to the whole column as one edit on one page.
+            click(&mut preview, 0, 1);
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            let before = preview.version;
+            let sizes = |preview: &Preview| -> Vec<(PageLength, PageLength)> {
+                [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter()
+                    .map(|(row, column)| preview.editor.table_cell_size(preview.version, at(row, column)).unwrap()).collect()
+            };
+            let old = sizes(&preview);
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Ok(true), "{format:?}");
+            assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
+            // The whole column takes the width. Every row keeps its height and the other column is untouched.
+            let new = sizes(&preview);
+            for (index, ((old_width, old_height), (new_width, new_height))) in old.iter().zip(&new).enumerate() {
+                let expected = if index % 2 == 1 { narrow } else { *old_width };
+                assert_eq!((*new_width, *new_height), (expected, *old_height), "{format:?} cell {index}");
+            }
+            assert_eq!(preview.page_count().unwrap(), 1, "{format:?}");
+            preview.restore_history(false);
+            assert_eq!(sizes(&preview), old, "{format:?}: undo");
+            preview.restore_history(true);
+            assert_eq!(sizes(&preview), new, "{format:?}: redo");
+
+            let output = scratch.path().join(format!("g123-narrow.{extension}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(output).unwrap();
+            let saved_table = reader.tables(saved, START.paragraph).unwrap()[0];
+            let saved_at = CellParagraph { table: saved_table, row: 1, column: 1, paragraph: 0 };
+            assert_eq!(reader.table_cell_size(saved, saved_at).unwrap(), new[3], "{format:?} reopened");
+            assert_eq!(reader.page_layout(saved, 0..1).unwrap().total_pages, 1, "{format:?} reopened");
+            assert!(std::fs::read(&source).unwrap() == original, "{format:?}: the source file is unchanged");
+        }
     }
 
     #[test]

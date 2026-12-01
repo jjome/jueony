@@ -510,6 +510,7 @@ const FOLDER_STATUS: u16 = 323;
 const ATTACH_ROOT: u16 = 324;
 const DETACH_ROOT: u16 = 325;
 const RELINK_ROOT: u16 = 359;
+const RENAME_FOLDER_DISPLAY: u16 = 361;
 const OPEN_CHILD: u16 = 326;
 const PARENT_FOLDER: u16 = 327;
 const ROOT_FOLDER: u16 = 328;
@@ -617,7 +618,7 @@ unsafe extern "system" fn folder_proc(window: HWND, message: u32, word: WPARAM, 
     let notification = ((word.0 >> 16) & 0xffff) as u32;
     let root_selected = id == ROOTS && notification == LBN_SELCHANGE;
     let button = notification == 0
-        && matches!(id, ATTACH_ROOT | DETACH_ROOT | RELINK_ROOT | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
+        && matches!(id, ATTACH_ROOT | DETACH_ROOT | RELINK_ROOT | RENAME_FOLDER_DISPLAY | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
     if !root_selected && !button {
         return 0;
     }
@@ -642,12 +643,36 @@ fn run_folder_command(window: HWND, state: &FolderBrowser<'_>, command: u16) -> 
         ATTACH_ROOT => attach_root(window, state),
         DETACH_ROOT => detach_root(window, state),
         RELINK_ROOT => relink_root(window, state),
+        RENAME_FOLDER_DISPLAY => rename_folder_display(window, state),
         ROOTS => {
             let row = selected_row(window, ROOTS)?;
             let root = row.and_then(|index| state.roots.borrow().get(index).copied());
             show_folder(window, state, root, FolderRelativePath::root(), "")
         }
         _ => browse_folder(window, state, command),
+    }
+}
+
+fn rename_folder_display(window: HWND, state: &FolderBrowser<'_>) -> windows::core::Result<()> {
+    let Some(root) = selected_row(window, ROOTS)?.and_then(|row| state.roots.borrow().get(row).copied())
+        else { return Ok(()) };
+    let (revision, name) = {
+        let store = state.store.borrow();
+        let Some(folder) = store.state().linked_folder(state.workspace, root) else { return Ok(()) };
+        (store.state().revision(), folder.display_name().unwrap_or("").to_owned())
+    };
+    let name = match crate::story_dialog::edit_single_line(
+        window, "참고 폴더 표시 이름 변경", "업무 목록 표시 이름 (비우면 원래 경로 표시)", &name,
+    ) {
+        Ok(Some(name)) => name,
+        Ok(None) => return Ok(()),
+        Err(error) => return set_text(window, FOLDER_STATUS, &error.to_string()),
+    };
+    let updated = state.store.borrow_mut().rename_folder_display(state.workspace, revision, root, &name);
+    match updated {
+        Ok(true) => refresh_roots(window, state, Some(root), "표시 이름을 변경했습니다."),
+        Ok(false) => Ok(()),
+        Err(error) => set_text(window, FOLDER_STATUS, &error.to_string()),
     }
 }
 
@@ -720,7 +745,11 @@ fn refresh_roots(
 ) -> windows::core::Result<()> {
     let store = state.store.borrow();
     let roots: Vec<_> = store.state().workspace(state.workspace).into_iter()
-        .flat_map(|workspace| workspace.linked_folders()).map(|folder| (folder.id(), display_path(folder.directory())))
+        .flat_map(|workspace| workspace.linked_folders()).map(|folder| {
+            let path = display_path(folder.directory());
+            let label = folder.display_name().map_or_else(|| path.clone(), |name| format!("{name} · {path}"));
+            (folder.id(), label)
+        })
         .collect();
     drop(store);
     let selected = preferred.filter(|id| roots.iter().any(|(folder, _)| folder == id))
@@ -788,6 +817,7 @@ fn show_folder(
     for (id, enabled) in [
         (DETACH_ROOT, root.is_some()),
         (RELINK_ROOT, root.is_some()),
+        (RENAME_FOLDER_DISPLAY, root.is_some()),
         (OPEN_CHILD, entries.iter().any(|entry| entry.kind == FolderEntryKind::Directory)),
         (PARENT_FOLDER, root.is_some() && !at_root),
         (ROOT_FOLDER, root.is_some() && !at_root),
@@ -822,7 +852,9 @@ fn review_workspace_import(
 ) -> Result<bool, WorkspaceDialogError> {
     use WorkspaceDialogError::{Storage, Windows};
 
-    let preview = WorkspaceStore::preview_legacy_profile(source).map_err(Storage)?;
+    let preview = crate::workspace_session::WorkspaceSession::preview_legacy_profile(source).map_err(Storage)?;
+    let open_documents = crate::workspace_session::WorkspaceSession::preview_legacy_documents(source).map_err(Storage)?;
+    let add_copies = store.has_workspace_snapshot();
     let chats: usize = preview.workspaces.iter().map(|workspace| workspace.chats).sum();
     let messages: usize = preview.workspaces.iter().map(|workspace| workspace.messages).sum();
     let mut body = format!("업무 {}개 · 채팅 {chats}개 · 메시지 {messages}개\n", preview.workspaces.len());
@@ -833,7 +865,16 @@ fn review_workspace_import(
     if preview.workspaces.len() > 6 {
         body.push_str(&format!("\n외 {}개 업무", preview.workspaces.len() - 6));
     }
-    body.push_str("\n\n기존 업무 저장 파일이 없는 프로필에 가져옵니다.");
+    body.push_str(if add_copies {
+        "\n\n위 목록을 별도 업무와 채팅으로 추가합니다. 현재 업무와 채팅의 선택을 유지합니다."
+    } else {
+        "\n\n이 프로필에 이전 업무를 가져옵니다."
+    });
+    if open_documents > 0 {
+        body.push_str(&format!(
+            "\n열려 있던 문서 {open_documents}개는 각 업무의 저장하지 않은 복구 문서로 가져옵니다. 원래 파일 위치는 이전 편집기에 기록되어 있지 않아 저장할 때 위치를 고릅니다.",
+        ));
+    }
     let body: Vec<_> = body.encode_utf16().chain([0]).collect();
     let result = unsafe {
         MessageBoxW(Some(owner), PCWSTR(body.as_ptr()), w!("이전 업무 가져오기 미리 보기"),
@@ -845,8 +886,23 @@ fn review_workspace_import(
     if result != IDOK {
         return Ok(false);
     }
-    store.import_previewed_legacy_profile(source, &preview.sha256).map_err(Storage)?;
-    Ok(true)
+    let (added, opened) = store.import_previewed_legacy_with_documents(source, &preview.sha256).map_err(Storage)?;
+    if !opened.is_empty() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        let receipt = ProfileDirectory::for_current_user(ProfileArea::Recovery).ok()
+            .map(|profile| crate::legacy_documents::publish_legacy_drafts(&profile, &opened));
+        let expected: usize = opened.iter().map(|workspace| workspace.documents.len()).sum();
+        let failed = receipt.map_or(expected, |receipt| receipt.failed);
+        if failed > 0 {
+            let notice: Vec<_> = format!("열려 있던 문서 {failed}개를 복구 문서로 옮기지 못했습니다. 업무와 채팅은 가져왔습니다.")
+                .encode_utf16().chain([0]).collect();
+            unsafe {
+                MessageBoxW(Some(owner), PCWSTR(notice.as_ptr()), w!("이전 업무 가져오기"),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OK)
+            };
+        }
+    }
+    Ok(added || !add_copies)
 }
 
 const LABEL: u16 = u16::MAX;
@@ -888,7 +944,7 @@ const CONTROLS: [ControlSpec; 25] = [
     (CLOSE, BUTTON, [336, 282, 44, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
-const FOLDER_CONTROLS: [ControlSpec; 13] = [
+const FOLDER_CONTROLS: [ControlSpec; 14] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무에 연결한 폴더"),
     (ROOTS, LIST, [12, 28, 178, 128], LIST_STYLE | LBS_NOTIFY as u32, ""),
     (CURRENT_PATH, STATIC, [202, 14, 178, 11], 0, ""),
@@ -901,6 +957,7 @@ const FOLDER_CONTROLS: [ControlSpec; 13] = [
     (FOLDER_STATUS, STATIC, [12, 182, 368, 24], 0, ""),
     (REFRESH_FOLDER, BUTTON, [12, 211, 85, 16], BUTTON_STYLE, "목록 새로 고침"),
     (RELINK_ROOT, BUTTON, [105, 211, 85, 16], BUTTON_STYLE, "다시 연결…"),
+    (RENAME_FOLDER_DISPLAY, BUTTON, [196, 211, 104, 16], BUTTON_STYLE, "표시 이름 변경…"),
     (CLOSE, BUTTON, [306, 211, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
@@ -1105,14 +1162,32 @@ mod tests {
         assert!(!run(&mut store, IDCANCEL.0 as usize).unwrap());
         assert!(!target.exists());
         assert!(run(&mut store, IDOK.0 as usize).unwrap());
+        let active = store.state().active_workspace().unwrap();
+        let active_thread = store.state().workspace(active).unwrap().active_thread();
+        let mut peer = WorkspaceStore::open(scratch.path()).unwrap();
+        peer.apply(WorkspaceCommand::CreateWorkspace { name: "다른 창에서 추가" }).unwrap();
+        peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: active }).unwrap();
         let bytes = std::fs::read(&target).unwrap();
         assert!(matches!(run(&mut store, IDOK.0 as usize),
-            Err(WorkspaceDialogError::Storage(WorkspaceStoreError::ImportDestinationExists))));
+            Err(WorkspaceDialogError::Storage(WorkspaceStoreError::StaleState))));
         assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert!(!run(&mut peer, IDCANCEL.0 as usize).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert!(run(&mut peer, IDOK.0 as usize).unwrap());
         assert_eq!(std::fs::read(&source).unwrap(), data.as_bytes());
         let reopened = WorkspaceStore::open(scratch.path()).unwrap();
-        let [a, b] = reopened.state().workspaces() else { panic!("expected two workspaces") };
+        let [a, b, added_by_peer, copy_a, copy_b] = reopened.state().workspaces() else {
+            panic!("expected three existing and two imported workspaces");
+        };
+        assert_eq!(reopened.state().active_workspace(), Some(active));
+        assert_eq!((a.id(), a.active_thread()), (active, active_thread));
+        assert_eq!(added_by_peer.name(), "다른 창에서 추가");
+        assert_eq!(copy_a.name(), a.name());
+        assert_eq!(copy_b.name(), b.name());
+        assert_ne!(copy_a.id(), a.id());
+        assert_ne!(copy_a.active_thread(), active_thread);
         assert!(reopened.state().thread(a.id(), b.active_thread()).is_none());
+        assert!(reopened.state().thread(a.id(), copy_a.active_thread()).is_none());
         assert!(WorkspaceStore::open(other.path()).unwrap().state().workspaces().is_empty());
         unsafe { DestroyWindow(owner).unwrap() };
     }
@@ -1317,6 +1392,76 @@ mod tests {
     #[test]
     fn workspace_folder_split_preserves_native_lists_and_sources() {
         run_workspace_desktop_probe("workspace_folder_split_preserves_native_lists_and_sources", verify_folder_split);
+    }
+
+    /// G014: the separator between the chat list and the linked folder list is the next Tab stop
+    /// after the chat list, takes the arrow keys, moves with Down, Up and Home alone, and the
+    /// keyboard result is saved when the window closes and read back by a reopened store.
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g014_workspace_split_is_reached_moved_and_saved_from_the_keyboard() {
+        run_workspace_desktop_probe("g014_workspace_split_is_reached_moved_and_saved_from_the_keyboard", verify_keyboard_split);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_keyboard_split() {
+        use crate::file_dialog::modal_test::{ModalWatchdog, take_hook_failure};
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        add_workspace(&mut store, "키보드 업무");
+        assert_eq!(store.workspace_dialog_split(), None);
+        let revision = store.state().revision();
+        let driver = Driver { exercise: drive_keyboard_split, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        take_hook_failure();
+        {
+            // A dialog nothing answers for 20 s is cancelled and reported instead of hanging the run.
+            let _watchdog = ModalWatchdog::start(owner.0, || "G014 keyboard split steps".to_owned());
+            show_workspace_dialog(owner.0, &mut store).unwrap();
+        }
+        assert_eq!(take_hook_failure(), None);
+        driver.result.borrow_mut().take().expect("received keyboard split commands").unwrap();
+        // Home moved the separator to the chat list minimum, which is stored as share 0.
+        assert_eq!(store.workspace_dialog_split(), Some(0));
+        assert_eq!(store.state().revision(), revision);
+        assert_eq!(WorkspaceStore::open(scratch.path()).unwrap().workspace_dialog_split(), Some(0));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_keyboard_split(dialog: HWND) -> Result<(), String> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_DOWN, VK_HOME, VK_UP},
+            WindowsAndMessaging::{DLGC_WANTARROWS, GetClientRect, GetNextDlgTabItem, WM_GETDLGCODE, WM_KEYDOWN},
+        };
+        let child = |id| control(dialog, id).map_err(|error| error.to_string());
+        let threads = child(THREADS)?;
+        let grip = child(FOLDER_SPLITTER)?;
+        let send = |window, msg, word, data| unsafe {
+            SendMessageW(window, msg, Some(WPARAM(word)), Some(LPARAM(data))).0
+        };
+        let height = |window| {
+            let mut rect = RECT::default();
+            unsafe { GetClientRect(window, &mut rect) }.map_err(|error| error.to_string())?;
+            Ok::<_, String>(rect.bottom)
+        };
+        let expect = |correct: bool, label: &str| correct.then_some(()).ok_or_else(|| label.to_owned());
+        expect(unsafe { GetNextDlgTabItem(dialog, Some(threads), false) }.ok() == Some(grip),
+            "Tab from the chat list does not reach the separator")?;
+        expect(send(grip, WM_GETDLGCODE, 0, 0) & DLGC_WANTARROWS as isize != 0,
+            "the separator leaves the arrow keys to dialog navigation")?;
+        unsafe { let _ = SetFocus(Some(grip)); }
+        expect(unsafe { GetFocus() } == grip, "the separator does not take the keyboard focus")?;
+        let upper = height(threads)?;
+        send(grip, WM_KEYDOWN, usize::from(VK_DOWN.0), 0);
+        expect(height(threads)? > upper, "Down did not grow the chat list")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_UP.0), 0);
+        expect(height(threads)? == upper, "Up did not return the chat list to its height")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        expect(height(threads)? < upper && height(threads)? > 0, "Home did not move to the chat list minimum")?;
+        expect(unsafe { GetFocus() } == grip, "the separator lost the focus while moving")?;
+        Ok(())
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

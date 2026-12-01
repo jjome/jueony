@@ -140,7 +140,7 @@ def render():
 
     lines = [
         "# Jueony 네이티브 체크리스트", "",
-        "[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)", "",
+        "[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [사용자 동작별 완료 기록](149-native-rust-work-plan.md#사용자-동작별-완료-기록) · [기존 편집기 현황](jueony-progress.md)", "",
         f"**전체 구현 완료율 {implementation_rate}** · 기능별 실행 작업 완료 {implementation_done}/{task_count}", "",
         f"**남은 구현 {task_count - implementation_done}개** · 부분 구현 {implementation_counts['PARTIAL']} · 착수 전 {implementation_counts['PLANNED']}", "",
         f"검증 {task_totals[1]} · Agent {task_totals[2]}", "",
@@ -189,15 +189,22 @@ def render():
         "## 단계별 체크리스트", "",
     ])
     for phase, entries in phases.items():
+        show_results = any(statuses[identifier].get("result_summary") for identifier in entries)
+        headings = ["작업", "선행", "구현", "검증", "Agent"]
+        if show_results:
+            headings.append("확인 결과")
         lines.extend([
             f"### {phase}", "",
-            "| 작업 | 선행 | 구현 | 검증 | Agent |",
-            "| --- | --- | --- | --- | --- |",
+            table_row(*headings),
+            table_row(*(["---"] * len(headings))),
         ])
         for identifier, dependencies in entries.items():
             row = statuses[identifier]
-            lines.append(table_row(f"{work_links([identifier])} {row['title']}",
-                                   work_links(dependencies), *state_labels(row)))
+            cells = [f"{work_links([identifier])} {row['title']}",
+                     work_links(dependencies), *state_labels(row)]
+            if show_results:
+                cells.append(row.get("result_summary") or "—")
+            lines.append(table_row(*cells))
         lines.append("")
     lines.extend([
         "## 기능별 세부 체크리스트", "",

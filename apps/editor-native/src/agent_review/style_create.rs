@@ -84,11 +84,8 @@ impl CreateStyleReview {
             },
         )?;
         let name = checked_name.ok_or(AgentEditError::PreflightReadback)?;
-        let comparison = AgentReviewText {
-            before: format!("원본 문단 스타일 {} (#{source})", source_style.name),
-            after: format!("새 문단 스타일 {name}\n원본의 저장 문단·글자 모양을 공유합니다."),
-            changed: 1,
-        };
+        let text = structured(&source_style.name, source, &name);
+        let comparison = AgentReviewText { before: text.before, after: text.after, changed: 1 };
         let source = original.into_iter().find(|style| style.id == source).ok_or(AgentEditError::OutsideScope)?;
         Ok((Self { editor: editor.review_identity(), version, tab, selection, source, name }, comparison))
     }
@@ -96,6 +93,21 @@ impl CreateStyleReview {
     pub(crate) fn approve(self) -> ApprovedCreateStyle {
         ApprovedCreateStyle(self)
     }
+
+    /// The new paragraph style and the style whose stored shapes it shares, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        structured(&self.source.name, self.source.id, &self.name).units
+    }
+}
+
+/// Writes the approval text of a new style and places its unit from the same names.
+fn structured(source_name: &str, source: u8, name: &str) -> crate::review_structure::BuiltReviewText {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let (original, created) = (format!("원본 문단 스타일 {source_name} (#{source})"), format!("새 문단 스타일 {name}"));
+    let mut text = ReviewTextBuilder::default();
+    text.unit(StructureUnit::insert(StructureKind::Style, &created, &format!("{original}의 모양 공유")))
+        .sides(&original, &created).sides("", "\n원본의 저장 문단·글자 모양을 공유합니다.");
+    text.finish()
 }
 
 impl ApprovedCreateStyle {

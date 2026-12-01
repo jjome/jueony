@@ -37,6 +37,11 @@ use zeroize::Zeroizing;
 
 use super::{ApiKey, ModelFailure, ModelSelection, ProviderId, RequestBudget};
 
+#[path = "google_oauth_transport.rs"]
+pub(super) mod google_oauth_transport;
+#[path = "response_observation.rs"]
+pub(super) mod response_observation;
+
 const READ_CHUNK: usize = 8192;
 pub(super) const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CANCEL_POLL: Duration = Duration::from_millis(25);
@@ -176,12 +181,15 @@ fn post(
         return Err(invalid_data());
     }
     let status = response_status(&request)?;
+    response_observation::record_headers(&request, endpoint.provider(), status);
     budget.remaining()?;
     // Failure bodies can echo request data. Return only the typed HTTP status.
     let body = match status {
         200..=299 => {
             require_json_content_type(&request)?;
-            read_body(&request, &state, &callbacks, budget, MAX_RESPONSE_BYTES)?
+            let body = read_body(&request, &state, &callbacks, budget, MAX_RESPONSE_BYTES)?;
+            response_observation::record_body(endpoint.provider(), &body);
+            body
         }
         401 | 403 => return Err(ModelFailure::Authentication),
         429 => return Err(ModelFailure::RateLimited),
@@ -216,8 +224,20 @@ fn add_headers(request: &Handle, provider: ProviderId, key: Option<&ApiKey>) -> 
     };
     if let Some(key) = key {
         headers.reserve(key.expose().len() + 128);
-        headers.extend(authentication.encode_utf16());
-        headers.extend(key.expose().encode_utf16());
+        match (provider, key.quota_project()) {
+            // A connected Google account sends its access token with the registered quota project.
+            (ProviderId::GeminiGenerateContent, Some(project)) => {
+                headers.extend("Authorization: Bearer ".encode_utf16());
+                headers.extend(key.expose().encode_utf16());
+                headers.extend("\r\nx-goog-user-project: ".encode_utf16());
+                headers.extend(project.encode_utf16());
+            }
+            (_, Some(_)) => return Err(ModelFailure::InvalidCredential),
+            (_, None) => {
+                headers.extend(authentication.encode_utf16());
+                headers.extend(key.expose().encode_utf16());
+            }
+        }
         headers.extend("\r\n".encode_utf16());
     }
     if provider == ProviderId::AnthropicMessages {

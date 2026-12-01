@@ -1,0 +1,196 @@
+//! Opt-in capture of non-secret response metadata for account verification runs.
+//!
+//! Nothing is recorded unless the calling thread asked for it. The product request path never
+//! enables this, so ordinary requests keep returning only a typed outcome.
+use super::*;
+use std::cell::{Cell, RefCell};
+
+const QUERY_CUSTOM_HEADER: u32 = 65535;
+const MAX_IDENTIFIER_CHARS: usize = 128;
+
+/// What one provider reply exposed about itself. Header and body values are identifiers only.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ResponseObservation {
+    pub http_status: Option<u16>,
+    /// The provider's request identifier header, when it sent one.
+    pub request_id: Option<String>,
+    /// The header that carried `request_id`.
+    pub request_id_header: Option<&'static str>,
+    /// The identifier inside a successful reply body, when the provider defines one.
+    pub response_id: Option<String>,
+    /// A refusal the provider reported inside a successful HTTP reply, such as a
+    /// HyperCLOVA X status code other than `20000`.
+    pub provider_code: Option<String>,
+}
+
+thread_local! {
+    static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static LAST: RefCell<Option<ResponseObservation>> = const { RefCell::new(None) };
+}
+
+/// Turns capture on or off for the calling thread and clears the previous capture.
+pub fn observe_responses(enabled: bool) {
+    ENABLED.set(enabled);
+    LAST.set(None);
+}
+
+/// Returns and clears what the last request on this thread observed.
+pub fn take_response_observation() -> Option<ResponseObservation> {
+    LAST.take()
+}
+
+fn request_id_headers(provider: ProviderId) -> &'static [&'static str] {
+    match provider {
+        ProviderId::OpenAiResponses | ProviderId::OpenAiCompatibleLoopback(_) => &["x-request-id"],
+        ProviderId::AnthropicMessages => &["request-id", "x-request-id"],
+        ProviderId::GeminiGenerateContent => &["x-goog-request-id", "x-request-id"],
+        ProviderId::HyperClovaChatCompletions => &[
+            "x-ncp-clovastudio-request-id", "x-ncp-apigw-request-id", "x-ncp-trace-id", "x-request-id",
+        ],
+    }
+}
+
+pub(super) fn record_headers(request: &Handle, provider: ProviderId, status: u16) {
+    if !ENABLED.get() {
+        return;
+    }
+    let mut observation = ResponseObservation { http_status: Some(status), ..ResponseObservation::default() };
+    for &name in request_id_headers(provider) {
+        if let Some(value) = custom_header(request, name) {
+            observation.request_id = Some(value);
+            observation.request_id_header = Some(name);
+            break;
+        }
+    }
+    LAST.set(Some(observation));
+}
+
+pub(super) fn record_body(provider: ProviderId, body: &[u8]) {
+    if !ENABLED.get() {
+        return;
+    }
+    let identifier = body_identifier(provider, body);
+    let code = provider_code(provider, body);
+    LAST.with_borrow_mut(|last| {
+        if let Some(observation) = last.as_mut() {
+            observation.response_id = identifier;
+            observation.provider_code = code;
+        }
+    });
+}
+
+/// HyperCLOVA X answers HTTP 200 with its own status code. Only a refusal is kept.
+fn provider_code(provider: ProviderId, body: &[u8]) -> Option<String> {
+    if provider != ProviderId::HyperClovaChatCompletions {
+        return None;
+    }
+    let reply: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let code = reply["status"]["code"].as_str()?;
+    (code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_digit()) && code != "20000")
+        .then(|| code.to_owned())
+}
+
+fn body_identifier(provider: ProviderId, body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Identity {
+        id: Option<String>,
+        response_id: Option<String>,
+    }
+
+    let identity: Identity = serde_json::from_slice(body).ok()?;
+    let value = match provider {
+        ProviderId::GeminiGenerateContent => identity.response_id,
+        ProviderId::HyperClovaChatCompletions => None,
+        _ => identity.id,
+    };
+    value.and_then(identifier)
+}
+
+fn custom_header(request: &Handle, name: &str) -> Option<String> {
+    let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut value = [0u16; 192];
+    let mut length = size_of_val(&value) as u32;
+    unsafe {
+        WinHttpQueryHeaders(request.raw(), QUERY_CUSTOM_HEADER, PCWSTR(name.as_ptr()),
+            Some(value.as_mut_ptr().cast()), &mut length, ptr::null_mut())
+    }.ok()?;
+    let count = (length as usize / size_of::<u16>()).min(value.len());
+    identifier(String::from_utf16(&value[..count]).ok()?)
+}
+
+/// Keeps a short identifier and drops anything that could carry free text.
+fn identifier(value: String) -> Option<String> {
+    let value = value.trim();
+    let valid = (1..=MAX_IDENTIFIER_CHARS).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/=+".contains(&byte));
+    valid.then(|| value.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_are_short_tokens_without_free_text() {
+        assert_eq!(identifier(" req_synthetic-01.AZ:/=+ ".to_owned()).as_deref(), Some("req_synthetic-01.AZ:/=+"));
+        for rejected in ["", "   ", "has space", "줄바꿈", "a\r\nb", "quote\"", &"x".repeat(MAX_IDENTIFIER_CHARS + 1)] {
+            assert_eq!(identifier(rejected.to_owned()), None, "{rejected:?}");
+        }
+    }
+
+    #[test]
+    fn body_identifier_reads_only_the_provider_defined_field() {
+        let openai = br#"{"id":"resp_synthetic","responseId":"other","output":[]}"#;
+        let gemini = br#"{"responseId":"gemini-synthetic","id":"other","candidates":[]}"#;
+        assert_eq!(body_identifier(ProviderId::OpenAiResponses, openai).as_deref(), Some("resp_synthetic"));
+        assert_eq!(body_identifier(ProviderId::AnthropicMessages, openai).as_deref(), Some("resp_synthetic"));
+        assert_eq!(body_identifier(ProviderId::GeminiGenerateContent, gemini).as_deref(), Some("gemini-synthetic"));
+        assert_eq!(body_identifier(ProviderId::HyperClovaChatCompletions, openai), None);
+        assert_eq!(body_identifier(ProviderId::OpenAiResponses, b"not json"), None);
+        assert_eq!(body_identifier(ProviderId::OpenAiResponses, br#"{"id":"has space"}"#), None);
+    }
+
+    #[test]
+    fn capture_is_off_by_default_and_cleared_when_toggled() {
+        observe_responses(false);
+        record_body(ProviderId::OpenAiResponses, br#"{"id":"resp_synthetic"}"#);
+        assert_eq!(take_response_observation(), None);
+
+        observe_responses(true);
+        LAST.set(Some(ResponseObservation { http_status: Some(200), ..ResponseObservation::default() }));
+        record_body(ProviderId::OpenAiResponses, br#"{"id":"resp_synthetic"}"#);
+        let observed = take_response_observation().unwrap();
+        assert_eq!((observed.http_status, observed.response_id.as_deref()), (Some(200), Some("resp_synthetic")));
+        assert_eq!(take_response_observation(), None);
+        observe_responses(false);
+    }
+
+    #[test]
+    fn n028_hyperclova_refusal_codes_are_kept_from_successful_replies() {
+        let clova = ProviderId::HyperClovaChatCompletions;
+        for (body, expected) in [
+            (br#"{"status":{"code":"40300","message":"synthetic"}}"#.as_slice(), Some("40300")),
+            (br#"{"status":{"code":"40084"}}"#.as_slice(), Some("40084")),
+            (br#"{"status":{"code":"20000"},"result":{}}"#.as_slice(), None),
+            (br#"{"status":{"code":"403"}}"#.as_slice(), None),
+            (br#"{"status":{"code":40300}}"#.as_slice(), None),
+            (b"not json".as_slice(), None),
+        ] {
+            assert_eq!(provider_code(clova, body).as_deref(), expected);
+        }
+        assert_eq!(provider_code(ProviderId::OpenAiResponses, br#"{"status":{"code":"40300"}}"#), None);
+    }
+
+    #[test]
+    fn every_provider_has_a_request_id_header_candidate() {
+        for provider in [
+            ProviderId::OpenAiResponses, ProviderId::AnthropicMessages,
+            ProviderId::GeminiGenerateContent, ProviderId::HyperClovaChatCompletions,
+        ] {
+            let names = request_id_headers(provider);
+            assert!(!names.is_empty());
+            assert!(names.iter().all(|name| name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')));
+        }
+    }
+}

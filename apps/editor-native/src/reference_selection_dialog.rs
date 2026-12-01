@@ -30,15 +30,15 @@ use windows::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::EM_SETLIMITTEXT,
+            Controls::{EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL},
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
-            Input::KeyboardAndMouse::EnableWindow,
+            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
                 DialogBoxIndirectParamW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
-                LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
+                LBN_DBLCLK, LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
                 LB_RESETCONTENT, LB_SETCURSEL, LB_SETSEL, SendMessageW, SetDlgItemTextW, SetTimer, KillTimer, SetWindowLongPtrW,
                 WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WM_TIMER, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -57,11 +57,13 @@ const FILES: u16 = 103;
 const FOLDER_PATH: u16 = 104;
 const PARENT: u16 = 105;
 const OPEN_FOLDER: u16 = 106;
+const REFRESH_FOLDER: u16 = 119;
 const QUERY: u16 = 107;
 const SEARCH: u16 = 108;
 const SEARCH_QUESTION: u16 = 115;
 const REFRESH: u16 = 116;
 const OPEN_ORIGINAL: u16 = 117;
+const OPEN_ORIGINAL_TAB: u16 = 120;
 const EXCERPT_LABEL: u16 = 118;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
@@ -135,6 +137,9 @@ type OpenSetVerify<'a> = dyn Fn(
 ) -> std::io::Result<()> + 'a;
 
 pub(crate) struct OpenTabAccess<'a> {
+    pub(crate) open_original: &'a dyn Fn(
+        jueony_editor_native::workspaces::OpenedLinkedOriginal, LinkedOriginal, PathBuf,
+    ) -> Result<(), String>,
     pub(crate) capture: &'a OpenTabCapture<'a>,
     pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
     pub(crate) capture_pair: &'a OpenPairCapture<'a>,
@@ -168,6 +173,7 @@ pub(crate) fn select_workspace_citation_with_open_tab(
     let browser = DialogState::new(Stage::Browse(Browser {
         store,
         workspace,
+        native_only: false,
         pdf: pdf.is_some(),
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
         files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
@@ -358,7 +364,11 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
         OriginalBinding::LinkedFile(_) => Err(WrongFormat.to_string()),
     };
-    let original = OriginalActions { bind: &bind_original, open: &open_original };
+    let pending_tab = RefCell::new(None);
+    let original = OriginalActions {
+        bind: &bind_original, open: &open_original,
+        pending_tab: access.map(|_| &pending_tab),
+    };
     let mut background = BackgroundSearch::new(&start, &finish);
     if excel.len() <= 1 && count <= MAX_AUTO_SOURCES {
         let mut auto = AutoRefresh::new(&probe, &verify_scope);
@@ -370,7 +380,15 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         Some(SearchCitation::Native(citation)) => citation,
         Some(SearchCitation::Office(hit)) => return office.into_inner().ok_or(WrongFormat)?.selected(hit)
             .map(Some).map_err(ReferenceSelectionDialogError::Temporary),
-        None => return Ok(None),
+        None => {
+            if let (Some(access), Some(binding)) = (access, pending_tab.into_inner()) {
+                let fail = |message: String| Windows(Error::new(E_FAIL, message));
+                let snapshot = binding.open(&mut store.borrow_mut()).map_err(|error| fail(error.to_string()))?;
+                let profile = store.borrow().directory().to_owned();
+                (access.open_original)(snapshot, binding, profile).map_err(fail)?;
+            }
+            return Ok(None);
+        }
     };
     let selected = sources.into_inner().ok_or_else(|| Windows(display_error()))?.into_selection(citation)
         .map_err(|error| Windows(Error::new(E_FAIL, error)))?;
@@ -637,14 +655,17 @@ fn search_citation(
     original: Option<OriginalActions<'_>>, background: Option<BackgroundSearch<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
+    let can_open_tab = can_open_original;
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
         insufficient: Cell::new(false), original, background, bound_original: RefCell::new(None),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
         .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)
-            && (can_open_original || control.0 != OPEN_ORIGINAL)).collect();
-    if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &controls)? {
+            && (can_open_original || control.0 != OPEN_ORIGINAL)
+            && (can_open_tab || control.0 != OPEN_ORIGINAL_TAB)).collect();
+    let height = if can_open_tab { 316 } else { 296 };
+    if !run_dialog(owner, &search, "참고 자료 인용문 선택", height, &controls)? {
         return Ok(None);
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
@@ -712,6 +733,38 @@ fn single_drop_file(drop: HDROP) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&units[..length])))
 }
 
+pub(crate) fn pick_workspace_reference_document(
+    owner: HWND, store: &WorkspaceStore, workspace: WorkspaceId, folder: FolderId,
+) -> Result<Option<FolderRelativePath>, ReferenceSelectionDialogError> {
+    let browser = DialogState::new(Stage::Browse(Browser {
+        store, workspace, roots: vec![folder], files: Vec::new(), pdf: false, native_only: true,
+        selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
+        selected_registered: RefCell::new(Vec::new()), cursor: RefCell::new(None),
+        selected: RefCell::new(None), attach: Cell::new(false), supplied_file: RefCell::new(None),
+    }));
+    let controls: Vec<_> = BROWSER_CONTROLS.into_iter().filter_map(|mut control| {
+        if matches!(control.0, ATTACH | PASTE_FILE) || control.0 == LABEL && control.2[1] == 270 {
+            return None;
+        }
+        if control.0 == CANCEL { control.3 &= !(BS_DEFPUSHBUTTON as u32); }
+        if control.0 == CHOOSE {
+            control.3 |= BS_DEFPUSHBUTTON as u32;
+            control.4 = "열기";
+        }
+        if control.0 == LABEL && control.2[0] == 164 { control.4 = "연결 HWP·HWPX 파일 한 개"; }
+        Some(control)
+    }).collect();
+    if !run_dialog(owner, &browser, "업무 참고 폴더에서 원본 열기", 275, &controls)? {
+        return Ok(None);
+    }
+    let Stage::Browse(browser) = browser.stage else { unreachable!() };
+    let Some((selected_folder, mut paths)) = browser.selected.into_inner() else { return Ok(None) };
+    if selected_folder != folder || paths.len() != 1 {
+        return Err(ReferenceSelectionDialogError::WrongFormat);
+    }
+    Ok(paths.pop())
+}
+
 struct Browser<'a> {
     store: &'a WorkspaceStore,
     workspace: WorkspaceId,
@@ -721,6 +774,7 @@ struct Browser<'a> {
     registered_rows: RefCell<Vec<LinkedFileId>>,
     selected_registered: RefCell<Vec<LinkedFileId>>,
     pdf: bool,
+    native_only: bool,
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
     attach: Cell<bool>,
@@ -735,6 +789,7 @@ struct FolderCursor {
 
 impl Browser<'_> {
     fn supply_file(&self, window: HWND, path: Option<PathBuf>) -> windows::core::Result<bool> {
+        if self.native_only { return Ok(false); }
         if let Some(path) = path.filter(|path| path.is_absolute() && is_temporary_file(path)) {
             self.supplied_file.replace(Some(path));
             return Ok(true);
@@ -756,7 +811,7 @@ impl Browser<'_> {
             send(window, ROOTS, LB_SETCURSEL, Some(WPARAM(0)), None)?;
             self.show_file(window, id)
         } else {
-            set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+            set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (REFRESH_FOLDER, false), (CHOOSE, false)])?;
             set_text(window, STATUS, "현재 업무에 검색할 연결 자료가 없습니다.")
         }
     }
@@ -768,8 +823,8 @@ impl Browser<'_> {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
                     entry.kind == FolderEntryKind::Directory || path_format(entry.path.as_path()).is_some()
-                        || is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
-                        || (self.pdf && is_pdf(entry.path.as_path()))
+                        || (!self.native_only && (is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
+                            || (self.pdf && is_pdf(entry.path.as_path()))))
                 }).collect();
                 let notice = if entries.is_empty() {
                     "이 폴더에 검색할 수 있는 파일이나 하위 폴더가 없습니다.".to_owned()
@@ -791,7 +846,7 @@ impl Browser<'_> {
         }))?;
         let has_parent = !relative.as_path().as_os_str().is_empty();
         self.cursor.replace(Some(FolderCursor { root, relative, entries }));
-        set_buttons(window, [(PARENT, has_parent), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+        set_buttons(window, [(PARENT, has_parent), (OPEN_FOLDER, false), (REFRESH_FOLDER, true), (CHOOSE, false)])?;
         set_text(window, STATUS, &notice)
     }
 
@@ -801,7 +856,7 @@ impl Browser<'_> {
         self.cursor.replace(None);
         self.selected_file.set(Some(id));
         set_text(window, FOLDER_PATH, &display_path(file.path()))?;
-        set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, true)])?;
+        set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (REFRESH_FOLDER, false), (CHOOSE, true)])?;
         let mut rows = self.registered_rows.borrow_mut();
         rows.clear();
         if is_excel(file.path()) {
@@ -822,11 +877,11 @@ impl Browser<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
-        if id == PASTE_FILE && notification == 0 {
+        if !self.native_only && id == PASTE_FILE && notification == 0 {
             let path = crate::clipboard::with_file_drop(window, single_drop_file).ok().flatten();
             return self.supply_file(window, path);
         }
-        if id == ATTACH && notification == 0 {
+        if !self.native_only && id == ATTACH && notification == 0 {
             self.attach.set(true);
             return Ok(true);
         }
@@ -860,6 +915,18 @@ impl Browser<'_> {
             }
             return Ok(false);
         }
+        if id == REFRESH_FOLDER && notification == 0 {
+            let folder = self.cursor.borrow().as_ref().map(|cursor| (cursor.root, cursor.relative.clone()));
+            if let Some((root, relative)) = folder {
+                let profile = self.store.directory();
+                let mut current = crate::workspace_session::WorkspaceSession::store_at(profile)
+                    .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+                native::check_scope(profile, self.workspace, self.store.state().revision(), &mut current)
+                    .map_err(|message| Error::new(E_FAIL, message))?;
+                self.list(window, root, relative)?;
+            }
+            return Ok(false);
+        }
         let held = self.cursor.borrow();
         let Some(cursor) = held.as_ref() else { return Ok(false) };
         if id != FILES && (notification != 0 || !matches!(id, CHOOSE | PARENT | OPEN_FOLDER)) {
@@ -878,13 +945,20 @@ impl Browser<'_> {
         let directory = entries.first().filter(|entry| {
             entries.len() == 1 && entry.kind == FolderEntryKind::Directory
         });
-        let files_only = !entries.is_empty() && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
-        if id == FILES {
-            if notification == LBN_SELCHANGE {
-                set_buttons(window, [(OPEN_FOLDER, directory.is_some()), (CHOOSE, files_only)])?;
+        let files_only = !entries.is_empty() && (!self.native_only || entries.len() == 1)
+            && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
+        let id = if id == FILES {
+            match notification {
+                LBN_SELCHANGE => {
+                    set_buttons(window, [(OPEN_FOLDER, directory.is_some()),
+                        (CHOOSE, files_only || self.native_only && directory.is_some())])?;
+                    return Ok(false);
+                }
+                LBN_DBLCLK if self.native_only && (files_only || directory.is_some()) => CHOOSE,
+                _ => return Ok(false),
             }
-            return Ok(false);
-        }
+        } else { id };
+        let id = if self.native_only && id == CHOOSE && directory.is_some() { OPEN_FOLDER } else { id };
         if id == CHOOSE {
             if files_only {
                 let office_count = entries.iter().filter(|entry| is_office(entry.path.as_path())).count();
@@ -1036,6 +1110,7 @@ impl SearchCitation {
 }
 
 struct OriginalActions<'a> {
+    pending_tab: Option<&'a RefCell<Option<LinkedOriginal>>>,
     bind: &'a dyn Fn(&SearchCitation) -> Result<OriginalBinding, String>,
     open: &'a dyn Fn(&OriginalBinding) -> Result<String, String>,
 }
@@ -1073,6 +1148,9 @@ impl Search<'_> {
         self.bound_original.replace(None);
         set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
         if self.original.is_some() { set_buttons(window, [(OPEN_ORIGINAL, false)])?; }
+        if self.original.is_some() && control(window, OPEN_ORIGINAL_TAB).is_ok() {
+            set_buttons(window, [(OPEN_ORIGINAL_TAB, false)])?;
+        }
         Ok(())
     }
 
@@ -1313,8 +1391,8 @@ impl Search<'_> {
             }
         } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
             self.find(window, id == SEARCH_QUESTION)?;
-        } else if (id == MATCHES && notification == LBN_SELCHANGE)
-            || ((id == CHOOSE || id == OPEN_ORIGINAL) && notification == 0)
+        } else if (id == MATCHES && matches!(notification, LBN_SELCHANGE | LBN_DBLCLK))
+            || (matches!(id, CHOOSE | OPEN_ORIGINAL | OPEN_ORIGINAL_TAB) && notification == 0)
         {
             let query = read_query(window)?;
             let row = selected_row(window, MATCHES)?;
@@ -1327,11 +1405,25 @@ impl Search<'_> {
                 set_text(window, EXCERPT, "")?;
                 return Ok(false);
             };
-            if id == OPEN_ORIGINAL {
+            if id == OPEN_ORIGINAL_TAB {
+                let pending = self.original.as_ref().and_then(|actions| actions.pending_tab);
+                if let Some(pending) = pending
+                    && matches!(citation, SearchCitation::Native(_))
+                    && self.bound_original.borrow().as_ref().is_some_and(|(bound, token)|
+                        bound == citation && matches!(token, OriginalBinding::Native(_)))
+                    && let Some((_, OriginalBinding::Native(binding))) = self.bound_original.take()
+                {
+                    pending.replace(Some(binding));
+                    unsafe { EndDialog(window, CANCEL as isize)?; }
+                    return Ok(false);
+                }
+            }
+            if matches!(id, OPEN_ORIGINAL | OPEN_ORIGINAL_TAB) || (id == MATCHES && notification == LBN_DBLCLK) {
                 let opened = {
                     let bound = self.bound_original.borrow();
                     match (&self.original, citation.original_location(), bound.as_ref()) {
-                        (Some(actions), Some(location), Some((bound, token))) if bound == citation =>
+                        (Some(actions), Some(location), Some((bound, token))) if bound == citation
+                            && (id != OPEN_ORIGINAL_TAB || matches!(token, OriginalBinding::Excel(_))) =>
                             Some((location, (actions.open)(token))),
                         _ => None,
                     }
@@ -1343,12 +1435,26 @@ impl Search<'_> {
                             set_text(window, EXCERPT_LABEL, &format!(
                                 "원본 읽기 전용 · {location}",
                             ))?;
+                            if id == OPEN_ORIGINAL_TAB {
+                                if crate::story_dialog::inspect_reference_cell(window, &location, &visible_text(&text)).is_err() {
+                                    set_text(window, STATUS, "검증한 Excel 셀을 표시할 수 없습니다.")?;
+                                }
+                                return Ok(false);
+                            }
+                            let preview = control(window, EXCERPT)?;
+                            unsafe {
+                                let _ = SetFocus(Some(preview));
+                                SendMessageW(preview, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(0)));
+                                SendMessageW(preview, EM_SCROLLCARET, None, None);
+                            }
                         }
                         Err(error) => {
                             self.clear_original(window)?;
                             set_text(window, EXCERPT, "")?;
                             set_text(window, STATUS, &error)?;
                             set_buttons(window, [(CHOOSE, false), (OPEN_ORIGINAL, false)])?;
+                            let query = control(window, QUERY)?;
+                            unsafe { let _ = SetFocus(Some(query)); }
                         }
                     }
                 }
@@ -1369,8 +1475,17 @@ impl Search<'_> {
                     {
                         match (actions.bind)(citation) {
                             Ok(token) => {
+                                let excel = matches!(&token, OriginalBinding::Excel(_));
+                                let can_open_tab = actions.pending_tab.is_some()
+                                    && matches!(&token, OriginalBinding::Native(_))
+                                    && matches!(citation, SearchCitation::Native(_));
                                 self.bound_original.replace(Some((citation.clone(), token)));
                                 set_buttons(window, [(OPEN_ORIGINAL, true)])?;
+                                if control(window, OPEN_ORIGINAL_TAB).is_ok() {
+                                    set_text(window, OPEN_ORIGINAL_TAB, if excel { "Excel 원본 셀 보기" }
+                                        else { "원본 문서에서 열기" })?;
+                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, can_open_tab || excel)])?;
+                                }
                             }
                             Err(error) => set_text(window, STATUS, &error)?,
                         }
@@ -1506,7 +1621,7 @@ unsafe extern "system" fn dialog_proc(
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
         let result = match &state.stage {
             Stage::Browse(browser) => {
-                unsafe { DragAcceptFiles(window, true) };
+                if !browser.native_only { unsafe { DragAcceptFiles(window, true) }; }
                 browser.initialize(window)
             }
             Stage::Search(search) => search.initialize(window),
@@ -1666,7 +1781,7 @@ const FIELD: u32 = TABS | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
 const TEXT_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0
     | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32;
 
-const BROWSER_CONTROLS: [Control; 14] = [
+const BROWSER_CONTROLS: [Control; 15] = [
     (CANCEL, BUTTON, [312, 248, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
     (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더 및 파일"),
@@ -1676,6 +1791,7 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (FOLDER_PATH, EDIT, [12, 191, 374, 14], FIELD | ES_READONLY as u32, ""),
     (PARENT, BUTTON, [12, 214, 76, 15], TABS, "상위 폴더"),
     (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
+    (REFRESH_FOLDER, BUTTON, [176, 214, 76, 15], TABS, "목록 새로 고침"),
     (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
     (ATTACH, BUTTON, [12, 248, 106, 16], TABS, "임시 참고 파일 선택"),
     (PASTE_FILE, BUTTON, [124, 248, 90, 16], TABS, "파일 붙여넣기"),
@@ -1683,11 +1799,12 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 16] = [
+const SEARCH_CONTROLS: [Control; 17] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 282, 14], FIELD | ES_READONLY as u32, ""),
     (OPEN_ORIGINAL, BUTTON, [302, 22, 84, 16], TABS, "원본 확인"),
+    (OPEN_ORIGINAL_TAB, BUTTON, [12, 290, 138, 16], TABS, "원본 문서에서 열기"),
     (LABEL, STATIC, [12, 45, 298, 10], 0, "검색 입력"),
     (QUERY, EDIT, [12, 58, 212, 15], FIELD, ""),
     (SEARCH, BUTTON, [230, 58, 74, 15], TABS, "문자열 찾기"),
@@ -1791,7 +1908,7 @@ mod original_preview_tests {
         let state = DialogState::new(Stage::Browse(Browser {
             store: &store, workspace, roots: vec![folder], files: Vec::new(),
             selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
-            selected_registered: RefCell::new(Vec::new()), pdf: false,
+            selected_registered: RefCell::new(Vec::new()), pdf: false, native_only: false,
             cursor: RefCell::new(None), selected: RefCell::new(None), attach: Cell::new(false),
             supplied_file: RefCell::new(None),
         }));
@@ -1803,6 +1920,15 @@ mod original_preview_tests {
                 Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
         }.unwrap();
         let result = (|| -> windows::core::Result<()> {
+            send(window, FILES, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1)))?;
+            let added = "새 근거.hwp";
+            std::fs::write(linked.join(added), &bytes[0]).unwrap();
+            assert!(!browser.handle(window, REFRESH_FOLDER, 0)?);
+            assert_eq!(send(window, FILES, LB_GETSEL, Some(WPARAM(0)), None)?, 0);
+            assert!(browser.cursor.borrow().as_ref().unwrap().entries.iter()
+                .any(|entry| entry.path.as_path() == Path::new(added)));
+            std::fs::remove_file(linked.join(added)).unwrap();
+            assert!(!browser.handle(window, REFRESH_FOLDER, 0)?);
             let entries = browser.cursor.borrow();
             let entries = &entries.as_ref().unwrap().entries;
             assert_eq!(entries.len(), names.len());
@@ -2154,7 +2280,7 @@ mod original_preview_tests {
             };
             let state = DialogState::new(Stage::Search(Search {
                 background: None,
-                original: Some(OriginalActions { bind: &bind, open: &reopen }),
+                original: Some(OriginalActions { bind: &bind, open: &reopen, pending_tab: None }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
                 last_mode: Cell::new(None), find: Some(&find), preview: &preview, results: RefCell::new(None),
                 selected: RefCell::new(None), insufficient: Cell::new(false),
@@ -2185,7 +2311,8 @@ mod original_preview_tests {
                 std::fs::rename(before_selection, &path).unwrap();
                 search.handle(window, MATCHES, LBN_SELCHANGE)?;
                 assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
-                search.handle(window, OPEN_ORIGINAL, 0)?;
+                assert!(!search.handle(window, MATCHES, LBN_DBLCLK)?);
+                assert!(search.selected.borrow().is_none());
                 let text = |id| -> windows::core::Result<String> {
                     let item = control(window, id)?;
                     let mut buffer = [0; 256];
@@ -2193,6 +2320,7 @@ mod original_preview_tests {
                     Ok(String::from_utf16_lossy(&buffer[..len]))
                 };
                 assert_eq!(text(EXCERPT)?, expected);
+                assert_eq!(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() }, control(window, EXCERPT)?);
                 assert!(text(EXCERPT_LABEL)?.contains(coordinate));
                 if !table_cell {
                     let current_hit = || {
@@ -2285,5 +2413,142 @@ mod original_preview_tests {
             unsafe { DestroyWindow(window) }.unwrap();
             result.unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod g009_drop_tests {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+    use windows::Win32::{
+        Foundation::{GlobalFree, HGLOBAL},
+        System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        UI::{Shell::DROPFILES, WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}},
+    };
+
+    const REFUSED: &str = "HWP, HWPX, TXT, MD 파일 한 개를 놓거나 붙여넣으세요.";
+
+    /// The shell file list that a drop or a file paste hands to the selection window.
+    fn file_list(paths: &[PathBuf]) -> HGLOBAL {
+        let wide: Vec<u16> = paths.iter()
+            .flat_map(|path| path.as_os_str().encode_wide().chain([0])).chain([0]).collect();
+        let header = size_of::<DROPFILES>();
+        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, header + wide.len() * size_of::<u16>()) }.unwrap();
+        unsafe {
+            let buffer = GlobalLock(memory).cast::<u8>();
+            assert!(!buffer.is_null());
+            buffer.cast::<DROPFILES>().write(DROPFILES {
+                pFiles: header as u32, fWide: windows::core::BOOL(1), ..Default::default()
+            });
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), buffer.add(header).cast(), wide.len());
+            let _ = GlobalUnlock(memory);
+        }
+        memory
+    }
+
+    fn dropped(paths: &[PathBuf]) -> Option<PathBuf> {
+        let memory = file_list(paths);
+        let path = single_drop_file(HDROP(memory.0));
+        let _ = unsafe { GlobalFree(Some(memory)) };
+        path
+    }
+
+    fn status(window: HWND) -> String {
+        let status = control(window, STATUS).unwrap();
+        let mut units = vec![0; unsafe { GetWindowTextLengthW(status) } as usize + 1];
+        let read = unsafe { GetWindowTextW(status, &mut units) } as usize;
+        String::from_utf16(&units[..read]).unwrap()
+    }
+
+    fn browser(store: &WorkspaceStore, workspace: WorkspaceId, folder: FolderId, native_only: bool) -> Browser<'_> {
+        Browser {
+            store, workspace, roots: vec![folder], files: Vec::new(),
+            selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
+            selected_registered: RefCell::new(Vec::new()), pdf: false, native_only,
+            cursor: RefCell::new(None), selected: RefCell::new(None), attach: Cell::new(false),
+            supplied_file: RefCell::new(None),
+        }
+    }
+
+    #[test]
+    fn g009_a_drop_or_file_paste_gives_exactly_one_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = scratch.path().join("참고 자료 😀.hwpx");
+        let second = scratch.path().join("둘째.md");
+        assert_eq!(dropped(std::slice::from_ref(&first)), Some(first.clone()));
+        assert_eq!(dropped(&[first, second]), None, "several files are refused, not narrowed to one");
+        assert_eq!(dropped(&[]), None);
+    }
+
+    #[test]
+    fn g009_only_hwp_hwpx_txt_and_md_files_attach_without_a_folder() {
+        for name in ["a.hwp", "b.HWPX", "c.Txt", "d.md"] {
+            assert!(is_temporary_file(Path::new(name)), "{name}");
+        }
+        for name in ["e.pdf", "f.docx", "g.xlsx", "h", "i.md.bak", "j.hwp.lnk"] {
+            assert!(!is_temporary_file(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn g009_the_selection_window_takes_one_pasted_file_and_refuses_the_rest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::create_dir(&profile).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 임시 자료" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let valid = scratch.path().join("근거 😀.hwpx");
+
+        let state = DialogState::new(Stage::Browse(browser(&store, workspace, folder, false)));
+        let Stage::Browse(browser_state) = &state.stage else { unreachable!() };
+        let module = unsafe { GetModuleHandleW(None) }.unwrap();
+        let template = dialog_template("합성", 289, &BROWSER_CONTROLS);
+        let window = unsafe {
+            CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
+        }.unwrap();
+        // The file paste button reads the file list the clipboard would hold.
+        let paste = |paths: &[PathBuf]| -> windows::core::Result<bool> {
+            browser_state.supplied_file.replace(None);
+            let memory = file_list(paths);
+            crate::clipboard::SYNTHETIC_FILE_CLIPBOARD.set(Some(HDROP(memory.0)));
+            let taken = browser_state.handle(window, PASTE_FILE, 0);
+            let unused = crate::clipboard::SYNTHETIC_FILE_CLIPBOARD.take();
+            let _ = unsafe { GlobalFree(Some(memory)) };
+            assert!(unused.is_none(), "the paste read the file list");
+            taken
+        };
+        let result = (|| -> windows::core::Result<()> {
+            set_text(window, STATUS, "")?;
+            assert!(paste(std::slice::from_ref(&valid))?);
+            assert_eq!(browser_state.supplied_file.borrow().as_deref(), Some(valid.as_path()));
+            assert_eq!(status(window), "");
+            for refused in [
+                vec![valid.clone(), scratch.path().join("둘째.txt")],
+                vec![PathBuf::from("상대 경로.hwp")],
+                vec![scratch.path().join("근거.pdf")],
+                vec![scratch.path().join("근거.docx")],
+            ] {
+                set_text(window, STATUS, "")?;
+                assert!(!paste(&refused)?, "{refused:?}");
+                assert!(browser_state.supplied_file.borrow().is_none(), "{refused:?}");
+                assert_eq!(status(window), REFUSED, "{refused:?}");
+            }
+            Ok(())
+        })();
+        unsafe { DestroyWindow(window) }.unwrap();
+        result.unwrap();
+        drop(state);
+
+        // The window that opens linked originals only never takes a temporary file.
+        let native_only = browser(&store, workspace, folder, true);
+        assert!(!native_only.supply_file(HWND::default(), Some(valid)).unwrap());
+        assert!(native_only.supplied_file.borrow().is_none());
     }
 }

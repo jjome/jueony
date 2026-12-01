@@ -6,6 +6,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellFillReview {
     owner: SplitPrimaryTarget,
     color: Option<[u8; 3]>,
+    /// The structure list rows, recorded while the previous fill and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl CellFillReview {
@@ -36,14 +38,25 @@ impl CellFillReview {
             }
             Ok(())
         })?;
-        let describe = |value| format!("{}행 {}열 · 셀 배경 · {}", cell.row + 1, cell.column + 1, value);
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let label = |value: Option<[u8; 3]>| match value {
             None => "채우기 없음".to_string(),
             Some([r, g, b]) => format!("#{r:02X}{g:02X}{b:02X}"),
         };
-        Ok((Self { owner, color }, AgentReviewText {
-            before: describe(label(original)), after: describe(label(color)), changed: 1,
-        }))
+        let location = format!("{}행 {}열 · 셀 배경", cell.row + 1, cell.column + 1);
+        let (old, new) = (label(original), label(color));
+        let unit = match (original, color) {
+            (None, Some(_)) => StructureUnit::insert(StructureKind::TableCell, &location, &new),
+            (Some(_), None) => StructureUnit::delete(StructureKind::TableCell, &location, &old),
+            _ => StructureUnit::replace(StructureKind::TableCell, &location, &old, &new),
+        };
+        let text = BuiltReviewText::one_line(unit, &location, " · ", &old, &new);
+        Ok((Self { owner, color, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
+    }
+
+    /// The cell background the approval adds, changes or removes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

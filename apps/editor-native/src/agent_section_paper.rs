@@ -40,18 +40,47 @@ impl SectionPaperReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |setup: SectionPageSetup| {
-            let direction = match setup.orientation {
-                PageOrientation::Portrait => "세로",
-                PageOrientation::Landscape => "가로",
-            };
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// Each paper, orientation and margin value of the section that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text field by field and places a unit at each changed field.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        // Each field with the text written before it and what it is in the structure list.
+        let fields = |setup: SectionPageSetup| {
             let margins = setup.margins;
-            format!("{}구역 · {} × {} HWPUNIT · {direction}\n왼쪽 {} · 오른쪽 {} · 위 {} · 아래 {}\n머리말 {} · 꼬리말 {} · 제본 {} HWPUNIT",
-                self.section + 1, setup.paper_width.0, setup.paper_height.0,
-                margins.left.0, margins.right.0, margins.top.0, margins.bottom.0,
-                margins.header.0, margins.footer.0, margins.gutter.0)
+            [
+                ("", "용지 크기", format!("{} × {} HWPUNIT", setup.paper_width.0, setup.paper_height.0)),
+                (" · ", "용지 방향", match setup.orientation {
+                    PageOrientation::Portrait => "세로",
+                    PageOrientation::Landscape => "가로",
+                }.to_owned()),
+                ("\n", "여백", format!("왼쪽 {}", margins.left.0)),
+                (" · ", "여백", format!("오른쪽 {}", margins.right.0)),
+                (" · ", "여백", format!("위 {}", margins.top.0)),
+                (" · ", "여백", format!("아래 {}", margins.bottom.0)),
+                ("\n", "여백", format!("머리말 {}", margins.header.0)),
+                (" · ", "여백", format!("꼬리말 {}", margins.footer.0)),
+                (" · ", "여백", format!("제본 {} HWPUNIT", margins.gutter.0)),
+            ]
         };
-        AgentReviewText { before: describe(self.before), after: describe(self.after), changed: 1 }
+        let section = self.section + 1;
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("{section}구역 · "));
+        for ((separator, name, old), (_, _, new)) in fields(self.before).into_iter().zip(fields(self.after)) {
+            text.both(separator);
+            if old != new {
+                text.unit(StructureUnit::replace(StructureKind::Section, &format!("{section}구역 · {name}"), &old, &new));
+            }
+            text.sides(&old, &new);
+        }
+        text.finish()
     }
 
     pub(crate) fn check(

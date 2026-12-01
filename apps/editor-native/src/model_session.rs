@@ -66,6 +66,7 @@ pub(crate) enum PendingDocumentEdit {
     ReplacePrimary(ReplacePrimaryReview),
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesReview),
+    TableGeometry(u64, crate::agent_review::agent_table_geometry::TableGeometryReview),
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
@@ -74,9 +75,12 @@ pub(crate) enum PendingDocumentEdit {
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
+    SectionLayout(crate::agent_review::section_layout::SectionLayoutTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
     PositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
+    NestedCellText(crate::preview::nested_table_read::NestedCellTextReview),
+    NestedSpan(crate::preview::nested_table_read::NestedSpanReview),
     TableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
@@ -102,6 +106,12 @@ pub(crate) enum PendingDocumentEdit {
     ParagraphDecoration(crate::agent_review::paragraph_decoration::ParagraphDecorationReview),
     BasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
+    /// N012: a named character style definition change, applied to every linked range at once.
+    CharacterStyleDefinition(crate::agent_review::character_style_definition::CharacterStyleDefinitionReview),
+    /// N011: one paragraph style imported from a source document the user chose.
+    StyleImport(crate::agent_review::style_import::StyleImportReview),
+    /// N013: one entry of an institution style gallery profile imported into this document.
+    GalleryImport(crate::agent_review::gallery_import::GalleryImportReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -214,6 +224,25 @@ impl ModelSession {
         self.review.borrow().as_ref().is_some_and(|pending| pending.id == id)
     }
 
+    /// The document structure the staged review changes, for the approval window's structure list.
+    #[allow(dead_code)] // Kept for callers that only need the kind.
+    pub(crate) fn review_structure_kind(&self, id: usize) -> Option<crate::review_structure::StructureKind> {
+        let slot = self.review.borrow();
+        let pending = slot.as_ref().filter(|pending| pending.id == id)?;
+        pending.review.structure_kind()
+    }
+
+    /// The units the staged review's producer typed, or else its kind, for the structure list.
+    pub(crate) fn review_outline(&self, id: usize) -> crate::review_structure::StructureSource {
+        use crate::review_structure::StructureSource;
+        let slot = self.review.borrow();
+        let Some(pending) = slot.as_ref().filter(|pending| pending.id == id) else {
+            return StructureSource::Derived(None);
+        };
+        pending.review.structure_units()
+            .map_or_else(|| StructureSource::Derived(pending.review.structure_kind()), StructureSource::Typed)
+    }
+
     pub(crate) fn confirmed_subdivision_scope(
         &self, id: usize,
     ) -> Option<crate::agent_review::agent_cell_subdivision::SubdivisionScope> {
@@ -236,12 +265,14 @@ impl ModelSession {
             | PendingDocumentEdit::BlankTable(..)
             | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)
+            | PendingDocumentEdit::TableGeometry(..)
             | PendingDocumentEdit::TablePageBreak(..)
             | PendingDocumentEdit::HeaderFooterCreation(_)
             | PendingDocumentEdit::HeaderFooterDeletion(_)
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::StoredSum(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PositionedNestedCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
+            | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::StoredSum(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionLayout(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PositionedNestedCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) | PendingDocumentEdit::CharacterStyleDefinition(_)
+            | PendingDocumentEdit::NestedCellText(_) | PendingDocumentEdit::NestedSpan(_) | PendingDocumentEdit::StyleImport(_) | PendingDocumentEdit::GalleryImport(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

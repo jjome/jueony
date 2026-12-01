@@ -47,7 +47,7 @@ impl SummaryScope {
     }
 
     fn workspace_is_current(&self) -> bool {
-        WorkspaceStore::open(&self.directory).is_ok_and(|store| {
+        crate::workspace_session::WorkspaceSession::store_at(&self.directory).is_ok_and(|store| {
             store.state().active_workspace() == Some(self.workspace) && store.state().revision() == self.revision
         })
     }
@@ -73,20 +73,33 @@ impl Visible {
     }
 }
 
+fn history_summary_height(client: i32, minimum: i32, dpi: u32, shares_with_chat: bool) -> i32 {
+    if !shares_with_chat {
+        return client;
+    }
+    use crate::window::window_chat_pane::scale;
+    let chat_minimum = scale(72, dpi);
+    (client / 2).min(scale(245, dpi)).max(minimum).min(client.saturating_sub(chat_minimum))
+}
+
 impl HistorySummaryPane {
     pub(super) fn present(&self) -> bool {
         self.0.try_borrow().is_ok_and(|state| state.is_some())
     }
 
-    pub(super) fn layout(&self, owner: HWND, right: Range<i32>, height: i32, dpi: u32) -> i32 {
+    pub(super) fn layout(
+        &self, owner: HWND, right: Range<i32>, client_height: i32, dpi: u32, shares_with_chat: bool,
+    ) -> i32 {
         let Ok(state) = self.0.try_borrow() else { return 0 };
         let Some(visible) = state.as_ref() else { return 0 };
         let controls: Vec<_> = visible.controls().collect();
         drop(state);
         let button_height = (26 * dpi as i32 / 96).max(26);
         let count = controls.len() as i32 - 1;
+        let minimum_text = 52 * dpi as i32 / 96;
+        let height = history_summary_height(client_height, minimum_text + count * button_height, dpi, shares_with_chat);
         let top = height - count * button_height;
-        if right.is_empty() || top < 52 * dpi as i32 / 96 {
+        if right.is_empty() || top < minimum_text {
             for child in controls {
                 if unsafe { GetFocus() } == child { let _ = unsafe { SetFocus(Some(owner)) }; }
                 let _ = unsafe { ShowWindow(child, SW_HIDE) };

@@ -18,6 +18,7 @@ pub(crate) enum ProfileArea {
     Workspaces,
     RecentDocuments,
     MacroDefinitions,
+    BusinessTemplates,
     ViewPreferences,
 }
 
@@ -29,6 +30,7 @@ impl ProfileArea {
             Self::Workspaces => "Workspaces",
             Self::RecentDocuments => "RecentDocuments",
             Self::MacroDefinitions => "MacroDefinitions",
+            Self::BusinessTemplates => "BusinessTemplates",
             Self::ViewPreferences => "ViewPreferences",
         }
     }
@@ -73,6 +75,17 @@ impl ProfileDirectory {
         Self { area, recovery_workspace: None, ..self.clone() }
     }
 
+    /// The recovery folder of one workspace, which need not be the active one.
+    pub(crate) fn for_recovery_workspace(&self, workspace: u64) -> Self {
+        Self { area: ProfileArea::Recovery, recovery_workspace: Some(workspace), ..self.clone() }
+    }
+
+    /// The profile's recovery root, which holds the default store, the workspace stores and
+    /// the recovery scope pins.
+    pub(crate) fn recovery_root(&self) -> Self {
+        Self { area: ProfileArea::Recovery, recovery_workspace: None, ..self.clone() }
+    }
+
     /// Pins a window's recovery root to the active workspace when that window starts.
     pub(crate) fn scope_recovery(self) -> Result<Self, ProfileError> {
         let Some(workspaces) = self.with_area(ProfileArea::Workspaces).existing()? else { return Ok(self) };
@@ -110,6 +123,13 @@ impl ProfileDirectory {
             return Err(ProfileError::InvalidDirectory);
         }
         Ok(Self { local_app_data, area, recovery_workspace: None })
+    }
+
+    /// Where the previous launcher kept its remembered model connections. The
+    /// path is only computed; nothing is created and the file may be absent.
+    pub(crate) fn legacy_connections_file(&self) -> PathBuf {
+        self.local_app_data.join("Jueony")
+            .join(jueony_editor_native::model_runtime::legacy_connections::LEGACY_CONNECTIONS_FILE)
     }
 
     pub(crate) fn existing(&self) -> Result<Option<PathBuf>, ProfileError> {

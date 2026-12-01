@@ -6,6 +6,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellAlignmentReview {
     owner: SplitPrimaryTarget,
     alignment: ParagraphAlignment,
+    /// The structure list rows, recorded while the previous alignment and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl CellAlignmentReview {
@@ -36,7 +38,6 @@ impl CellAlignmentReview {
             }
             Ok(())
         })?;
-        let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, value);
         let label = |value| match value {
             ParagraphAlignment::Left => "왼쪽",
             ParagraphAlignment::Center => "가운데",
@@ -45,9 +46,17 @@ impl CellAlignmentReview {
             ParagraphAlignment::Distribute => "배분",
             ParagraphAlignment::Split => "나눔",
         };
-        Ok((Self { owner, alignment }, AgentReviewText {
-            before: describe(label(original)), after: describe(label(alignment)), changed: 1,
-        }))
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
+        let location = format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1);
+        let (old, new) = (label(original), label(alignment));
+        let unit = StructureUnit::replace(StructureKind::TableCell, &format!("{}행 {}열 · 셀 문단 정렬", cell.row + 1, cell.column + 1), old, new);
+        let text = BuiltReviewText::one_line(unit, &location, " · ", old, new);
+        Ok((Self { owner, alignment, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
+    }
+
+    /// The cell paragraph alignment the approval changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

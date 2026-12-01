@@ -11,16 +11,42 @@ pub(crate) struct LineNumberTarget {
 
 impl LineNumberTarget {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |value: SectionLineNumbers| {
-            let enabled = if value.enabled { "표시" } else { "숨김" };
-            let restart = match value.restart {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// Each line number setting of the current section that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text field by field and places a unit at each changed field.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let fields = |value: SectionLineNumbers| [
+            (if value.enabled { "표시" } else { "숨김" }).to_owned(),
+            format!("{}마다 재시작", match value.restart {
                 jueony_editor_native::LineNumberRestart::Page => "쪽",
                 jueony_editor_native::LineNumberRestart::Section => "구역",
-            };
-            format!("{}구역 · {enabled}, {restart}마다 재시작, 시작 {}, 주기 {}, 거리 {} HWPUNIT",
-                self.current.1 + 1, value.start, value.interval, value.distance)
-        };
-        AgentReviewText { before: describe(self.current.2), after: describe(self.settings), changed: 1 }
+            }),
+            format!("시작 {}", value.start),
+            format!("주기 {}", value.interval),
+            format!("거리 {} HWPUNIT", value.distance),
+        ];
+        let section = self.current.1 + 1;
+        let location = format!("{section}구역 · 줄 번호");
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("{section}구역 · "));
+        for (index, (old, new)) in fields(self.current.2).into_iter().zip(fields(self.settings)).enumerate() {
+            if index > 0 {
+                text.both(", ");
+            }
+            if old != new {
+                text.unit(StructureUnit::replace(StructureKind::Section, &location, &old, &new));
+            }
+            text.sides(&old, &new);
+        }
+        text.finish()
     }
 
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {

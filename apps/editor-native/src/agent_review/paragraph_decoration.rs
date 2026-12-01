@@ -23,12 +23,15 @@ impl ParagraphDecoration {
         }
     }
 
-    fn write(self, editor: &mut Jueony, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3])
+    /// Sets the colour, or removes the decoration when `color` is `None`.
+    fn write(self, editor: &mut Jueony, version: DocumentVersion, paragraph: Paragraph, color: Option<[u8; 3]>)
         -> Result<DocumentVersion, DocumentError>
     {
-        match self {
-            Self::Background => editor.set_paragraph_solid_background(version, paragraph, color),
-            Self::Border => editor.set_paragraph_solid_border(version, paragraph, color),
+        match (self, color) {
+            (Self::Background, Some(color)) => editor.set_paragraph_solid_background(version, paragraph, color),
+            (Self::Border, Some(color)) => editor.set_paragraph_solid_border(version, paragraph, color),
+            (Self::Background, None) => editor.clear_paragraph_solid_background(version, paragraph),
+            (Self::Border, None) => editor.clear_paragraph_solid_border(version, paragraph),
         }
     }
 
@@ -55,7 +58,8 @@ pub(crate) struct ParagraphDecorationReview {
     format: DocumentFormat,
     kind: ParagraphDecoration,
     before: Option<[u8; 3]>,
-    after: [u8; 3],
+    /// The new colour, or `None` to remove the decoration (A016).
+    after: Option<[u8; 3]>,
 }
 
 pub(crate) struct ApprovedParagraphDecoration(ParagraphDecorationReview);
@@ -65,12 +69,27 @@ impl ParagraphDecorationReview {
         editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
         format: DocumentFormat, kind: ParagraphDecoration, after: [u8; 3],
     ) -> Result<Self, AgentEditError> {
+        Self::prepare_value(editor, version, caret, scope, format, kind, Some(after))
+    }
+
+    /// Proposes removing the background or the border. A paragraph without it is refused.
+    pub(crate) fn prepare_clear(
+        editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+        format: DocumentFormat, kind: ParagraphDecoration,
+    ) -> Result<Self, AgentEditError> {
+        Self::prepare_value(editor, version, caret, scope, format, kind, None)
+    }
+
+    fn prepare_value(
+        editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+        format: DocumentFormat, kind: ParagraphDecoration, after: Option<[u8; 3]>,
+    ) -> Result<Self, AgentEditError> {
         if scope.0.is_none() {
             return Err(AgentEditError::ChangedContext);
         }
         editor.check_body_format_source(version, caret).map_err(document_error)?;
         let before = kind.read(editor, version, caret.paragraph).map_err(document_error)?;
-        if before == Some(after) {
+        if before == after {
             return Err(AgentEditError::InvalidRange);
         }
         verify_bound_source(editor, version)?;
@@ -78,16 +97,32 @@ impl ParagraphDecorationReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = format!("구역 {} · 문단 {} · 리비전 {}",
-            self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision);
-        let before = self.before.map_or_else(|| "없음".to_owned(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The background or border colour of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let paragraph = self.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
         let label = self.kind.label();
-        let [r, g, b] = self.after;
-        AgentReviewText {
-            before: format!("{target}\n문단 {label} {before}"),
-            after: format!("{target}\n문단 {label} #{r:02X}{g:02X}{b:02X}"),
-            changed: 1,
-        }
+        let value = |color: Option<[u8; 3]>| color.map_or_else(|| "없음".to_owned(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
+        let before = format!("문단 {label} {}", value(self.before));
+        let after = format!("문단 {label} {}", value(self.after));
+        let unit = match (self.before, self.after) {
+            (Some(_), Some(_)) => StructureUnit::replace(StructureKind::Paragraph, &location, &before, &after),
+            (None, _) => StructureUnit::insert(StructureKind::Paragraph, &location, &after),
+            (Some(_), None) => StructureUnit::delete(StructureKind::Paragraph, &location, &before),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(&format!("{location} · 리비전 {}\n", self.version.revision)).sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedParagraphDecoration {
@@ -129,7 +164,7 @@ impl ApprovedParagraphDecoration {
         let preserved = other.read(editor, version, paragraph).map_err(document_error)?;
         preflight_document(editor, version, review.format, |copy, old| {
             let edited = kind.write(copy, old, paragraph, review.after).map_err(document_error)?;
-            if kind.read(copy, edited, paragraph).map_err(document_error)? != Some(review.after)
+            if kind.read(copy, edited, paragraph).map_err(document_error)? != review.after
                 || other.read(copy, edited, paragraph).map_err(document_error)? != preserved
             {
                 return Err(AgentEditError::PreflightReadback);

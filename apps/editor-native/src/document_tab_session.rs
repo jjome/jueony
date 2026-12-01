@@ -159,6 +159,8 @@ impl DocumentTabSession {
                 let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| preview.recovery_snapshot(version));
                 if state == RecoveryUpdate::Failed {
                     preview.show_notice(RECOVERY_FAILED);
+                } else if let RecoveryUpdate::OutOfScope(error) = state {
+                    preview.show_notice(RecoveryUpdate::scope_notice(error));
                 }
             }
         }
@@ -176,6 +178,10 @@ impl DocumentTabSession {
         self.parked.iter().find(|(key, _)| *key == id).map(|(_, tab)| &tab.preview)
     }
 
+    pub(super) fn parked_document(&self, id: DocumentTabId) -> Option<&TabDocument> {
+        self.parked.iter().find(|(key, _)| *key == id).map(|(_, tab)| tab)
+    }
+
     fn parked_index(&self, id: DocumentTabId) -> Result<usize, DocumentTabsError> {
         self.parked.iter().position(|(parked, _)| *parked == id).ok_or(DocumentTabsError::UnknownSelection)
     }
@@ -191,11 +197,14 @@ fn tab_label(preview: &Preview, id: DocumentTabId) -> String {
 }
 
 fn tab_label_with_protection(preview: &Preview, id: DocumentTabId, protection: TabProtection) -> String {
-    let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
-        return format!("제목 없음 {}", id.get());
+    let (name, prefix) = if let Some(name) = preview.linked_original_name() {
+        (std::borrow::Cow::Borrowed(name), "[참고 원본 · 읽기 전용] ".to_owned())
+    } else {
+        let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
+            return format!("제목 없음 {}", id.get());
+        };
+        (name.to_string_lossy(), protection.label().map_or_else(String::new, |label| format!("[{label}] ")))
     };
-    let name = name.to_string_lossy();
-    let prefix = protection.label().map_or_else(String::new, |label| format!("[{label}] "));
     let mut remaining = MAX_LABEL_UNITS;
     prefix.chars().chain(name.chars()).take_while(|character| {
         let needed = character.len_utf16();

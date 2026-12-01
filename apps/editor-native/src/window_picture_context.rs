@@ -1,10 +1,11 @@
-use super::{window_equation_context::choose_canvas_context_action, *};
+use super::{window_equation_context::choose_canvas_context_command, *};
 use crate::preview::{PicturePlacement, PictureResize};
-use jueony_editor_native::PageRect;
+use jueony_editor_native::{BodyObjectAddress, PageRect};
 
 #[derive(Clone, Copy, PartialEq)]
 struct PictureContextTarget {
     page: u32,
+    owner: BodyObjectAddress,
     bounds: PageRect,
     action: PictureContextAction,
 }
@@ -16,10 +17,61 @@ enum PictureContextAction {
 }
 
 impl WindowState {
+    pub(super) fn delete_selected_picture(&self, hwnd: HWND) {
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 문서의 그림을 삭제할 수 없습니다.");
+        }
+        let capture = |preview: &Preview| {
+            let target = preview.inline_png_deletion_target()?;
+            let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
+            Some((target, source))
+        };
+        let Some(captured) = capture(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, "삭제할 본문 그림 하나를 선택하세요.");
+        };
+        let Ok(png) = self.preview.borrow().selected_inline_png_bytes(captured.0) else {
+            return self.set_notice(hwnd, "현재 선택한 그림은 삭제할 수 없습니다.");
+        };
+        let Some(workspace) = self.model_workspace_environment() else {
+            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+        };
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("선택한 본문 그림을 삭제할까요?"), w!("그림 삭제 확인"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDYES {
+            return;
+        }
+        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
+            || self.model_workspace_environment().as_ref() != Some(&workspace)
+            || self.tsf_is_composing() || !self.active_document_allows_cell_edit()
+            || capture(&self.preview.borrow()).as_ref() != Some(&captured)
+        {
+            return self.set_notice(hwnd, "선택한 그림이나 원본이 바뀌어 삭제하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().delete_selected_inline_png(captured.0, &png);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 선택한 그림은 삭제할 수 없습니다."),
+        }
+    }
+
     pub(super) fn picture_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
-        let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+        let (point, keyboard_target) = if position.0 == -1 {
+            let Some((point, resize)) = self.picture_keyboard_context_point(hwnd, input) else { return false };
+            (point, Some(PictureContextAction::Resize(resize)))
+        } else {
+            let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+            (point, None)
+        };
         let Some(target) = self.preview.try_borrow().ok().and_then(|preview| {
             self.visible_context_picture(hwnd, point, &preview, true)
+                .filter(|target| keyboard_target.is_none_or(|expected| target.action == expected))
         }) else { return false };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return true };
         let tab = self.active_document_tab();
@@ -34,11 +86,34 @@ impl WindowState {
             PictureContextAction::Resize(_) => w!("그림 크기 속성…"),
             PictureContextAction::Place(_) => w!("글자처럼 배치…"),
         };
+        let selected_for_deletion = |preview: &Preview| {
+            matches!(target.action, PictureContextAction::Resize(_))
+                && preview.inline_png_deletion_target().is_some_and(|(_, owner, bounds)| {
+                    owner == target.owner && bounds == target.bounds
+                })
+        };
+        let actions = [
+            (MenuCommand::ResizePicture, label),
+            (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
+        ];
+        let actions = if self.preview.try_borrow().is_ok_and(|preview| selected_for_deletion(&preview)) {
+            &actions[..]
+        } else {
+            &actions[..1]
+        };
         self.file_prompt.set(true);
-        match choose_canvas_context_action(hwnd, point, MenuCommand::ResizePicture, label) {
-            Ok(true) if self.drain_tsf(hwnd, false)
-                && self.preview.try_borrow().is_ok_and(|preview| current(&preview, true)) =>
+        match choose_canvas_context_command(hwnd, point, actions) {
+            Ok(Some(command)) if self.drain_tsf(hwnd, false)
+                && self.preview.try_borrow().is_ok_and(|preview| {
+                    current(&preview, true)
+                        && (command != MenuCommand::DeletePicture || selected_for_deletion(&preview))
+                }) =>
             {
+                if command == MenuCommand::DeletePicture {
+                    self.delete_selected_picture(hwnd);
+                    self.end_file_prompt(hwnd);
+                    return true;
+                }
                 // The modal can retire the paint receipt when it takes focus.
                 match target.action {
                     PictureContextAction::Resize(resize) => self.run_picture_resize_dialog(hwnd, tab, resize, |preview, size| {
@@ -51,12 +126,34 @@ impl WindowState {
                     }),
                 }
             }
-            Ok(true) => self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."),
-            Ok(false) => {}
+            Ok(Some(_)) => self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."),
+            Ok(None) => {}
             Err(_) => self.set_notice(hwnd, "그림 문맥 메뉴를 열 수 없습니다."),
         }
         self.end_file_prompt(hwnd);
         true
+    }
+
+    fn picture_keyboard_context_point(&self, hwnd: HWND, input: WPARAM) -> Option<(POINT, PictureResize)> {
+        if input.0 != hwnd.0 as usize || self.file_prompt.get() || !self.canvas_context_ready(hwnd) {
+            return None;
+        }
+        let preview = self.preview.try_borrow().ok()?;
+        let selected = preview.picture_resize_for_edit().ok()?;
+        let bounds = preview.picture_selection_bounds()?;
+        let center = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        let size = self.document_client_size(hwnd)?;
+        let scale = dpi(hwnd);
+        let viewport = viewport_in_screen(hwnd, size, scale, self.document_client_left(hwnd))?;
+        let tabs = self.tab_height.get();
+        let point = ClientPoint::visible_page_point(
+            (size.width, size.height.checked_sub(tabs)?), scale, self.view.get(), preview.sheet(), center,
+        )?;
+        let screen = POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(i32::try_from(tabs).ok()?)?.checked_add(point.y)?,
+        };
+        Some((screen, selected))
     }
 
     fn visible_context_picture(
@@ -83,7 +180,8 @@ impl WindowState {
             || page.text_boxes.iter().any(|text_box| hits(text_box.bounds))
             || page.tables.iter().copied().any(hits)
             || page.basic_rectangle.iter().chain(page.basic_rectangle_pair.iter().flatten())
-                .chain(page.basic_rectangle_triple.iter().flatten()).any(|rectangle| rectangle.hits(x, y))
+                .chain(page.basic_rectangle_triple.iter().flatten())
+                .chain(page.basic_rectangle_set.iter()).any(|rectangle| rectangle.hits(x, y))
         {
             return None;
         }
@@ -94,6 +192,6 @@ impl WindowState {
             if require_paint && !preview.has_painted_floating_picture(owner) { return None; }
             PictureContextAction::Place(preview.picture_placement_for_owner(owner)?)
         };
-        Some(PictureContextTarget { page: page.index, bounds: picture.bounds, action })
+        Some(PictureContextTarget { page: page.index, owner, bounds: picture.bounds, action })
     }
 }

@@ -20,6 +20,71 @@ impl EngineDocument {
         Some((line.bytes, end))
     }
 
+    pub(crate) fn viewport_body_line(
+        &self, page: u32, viewport: Rect, end: bool,
+    ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
+        let sections = &self.core.document().sections;
+        if sections.len() != 1 || sections[0].section_def.text_direction != 0
+            || self.section_columns(0).ok()?.0 != 1
+        {
+            return None;
+        }
+        let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
+        let mut bodies = tree.root.children.iter().filter(|node| visible(node) && matches!(node.node_type, RenderNodeType::Body { .. }));
+        let body = bodies.next()?;
+        if bodies.next().is_some() { return None; }
+        let RenderNodeType::Body { clip_rect } = &body.node_type else { return None; };
+        let clip = super::intersect_rects(page_rect(tree.root.bbox), page_rect(body.bbox))?;
+        let clip = if let Some(rect) = clip_rect { super::intersect_rects(clip, page_rect(*rect))? } else { clip };
+        let mut columns = body.children.iter().filter(|node| visible(node) && matches!(node.node_type, RenderNodeType::Column(_)));
+        let column = columns.next()?;
+        if columns.next().is_some() { return None; }
+        let viewport = super::intersect_rects(clip, viewport)?;
+        let mut edge = None;
+        let mut previous_bottom = f64::NEG_INFINITY;
+        for node in column.children.iter().filter(|node| visible(node)) {
+            let bounds = page_rect(node.bbox);
+            let bottom = bounds.y + bounds.height;
+            if !bounds.y.is_finite() || !bottom.is_finite() { return None; }
+            if bounds.y >= viewport.y + viewport.height || bottom <= viewport.y { continue; }
+            if bounds.y < previous_bottom - TOLERANCE
+                || !matches!(node.node_type, RenderNodeType::TextLine(_))
+            {
+                return None;
+            }
+            previous_bottom = bottom;
+            if end || edge.is_none() { edge = Some(node); }
+        }
+        let node = edge?;
+        let bounds = page_rect(node.bbox);
+        let RenderNodeType::TextLine(line) = &node.node_type else { return None; };
+        if line.caption_owner.is_some() || bounds.y < viewport.y - TOLERANCE
+            || bounds.y + bounds.height > viewport.y + viewport.height + TOLERANCE
+        {
+            return None;
+        }
+        let paragraph = crate::BodyParagraph { section: line.section_index?, paragraph: line.para_index? };
+        let source = structurally_editable_paragraph(&self.core, paragraph).ok()?.text.as_str();
+        if source.is_empty() || source.len() > 128 * 1024 { return None; }
+        let bytes: Vec<_> = source.char_indices().map(|(byte, _)| byte).chain(std::iter::once(source.len())).collect();
+        let origin = TextPosition { paragraph, byte: 0 };
+        let (range, _) = source_line_range(node, viewport, source, &bytes, origin)?;
+        let (verified, wrapped) = self.visible_body_line_end(page, TextPosition { byte: range.start, ..origin })?;
+        if range != verified || end && range.end < source.len() && wrapped.is_none() {
+            return None;
+        }
+        let target = TextPosition { byte: if end { range.end } else { range.start }, ..origin };
+        let affinity = if end { wrapped } else { None };
+        let caret = match affinity { Some(caret) => caret, None => self.caret_rect(target).ok()? };
+        if caret.page_index != page || caret.x < viewport.x - TOLERANCE
+            || caret.x > viewport.x + viewport.width + TOLERANCE || caret.y < viewport.y - TOLERANCE
+            || caret.y + caret.height > viewport.y + viewport.height + TOLERANCE
+        {
+            return None;
+        }
+        Some((target, range.start, affinity))
+    }
+
     fn visible_body_line(&self, page: u32, at: TextPosition) -> Option<VisibleBodyLine> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).ok()?;
         let source = paragraph.text.as_str();

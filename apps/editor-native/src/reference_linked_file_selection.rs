@@ -333,7 +333,7 @@ pub(super) fn select(
         if result.is_err() { index.replace(None); }
         result
     };
-    let original = OriginalActions { bind: &bind, open: &reopen };
+    let original = OriginalActions { bind: &bind, open: &reopen, pending_tab: None };
     let Some(SearchCitation::Native(citation)) = search_citation(owner, ids.len(), true, true, Some(&find), &preview, Some(original), None)?
         else { return Ok(None) };
     let indexed = index.into_inner().ok_or_else(|| Windows(display_error()))?;

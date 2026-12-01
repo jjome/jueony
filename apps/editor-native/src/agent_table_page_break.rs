@@ -70,23 +70,36 @@ impl PageBreakReview {
                 context.check_page(reopened, saved)
             },
         )?;
+        let review = Self { context, seal, before, mode };
+        let written = review.written();
+        Ok((review, AgentReviewText { before: written.before, after: written.after, changed: 1 }))
+    }
+
+    /// Writes the approval text and places its unit from the same mode labels.
+    fn written(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let RepeatTitlesContext { page, cell, .. } = self.context.table;
         let label = |mode| match mode {
             TablePageBreak::None => "나누지 않음",
             TablePageBreak::Cell => "셀 단위로 나눔",
             TablePageBreak::Row => "행 단위로 나눔",
         };
         let location = format!("{}쪽 · {}행 {}열 · 제목 {}행", u64::from(page) + 1,
-            u32::from(cell.row) + 1, u32::from(cell.column) + 1, before.header_rows);
-        let text = AgentReviewText {
-            before: format!("{location} · {}", label(before.page_break)),
-            after: format!("{location} · {}", label(mode)),
-            changed: 1,
-        };
-        Ok((Self { context, seal, before, mode }, text))
+            u32::from(cell.row) + 1, u32::from(cell.column) + 1, self.before.header_rows);
+        let (before, after) = (label(self.before.page_break), label(self.mode));
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Table, &location, before, after))
+            .both(&location).both(" · ").sides(before, after);
+        text.finish()
     }
 
     pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedPageBreak> {
         accepted.then_some(ApprovedPageBreak(self))
+    }
+
+    /// The page break mode of the table, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.written().units
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, live: PageBreakContext) -> Result<(), AgentEditError> {

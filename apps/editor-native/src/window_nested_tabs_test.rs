@@ -1,7 +1,7 @@
 use super::*;
 use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileDirectory};
 use crate::window::{Window, on_test_desktop};
-use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, workspaces::WorkspaceCommand};
+use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, workspaces::{WorkspaceCommand, WorkspaceStore}};
 use std::{cell::Cell, time::{Duration, Instant}};
 use windows::{core::PCWSTR, Win32::{Foundation::{HANDLE, WPARAM}, UI::WindowsAndMessaging::{
     GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, IDOK, KillTimer, SW_SHOWNOACTIVATE,

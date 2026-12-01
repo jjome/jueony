@@ -27,3 +27,7 @@ Jueony의 문서 수명에는 문서 ID와 버전, 선택 및 이력이 있다. 
 ## 로컬 IPR · G063의 특화 호출
 
 G063 쪽 단위 포트는 일반 `DocumentEngine`의 PNG 삽입과 별개다. [Host 식별](../../src/host.rs#L565)이 현재 버전의 래퍼 문서에서 소유자를 확인하고, [RhwpWrap 특화 편집 서비스](../../src/domain/services/editing.rs#L2347)가 공개 래퍼에 직접 연결한다. 대상 위치와 결과 캐럿을 양방향 변환하며 지원 밖·범위 오류·엔진 실패를 구분한다. [양형식 검증](../../../../docs/evidence/native-rust/nr-13-g063-png-body-page-append.md)
+
+### R04 오류 번역과 엔진 타입 격리 시험
+
+어댑터가 받는 래퍼 오류는 모두 하나의 `DocumentError`가 된다. 없는 대상은 잘못된 범위나 쪽, 이 빌드가 다루지 않는 내용은 `Unsupported`, 실패한 갱신·복구는 `EngineFailure`다. `every_wrapper_error_translates_to_its_jueony_error`가 열기·인코딩·배치·읽기·편집·그림·각주·필드·책갈피·메모·머리말·셀 위치·표 날짜·표 계산·글자 모양 조회·용지·표 구조·PDF 내보내기의 모든 갈래를 고정한다. 열기와 인코딩 번역은 이 시험을 위해 이름 있는 함수(`open_error`, `encode_error`)로 꺼냈고, 암호 보호 형식 어댑터도 같은 `encode_error`를 쓴다. `the_engine_contract_opens_its_own_bytes_and_translates_invalid_input`은 계약으로 자기 양형식 바이트를 다시 열고, 빈 바이트·알 수 없는 바이트·빈 복합 파일 머리·범위 밖 쪽이 각각 `InvalidDocument`·`Unsupported`·`InvalidDocument`·`InvalidPageRange`인지 본다. 앱 쪽 제품 코드가 래퍼 크레이트 이름을 쓰지 않는지는 [격리 시험](../../tests/native_r04_engine_isolation.rs)이 소스를 훑어 확인한다.

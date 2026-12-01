@@ -27,12 +27,33 @@ struct ReviewedFormula {
 
 impl FormulaFillReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let address = |cell: CellParagraph| format!("{}행 {}열", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-        let before = self.cells.iter().map(|item| format!("{} · {}", address(item.cell), item.before))
-            .collect::<Vec<_>>().join("\n");
-        let after = self.cells.iter().map(|item| format!("{} · {} → {}", address(item.cell), item.expression, item.value))
-            .collect::<Vec<_>>().join("\n");
-        AgentReviewText { before, after: format!("원본 수식 · {}\n{}", self.template, after), changed: self.cells.len() }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: self.cells.len() }
+    }
+
+    /// Each cell that receives a formula and its computed value, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes one line per cell and places a unit at each.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let mut text = ReviewTextBuilder::default();
+        text.sides("", &format!("원본 수식 · {}\n", self.template));
+        for (index, item) in self.cells.iter().enumerate() {
+            if index > 0 {
+                text.both("\n");
+            }
+            let location = format!("{}행 {}열", u32::from(item.cell.row) + 1, u32::from(item.cell.column) + 1);
+            let formula = format!("{} → {}", item.expression, item.value);
+            text.unit(if item.before.is_empty() {
+                StructureUnit::insert(StructureKind::TableCell, &location, &formula)
+            } else {
+                StructureUnit::replace(StructureKind::TableCell, &location, &item.before, &formula)
+            }).sides(&format!("{location} · {}", item.before), &format!("{location} · {formula}"));
+        }
+        text.finish()
     }
 
     fn verify_fields(&self, document: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {

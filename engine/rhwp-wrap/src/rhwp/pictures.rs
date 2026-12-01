@@ -25,6 +25,11 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 #[path = "picture_placement.rs"]
 mod placement;
+#[path = "floating_picture.rs"]
+mod floating;
+
+#[path = "picture_formats.rs"]
+mod formats;
 
 impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(
@@ -109,6 +114,7 @@ impl EngineDocument {
                 || (i != index && !super::supports_plain_body_edit(paragraph))
                 || !projected.tables.is_empty() || !projected.text_boxes.is_empty()
                 || !projected.equations.is_empty() || projected.basic_rectangle.is_some() || projected.basic_rectangle_pair.is_some() || projected.basic_rectangle_triple.is_some()
+                || !projected.basic_rectangle_set.is_empty()
                 || projected.solid_background.is_some_and(|(_, color)| color != [255; 3])
                 || projected.gradient_background.is_some()
                 || projected.png_background.is_some()
@@ -506,14 +512,27 @@ impl EngineDocument {
                 before.layout_only_fill_lines = after.layout_only_fill_lines;
                 before.hwpx_axis_shift = after.hwpx_axis_shift;
             }
-            if resized.common.width != width.0 || resized.common.height != height.0
-                || resized.image_attr.bin_data_id != asset_id || resized.img_dim != image_dimensions
-                || section_model_digest(&expected) != section_model_digest(&actual)
-                || document_resource_state(document) != resources
-                || other_section_state(document, section) != neighbors
-                || !fits_body_picture(core, address, (width, height), Some(&original.png))?
-            {
-                return Err(EditDocumentError::EditFailed);
+            let model_checks = [
+                ("size", resized.common.width != width.0 || resized.common.height != height.0),
+                ("asset", resized.image_attr.bin_data_id != asset_id),
+                ("image_dimensions", resized.img_dim != image_dimensions),
+                ("section_model", section_model_digest(&expected) != section_model_digest(&actual)),
+                ("resources", document_resource_state(document) != resources),
+                ("other_sections", other_section_state(document, section) != neighbors),
+            ];
+            let failed: Vec<_> = model_checks.iter().filter(|(_, failed)| *failed).map(|(name, _)| *name).collect();
+            // A box that is the wrong size or outside the body fails inside the check; trace it too.
+            let fits = if failed.is_empty() {
+                fits_body_picture(core, address, (width, height), Some(&original.png))
+            } else {
+                Ok(false)
+            };
+            if fits != Ok(true) {
+                trace_resize_rejection(&failed, &expected, &actual);
+                if failed.is_empty() {
+                    trace_picture_preview(core, address, (width, height), &original.png);
+                }
+                return Err(fits.err().unwrap_or(EditDocumentError::EditFailed));
             }
             Ok(())
         }).map_err(|error| match error {
@@ -528,6 +547,20 @@ impl EngineDocument {
         width: PageLength,
         height: PageLength,
         bytes: &[u8],
+    ) -> Result<PictureAddress, PictureError> {
+        self.insert_inline_image(at, width, height, bytes, "png", validate_static_png)
+    }
+
+    /// Inserts one embedded inline picture whose bytes `natural_size` validates and measures.
+    /// The checks after the engine insertion are the same for every image format.
+    pub(super) fn insert_inline_image(
+        &mut self,
+        at: TextPosition,
+        width: PageLength,
+        height: PageLength,
+        bytes: &[u8],
+        extension: &'static str,
+        natural_size: fn(&[u8]) -> Result<(u32, u32), PictureError>,
     ) -> Result<PictureAddress, PictureError> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).map_err(|error| match error {
             EditDocumentError::ParagraphNotFound => PictureError::ParagraphNotFound,
@@ -551,7 +584,7 @@ impl EngineDocument {
         if width.0 == 0 || width.0 > area.width() as u32 || height.0 == 0 || height.0 > area.height() as u32 {
             return Err(PictureError::InvalidSize);
         }
-        let (natural_width, natural_height) = validate_static_png(bytes)?;
+        let (natural_width, natural_height) = natural_size(bytes)?;
         if document.bin_data_content.len() >= usize::from(u16::MAX)
             || document.bin_data_content.iter().any(|asset| asset.id == u16::MAX)
             || document.doc_info.bin_data_list.iter().any(|asset| asset.storage_id == u16::MAX)
@@ -570,7 +603,7 @@ impl EngineDocument {
         let mut address = None;
         self.atomic_edit(|core| {
             core.insert_picture_native(section, paragraph, start, &[], bytes, width.0, height.0,
-                natural_width, natural_height, "png", "", None, None)
+                natural_width, natural_height, extension, "", None, None)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let parent = body_paragraph(core, at.paragraph).ok_or(EditDocumentError::EditFailed)?;
             let control = parent.controls.iter().position(|node| matches!(node, Control::Picture(_)))
@@ -588,7 +621,7 @@ impl EngineDocument {
                 || !reconstructed_section_matches(expected, &core.document().sections[section], target)
                 || other_section_state(core.document(), section) != neighbors
                 || resource_state_without_new_asset(core.document()).as_ref() != Some(&resource_state)
-                || !inserted_png_matches(core, new_asset_position, bytes)
+                || !inserted_asset_matches(core, new_asset_position, bytes, extension)
                 || !fits_body_layout(core, target, (width, height))?
             {
                 return Err(EditDocumentError::EditFailed);
@@ -690,21 +723,24 @@ pub(super) fn preview_picture(
     }
     let asset = picture_asset(core, picture.image_attr.bin_data_id)?;
     let data = asset.data.load_limited_shared((*budget).min(MAX_PNG_BYTES))?;
-    if !data.starts_with(PNG_SIGNATURE) {
-        return None;
-    }
-    *budget = budget.checked_sub(data.len())?;
-    Some(PagePicture { address, inline, bounds, png: data.as_ref().to_vec() })
+    // NR-23 4차: an embedded JPEG, BMP or TIFF is shown through the engine's PNG conversion.
+    let png = if data.starts_with(PNG_SIGNATURE) {
+        data.as_ref().to_vec()
+    } else {
+        formats::preview_png(&asset.extension, data.as_ref())?
+    };
+    *budget = budget.checked_sub(data.len().max(png.len()))?;
+    Some(PagePicture { address, inline, bounds, png })
 }
 
 fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {
     core.document().bin_data_content.get(usize::from(position.checked_sub(1)?))
 }
 
-fn inserted_png_matches(core: &DocumentCore, position: u16, bytes: &[u8]) -> bool {
+fn inserted_asset_matches(core: &DocumentCore, position: u16, bytes: &[u8], extension: &str) -> bool {
     let Some(asset) = picture_asset(core, position) else { return false };
     let Some(record) = core.document().doc_info.bin_data_list.last() else { return false };
-    record.data_type == BinDataType::Embedding && record.storage_id == asset.id && asset.extension == "png"
+    record.data_type == BinDataType::Embedding && record.storage_id == asset.id && asset.extension == extension
         && asset.data.load_limited_shared(MAX_PNG_BYTES).is_some_and(|data| data.as_ref() == bytes)
 }
 
@@ -730,6 +766,104 @@ fn reconstructed_section_matches(mut expected: Section, after: &Section, target:
 
 fn fits_body_layout(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
     fits_body_picture(core, address, size, None)
+}
+
+/// Opt-in diagnosis of a rejected inline PNG resize: set `RHWP_WRAP_TRACE_PICTURE_RESIZE`
+/// to print which post-edit check failed and, for a section model change, which
+/// paragraph fields differ. Nothing is printed otherwise.
+fn trace_resize_rejection(failed: &[&str], expected: &Section, actual: &Section) {
+    if std::env::var_os("RHWP_WRAP_TRACE_PICTURE_RESIZE").is_none() {
+        return;
+    }
+    if failed.is_empty() {
+        eprintln!("inline PNG resize rejected: the resized picture is not the single visible preview of the same PNG");
+        return;
+    }
+    eprintln!("inline PNG resize rejected: failed checks {failed:?}");
+    if !failed.contains(&"section_model") {
+        return;
+    }
+    let fields = |value: serde_json::Value| match value {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    if serde_json::to_value(&expected.section_def).ok() != serde_json::to_value(&actual.section_def).ok() {
+        eprintln!("  section_def differs");
+    }
+    if expected.paragraphs.len() != actual.paragraphs.len() {
+        eprintln!("  paragraph count {} -> {}", expected.paragraphs.len(), actual.paragraphs.len());
+    }
+    for (index, (before, after)) in expected.paragraphs.iter().zip(&actual.paragraphs).enumerate() {
+        let (before, after) = (
+            fields(serde_json::to_value(before).unwrap_or_default()),
+            fields(serde_json::to_value(after).unwrap_or_default()),
+        );
+        let differing: Vec<_> = before.iter().filter(|(key, value)| after.get(*key) != Some(*value))
+            .map(|(key, _)| key.as_str()).collect();
+        if !differing.is_empty() {
+            eprintln!("  paragraph {index} fields {differing:?}");
+        }
+    }
+}
+
+/// Opt-in diagnosis of a rejected preview check: prints, for every render node of the picture,
+/// the values `check_picture_box` and `preview_picture` read, and what the preview returns.
+fn trace_picture_preview(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength), png: &[u8]) {
+    if std::env::var_os("RHWP_WRAP_TRACE_PICTURE_RESIZE").is_none() {
+        return;
+    }
+    let (PageLength(width), PageLength(height)) = size;
+    eprintln!("  requested {width}x{height} HU = {:.2}x{:.2} pt, source PNG {} bytes",
+        f64::from(width) / 75.0, f64::from(height) / 75.0, png.len());
+    if let Ok(picture) = body_picture(core, address) {
+        eprintln!("  model common {}x{} current {}x{} original {}x{} crop {:?} img_dim {:?} padding {:?}",
+            picture.common.width, picture.common.height,
+            picture.shape_attr.current_width, picture.shape_attr.current_height,
+            picture.shape_attr.original_width, picture.shape_attr.original_height,
+            picture.render_crop_rect(), picture.img_dim,
+            (picture.padding.left, picture.padding.top, picture.padding.right, picture.padding.bottom));
+    }
+    for index in 0..core.page_count() {
+        match core.build_page_render_tree(index) {
+            Ok(tree) => trace_picture_nodes(core, &tree.root, address, png, None, index),
+            Err(_) => eprintln!("  page {index}: no render tree"),
+        }
+    }
+}
+
+fn trace_picture_nodes(
+    core: &DocumentCore, node: &RenderNode, address: PictureAddress, png: &[u8], body: Option<Rect>, page: u32,
+) {
+    let body = match &node.node_type {
+        RenderNodeType::Body { clip_rect } => {
+            let bounds = page_rect(node.bbox);
+            let clip = clip_rect.as_ref().map(|clip| page_rect(*clip));
+            eprintln!("  page {page}: body {bounds:?} clip {clip:?}");
+            clip.and_then(|clip| intersect_rects(bounds, clip)).or(Some(bounds))
+        }
+        RenderNodeType::Image(image) if image.section_index == Some(address.anchor.section)
+            && image.para_index == Some(address.anchor.paragraph)
+            && image.control_index == Some(address.control) => {
+                eprintln!("  page {page}: image visible {} editor_only {} bbox {:?} paint {:?} crop {:?} reference {:?}",
+                    node.visible, node.editor_only, page_rect(node.bbox), page_rect(image.paint_bbox(&node.bbox)),
+                    image.crop, image.original_size_hu);
+                eprintln!("    fill {:?} transform {} effect {:?} opacity {} brightness {} contrast {} header_footer {} cell {:?}",
+                    image.fill_mode, image.transform.has_transform(), image.effect, image.opacity, image.brightness,
+                    image.contrast, image.header_footer_ref.is_some(), image.cell_index);
+                if let Some(body) = body {
+                    let mut budget = MAX_PNG_BYTES;
+                    let preview = preview_picture(core, node, image, body, &mut budget);
+                    eprintln!("    preview {:?}", preview.map(|picture| {
+                        (picture.address, picture.inline, picture.bounds, picture.png.len(), picture.png == png)
+                    }));
+                }
+                return;
+            }
+        _ => body,
+    };
+    for child in &node.children {
+        trace_picture_nodes(core, child, address, png, body, page);
+    }
 }
 
 fn fits_body_picture(
@@ -781,7 +915,9 @@ fn check_picture_box(
                     return Err(EditDocumentError::EditFailed);
                 }
                 if let Some(png) = png {
-                    let mut budget = png.len();
+                    // The engine bounds the stored BinData stream, which in HWP is compressed and
+                    // can be longer than the PNG it holds. Load with the PNG limit and compare bytes.
+                    let mut budget = MAX_PNG_BYTES;
                     if !preview_picture(core, node, image, body, &mut budget)
                         .is_some_and(|picture| picture.inline && picture.address == address && picture.png == png
                             && (picture.bounds.width - bbox.width).abs() <= tolerance
@@ -894,6 +1030,75 @@ mod tests {
             assert_eq!(document.encode(format).unwrap(), original);
             assert_eq!(open_document(&source).unwrap().encode(format).unwrap(), original);
         }
+    }
+
+    // The three tests below separate the differences between
+    // `resize_inline_png_preserves_the_selected_preview_in_both_formats` (passing) and the
+    // integration test `inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles`
+    // (failing with `UpdateFailed`): a 2×1 PNG, bold and italic neighbor runs, and an insertion
+    // into a document that was already reopened. Each keeps the same resize contract.
+
+    fn encode_wide_pixels() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn resize_after_reopen(seed: &crate::Document, at: TextPosition, png: &[u8], insert_after_reopen: bool) {
+        let (width, height) = (PageLength(2_250), PageLength(1_500));
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let target = if insert_after_reopen {
+                let target = document.insert_inline_png(at, PageLength(1_800), PageLength(1_200), png).unwrap();
+                document = open_document(&document.encode(format).unwrap()).unwrap();
+                target
+            } else {
+                document.pictures_in_paragraph(at.paragraph).unwrap()[0]
+            };
+            assert_eq!(document.resize_inline_png(target, width, height), Ok(()), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let picture = reopened.body_png_picture(target).unwrap();
+            assert_eq!((picture.width, picture.height, picture.png.as_slice()), (width, height, png), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_a_wide_png_in_plain_text() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let png = encode_wide_pixels();
+        seed.insert_inline_png(at, PageLength(1_800), PageLength(1_200), &png).unwrap();
+        resize_after_reopen(&seed, at, &png, false);
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_an_insertion_into_a_reopened_document() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        resize_after_reopen(&seed, at, &encode_pixel([0, 9, 245]), true);
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_bold_and_italic_neighbor_runs() {
+        use crate::{CharacterFormat, FontSlant, FontWeight, TextRange};
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        seed.set_body_character_format(TextRange { paragraph: FIRST, bytes: 0.."앞".len() }, CharacterFormat {
+            weight: Some(FontWeight::Bold), slant: None,
+        }).unwrap();
+        seed.set_body_character_format(TextRange { paragraph: FIRST, bytes: "앞🙂".len().."앞🙂뒤".len() }, CharacterFormat {
+            weight: None, slant: Some(FontSlant::Italic),
+        }).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let png = encode_pixel([0, 9, 245]);
+        seed.insert_inline_png(at, PageLength(1_800), PageLength(1_200), &png).unwrap();
+        resize_after_reopen(&seed, at, &png, false);
     }
 
     #[test]

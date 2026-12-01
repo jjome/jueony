@@ -35,7 +35,9 @@ fn r11_rename_definition_is_atomic_and_workspace_scoped() {
     store.save_reviewed_recording(&bound, None, &legacy).unwrap();
     let recording_with_bound = std::fs::read(&record_path).unwrap();
     assert_ne!(recording_with_bound, recording);
-    assert!(matches!(store.rename_definition(a, &bound, "새 연결"), Err(MacroStoreError::RecordingNameReserved)));
+    // A definition with an ordinary recording is renamed and keeps the recording under its storage key.
+    let bound = store.rename_definition(a, &bound, "새 연결").unwrap();
+    assert_eq!(store.load_recording(a, bound.name()).unwrap(), Some(legacy.clone()));
     let original = store.list(a).unwrap().into_iter().find(|item| item.name() == original.name()).unwrap();
 
     let definitions = dir.path().join(format!("macro-definitions-{}.json", a.get()));
@@ -95,6 +97,8 @@ fn r11_identical_v1_recreation_rejects_the_old_definition_selection() {
 }
 
 
+/// The name predates 380f2b3ed (11-29): ordinary recording names are still reserved, but a
+/// final two-line recording no longer blocks a definition rename.
 #[test]
 fn r11_rename_reserves_two_line_names_and_preserves_snapshots() {
     use jueony_editor_native::macro_store::final_two_line::{
@@ -138,15 +142,26 @@ fn r11_rename_reserves_two_line_names_and_preserves_snapshots() {
 
     let rows = store.list(workspace).unwrap();
     let selected = |name| rows.iter().find(|row| row.name() == name).unwrap();
-    for (source, destination) in [("기록 연결", "새 이름"), ("변경 가능", "예약 대상")] {
-        assert!(matches!(
-            store.rename_definition(workspace, selected(source), destination),
-            Err(MacroStoreError::RecordingNameReserved)
-        ));
-        assert_eq!(snapshot(".json"), definitions);
-        assert_eq!(snapshot(".recordings.json"), ordinary_bytes);
-        assert_eq!(snapshot(".final-two-line-recordings.json"), two_line_bytes);
-    }
+    // An ordinary recording's name stays reserved, and the refusal writes nothing.
+    assert!(matches!(
+        store.rename_definition(workspace, selected("변경 가능"), "일반 기록"),
+        Err(MacroStoreError::RecordingNameReserved)
+    ));
+    assert_eq!(snapshot(".json"), definitions);
+    assert_eq!(snapshot(".recordings.json"), ordinary_bytes);
+    assert_eq!(snapshot(".final-two-line-recordings.json"), two_line_bytes);
+
+    // Since 380f2b3ed a final two-line recording is independent of definition names (see
+    // `window_form_copy_test`): a definition sharing a two-line name is renamed, onto another
+    // two-line name too, and both two-line recordings stay where they are.
+    let moved = store.rename_definition(workspace, selected("기록 연결"), "예약 대상").unwrap();
+    assert_eq!(moved.name(), "예약 대상");
+    assert_eq!(snapshot(".recordings.json"), ordinary_bytes);
+    assert_eq!(snapshot(".final-two-line-recordings.json"), two_line_bytes);
+    assert_eq!(store.load_final_two_line_recording(workspace, "기록 연결").unwrap(), Some(legacy.clone()));
+    assert_eq!(store.load_final_two_line_recording(workspace, "예약 대상").unwrap(), Some(current.clone()));
+    let rows = store.list(workspace).unwrap();
+    let selected = |name| rows.iter().find(|row| row.name() == name).unwrap();
 
     let renamed = store.rename_definition(workspace, selected("변경 가능"), "새 이름").unwrap();
     assert_eq!(renamed.name(), "새 이름");

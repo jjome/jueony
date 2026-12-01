@@ -92,6 +92,13 @@ pub struct TemporaryReferenceId {
     reference: ReferenceId,
 }
 
+impl TemporaryReferenceId {
+    /// The attachment a [`Citation`] of this session points at, compared with [`Citation::reference`].
+    pub fn reference(&self) -> ReferenceId {
+        self.reference
+    }
+}
+
 pub struct TemporaryReferences {
     profile: PathBuf,
     workspace: WorkspaceId,

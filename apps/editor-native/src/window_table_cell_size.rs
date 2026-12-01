@@ -21,7 +21,7 @@ pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
         return None;
     };
     let (rows, columns) = (u16::from(*rows - b'0'), u16::from(*columns - b'0'));
-    rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns).then_some((rows, columns))
+    jueony_editor_native::supports_body_cell_subdivision_dimensions(rows, columns).then_some((rows, columns))
 }
 
 impl WindowState {
@@ -176,12 +176,27 @@ impl WindowState {
         });
     }
 
-    pub(super) fn run_merged_primary_paragraph(&self, hwnd: HWND) {
+    pub(super) fn run_merged_primary_paragraph(&self, hwnd: HWND, field_text: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
         self.cancel_text_drag(hwnd);
+        const SOURCE_PROTECTED: &str = "병합 셀을 편집할 원본을 확인할 수 없거나 수정이 금지되어 있습니다.";
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, SOURCE_PROTECTED);
+        }
         let tab = self.active_document_tab();
+        let writable_source = |preview: &Preview| match preview.view_source() {
+            Ok(source) if std::fs::metadata(&source.0).is_ok_and(|metadata| !metadata.permissions().readonly()) => Ok(Some(source)),
+            Err(FileError::NoFileBinding) => Ok(None),
+            _ => Err(()),
+        };
+        let Ok(source) = writable_source(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, SOURCE_PROTECTED);
+        };
+        let source_is_current = || self.active_document_tab() == tab
+            && self.active_document_allows_cell_edit()
+            && writable_source(&self.preview.borrow()).as_ref() == Ok(&source);
         let target = self.preview.borrow().merged_paragraph_target();
         let Some(target) = target else {
             return self.set_notice(hwnd, "교체할 문단이 있는 병합 셀을 선택하세요.");
@@ -197,7 +212,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if tab != self.active_document_tab() {
+        if !source_is_current() {
             return self.set_notice(hwnd, MERGED_STALE);
         }
         let number = number.trim();
@@ -206,6 +221,59 @@ impl WindowState {
         let Some(paragraph) = paragraph else {
             return self.set_notice(hwnd, "문단 번호 하나를 양의 정수로 입력하세요.");
         };
+        if field_text {
+            let old = match ask("누름틀 밖 원문", "문단에서 한 번만 나오는 누름틀 밖 문구를 입력하세요.", "") {
+                Ok(Some(old)) => old,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            let captured = self.preview.borrow().capture_agent_field_tail(&target, paragraph, &old);
+            let Ok(captured) = captured else {
+                return self.set_notice(hwnd, "지정한 문단에서 보호된 누름틀과 겹치지 않는 문구 하나를 확인할 수 없습니다.");
+            };
+            let replacement = match ask("누름틀 밖 교체 문구", "원문과 같은 길이의 교체 문구를 입력하세요.", &old) {
+                Ok(Some(text)) => text,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            let review = self.preview.borrow().review_local_merged_field_text(&target, captured, replacement);
+            let (review, comparison) = match review {
+                Ok(review) => review,
+                Err(crate::agent_review::AgentEditError::InvalidReplacement) =>
+                    return self.set_notice(hwnd, "원문과 같은 길이의 교체 문구를 입력하세요."),
+                Err(_) => return self.set_notice(hwnd, "사본에서 누름틀과 문서 배치의 보존을 확인할 수 없습니다."),
+            };
+            self.file_prompt.set(true);
+            let answer = crate::model_dialog::confirm_local_merged_field_text(hwnd, &comparison.before, &comparison.after);
+            self.file_prompt.set(false);
+            match answer {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            self.run_edit_key(hwnd, |preview| {
+                if writable_source(preview).as_ref() != Ok(&source)
+                    || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                        != super::document_tab_session::TabProtection::Unprotected
+                {
+                    return preview.show_notice(SOURCE_PROTECTED);
+                }
+                match preview.apply_local_merged_field_text(&target, review) {
+                    Ok(()) => preview.show_notice("누름틀 밖 문구를 교체했습니다."),
+                    Err(_) => preview.show_notice("누름틀과 문서 배치의 보존을 확인할 수 없어 변경하지 않았습니다."),
+                }
+            });
+            return;
+        }
         let original = self.preview.borrow().merged_paragraph_original(&target, paragraph).map(str::to_owned);
         let original = match original {
             Ok(original) => original,
@@ -217,14 +285,23 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if tab != self.active_document_tab() {
+        if !source_is_current() || self.tsf_is_composing() {
             return self.set_notice(hwnd, MERGED_STALE);
         }
-        self.run_edit_key(hwnd, |preview| match preview.apply_merged_paragraph(&target, paragraph, &original, &replacement) {
-            Ok(true) => preview.show_notice("선택한 병합 셀의 문단을 교체했습니다."),
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => preview.show_notice(MERGED_STALE),
-            Err(_) => preview.show_notice("이 문단에 교체 내용을 적용할 수 없습니다."),
+        self.run_edit_key(hwnd, |preview| {
+            if writable_source(preview).as_ref() != Ok(&source)
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice(SOURCE_PROTECTED);
+            }
+            match preview.apply_merged_paragraph(&target, paragraph, &original, &replacement) {
+                Ok(true) => preview.show_notice("선택한 병합 셀의 문단을 교체했습니다."),
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => preview.show_notice(MERGED_STALE),
+                Err(DocumentError::ProtectedDocument) => preview.show_notice(SOURCE_PROTECTED),
+                Err(_) => preview.show_notice("이 문단에 교체 내용을 적용할 수 없습니다."),
+            }
         });
     }
 
@@ -1605,11 +1682,13 @@ pub(super) mod tests {
                 state.open_document_path(hwnd, input.clone());
                 select();
                 let stale = state.preview.borrow().equal_columns_target().unwrap();
+                let stale_rows = state.preview.borrow().equal_rows_target().unwrap();
                 let original_path = scratch.path().join(format!("original-moved.{extension}"));
                 std::fs::rename(&input, &original_path).unwrap();
                 std::fs::write(&input, &original).unwrap();
                 let unchanged = stamp();
                 assert_eq!(state.preview.borrow_mut().apply_equal_columns(stale), Err(DocumentError::StaleVersion));
+                assert_eq!(state.preview.borrow_mut().apply_equal_rows(stale_rows), Err(DocumentError::StaleVersion));
                 command(hwnd, MenuCommand::Undo);
                 assert_eq!(stamp(), unchanged);
                 assert_eq!(layout(), before);

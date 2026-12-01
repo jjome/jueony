@@ -12,6 +12,15 @@ use crate::model::{
 use std::ops::Range;
 use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 
+// Reads, style queries and approval evidence that extend `DocumentEngine` for the host.
+#[path = "contracts_queries.rs"]
+mod queries;
+pub(crate) use queries::*;
+// The verified file port's errors and receipts.
+#[path = "contracts_file.rs"]
+mod file;
+pub use file::{FileError, PdfReceipt, SaveReceipt};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
     Hwp,
@@ -289,6 +298,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn delete_unused_character_style(&self, _: &mut Self::Document, _: u8) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn delete_unused_paragraph_style(&self, _: &mut Self::Document, _: u8) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn move_paragraph_style(&self, _: &mut Self::Document, _: u8, _: u8) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -315,6 +332,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn rename_character_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -329,12 +350,17 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn create_body_character_style(&self, _: &mut Self::Document, _: crate::TextRange, _: &str) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<u8, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage,
+        &self, _: &mut Self::Document, _: &crate::model::PortableStyles, _: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -406,6 +432,14 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_paragraph_solid_background(&self, _: &mut Self::Document, _: Paragraph, _: [u8; 3]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn clear_paragraph_solid_background(&self, _: &mut Self::Document, _: Paragraph) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn clear_paragraph_solid_border(&self, _: &mut Self::Document, _: Paragraph) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -558,6 +592,31 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn inspect_nested_vertical_caption_creation(
+        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn create_nested_vertical_caption(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption, _text: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn inspect_nested_vertical_caption_removal(
+        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn remove_nested_vertical_caption(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
+        _source: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn delete_cell_word(
         &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress,
         _bytes: Option<Range<usize>>, _join_next: bool,
@@ -605,6 +664,29 @@ pub(crate) trait DocumentEngine {
     fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
 
     fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
+    fn can_insert_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_column_break(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    fn region_columns_at(&self, _document: &Self::Document, _at: Paragraph) -> Result<(u8, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn can_insert_multi_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_multi_column_break(
+        &self, _document: &mut Self::Document, _at: TextPosition, _count: u8, _gap: PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn split_paragraph(
         &self,
@@ -728,6 +810,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn floating_png_placement(
+        &self, _document: &Self::Document, _owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Moves, reorders or changes the text side of a direct floating PNG. Returns whether it changed.
+    fn edit_floating_png(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress,
+        _edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rectangle_size(
         &self, _document: &Self::Document, _page: u32, _owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {
@@ -766,6 +862,12 @@ pub(crate) trait DocumentEngine {
     fn remove_cut_inline_png(
         &self, _document: &mut Self::Document, _owner: BodyObjectAddress, _png: &[u8],
     ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn insert_clipboard_equation(
+        &self, _document: &mut Self::Document, _at: TextPosition, _format: DocumentFormat, _script: &str,
+    ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -841,6 +943,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// One paragraph of a text box in a cell paragraph of a direct body table.
+    fn cell_text_box_text<'a>(
+        &self, _document: &'a Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_text_box_text(
+        &self, _document: &mut Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+        _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn header_footer_text<'a>(
         &self, document: &'a Self::Document, address: HeaderFooterAddress,
     ) -> Result<&'a str, DocumentError>;
@@ -902,6 +1018,13 @@ pub(crate) trait DocumentEngine {
 
     fn delete_empty_table_column(
         &self, _: &mut Self::Document, _: TableAddress, _: u16,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Edits one row or column of a verified merged table. On failure the document is unchanged.
+    fn edit_merged_table_grid(
+        &self, _: &mut Self::Document, _: TableAddress, _: crate::model::MergedTableEdit,
     ) -> Result<TableDimensions, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -995,6 +1118,20 @@ pub(crate) trait DocumentEngine {
         &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError>;
 
+    /// The values a fixed-value fill would write, in plan order.
+    fn preview_table_copies(
+        &self, _: &Self::Document, _: CellParagraph, _: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The values a fill of a nested table would write, in plan order.
+    fn preview_nested_table_fill(
+        &self, _: &Self::Document, _: &crate::NestedCellAddress, _: (u16, u16), _: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError>;
@@ -1072,6 +1209,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_cell_paragraph_margins(&self, _: &mut Self::Document, _: CellParagraph, _: i32, _: i32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_paragraph_indent(&self, _: &mut Self::Document, _: CellParagraph, _: i32) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1379,6 +1520,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_body_script(&self, _: &mut Self::Document, _: TextRange, _: crate::BodyScript) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_plain_body_character_shape(&self, _: &mut Self::Document, _: TextRange) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

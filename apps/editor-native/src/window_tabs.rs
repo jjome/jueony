@@ -10,6 +10,7 @@ use crate::auto_recovery::AutoRecovery;
 use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
 use crate::file_dialog;
 use crate::preview::Preview;
+use crate::recovery_prompt::ClaimedRecoveryDraft;
 
 use super::document_tab_session::{DocumentTabSession, TabDocument, TabProtection};
 use super::{WindowState, dpi, file_error_message, show_file_error};
@@ -36,6 +37,7 @@ impl WindowState {
         self.update_tab_name();
         self.png_tab_scope.borrow_mut().clear();
         self.reference_tab_scope.borrow_mut().clear();
+        self.reference_search_return.take();
         self.stamp_open_tab_scopes();
         Ok(())
     }
@@ -54,9 +56,24 @@ impl WindowState {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         let Ok(preview) = self.preview.try_borrow() else { return };
         let store = self.tab_protection_store();
-        let protected = |document: &Preview| document_protection(&store, document.file_path());
+        let protected = |document: &Preview| {
+            if document.content_read_only() { TabProtection::ReadOnly }
+            else { document_protection(&store, document.file_path()) }
+        };
         self.document_protection.set(protected(&preview));
         let Some(WindowTabs { strip, session }) = session.as_mut() else { return };
+        {
+            let active = session.active();
+            let version = |id| if id == active { Some(preview.document_version()) }
+                else { session.parked_preview(id).map(Preview::document_version) };
+            let mut pending = self.reference_search_return.borrow_mut();
+            if pending.as_ref().is_some_and(|resume|
+                version(resume.source_tab) != Some(resume.source_version)
+                || version(resume.request_tab) != Some(resume.request_version))
+            {
+                pending.take();
+            }
+        }
         let changed = session.refresh_labels(&preview, protected, |entries, id| strip.replace(entries, Some(id)));
         if matches!(changed, Ok(true)) {
             self.tab_height.set(strip.height_px());
@@ -64,8 +81,10 @@ impl WindowState {
     }
 
     pub(super) fn active_document_allows_cell_edit(&self) -> bool {
-        document_protection(&self.tab_protection_store(), self.preview.borrow().file_path())
-            == TabProtection::Unprotected
+        let store = self.tab_protection_store();
+        let preview = self.preview.borrow();
+        !preview.content_read_only()
+            && document_protection(&store, preview.file_path()) == TabProtection::Unprotected
     }
 
     pub(super) fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {
@@ -85,7 +104,7 @@ impl WindowState {
                 directory.existing().map_err(io::Error::other)?
             }
         };
-        profile.map(|directory| jueony_editor_native::workspaces::WorkspaceStore::open(&directory))
+        profile.map(|directory| crate::workspace_session::WorkspaceSession::store_at(&directory))
             .transpose().map_err(io::Error::other)
     }
 
@@ -132,6 +151,22 @@ impl WindowState {
         }
         self.persist_document_view_before_transition(hwnd);
         self.publish_document_tab(hwnd, preview)
+    }
+
+    pub(super) fn restore_recovery_document_tab(&self, hwnd: HWND, draft: ClaimedRecoveryDraft) {
+        let Ok(mut preview) = Preview::new() else {
+            self.set_notice(hwnd, "새 탭의 문서를 준비할 수 없습니다.");
+            return;
+        };
+        if preview.restore_claimed_untitled(draft).is_err() {
+            self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다.");
+            return;
+        }
+        if !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.persist_document_view_before_transition(hwnd);
+        self.publish_document_tab(hwnd, preview);
     }
 
     pub(super) fn open_reviewed_document_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat) -> bool {
@@ -221,13 +256,18 @@ impl WindowState {
         Ok(self.publish_document_tab(hwnd, preview))
     }
 
-    fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
+    pub(super) fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
         let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let recovery = self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document);
+            let recovery = if preview.content_read_only() {
+                None
+            } else {
+                self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document)
+                    .or_else(|| self.recovery_catalog.borrow().clone().map(AutoRecovery::new))
+            };
             session.open(
                 TabDocument { preview, view, recovery, document_view },
                 |entries, id| strip.replace(entries, Some(id)),
@@ -296,7 +336,7 @@ impl WindowState {
         self.activate_document_tab(hwnd, next).unwrap();
     }
 
-    fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
+    pub(super) fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
         if self.active_document_tab() == Some(id) {
             return Ok(());
         }
@@ -340,6 +380,11 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.reference_tab_scope.borrow_mut().remove(&target);
+                let mut pending = self.reference_search_return.borrow_mut();
+                if pending.as_ref().is_some_and(|resume| target == resume.source_tab || target == resume.request_tab) {
+                    pending.take();
+                }
+                drop(pending);
                 self.refresh_active_tab(hwnd);
             }
             Err(error) => self.set_notice(hwnd, error.to_string()),
@@ -411,6 +456,7 @@ impl WindowState {
     }
 
     fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
+        self.approved_local_summary.take();
         self.cell_endnote_read.borrow_mut().take();
         self.clear_rectangle_caret();
         self.pending_read_paragraph.borrow_mut().take();
@@ -448,6 +494,7 @@ impl WindowState {
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         let _ = unsafe { SetFocus(Some(hwnd)) };
         self.refresh_file_view(hwnd);
+        self.persist_open_tabs();
     }
 }
 

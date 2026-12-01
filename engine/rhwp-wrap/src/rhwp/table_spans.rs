@@ -14,6 +14,9 @@ use super::table_rows::{complete_grid_page, simple_table_anchor, supports_simple
 use super::{body_table, EngineDocument};
 use crate::{CaretRect, CellParagraph, DocumentFormat, EditDocumentError, TableAddress, TableStructureError};
 
+#[path = "merged_primary_contract.rs"]
+mod spanning;
+
 impl EngineDocument {
     pub(super) fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
         self.merged_primary_source_for(target, false)
@@ -23,8 +26,14 @@ impl EngineDocument {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let address = target.table;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        // A primary covering more than one row is edited only when every page frame and a
+        // same-format reopen prove the result; see `replace_merged_primary_paragraph`.
+        // Its table may break across pages. A field-tail edit stays on a one-page table.
+        let vertical = self.opened_format.is_some()
+            && self.core.page_count() <= spanning::MAX_COMPARED_PAGES && vertical_primary_shape(table, target);
         if !simple_table_anchor(&self.core, address) || table.caption.is_some() || table.repeat_header
-            || table.page_break != TablePageBreak::None || table.cells.iter().any(|cell| cell.is_header)
+            || (table.page_break != TablePageBreak::None && (field_tail || !vertical))
+            || table.cells.iter().any(|cell| cell.is_header)
             || !table.zones.is_empty() || table.common.locked || table.common.size_protect
             || table.common.treat_as_char
         {
@@ -32,7 +41,8 @@ impl EngineDocument {
         }
         let index = table.cell_index_at(target.row, target.column).ok_or(InvalidRange)?;
         let cell = table.cells.get(index).filter(|cell| (cell.row, cell.col) == (target.row, target.column)
-            && cell.row_span == 1 && cell.col_span > 1 && !cell.cell_protect() && !cell.is_header
+            && ((cell.row_span == 1 && cell.col_span > 1) || vertical)
+            && !cell.cell_protect() && !cell.is_header
             && cell.field_name.is_none() && cell.text_direction == 0)
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
@@ -53,7 +63,11 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let page = grid_page(&self.core, address, table)?.ok_or(UnsupportedContent)?;
+        let page = match grid_page(&self.core, address, table)? {
+            Some(page) => page,
+            None if vertical && !field_tail => spanning::first_table_page(&self.core, address)?,
+            None => return Err(UnsupportedContent),
+        };
         Ok((table, index, source, page))
     }
 
@@ -80,6 +94,19 @@ impl EngineDocument {
         if source.text != original {
             return Err(InvalidRange);
         }
+        let vertical = vertical_primary_shape(table, target);
+        let source_shapes = (source.style_id, source.para_shape_id, source.char_shapes[0].char_shape_id);
+        // The text may change length while every page frame, apart from the cell's own content, stays the same.
+        let grid_before = grid_page(&self.core, address, table)?;
+        let vertical_proof = if vertical {
+            if original.is_empty() || replacement.is_empty() {
+                return Err(InvalidRange);
+            }
+            let saved_before = spanning::reopen(&spanning::export_same_format(&self.core, self.opened_format)?)?;
+            Some((spanning::page_frames(&self.core, target)?, saved_before))
+        } else {
+            None
+        };
         let mut expected = table.clone();
         let paragraph = &mut expected.cells[index].paragraphs[target.paragraph];
         let count = original.chars().count();
@@ -119,8 +146,23 @@ impl EngineDocument {
                     .map_err(|_| EditFailed)?;
             }
             let table = body_table(core, address).ok_or(EditFailed)?;
-            if grid_page(core, address, table)? != Some(original_page) {
+            if grid_page(core, address, table)? != grid_before {
                 return Err(EditFailed);
+            }
+            if let Some((frames, saved_before)) = vertical_proof.as_ref() {
+                if spanning::page_frames(core, target)? != *frames {
+                    return Err(EditFailed);
+                }
+                let reopened = spanning::reopen(&spanning::export_same_format(core, format)?)?;
+                let (_, _, saved, page) = reopened.merged_primary_source(target)?;
+                if page != original_page || saved.text != replacement
+                    || (saved.style_id, saved.para_shape_id, saved.char_shapes[0].char_shape_id) != source_shapes
+                    || document_resource_state(core.document()) != document_resource_state(reopened.core.document())
+                    || !spanning::same_pages(core, &reopened.core)?
+                    || !spanning::saved_difference_is_target_only(saved_before, &reopened, target)?
+                {
+                    return Err(EditFailed);
+                }
             }
             if let Some(before) = mixed_sibling.as_ref() {
                 restore_hwp_mixed_sibling_line(core, target, index, before)?;
@@ -207,33 +249,67 @@ impl EngineDocument {
         let expected_text = expected.cells[index].paragraphs[target.paragraph].text.clone();
         let address = target.table;
         let format = self.opened_format;
+        // A field paragraph in a primary covering several rows also keeps every non-target record and page.
+        let spanning_before = if vertical_primary_shape(table, target) {
+            Some((spanning::reopen(&spanning::export_same_format(&self.core, format)?)?,
+                spanning::page_frames(&self.core, target)?))
+        } else {
+            None
+        };
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let anchor = address.anchor;
             core.replace_text_in_cell_native_deferred_pagination(anchor.section, anchor.paragraph,
-                address.control, index, target.paragraph, start, count, replacement).map_err(|_| EditFailed)?;
+                address.control, index, target.paragraph, start, count, replacement)
+                .map_err(|error| { report("field tail replacement in the engine", &error); EditFailed })?;
             core.flush_deferred_pagination();
-            if protected_field_tail(core, target, index, page, start, preserved_after)? != before {
+            let live_tail = protected_field_tail(core, target, index, page, start, preserved_after)
+                .map_err(|error| { report("live protected field and prefix", &error); error })?;
+            if live_tail != before {
+                report("live protected field and prefix", "the field, the protected prefix or a caret moved");
                 return Err(EditFailed);
             }
             let encoded = match format {
                 Some(DocumentFormat::Hwp) => core.export_hwp_with_adapter_snapshot_with_report(),
                 Some(DocumentFormat::Hwpx) => core.export_hwpx_native_with_report(),
                 _ => return Err(UnsupportedContent),
-            }.map_err(|_| EditFailed)?;
+            }.map_err(|error| { report("field tail same-format save", &error); EditFailed })?;
             if !encoded.content_loss().is_empty() {
+                report("field tail same-format save", "the save reported content loss");
                 return Err(EditFailed);
             }
-            let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
-            let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)?;
+            let reopened = EngineDocument::open(&encoded.into_bytes())
+                .map_err(|_| { report("field tail same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)
+                .map_err(|error| { report("reopened field primary", &error); error })?;
+            let reopened_tail = protected_field_tail(&reopened.core, target, reopened_index, page, start, preserved_after)
+                .map_err(|error| { report("reopened protected field and prefix", &error); error })?;
             if table.cells.len() != body_table(core, address).ok_or(EditFailed)?.cells.len()
-                || source.text != expected_text || reopened_page != page
-                || protected_field_tail(&reopened.core, target, reopened_index, page, start, preserved_after)? != before
+                || source.text != expected_text || reopened_page != page || reopened_tail != before
             {
+                report("reopened field primary", "cell count, text, page or the protected field differs");
                 return Err(EditFailed);
             }
-            super::table_rows::verify_split_page(core, &reopened)?;
+            if let Some((saved_before, frames)) = spanning_before.as_ref() {
+                // A primary covering several rows uses the multi-page proof of
+                // `replace_merged_primary_paragraph` in place of the one-page split check.
+                if spanning::page_frames(core, target)? != *frames {
+                    report("field tail page frames", "a page frame outside the primary's own content changed");
+                    return Err(EditFailed);
+                }
+                if !spanning::same_pages(core, &reopened.core)? {
+                    report("field tail reopened pages", "a page differs between the live and reopened documents");
+                    return Err(EditFailed);
+                }
+                if !spanning::saved_difference_is_target_only(saved_before, &reopened, target)? {
+                    report("field tail saved records", "a record other than the target paragraph changed");
+                    return Err(EditFailed);
+                }
+                return Ok(());
+            }
+            super::table_rows::verify_split_page(core, &reopened)
+                .map_err(|error| { report("field tail one-page split check", &error); error })?;
             Ok(())
-        })
+        }).map_err(|error| { report("field tail edit", &error); error })
     }
 
     pub(crate) fn can_edit_table_span(
@@ -375,6 +451,12 @@ struct FieldRun {
     baseline: f64,
     font_family: String,
     font_size: f64,
+}
+
+/// Reports why a merged primary field-tail edit stopped, so a test run shows the stage
+/// and the engine's own message behind `EditFailed`.
+fn report(step: &str, detail: impl std::fmt::Debug) {
+    eprintln!("[rhwp-wrap N004] merged primary {step}: {detail:?}");
 }
 
 fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::CellInputField<'_>> {
@@ -751,6 +833,15 @@ fn complete_grid(core: &DocumentCore, address: TableAddress, table: &Table) -> R
     Ok(grid_page(core, address, table)?.is_some())
 }
 
+/// A primary cell that covers more than one row: a vertical or a rectangular merge.
+/// Any of its paragraphs is addressable. The edit itself keeps the length and proves the page frame.
+fn vertical_primary_shape(table: &Table, target: CellParagraph) -> bool {
+    table.cell_index_at(target.row, target.column).and_then(|index| table.cells.get(index))
+        .is_some_and(|owner| (owner.row, owner.col) == (target.row, target.column)
+            && owner.row_span > 1 && owner.col_span >= 1 && target.paragraph < owner.paragraphs.len())
+}
+
+
 fn grid_page(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<Option<u32>, EditDocumentError> {
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
     complete_grid_page(core, address, table.row_count, table.col_count, &coordinates)
@@ -761,6 +852,39 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_vertical_primary_hwpx_replaces_one_equal_length_paragraph() {
+        let format = DocumentFormat::Hwpx;
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 2, 2).unwrap();
+        let table = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        seed.core.insert_text_in_cell_native(0, 0, table.control, 0, 0, 0, "앞 셀").unwrap();
+        seed.core.insert_text_in_cell_native(0, 0, table.control, 3, 0, 0, "이웃").unwrap();
+        seed.core.merge_table_cells_native(0, 0, table.control, 0, 0, 1, 0).unwrap();
+        let bytes = seed.encode(format).unwrap();
+        let mut document = EngineDocument::open(&bytes).unwrap();
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let covered = CellParagraph { row: 1, ..target };
+        let neighbor = CellParagraph { row: 1, column: 1, ..target };
+        let original = document.encode(format).unwrap();
+        let undo = document.core.save_snapshot_native();
+        // A change that wraps and grows the merged rows is refused; so is a covered address.
+        let wrapping = "가나다라마바사아자차카타파하".repeat(8);
+        for (cell, replacement) in [(target, wrapping.as_str()), (covered, "뒤 셀")] {
+            assert!(document.replace_merged_primary_paragraph(cell, "앞 셀", replacement).is_err());
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+        let shapes = document.merged_primary_paragraph_shape_ids(target).unwrap();
+        document.replace_merged_primary_paragraph(target, "앞 셀", "앞 칸").unwrap();
+        let edited = document.encode(format).unwrap();
+        let reopened = EngineDocument::open(&edited).unwrap();
+        assert_eq!(reopened.merged_primary_paragraph(target), Ok("앞 칸"));
+        assert_eq!(reopened.merged_primary_paragraph_shape_ids(target), Ok(shapes));
+        assert_eq!(reopened.cell_paragraph_text(neighbor), Ok("이웃"));
+        document.core.restore_snapshot_native(undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+    }
 
     #[test]
     fn n004_public_hwp_mixed_sibling_repair_round_trips_and_restores_checkpoints() {
@@ -1135,3 +1259,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "table_spans_followup_tests.rs"]
+mod followup_tests;

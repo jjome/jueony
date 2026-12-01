@@ -11,6 +11,8 @@ use super::preservation::{copy_section_model, document_resource_state, other_sec
 use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rects, page_rect, EngineDocument};
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
+pub(super) mod span_grid;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepeatedEmptyRow {
     FirstTitle,
@@ -143,7 +145,8 @@ impl EngineDocument {
     }
 
     pub(crate) fn can_delete_table_strip(&self, address: TableAddress, index: u16, by_row: bool) -> bool {
-        (!by_row && self.can_reverse_disjoint_hwp_column(address, index))
+        (!by_row && (self.can_reverse_disjoint_hwp_column(address, index)
+            || self.can_reverse_disjoint_hwpx_column(address, index)))
             || self.deletable_table_strip(address, index, by_row).is_ok()
     }
 
@@ -152,6 +155,9 @@ impl EngineDocument {
     ) -> Result<(u16, u16), EditDocumentError> {
         if !by_row && self.can_reverse_disjoint_hwp_column(address, index) {
             return self.edit_disjoint_hwp_column(address, false);
+        }
+        if !by_row && self.can_reverse_disjoint_hwpx_column(address, index) {
+            return self.reverse_disjoint_hwpx_column(address);
         }
         self.delete_table_strip_checked(address, index, by_row, None)
     }
@@ -208,7 +214,8 @@ impl EngineDocument {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
-        let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
+        let two_pages = self.core.page_count() == 2 && table.col_count == 2
+            && (headings == 2 || (kind == RepeatedEmptyRow::FirstTitle && headings == 3));
         let body_span = if kind == RepeatedEmptyRow::FirstBody && two_pages {
             later_body_span(table, headings)
         } else { None };
@@ -806,7 +813,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, headings: u16, merged_last: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0 | 1, 2))
+        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0..=2, 2))
             && self.is_repeated_first_body_row(address, headings, table)
             && exact_two_page_insert_height(table).is_some();
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
@@ -2377,6 +2384,138 @@ mod tests {
             let original = document.encode(format).unwrap();
             assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
+
+    /// G098: a row inserted inside the verified vertical merge and its reverse deletion cross the
+    /// merge, whose height follows the independent rows. The expectation is read from the unmerged
+    /// column, never from the merged cell. Both formats reopen with one undo and redo.
+    #[test]
+    fn g098_crossing_row_edits_follow_the_independent_row_heights_in_both_formats() {
+        let sample = vertical_fixture();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let original = document.encode(format).unwrap();
+            let before = document.layout(PageRange(0..1)).unwrap();
+            assert_eq!(before.total_pages, 1);
+            let check = |document: &EngineDocument, rows: u16, texts: &[&str]| {
+                let table = body_table(&document.core, address).unwrap();
+                let right: Vec<u32> = (0..rows).map(|row| table.cells[table.cell_index_at(row, 1).unwrap()].height).collect();
+                // The bottom covered position of the merge resolves to its owner at the top left.
+                let merged = &table.cells[table.cell_index_at(rows - 1, 0).unwrap()];
+                assert_eq!((merged.row, merged.col, merged.row_span, merged.col_span), (0, 0, rows, 1), "{format:?}");
+                assert_eq!(merged.height, right.iter().sum::<u32>(), "{format:?}: merged height");
+                assert_eq!(table.common.height, merged.height, "{format:?}: table height");
+                assert_eq!(table.get_raw_row_heights(), right, "{format:?}: row heights");
+                assert_eq!(merged.paragraphs[0].text, "병합🙂", "{format:?}");
+                for (row, expected) in texts.iter().enumerate() {
+                    let cell = CellParagraph { table: address, row: row as u16, column: 1, paragraph: 0 };
+                    assert_eq!(document.cell_paragraph_text(cell).unwrap(), *expected, "{format:?} row {row}");
+                }
+                let layout = document.layout(PageRange(0..1)).unwrap();
+                assert_eq!(layout.total_pages, 1, "{format:?}: the table stays on one page");
+                let (old, new) = (before.pages[0].tables[0], layout.pages[0].tables[0]);
+                assert_eq!((old.x, old.y, old.width), (new.x, new.y, new.width), "{format:?}: frame origin and width");
+                assert!((new.height - f64::from(table.common.height) * 96.0 / 7200.0).abs() < 0.02, "{format:?}");
+            };
+            let undo = document.checkpoint().unwrap();
+            let applied = document.insert_table_row(address, 1)
+                .unwrap_or_else(|error| panic!("{format:?}: insert inside the merge: {error:?}"));
+            assert_eq!((applied.inserted_row, applied.rows, applied.columns), (1, 3, 2), "{format:?}");
+            let inserted = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&inserted).unwrap();
+            check(&reopened, 3, &["위🦀", "", "아래🗑"]);
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, document.layout(PageRange(0..1)).unwrap().pages);
+
+            // The reverse deletion shrinks the merge by the deleted row.
+            let mut reverse = reopened;
+            assert_eq!(reverse.delete_table_strip(address, 1, true), Ok((2, 2)), "{format:?}");
+            let restored = EngineDocument::open(&reverse.encode(format).unwrap()).unwrap();
+            check(&restored, 2, &["위🦀", "아래🗑"]);
+            assert_eq!(body_table(&restored.core, address).unwrap().get_raw_row_heights(), [2000, 2800]);
+
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original, "{format:?}: undo");
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), inserted, "{format:?}: redo");
+        }
+    }
+
+    /// G098: an unknown height is never guessed. When the stored merge differs from the rows it
+    /// spans, the crossing insertion and the reverse deletion are both refused and nothing changes.
+    #[test]
+    fn g098_unknown_merged_height_is_refused_and_keeps_the_source_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut sample = vertical_fixture();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            {
+                let section = &mut sample.core.document_mut().sections[0];
+                let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                table.cells.iter_mut().find(|cell| cell.row_span == 2).unwrap().height += 1;
+            }
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let table = body_table(&document.core, address).unwrap();
+            let merged = table.cells.iter().find(|cell| cell.row_span == 2).unwrap().height;
+            assert_ne!(merged, table.get_raw_row_heights().iter().sum::<u32>(), "{format:?}: the merge is not the row sum");
+            let before = document.encode(format).unwrap();
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            assert!(document.insert_table_row(address, 1).is_err(), "{format:?}: insertion");
+            assert!(document.delete_table_strip(address, 1, true).is_err(), "{format:?}: deletion");
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+            assert_eq!(document.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
+        }
+    }
+
+    /// G098: real stored rows (2000 and 2800, with the merge equal to their sum) under a frame
+    /// 100 units taller do not say which row the renderer stretches. The drawn rows are not
+    /// settled into the stored rows, and neither the crossing row edit nor the merged grid
+    /// edit changes the file. A table the editor creates keeps exactly one 1000-unit line a row
+    /// in its frame, also after its rows are resized, and still settles.
+    #[test]
+    fn g098_taller_frame_over_real_rows_is_not_settled_and_keeps_the_source_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut sample = vertical_fixture();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            {
+                let section = &mut sample.core.document_mut().sections[0];
+                let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                table.common.height = 4900;
+                if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+                    bytes.copy_from_slice(&4900_u32.to_le_bytes());
+                }
+            }
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let table = body_table(&document.core, address).unwrap();
+            assert_eq!((table.common.height, table.get_raw_row_heights()), (4900, vec![2000, 2800]), "{format:?}");
+            assert!(span_grid::settled_rows(&document.core, address).is_none(), "{format:?}: not settled");
+            let before = document.encode(format).unwrap();
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            assert!(document.insert_table_row(address, 1).is_err(), "{format:?}: crossing insertion");
+            assert!(document.edit_span_grid(address, crate::SpanGridEdit::InsertRow { index: 1 }).is_err(),
+                "{format:?}: merged grid insertion");
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+            assert_eq!(document.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
+
+            // New merged tables settle, as made and with their rows resized by the editor first.
+            for resized in [false, true] {
+                let mut created = EngineDocument::create(NewDocument::default()).unwrap();
+                let fresh = create_table(&mut created);
+                if resized {
+                    for (row, height) in [(0, 2400), (1, 2600)] {
+                        let (width, _) = created.table_cell_size(fresh, (row, 0)).unwrap();
+                        created.set_table_cell_size(fresh, (row, 0), (width, PageLength(height))).unwrap();
+                    }
+                }
+                created.core.merge_table_cells_native(0, 0, fresh.control, 0, 0, 1, 0).unwrap();
+                let reopened = EngineDocument::open(&created.encode(format).unwrap()).unwrap();
+                let fresh = reopened.tables_in_paragraph(FIRST).unwrap()[0];
+                assert!(span_grid::settled_rows(&reopened.core, fresh).is_some(),
+                    "{format:?}: a new table settles (rows resized: {resized})");
+            }
         }
     }
 

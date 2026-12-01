@@ -195,3 +195,164 @@ fn empty_final_section_returns_to_the_previous_last_paragraph() {
         assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
     }
 }
+
+/// G064: with an empty middle section removed, the saved file reads back with two sections that
+/// keep their papers and pages, the joined boundary is ordinary body text again, and a later
+/// paste of text and a PNG asset there and another save keep the surviving sections intact.
+#[cfg(windows)]
+#[test]
+fn g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_boundary_in_both_formats() {
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞임뒤",
+    }).unwrap();
+    fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: "앞".len() }).unwrap();
+    fixture.insert_section_break(rhwp_wrap::TextPosition {
+        paragraph: BodyParagraph { section: 1, paragraph: 0 }, byte: "임".len(),
+    }).unwrap();
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: BodyParagraph { section: 1, paragraph: 0 }, bytes: 0.."임".len() },
+        replacement: "",
+    }).unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let scratch = tempfile::tempdir().unwrap();
+    let png = pasted_png();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let input = scratch.path().join(format!("g064-middle.{extension}"));
+        let input_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let source = editor.open_file(input.clone()).unwrap();
+        let before = editor.page_layout(source, 0..3).unwrap();
+        let previous_paper = editor.section_page_setup(source, 0).unwrap();
+        let next_paper = editor.section_page_setup(source, 2).unwrap();
+        assert!(editor.can_remove_empty_section(source, at), "{format:?}");
+        let removed = editor.remove_empty_section(source, at).unwrap();
+        assert_eq!(removed.caret, at, "{format:?}");
+
+        let output = scratch.path().join(format!("g064-removed.{extension}"));
+        editor.save_new_file(removed.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok("앞"), "{format:?}");
+        assert_eq!(editor.paragraph(reopened, at.paragraph), Ok("뒤"), "{format:?}");
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(previous_paper), "{format:?}");
+        assert_eq!(editor.section_page_setup(reopened, 1), Ok(next_paper), "{format:?}");
+        assert!(editor.section_page_setup(reopened, 2).is_err(), "{format:?}");
+        let pages = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(pages.total_pages, 2, "{format:?}");
+        assert_eq!(pages.pages[0], before.pages[0], "{format:?}");
+        let mut next = before.pages[2].clone();
+        next.index = 1;
+        assert_eq!(pages.pages[1], next, "{format:?}");
+        assert!(!editor.can_remove_empty_section(reopened, at), "{format:?}: the joined section holds text");
+
+        let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let asset_at = TextPosition { byte: "붙임뒤".len(), ..at };
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
+        let output = scratch.path().join(format!("g064-pasted.{extension}"));
+        editor.save_new_file(pasted, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(again, Paragraph { section: 0, index: 0 }), Ok("앞"), "{format:?}");
+        assert_eq!(editor.paragraph(again, at.paragraph), Ok("붙임뒤"), "{format:?}");
+        assert_eq!(editor.section_page_setup(again, 0), Ok(previous_paper), "{format:?}");
+        assert_eq!(editor.section_page_setup(again, 1), Ok(next_paper), "{format:?}");
+        assert!(editor.section_page_setup(again, 2).is_err(), "{format:?}");
+        let after = editor.page_layout(again, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}");
+        assert_eq!(after.pages[0], before.pages[0], "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}
+
+/// G064: with an empty final section removed, the saved file reads back with one section whose
+/// last paragraph takes the caret, and a paste of text and a PNG asset there and another save
+/// leave no second section.
+#[cfg(windows)]
+#[test]
+fn g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in_both_formats() {
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let tail = fixture.insert_page_break(rhwp_wrap::TextPosition { paragraph: first, byte: 0 })
+        .unwrap().insertion_end.unwrap().paragraph;
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: tail, bytes: 0..0 }, replacement: "끝🙂임",
+    }).unwrap();
+    let empty = fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: tail, byte: "끝🙂".len() })
+        .unwrap().insertion_end.unwrap().paragraph;
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: empty, bytes: 0.."임".len() }, replacement: "",
+    }).unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let end = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: "끝🙂".len() };
+    let scratch = tempfile::tempdir().unwrap();
+    let png = pasted_png();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let input = scratch.path().join(format!("g064-final.{extension}"));
+        let input_bytes = fixture.encode(wire).unwrap();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let source = editor.open_file(input.clone()).unwrap();
+        let layout = editor.page_layout(source, 0..3).unwrap();
+        let paper = editor.section_page_setup(source, 0).unwrap();
+        assert!(editor.can_remove_empty_section(source, at), "{format:?}");
+        let removed = editor.remove_empty_section(source, at).unwrap();
+        assert_eq!(removed.caret, end, "{format:?}");
+
+        let output = scratch.path().join(format!("g064-final-removed.{extension}"));
+        editor.save_new_file(removed.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(reopened, end.paragraph), Ok("끝🙂"), "{format:?}");
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(paper), "{format:?}");
+        assert!(editor.section_page_setup(reopened, 1).is_err(), "{format:?}");
+        let pages = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(pages.total_pages, 2, "{format:?}");
+        assert_eq!(pages.pages, layout.pages[..2], "{format:?}");
+
+        let pasted = editor.paste_body(reopened, end, end, "추가").unwrap().version;
+        let asset_at = TextPosition { byte: "끝🙂추가".len(), ..end };
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
+        let output = scratch.path().join(format!("g064-final-pasted.{extension}"));
+        editor.save_new_file(pasted, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(again, end.paragraph), Ok("끝🙂추가"), "{format:?}");
+        assert_eq!(editor.section_page_setup(again, 0), Ok(paper), "{format:?}");
+        assert!(editor.section_page_setup(again, 1).is_err(), "{format:?}");
+        let after = editor.page_layout(again, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}");
+        assert_eq!(after.pages[0], layout.pages[0], "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}
+
+/// A 2×1 RGB PNG pasted into the body as an embedded asset.
+#[cfg(windows)]
+fn pasted_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Asserts that `page` draws the pasted PNG with its bytes and its 1800×1200 size.
+#[cfg(windows)]
+fn assert_pasted_png(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, page: u32, png: &[u8], label: &str,
+) {
+    let layout = editor.page_layout(version, page..page + 1).unwrap();
+    let picture = layout.pages[0].pictures.iter().find(|picture| picture.png == png)
+        .unwrap_or_else(|| panic!("{label}: page {page} draws the pasted PNG"));
+    let owner = picture.owner.unwrap_or_else(|| panic!("{label}: the pasted PNG has a body owner"));
+    assert_eq!(editor.inline_png_size(version, owner), Ok((PageLength(1800), PageLength(1200))), "{label}");
+}

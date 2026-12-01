@@ -8,7 +8,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CAccPropServices, IAccPropServices, Name_Property_GUID};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT, VK_V,
+    GetActiveWindow, GetFocus, GetKeyState, GetKeyboardState, IsWindowEnabled, SetFocus, SetKeyboardState,
+    VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -22,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
-const EDIT: u16 = 610;
+pub(crate) const EDIT: u16 = 610;
 const RESTORE_SELECTION: u32 = WM_APP + 41;
 const MESSAGE: u16 = 611;
 const APPLY: u16 = IDOK.0 as u16;
@@ -97,6 +98,17 @@ pub(crate) fn edit_tracked_single_line(
     Ok((edited, utf16_selection(original, units)))
 }
 
+/// G091·N014: a group line edit that opens with `initial` and returns the selection in the
+/// confirmed line, which is the original line when it was not changed.
+pub(crate) fn edit_tracked_group_line(
+    owner: HWND, title: &str, label: &str, original: &str, initial: Option<(usize, usize)>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let (edited, units) = show_native_text(owner, title, label, original, false, initial,
+        SelectionCapture::Edited, None, false)?;
+    let range = edited.as_deref().and_then(|text| utf16_selection(text, units));
+    Ok((edited, range))
+}
+
 pub(crate) fn inspect_cell_input_field(
     owner: HWND, original: &str, selection: (usize, usize),
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
@@ -114,9 +126,21 @@ pub(crate) fn inspect_group_text_box(
     confirm_read_only_selection(owner, "그룹 글상자 문단 보기", text, selection)
 }
 
-pub(crate) fn inspect_nested_group_text_box(owner: HWND, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, "중첩 그룹 글상자 문단 보기", "읽기 전용", text,
-        true, Some((0, 0)), SelectionCapture::ConfirmReadOnly, None, false).map(|_| ())
+/// Read-only view of a text box story in a table cell: one paragraph, or two to sixteen.
+pub(crate) fn inspect_cell_text_box(
+    owner: HWND, text: &str, selection: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    if text.contains("\r\n") {
+        view_text_box_paragraph_selection(owner, text, selection)
+    } else {
+        confirm_read_only_selection(owner, "표 셀 글상자 보기", text, selection)
+    }
+}
+
+pub(crate) fn inspect_nested_group_text_box(
+    owner: HWND, text: &str, selection: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    confirm_read_only_selection(owner, "중첩 그룹 글상자 문단 보기", text, selection)
 }
 
 fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {
@@ -185,11 +209,11 @@ pub(crate) fn view_text_box_paragraph_selection(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
     use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
-    if !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
+    if !TextBoxView::story_range_is_valid(text, (0, 0)) {
         return Err(StoryDialogError::InvalidText);
     }
-    let lines = if text.splitn(3, "\r\n").count() == 3 { 3 } else { 2 };
-    let valid = |range| TextBoxView::paragraph_range_is_valid(text, range);
+    let lines = text.split("\r\n").count() as u8;
+    let valid = |range| TextBoxView::story_range_is_valid(text, range);
     let (confirmed, units) = show_native_text(
         owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, initial.filter(|&range| valid(range)), SelectionCapture::Paragraphs(lines), None, true,
@@ -206,6 +230,7 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
         2 => return view_two_paragraph_selection(owner, "각주 두 문단 보기", text, initial),
         3 => "각주 세 문단 보기",
         4 => "각주 네 문단 보기",
+        0 => "각주 여러 문단 보기",
         _ => return Err(StoryDialogError::InvalidText),
     };
     let valid = |range| ParagraphFootnoteSelection::<PARAGRAPHS>::range_is_valid(text, range);
@@ -215,7 +240,58 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
     let (confirmed, units) = show_native_text(
         owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
-        SelectionCapture::Paragraphs(PARAGRAPHS), None, true,
+        SelectionCapture::Paragraphs(if PARAGRAPHS == 0 { text.split("\r\n").count() as u8 } else { PARAGRAPHS }), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
+}
+
+/// Read-only view of a three- or four-paragraph header or footer.
+pub(crate) fn view_paragraph_header_footer(
+    owner: HWND, title: &str, text: &str, styles: &[[u8; 32]], initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::ParagraphStorySelection;
+    let valid = |range| ParagraphStorySelection::range_is_valid(text, styles, range);
+    if !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (confirmed, units) = show_native_text(
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(styles.len() as u8), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
+}
+
+/// Read-only view of a footnote owned by a direct table cell, of one to sixteen paragraphs.
+pub(crate) fn view_cell_footnote(
+    owner: HWND, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    view_page_footnote(owner, "표 셀 각주 보기", text, paragraphs, initial)
+}
+
+/// Read-only view of the only footnote of a body text box, of one to sixteen paragraphs.
+pub(crate) fn view_text_box_footnote(
+    owner: HWND, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    view_page_footnote(owner, "글상자 각주 보기", text, paragraphs, initial)
+}
+
+fn view_page_footnote(
+    owner: HWND, title: &str, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
+    let valid = |range| CellFootnoteSelection::range_is_valid(text, range);
+    if paragraphs != text.split("\r\n").count() || !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    if paragraphs == 1 {
+        return Ok(confirm_read_only_selection(owner, title, text, initial)?.filter(|&range| valid(range)));
+    }
+    let lines = u8::try_from(paragraphs).map_err(|_| StoryDialogError::InvalidText)?;
+    let (confirmed, units) = show_native_text(
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(lines), None, true,
     )?;
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
@@ -280,6 +356,11 @@ fn confirm_read_only_selection(
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
     show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None, false).map(|_| ())
+}
+
+pub(crate) fn inspect_reference_cell(owner: HWND, address: &str, text: &str) -> Result<(), StoryDialogError> {
+    show_native_text(owner, "Excel 원본 셀 · 읽기 전용", address, text, true, None,
+        SelectionCapture::Off, None, true).map(|_| ())
 }
 
 pub(crate) fn inspect_text_with_child(
@@ -434,7 +515,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == RESTORE_SELECTION {
         if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
-                let _ = unsafe { SetFocus(Some(edit)) };
+                if !restore_owned_edit_focus(window, edit) {
+                    return 1;
+                }
                 if let Some(SelectionCapture::Paragraphs(lines)) = state.map(|state| state.capture)
                     && visible_paragraph_endpoints(edit, anchor, focus, lines).is_none()
                 {
@@ -511,6 +594,20 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
     unsafe { SetDlgItemTextW(window, MESSAGE.into(), message) }
 }
 
+fn restore_owned_edit_focus(dialog: HWND, edit: HWND) -> bool {
+    let active_owner = || unsafe {
+        GetActiveWindow() == dialog && IsWindowEnabled(dialog).as_bool()
+            && IsWindowEnabled(edit).as_bool() && GetDlgItem(Some(dialog), EDIT.into()).ok() == Some(edit)
+    };
+    if !active_owner() {
+        return false;
+    }
+    if unsafe { GetFocus() } != edit {
+        let _ = unsafe { SetFocus(Some(edit)) };
+    }
+    active_owner() && unsafe { GetFocus() } == edit
+}
+
 fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
     unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
 }
@@ -567,11 +664,12 @@ unsafe extern "system" fn selection_edit_proc(
             {
                 let notice: Vec<_> = save_as(dialog, range).encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetDlgItemTextW(dialog, MESSAGE.into(), PCWSTR(notice.as_ptr())) };
-                let _ = unsafe { SetFocus(Some(edit)) };
-                if anchor > focus {
-                    restore_reverse_directed_selection(edit, anchor, focus);
-                } else {
-                    set_edit_selection(edit, anchor, focus);
+                if restore_owned_edit_focus(dialog, edit) {
+                    if anchor > focus {
+                        restore_reverse_directed_selection(edit, anchor, focus);
+                    } else {
+                        set_edit_selection(edit, anchor, focus);
+                    }
                 }
             }
         }
@@ -626,7 +724,13 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
     });
 }
 
-fn visible_paragraph_endpoints(edit: HWND, start: usize, end: usize, lines: u8) -> Option<(POINT, POINT)> {
+/// The visible points of a paragraph selection's two endpoints, or `None` when either is off the
+/// shown lines. A standard EDIT answers `EM_POSFROMCHAR` with -1 just after its last unit, as the
+/// single-line capture above also allows for; an endpoint at the end of the text is checked
+/// through the last unit, whose line it shares, and given back unmeasured (`Some(None)`).
+fn visible_paragraph_endpoints(
+    edit: HWND, start: usize, end: usize, lines: u8,
+) -> Option<(Option<POINT>, Option<POINT>)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_GETRECT};
     if unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0 != isize::from(lines) {
@@ -634,11 +738,13 @@ fn visible_paragraph_endpoints(edit: HWND, start: usize, end: usize, lines: u8) 
     }
     let mut bounds = RECT::default();
     unsafe { SendMessageW(edit, EM_GETRECT, None, Some(LPARAM((&raw mut bounds) as isize))) };
-    let position = |index| {
-        let value = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(index)), None) }.0;
+    let units = unsafe { GetWindowTextLengthW(edit) } as usize;
+    let position = |index: usize| -> Option<Option<POINT>> {
+        let measured = if index == units && index > 0 { index - 1 } else { index };
+        let value = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(measured)), None) }.0;
         let point = POINT { x: i32::from(value as i16), y: i32::from((value >> 16) as i16) };
         (value != -1 && point.x >= bounds.left && point.x < bounds.right
-            && point.y >= bounds.top && point.y < bounds.bottom).then_some(point)
+            && point.y >= bounds.top && point.y < bounds.bottom).then_some((measured == index).then_some(point))
     };
     Some((position(start)?, position(end)?))
 }
@@ -647,11 +753,12 @@ pub(super) fn paragraph_selection_direction(edit: HWND, start: usize, end: usize
     let (first, last) = visible_paragraph_endpoints(edit, start, end, lines)?;
     let mut caret = POINT::default();
     unsafe { GetCaretPos(&mut caret) }.ok()?;
-    let same = |point: POINT| (point.x, point.y) == (caret.x, caret.y);
+    let same = |point: Option<POINT>| point.map(|point| (point.x, point.y) == (caret.x, caret.y));
     match (same(first), same(last)) {
-        (true, true) if start == end => Some((start, end)),
-        (true, false) => Some((end, start)),
-        (false, true) => Some((start, end)),
+        (Some(true), Some(true)) | (None, None) if start == end => Some((start, end)),
+        (Some(true), Some(false) | None) if start != end => Some((end, start)),
+        // With the end of the text unmeasured, a caret away from the start sits at that end.
+        (Some(false), Some(true) | None) => Some((start, end)),
         _ => None,
     }
 }
@@ -751,12 +858,17 @@ fn native_template(
         }
         (height, fields)
     } else if read_only && multiline && tracked {
-        (144, vec![
+        let extra = match capture {
+            // One edit line per paragraph, up to the sixteen-paragraph text box story.
+            SelectionCapture::Paragraphs(lines @ 5..=16) => 12 * u16::from(lines - 4),
+            _ => 0,
+        };
+        (144 + extra, vec![
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
-            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+            (EDIT, FIELD, [10, 36, 282, 72 + extra], WS_TABSTOP.0 | WS_BORDER.0
                 | (ES_MULTILINE | ES_READONLY | ES_NOHIDESEL) as u32, ""),
-            (APPLY, BUTTON, [160, 115, 62, 16], WS_TABSTOP.0, "확인"),
-            (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+            (APPLY, BUTTON, [160, 115 + extra, 62, 16], WS_TABSTOP.0, "확인"),
+            (CANCEL, BUTTON, [230, 115 + extra, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
         ])
     } else if read_only && tracked {
         (72, vec![
@@ -822,4 +934,102 @@ fn native_template(
         units.extend(text.encode_utf16().chain([0, 0]));
     }
     units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod owned_focus_tests {
+    use super::*;
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::SetActiveWindow,
+        WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GetWindow, KillTimer,
+            PostQuitMessage, SetTimer, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW},
+    };
+
+    const TIMER: usize = 19_020;
+    thread_local! {
+        static OTHER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+        static CHECKS: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+        static ATTEMPTS: Cell<u8> = const { Cell::new(0) };
+        static SAVED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    struct Owner(HWND);
+    impl Owner {
+        fn create() -> Self {
+            Self(unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("N020 합성 창"),
+                WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None).unwrap() })
+        }
+    }
+    impl Drop for Owner {
+        fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.0) }; }
+    }
+
+    #[test]
+    fn n020_story_restore_leaves_an_independent_window_active() {
+        crate::window::on_test_desktop("N020StoryRestoreOwnership", |_| {
+            let owner = Owner::create();
+            let other = Owner::create();
+            unsafe {
+                let _ = ShowWindow(owner.0, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(other.0, SW_SHOWNOACTIVATE);
+                let _ = SetActiveWindow(owner.0);
+            }
+            OTHER.set(other.0);
+            CHECKS.set(None);
+            ATTEMPTS.set(0);
+            SAVED.set(false);
+            assert_ne!(unsafe { SetTimer(Some(owner.0), TIMER, 15, Some(probe)) }, 0);
+            let result = confirm_cell_endnote_selection(owner.0, "가나다라", Some((9, 3)), &|_, range| {
+                SAVED.set(range == (9, 3));
+                unsafe {
+                    let _ = SetActiveWindow(other.0);
+                    let _ = SetFocus(Some(other.0));
+                }
+                "합성 저장 결과".to_owned()
+            });
+            let _ = unsafe { KillTimer(Some(owner.0), TIMER) };
+            assert_eq!(result.unwrap(), None);
+            assert_eq!(CHECKS.take(), Some((true, true, true)));
+            assert!(SAVED.get(), "Alt+V must reach the active cell-note dialog before focus changes");
+        });
+    }
+
+    unsafe extern "system" fn probe(owner: HWND, _: u32, _: usize, _: u32) {
+        let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|dialog| *dialog != owner);
+        let Some((dialog, edit)) = dialog.and_then(|dialog| {
+            unsafe { GetDlgItem(Some(dialog), EDIT.into()) }.ok().map(|edit| (dialog, edit))
+        }) else {
+            if ATTEMPTS.replace(ATTEMPTS.get() + 1) >= 100 {
+                let _ = unsafe { KillTimer(Some(owner), TIMER) };
+                if let Some(dialog) = dialog {
+                    unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
+                } else {
+                    unsafe { PostQuitMessage(1) };
+                }
+            }
+            return;
+        };
+        let _ = unsafe { KillTimer(Some(owner), TIMER) };
+        set_edit_selection(edit, 0, 0);
+        let other = OTHER.get();
+        unsafe {
+            let _ = SetActiveWindow(other);
+            let _ = SetFocus(Some(other));
+        }
+        let independent_active = unsafe { GetActiveWindow() == other && GetFocus() == other };
+        unsafe { SendMessageW(dialog, RESTORE_SELECTION, None, None); }
+        let inactive_restore_preserved = independent_active && edit_selection(edit) == (0, 0)
+            && unsafe { GetActiveWindow() == other && GetFocus() == other };
+
+        let _ = unsafe { SetActiveWindow(dialog) };
+        unsafe { SendMessageW(dialog, RESTORE_SELECTION, None, None); }
+        let active_restore_applied = edit_selection(edit) == (1, 3)
+            && unsafe { GetActiveWindow() == dialog && GetFocus() == edit };
+
+        unsafe { SendMessageW(edit, WM_SYSKEYDOWN, Some(WPARAM(usize::from(VK_V.0))), Some(LPARAM(1 | 1 << 29))); }
+        let nested_restore_preserved = unsafe { GetActiveWindow() == other && GetFocus() == other };
+        CHECKS.set(Some((inactive_restore_preserved, active_restore_applied, nested_restore_preserved)));
+        unsafe { SendMessageW(dialog, WM_CLOSE, None, None); }
+    }
 }

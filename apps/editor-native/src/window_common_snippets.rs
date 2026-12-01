@@ -5,10 +5,7 @@ use jueony_editor_native::view_preferences::{CommonSnippet, CommonSnippetSetting
 impl WindowState {
     fn open_common_snippets(&self) -> Option<(PathBuf, ViewPreferencesStore, CommonSnippetSetting)> {
         let profile = self.view_profile.borrow().clone()?;
-        let directory = profile.ensure().ok()?;
-        let store = ViewPreferencesStore::open(&directory).ok()?;
-        let expected = store.load_common_snippets().ok()?;
-        Some((directory, store, expected))
+        crate::preference_session::common_snippets(&profile)
     }
 
     fn snippet_profile_matches(&self, expected: &Path) -> bool {

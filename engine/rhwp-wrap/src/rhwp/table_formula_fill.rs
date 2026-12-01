@@ -69,8 +69,9 @@ fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: &str, new: &str) 
         ([old], [new]) if old.is_ascii_digit() && new.is_ascii_digit() => {
             verify_equal_width_sum_body(&mut expected, &actual, *old, *new)?;
         }
-        ([old], [tens, ones]) if old.is_ascii_digit() && is_two_digit_sum(new) => {
-            verify_growing_sum_body(&expected, &actual, *old, [*tens, *ones])?;
+        _ if is_one_digit_sum(old) && is_two_digit_sum(new)
+            || is_two_digit_sum(old) && (is_one_digit_sum(new) || is_two_digit_sum(new)) => {
+            verify_sum_body_with_two_digit_value(&expected, &actual, old, new)?;
         }
         _ => return None,
     }
@@ -104,7 +105,11 @@ fn is_two_digit_sum(value: &str) -> bool {
     matches!(value.as_bytes(), [b'1'..=b'9', ones] if ones.is_ascii_digit())
 }
 
-fn verify_growing_sum_body(original: &[u8], candidate: &[u8], old: u8, new: [u8; 2]) -> Option<()> {
+fn is_one_digit_sum(value: &str) -> bool {
+    matches!(value.as_bytes(), [digit] if digit.is_ascii_digit())
+}
+
+fn verify_sum_body_with_two_digit_value(original: &[u8], candidate: &[u8], old: &str, new: &str) -> Option<()> {
     use ::rhwp::parser::{record::Record, tags};
 
     let encode = |records: &[Record]| -> Option<Vec<u8>> {
@@ -121,9 +126,10 @@ fn verify_growing_sum_body(original: &[u8], candidate: &[u8], old: u8, new: [u8;
     let mut records = Record::read_all(original).ok()?;
     if encode(&records)? != original { return None; }
     let utf16 = |value: &str| value.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
-    let old_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{}", char::from(old)));
-    let new_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{}{}", char::from(new[0]), char::from(new[1])));
-    let delta = u32::try_from(new_command.len().checked_sub(old_command.len())? / 2).ok()?;
+    let old_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{old}"));
+    let new_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{new}"));
+    let old_display = utf16(old);
+    let new_display = utf16(new);
     let mut command = None;
     let mut display = None;
     for (index, record) in records.iter_mut().enumerate() {
@@ -136,10 +142,12 @@ fn verify_growing_sum_body(original: &[u8], candidate: &[u8], old: u8, new: [u8;
             { return None; }
             data.splice(9..end, (new_command.len() as u16 / 2).to_le_bytes().into_iter().chain(new_command.iter().copied()));
         } else if record.tag_id == tags::HWPTAG_PARA_TEXT && data.starts_with(&[3, 0, b'u', b'm', b'f', b'%']) {
-            if display.replace(index).is_some() || data.get(16..24)? != [old, 0, 4, 0, b'u', b'm', b'f', 8]
-                || data.get(32..34)? != [4, 0]
+            let end = 16 + old_display.len();
+            if display.replace(index).is_some() || data.get(16..end)? != old_display.as_slice()
+                || data.get(end..end + 6)? != [4, 0, b'u', b'm', b'f', 8]
+                || data.get(end + 14..end + 16)? != [4, 0]
             { return None; }
-            data.splice(16..18, new.into_iter().flat_map(|digit| [digit, 0]));
+            data.splice(16..end, new_display.iter().copied());
         }
     }
     let owner = |child: usize| {
@@ -151,11 +159,14 @@ fn verify_growing_sum_body(original: &[u8], candidate: &[u8], old: u8, new: [u8;
     let header = owner(display?)?;
     if owner(command?)? != header { return None; }
     let header = &mut records[header];
-    if header.level != 2 || header.data.len() != 24 || header.data.get(..4)? != 0x8000_0012_u32.to_le_bytes() {
+    let old_units = u32::try_from(old_display.len() / 2).ok()?;
+    let new_units = u32::try_from(new_display.len() / 2).ok()?;
+    let old_count = 17 + old_units;
+    if header.level != 2 || header.data.len() != 24 || header.data.get(..4)? != (0x8000_0000 | old_count).to_le_bytes() {
         return None;
     }
     let count = u32::from_le_bytes(header.data[..4].try_into().ok()?);
-    let new_count = (count & 0x7fff_ffff).checked_add(delta)?;
+    let new_count = (count & 0x7fff_ffff).checked_sub(old_units)?.checked_add(new_units)?;
     header.data[..4].copy_from_slice(&((count & 0x8000_0000) | new_count).to_le_bytes());
     (encode(&records)? == candidate).then_some(())
 }
@@ -444,14 +455,15 @@ mod stored_sum_probe {
     }
 
     #[test]
-    fn n009_bound_hwp_sum_copy_verifies_one_to_two_digit_growth() {
+    fn n009_bound_hwp_sum_copy_verifies_two_digit_results() {
         let format = DocumentFormat::Hwp;
         for (seed_operand, operand, stored, expected) in [
             ("5", "8", "9", Some("12")),
             ("5", "9", "9", Some("13")),
             ("4", "8", "8", Some("12")),
             ("5", "96", "9", None),
-            ("8", "9", "12", None),
+            ("8", "9", "12", Some("13")),
+            ("8", "5", "12", Some("9")),
         ] {
             let (seed, table) = seeded_sum("4", seed_operand);
             let original = seed.encode(format).unwrap();
@@ -549,6 +561,7 @@ mod stored_sum_probe {
                 let approved = crate::StoredSumRefresh {
                     field_id: before.1, expression: sum.to_owned(), command: before.3.clone(),
                     stored: before.4.clone(), calculated: calculated.into(),
+                    replacement_format: None,
                 };
                 assert_eq!(document.apply_stored_sum_refresh(cell(0, 1), &approved),
                     Err(EditDocumentError::UnsupportedContent));
@@ -627,17 +640,26 @@ mod stored_sum_probe {
 }
 
 impl EngineDocument {
-    fn sum_refresh_plan(&self, source: CellParagraph) -> Option<(usize, crate::StoredSumRefresh)> {
+    fn stored_formula_plan(&self, source: CellParagraph, edit: Option<(&str, &str)>) -> Option<(usize, crate::StoredSumRefresh)> {
         if self.opened_format != Some(crate::DocumentFormat::Hwpx) || self.core.page_count() != 1 {
             return None;
         }
-        let expression = self.stored_table_formula(source)?;
-        let table = body_table(&self.core, source.table)?;
-        let index = table.cell_index_at(source.row, source.column)?;
-        let paragraph = &table.cells.get(index)?.paragraphs[0];
-        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
-        let (_, tail) = field.command.rsplit_once("??")?;
+        let (index, field, text) = self.stored_formula_field(source)?;
+        let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
+        if stored != text || !(direct_sum_reference(expression)
+            || direct_aggregate_reference(expression, "=AVERAGE("))
+        {
+            return None;
+        }
+        let (expression, format) = edit.unwrap_or((expression, format));
+        if edit.is_some() && (!matches!(format, "%.0f" | "%.1f" | "%.2f" | "%.0f," | "%.1f," | "%.2f,")
+            || !(direct_sum_reference(expression) || direct_aggregate_reference(expression, "=AVERAGE("))
+            || field.parameters.is_empty()
+            || field.raw_parameters_xml.as_deref() != Some(field.parameters.render_xml("parameters").as_str()))
+        {
+            return None;
+        }
         let anchor = source.table.anchor;
         let response = self.core.preview_table_formula_field(anchor.section, anchor.paragraph, source.table.control,
             index, field.field_id, &field.command, expression, format).ok()?;
@@ -646,28 +668,52 @@ impl EngineDocument {
         Some((index, crate::StoredSumRefresh {
             field_id: field.field_id, expression: expression.to_owned(), command: field.command.clone(),
             stored: stored.to_owned(), calculated: plan["value"].as_str()?.to_owned(),
+            replacement_format: edit.map(|(_, format)| format.to_owned()),
         }))
     }
 
     pub(crate) fn preview_stored_sum_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
-        let (_, plan) = self.sum_refresh_plan(source)?;
+        self.preview_stored_direct_formula_refresh(source).filter(|plan| direct_sum_reference(&plan.expression))
+    }
+
+    pub(crate) fn preview_stored_direct_formula_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
+        self.preview_stored_formula_plan(source, None)
+    }
+
+    pub(crate) fn preview_stored_direct_formula_edit(
+        &self, source: CellParagraph, expression: &str, format: &str,
+    ) -> Option<crate::StoredSumRefresh> {
+        self.preview_stored_formula_plan(source, Some((expression, format)))
+    }
+
+    fn preview_stored_formula_plan(&self, source: CellParagraph, edit: Option<(&str, &str)>) -> Option<crate::StoredSumRefresh> {
+        let (_, plan) = self.stored_formula_plan(source, edit)?;
         let bytes = self.encode(crate::DocumentFormat::Hwpx).ok()?;
         let reopened = Self::open(&bytes).ok()?;
-        (reopened.sum_refresh_plan(source)?.1 == plan).then_some(plan)
+        (reopened.stored_formula_plan(source, edit)?.1 == plan).then_some(plan)
     }
 
     pub(crate) fn apply_stored_sum_refresh(
         &mut self, source: CellParagraph, approved: &crate::StoredSumRefresh,
     ) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let (index, current) = self.sum_refresh_plan(source).ok_or(UnsupportedContent)?;
-        if &current != approved || self.preview_stored_sum_refresh(source).as_ref() != Some(approved) {
+        let edit = approved.replacement_format.as_deref().map(|format| (approved.expression.as_str(), format));
+        let (index, current) = self.stored_formula_plan(source, edit).ok_or(UnsupportedContent)?;
+        if &current != approved || self.preview_stored_formula_plan(source, edit).as_ref() != Some(approved) {
             return Err(InvalidRange);
         }
-        if current.stored == current.calculated { return Ok(false); }
+        let (_, tail) = current.command.rsplit_once("??").ok_or(EditFailed)?;
+        let (original_format, _) = tail.split_once(";;").ok_or(EditFailed)?;
+        let format = current.replacement_format.as_deref().unwrap_or(original_format);
+        let expected_command = format!("{}??{format};;{}", current.expression, current.calculated);
+        if current.command == expected_command { return Ok(false); }
         let anchor = source.table.anchor;
         let document = self.core.document();
         let section = &document.sections[anchor.section];
+        let originally_without_rows = body_table(&self.core, source.table)
+            .and_then(|table| table.cells.get(index))
+            .and_then(|cell| cell.paragraphs.first())
+            .is_some_and(|paragraph| paragraph.serializable_line_segs().is_empty());
         let mut expected = copy_section_model(section);
         let mask = [(source, String::new())];
         if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
@@ -689,7 +735,6 @@ impl EngineDocument {
             Ok(bounds)
         }
         let before_grid = grid(&self.core)?;
-        let (format, _) = current.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).ok_or(EditFailed)?;
         self.atomic_edit(|core| {
             core.update_table_formula_field(anchor.section, anchor.paragraph, source.table.control, index,
                 current.field_id, &current.command, &current.expression, format).map_err(|_| EditFailed)?;
@@ -697,7 +742,7 @@ impl EngineDocument {
             let paragraph = table.cells.get(index).and_then(|cell| cell.paragraphs.first()).ok_or(EditFailed)?;
             let [Control::Field(field)] = paragraph.controls.as_slice() else { return Err(EditFailed); };
             if field.field_id != current.field_id || paragraph.text != current.calculated
-                || field.command != format!("{}??{format};;{}", current.expression, current.calculated)
+                || field.command != expected_command
             {
                 return Err(EditFailed);
             }
@@ -711,6 +756,49 @@ impl EngineDocument {
             }
             if grid(core)? != before_grid {
                 return Err(EditFailed);
+            }
+            if edit.is_some() || current.expression.starts_with("=AVERAGE(") {
+                // An edit and an AVERAGE refresh are proved by a same-format HWPX save.
+                let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
+                if !output.content_loss().is_empty() { return Err(EditFailed); }
+                let saved = Self::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+                let saved_model = saved.core.document();
+                let mut expected_saved = copy_section_model(&core.document().sections[anchor.section]);
+                // Every field update invalidates its XML cache, an edited formula as well as a
+                // refreshed AVERAGE result. The HWPX writer emits the typed parameters, which
+                // reopening caches again.
+                let Control::Table(table) = &mut expected_saved.paragraphs[anchor.paragraph].controls[source.table.control]
+                    else { return Err(EditFailed); };
+                let paragraph = &mut table.cells[index].paragraphs[0];
+                let [Control::Field(field)] = paragraph.controls.as_mut_slice()
+                    else { return Err(EditFailed); };
+                if field.raw_parameters_xml.is_some() || field.parameters.is_empty() { return Err(EditFailed); }
+                field.raw_parameters_xml = Some(field.parameters.render_xml("parameters"));
+                // Updating the field reflows the result. HWPX omits its generated row
+                // when the source cell carried no row cache. Require identical paint
+                // before accepting this difference in the saved target paragraph.
+                if originally_without_rows && matches!(paragraph.line_segs.as_slice(), [row]
+                    if row.tag & ::rhwp::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
+                    && body_table(&saved.core, source.table).and_then(|table| table.cells.get(index))
+                        .and_then(|cell| cell.paragraphs.first()).is_some_and(|p| p.line_segs.is_empty())
+                {
+                    if core.render_page_svg_native(0).map_err(|_| EditFailed)?
+                        != saved.core.render_page_svg_native(0).map_err(|_| EditFailed)?
+                    {
+                        return Err(EditFailed);
+                    }
+                    paragraph.line_segs.clear();
+                }
+                if saved.stored_formula_parts_with_id(source)
+                    != Some((current.field_id, current.expression.as_str(), format, current.calculated.as_str()))
+                    || saved_model.sections.get(anchor.section).map(section_model_digest)
+                        != Some(section_model_digest(&expected_saved))
+                    || other_section_state(saved_model, anchor.section) != neighbors
+                    || document_resource_state(saved_model) != resources || saved.core.page_count() != 1
+                    || grid(&saved.core)? != before_grid
+                {
+                    return Err(EditFailed);
+                }
             }
             Ok(true)
         })
@@ -772,23 +860,26 @@ impl EngineDocument {
         {
             return None;
         }
-        let digit = |text: &str| matches!(text.as_bytes(), [value] if value.is_ascii_digit());
         let (index, field, displayed) = staged.stored_formula_field(target)?;
         let (sum, precision) = ("=SUM(A1:A2)", "%.0f");
-        if !digit(displayed) { return None; }
+        let one_digit_source = is_one_digit_sum(displayed);
+        if !one_digit_source && !is_two_digit_sum(displayed) { return None; }
         let command = format!("{sum}??{precision};;{displayed}");
         if field.command != command || staged.stored_table_formula(target) != Some(sum) { return None; }
         let id = field.field_id;
         let changes = staged.core.preview_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
         let changes: serde_json::Value = serde_json::from_str(&changes).ok()?;
         let calculated = changes["value"].as_str()?;
-        let grows = is_two_digit_sum(calculated);
-        if (!grows && !digit(calculated)) || calculated == displayed
+        let two_digit_result = is_two_digit_sum(calculated);
+        let changes_width = displayed.len() != calculated.len();
+        let has_two_digit_value = !one_digit_source || two_digit_result;
+        if !(two_digit_result || is_one_digit_sum(calculated)) || calculated == displayed
             || changes["dependentChanges"] != serde_json::json!([])
         { return None; }
-        if grows {
+        if has_two_digit_value {
             let paragraph = &table.cells.get(index)?.paragraphs[0];
-            if paragraph.char_count != 18 || !paragraph.char_count_msb { return None; }
+            let original_count = if one_digit_source { 18 } else { 19 };
+            if paragraph.char_count != original_count || !paragraph.char_count_msb { return None; }
         }
         let mut expected = staged.layout(PageRange(0..1)).ok()?;
         let [page] = expected.pages.as_mut_slice() else { return None; };
@@ -805,9 +896,10 @@ impl EngineDocument {
         let stored = displayed.to_owned();
         staged.core.update_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
         let live = staged.layout(PageRange(0..1)).ok()?;
-        if grows {
+        if changes_width {
             let bounds = live.pages.first()?.text.get(run_index)?.bounds;
-            if old_bounds.width <= 0.0 || bounds.width != old_bounds.width * 2.0
+            let expected_width = if one_digit_source { old_bounds.width * 2.0 } else { old_bounds.width / 2.0 };
+            if old_bounds.width <= 0.0 || bounds.width != expected_width
                 || bounds.x < owner.x || bounds.x + bounds.width > owner.x + owner.width
                 || bounds.y < owner.y || bounds.y + bounds.height > owner.y + owner.height
             { return None; }
@@ -822,10 +914,11 @@ impl EngineDocument {
         {
             return None;
         }
-        if grows {
+        if has_two_digit_value {
             let (cell, field, _) = reopened.stored_formula_field(target)?;
             let paragraph = body_table(&reopened.core, target.table)?.cells.get(cell)?.paragraphs.first()?;
-            if field.field_id != id || paragraph.char_count != 19 || !paragraph.char_count_msb { return None; }
+            let result_count = if two_digit_result { 19 } else { 18 };
+            if field.field_id != id || paragraph.char_count != result_count || !paragraph.char_count_msb { return None; }
         }
         Some(crate::VerifiedHwpSumCopy { bytes, stored, calculated: calculated.to_owned() })
     }
@@ -1040,7 +1133,11 @@ impl EngineDocument {
 }
 
 fn direct_sum_reference(expression: &str) -> bool {
-    let Some(reference) = expression.strip_prefix("=SUM(")
+    direct_aggregate_reference(expression, "=SUM(")
+}
+
+fn direct_aggregate_reference(expression: &str, prefix: &str) -> bool {
+    let Some(reference) = expression.strip_prefix(prefix)
         .and_then(|range| range.strip_suffix(')'))
     else { return false };
     let address = |cell: &str| {

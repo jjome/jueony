@@ -83,6 +83,27 @@ impl EngineDocument {
         self.apply_simple_cell_paragraph_shapes(target.table, &[margin_change(target, left, right)])
     }
 
+    pub(crate) fn set_cell_paragraph_indent(
+        &mut self, target: CellParagraph, indent: i32,
+    ) -> Result<bool, EditDocumentError> {
+        if !(-MARGIN_LIMIT..=MARGIN_LIMIT).contains(&indent) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let shape = self.simple_cell_paragraph_shape(target)?;
+        if !(-MARGIN_LIMIT..=MARGIN_LIMIT).contains(&shape.indent) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if shape.indent == indent {
+            return Ok(false);
+        }
+        if !super::paragraph_alignment::raw_shape_can_rebuild(shape) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mods = ParaShapeMods { indent: Some(indent), ..ParaShapeMods::default() };
+        let properties = format!(r#"{{"indent":{indent}}}"#);
+        self.apply_simple_cell_paragraph_shapes(target.table, &[(target, mods, properties)])
+    }
+
     pub(crate) fn adjust_adjacent_cell_paragraph_margins(
         &mut self, targets: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<bool, EditDocumentError> {

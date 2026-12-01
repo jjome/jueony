@@ -136,6 +136,16 @@ impl ApprovedDocumentContext {
         Ok(())
     }
 
+    /// The revision this approval covers. Any later revision needs a new approval.
+    pub fn version(&self) -> DocumentVersion {
+        self.version
+    }
+
+    /// Unicode scalars spent from the read budget so far. Overlapping reads count once.
+    pub fn characters_read(&self) -> usize {
+        self.characters_read
+    }
+
     pub(crate) fn check_current(&self, editor: &Jueony) -> Result<(), ContextError> {
         self.check_editor(editor)?;
         let _locations = editor.source_locations(self.version)?;
@@ -150,11 +160,11 @@ impl ApprovedDocumentContext {
     }
 }
 
-fn length(windows: &[Range<usize>]) -> usize {
+pub(crate) fn length(windows: &[Range<usize>]) -> usize {
     windows.iter().map(|window| window.len()).sum()
 }
 
-fn merge_window(previous: &[Range<usize>], window: Range<usize>) -> Vec<Range<usize>> {
+pub(crate) fn merge_window(previous: &[Range<usize>], window: Range<usize>) -> Vec<Range<usize>> {
     let mut sorted = previous.to_vec();
     sorted.push(window);
     sorted.sort_unstable_by_key(|range| range.start);

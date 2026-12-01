@@ -23,7 +23,15 @@ impl RowInsertion {
         table: jueony_editor_native::TableAddress, row: u16,
     ) -> Result<DocumentVersion, AgentEditError> {
         let result = match self {
-            Self::BelowSelection => editor.insert_simple_table_row(version, table, row),
+            Self::BelowSelection => match editor.insert_simple_table_row(version, table, row) {
+                // A merged table is outside the simple port. Its verified grid edit keeps every span.
+                Err(jueony_editor_native::DocumentError::Unsupported) => {
+                    let edit = jueony_editor_native::MergedTableEdit::InsertRow { index: row };
+                    return editor.edit_merged_table_grid(version, table, edit)
+                        .map(|(version, _)| version).map_err(document_error);
+                }
+                result => result,
+            },
             Self::BeforeFirstRepeatedTableBodyRow => editor.insert_repeated_first_body_row(version, table, row),
             Self::InsideVerticalMerge => editor.insert_table_row(version, table, row),
             Self::BeforeFirstRepeatedTitleRow => editor.insert_first_repeated_title_row(version, table),
@@ -34,10 +42,20 @@ impl RowInsertion {
     }
 }
 
+/// Whether the selected table shows at least one merged cell on the selected page.
+pub(super) fn table_has_merged_cells(editor: &Jueony, selection: Selection) -> Result<bool, AgentEditError> {
+    let Selection { version, page, cell, .. } = selection;
+    let end = page.checked_add(1).ok_or(AgentEditError::InvalidRange)?;
+    let layout = editor.page_layout(version, page..end).map_err(document_error)?;
+    Ok(layout.pages.first().is_some_and(|shown| shown.merged_cells.iter().any(|region| region.table == cell.table)))
+}
+
 pub(crate) struct SimpleRowReview {
     insertion: RowInsertion,
     owner: SplitPrimaryTarget,
     row: u16,
+    /// The structure list rows, recorded while the selected cell and table layout are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl SimpleRowReview {
@@ -160,34 +178,57 @@ impl SimpleRowReview {
             }
             Ok(())
         })?;
-        let mut review = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after: match insertion {
-                RowInsertion::BelowSelection => format!("선택 행 바로 아래에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
-                RowInsertion::BeforeFirstRepeatedTableBodyRow => format!("반복 제목을 유지하고 첫 본문 행 앞에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
-                RowInsertion::InsideVerticalMerge => "두 행 사이에 빈 행을 삽입하고 왼쪽 병합을 한 행 늘림".into(),
-                RowInsertion::BeforeFirstRepeatedTitleRow | RowInsertion::BeforeLastRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
-                    let location = match insertion {
-                        RowInsertion::AfterLastRepeatedTitleRow => "마지막 제목과 첫 본문 사이에",
-                        RowInsertion::BeforeLastRepeatedTitleRow => "마지막 제목 행 바로 앞에",
-                        _ => "맨 위에",
-                    };
-                    let height = title_height.ok_or(AgentEditError::PreflightReadback)?;
-                    format!("{location} 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 {}행\r\n기존 제목과 본문 보존 · 원본 파일 유지", heading_rows + 1)
-                }
-            },
-            changed: 1,
+        let description = match insertion {
+            RowInsertion::BelowSelection => format!("선택 행 바로 아래에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
+            RowInsertion::BeforeFirstRepeatedTableBodyRow => format!("반복 제목을 유지하고 첫 본문 행 앞에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
+            RowInsertion::InsideVerticalMerge => "두 행 사이에 빈 행을 삽입하고 왼쪽 병합을 한 행 늘림".into(),
+            RowInsertion::BeforeFirstRepeatedTitleRow | RowInsertion::BeforeLastRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
+                let location = match insertion {
+                    RowInsertion::AfterLastRepeatedTitleRow => "마지막 제목과 첫 본문 사이에",
+                    RowInsertion::BeforeLastRepeatedTitleRow => "마지막 제목 행 바로 앞에",
+                    _ => "맨 위에",
+                };
+                let height = title_height.ok_or(AgentEditError::PreflightReadback)?;
+                format!("{location} 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 {}행\r\n기존 제목과 본문 보존 · 원본 파일 유지", heading_rows + 1)
+            }
         };
-        if insertion.is_title() {
-            let body_rows = body_rows.filter(|count| *count > 0).ok_or(AgentEditError::PreflightReadback)?;
-            review.before.push_str(&format!("\r\n반복 제목 {heading_rows}행 · 본문 {body_rows}행"));
+        let merged_table = insertion == RowInsertion::BelowSelection && table_has_merged_cells(editor, selection)?;
+        let title_rows = if insertion.is_title() {
+            Some(body_rows.filter(|count| *count > 0).ok_or(AgentEditError::PreflightReadback)?)
+        } else {
+            None
+        };
+        let merge_heights = match vertical {
+            Some(height) => Some((height, proposed_heights.ok_or(AgentEditError::PreflightReadback)?)),
+            None => None,
+        };
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::insert(StructureKind::Table, &location, description.lines().next().unwrap_or_default()))
+            .sides(&location, &description);
+        if merged_table {
+            text.sides("", "\r\n병합 셀 구조 유지 · 삽입 위치를 지나는 세로 병합은 한 행 늘어남");
         }
-        if let Some(height) = vertical {
-            let (merged, added) = proposed_heights.ok_or(AgentEditError::PreflightReadback)?;
-            review.before.push_str(&format!("\r\n왼쪽 열 1–2행 병합 · {height} HWPUNIT"));
-            review.after.push_str(&format!("\r\n왼쪽 열 1–3행 병합 · {merged} HWPUNIT · 추가 행 {added} HWPUNIT"));
+        if let Some(body_rows) = title_rows {
+            text.sides("\r\n", "")
+                .unit(StructureUnit::replace(StructureKind::Table, &location,
+                    &format!("반복 제목 {heading_rows}행"), &format!("반복 제목 {}행", heading_rows + 1)))
+                .sides(&format!("반복 제목 {heading_rows}행 · 본문 {body_rows}행"), "");
         }
-        Ok((Self { owner, row, insertion }, review))
+        if let Some((height, (merged, added))) = merge_heights {
+            let (old, new) = (format!("왼쪽 열 1–2행 병합 · {height} HWPUNIT"), format!("왼쪽 열 1–3행 병합 · {merged} HWPUNIT"));
+            text.both("\r\n").unit(StructureUnit::replace(StructureKind::Table, &location, &old, &new))
+                .sides(&old, &format!("{new} · 추가 행 {added} HWPUNIT"));
+        }
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        Ok((Self { owner, row, insertion, units: text.units }, review))
+    }
+
+    /// The inserted row and the title or merge it extends, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {

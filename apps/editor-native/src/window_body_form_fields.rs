@@ -67,6 +67,18 @@ impl WindowState {
         self.show_form_copy_result(hwnd, result);
     }
 
+    /// Starts the same reviewed local suggestion for a form that another flow already opened.
+    /// Returns whether a request is now pending; the answer continues in the ordinary form review.
+    pub(super) fn start_body_form_suggestions(
+        &self, hwnd: HWND, source: PathBuf, form: BodyFormFields, input: BodyFormSuggestionInput,
+    ) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+        let context = self.form_context()?;
+        let Some((id, scope)) = self.request_form_suggestions(hwnd, &context, &form, &input)? else { return Ok(false) };
+        self.pending_form_suggestions.replace(Some(PendingFormSuggestions { id, scope, source, form, input }));
+        self.set_notice(hwnd, "빈 서술형 항목 제안을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
+        Ok(true)
+    }
+
     fn request_form_suggestions(
         &self, hwnd: HWND, context: &FormContext, form: &BodyFormFields, input: &BodyFormSuggestionInput,
     ) -> std::result::Result<Option<(usize, FormSuggestionScope)>, Box<dyn std::error::Error>> {
@@ -101,7 +113,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), timer, 125, None) } == 0 {
                 return Err("양식 제안 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_form_suggestions(names, selection, prompt, consent).map_err(|_| {
+            crate::model_launch::local_form_suggestions(names, selection, prompt, consent).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), timer) };
                 "로컬 양식 제안을 시작할 수 없습니다."
             })
@@ -170,9 +182,7 @@ impl WindowState {
             else { return Ok(None) };
         check_context()?;
         let _workspace_guard = context.workspace.as_ref().map(|workspace| {
-            WorkspaceStore::open(&workspace.directory).and_then(|mut store| {
-                store.guard_workspace_activation_snapshot(workspace.active, workspace.revision)
-            })
+            WorkspaceSession::guard_activation_snapshot(&workspace.directory, workspace.active, workspace.revision)
         }).transpose().map_err(|_| "업무 상태를 고정할 수 없어 양식 사본을 저장하지 않았습니다.")?;
         let saved = review.approve().save_new_file(target).map_err(file_error_message)?;
         Ok(Some(saved.path))

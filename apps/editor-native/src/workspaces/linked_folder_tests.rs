@@ -281,3 +281,34 @@ fn detached_read_denied_root_preserves_acl_and_neighbor_across_restart() {
     assert_eq!(fs::read(source).unwrap(), b"synthetic protected source");
     assert_eq!(fs::read(neighbor_file).unwrap(), b"synthetic neighbor");
 }
+
+#[test]
+fn a_held_linked_document_lets_the_store_in_its_folder_replace_its_snapshot() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let first = workspace(&mut store, "첫 업무");
+    let second = workspace(&mut store, "참고 업무");
+    // The store's own folder is linked, as in the reference search dialog test.
+    let folder = store.attach_folder(second, scratch.path()).unwrap();
+    let document = scratch.path().join("held.hwpx");
+    fs::write(&document, b"PK\x03\x04 held reference").unwrap();
+    let hold = {
+        let linked = store.state().linked_folder(second, folder).unwrap();
+        linked.read_document_held(&relative("held.hwpx"), true).unwrap().2
+    };
+
+    // Replacing the snapshot renames into the held folder; it used to fail with a sharing violation.
+    store.apply(WorkspaceCommand::RenameWorkspace { workspace: first, name: "바뀐 업무" }).unwrap();
+    assert_eq!(WorkspaceStore::open(scratch.path()).unwrap().state().workspace(first).unwrap().name(), "바뀐 업무");
+    let sibling = scratch.path().join("sibling.hwpx");
+    fs::write(&sibling, b"old").unwrap();
+    let staged = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
+    staged.persist(&sibling).unwrap();
+
+    // The held document and its folder still cannot be changed, renamed or replaced.
+    assert!(fs::write(&document, b"changed").is_err());
+    assert!(fs::rename(&document, scratch.path().join("parked.hwpx")).is_err());
+    assert!(fs::rename(scratch.path(), scratch.path().with_extension("moved")).is_err());
+    drop(hold);
+    fs::rename(&document, scratch.path().join("parked.hwpx")).unwrap();
+}

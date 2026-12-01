@@ -1,0 +1,339 @@
+//! 본문·표·특수 영역의 단축키 동작표 (N021).
+//!
+//! 각 행은 한 단축키가 편집 영역마다 어떻게 처리되는지 기록한다. 단축키 일람 창과
+//! 검수 시험이 같은 표를 읽는다.
+
+use crate::document_menu::MenuCommand;
+
+/// 단축키를 받는 편집 영역.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum KeyArea {
+    /// 일반 본문의 캐럿이나 선택.
+    Body,
+    /// 표 셀 안의 캐럿.
+    TableCell,
+    /// F5 셀 블록.
+    CellBlock,
+    /// 그림, 수식, 글상자, 사각형 선택.
+    Object,
+    /// F2로 들어간 글상자 캐럿 편집.
+    TextBoxCaret,
+    /// 여러 구역 읽기 선택과 읽기 전용 개체 보기.
+    ReadOnlyView,
+    /// 머리말·꼬리말·각주·미주·캡션·메모를 편집하는 창.
+    StoryDialog,
+}
+
+pub(crate) const KEY_AREAS: [KeyArea; 7] = [
+    KeyArea::Body, KeyArea::TableCell, KeyArea::CellBlock, KeyArea::Object,
+    KeyArea::TextBoxCaret, KeyArea::ReadOnlyView, KeyArea::StoryDialog,
+];
+
+impl KeyArea {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Body => "본문",
+            Self::TableCell => "표 셀",
+            Self::CellBlock => "셀 블록",
+            Self::Object => "개체 선택",
+            Self::TextBoxCaret => "글상자 캐럿",
+            Self::ReadOnlyView => "읽기 선택",
+            Self::StoryDialog => "머리말·각주 창",
+        }
+    }
+}
+
+/// 한 영역에서 단축키가 내는 결과.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum KeyEffect {
+    /// 명령을 실행한다. 대상이 지원 범위 밖이면 명령이 알림을 낸다.
+    Runs,
+    /// 키를 받지 않거나 받아도 문서를 바꾸지 않는다.
+    Refuses,
+    /// 명령으로 받지 않고 글자 입력이나 Windows 기본 동작으로 넘긴다.
+    Passes,
+    /// 창의 입력란이 같은 동작을 직접 처리한다.
+    Control,
+}
+
+impl KeyEffect {
+    pub(crate) const fn mark(self) -> &'static str {
+        match self {
+            Self::Runs => "실행",
+            Self::Refuses => "거절",
+            Self::Passes => "입력",
+            Self::Control => "입력란",
+        }
+    }
+}
+
+/// 한글 2024 기본 글자판과의 관계.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HangulParity {
+    /// 한글과 같은 키가 같은 기능을 실행한다.
+    Same,
+    /// 한글에는 없는 Jueony 키다.
+    JueonyOnly,
+    /// 한글에서는 같은 키가 다른 기능이다. `note`가 차이를 적는다.
+    Differs,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ShortcutRow {
+    pub(crate) keys: &'static str,
+    pub(crate) action: &'static str,
+    /// 같은 기능의 메뉴 명령. 메뉴 없이 키로만 실행하면 `None`.
+    pub(crate) command: Option<MenuCommand>,
+    pub(crate) parity: HangulParity,
+    /// `KEY_AREAS` 순서의 영역별 결과.
+    pub(crate) effects: [KeyEffect; 7],
+    pub(crate) note: &'static str,
+}
+
+impl ShortcutRow {
+    #[cfg(test)]
+    pub(crate) fn effect(&self, area: KeyArea) -> KeyEffect {
+        self.effects[KEY_AREAS.iter().position(|candidate| *candidate == area).unwrap_or(0)]
+    }
+}
+
+const R: KeyEffect = KeyEffect::Runs;
+const X: KeyEffect = KeyEffect::Refuses;
+const P: KeyEffect = KeyEffect::Passes;
+const D: KeyEffect = KeyEffect::Control;
+
+use HangulParity::{Differs, JueonyOnly, Same};
+use MenuCommand as M;
+
+const fn row(
+    keys: &'static str, action: &'static str, command: Option<MenuCommand>, parity: HangulParity,
+    effects: [KeyEffect; 7], note: &'static str,
+) -> ShortcutRow {
+    ShortcutRow { keys, action, command, parity, effects, note }
+}
+
+/// 열 순서: 본문, 표 셀, 셀 블록, 개체 선택, 글상자 캐럿, 읽기 선택, 머리말·각주 창.
+pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
+    // 파일과 창
+    row("Alt+N / Ctrl+N", "새 문서", Some(M::New), Same, [R, R, R, R, X, R, X],
+        "쪽 번호를 지원하는 본문에서는 Ctrl+N이 연속키를 0.5초 기다린다."),
+    row("Ctrl+Alt+T / Ctrl+T", "새 문서 탭", Some(M::NewTab), Same, [R, R, R, R, X, R, X],
+        "본문 선택이 있을 때의 Ctrl+T는 선택을 지운다."),
+    row("Alt+O / Ctrl+O", "열기", Some(M::Open), Differs, [R, R, R, R, X, R, X], "한글의 Ctrl+O는 문서 끼워 넣기다."),
+    row("Alt+S / Ctrl+S", "저장", Some(M::Save), Same, [R, R, R, R, R, R, X], ""),
+    row("Alt+V / Ctrl+Shift+S", "새 이름으로 저장", Some(M::SaveAs), Same, [R, R, R, R, R, R, X],
+        "표 셀 미주 읽기 창은 Alt+V를 따로 받는다."),
+    row("Ctrl+Shift+E", "PDF 내보내기", Some(M::ExportPdf), JueonyOnly, [R, R, R, R, X, R, X], ""),
+    row("Alt+P / Ctrl+P", "인쇄", Some(M::Print), Same, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+F4 / Ctrl+W", "현재 문서 탭 닫기", Some(M::CloseTab), Same, [R, R, R, R, X, R, X], ""),
+    row("Alt+X", "창 닫기", Some(M::Close), Same, [R, R, R, R, P, R, X], ""),
+    row("F7", "용지 설정 · 셀 블록에서 칸 전체 블록", Some(M::PageSetup), Same, [R, R, R, R, X, X, X],
+        "최상위 표 셀 블록에서는 칸 전체 블록(F7)으로 쓴다."),
+    row("F8", "셀 블록에서 줄 전체 블록", Some(M::SelectBlockRows), Same, [X, X, R, X, X, X, X], ""),
+    // 편집
+    row("Ctrl+Z", "실행 취소", Some(M::Undo), Same, [R, R, R, R, R, X, D], ""),
+    row("Ctrl+Shift+Z / Ctrl+Y", "다시 실행", Some(M::Redo), Differs, [R, R, R, R, X, X, X], "한글의 Ctrl+Y는 한 줄 지우기다."),
+    row("Ctrl+X / Shift+Delete", "잘라내기", Some(M::Cut), Same, [R, R, R, R, X, X, D], ""),
+    row("Ctrl+C / Ctrl+Insert", "복사", Some(M::Copy), Same, [R, R, R, R, X, R, D], "셀 블록은 표 전체 선택만 복사한다."),
+    row("Ctrl+V / Shift+Insert", "붙여넣기", Some(M::Paste), Same, [R, R, X, R, X, X, D], ""),
+    row("Ctrl+Alt+V", "골라 붙이기", Some(M::PasteChoice), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+E / Delete", "지우기", Some(M::DeleteSelection), Same, [R, R, R, R, R, X, D],
+        "글상자 캐럿과 입력란은 Delete만 받는다."),
+    row("Ctrl+Backspace / Ctrl+Delete", "앞·뒤 낱말 지우기", None, Same, [R, R, X, X, X, X, D], ""),
+    row("Ctrl+A", "전체 선택", Some(M::SelectAllBody), Same, [R, X, X, X, X, R, D], ""),
+    row("F3", "블록 확대", Some(M::ExpandBlockSelection), Same, [R, R, X, X, X, X, X], "낱말, 문장 순서로 넓힌다."),
+    row("F5", "셀 블록", Some(M::ToggleCellBlock), Same, [X, R, R, X, X, X, X], ""),
+    row("Esc", "블록·개체 선택·읽기 선택 해제", None, Same, [R, P, P, R, R, R, D], ""),
+    row("Ctrl+Q,F / Ctrl+F", "찾기", Some(M::Find), Differs, [R, R, R, R, X, R, X], "한글의 Ctrl+F는 탐색 작업 창이다."),
+    row("Ctrl+F2 / Ctrl+Q,A / Ctrl+H", "바꾸기", Some(M::Replace), Same, [R, R, R, R, X, X, X], ""),
+    row("Ctrl+L / Ctrl+Q,L", "다음 찾기", Some(M::FindNext), Same, [R, R, R, R, X, X, X], "Ctrl+Q,L은 반대 방향으로 찾는다."),
+    // 글자와 문단
+    row("Ctrl+B / Ctrl+I / Ctrl+U", "굵게·기울임·밑줄", Some(M::Bold), Same, [R, R, X, X, X, X, X], ""),
+    row("Alt+Shift+P / Alt+Shift+S", "위 첨자·아래 첨자", Some(M::BodySuperscript), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+Alt+A", "첨자 순환", None, JueonyOnly, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+] / Ctrl+[ / Alt+Shift+E / Alt+Shift+R", "글자 크게·작게", Some(M::BodySizeLarger), Same, [R, X, X, X, X, X, X], ""),
+    row("Alt+Shift+F / Alt+Shift+G", "다음·이전 글꼴", None, Same, [R, X, X, X, X, X, X], ""),
+    row("Alt+Shift+C", "보통 모양", Some(M::NormalCharacterShape), Same, [R, X, X, X, X, X, X],
+        "한 문단 선택의 진하게·기울임·밑줄·취소선·첨자를 끈다."),
+    row("Alt+C", "모양 복사·적용", Some(M::CaptureBodyFormat), Same, [R, X, X, X, P, X, X],
+        "선택이 없으면 복사하고, 선택이 있으면 적용 확인을 연다."),
+    row("Ctrl+1~0", "문단 스타일 적용", Some(M::ParagraphStyle), Same, [R, X, X, X, X, X, X],
+        "읽기 선택에서는 Ctrl+0과 Ctrl+1이 쪽 맞춤과 실제 크기다."),
+    row("Ctrl+Shift+L / Ctrl+Shift+C / Ctrl+Shift+T", "왼쪽·가운데·배분 정렬", Some(M::ParagraphLeft), Same, [R, R, X, X, X, X, X],
+        "한글의 Ctrl+Shift+R(오른쪽)과 Ctrl+Shift+M(양쪽)은 AI 수정 제안과 AI 요청에 쓴다. 표 셀은 캐럿이 있는 셀의 첫 문단에 왼쪽·가운데만 적용하고 배분은 알림만 낸다."),
+    row("Ctrl+F5~F8 / Ctrl+Alt+F5~F8 / Ctrl+Shift+G·D·F·I", "문단 여백·첫 줄", None, Same, [R, R, X, X, X, X, X], ""),
+    row("Ctrl+K,N", "문단 번호 설정", Some(M::ParagraphNumbering), Same, [R, X, X, X, X, X, X], ""),
+    // 입력
+    row("Ctrl+N,T", "표 만들기", Some(M::InsertTable), Same, [R, X, X, X, X, X, X], "본문 밖의 Ctrl+N은 새 문서를 바로 연다."),
+    row("Ctrl+N,I", "PNG 그림 넣기", Some(M::InsertPng), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,M", "수식 넣기", Some(M::InsertEquation), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,N", "각주 넣기", Some(M::AddFootnote), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,E", "미주 넣기", Some(M::AddEndnote), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,P", "쪽 번호 위치", Some(M::PageNumberPlacement), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,S", "현재 쪽 감추기", Some(M::HideBodyPage), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+N,H", "머리말·꼬리말", Some(M::EditHeader), Same, [R, X, X, X, X, X, X],
+        "편집과 만들기를 고르는 메뉴를 연다."),
+    row("Ctrl+K,B", "책갈피 추가", Some(M::AddBodyBookmark), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+K,D", "날짜·시간 문자열", Some(M::InsertCalendarStamp), JueonyOnly, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+F10", "문자표", Some(M::InsertSymbol), Same, [R, R, X, X, X, X, X], ""),
+    row("Alt+Space / Ctrl+Alt+Space / Ctrl+Shift+-", "고정폭 빈칸·묶음 빈칸·줄 끝 하이픈", None, Same, [R, R, X, X, X, X, X], ""),
+    row("Ctrl+Enter / Ctrl+J", "쪽 나누기", Some(M::InsertPageBreak), Same, [R, X, X, X, X, X, X], ""),
+    row("Alt+Shift+Enter", "구역 나누기", Some(M::InsertSectionBreak), Same, [R, X, X, X, P, X, X], ""),
+    row("Ctrl+Shift+Enter", "단 나누기", Some(M::InsertColumnBreak), Same, [R, X, X, X, X, X, X],
+        "다단으로 설정한 구역에서만 나눈다."),
+    row("Ctrl+Alt+Enter", "다단 설정 나누기", Some(M::InsertMultiColumnBreak), Differs, [R, X, X, X, X, X, X],
+        "캐럿 뒤를 새 단 영역으로 나눈다. 한글의 단 설정 창 대신 같은 너비 단의 수·간격만 묻는다."),
+    // 이동과 선택
+    row("← / → / Shift+← / Shift+→", "글자 이동·선택", None, Same, [R, R, R, R, R, R, D],
+        "셀 블록에서는 블록을 옮기거나 넓힌다. 글자처럼 놓인 PNG를 고르면 Shift+화살표가 크기를 1mm씩 바꾸고, \
+         떠 있는 PNG를 고르면 ←·→가 1mm씩 옮긴다."),
+    row("↑ / ↓", "화면 이동·블록 줄 확장", None, Differs, [R, R, R, R, X, R, D],
+        "본문 블록(F3)에서는 줄 단위로 넓히고 셀 블록에서는 블록을 옮긴다. 떠 있는 PNG를 고르면 1mm씩 옮긴다."),
+    row("Home / End", "줄 처음·끝", None, Same, [R, P, P, P, X, X, D], ""),
+    row("Shift+Home / Shift+End", "줄 처음·끝까지 선택 / 개체 맨 앞·맨 뒤로", None, Same, [R, X, X, R, X, R, D],
+        "떠 있는 PNG를 고르면 같은 구역의 도형·그림 사이에서 맨 앞·맨 뒤로 보낸다."),
+    row("Shift+PageUp / Shift+PageDown", "개체 앞으로·뒤로", None, Same, [P, P, P, R, X, P, D],
+        "떠 있는 PNG를 고른 때만 받는다. 그 밖에는 기존 키 처리에 넘긴다."),
+    row("Ctrl+Shift+Home / Ctrl+Shift+End", "문서나 셀 문단의 처음·끝까지 선택 / 개체 글 앞·글 뒤로", None, Same,
+        [R, R, X, R, X, R, D],
+        "표 셀에서는 그 셀 문단 밖으로 나가지 않는다. 떠 있는 PNG를 고르면 글 앞·글 뒤 배치로 바꾼다."),
+    row("Ctrl+Home / Ctrl+End", "화면의 첫 줄·끝 줄", None, Differs, [R, X, X, X, X, X, D], "한글은 문서의 처음·끝으로 간다."),
+    row("Alt+Home / Alt+End", "문단 처음·끝", None, Same, [R, P, P, P, P, P, X], ""),
+    row("Ctrl+↑ / Ctrl+↓", "이전·다음 문단", None, Same, [R, P, P, P, X, P, D], ""),
+    row("Ctrl+← / Ctrl+→ / Ctrl+Shift+← / Ctrl+Shift+→", "낱말 이동·선택", None, Same, [R, P, P, P, X, P, D], ""),
+    row("Ctrl+PageUp / Ctrl+PageDown / Alt+PageUp / Alt+PageDown", "이전·다음 쪽", Some(M::PreviousPage), Same, [R, R, R, R, X, R, X], ""),
+    row("PageUp / PageDown", "화면 위·아래로", None, Same, [R, R, R, R, X, R, D], ""),
+    row("Ctrl+= / Ctrl+Shift+=", "이전·다음 커서 위치", Some(M::PreviousCaretPosition), Same, [R, X, X, X, X, X, X],
+        "두 문단 이상 떨어진 본문 이동만 기록한다. 읽기 선택에서는 Ctrl+=가 화면 확대다."),
+    // 보기와 탭
+    row("Ctrl+Num+ / Ctrl+Num- / Ctrl+-", "화면 확대·축소", Some(M::ZoomIn), JueonyOnly, [R, R, R, R, X, R, X],
+        "본문의 Ctrl+=는 이전 커서 위치다."),
+    row("Ctrl+G,P / Ctrl+G,W", "쪽 맞춤·폭 맞춤", Some(M::FitPage), Same, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+G,N", "표 셀 다음 각주 보기", Some(M::NextCellFootnote), JueonyOnly, [R, R, X, X, X, X, X],
+        "같은 셀의 다음 각주를 읽기 전용으로 열고, 마지막 다음에는 그 셀의 첫 각주로 돌아간다."),
+    row("Ctrl+Tab / Ctrl+Shift+Tab", "다음·이전 문서 탭", Some(M::NextDocumentTab), Same, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+Shift+F6", "문서 집중 보기", Some(M::DocumentFocusView), JueonyOnly, [R, R, R, R, X, R, X], ""),
+    row("F6", "채팅 구분선으로 포커스", None, Differs, [R, R, R, R, X, R, X], "한글의 F6은 스타일 창이다."),
+    row("Ctrl+Shift+F7", "참고 자료 목록으로 포커스", None, JueonyOnly, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+Shift+W", "업무와 채팅 관리", Some(M::Workspaces), JueonyOnly, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+Shift+M", "AI 요청 열기", Some(M::ModelPrompt), Differs, [R, R, R, R, X, X, X], "한글의 Ctrl+Shift+M은 양쪽 정렬이다."),
+    row("Ctrl+Shift+R", "선택 본문 수정 제안", Some(M::ModelRewrite), Differs, [R, X, X, X, X, X, X], "한글의 Ctrl+Shift+R은 오른쪽 정렬이다."),
+    // 표
+    row("Tab / Shift+Tab", "다음·이전 셀 · 본문 빠른 내어쓰기", Some(M::QuickHangingIndent), Same, [R, R, P, P, X, X, D],
+        "본문 Shift+Tab은 첫 줄 캐럿 위치에서 둘째 줄부터 내어 쓴다."),
+    row("Enter", "셀 블록의 현재 셀 편집·글상자 편집", Some(M::EditCellBlockFocus), Same, [P, P, R, R, X, X, D], ""),
+    row("H / W", "행 높이·열 너비 같게", Some(M::EqualTableRows), Same, [P, P, R, P, P, X, D], ""),
+    row("M", "셀 병합", Some(M::MergeTableCells), Same, [P, P, R, P, P, X, D],
+        "최상위 표 F5 블록과 한 단계 중첩 표의 같은 행 블록을 병합한다."),
+    row("S", "셀 나누기", Some(M::SplitTableCell), Same, [P, P, R, P, P, X, D],
+        "선택한 병합 셀과 최상위 표의 한 칸 블록에서 받는다."),
+    row("Alt+Insert", "행·열 추가", Some(M::InsertRowBelow), Same, [P, R, P, P, P, X, X], "위·아래 행과 왼쪽·오른쪽 열을 고르는 메뉴를 연다."),
+    row("Alt+Delete", "행·열 삭제", Some(M::DeleteTableRow), Same, [P, R, R, P, P, X, X], "행과 열을 고르는 메뉴를 연다."),
+    // 개체와 빠른 메뉴
+    row("P", "개체 속성", Some(M::ResizePicture), Same, [P, P, P, R, P, X, D], ""),
+    row("F2", "글상자 캐럿 편집", None, JueonyOnly, [P, P, P, R, R, X, X], ""),
+    row("Shift+F10 / 메뉴 키", "빠른 메뉴", None, Same, [R, R, R, R, X, R, D], ""),
+];
+
+/// 단축키 일람 창에 보여 줄 줄 단위 문자열.
+pub(crate) fn shortcut_matrix_text() -> String {
+    use std::fmt::Write as _;
+
+    let mut text = String::from("영역 순서: ");
+    for (index, area) in KEY_AREAS.iter().enumerate() {
+        if index != 0 {
+            text.push_str(" / ");
+        }
+        text.push_str(area.label());
+    }
+    text.push_str("\r\n실행: 명령 실행 · 거절: 문서를 바꾸지 않음 · 입력: 글자 입력이나 Windows 기본 동작 · 입력란: 창의 입력란이 처리\r\n\r\n");
+    for row in SHORTCUT_MATRIX {
+        let _ = write!(text, "{} — {}", row.keys, row.action);
+        if row.command.is_some() {
+            text.push_str(" · 메뉴 있음");
+        }
+        text.push_str(match row.parity {
+            HangulParity::Same => "",
+            HangulParity::JueonyOnly => " · Jueony 전용",
+            HangulParity::Differs => " · 한글과 다름",
+        });
+        text.push_str("\r\n    ");
+        for (index, effect) in row.effects.iter().enumerate() {
+            if index != 0 {
+                text.push_str(" / ");
+            }
+            text.push_str(effect.mark());
+        }
+        if !row.note.is_empty() {
+            let _ = write!(text, "\r\n    {}", row.note);
+        }
+        text.push_str("\r\n");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+
+    #[test]
+    fn n021_matrix_rows_are_unique_and_name_installed_commands() {
+        let mut keys = HashSet::new();
+        for row in SHORTCUT_MATRIX {
+            assert!(!row.keys.is_empty() && !row.action.is_empty());
+            for key in row.keys.split(" / ") {
+                assert!(keys.insert(key), "{key} is listed twice");
+            }
+            if let Some(command) = row.command {
+                assert_eq!(
+                    MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command),
+                    "{} names {command:?}, which the menu bar does not install", row.keys,
+                );
+            }
+            assert!(row.effects.contains(&KeyEffect::Runs), "{} runs nowhere", row.keys);
+            if row.parity == HangulParity::Differs {
+                assert!(!row.note.is_empty(), "{} needs the Hangul difference", row.keys);
+            }
+        }
+    }
+
+    #[test]
+    fn n021_special_areas_never_run_document_structure_shortcuts() {
+        let structural = [
+            "Ctrl+N,T", "Ctrl+N,I", "Ctrl+N,M", "Ctrl+N,N", "Ctrl+N,E", "Ctrl+N,P", "Ctrl+N,S", "Ctrl+N,H",
+            "Ctrl+Enter / Ctrl+J", "Alt+Shift+Enter", "Ctrl+K,N", "Ctrl+K,B", "Ctrl+K,D",
+            "Ctrl+Shift+Enter", "Ctrl+Alt+Enter",
+        ];
+        for keys in structural {
+            let row = SHORTCUT_MATRIX.iter().find(|row| row.keys == keys).unwrap_or_else(|| panic!("{keys} is missing"));
+            assert_eq!(row.effect(KeyArea::Body), KeyEffect::Runs, "{keys}");
+            for area in [KeyArea::TableCell, KeyArea::CellBlock, KeyArea::Object, KeyArea::ReadOnlyView, KeyArea::StoryDialog] {
+                assert_ne!(row.effect(area), KeyEffect::Runs, "{keys} must not run in {area:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn n021_cell_block_letters_stay_text_outside_the_block() {
+        for keys in ["H / W", "M", "S"] {
+            let row = SHORTCUT_MATRIX.iter().find(|row| row.keys == keys).unwrap();
+            assert_eq!(row.effect(KeyArea::CellBlock), KeyEffect::Runs);
+            for area in [KeyArea::Body, KeyArea::TableCell, KeyArea::TextBoxCaret] {
+                assert_eq!(row.effect(area), KeyEffect::Passes, "{keys} in {area:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn n021_text_lists_every_row_and_area() {
+        let text = shortcut_matrix_text();
+        for area in KEY_AREAS {
+            assert!(text.contains(area.label()));
+        }
+        for row in SHORTCUT_MATRIX {
+            assert!(text.contains(row.keys) && text.contains(row.action), "{} is missing", row.keys);
+        }
+    }
+}

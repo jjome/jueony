@@ -15,6 +15,8 @@ mod clipboard;
 #[cfg(windows)]
 mod comparison_text;
 #[cfg(windows)]
+mod credential_session;
+#[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;
@@ -25,21 +27,29 @@ mod find_dialog;
 #[cfg(windows)]
 mod folder_picker;
 #[cfg(windows)]
+mod hangul_command_map;
+#[cfg(windows)]
 mod image_file_dialog;
 #[cfg(windows)]
 mod insert_table_dialog;
 #[cfg(windows)]
 mod launch_arguments;
 #[cfg(windows)]
+mod legacy_documents;
+#[cfg(windows)]
 mod macro_dialog;
 #[cfg(windows)]
 mod macro_library_dialog;
+#[cfg(windows)]
+mod modal_activation;
 #[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod n_up;
 #[cfg(windows)]
 mod model_job;
+#[cfg(windows)]
+mod model_launch;
 #[cfg(windows)]
 mod model_session;
 #[cfg(windows)]
@@ -54,6 +64,8 @@ mod common_snippet_dialog;
 mod picture_input;
 #[cfg(windows)]
 mod pointer;
+#[cfg(windows)]
+mod preference_session;
 #[cfg(windows)]
 mod preview;
 #[cfg(windows)]
@@ -89,7 +101,13 @@ mod reference_source;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod review_structure;
+#[cfg(windows)]
+mod screen_fit;
+#[cfg(windows)]
 mod selection;
+#[cfg(windows)]
+mod shortcut_matrix;
 #[cfg(windows)]
 mod story_dialog;
 #[cfg(windows)]
@@ -107,6 +125,8 @@ mod workspace_dialog;
 mod work_document_tree;
 #[cfg(windows)]
 mod workspace_session;
+#[cfg(all(windows, test))]
+mod r12_boundary_test;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

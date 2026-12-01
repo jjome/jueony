@@ -130,6 +130,37 @@ impl EngineDocument {
         self.apply_paragraph_border_fill(target, source, desired, request)
     }
 
+    /// A016: removes a body paragraph's solid background and keeps its border.
+    pub(crate) fn clear_body_paragraph_solid_background(
+        &mut self, target: BodyParagraph,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if self.body_paragraph_solid_background(target)?.is_none() {
+            return Ok(applied(target, false));
+        }
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        // The native request builds "none" as the default fill.
+        desired.fill = Fill::default();
+        let request = serde_json::json!({"borderFillId": source, "fillType": "none"});
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
+    /// A016: removes a body paragraph's border on all four sides and keeps its background.
+    pub(crate) fn clear_body_paragraph_solid_border(
+        &mut self, target: BodyParagraph,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        let none = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+        if desired.borders == [none; 4] {
+            return Ok(applied(target, false));
+        }
+        desired.borders = [none; 4];
+        let mut request = serde_json::json!({"borderFillId": source});
+        for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
+            request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
+        }
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
     fn apply_paragraph_border_fill(
         &mut self, target: BodyParagraph, source: u16, desired: BorderFill, request: serde_json::Value,
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -374,7 +405,8 @@ impl EngineDocument {
     pub(crate) fn set_body_paragraph_numbering(
         &mut self, target: BodyParagraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let before = self.body_paragraph_numbering(target)?;
+        // A015: a wrong definition or level is an invalid range whatever list the paragraph has,
+        // so the request is checked before the paragraph's current list is read.
         let (head, id, level) = match numbering {
             None => (HeadType::None, 0, 0),
             Some(value) if value.level <= 6 && value.definition_id != 0
@@ -382,6 +414,7 @@ impl EngineDocument {
                 (HeadType::Number, value.definition_id, value.level),
             Some(_) => return Err(EditDocumentError::InvalidRange),
         };
+        let before = self.body_paragraph_numbering(target)?;
         self.set_body_paragraph_list(target, head, id, level, before == numbering)
     }
 
@@ -410,6 +443,25 @@ impl EngineDocument {
     }
 
     pub(crate) fn body_paragraph_outline(&self, target: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
+        // A011: a numbered or bulleted paragraph has no outline level. It reads as such, with
+        // the section outline it would use, instead of refusing the read. Setting a level on
+        // it stays refused by `paragraph_outline_state`, so the list is never replaced here.
+        let (_, shape) = supported_shape(&self.core, target)?;
+        if matches!(shape.head_type, HeadType::Number | HeadType::Bullet) {
+            let document = self.core.document();
+            let section = document.sections.get(target.section).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let definition_id = section.section_def.outline_numbering_id;
+            let definition = definition_id.checked_sub(1)
+                .and_then(|index| document.doc_info.numberings.get(usize::from(index)))
+                .ok_or(EditDocumentError::UnsupportedContent)?;
+            let mut available_levels = 0;
+            for (index, format) in definition.level_formats.iter().take(7).enumerate() {
+                if !format.is_empty() {
+                    available_levels |= 1 << index;
+                }
+            }
+            return Ok(ParagraphOutline { definition_id, level: None, available_levels });
+        }
         self.paragraph_outline_state(target).map(|(outline, _)| outline)
     }
 
@@ -514,7 +566,7 @@ impl EngineDocument {
     pub(crate) fn set_body_paragraph_bullet(
         &mut self, target: BodyParagraph, definition: Option<u16>,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let before = self.body_paragraph_bullet(target)?;
+        // A015: the bullet is checked before the paragraph's current list is read.
         let (head, id) = match definition {
             Some(id) => {
                 self.validate_basic_bullet(id)?;
@@ -522,6 +574,7 @@ impl EngineDocument {
             }
             None => (HeadType::None, 0),
         };
+        let before = self.body_paragraph_bullet(target)?;
         self.set_body_paragraph_list(target, head, id, 0, before == definition)
     }
 
@@ -596,13 +649,18 @@ impl EngineDocument {
         style_shapes(resources, next)?;
         let source = &resources.styles[usize::from(id)];
         let destination = &resources.styles[usize::from(next)];
-        if id == 0 || [source, destination].iter().any(|style| {
+        if id == 0 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        // A008: re-sending the current link changes nothing, so it is not refused for a
+        // locked style or a stored record that a rewrite would not reproduce.
+        if source.next_style_id == next {
+            return Ok(false);
+        }
+        if [source, destination].iter().any(|style| {
             style.lock_form || style.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(style))
         }) {
             return Err(EditDocumentError::UnsupportedContent);
-        }
-        if source.next_style_id == next {
-            return Ok(false);
         }
         let mut updated = source.clone();
         updated.next_style_id = next;
@@ -652,27 +710,30 @@ impl EngineDocument {
         }
         let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |column| (row, column))).collect();
         let mut styles = Vec::with_capacity(coordinates.len());
+        let mut cell_paragraph_counts = Vec::with_capacity(coordinates.len());
         for (expected_index, &(row, column)) in coordinates.iter().enumerate() {
             let target = crate::CellParagraph { table, row, column, paragraph: 0 };
             let resolved = super::resolve_cell_paragraph(&self.core, target).map_err(|_| unsupported)?;
-            let paragraph = resolved.paragraph;
-            if resolved.index != expected_index || resolved.cell.paragraphs.len() != 1
-                || !super::sources::supports_cell_source(resolved.cell)
-                || !super::sources::supports_cell_paragraph_source(paragraph)
-                || super::has_unmapped_annotations(paragraph) || paragraph.text.is_empty()
-                || paragraph.ctrl_data_records.iter().any(Option::is_some)
-                || usize::from(paragraph.style_id) >= count
-            {
+            let cell = resolved.cell;
+            if resolved.index != expected_index || !super::sources::supports_cell_source(cell) {
                 return Err(unsupported);
             }
-            styles.push(paragraph.style_id);
+            cell_paragraph_counts.push(cell.paragraphs.len());
+            for paragraph in &cell.paragraphs {
+                if !super::sources::supports_cell_paragraph_source(paragraph)
+                    || super::has_unmapped_annotations(paragraph)
+                    || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                    || usize::from(paragraph.style_id) >= count
+                {
+                    return Err(unsupported);
+                }
+                // Empty paragraphs also retain a stored style reference.
+                styles.push(paragraph.style_id);
+            }
         }
         let caption = if let Some(caption) = &model.caption {
-            use ::rhwp::model::shape::CaptionDirection;
-
             let [paragraph] = caption.paragraphs.as_slice() else { return Err(unsupported); };
-            if !matches!(caption.direction, CaptionDirection::Top | CaptionDirection::Bottom)
-                || paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
+            if paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
                 || paragraph.line_segs[0].line_height <= 0
                 || !super::sources::supports_cell_paragraph_source(paragraph)
                 || paragraph.ctrl_data_records.iter().any(Option::is_some)
@@ -694,7 +755,7 @@ impl EngineDocument {
             }
             None
         };
-        Ok(FlatTableStyleOrder { table, cells: styles, caption })
+        Ok(FlatTableStyleOrder { table, cells: styles, cell_paragraph_counts, caption })
     }
 
     pub(crate) fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
@@ -749,8 +810,16 @@ impl EngineDocument {
                                                     None
                                                 }
                                                 Err(EditDocumentError::UnsupportedContent) => {
-                                                    let (owner, id) = self.style_order_direct_rectangle()?;
-                                                    Some((Story::Rectangle(owner), id))
+                                                    match self.style_order_direct_rectangle() {
+                                                        Ok((owner, id)) => Some((Story::Rectangle(owner), id)),
+                                                        // G038: captions, text boxes, groups, comments, memos,
+                                                        // master pages, ruby and mixed owners together.
+                                                        Err(EditDocumentError::UnsupportedContent) => {
+                                                            let (from, to) = (from as u8, to as u8);
+                                                            return self.move_paragraph_style_everywhere(from, to);
+                                                        }
+                                                        Err(error) => return Err(error),
+                                                    }
                                                 }
                                                 Err(error) => return Err(error),
                                             }
@@ -802,6 +871,7 @@ impl EngineDocument {
         let flat_readback = flat_table.as_ref().map(|flat| FlatTableStyleOrder {
             table: flat.table,
             cells: flat.cells.iter().map(|id| new_ids[usize::from(*id)]).collect(),
+            cell_paragraph_counts: flat.cell_paragraph_counts.clone(),
             caption: flat.caption.map(|caption| FlatTableCaptionStyle {
                 style: new_ids[usize::from(caption.style)], ..caption
             }),
@@ -857,8 +927,9 @@ impl EngineDocument {
                     let address = flat.table;
                     let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
                     else { return Err(unsupported); };
-                    for (cell, &id) in table.cells.iter_mut().zip(&flat.cells) {
-                        cell.paragraphs[0].style_id = id;
+                    let paragraphs = table.cells.iter_mut().flat_map(|cell| &mut cell.paragraphs);
+                    for (paragraph, &id) in paragraphs.zip(&flat.cells) {
+                        paragraph.style_id = id;
                     }
                     if let Some(caption) = flat.caption {
                         let source = table.caption.as_mut().ok_or(unsupported)?;
@@ -880,7 +951,12 @@ impl EngineDocument {
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
         if story.is_some() || header_footer_readback.is_some() || flat_readback.is_some() || nested_readback.is_some() {
-            let failed = EditDocumentError::EditFailed;
+            // Every check here runs on staged copies before anything is edited, so
+            // a plan that cannot be proven is refused, not reported as a failed
+            // edit (G038, like the plain and all-owner paths). A table inserted
+            // in memory and moved at once lands here: its staged replacement does
+            // not reproduce the live state until the document is saved and reopened.
+            let failed = unsupported;
             let format = self.opened_format.ok_or(unsupported)?;
             let pages = 0..self.core.page_count();
             let before = self.layout(crate::PageRange(pages.clone())).map_err(|_| failed)?;
@@ -950,6 +1026,19 @@ impl EngineDocument {
                     None => {}
                 }
             }
+        } else {
+            // A plain body move has no format readback. Stage the same
+            // replacement first, as the story paths do, so a document whose
+            // model the rebuild would change (for example a new document
+            // saved straight to HWP) is refused before anything is edited.
+            let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| unsupported)?;
+            staged.inner.core.set_document(planned.clone());
+            let staged = staged.inner.core.document();
+            if document_resource_state(staged) != expected_resources
+                || other_section_state(staged, usize::MAX) != expected_sections
+            {
+                return Err(unsupported);
+            }
         }
         self.atomic_edit(move |core| {
             core.set_document(planned);
@@ -961,6 +1050,76 @@ impl EngineDocument {
             }
             Ok(true)
         })
+    }
+
+    pub(crate) fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.delete_unused_style(id, 0)
+    }
+
+    pub(crate) fn delete_unused_character_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.delete_unused_style(id, 1)
+    }
+
+    fn delete_unused_style(&mut self, id: u8, style_type: u8) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(unsupported)?;
+        let document = self.core.document();
+        if id == 0 || document.header.encrypted || document.header.distribution
+            || document.layout_profile().hwp3_native_layout()
+        {
+            return Err(unsupported);
+        }
+        self.check_plain_style_references()?;
+        let source = document.doc_info.styles.get(usize::from(id))
+            .filter(|style| style.style_type == style_type).ok_or(unsupported)?;
+        let shape = u32::from(source.char_shape_id);
+        if document.doc_info.styles.iter().enumerate().any(|(index, style)| {
+            index != usize::from(id) && style.next_style_id == id
+        }) || document.sections.iter().flat_map(|section| &section.paragraphs).any(|paragraph| {
+            paragraph.style_id == id || style_type == 1
+                && (paragraph.char_shapes.iter().any(|run| run.char_shape_id == shape)
+                    || paragraph.char_shapes.is_empty() && shape == 0)
+        }) {
+            return Err(unsupported);
+        }
+        let defaults = crate::new_document(crate::NewDocument::default()).map_err(|_| unsupported)?;
+        let reserved = &defaults.inner.core.document().doc_info.styles;
+        for name in [&source.local_name, &source.english_name].into_iter().filter(|name| !name.is_empty()) {
+            let name = normalized_style_name(name)?;
+            for default in reserved {
+                if normalized_style_name(&default.local_name)? == name
+                    || normalized_style_name(&default.english_name)? == name
+                {
+                    return Err(unsupported);
+                }
+            }
+        }
+
+        let mut planned = document.clone();
+        planned.doc_info.styles.remove(usize::from(id));
+        planned.doc_info.raw_stream_dirty = true;
+        for style in &mut planned.doc_info.styles {
+            if style.next_style_id > id {
+                style.next_style_id -= 1;
+                style.raw_data = (format == crate::DocumentFormat::Hwp).then(|| serialize_style(style));
+            }
+        }
+        for section in &mut planned.sections {
+            if !section.paragraphs.iter().any(|paragraph| paragraph.style_id > id) {
+                continue;
+            }
+            if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+                return Err(unsupported);
+            }
+            for paragraph in &mut section.paragraphs {
+                if paragraph.style_id > id {
+                    paragraph.style_id -= 1;
+                }
+            }
+            section.raw_stream = None;
+            section.raw_provenance = None;
+        }
+        self.install_portable_styles(planned, usize::from(id), format)
     }
 
     pub(crate) fn paragraph_style_owners(&self, id: u8) -> Result<crate::ParagraphStyleOwners, EditDocumentError> {
@@ -1004,6 +1163,10 @@ impl EngineDocument {
                 (HWPTAG_FORBIDDEN_CHAR, 1, data) => data == [0; 16],
                 (HWPTAG_LAYOUT_COMPATIBILITY, 1, data) => data == [0; 20],
                 (HWPTAG_DOC_DATA, 0, data) => data == DEFAULT_LINK_OPTIONS,
+                // N013: every document the engine creates starts from its blank
+                // template, whose track-change payload is not zeroed. A never-saved
+                // document and one saved straight to HWP carry those exact bytes.
+                (HWPTAG_TRACKCHANGE, 1, data) if blank_template_track_change().as_deref() == Some(data) => true,
                 (HWPTAG_TRACKCHANGE, 1, [56, 0, 0, 0, tail @ ..]) => {
                     tail.len() == 1028 && tail.iter().all(|&byte| byte == 0)
                 }
@@ -1049,10 +1212,20 @@ impl EngineDocument {
     }
 
     pub(crate) fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
-        let document = self.core.document();
-        let resources = &document.doc_info;
-        style_shapes(resources, id)?;
-        let source = &resources.styles[usize::from(id)];
+        style_shapes(&self.core.document().doc_info, id)?;
+        self.rename_style_definition(id, name)
+    }
+
+    pub(crate) fn rename_character_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        if !self.character_style_declarations().iter().any(|(candidate, _)| *candidate == id) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        self.rename_style_definition(id, name)
+    }
+
+    fn rename_style_definition(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        let source = resources.styles.get(usize::from(id)).ok_or(EditDocumentError::InvalidRange)?;
         if id == 0 || source.lock_form || !self.core.collect_all_fields().is_empty()
             || source.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(source))
         {
@@ -1200,9 +1373,10 @@ impl EngineDocument {
         self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
-    pub(crate) fn export_portable_paragraph_styles(&self, id: u8, pair_only: bool) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_paragraph_styles(&self, roots: &[u8], pair_only: bool, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         if self.core.document().layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
@@ -1213,48 +1387,53 @@ impl EngineDocument {
         let mut local_names = std::collections::HashSet::new();
         let mut english_names = std::collections::HashSet::new();
         let mut styles = Vec::new();
-        let mut current = id;
         let limit = if pair_only { 2 } else { 64 };
-        while !indices.contains_key(&current) {
-            if styles.len() == limit {
-                return Err(unsupported);
-            }
-            let (para, chars) = style_shapes(info, current)?;
-            let style = &info.styles[usize::from(current)];
-            if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
-                || !portable_style_label(&style.english_name, true)
-                || !local_names.insert(normalized_style_name(&style.local_name)?)
-                || !style.english_name.is_empty() && !english_names.insert(normalized_style_name(&style.english_name)?)
-            {
-                return Err(unsupported);
-            }
-            let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
-            let index = styles.len();
-            indices.insert(current, index);
-            current = style.next_style_id;
-            let next = indices.get(&current).copied().unwrap_or(index + 1);
-            styles.push(serde_json::json!({
-                "name": style.local_name, "englishName": style.english_name, "type": 0,
-                "next": next, "char": chars, "para": para,
-            }));
+        if roots.is_empty() || roots.len() > limit || pair_only && roots.len() != 1 {
+            return Err(EditDocumentError::InvalidRange);
         }
-        if pair_only && (styles.len() != 2 || current != id) {
-            return Err(unsupported);
+        for &root in roots {
+            let mut current = root;
+            while !indices.contains_key(&current) {
+                if styles.len() == limit {
+                    return Err(unsupported);
+                }
+                let (para, chars) = style_shapes(info, current)?;
+                let style = &info.styles[usize::from(current)];
+                if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
+                    || !portable_style_label(&style.english_name, true)
+                    || !local_names.insert(normalized_style_name(&style.local_name)?)
+                    || !style.english_name.is_empty() && !english_names.insert(normalized_style_name(&style.english_name)?)
+                {
+                    return Err(unsupported);
+                }
+                let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
+                let index = styles.len();
+                indices.insert(current, index);
+                current = style.next_style_id;
+                let next = indices.get(&current).copied().unwrap_or(index + 1);
+                styles.push(serde_json::json!({
+                    "name": style.local_name, "englishName": style.english_name, "type": 0,
+                    "next": next, "char": chars, "para": para,
+                }));
+            }
+            if pair_only && (styles.len() != 2 || current != root) {
+                return Err(unsupported);
+            }
         }
         serde_json::to_vec_pretty(&serde_json::json!({
             "format": "jueony-styles", "version": 1, "styles": styles,
         })).map_err(|_| EditDocumentError::EditFailed)
     }
 
-    pub(crate) fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_styles(&self, id: u8, saved_format: Option<crate::DocumentFormat>) -> Result<Vec<u8>, EditDocumentError> {
         let document = self.core.document();
         let info = &document.doc_info;
         let style = info.styles.get(usize::from(id)).ok_or(EditDocumentError::InvalidRange)?;
         if style.style_type == 0 {
-            return self.export_portable_paragraph_styles(id, false);
+            return self.export_portable_paragraph_styles(&[id], false, saved_format);
         }
         let unsupported = EditDocumentError::UnsupportedContent;
-        if self.opened_format.is_none() || document.layout_profile().hwp3_native_layout()
+        if self.opened_format.or(saved_format).is_none() || document.layout_profile().hwp3_native_layout()
             || style.style_type != 1 || style.para_shape_id != 0
             || (style.next_style_id != 0 && style.next_style_id != id)
             || style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
@@ -1283,12 +1462,13 @@ impl EngineDocument {
 
     pub(crate) fn import_portable_paragraph_styles(
         &mut self, styles: &[(&crate::PortableParagraphStyleDefinition, usize)],
+        saved_format: Option<crate::DocumentFormat>,
     ) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         if !(1..=64).contains(&styles.len()) || styles.iter().any(|(_, next)| *next >= styles.len()) {
             return Err(unsupported);
         }
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
         if document.layout_profile().hwp3_native_layout() {
@@ -1299,8 +1479,10 @@ impl EngineDocument {
         let ids = (first..first + styles.len()).map(u8::try_from)
             .collect::<Result<Vec<_>, _>>().map_err(|_| unsupported)?;
 
+        let single = match styles { [(requested, 0)] => Some(*requested), _ => None };
         let mut checked = std::collections::HashSet::new();
         let mut bindings = vec![None; styles.len()];
+        let mut paragraph_resources = std::collections::HashSet::new();
         let outline = std::cell::OnceCell::new();
         for style in &info.styles {
             let ids = (style.para_shape_id, style.char_shape_id);
@@ -1308,6 +1490,9 @@ impl EngineDocument {
                 continue;
             }
             let Ok((para, chars)) = portable_paragraph_shapes(&self.core, format, &outline, ids.0, ids.1) else { continue; };
+            if single.is_some_and(|requested| requested.paragraph == para) {
+                paragraph_resources.insert(ids.0);
+            }
             for (slot, (requested, _)) in styles.iter().enumerate() {
                 if requested.paragraph == para && requested.character == chars
                     && bindings[slot].replace(ids).is_some()
@@ -1318,13 +1503,28 @@ impl EngineDocument {
                 }
             }
         }
-        let bindings = bindings.into_iter().collect::<Option<Vec<_>>>().ok_or(unsupported)?;
+        let (bindings, new_shape) = match bindings.into_iter().collect::<Option<Vec<_>>>() {
+            Some(bindings) => (bindings, None),
+            None => {
+                let requested = single.ok_or(unsupported)?;
+                let mut paragraphs = paragraph_resources.into_iter();
+                let paragraph = paragraphs.next().ok_or(unsupported)?;
+                if paragraphs.next().is_some() {
+                    return Err(unsupported);
+                }
+                let (character, new_shape) = portable_character_binding(info, &requested.character)?;
+                (vec![(paragraph, character)], new_shape)
+            }
+        };
 
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut english_names = info.styles.iter().map(|style| normalized_style_name(&style.english_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut planned = document.clone();
+        if let Some(shape) = new_shape {
+            planned.doc_info.char_shapes.push(shape);
+        }
         for ((requested, next), (para_shape_id, char_shape_id)) in styles.iter().zip(bindings) {
             planned.doc_info.styles.push(Style {
                 raw_data: None,
@@ -1345,9 +1545,10 @@ impl EngineDocument {
 
     pub(crate) fn import_portable_character_style(
         &mut self, requested: &crate::PortableParagraphStyleDefinition,
+        saved_format: Option<crate::DocumentFormat>,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
         let info = &document.doc_info;
@@ -1365,7 +1566,7 @@ impl EngineDocument {
         }
         let (char_shape_id, new_shape) = match existing {
             Some(id) => (id, None),
-            None => portable_character_size_binding(info, &requested.character)?,
+            None => portable_character_binding(info, &requested.character)?,
         };
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
@@ -1417,9 +1618,14 @@ impl EngineDocument {
         let saved = crate::open_document(&staged.encode(format).map_err(|_| unsupported)?)
             .map_err(|_| unsupported)?;
         let reopened = saved.inner.core.document();
-        if document_resource_state(reopened) != saved_resources
-            || !reopened.sections.iter().map(section_model_digest).eq(section_models)
-        {
+        let resources_kept = document_resource_state(reopened) == saved_resources;
+        let sections_kept = reopened.sections.iter().map(section_model_digest).eq(section_models);
+        if !resources_kept || !sections_kept {
+            // The mapped error carries no text; say which comparison failed.
+            eprintln!(
+                "[rhwp-wrap] style import: the {format:?} save and reopen differ from the plan \
+                 (DocInfo and streams kept: {resources_kept}, sections kept: {sections_kept})",
+            );
             return Err(failed);
         }
 
@@ -1431,6 +1637,7 @@ impl EngineDocument {
                 || actual.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
                 || actual.doc_info.raw_provenance != seal
             {
+                eprintln!("[rhwp-wrap] style import: the installed document differs from the plan");
                 return Err(failed);
             }
             Ok(())
@@ -1457,6 +1664,38 @@ impl EngineDocument {
         self.add_style_definition_with_shape(name, 0, para, chars, next, verify_format)
     }
 
+    pub(crate) fn create_body_character_style(
+        &mut self, range: crate::TextRange, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let (prefix, selected) = super::replacement_source(&paragraph.text, &range.bytes, "")?;
+        if selected.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if paragraph.char_offsets.len() != paragraph.text.chars().count()
+            || paragraph.char_shapes.first().is_none_or(|shape| shape.start_pos > paragraph.char_offsets[0])
+            || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut shapes = super::body_fonts::effective_shape_ids(paragraph)
+            .skip(prefix.chars().count()).take(selected.chars().count());
+        let id = shapes.next().ok_or(EditDocumentError::UnsupportedContent)?;
+        let info = &self.core.document().doc_info;
+        let char_shape_id = u16::try_from(id).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let shape = info.char_shapes.get(usize::from(char_shape_id)).ok_or(EditDocumentError::UnsupportedContent)?;
+        if shapes.any(|shape| shape != id) || info.para_shapes.is_empty()
+            || usize::from(shape.border_fill_id) > info.border_fills.len()
+            || shape.font_ids.iter().enumerate().any(|(language, &font)| {
+                info.font_faces.get(language).and_then(|faces| faces.get(usize::from(font))).is_none()
+            })
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        drop(shapes);
+        self.add_style_definition(name, 1, 0, char_shape_id, Some(0), None)
+    }
+
     pub(crate) fn import_character_style(&mut self, source: &Self, style: u8, name: &str) -> Result<u8, EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
@@ -1469,8 +1708,8 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let cross_format = source.opened_format.zip(self.opened_format).is_some_and(|(from, to)| from != to);
-        let chars = imported_character_shape(from, to, declaration.char_shape_id, cross_format)?;
+        let formats = source.opened_format.zip(self.opened_format);
+        let chars = imported_character_shape(from, to, declaration.char_shape_id, formats)?;
         self.add_style_definition(name, 1, 0, chars, Some(0), None)
     }
 
@@ -1512,8 +1751,8 @@ impl EngineDocument {
     ) -> Result<(ImportedParagraphShape, u16), EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
-        let cross_format = source.opened_format.zip(self.opened_format)
-            .is_some_and(|(from, to)| from != to);
+        let formats = source.opened_format.zip(self.opened_format);
+        let cross_format = formats.is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
         let can_rebuild_source = raw_shape_can_rebuild(&para);
@@ -1524,13 +1763,15 @@ impl EngineDocument {
         let remapped_border = !matching_border(from, to, original_border, cross_format);
         if remapped_border {
             const CONNECT_BORDER: u32 = 1 << 28;
-            if self.opened_format.is_none() || self.opened_format != source.opened_format
+            // Both file formats must be known: a new unsaved document has no
+            // stored border representation to compare against.
+            if formats.is_none()
                 || para.head_type != HeadType::None || para.attr1 & CONNECT_BORDER != 0
                 || !raw_shape_can_rebuild(&para)
             {
                 return Err(EditDocumentError::UnsupportedContent);
             }
-            para.border_fill_id = remap_basic_paragraph_border(from, to, original_border)?;
+            para.border_fill_id = remap_basic_border(from, to, original_border, cross_format)?;
             para.raw_data = None;
         }
         match para.head_type {
@@ -1581,7 +1822,7 @@ impl EngineDocument {
                 shape.break_latin_word = Some("KEEP_WORD".to_owned());
             }
         });
-        let chars = imported_character_shape(from, to, chars, cross_format)?;
+        let chars = imported_character_shape(from, to, chars, formats)?;
         let para = match existing_para {
             Ok(id) => ImportedParagraphShape::Existing(id),
             Err(_) if allow_plain_append && self.opened_format.is_some() && self.opened_format == source.opened_format
@@ -1694,7 +1935,7 @@ impl EngineDocument {
                 added.raw_data = None;
                 let mut expected_shape = original.doc_info.para_shapes[usize::from(para_shape_id)].clone();
                 expected_shape.raw_data = None;
-                let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, false)?;
+                let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, None)?;
                 if record_digest(&added) != added_digest
                     || !same_target_shape(declared, &expected_shape)
                     || added.char_shape_id != expected_chars
@@ -2129,6 +2370,22 @@ fn normalized_style_name(name: &str) -> Result<String, EditDocumentError> {
     Ok(name.to_owned())
 }
 
+/// The track-change record of the engine's blank template (`saved/blank2010.hwp`).
+/// Hangul saved that template with 1028 non-zeroed bytes after the leading 56, so
+/// the exact payload is known content, the same in every document the engine
+/// creates; any other non-zero payload stays opaque.
+fn blank_template_track_change() -> &'static Option<Vec<u8>> {
+    use ::rhwp::parser::tags::HWPTAG_TRACKCHANGE;
+    static RECORD: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    RECORD.get_or_init(|| {
+        let blank = crate::new_document(crate::NewDocument::default()).ok()?;
+        let records = &blank.inner.core.document().doc_info.extra_records;
+        let payload = records.iter().find(|record| record.tag_id == HWPTAG_TRACKCHANGE && record.level == 1)
+            .map(|record| record.data.clone());
+        payload
+    })
+}
+
 fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
     usize::from(style.para_shape_id) < resources.para_shapes.len()
         && usize::from(style.char_shape_id) < resources.char_shapes.len()
@@ -2323,17 +2580,9 @@ fn portable_character_shape(info: &DocInfo, id: u16) -> Result<serde_json::Value
     {
         return Err(unsupported);
     }
-    let fonts = chars.font_ids.iter().enumerate().map(|(language, id)| {
-        let faces = info.font_faces.get(language).ok_or(unsupported)?;
-        let face = faces.get(usize::from(*id)).ok_or(unsupported)?;
-        if !portable_style_label(&face.name, false) || face.subst_font.is_some()
-            || face.is_embedded || face.resolved_bin_data_id.is_some() || !face.bin_item_id_ref.is_empty()
-            || faces.iter().filter(|other| other.name == face.name).count() != 1
-        {
-            return Err(unsupported);
-        }
-        Ok(face.name.as_str())
-    }).collect::<Result<Vec<_>, _>>()?;
+    let fonts = chars.font_ids.iter().enumerate()
+        .map(|(language, id)| portable_font_name(info, language, *id).ok_or(unsupported))
+        .collect::<Result<Vec<_>, _>>()?;
     let underline = match chars.underline_type {
         UnderlineType::None => "None", UnderlineType::Bottom => "Bottom", UnderlineType::Top => "Top",
     };
@@ -2356,13 +2605,45 @@ fn portable_character_shape(info: &DocInfo, id: u16) -> Result<serde_json::Value
     Ok(character)
 }
 
-fn portable_character_size_binding(
+fn portable_font_name(info: &DocInfo, language: usize, id: u16) -> Option<&str> {
+    let faces = info.font_faces.get(language)?;
+    let face = faces.get(usize::from(id))?;
+    (portable_style_label(&face.name, false) && face.subst_font.is_none()
+        && !face.is_embedded && face.resolved_bin_data_id.is_none() && face.bin_item_id_ref.is_empty()
+        && faces.iter().filter(|other| other.name == face.name).count() == 1)
+        .then_some(face.name.as_str())
+}
+
+fn portable_single_font_change(
+    info: &DocInfo, source: &CharShape, current: &serde_json::Value, requested: &serde_json::Value,
+) -> Option<CharShapeMods> {
+    let current = current.as_array()?;
+    let requested = requested.as_array()?;
+    if current.len() != source.font_ids.len() || requested.len() != source.font_ids.len() {
+        return None;
+    }
+    let mut changes = current.iter().zip(requested).enumerate().filter(|(_, (old, new))| old != new);
+    let (language, (_, new)) = changes.next()?;
+    if changes.next().is_some() {
+        return None;
+    }
+    let name = new.as_str()?;
+    let faces = info.font_faces.get(language)?;
+    let id = u16::try_from(faces.iter().position(|face| face.name == name)?).ok()?;
+    if portable_font_name(info, language, id) != Some(name) {
+        return None;
+    }
+    let mut font_ids = source.font_ids;
+    font_ids[language] = id;
+    Some(CharShapeMods { font_ids: Some(font_ids), ..CharShapeMods::default() })
+}
+
+fn portable_character_binding(
     info: &DocInfo, requested: &serde_json::Value,
 ) -> Result<(u16, Option<CharShape>), EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let size = requested["fontSize"].as_i64().and_then(|size| i32::try_from(size).ok())
         .filter(|size| (100..=20000).contains(size)).ok_or(unsupported)?;
-    let mods = CharShapeMods { base_size: Some(size), ..CharShapeMods::default() };
     let mut existing = None;
     let mut addition: Option<CharShape> = None;
     let mut ambiguous_addition = false;
@@ -2376,11 +2657,22 @@ fn portable_character_size_binding(
             }
             continue;
         }
-        projection["fontSize"] = serde_json::json!(size);
+        let mods = if projection["fontFamilies"] == requested["fontFamilies"] {
+            projection["fontSize"] = serde_json::json!(size);
+            CharShapeMods { base_size: Some(size), ..CharShapeMods::default() }
+        } else {
+            if source.base_size != size {
+                continue;
+            }
+            let Some(mods) = portable_single_font_change(
+                info, source, &projection["fontFamilies"], &requested["fontFamilies"],
+            ) else { continue; };
+            projection["fontFamilies"] = requested["fontFamilies"].clone();
+            mods
+        };
         if projection != *requested {
             continue;
         }
-        // Keep every underlying font and decoration reference from the certified shape.
         let candidate = mods.apply_to(source);
         if let Some(current) = &addition {
             ambiguous_addition |= record_digest(current) != record_digest(&candidate);
@@ -2411,7 +2703,9 @@ fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentE
 #[derive(PartialEq)]
 struct FlatTableStyleOrder {
     table: crate::TableAddress,
+    // Row-major cell order, with every paragraph in source order.
     cells: Vec<u8>,
+    cell_paragraph_counts: Vec<usize>,
     caption: Option<FlatTableCaptionStyle>,
 }
 
@@ -2530,16 +2824,24 @@ fn same_outline_definition(a: &Numbering, b: &Numbering) -> bool {
         && a.raw_para_heads == b.raw_para_heads && a.raw_para_heads_namespaces == b.raw_para_heads_namespaces
 }
 
-fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
+fn imported_character_shape(
+    from: &DocInfo, to: &DocInfo, shape: u16,
+    formats: Option<(crate::DocumentFormat, crate::DocumentFormat)>,
+) -> Result<u16, EditDocumentError> {
+    let cross_format = formats.is_some_and(|(from, to)| from != to);
     let mut chars = from.char_shapes.get(usize::from(shape)).ok_or(EditDocumentError::UnsupportedContent)?.clone();
-    if !matching_border(from, to, chars.border_fill_id, cross_format) {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    if cross_format {
+    let remap_border = !matching_border(from, to, chars.border_fill_id, cross_format);
+    if cross_format || remap_border {
         if chars.raw_data.as_ref().is_some_and(|raw| *raw != serialize_char_shape(&chars)) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         chars.raw_data = None;
+    }
+    if remap_border {
+        if formats.is_none() {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        chars.border_fill_id = remap_basic_border(from, to, chars.border_fill_id, cross_format)?;
     }
     for (slot, id) in chars.font_ids.iter_mut().enumerate() {
         let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
@@ -2558,7 +2860,7 @@ fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_form
         })?;
     }
     existing_shape(&to.char_shapes, &chars, |shape| {
-        if !cross_format || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
+        if (!cross_format && !remap_border) || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
             shape.raw_data = None;
         }
     })
@@ -2573,53 +2875,69 @@ fn normalize_cross_format_font(font: &mut Font) {
     }
 }
 
-fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> bool {
-    use ::rhwp::model::style::{BorderFill, FillType};
+/// HWP records a transparent, unpatterned color as solid; HWPX represents
+/// the same sentinel brush with no active fill.
+fn transparent_unpatterned_fill(fill: &Fill) -> bool {
+    matches!(fill.fill_type, FillType::None | FillType::Solid)
+        && fill.alpha == 0 && fill.gradient.is_none() && fill.image.is_none()
+        && fill.solid.as_ref().is_some_and(|solid| {
+            solid.background_color == u32::MAX && solid.pattern_type == -1
+        })
+}
 
-    let fingerprint = |original: &BorderFill| {
-        let mut border = original.clone();
-        if cross_format {
-            if border.raw_data.as_ref().is_some_and(|raw| *raw == serialize_border_fill(original)) {
-                border.raw_data = None;
-            }
-            let fill = &mut border.fill;
-            // HWP records a transparent, unpatterned color as solid; HWPX
-            // represents the same sentinel brush with no active fill.
-            if matches!(fill.fill_type, FillType::None | FillType::Solid)
-                && fill.alpha == 0 && fill.gradient.is_none()
-                && fill.image.is_none() && fill.solid.as_ref().is_some_and(|solid| {
-                    solid.background_color == u32::MAX && solid.pattern_type == -1
-                })
-            {
-                fill.fill_type = FillType::None;
-                fill.solid = None;
-            }
+fn border_fingerprint(original: &BorderFill, cross_format: bool) -> [u8; 32] {
+    let mut border = original.clone();
+    if cross_format {
+        if border.raw_data.as_ref().is_some_and(|raw| *raw == serialize_border_fill(original)) {
+            border.raw_data = None;
         }
-        record_digest(&border)
-    };
+        if transparent_unpatterned_fill(&border.fill) {
+            border.fill.fill_type = FillType::None;
+            border.fill.solid = None;
+        }
+    }
+    record_digest(&border)
+}
+
+fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> bool {
     let Some(index) = id.checked_sub(1).map(usize::from) else { return true };
     from.border_fills.get(index).zip(to.border_fills.get(index)).is_some_and(|(from, to)| {
-        from.fill.image.is_none() && from.fill.fill_type != ::rhwp::model::style::FillType::Image
-            && fingerprint(from) == fingerprint(to)
+        from.fill.image.is_none() && from.fill.fill_type != FillType::Image
+            && border_fingerprint(from, cross_format) == border_fingerprint(to, cross_format)
     })
 }
 
-fn remap_basic_paragraph_border(from: &DocInfo, to: &DocInfo, id: u16) -> Result<u16, EditDocumentError> {
+/// A solid, four-sided line without a brush, diagonal, centre line or 3D flag.
+fn basic_line_border(border: &BorderFill, cross_format: bool) -> bool {
+    let line = border.borders[0];
+    line.line_type == BorderLineType::Solid && line.width <= 15
+        && line.color <= 0x00ff_ffff && border.borders == [line; 4]
+        && border.attr == 0 && !border.three_d && border.center_line == Default::default()
+        && border.diagonal == Default::default()
+        && (border.fill == Fill::default() || cross_format && transparent_unpatterned_fill(&border.fill))
+        && border.raw_data.as_ref().is_none_or(|raw| *raw == serialize_border_fill(border))
+}
+
+fn remap_basic_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
     let border = from.border_fills.get(index).ok_or(unsupported)?;
-    let line = border.borders[0];
-    if line.line_type != BorderLineType::Solid || line.width > 15
-        || line.color > 0x00ff_ffff || border.borders != [line; 4]
-        || border.attr != 0 || border.three_d || border.center_line != Default::default()
-        || border.diagonal != Default::default() || border.fill != Fill::default()
-        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))
-    {
+    if !basic_line_border(border, cross_format) {
         return Err(unsupported);
     }
     // BorderFill equality includes the stored binary record. Only reuse a
     // uniquely matching existing resource when its source ID is unavailable.
-    let mut matches = to.border_fills.iter().enumerate().filter(|(_, candidate)| *candidate == border);
+    // Between HWP and HWPX the stored record and the empty brush differ in
+    // representation only, so the normalized fingerprint decides instead.
+    let wanted = border_fingerprint(border, true);
+    let mut matches = to.border_fills.iter().enumerate().filter(|(_, candidate)| {
+        if cross_format {
+            candidate.fill.image.is_none() && candidate.fill.fill_type != FillType::Image
+                && border_fingerprint(candidate, true) == wanted
+        } else {
+            *candidate == border
+        }
+    });
     let (index, _) = matches.next().ok_or(unsupported)?;
     if matches.next().is_some() {
         return Err(unsupported);
@@ -2734,6 +3052,10 @@ pub(super) fn native_alignment(alignment: ParagraphAlignment) -> (Alignment, &'s
 fn applied(target: BodyParagraph, changed: bool) -> AppliedEdit {
     AppliedEdit { changed, affected_from: target, insertion_end: None }
 }
+
+// N011: style copies that also append the referenced resources a target lacks.
+#[path = "style_resource_copy.rs"]
+mod style_resource_copy;
 
 #[cfg(test)]
 mod tests {
@@ -2978,6 +3300,14 @@ mod tests {
         let user = seed.create_paragraph_style(0, "사용자 G038").unwrap();
         let legacy = seed.encode(DocumentFormat::Hwp).unwrap();
         let mut legacy = open_document(&legacy).unwrap();
+        // The blank template's own track-change payload is known content (N013,
+        // `n013_new_documents_keep_a_known_track_change_record`). Any other
+        // payload keeps DocInfo opaque, and the move is refused.
+        let records = &mut legacy.inner.core.document_mut().doc_info.extra_records;
+        let track = records.iter_mut()
+            .find(|record| record.tag_id == ::rhwp::parser::tags::HWPTAG_TRACKCHANGE)
+            .expect("the template track-change record");
+        track.data[8] ^= 0xff;
         assert_eq!(legacy.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
 
         let plain = seed.encode(DocumentFormat::Hwpx).unwrap();
@@ -3097,7 +3427,7 @@ mod tests {
             "N011 HWPX->HWP: paragraph border={} character border={} tab={tab_match:?} font slots={font_matches:?} character={:?} combined={:?} next={:?} target rebuild={}",
             matching_border(from, to, para_shape.border_fill_id, true),
             matching_border(from, to, char_shape.border_fill_id, true),
-            imported_character_shape(from, to, chars, true),
+            imported_character_shape(from, to, chars, Some((DocumentFormat::Hwpx, DocumentFormat::Hwp))),
             target.inner.imported_style_shapes(&copy.inner, copy_id),
             (declaration.next_style_id != copy_id)
                 .then(|| target.inner.resolve_imported_next_style(&copy.inner, declaration.next_style_id)),
@@ -3417,18 +3747,95 @@ mod tests {
         n011_style_reuses_paragraph_border_at_a_different_id(DocumentFormat::Hwpx);
     }
 
+    fn append_test_borders(info: &mut DocInfo, colors: &[u32], selected: usize) -> u16 {
+        let first = info.border_fills.len();
+        for &color in colors {
+            let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color };
+            info.border_fills.push(BorderFill { borders: [line; 4], ..BorderFill::default() });
+        }
+        u16::try_from(first + selected + 1).unwrap()
+    }
+
+    #[test]
+    fn n011_styles_reuse_a_uniquely_matching_character_border_in_both_formats() {
+        fn fixture(format: DocumentFormat, colors: &[u32], selected: usize) -> (Vec<u8>, u8, u8) {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "유🙂지").unwrap();
+            let character = seed.create_body_character_style(crate::TextRange {
+                paragraph: BODY, bytes: 0.."유".len(),
+            }, "기존 글자 모양").unwrap();
+            let paragraph = seed.create_paragraph_style(0, "기존 문단 모양").unwrap();
+            let info = &mut seed.inner.core.document_mut().doc_info;
+            let border = append_test_borders(info, colors, selected);
+            let mut shape = info.char_shapes[usize::from(info.styles[usize::from(character)].char_shape_id)].clone();
+            shape.raw_data = None;
+            shape.border_fill_id = border;
+            let shape_id = u16::try_from(info.char_shapes.len()).unwrap();
+            info.char_shapes.push(shape);
+            for id in [character, paragraph] {
+                info.styles[usize::from(id)].char_shape_id = shape_id;
+                info.styles[usize::from(id)].raw_data = None;
+            }
+            info.raw_stream_dirty = true;
+            (seed.encode(format).unwrap(), character, paragraph)
+        }
+
+        const WANTED: u32 = 0x0012_3456;
+        const OTHER: u32 = 0x0065_4321;
+        for format in FORMATS {
+            let (source_bytes, character, paragraph) = fixture(format, &[WANTED], 0);
+            let source = crate::open_document(&source_bytes).unwrap();
+            let original_source = source.encode(format).unwrap();
+            for colors in [&[OTHER, OTHER][..], &[OTHER, WANTED, WANTED][..]] {
+                let (bytes, _, _) = fixture(format, colors, 1);
+                let mut target = crate::open_document(&bytes).unwrap();
+                let before = target.encode(format).unwrap();
+                assert_eq!(target.import_character_style(&source, character, "글자"), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(target.import_paragraph_style(&source, paragraph, "문단"), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(target.encode(format).unwrap(), before);
+            }
+
+            let (bytes, existing, _) = fixture(format, &[OTHER, WANTED], 1);
+            let mut target = crate::open_document(&bytes).unwrap();
+            let before = target.encode(format).unwrap();
+            let checkpoint = target.checkpoint().unwrap();
+            let info = &target.inner.core.document().doc_info;
+            let expected = info.styles[usize::from(existing)].char_shape_id;
+            let border = info.char_shapes[usize::from(expected)].border_fill_id;
+            let source_info = &source.inner.core.document().doc_info;
+            let source_shape = source_info.styles[usize::from(character)].char_shape_id;
+            assert_ne!(border, source_info.char_shapes[usize::from(source_shape)].border_fill_id);
+            let shapes = record_digest(&(&info.char_shapes, &info.border_fills, &info.font_faces, &info.para_shapes));
+            let c = target.import_character_style(&source, character, "글자").unwrap();
+            let p = target.import_paragraph_style(&source, paragraph, "문단").unwrap();
+            let range = crate::TextRange { paragraph: BODY, bytes: "유".len().."유🙂".len() };
+            assert_eq!(target.apply_character_style(crate::CharacterStyleRange::Body(range), c), Ok(true));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let doc = reopened.inner.core.document();
+            let info = &doc.doc_info;
+            assert_eq!(record_digest(&(&info.char_shapes, &info.border_fills, &info.font_faces, &info.para_shapes)), shapes);
+            assert_eq!(info.styles[usize::from(c)].char_shape_id, expected);
+            assert_eq!(info.styles[usize::from(p)].char_shape_id, expected);
+            let body = &doc.sections[0].paragraphs[0];
+            assert_eq!(body.text, "유🙂지");
+            let ids: Vec<_> = super::super::body_fonts::effective_shape_ids(body).collect();
+            assert_eq!(ids.len(), 3);
+            assert_eq!(ids[1], u32::from(expected));
+            assert_eq!(ids[0], ids[2]);
+            assert_ne!(ids[0], ids[1]);
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(target.encode(format).unwrap(), before);
+            assert_eq!(source.encode(format).unwrap(), original_source);
+        }
+    }
+
     fn n011_style_reuses_paragraph_border_at_a_different_id(format: DocumentFormat) {
         fn fixture(format: DocumentFormat, name: &str, colors: &[u32], selected: usize) -> (Vec<u8>, u8, u16, u16) {
             let mut seed = crate::new_document(NewDocument::default()).unwrap();
             seed.inner.core.insert_text_native(0, 0, 0, "기존 본문 📝").unwrap();
             let style = seed.create_paragraph_style(0, name).unwrap();
             let info = &mut seed.inner.core.document_mut().doc_info;
-            let first = info.border_fills.len();
-            for &color in colors {
-                let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color };
-                info.border_fills.push(BorderFill { borders: [line; 4], ..BorderFill::default() });
-            }
-            let border = u16::try_from(first + selected + 1).unwrap();
+            let border = append_test_borders(info, colors, selected);
             let declaration = &mut info.styles[usize::from(style)];
             let mut shape = info.para_shapes[usize::from(declaration.para_shape_id)].clone();
             shape.border_fill_id = border;
@@ -3785,7 +4192,7 @@ mod tests {
             let mapped_para = existing_shape(&target_info.para_shapes, &mapped_shape, |shape| shape.raw_data = None)
                 .unwrap_or_else(|error| panic!("{format:?}: target paragraph shape after tab mapping: {error:?}"));
             eprintln!("{format:?}: paragraph shape mapping {source_para} -> {mapped_para}");
-            assert!(imported_character_shape(source_info, target_info, source_chars, false).is_ok(),
+            assert!(imported_character_shape(source_info, target_info, source_chars, Some((format, format))).is_ok(),
                 "{format:?}: style character shape");
             let (actual_para, _) = target.imported_style_shapes(&source, style)
                 .unwrap_or_else(|error| panic!("{format:?}: complete import resource check: {error:?}"));
@@ -4503,5 +4910,39 @@ mod tests {
         let before = FORMATS.map(|format| document.encode(format).unwrap());
         assert_eq!(document.set_body_paragraph_alignment(BODY, ParagraphAlignment::Right), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
+    }
+
+    #[test]
+    fn a008_resending_the_current_next_style_is_no_change_on_locked_or_raw_styles() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        let front = seed.create_paragraph_style(0, "A008 앞").unwrap();
+        let back = seed.create_paragraph_style(0, "A008 뒤").unwrap();
+        assert_eq!(seed.set_next_paragraph_style(front, back), Ok(true));
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(document.next_paragraph_style(front), Ok(Some(back)));
+            let styles = |document: &EngineDocument| record_digest(&document.core.document().doc_info.styles);
+
+            // A locked source style: the current link is no change, another link is refused.
+            document.core.document_mut().doc_info.styles[usize::from(front)].lock_form = true;
+            let locked = styles(&document);
+            assert_eq!(document.set_next_paragraph_style(front, back), Ok(false), "{format:?}");
+            assert_eq!(document.set_next_paragraph_style(front, front), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(styles(&document), locked);
+
+            // A stored destination record the serializer would not reproduce: the same.
+            let resources = &mut document.core.document_mut().doc_info;
+            resources.styles[usize::from(front)].lock_form = false;
+            let mut raw = serialize_style(&resources.styles[usize::from(back)]);
+            raw.extend_from_slice(&[0x34, 0x12]);
+            resources.styles[usize::from(back)].raw_data = Some(raw);
+            let raw_mismatch = styles(&document);
+            assert_eq!(document.set_next_paragraph_style(front, back), Ok(false), "{format:?}");
+            assert_eq!(document.set_next_paragraph_style(back, front), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(styles(&document), raw_mismatch);
+            // The base style stays refused whatever its link.
+            let base = document.next_paragraph_style(0).unwrap().unwrap_or(0);
+            assert_eq!(document.set_next_paragraph_style(0, base), Err(EditDocumentError::UnsupportedContent));
+        }
     }
 }

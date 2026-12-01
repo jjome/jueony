@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::io;
 use std::ops::{ControlFlow, Range};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -18,14 +19,15 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, KillTimer,
+    EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, KillTimer, MB_OK, MessageBoxW,
     SetDlgItemTextW, SetTimer, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
     WM_DRAWITEM, WM_INITDIALOG, WM_TIMER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
     WS_VISIBLE,
 };
-use windows::core::{Error, PCWSTR, Result as WinResult};
+use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
 use crate::{
+    print_dialog::PrintSettings,
     n_up::{NUpLayout, NUpMode, NUpPage, NUpSize},
     page::Sheet,
     print_raster::{PrintRasterError, PrintRasterPage, render_page_sequence},
@@ -44,6 +46,8 @@ const FOUR_UP: u16 = 586;
 const SAVE_COPY: u16 = 587;
 const STOCK_FIRST: u16 = 588;
 const MARGIN_FIRST: u16 = 592;
+const SAVED_COPY: u16 = 595;
+const PRINT_PREVIEW: u16 = 596;
 const STOCKS: [(u16, OutputSheet); 4] = [
     (STOCK_FIRST, OutputSheet::A4Portrait), (STOCK_FIRST + 1, OutputSheet::A4Landscape),
     (STOCK_FIRST + 2, OutputSheet::LetterPortrait), (STOCK_FIRST + 3, OutputSheet::LetterLandscape),
@@ -159,10 +163,36 @@ impl std::error::Error for PrintPreviewError {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ApprovedPreviewLayout {
+    mode: NUpMode,
+    stock: OutputSheet,
+    margin: OutputMargin,
+    page_count: u32,
+}
+
+impl ApprovedPreviewLayout {
+    pub(crate) fn compose_selected_sheets(
+        self, pdf: &[u8], sheets: std::ops::Range<u32>,
+    ) -> Result<Option<(Vec<u8>, (f32, f32))>, String> {
+        if self.mode == NUpMode::One { return Ok(None); }
+        let per_sheet = self.mode.pages_per_sheet();
+        if sheets.is_empty() || sheets.end > self.page_count.div_ceil(per_sheet) {
+            return Err("선택한 모아찍기 용지 범위가 잘못되었습니다.".into());
+        }
+        let first = sheets.start * per_sheet;
+        let end = (sheets.end * per_sheet).min(self.page_count);
+        let pages = (first..end).collect::<Vec<_>>();
+        let bytes = pdf_copy::impose(pdf, &pages, self.mode, self.stock, self.margin)?;
+        let size = self.stock.size();
+        Ok(Some((bytes, (size.width, size.height))))
+    }
+}
+
 /// PDF pages are stored in the same order as the zero-based original document indices.
 pub(crate) fn show_print_preview(
     owner: HWND, pdf: Vec<u8>, document_pages: Vec<u32>,
-) -> Result<(), PrintPreviewError> {
+) -> Result<Option<(Arc<Vec<u8>>, PrintSettings, ApprovedPreviewLayout)>, PrintPreviewError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -184,6 +214,8 @@ pub(crate) fn show_print_preview(
         failure: RefCell::new(None),
         export: RefCell::new(None),
         export_notice: RefCell::new(None),
+        saved_copy: RefCell::new(None),
+        approved_print: RefCell::new(None),
         #[cfg(test)]
         painted: Cell::new(None),
     };
@@ -199,10 +231,11 @@ pub(crate) fn show_print_preview(
     if let Some(error) = state.failure.into_inner() {
         return Err(error);
     }
-    if result != CLOSE as isize {
-        return Err(PrintPreviewError::Windows(Error::from_thread()));
+    match result {
+        result if result == CLOSE as isize => Ok(None),
+        result if result == PRINT_PREVIEW as isize => Ok(state.approved_print.into_inner().map(|(settings, layout)| (state.pdf, settings, layout))),
+        _ => Err(PrintPreviewError::Windows(Error::from_thread())),
     }
-    Ok(())
 }
 
 struct PageJob {
@@ -225,8 +258,10 @@ struct PreviewState {
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
     failure: RefCell<Option<PrintPreviewError>>,
-    export: RefCell<Option<JoinHandle<Result<(), String>>>>,
+    export: RefCell<Option<JoinHandle<Result<PathBuf, String>>>>,
     export_notice: RefCell<Option<String>>,
+    saved_copy: RefCell<Option<PathBuf>>,
+    approved_print: RefCell<Option<(PrintSettings, ApprovedPreviewLayout)>>,
     #[cfg(test)]
     painted: Cell<Option<u32>>,
 }
@@ -262,9 +297,12 @@ impl PreviewState {
         if self.export.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
             let export = self.export.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
             let notice = match export.join() {
-                Ok(Ok(())) => "모아찍기 PDF 사본을 저장했습니다.".to_owned(),
+                Ok(Ok(path)) => {
+                    self.saved_copy.replace(Some(path));
+                    "PDF 사본을 저장했습니다.".to_owned()
+                }
                 Ok(Err(error)) => error,
-                Err(_) => "모아찍기 PDF 사본을 저장하지 못했습니다.".to_owned(),
+                Err(_) => "PDF 사본을 저장하지 못했습니다.".to_owned(),
             };
             self.export_notice.replace(Some(notice));
             self.refresh(window)?;
@@ -292,9 +330,28 @@ impl PreviewState {
         Ok(())
     }
 
+    fn print_document_pages(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        if self.job.borrow().is_some() || self.export.borrow().is_some() {
+            return Ok(());
+        }
+        let settings = match crate::print_dialog::select_printer(window, self.sheet_count()) {
+            Ok(Some(settings)) => settings,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                self.export_notice.replace(Some(format!("인쇄 설정을 열 수 없습니다. {error:?}")));
+                return self.refresh(window).map_err(Into::into);
+            }
+        };
+        let layout = ApprovedPreviewLayout {
+            mode: self.mode.get(), stock: self.stock.get(), margin: self.margin.get(), page_count: self.count(),
+        };
+        self.approved_print.replace(Some((settings, layout)));
+        close_dialog(window, PRINT_PREVIEW as isize).map_err(Into::into)
+    }
+
     fn save_pdf_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
         let mode = self.mode.get();
-        if mode == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+        if self.job.borrow().is_some() || self.export.borrow().is_some() {
             return Ok(());
         }
         let stock = self.stock.get();
@@ -309,12 +366,19 @@ impl PreviewState {
         };
         let source = self.pdf.clone();
         let count = self.count();
-        let worker = thread::Builder::new().name("n-up-pdf".into())
+        let worker = thread::Builder::new().name("preview-pdf-copy".into())
             .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, stock, margin, path))
             .map_err(PrintPreviewError::Worker)?;
         self.export.replace(Some(worker));
         self.export_notice.replace(None);
         self.refresh(window)?;
+        Ok(())
+    }
+
+    fn show_saved_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        let Some(path) = self.saved_copy.borrow().clone() else { return Ok(()); };
+        let text: Vec<_> = format!("저장한 PDF 사본\n{}", path.display()).encode_utf16().chain([0]).collect();
+        unsafe { let _ = MessageBoxW(Some(window), PCWSTR(text.as_ptr()), w!("PDF 사본 저장 위치"), MB_OK); }
         Ok(())
     }
 
@@ -371,7 +435,7 @@ impl PreviewState {
             }
         };
         if loading { caption.push_str(" · 그리는 중"); }
-        if exporting { caption = "모아찍기 PDF 사본을 저장하는 중입니다.".to_owned(); }
+        if exporting { caption = "PDF 사본을 저장하는 중입니다.".to_owned(); }
         else if let Some(notice) = self.export_notice.borrow().as_ref() {
             caption.clone_from(notice);
         }
@@ -391,7 +455,9 @@ impl PreviewState {
                 let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.margin.get() != margin;
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
-            let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting && self.mode.get() != NUpMode::One);
+            let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting);
+            let _ = EnableWindow(control(window, PRINT_PREVIEW)?, !loading && !exporting);
+            let _ = EnableWindow(control(window, SAVED_COPY)?, !exporting && self.saved_copy.borrow().is_some());
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
         }
@@ -566,7 +632,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let mode = match command { ONE_UP => NUpMode::One, TWO_UP => NUpMode::Two, _ => NUpMode::Four };
             state.change_layout(window, mode)
         }
+        WM_COMMAND if word.0 >> 16 == 0 && command == PRINT_PREVIEW => state.print_document_pages(window),
         WM_COMMAND if word.0 >> 16 == 0 && command == SAVE_COPY => state.save_pdf_copy(window),
+        WM_COMMAND if word.0 >> 16 == 0 && command == SAVED_COPY => state.show_saved_copy(window),
         WM_COMMAND if word.0 >> 16 == 0 && (STOCK_FIRST..STOCK_FIRST + STOCKS.len() as u16).contains(&command) => {
             state.change_stock(window, STOCKS[usize::from(command - STOCK_FIRST)].1)
         }
@@ -596,8 +664,10 @@ fn native_template() -> Vec<u32> {
     const BUTTON: u16 = 0x0080;
     const SS_OWNERDRAW: u32 = 13;
     let controls = [
-        (PAGE_LABEL, STATIC, [10, 10, 332, 14], 0, ""),
+        (PAGE_LABEL, STATIC, [10, 10, 251, 14], 0, ""),
+        (SAVED_COPY, BUTTON, [264, 7, 78, 17], WS_TABSTOP.0, "저장 위치 확인"),
         (VIEWPORT, STATIC, [10, 29, 332, 213], SS_OWNERDRAW, ""),
+        (PRINT_PREVIEW, BUTTON, [10, 318, 106, 17], WS_TABSTOP.0, "이 미리보기 인쇄"),
         (PREVIOUS, BUTTON, [10, 250, 48, 17], WS_TABSTOP.0, "이전"),
         (NEXT, BUTTON, [62, 250, 48, 17], WS_TABSTOP.0, "다음"),
         (ONE_UP, BUTTON, [122, 250, 36, 17], WS_TABSTOP.0, "1쪽"),
@@ -608,7 +678,7 @@ fn native_template() -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let count = (controls.len() + STOCKS.len() + MARGINS.len()) as u16;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 323, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 345, 0, 0];
     units.extend("인쇄 미리보기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     let stock_controls = STOCKS.into_iter().enumerate().map(|(index, (id, stock))| {
@@ -712,6 +782,49 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_preview_navigates_a_real_two_page_pdf() {
+        run_preview_child(UI_TEST, PreviewTest::Navigate);
+    }
+
+    #[test]
+    #[ignore = "requires Windows Microsoft Print to PDF; no spool submission"]
+    fn one_up_preview_native_print_dialog_returns_approval_without_spooling() {
+        run_preview_child("print_preview::tests::one_up_preview_native_print_dialog_returns_approval_without_spooling", PreviewTest::ApproveOneUp);
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one synthetic job to Microsoft Print to PDF"]
+    fn one_up_preview_saves_through_microsoft_print_to_pdf() {
+        run_preview_child("print_preview::tests::one_up_preview_saves_through_microsoft_print_to_pdf", PreviewTest::SaveOneUp);
+    }
+
+    #[test]
+    #[ignore = "requires the Microsoft Print to PDF dialog; stops before submission"]
+    fn two_up_preview_approves_one_composed_sheet_in_preview_order() {
+        run_preview_child("print_preview::tests::two_up_preview_approves_one_composed_sheet_in_preview_order", PreviewTest::ApproveTwoUp);
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one imposed synthetic sheet to Microsoft Print to PDF"]
+    fn two_up_preview_saves_one_sheet_through_microsoft_print_to_pdf() {
+        run_preview_child("print_preview::tests::two_up_preview_saves_one_sheet_through_microsoft_print_to_pdf", PreviewTest::SaveTwoUp);
+    }
+
+    #[test]
+    #[ignore = "requires Microsoft Print to PDF configured for portrait A4"]
+    fn imposed_preview_rejects_mismatched_stock_before_submission() {
+        run_preview_child("print_preview::tests::imposed_preview_rejects_mismatched_stock_before_submission", PreviewTest::RejectMismatchedStock);
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one four-up synthetic sheet to Microsoft Print to PDF"]
+    fn four_up_preview_saves_one_sheet_through_microsoft_print_to_pdf() {
+        run_preview_child("print_preview::tests::four_up_preview_saves_one_sheet_through_microsoft_print_to_pdf", PreviewTest::SaveFourUp);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PreviewTest { Navigate, ApproveOneUp, SaveOneUp, ApproveTwoUp, SaveTwoUp, SaveFourUp, RejectMismatchedStock }
+
+    fn run_preview_child(test: &str, action: PreviewTest) {
         if env::var_os(CHILD).is_some() {
             use std::ffi::c_void;
             use windows::Win32::Foundation::HANDLE;
@@ -724,7 +837,9 @@ mod tests {
             assert!(!desktop.is_invalid());
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
             // Keep the handle until child exit, when WinRT can no longer hold desktop references.
-            if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
+            if action != PreviewTest::Navigate {
+                exercise_native_print_dialog(action);
+            } else if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
                 let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
                 for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
                     for format in ["hwp", "hwpx"] {
@@ -742,7 +857,7 @@ mod tests {
             return;
         }
         let mut child = TestChild(Command::new(env::current_exe().unwrap())
-            .args(["--exact", UI_TEST, "--ignored", "--nocapture"])
+            .args(["--exact", test, "--ignored", "--nocapture"])
             .env(CHILD, "1").spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(50);
         loop {
@@ -752,6 +867,201 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "the print preview child timed out");
             thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    struct NativePrintDriver {
+        start: Instant,
+        preview: Cell<Option<HWND>>,
+        mode: NUpMode,
+        stock: OutputSheet,
+        phase: Cell<u8>,
+    }
+
+    fn exercise_native_print_dialog(action: PreviewTest) {
+        let owner = Owner(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Native print approval test"),
+                WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
+        }.unwrap());
+        let mode = match action {
+            PreviewTest::SaveFourUp => NUpMode::Four,
+            PreviewTest::ApproveTwoUp | PreviewTest::SaveTwoUp | PreviewTest::RejectMismatchedStock => NUpMode::Two,
+            _ => NUpMode::One,
+        };
+        let stock = if action == PreviewTest::RejectMismatchedStock { OutputSheet::LetterLandscape } else { OutputSheet::A4Portrait };
+        let driver = NativePrintDriver { start: Instant::now(), preview: Cell::new(None), mode, stock, phase: Cell::new(0) };
+        unsafe {
+            SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
+            assert_ne!(SetTimer(Some(owner.0), DRIVER_TIMER, 25, Some(drive_native_print)), 0);
+        }
+        let document_pages = if mode == NUpMode::Four { vec![4, 2, 1, 0] } else { vec![4, 2] };
+        let pdf = synthetic_color_pdf(mode == NUpMode::Four);
+        let result = show_print_preview(owner.0, pdf.clone(), document_pages.clone());
+        unsafe {
+            let _ = KillTimer(Some(owner.0), DRIVER_TIMER);
+            SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
+        }
+        assert_eq!(driver.phase.get(), 5, "native print dialog did not finish");
+        let (approved_pdf, settings, layout) = result.unwrap().expect("native Print action returned no approval");
+        assert_eq!(settings.device_name_for_test(), "Microsoft Print to PDF");
+        assert_eq!(settings.pages(), if mode == NUpMode::One { 0..2 } else { 0..1 });
+        assert_eq!(approved_pdf.as_slice(), pdf.as_slice());
+        assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
+        println!("approved virtual device and unchanged PDF: sheets {:?}, zero-based document order {document_pages:?}", settings.pages());
+        if mode != NUpMode::One {
+            assert!(layout.mode == mode && layout.stock == stock && layout.margin == OutputMargin::HalfInch);
+            assert!(layout.compose_selected_sheets(&approved_pdf, 1..2).is_err());
+            let (sheets, stock) = layout.compose_selected_sheets(&approved_pdf, settings.pages()).unwrap().unwrap();
+            let size = layout.stock.size();
+            assert_eq!(stock, (size.width, size.height));
+            let bounds = PageRect { x: 0.0, y: 0.0, width: size.width.into(), height: size.height.into() };
+            let grid = preview_sheet_layout(bounds, layout.mode, layout.stock, layout.margin).unwrap();
+            let mut rendered = 0;
+            crate::print_raster::render_pages(&sheets, 0..1, 96, |page| {
+                assert_eq!((page.width, page.height), if layout.stock == OutputSheet::A4Portrait { (794, 1123) } else { (1056, 816) });
+                let colors = [
+                    (0, 240.0, 480.0, [0, 0, 255]), (1, 480.0, 240.0, [255, 0, 0]),
+                    (2, 240.0, 480.0, [0, 255, 0]), (3, 480.0, 240.0, [0, 255, 255]),
+                ];
+                for (slot, width, height, color) in colors.into_iter().take(mode.pages_per_sheet() as usize) {
+                    let placement = grid.place_page(slot, NUpPage { page_index: slot as u32, size: NUpSize { width, height } }).unwrap();
+                    let rect = placement.target;
+                    let x = (rect.x + rect.width / 2.0) as usize;
+                    let y = (rect.y + rect.height / 2.0) as usize;
+                    let at = y * page.stride + x * 4;
+                    assert_eq!(&page.bgrx[at..at + 3], &color);
+                }
+                rendered += 1;
+                ControlFlow::Continue(())
+            }).unwrap();
+            assert_eq!(rendered, 1);
+        }
+        if matches!(action, PreviewTest::SaveOneUp | PreviewTest::SaveTwoUp | PreviewTest::SaveFourUp | PreviewTest::RejectMismatchedStock) {
+            save_virtual_print_output(approved_pdf, settings, layout, action == PreviewTest::RejectMismatchedStock);
+        }
+    }
+
+    fn save_virtual_print_output(
+        pdf: Arc<Vec<u8>>, settings: PrintSettings, layout: ApprovedPreviewLayout, mismatch: bool,
+    ) {
+        let directory = std::path::PathBuf::from(env::var_os("JUEONY_NR07_VIRTUAL_PRINT_OUTPUT")
+            .expect("supply a new, empty verification directory"));
+        assert!(directory.is_absolute());
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let output = directory.join("microsoft-print-to-pdf.pdf");
+        let count = settings.pages().len() as u32;
+        let worker = crate::print_workflow::start_virtual_preview_output_for_test(pdf, settings, layout,
+            format!("Jueony NR-07 synthetic {}", std::process::id()), output.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline, "virtual printer worker did not finish");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let result = worker.join().unwrap();
+        if mismatch {
+            assert!(matches!(result, Err(crate::print_workflow::PrintWorkflowError::PreviewLayout(message))
+                if message == "프린터의 용지 크기와 방향을 미리보기와 같게 설정하세요."));
+            assert!(!output.exists());
+            println!("mismatched preview stock rejected before starting a GDI job");
+            return;
+        }
+        let queued = result.unwrap();
+        assert_eq!((queued.pages, queued.sheets, queued.clipped_pages), (count, count, 0));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if std::fs::read(&output).is_ok_and(|bytes| bytes.starts_with(b"%PDF-") && bytes.trim_ascii_end().ends_with(b"%%EOF")) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "virtual printer did not finish writing its PDF");
+            thread::sleep(Duration::from_millis(25));
+        }
+        println!("saved virtual job {}: {} pages, {} sheets, {} clipped", queued.id, queued.pages, queued.sheets, queued.clipped_pages);
+    }
+
+    unsafe extern "system" fn drive_native_print(owner: HWND, _: u32, timer: usize, _: u32) {
+        use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, IDCANCEL, IDOK, PostMessageW};
+        let pointer = unsafe { GetWindowLongPtrW(owner, GWLP_USERDATA) } as *const NativePrintDriver;
+        let Some(driver) = (unsafe { pointer.as_ref() }) else { return; };
+        let popup = |parent| unsafe { GetWindow(parent, GW_ENABLEDPOPUP) }.ok()
+            .filter(|&window| window != parent && unsafe { GetWindow(window, GW_OWNER) }.ok() == Some(parent));
+        let click = |button| unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }.is_ok();
+        let preview = driver.preview.get().or_else(|| {
+            let window = popup(owner).filter(|&window| control(window, PRINT_PREVIEW).is_ok())?;
+            driver.preview.set(Some(window));
+            Some(window)
+        });
+        if driver.start.elapsed() >= Duration::from_secs(20) {
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            if let Some(preview) = preview {
+                if let Some(native) = popup(preview) {
+                    let _ = unsafe { PostMessageW(Some(native), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+                let _ = unsafe { PostMessageW(Some(preview), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            } else {
+                unsafe { PostQuitMessage(1) };
+            }
+            return;
+        }
+        let Some(preview) = preview else { return; };
+        let phase = driver.phase.get();
+        if matches!(phase, 1 | 4) {
+            let Some(native) = popup(preview) else { return; };
+            if unsafe { IsWindowEnabled(preview) }.as_bool()
+                || unsafe { GetDlgItem(Some(native), IDCANCEL.0) }.is_err()
+                || unsafe { GetDlgItem(Some(native), IDOK.0) }.is_err()
+            {
+                return;
+            }
+            let id = if phase == 1 { IDCANCEL } else { IDOK };
+            if unsafe { GetDlgItem(Some(native), id.0) }.is_ok_and(click) {
+                driver.phase.set(phase + 1);
+                println!("clicked native PrintDlgExW {}", if phase == 1 { "Cancel" } else { "Print" });
+            }
+            return;
+        }
+        if phase == 5 || !unsafe { IsWindowEnabled(preview) }.as_bool() { return; }
+        let pointer = (unsafe { GetWindowLongPtrW(preview, STATE) }) as *const PreviewState;
+        let Some(state) = (unsafe { pointer.as_ref() }) else { return; };
+        if phase == 2 {
+            if state.approved_print.borrow().is_some() {
+                send_command(preview, CLOSE);
+            } else if control(preview, match driver.mode { NUpMode::One => NEXT, NUpMode::Two => TWO_UP, NUpMode::Four => FOUR_UP }).is_ok_and(click) {
+                driver.phase.set(3);
+            }
+            return;
+        }
+        if phase == 3 && driver.mode != NUpMode::One && state.painted.get() == Some(0) {
+            if state.stock.get() != driver.stock {
+                if let Some((id, _)) = STOCKS.iter().find(|(_, stock)| *stock == driver.stock) {
+                    let _ = control(preview, *id).is_ok_and(click);
+                }
+                return;
+            }
+            if state.margin.get() != OutputMargin::HalfInch {
+                let _ = control(preview, MARGIN_FIRST + 1).is_ok_and(click);
+                return;
+            }
+        }
+        let (offset, expected) = if phase == 0 {
+            (0, if driver.mode == NUpMode::Four { "문서 5쪽 (1/4)" } else { "문서 5쪽 (1/2)" })
+        } else if driver.mode == NUpMode::Four {
+            (0, "A4 세로 · 4쪽 모아 보기 · 1/1장 · 문서 5, 3, 2, 1쪽")
+        } else if driver.mode == NUpMode::Two {
+            (0, if driver.stock == OutputSheet::A4Portrait {
+                "A4 세로 · 2쪽 모아 보기 · 1/1장 · 문서 5, 3쪽"
+            } else { "Letter 가로 · 2쪽 모아 보기 · 1/1장 · 문서 5, 3쪽" })
+        } else {
+            (1, "문서 3쪽 (2/2)")
+        };
+        if state.painted.get() != Some(offset) { return; }
+        let mut label = [0; 64];
+        let len = unsafe { GetDlgItemTextW(preview, i32::from(PAGE_LABEL), &mut label) } as usize;
+        if label.get(..len).is_some_and(|actual| actual.iter().copied().eq(expected.encode_utf16()))
+            && control(preview, PRINT_PREVIEW).is_ok_and(|button| {
+                unsafe { IsWindowEnabled(button) }.as_bool() && click(button)
+            })
+        {
+            driver.phase.set(phase + 1);
         }
     }
 
@@ -902,6 +1212,7 @@ mod tests {
             send_command(dialog, SAVE_COPY);
             driver.phase.set(phase);
             if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some()
+                || crate::file_dialog::modal_test::take_hook_failure().is_some()
                 || path.exists() || state.export.borrow().is_some()
                 || state.stock.get() != OutputSheet::LetterLandscape
                 || state.margin.get() != OutputMargin::HalfInch
@@ -917,7 +1228,9 @@ mod tests {
             driver.phase.set(u8::MAX);
             send_command(dialog, SAVE_COPY);
             driver.phase.set(phase);
-            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some() || state.export.borrow().is_none() {
+            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some() || state.export.borrow().is_none()
+                || crate::file_dialog::modal_test::take_hook_failure().is_some()
+            {
                 return Err("accepted PDF copy did not start an export");
             }
             driver.saved_copy.replace(Some(scratch));
@@ -940,16 +1253,28 @@ mod tests {
     }
 
     fn synthetic_pdf() -> Vec<u8> {
-        let red = "1 0 0 rg 0 0 180 360 re f\n";
-        let blue = "0 0 1 rg 0 0 360 180 re f\n";
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".into(),
-            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".into(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 360] /Resources << >> /Contents 5 0 R >>".into(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 180] /Resources << >> /Contents 6 0 R >>".into(),
-            format!("<< /Length {} >>\nstream\n{red}endstream", red.len()),
-            format!("<< /Length {} >>\nstream\n{blue}endstream", blue.len()),
+        synthetic_color_pdf(false)
+    }
+
+    fn synthetic_color_pdf(four: bool) -> Vec<u8> {
+        let pages = [
+            (180, 360, "1 0 0"), (360, 180, "0 0 1"),
+            (180, 360, "0 1 0"), (360, 180, "1 1 0"),
         ];
+        let pages = &pages[..if four { 4 } else { 2 }];
+        let kids = (3..3 + pages.len()).map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ");
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", pages.len()),
+        ];
+        for (index, &(width, height, _)) in pages.iter().enumerate() {
+            let stream = 3 + pages.len() + index;
+            objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << >> /Contents {stream} 0 R >>"));
+        }
+        for &(width, height, color) in pages {
+            let fill = format!("{color} rg 0 0 {width} {height} re f\n");
+            objects.push(format!("<< /Length {} >>\nstream\n{fill}endstream", fill.len()));
+        }
         let mut bytes = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -957,9 +1282,10 @@ mod tests {
             write!(bytes, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
         }
         let xref = bytes.len();
-        bytes.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+        let size = offsets.len() + 1;
+        write!(bytes, "xref\n0 {size}\n0000000000 65535 f \n").unwrap();
         for offset in offsets { writeln!(bytes, "{offset:010} 00000 n ").unwrap(); }
-        write!(bytes, "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").unwrap();
+        write!(bytes, "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").unwrap();
         bytes
     }
 

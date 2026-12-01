@@ -40,6 +40,7 @@ impl fmt::Display for PolicyError {
 }
 
 pub const POLICY_PATH_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY";
+const POLICY_SHA256_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY_SHA256";
 
 /// Captures the configured path and exact bytes for later approval revalidation.
 /// An explicit override can supply a path or suppress environment lookup.
@@ -50,11 +51,41 @@ pub fn configured_policy_snapshot(
 }
 
 fn read_policy_snapshot(path: Option<OsString>) -> Result<Option<(PathBuf, [u8; 32])>, PolicyError> {
-    let Some(path) = path.map(PathBuf::from) else {
-        return Ok(None);
+    let path = path.map(PathBuf::from);
+    let Some(bytes) = read_configured_policy(path.as_deref())? else { return Ok(None) };
+    Ok(path.map(|path| (path, Sha256::digest(&bytes).into())))
+}
+
+fn read_configured_policy(path: Option<&Path>) -> Result<Option<Vec<u8>>, PolicyError> {
+    let pin = std::env::var_os(POLICY_SHA256_VARIABLE);
+    let Some(path) = path else {
+        return if pin.is_some() { Err(PolicyError::InvalidConfiguration) } else { Ok(None) };
     };
-    let bytes = read_policy_file(&path)?;
-    Ok(Some((path, Sha256::digest(&bytes).into())))
+    if !path.is_absolute() {
+        return Err(PolicyError::InvalidConfiguration);
+    }
+    let Some(pin) = pin else { return read_policy_file(path).map(Some) };
+    let expected = pin.to_str().filter(|value| {
+        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }).ok_or(PolicyError::InvalidConfiguration)?;
+    #[cfg(windows)]
+    let bytes = read_local_policy_file(path)?;
+    #[cfg(not(windows))]
+    let bytes = read_policy_file(path)?;
+    if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(expected) {
+        return Err(PolicyError::InvalidConfiguration);
+    }
+    Ok(Some(bytes))
+}
+
+#[cfg(windows)]
+fn read_local_policy_file(path: &Path) -> Result<Vec<u8>, PolicyError> {
+    let name = path.file_name().ok_or(PolicyError::InvalidConfiguration)?;
+    let parent = path.parent().ok_or(PolicyError::InvalidConfiguration)?;
+    let directory = crate::workspaces::CheckedDirectory::open_local_for_preview(parent)
+        .map_err(|_| PolicyError::Read)?;
+    let (file, _) = directory.open_regular_readonly(name).map_err(|_| PolicyError::Read)?;
+    read_policy_bytes(file)
 }
 
 fn read_policy_file(path: &Path) -> Result<Vec<u8>, PolicyError> {
@@ -76,15 +107,50 @@ pub fn check_configured_request(
     path: Option<&Path>, request: &GenerationRequest<'_>,
     includes_selected_body: bool, includes_references: bool,
 ) -> Result<(), PolicyError> {
-    let Some(path) = path else { return Ok(()) };
-    if !path.is_absolute() {
-        return Err(PolicyError::InvalidConfiguration);
-    }
-    let policy = InstitutionalPolicy::decode(&read_policy_file(path)?)?;
+    let Some(bytes) = read_configured_policy(path)? else { return Ok(()) };
+    let policy = InstitutionalPolicy::decode(&bytes)?;
     let classes = upload_classes(includes_selected_body, includes_references);
     policy.authorize(request.selection, &request.selection.destination(), &classes, request.prompt, request.consent)?;
     Ok(())
 }
+
+/// Judges `request` against the policy bytes reviewed at approval. The file is read once: the
+/// fingerprint check and the verdict use the same buffer, so a file swapped between the two
+/// steps cannot pass the check with one content and decide with another. A changed, unreadable
+/// or removed file refuses the request.
+pub fn check_reviewed_request(
+    path: &Path, reviewed: &[u8; 32], request: &GenerationRequest<'_>,
+    includes_selected_body: bool, includes_references: bool,
+) -> Result<(), PolicyError> {
+    let bytes = read_configured_policy(Some(path))?.ok_or(PolicyError::Read)?;
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if digest != *reviewed {
+        return Err(PolicyError::ApprovalRequired);
+    }
+    after_policy_read();
+    let policy = InstitutionalPolicy::decode(&bytes)?;
+    let classes = upload_classes(includes_selected_body, includes_references);
+    policy.authorize(request.selection, &request.selection.destination(), &classes, request.prompt, request.consent)?;
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once between the read and the verdict of [`check_reviewed_request`], so a test can
+    /// change the file at that point.
+    pub(crate) static AFTER_POLICY_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn after_policy_read() {
+    if let Some(hook) = AFTER_POLICY_READ.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
+}
+
+#[cfg(not(test))]
+fn after_policy_read() {}
 
 fn upload_classes(includes_selected_body: bool, includes_references: bool) -> Vec<UploadClass> {
     let mut classes = vec![UploadClass::Prompt];
@@ -169,6 +235,20 @@ impl InstitutionalPolicy {
             Some(references) => provider.generate_with_references(approved, references, key, cancellation, timeout),
             None => provider.generate(approved, key, cancellation, timeout),
         }.map_err(DispatchError::Model)
+    }
+
+    /// Validate a local policy with the runtime decoder without dispatching a request.
+    #[cfg(windows)]
+    pub fn inspect_local(path: &Path) -> Result<serde_json::Value, PolicyError> {
+        let bytes = read_local_policy_file(path)?;
+        let policy = Self::decode(&bytes)?;
+        Ok(serde_json::json!({
+            "version": 1,
+            "sha256": format!("{:x}", Sha256::digest(&bytes)),
+            "deniesAll": policy.rules.is_empty(),
+            "destinationCount": policy.rules.len(),
+            "destinationModelCount": policy.rules.values().map(|models| models.len()).sum::<usize>(),
+        }))
     }
 
     /// Reads a locally provisioned policy snapshot. An empty rules list denies all.

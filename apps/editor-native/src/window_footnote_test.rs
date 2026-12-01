@@ -7,6 +7,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_inherited_two_paragraph_test.rs"]
 mod inherited_two_paragraph_test;
+#[path = "window_cell_footnote_view_test.rs"]
+mod cell_footnote_view_test;
+#[path = "window_text_box_footnote_view_test.rs"]
+mod text_box_footnote_view_test;
 
 thread_local! {
     static DECISION: Cell<Option<bool>> = const { Cell::new(None) };
@@ -273,6 +277,7 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
             window.draw_initial_frame().unwrap();
             state.open_document_path(hwnd, path.clone());
             let enabled = || edit_menu_enabled(hwnd, MenuCommand::EditEndnote);
+            let view_enabled = || edit_menu_enabled(hwnd, MenuCommand::ViewBodyEndnote);
             let mut reader = jueony_editor_native::open();
             let source = reader.open_document(bytes).unwrap();
             let owner = reader.body_notes(source, Paragraph { section: 0, index: 0 }).unwrap()
@@ -281,20 +286,24 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
             state.preview.borrow_mut().return_from_story(marker);
             let version = state.preview.borrow().text_snapshot().unwrap().version;
             assert!(enabled(), "{ext}: visible editable owner");
+            assert!(view_enabled(), "{ext}: visible readable owner");
             assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
             assert!(!enabled(), "{ext}: hidden marker");
+            assert!(!view_enabled(), "{ext}: hidden marker");
             state.preview.borrow_mut().return_from_story(marker);
             assert!(enabled());
 
             let note_tab = state.active_document_tab().unwrap();
             assert!(state.create_document_tab(hwnd, None));
             assert!(!enabled(), "{ext}: unrelated blank tab");
+            assert!(!view_enabled(), "{ext}: unrelated blank tab");
             state.cycle_document_tab(hwnd, true);
             assert_eq!(state.active_document_tab(), Some(note_tab));
             assert!(enabled());
 
             policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
             assert!(!enabled(), "{ext}: protected owner");
+            assert!(view_enabled(), "{ext}: protected owner remains readable");
             unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditEndnote as usize)), None); }
             assert!(state.preview.borrow().notice().unwrap().contains("보호된 문서"));
             assert!(state.preview.borrow().is_current_version(version));
@@ -2287,8 +2296,29 @@ fn g099_root_four_paragraph_footnote_selection_restarts_in_both_formats() {
     );
 }
 
+const EXTENDED_FOOTNOTE_ROOT: &str = "JUEONY_G099_EXTENDED_FOOTNOTE_RESTART_ROOT";
+const EXTENDED_FOOTNOTE_PREFIX: &str = "g099-extended-footnote-";
+const EXTENDED_FOOTNOTE_PROBE: &str = "window::window_footnote_test::g099_extended_footnote_restart_probe";
+
+#[test]
+#[ignore = "run with both sealed five-paragraph G099 fixtures"]
+fn g099_extended_footnote_selection_restarts_in_both_formats() {
+    window_tabs_test::on_ignored_worker_desktop("g099_extended_footnote_selection_restarts_in_both_formats", || {
+        run_g099_footnote_selection_restart(5, EXTENDED_FOOTNOTE_ROOT, EXTENDED_FOOTNOTE_PREFIX, EXTENDED_FOOTNOTE_PROBE);
+    });
+}
+
+#[test]
+fn g099_extended_footnote_restart_probe() {
+    if std::env::var_os(EXTENDED_FOOTNOTE_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(EXTENDED_FOOTNOTE_PROBE, || {
+        run_g099_footnote_restart_child(5, EXTENDED_FOOTNOTE_ROOT, EXTENDED_FOOTNOTE_PREFIX);
+    });
+}
+
 fn run_g099_footnote_selection_restart(lines: u8, child_root: &str, prefix: &str, probe: &str) {
-    let variable = if lines == 4 { "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_FIXTURES" }
+    let variable = if lines == 5 { "JUEONY_G099_EXTENDED_FOOTNOTE_FIXTURES" }
+        else if lines == 4 { "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_FIXTURES" }
         else { "JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES" };
     let fixtures = PathBuf::from(std::env::var_os(variable).unwrap());
     let root = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
@@ -2351,6 +2381,7 @@ fn g099_footnote_restart_case(lines: u8) -> (&'static str, (usize, usize)) {
         2 => ("two", (11, 3)),
         3 => ("three", (16, 3)),
         4 => ("four", (24, 3)),
+        5 => ("five", (35, 3)),
         _ => panic!("unsupported synthetic note paragraph count"),
     }
 }

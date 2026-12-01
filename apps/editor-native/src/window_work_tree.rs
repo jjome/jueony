@@ -70,6 +70,27 @@ impl WindowState {
                 let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
                 return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
             }
+            protection_popup::Action::OpenNewTab => {
+                let identity = identity.ok_or("새 탭에서 열 작업 문서를 선택하세요.")?;
+                let fresh = session()?.ok_or("업무가 바뀌었습니다.")?;
+                let current = fresh.store();
+                if current.state().active_workspace() != Some(workspace.id())
+                    || current.state().revision() != store.state().revision()
+                {
+                    return Err("업무가 바뀌었습니다.".into());
+                }
+                let file = self.selected_work_document(current, token, &path, identity)?;
+                if self.active_document_tab().is_none() {
+                    return Err("문서 탭을 사용할 수 없습니다.".into());
+                }
+                self.create_document_tab(owner, Some(file.path().to_owned()));
+                return Ok(());
+            }
+            action @ (protection_popup::Action::Duplicate | protection_popup::Action::CopyToFolder) => {
+                let identity = identity.ok_or("사본을 만들 작업 문서를 선택하세요.")?;
+                let choose_folder = matches!(action, protection_popup::Action::CopyToFolder);
+                return self.duplicate_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity, choose_folder);
+            }
             protection_popup::Action::Move => {
                 let identity = identity.ok_or("이동할 작업 문서를 선택하세요.")?;
                 return self.move_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
@@ -140,7 +161,7 @@ impl WindowState {
         &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
         path: FolderRelativePath, identity: LinkedFileIdentity,
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let Some(target) = crate::folder_picker::pick_work_move_destination(owner)? else { return Ok(()) };
+        let Some(target) = crate::folder_picker::pick_work_destination(owner, windows::core::w!("작업 문서를 이동할 폴더 선택"))? else { return Ok(()) };
         if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
         let mut session = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
         let store = session.store_mut();
@@ -176,6 +197,41 @@ impl WindowState {
         let held = file.ok_or("선택한 작업 문서가 바뀌었습니다.")?;
         if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
         Ok(held)
+    }
+
+    fn duplicate_work_tree_document(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        path: FolderRelativePath, identity: LinkedFileIdentity, choose_folder: bool,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let destination = if choose_folder {
+            let Some(directory) = crate::folder_picker::pick_work_destination(owner, windows::core::w!("저장본 사본을 만들 작업 폴더 선택"))?
+                else { return Ok(()) };
+            if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()) }
+            let session = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+            let store = session.store();
+            if store.state().active_workspace() != Some(workspace) || store.state().revision() != revision {
+                return Err("업무가 바뀌었습니다.".into());
+            }
+            Some(store.resolve_work_root_save_parent(workspace, &directory)
+                .map_err(|_| "현재 업무 작업 폴더 안의 실제 폴더를 선택하세요.")?)
+        } else {
+            None
+        };
+        let name = path.as_path().file_name().and_then(|name| name.to_str()).ok_or("문서 이름을 읽을 수 없습니다.")?;
+        let Some(new_name) = crate::story_dialog::edit_single_line(
+            owner, "작업 문서 저장본 사본 만들기", "사본 이름 (확장자 포함)", name,
+        )? else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()); }
+        let mut fresh = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = fresh.store_mut();
+        let held = self.selected_work_document(store, token, &path, identity)?;
+        let target = store.duplicate_work_document_to(workspace, revision, &path, &held, &new_name, destination.as_ref())?;
+        drop(held);
+        let selected = self.chat_pane.work_tree.borrow().as_ref()
+            .is_some_and(|tree| tree.reload_select_file(store, &target).is_ok());
+        self.set_notice(owner, if selected { "저장본 사본을 만들었습니다." }
+            else { "저장본 사본을 만들었습니다. 작업 목록을 새로 고치세요." });
+        Ok(())
     }
 
     fn rename_work_tree_document(
@@ -243,6 +299,28 @@ impl WindowState {
             store.commit_document_rename(prepared)?;
         }
         Ok(())
+    }
+
+    pub(in crate::window) fn refresh_work_tree_from_menu(&self, owner: HWND) {
+        if !self.begin_file_prompt(owner) { return; }
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let tree = self.chat_pane.work_tree.borrow();
+            let tree = tree.as_ref().ok_or("업무 패널을 먼저 여세요.")?;
+            match WorkspaceSession::existing(workspace_session_fixture()) {
+                Ok(Some(session)) => tree.reload(session.store())?,
+                Ok(None) => tree.clear(),
+                Err(error) => {
+                    tree.clear();
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })();
+        self.end_file_prompt(owner);
+        match result {
+            Ok(()) => self.set_notice(owner, "작업 문서 목록을 새로 고쳤습니다."),
+            Err(error) => self.set_notice(owner, error.to_string()),
+        }
     }
 
     pub(super) fn reload_work_document_tree(&self, session: Option<&WorkspaceSession>) {
@@ -633,6 +711,93 @@ mod tests {
             SetDlgItemTextW(dialog, 610, PCWSTR(value.as_ptr())).unwrap();
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
         }
+    }
+
+    #[test]
+    fn nr24_copy_saved_document_to_folder_preserves_dirty_source() {
+        window_tabs_test::on_worker_desktop("nr24_copy_saved_document_to_folder", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&profile).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            let root = scratch.path().join("work");
+            let dest = root.join("사본");
+            std::fs::create_dir_all(&dest).unwrap();
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.enable_document_tabs(owner).unwrap();
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            state.toggle_workspace_pane(owner);
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let name = format!("원본.{ext}");
+                let copy_name = format!("배포본.{ext}");
+                let source = FolderRelativePath::parse(Path::new(&name)).unwrap();
+                let prior = root.join(&name);
+                let published = dest.join(&copy_name);
+                let bytes = editor.encode_document(blank, format).unwrap();
+                std::fs::write(&prior, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(prior.clone())));
+                state.preview.borrow_mut().committed_unit('한' as u16);
+                let dirty_version = state.preview.borrow().text_snapshot().unwrap().version;
+                let select = || state.chat_pane.work_tree.borrow().as_ref().unwrap().protection_row(&store).unwrap().unwrap();
+                state.chat_pane.work_tree.borrow().as_ref().unwrap().reload_select_file(&store, &source).unwrap();
+                let run = |folder: &Path, cancel_picker: bool, name_reply: Option<bool>| {
+                    let (token, path, _, held) = select();
+                    let identity = held.unwrap().identity().unwrap();
+                    let timer = name_reply.map(|cancel| {
+                        RENAME_REPLY.set(Some(RenameReply { name: copy_name.clone(), protect: None, cancel, attempts: 0 }));
+                        let timer = unsafe { SetTimer(Some(owner), 177, 25, Some(answer_rename)) };
+                        assert_ne!(timer, 0);
+                        timer
+                    });
+                    crate::folder_picker::MOVE_DESTINATION.set(Some((folder.to_owned(), cancel_picker)));
+                    let result = state.duplicate_work_tree_document(owner, token, workspace, store.state().revision(), path, identity, true);
+                    if let Some(timer) = timer {
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert!(RENAME_REPLY.take().is_none(), "{result:?}");
+                    }
+                    assert!(crate::folder_picker::MOVE_DESTINATION.take().is_none());
+                    result
+                };
+                if format == DocumentFormat::Hwp {
+                    run(&dest, true, None).unwrap();
+                    assert!(run(scratch.path(), false, None).is_err());
+                    run(&dest, false, Some(true)).unwrap();
+                    assert!(!published.exists());
+                    std::fs::write(&published, b"occupied").unwrap();
+                    assert!(run(&dest, false, Some(false)).is_err());
+                    assert_eq!(std::fs::read(&published).unwrap(), b"occupied");
+                    std::fs::remove_file(&published).unwrap();
+                    let configured = store.state().workspace(workspace).unwrap().work_root().unwrap();
+                    let policy = WorkspaceMutations::for_workspace(configured, &profile, workspace).unwrap();
+                    let folder = FolderRelativePath::parse(Path::new("사본")).unwrap();
+                    policy.protect_directory(&folder, true).unwrap();
+                    assert!(run(&dest, false, Some(false)).is_err());
+                    assert!(!published.exists());
+                    policy.protect_directory(&folder, false).unwrap();
+                }
+                run(&dest, false, Some(false)).unwrap();
+                assert_eq!(select().1.as_path(), Path::new("사본").join(&copy_name));
+                assert_eq!(std::fs::read(&published).unwrap(), bytes);
+                assert_eq!(std::fs::read(&prior).unwrap(), bytes);
+                let preview = state.preview.borrow();
+                assert!(preview.has_unsaved_changes());
+                let bound_source = preview.file_path().expect("the dirty tab must stay bound to its source");
+                assert_eq!(bound_source.canonicalize().unwrap(), prior.canonicalize().unwrap());
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.version, dirty_version);
+                assert_eq!(snapshot.text, "한");
+            }
+            drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        });
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::activity_record::{ActivityRecord, MAX_ACTIVITY_PER_THREAD};
+use super::activity_record::{AgentRunActivity, MAX_AGENT_RUNS_PER_THREAD};
 use super::work_root::WorkspaceRoot;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -67,10 +68,15 @@ pub struct ChatThread {
     activity: Vec<ActivityRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_settings: Option<ChatModelSettings>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    agent_runs: Vec<AgentRunActivity>,
 }
 
 impl ChatThread {
     pub fn activity(&self) -> &[ActivityRecord] { &self.activity }
+
+    /// N031 agent runs the user chose to record in this chat, oldest first.
+    pub fn agent_runs(&self) -> &[AgentRunActivity] { &self.agent_runs }
 
     pub fn id(&self) -> ThreadId {
         self.id
@@ -270,6 +276,34 @@ impl WorkspaceState {
         self.workspaces.iter().any(|workspace| workspace.threads.iter().any(|thread| !thread.activity.is_empty()))
     }
 
+    pub(super) fn has_agent_runs(&self) -> bool {
+        self.workspaces.iter().any(|workspace| workspace.threads.iter().any(|thread| !thread.agent_runs.is_empty()))
+    }
+
+    pub(super) fn append_agent_run(
+        &mut self, workspace: WorkspaceId, thread: ThreadId, entry: AgentRunActivity,
+    ) -> Result<WorkspaceChange, WorkspaceError> {
+        if !entry.is_valid() {
+            return Err(WorkspaceError::InvalidActivity);
+        }
+        if self.active_workspace != Some(workspace) {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        let workspace = self.workspace_mut(workspace)?;
+        if workspace.active_thread != thread {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        let thread = find_thread(workspace, thread)?;
+        if let Some(previous) = thread.agent_runs.iter().find(|stored| stored.run == entry.run) {
+            return if previous == &entry { Ok(WorkspaceChange::Unchanged) } else { Err(WorkspaceError::ActivityConflict) };
+        }
+        if thread.agent_runs.len() >= MAX_AGENT_RUNS_PER_THREAD {
+            return Err(WorkspaceError::LimitReached);
+        }
+        thread.agent_runs.push(entry);
+        Ok(WorkspaceChange::Updated)
+    }
+
     pub(super) fn append_activity(
         &mut self, workspace: WorkspaceId, thread: ThreadId, record: ActivityRecord,
     ) -> Result<WorkspaceChange, WorkspaceError> {
@@ -347,7 +381,7 @@ impl WorkspaceState {
             return Err(WorkspaceError::LimitReached);
         }
         let id = FolderId(self.reserve_ids(1)?);
-        self.workspace_mut(workspace)?.linked_folders.push(LinkedFolder { id, directory });
+        self.workspace_mut(workspace)?.linked_folders.push(LinkedFolder { id, directory, display_name: None });
         Ok(id)
     }
 
@@ -366,6 +400,19 @@ impl WorkspaceState {
         let root = roots.iter_mut().find(|root| root.id() == folder).ok_or(WorkspaceError::FolderNotInWorkspace)?;
         root.directory = directory;
         Ok(())
+    }
+
+    pub(super) fn rename_folder_display(
+        &mut self, workspace: WorkspaceId, id: FolderId, name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let name = name.trim();
+        let name = if name.is_empty() { None } else { Some(checked_name(name)?.to_owned()) };
+        let root = self.workspace_mut(workspace)?.linked_folders.iter_mut()
+            .find(|root| root.id() == id).ok_or(WorkspaceError::FolderNotInWorkspace)?;
+        if root.display_name == name { return Ok(false); }
+        root.display_name = name;
+        Ok(true)
     }
 
     pub(super) fn attach_reference_file(
@@ -388,6 +435,18 @@ impl WorkspaceState {
         let index = files.iter().position(|file| file.id() == id).ok_or(WorkspaceError::ReferenceFileNotInWorkspace)?;
         files.remove(index);
         Ok(())
+    }
+
+    pub(super) fn rename_reference_file(
+        &mut self, workspace: WorkspaceId, id: LinkedFileId, name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let name = checked_name(name.trim())?;
+        let file = self.workspace_mut(workspace)?.linked_reference_files.iter_mut()
+            .find(|file| file.id() == id).ok_or(WorkspaceError::ReferenceFileNotInWorkspace)?;
+        if file.display_name == name { return Ok(false); }
+        file.display_name = name.to_owned();
+        Ok(true)
     }
 
     pub(super) fn relink_reference_file(
@@ -416,7 +475,7 @@ impl WorkspaceState {
             id: workspace,
             name: name.to_owned(),
             active_thread: thread,
-            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None }],
+            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None, agent_runs: Vec::new() }],
             linked_folders: Vec::new(),
             linked_reference_files: Vec::new(),
             work_root: None,
@@ -434,7 +493,7 @@ impl WorkspaceState {
         }
         let id = ThreadId(self.reserve_ids(1)?);
         let workspace = self.workspace_mut(workspace)?;
-        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None });
+        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new(), activity: Vec::new(), model_settings: None, agent_runs: Vec::new() });
         workspace.active_thread = id;
         Ok(WorkspaceChange::ThreadCreated(id))
     }
@@ -471,10 +530,13 @@ impl WorkspaceState {
                 && workspace.threads.iter().any(|thread| thread.id == workspace.active_thread)
                 && workspace.threads.iter().all(|thread| {
                     let mut activity_ids = HashSet::new();
+                    let mut agent_run_ids = HashSet::new();
                     add_id(thread.id.0)
                         && checked_name(&thread.title).is_ok()
                         && thread.activity.len() <= MAX_ACTIVITY_PER_THREAD
                         && thread.activity.iter().all(|entry| entry.is_valid() && activity_ids.insert(entry.run))
+                        && thread.agent_runs.len() <= MAX_AGENT_RUNS_PER_THREAD
+                        && thread.agent_runs.iter().all(|entry| entry.is_valid() && agent_run_ids.insert(entry.run))
                         && thread.messages.len() <= MAX_MESSAGES_PER_THREAD
                         && thread.messages.iter().all(|message| valid_message(&message.text))
                         && thread.model_settings.as_ref().is_none_or(|settings| settings.belongs_to(workspace.id, thread.id))
@@ -484,6 +546,7 @@ impl WorkspaceState {
                         .filter_map(Workspace::work_root).all(|other| !root.overlaps(other)))
                 && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
                 && workspace.linked_folders.iter().all(|folder| {
+                    if folder.display_name().is_some_and(|name| checked_name(name).is_err()) { return false; }
                     add_id(folder.id().0) && folder.is_valid() && paths.insert(folder.directory())
                 })
                 && workspace.linked_reference_files.len() <= MAX_LINKED_FILES

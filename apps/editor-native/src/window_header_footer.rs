@@ -1,0 +1,146 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let captured = self.preview.borrow().header_footer_for_edit(kind);
+        let (version, address, original) = match captured {
+            Ok(Some(captured)) => captured,
+            Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Err(DocumentError::Unsupported) if self.view_two_paragraph_header_footer(hwnd, kind) => return,
+            Err(DocumentError::Unsupported) if self.view_paragraph_header_footer(hwnd, kind) => return,
+            Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
+        };
+        let owner = self.preview.borrow().story_view_owner();
+        let restored = self.restored_story_selection(address);
+        let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
+            restored.map(|selection| (selection.anchor, selection.focus))) {
+            Ok(result) => result,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let current = self.preview.borrow();
+        let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
+            && current.header_footer_for_edit(kind).ok().flatten().is_some_and(|(found_version, found_owner, found_text)| {
+                found_version == version && found_owner == address && found_text == original
+            });
+        drop(current);
+        if !same_target {
+            return self.set_notice(hwnd, "머리말·꼬리말 편집 대상이 변경되었습니다.");
+        }
+        let restored = restored.filter(|selection| self.restored_story_selection(address) == Some(*selection));
+        if edited.as_ref() == Some(&original) {
+            if let Some(range) = range {
+                self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
+            }
+        }
+        let result = edited.as_ref().map(|edited| {
+            self.preview.borrow_mut().apply_header_footer_text(version, address, &original, edited)
+        }).unwrap_or(Ok(false));
+        if let Some(selection) = restored {
+            if result.is_ok() {
+                self.preview.borrow_mut().return_from_story(selection.body_return);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+            }
+        }
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 변경을 적용할 수 없습니다."),
+        }
+    }
+
+    pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_target();
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let question: Vec<_> = format!("현재 구역의 모든 쪽에 적용할 빈 {name}을 만들까요?").encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 만들기"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        if !confirmed { return; }
+        let created = self.preview.borrow_mut().create_header_footer(target, kind);
+        match created {
+            Ok(()) => {
+                self.set_notice(hwnd, format!("{name}을 만들었습니다. 편집 메뉴에서 내용을 입력할 수 있습니다."));
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
+            Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
+        }
+    }
+
+    pub(super) fn format_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, format: StoryFormat) {
+        let (action, already) = match format {
+            StoryFormat::Center => ("가운데 정렬할까요?", "이미 가운데 정렬되어 있습니다."),
+            StoryFormat::Bold => ("굵게 표시할까요?", "이미 굵게 표시되어 있습니다."),
+        };
+        let target = self.preview.borrow().header_footer_for_format(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "현재 쪽에는 서식을 적용할 단순 머리말 또는 꼬리말이 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 {action} 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 서식"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = match format {
+            StoryFormat::Center => self.preview.borrow_mut().center_header_footer(target),
+            StoryFormat::Bold => self.preview.borrow_mut().bold_header_footer(target),
+        };
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, already),
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 서식을 적용할 수 없습니다."),
+        }
+    }
+
+    pub(super) fn delete_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_for_deletion(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "삭제하려면 정의가 있는 구역의 쪽을 표시하세요. 상속된 머리말·꼬리말은 이 위치에서 삭제할 수 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 정의를 삭제할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_header_footer(target);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 정의를 삭제할 수 없습니다."),
+        }
+    }
+}

@@ -293,6 +293,24 @@ fn g088_middle_section_paper_recording_preserves_both_neighbors() {
         let undo = editor.undo(updated).unwrap();
         assert_eq!(editor.encode_document(undo, format).unwrap(), original_bytes);
         assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
+        let mut remap = open();
+        let version = remap.open_file(twin.clone()).unwrap();
+        assert!(matches!(recipe.preview_section_paper_at_selected_section(&remap, version, 2),
+            Err(ReplayError::ChangedSectionPageSetup)));
+        let (recorded, selected) = recipe.preview_section_paper_at_selected_section(&remap, version, 0).unwrap();
+        assert_eq!((recorded, selected.review().section), (1, 0));
+        let applied = selected.approve().apply(&mut remap, version).unwrap();
+        let bytes_after = remap.encode_document(applied, format).unwrap();
+        let reopened = remap.open_document(&bytes_after).unwrap();
+        let new_setup = [0, 1, 2].map(|index| remap.section_page_setup(reopened, index).unwrap());
+        assert_eq!(new_setup, [after, before[1], before[2]]);
+        let remapped_pages = remap.page_layout(reopened, 0..3).unwrap();
+        assert_eq!(remapped_pages.total_pages, 3);
+        for neighbor in [1, 2] {
+            assert_eq!(remapped_pages.pages[neighbor], original_pages.pages[neighbor]);
+        }
+        let undone = remap.undo(applied).unwrap();
+        assert_eq!(remap.encode_document(undone, format).unwrap(), original_bytes);
         assert_eq!(std::fs::read(twin).unwrap(), bytes);
         assert_eq!(std::fs::read(source).unwrap(), bytes);
         assert_eq!(std::fs::read(path).unwrap(), recording);

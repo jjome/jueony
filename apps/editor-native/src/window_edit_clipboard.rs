@@ -1,0 +1,55 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn run_edit_key(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
+        if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                edit(&mut preview);
+                #[cfg(test)]
+                preview.test_log_wrapped_line_end("after-key-before-tsf-sync");
+                self.sync_active_tsf(&mut preview);
+                #[cfg(test)]
+                preview.test_log_wrapped_line_end("after-tsf-sync");
+                invalidate(hwnd);
+            }
+        }
+    }
+
+    pub(super) fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
+        if command != ClipboardCommand::Cut && self.cell_view_active()
+            && !(command == ClipboardCommand::Copy && self.preview.borrow().selected_whole_table_for_copy().is_some())
+        {
+            return;
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if command == ClipboardCommand::Paste {
+            if let Some(text) = self.scripted_paste.get() {
+                self.run_edit_key(hwnd, |preview| {
+                    preview.clipboard(command, &mut body_span_paste_test::ScriptedClipboard(text));
+                });
+                return;
+            }
+        }
+        self.run_edit_key(hwnd, |preview| {
+            let tab = self.active_document_tab();
+            preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
+        });
+    }
+
+    pub(super) fn select_all_body(&self, hwnd: HWND) {
+        if unsafe { GetFocus() } != hwnd || self.file_prompt.get() || self.tsf_is_composing()
+            || self.paint_error.get().is_some() || !self.document_read_input_ready()
+            || self.group_text_highlight.borrow().is_some()
+        {
+            return;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
+        if !preview.select_all_body() {
+            return;
+        }
+        self.sync_active_tsf(&mut preview);
+        drop(preview);
+        self.cancel_text_drag(hwnd);
+        invalidate(hwnd);
+    }
+}

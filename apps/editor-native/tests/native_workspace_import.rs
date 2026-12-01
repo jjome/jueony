@@ -320,11 +320,12 @@ fn verify_mixed_legacy_imports(verify_dpapi: bool) {
     assert!(!vacant.path().join("workspaces.json").exists());
     assert_eq!(fs::read(&tab_export).unwrap(), tab_bytes);
 
+    // Version 2 is the export that carries open documents; version 3 is unknown.
     let future_workspace = root.join("workspace-future.json");
-    fs::write(&future_workspace, EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":2")).unwrap();
+    fs::write(&future_workspace, EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":3")).unwrap();
     assert!(matches!(
         WorkspaceStore::preview_legacy_profile(&future_workspace),
-        Err(WorkspaceStoreError::UnsupportedLegacyExportVersion(2))
+        Err(WorkspaceStoreError::UnsupportedLegacyExportVersion(3))
     ));
     assert!(!preview(&future_workspace).status.success());
     assert!(!import(&workspace_file, &root.join("workspaces"), review["sha256"].as_str().unwrap()).status.success());

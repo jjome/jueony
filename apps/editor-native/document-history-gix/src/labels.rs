@@ -32,6 +32,20 @@ impl History {
         Ok(())
     }
 
+    /// Removes only the selected name if it still points to the reviewed exact event.
+    pub fn remove_label(&self, document: &str, format: Format, id: &VersionId, label: &str) -> Result<(), Error> {
+        let name = label_ref(document, format, label)?;
+        let _writer = self.lock_writer()?;
+        let reference = self.0.try_find_reference(name.as_str()).map_err(git_error)?
+            .ok_or(Error::InvalidVersion)?;
+        let target = reference.try_id().ok_or(Error::SymbolicVersion)?.detach();
+        let bytes = self.read_label_object(target)?;
+        if !self.resolve_label(document, format, &bytes)?.is_some_and(|version| &version.id == id) {
+            return Err(Error::InvalidVersion);
+        }
+        reference.delete().map_err(git_error)
+    }
+
     /// Resolves a label to its exact original event, or returns None for an absent or stale label.
     pub fn version_by_label(&self, document: &str, format: Format, label: &str) -> Result<Option<Version>, Error> {
         let reference = label_ref(document, format, label)?;

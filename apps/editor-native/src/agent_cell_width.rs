@@ -17,6 +17,8 @@ pub(crate) struct CellWidthReview {
     owner: SplitPrimaryTarget,
     height: PageLength,
     width: PageLength,
+    /// The structure list rows, recorded while the previous width and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedCellWidth(CellWidthReview);
@@ -75,16 +77,22 @@ impl CellWidthReview {
             }
             Ok(())
         })?;
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let location = format!("{}행 {}열에서 선택한 열 전체", cell.row + 1, cell.column + 1);
-        let review = AgentReviewText {
-            before: format!("{location} · 너비 {:.3} mm", f64::from(original.0) * 25.4 / 7200.0),
-            after: format!("{location} · 너비 {:.3} mm", f64::from(width.0) * 25.4 / 7200.0),
-            changed: 2,
-        };
-        Ok((Self { owner, height, width }, review))
+        let millimetres = |length: PageLength| format!("너비 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
+        let (old, new) = (millimetres(original), millimetres(width));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::Table, &location, &old, &new),
+            &location, " · ", &old, &new);
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 2 };
+        Ok((Self { owner, height, width, units: text.units }, review))
     }
 
     pub(crate) fn approve(self) -> ApprovedCellWidth { ApprovedCellWidth(self) }
+
+    /// The width of the selected column, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
+    }
 }
 
 impl ApprovedCellWidth {

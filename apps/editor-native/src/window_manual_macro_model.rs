@@ -58,7 +58,7 @@ impl WindowState {
                 }
                 let Some(name) = crate::story_dialog::edit_single_line(hwnd, "AI 재생 기록 저장 대상",
                     "같은 업무의 정의 이름 또는 새 이름을 입력하세요.", "")? else { return Ok(()) };
-                current_macro_workspace(&mut WorkspaceStore::open(&directory)?, workspace, revision)?;
+                current_macro_workspace(&mut crate::workspace_session::WorkspaceSession::store_at(&directory)?, workspace, revision)?;
                 if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED.into()); }
                 if store.load_recording(workspace, &name)?.is_some() {
                     return Err("같은 이름에 이미 업무 기록이 있습니다.".into());
@@ -70,7 +70,7 @@ impl WindowState {
                         MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION) } != IDYES {
                         return Ok(());
                     }
-                    current_macro_workspace(&mut WorkspaceStore::open(&directory)?, workspace, revision)?;
+                    current_macro_workspace(&mut crate::workspace_session::WorkspaceSession::store_at(&directory)?, workspace, revision)?;
                     if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED.into()); }
                     store.save(workspace, &name, definition.needle_template(), definition.replacement_template())?;
                 }
@@ -82,7 +82,8 @@ impl WindowState {
             let fixed_prompt = prepared.request_preview().map_err(|_| CHANGED)?;
             let provider = self.last_provider.get();
             let (model, key) = self.model_preferences.borrow().iter().find(|entry| entry.provider == provider)
-                .map_or((None, None), |entry| (Some(entry.model.clone()), Some(Arc::clone(&entry.key))));
+                .map_or((None, None), |entry| (Some(entry.model.clone()),
+                    Some(Arc::clone(&entry.key)).filter(|key| !key.is_account_access())));
             let key = match key { Some(key) => Some(key), None => load_window_model_key(provider)?.map(Arc::new) };
             let Some(approved) = confirm_model_request(hwnd, provider, model.as_deref(), key.is_some(), Some(&fixed_prompt))? else {
                 return Ok(());
@@ -91,7 +92,7 @@ impl WindowState {
             if approved.prompt != fixed_prompt {
                 return Err("승인한 고정 기록 계획만 전송할 수 있습니다.".into());
             }
-            current_macro_workspace(&mut WorkspaceStore::open(&directory)?, workspace, revision)?;
+            current_macro_workspace(&mut crate::workspace_session::WorkspaceSession::store_at(&directory)?, workspace, revision)?;
             let tab = self.active_document_tab().map_or(0, |tab| tab.get());
             let request = prepared.approve_transmission();
             let prompt = {
@@ -134,7 +135,7 @@ impl WindowState {
     pub(super) fn finish_manual_macro_model(&self, hwnd: HWND, pending: PendingManualModel, text: &str) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             let PendingManualModel { directory, workspace, workspace_revision, tab_epoch, store, kind, request, save_as } = pending;
-            let mut workspaces = WorkspaceStore::open(&directory)?;
+            let mut workspaces = crate::workspace_session::WorkspaceSession::store_at(&directory)?;
             current_macro_workspace(&mut workspaces, workspace, workspace_revision)?;
             let current_context = || {
                 if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED); }
@@ -181,7 +182,7 @@ impl WindowState {
     }
 }
 
-fn spawn_manual_macro_job(
+pub(super) fn spawn_manual_macro_job(
     selection: ModelSelection, prompt: String,
     consent: jueony_editor_native::model_runtime::NetworkConsent, key: Arc<ApiKey>,
 ) -> std::io::Result<ModelJob> {
@@ -192,5 +193,5 @@ fn spawn_manual_macro_job(
         let provider = jueony_editor_native::model_runtime::OpenAiResponses::loopback(port);
         return ModelJob::spawn_with(provider, selection, prompt, consent, key, None);
     }
-    ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, false)
+    crate::model_launch::chat_or_rewrite(selection, prompt, consent, key, None, false)
 }

@@ -27,6 +27,34 @@ impl SolidBackgroundAgentReview {
             captured: self.captured, proposal: self.proposal.approve(),
         })
     }
+
+    /// The approval text, written with its structure unit.
+    pub(crate) fn review_text(&self) -> crate::agent_review::AgentReviewText {
+        let text = self.structured();
+        crate::agent_review::AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The solid background colour of the current section, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let change = self.review();
+        let location = format!("구역 {}", change.section + 1);
+        let describe = |color: Option<[u8; 3]>| format!("단색 배경 {}",
+            color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_else(|| "배경 없음".into()));
+        let (before, after) = (describe(change.before), describe(change.after));
+        let unit = match (change.before, change.after) {
+            (None, Some(_)) => StructureUnit::insert(StructureKind::Section, &location, &after),
+            (Some(_), None) => StructureUnit::delete(StructureKind::Section, &location, &before),
+            _ => StructureUnit::replace(StructureKind::Section, &location, &before, &after),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(&location).both(" · ").sides(&before, &after);
+        text.finish()
+    }
 }
 
 impl Preview {

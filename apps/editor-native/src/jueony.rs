@@ -33,6 +33,15 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_recipe_extension.rs"]
+mod recipe_extension;
+// N012: public API for a named character style's stored link.
+#[path = "jueony_character_style_definition.rs"]
+mod character_style_definition;
+// N013: institution styles before a new document's first save.
+#[path = "jueony_gallery_before_save.rs"]
+mod gallery_before_save;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,
@@ -78,7 +87,7 @@ pub struct BodyPagePaperPastePreview {
     source: DocumentVersion,
     source_page: u32,
     target: DocumentVersion,
-    plan: rhwp_wrap::BodyPagePaperPaste,
+    plan: crate::adapters::engine_calls::BodyPagePaperPastePlan,
 }
 
 impl BodyPagePaperPastePreview {
@@ -125,11 +134,11 @@ pub struct PngBodyPageAppendPreview {
     owner: Arc<()>,
     version: DocumentVersion,
     at: TextPosition,
-    source: rhwp_wrap::SinglePngBodyPage,
+    source: crate::adapters::engine_calls::PngBodyPageSource,
 }
 
 impl PngBodyPageAppendPreview {
-    pub fn text(&self) -> &str { &self.source.text }
+    pub fn text(&self) -> &str { self.source.text() }
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
@@ -173,7 +182,7 @@ pub struct PngBodyPageTransferPreview {
     owner: BodyObjectAddress,
     destination: DocumentVersion,
     at: TextPosition,
-    evidence: rhwp_wrap::PortablePngBodyPage,
+    evidence: crate::adapters::engine_calls::PngBodyPageTransfer,
 }
 
 impl Jueony {
@@ -188,7 +197,8 @@ impl Jueony {
     }
 
     #[cfg(windows)]
-    pub(crate) fn inline_png_view_stamp(
+    /// Returns the bound payload fingerprint and stored size of a direct inline PNG.
+    pub fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
         self.host.inline_png_view_stamp(version, owner)
@@ -210,6 +220,17 @@ impl Jueony {
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.create_document_with_defaults(paper, font_ids)
+    }
+
+    /// Load an unbound, read-only snapshot.
+    #[cfg(windows)]
+    pub fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.host.open_read_only_document(bytes)
+    }
+
+    #[cfg(windows)]
+    pub fn document_content_read_only(&self, version: DocumentVersion) -> Result<bool, DocumentError> {
+        self.host.document_content_read_only(version)
     }
 
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
@@ -342,6 +363,18 @@ impl Jueony {
     }
 
     /// Changes the local name of an existing paragraph style while keeping its declaration ID.
+    pub fn delete_unused_character_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_unused_character_style(version, id)
+    }
+
+    pub fn delete_unused_paragraph_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_unused_paragraph_style(version, id)
+    }
+
     pub fn move_paragraph_style(
         &mut self, version: DocumentVersion, from: u8, to: u8,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -371,6 +404,12 @@ impl Jueony {
         &mut self, version: DocumentVersion, id: u8, shape: u16, alignment: crate::ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_plain_body_style_alignment(version, id, shape, alignment)
+    }
+
+    pub fn rename_character_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.rename_character_style(version, id, name)
     }
 
     pub fn rename_paragraph_style(
@@ -406,6 +445,12 @@ impl Jueony {
 
     /// Adds one paragraph style reusing the source definition's stored shapes.
     /// Returns the revision and new document-local style ID.
+    pub fn create_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.create_body_character_style(version, range, name)
+    }
+
     pub fn create_paragraph_style(
         &mut self, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -435,6 +480,34 @@ impl Jueony {
         &mut self, version: DocumentVersion, source: &std::path::Path,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         self.host.import_portable_styles(version, source, crate::workspaces::PortableStyleScope::AllSupported)
+    }
+
+    #[cfg(windows)]
+    pub fn import_reviewed_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &crate::workspaces::PortableStyleImportReview,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_reviewed_portable_styles(version, source, review)
+    }
+
+    /// Adds the sole self-linked paragraph style from a reviewed institution profile.
+    #[cfg(windows)]
+    pub fn import_reviewed_gallery_paragraph(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        if review.entries.iter().flat_map(|entry| &entry.styles).any(|style| style.style_type != 0) {
+            return Err(DocumentError::Unsupported);
+        }
+        self.import_reviewed_gallery_styles(version, store, review, source)
+    }
+
+    #[cfg(windows)]
+    pub fn import_reviewed_gallery_styles(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_reviewed_gallery_styles(version, store, review, source)
     }
 
     pub fn import_paragraph_style(
@@ -540,6 +613,22 @@ impl Jueony {
         self.host.set_paragraph_solid_background(version, paragraph, color)
     }
 
+    /// Removes one general body paragraph's solid background and keeps its border, as one edit.
+    /// A paragraph without a background leaves the version unchanged.
+    pub fn clear_paragraph_solid_background(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.clear_paragraph_decoration(version, paragraph, false)
+    }
+
+    /// Removes one general body paragraph's border on all four sides and keeps its background,
+    /// as one edit. A paragraph without a border leaves the version unchanged.
+    pub fn clear_paragraph_solid_border(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.clear_paragraph_decoration(version, paragraph, true)
+    }
+
     pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         self.host.paragraph_bullet_declarations(version)
     }
@@ -623,11 +712,11 @@ impl Jueony {
         self.host.comparison_source_table(version, max_cells)
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
         self.host.comparison_source_sum_table(version, max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
         self.host.flat_table_form(version)
     }
 
@@ -639,7 +728,8 @@ impl Jueony {
         self.host.source_locations(version)
     }
 
-    pub(crate) fn editable_body_addresses_in_section(
+    #[doc(hidden)]
+    pub fn editable_body_addresses_in_section(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<impl Iterator<Item = Paragraph> + '_, DocumentError> {
         self.host.editable_body_addresses_in_section(version, section)
@@ -697,6 +787,13 @@ impl Jueony {
         self.host.replace_batch_for_preview(version, requests, caret, displayed, validate)
     }
 
+    /// Report whether the current document offers Undo and Redo, in that order.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn history_availability(&self, version: DocumentVersion) -> (bool, bool) {
+        self.host.history_availability(version)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }
@@ -720,6 +817,14 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<(std::ops::Range<usize>, Option<crate::BodyCaretRect>)> {
         self.host.visible_body_line_end(version, page, at)
+    }
+
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn viewport_body_line(
+        &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
+    ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
+        self.host.viewport_body_line(version, page, viewport, end)
     }
 
     /// Return the projected text-run intervals for a same-section body selection.
@@ -763,6 +868,31 @@ impl Jueony {
 
     pub fn insert_page_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.insert_page_break(version, at)
+    }
+
+    pub fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_column_break(version, at)
+    }
+
+    /// Starts the rest of a body paragraph in the next column of a multi-column region.
+    pub fn insert_column_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_column_break(version, at)
+    }
+
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    pub fn region_columns_at(&self, version: DocumentVersion, at: Paragraph) -> Result<(u8, PageLength), DocumentError> {
+        self.host.region_columns_at(version, at)
+    }
+
+    pub fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_multi_column_break(version, at)
+    }
+
+    /// Splits a body paragraph and starts a new equal-width column region with the rest.
+    pub fn insert_multi_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_multi_column_break(version, at, count, gap)
     }
 
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
@@ -1239,6 +1369,21 @@ impl Jueony {
         self.host.make_body_png_inline(version, owner)
     }
 
+    /// Position, stacking and text side of a direct floating body PNG.
+    pub fn floating_png_placement(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.host.floating_png_placement(version, owner)
+    }
+
+    /// Moves, reorders or changes the text side of a direct floating body PNG in one history entry.
+    pub fn edit_floating_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_floating_png(version, owner, edit)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
@@ -1268,6 +1413,7 @@ impl Jueony {
         if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
             || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
             || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some() || page.basic_rectangle_triple.is_some()
+            || !page.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -1278,7 +1424,7 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<(), DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
-        if source.text.encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
+        if source.text().encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
         Ok(())
     }
 
@@ -1298,7 +1444,7 @@ impl Jueony {
     ) -> Result<PngBodyPageAppendPreview, DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
         let count = self.page_layout(version, page..page + 1)?.total_pages as usize;
-        if at.paragraph.section != source.owner.anchor.section
+        if at.paragraph.section != source.section()
             || at.paragraph.index.checked_add(1) != Some(count)
             || self.paragraph(version, at.paragraph)?.len() != at.byte
         {
@@ -1420,6 +1566,21 @@ impl Jueony {
         self.host.resize_inline_png_with_recording(version, owner, size, publish)
     }
 
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_inline_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat, page: u32,
+owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_inline_equation_script(version, format, page, owner, original, script)
+    }
+
+    pub fn insert_clipboard_equation(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_clipboard_equation(version, at, format, script)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1453,6 +1614,28 @@ impl Jueony {
     }
 
     /// Read four verified paragraphs of the sole root footnote on the displayed page.
+    pub fn extended_root_footnote_view(&self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress) -> Result<String, DocumentError> {
+        self.host.extended_root_footnote_view(version, page, address)
+    }
+
+    /// Reads every footnote drawn on `page` that a paragraph of a direct,
+    /// unmerged, unprotected table cell owns, in page order, when every
+    /// footnote on the page, of a cell or of the body, is drawn whole there.
+    pub fn page_cell_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError> {
+        self.host.page_cell_footnote_views(version, page)
+    }
+
+    /// Reads every footnote drawn whole on `page` that a body text box owns
+    /// as its only footnote, in page order, when the page's footnotes pass
+    /// the same page proof as cell footnotes.
+    pub fn page_text_box_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        self.host.page_text_box_footnote_views(version, page)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<String, DocumentError> {
@@ -1583,10 +1766,56 @@ impl Jueony {
         self.host.body_object_text(version, owner, story, paragraph)
     }
 
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        self.host.replace_group_text_line(version, point, hit, original, replacement, preflight)
+    }
+
+    /// Replaces the line of a text box two group levels below a root body group; `preflight`
+    /// checks the change on a same-format copy without touching the document.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_nested_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::NestedGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        self.host.replace_nested_group_text_line(version, point, hit, original, replacement, preflight)
+    }
+
+    /// Replaces the line of a text box three or more group levels below a root body group;
+    /// `preflight` checks the change on a same-format copy without touching the document.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_deep_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DeepGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        self.host.replace_deep_group_text_line(version, point, hit, original, replacement, preflight)
+    }
+
     pub fn replace_body_object_text(
         &mut self, request: ReplaceBodyObjectText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_body_object_text(request)
+    }
+
+    /// One paragraph of a text box in a cell paragraph of a direct body table.
+    pub fn cell_text_box_text(
+        &self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.host.cell_text_box_text(version, owner, paragraph)
+    }
+
+    /// Replaces a UTF-8 range in one plain paragraph of a cell text box and records one edit if it changes.
+    pub fn replace_cell_text_box_text(
+        &mut self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_cell_text_box_text(version, owner, paragraph, bytes, replacement)
     }
 
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
@@ -1614,8 +1843,61 @@ impl Jueony {
         self.host.header_footer_form(version, page, address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+    /// Reads two to sixteen fully rendered plain paragraphs of the page's
+    /// header or footer, read-only, with each paragraph's format digest.
+    #[doc(hidden)]
+    pub fn header_footer_view(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        self.host.header_footer_view(version, page, address)
+    }
+
+    /// Reads what identifies a root footnote as a story. Regenerated paragraph
+    /// record identities are returned as provenance apart from that evidence.
+    #[cfg(windows)]
+    pub fn root_footnote_story_evidence(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.host.root_footnote_story_evidence(version, address)
+    }
+
+    /// Reads what identifies a declared header or footer as a story.
+    #[cfg(windows)]
+    pub fn header_footer_story_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        self.host.header_footer_story_evidence(version, address)
+    }
+
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         self.host.direct_story_form(version)
+    }
+
+    /// Proves on a same-format shadow copy that a floating PNG can be placed inline. `saved` is the
+    /// encoded revision and `text` its anchor paragraph, both read from this editor.
+    pub(crate) fn prove_inline_png_placement(
+        &self, saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<crate::contracts::InlinePngPlacementProof> {
+        self.host.prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
+    }
+
+    /// The identity of a bound document's original file, for pinning its recovery scope with
+    /// `RecoveryScopePin`. The file is checked against its binding first.
+    #[cfg(windows)]
+    pub fn recovery_scope_key(&self, version: DocumentVersion) -> Result<crate::RecoveryScopeKey, FileError> {
+        self.host.recovery_scope_key(version)
+    }
+
+    /// Saves the bound plain original as a password-protected original at the same path and
+    /// removes its plain drafts, inside the recovery scope pinned for that original. On success the
+    /// plain document is closed; open the file again as a protected file. Returns the receipt and
+    /// how many plain drafts were removed.
+    #[cfg(windows)]
+    pub fn convert_to_protected_original(
+        &mut self, version: DocumentVersion, password: &[u8], confirmation: &[u8], scope: &mut crate::RecoveryScopePin,
+    ) -> Result<(SaveReceipt, usize), crate::ProtectedConversionError> {
+        self.host.convert_to_protected_original(version, password, confirmation, scope)
     }
 
     pub fn delete_header_footer(
@@ -1716,6 +1998,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, table: TableAddress, column: u16,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
         self.host.delete_empty_table_column(version, table, column)
+    }
+
+    /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
+    /// Merged cells across the edited row or column grow or shrink with it.
+    pub fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.edit_merged_table_grid(version, table, edit)
     }
 
     pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
@@ -1870,7 +2160,39 @@ impl Jueony {
     pub fn preview_stored_sum_refresh(
         &self, version: DocumentVersion, source: CellParagraph,
     ) -> Result<StoredSumApproval, DocumentError> {
-        let plan = self.host.preview_stored_sum_refresh(version, source)?;
+        self.preview_stored_refresh(version, source, false)
+    }
+
+    pub fn preview_stored_direct_formula_refresh(
+        &self, version: DocumentVersion, source: CellParagraph,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        self.preview_stored_refresh(version, source, true)
+    }
+
+    fn preview_stored_refresh(
+        &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        let plan = self.host.preview_stored_sum_refresh(version, source, include_average)?;
+        self.bind_stored_formula_plan(version, source, plan)
+    }
+
+    pub fn preview_stored_direct_formula_edit(
+        &self, version: DocumentVersion, source: CellParagraph, expression: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        use crate::model::TablePrecision::*;
+        let format = match (precision, group_thousands) {
+            (Integer, false) => "%.0f", (Integer, true) => "%.0f,",
+            (OneDecimal, false) => "%.1f", (OneDecimal, true) => "%.1f,",
+            (TwoDecimals, false) => "%.2f", (TwoDecimals, true) => "%.2f,",
+        };
+        let plan = self.host.preview_stored_formula_edit(version, source, expression, format)?;
+        self.bind_stored_formula_plan(version, source, plan)
+    }
+
+    fn bind_stored_formula_plan(
+        &self, version: DocumentVersion, source: CellParagraph, plan: crate::adapters::StoredSumPlan,
+    ) -> Result<StoredSumApproval, DocumentError> {
         Ok(StoredSumApproval {
             editor: self.review_identity(), version, source,
             plan,
@@ -2003,6 +2325,21 @@ impl Jueony {
         self.host.preview_table_integers(version, first, through)
     }
 
+    /// Read the values that `TableValueEdit::FillNested` would write, in plan order.
+    pub fn preview_nested_table_fill(
+        &self, version: DocumentVersion, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_nested_table_fill(version, first, through, fill)
+    }
+
+    /// Read the fixed values that `TableValueEdit::FillCopies` would write, in plan order.
+    pub fn preview_table_copies(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_copies(version, first, through)
+    }
+
     /// Fill a line or each row of a flat grid as one versioned edit using two seeds per line.
     pub fn fill_table_integers(
         &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
@@ -2117,6 +2454,12 @@ impl Jueony {
     }
 
     /// Applies two margin deltas to an adjacent pair as one undoable edit.
+    pub fn set_cell_paragraph_indent(
+        &mut self, version: DocumentVersion, cell: CellParagraph, indent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_paragraph_indent(version, cell, indent)
+    }
+
     pub fn adjust_adjacent_cell_paragraph_margins(
         &mut self, version: DocumentVersion, cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2327,6 +2670,30 @@ impl Jueony {
         direction: crate::NestedVerticalCaption,
     ) -> Result<&str, DocumentError> {
         self.read_positioned_nested_caption(version, page, address, crate::NestedCaptionDirection::Vertical(direction))
+    }
+
+    pub fn inspect_nested_vertical_caption_creation(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        self.host.inspect_nested_vertical_caption_creation(version, page, address, direction)
+    }
+
+    pub fn create_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_nested_vertical_caption(version, page, address, direction, text)
+    }
+
+    pub fn inspect_nested_vertical_caption_removal(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        self.host.inspect_nested_vertical_caption_removal(version, page, address, direction)
+    }
+
+    pub fn remove_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, source: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.remove_nested_vertical_caption(version, page, address, direction, source)
     }
 
     pub fn replace_positioned_nested_caption(
@@ -2565,6 +2932,13 @@ impl Jueony {
         self.host.set_body_script(version, range, script)
     }
 
+    /// Turns off bold, italic, underline, strikethrough and scripts in a UTF-8 body range.
+    pub fn set_plain_body_character_shape(&mut self, version: DocumentVersion, range: TextRange)
+        -> Result<DocumentVersion, DocumentError>
+    {
+        self.host.set_plain_body_character_shape(version, range)
+    }
+
     pub fn body_font_size_at(&self, version: DocumentVersion, at: TextPosition) -> Result<i32, DocumentError> {
         self.host.body_font_size_at(version, at)
     }
@@ -2634,6 +3008,13 @@ impl Jueony {
     }
 
     #[cfg(windows)]
+    pub fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.host.export_portable_paragraph_style_roots(version, roots, path)
+    }
+
+    #[cfg(windows)]
     pub fn export_portable_styles(&self, version: DocumentVersion, style: u8, path: &std::path::Path) -> Result<(), FileError> {
         self.host.export_portable_styles(version, style, path)
     }
@@ -2675,11 +3056,27 @@ impl Jueony {
         self.host.direct_group_text_hit(version, page, x, y)
     }
 
+    /// N015: a direct child of a root body group under the point, of any shape kind.
+    #[cfg(windows)]
+    pub fn direct_group_shape_hit(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupShapeHit> {
+        self.host.direct_group_shape_hit(version, page, x, y)
+    }
+
     #[cfg(windows)]
     pub fn nested_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)> {
         self.host.nested_group_text_view(version, page, x, y)
+    }
+
+    /// N014: the line of a text box three or more group levels below a root body group.
+    #[cfg(windows)]
+    pub fn deep_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        self.host.deep_group_text_view(version, page, x, y)
     }
 
     #[cfg(windows)]
@@ -2764,6 +3161,17 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_default_tab_spacing(version, section, spacing)
+    }
+
+    /// G068: sets a section's default tab spacing and records it only after `validate` accepted
+    /// the page at `caret` (or the first page) of the changed document. A refused page restores
+    /// the document without a new revision or history entry and returns the error. An unchanged
+    /// spacing returns the version and no page.
+    pub fn set_section_default_tab_spacing_for_preview(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        self.host.set_section_default_tab_spacing_for_preview(version, section, spacing, caret, displayed, validate)
     }
 
     pub(crate) fn project_table_cells(

@@ -1,0 +1,204 @@
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach/removal.rs b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
+--- a/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
++++ b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
+@@ -1,7 +1,6 @@
+ //! Remove exactly one verified plain vertical caption from its owned nested table.
+-use super::{box_size, inside, overlaps, parse_json, path_value, reads_target_cell, same_cells,
+-    hwpunit_to_px, translated, translated_rows, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value,
+-    TABLE_CAPTION_CELL_SENTINEL};
++use super::{box_size, caption_steps, caption_story, inside, is_ancestor_table, overlaps, parse_json, path_value, reads_target_cell, same_cells,
++    hwpunit_to_px, translated, translated_rows, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value};
+ use serde_json::json;
+ 
+ fn unavailable() -> HwpError {
+@@ -25,9 +24,8 @@ fn clear_raised_table(placement: &Placement, section: usize, parent: usize, path
+     if !inside(table, placement.owner_box) || !inside(table, (0.0, 0.0, placement.paper.0, placement.paper.1)) {
+         return None;
+     }
+-    let ancestor = json!([section, parent, path[0].0]);
+     let owner = &path_value(&path[..1])[0];
+-    let obstacles = controls.iter().filter(|row| !std::ptr::eq(*row, target) && row["stableIndex"] != ancestor)
++    let obstacles = controls.iter().filter(|row| !std::ptr::eq(*row, target) && !is_ancestor_table(row, placement.owner_box))
+         .chain(placement.fixed[3].as_array()?.iter().filter(|run| {
+             run["text"].as_str().is_some_and(|text| !text.is_empty()) && !reads_target_cell(run, section, parent, path, owner)
+         }));
+@@ -55,9 +53,8 @@ fn verify_removed_top_placement(
+     let new_boxes = after.fixed[1].as_array()?;
+     let old_controls = before.fixed[2]["controls"].as_array()?;
+     let new_controls = after.fixed[2]["controls"].as_array()?;
+-    let ancestor = json!([section, parent, path[0].0]);
+     let [old_table] = old_controls.iter().filter(|row| row["type"] == "table"
+-        && row["stableIndex"] != ancestor && same_cells(old_boxes, row)).collect::<Vec<_>>()[..]
++        && !is_ancestor_table(row, before.owner_box) && same_cells(old_boxes, row)).collect::<Vec<_>>()[..]
+         else { return None; };
+     let [new_table] = new_controls.iter().filter(|row| row["type"] == "table"
+         && row["stableIndex"] == old_table["stableIndex"] && same_cells(new_boxes, row)).collect::<Vec<_>>()[..]
+@@ -168,7 +165,7 @@ impl DocumentCore {
+     ) -> Result<Value, HwpError> {
+         let direction = if top { CaptionDirection::Top } else { CaptionDirection::Bottom };
+         let plan = self.plan_nested_vertical_caption_removal(section, parent, path, direction)?;
+-        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        let caption_path = caption_steps(path);
+         Ok(json!({"section":section,"parent":parent,"path":path_value(path),"captionPath":path_value(&caption_path),
+             "page":plan.layout.fixed[5],"direction":direction,"text":plan.text,"token":plan.token}))
+     }
+@@ -185,7 +182,7 @@ impl DocumentCore {
+         if plan.token != token { return Err(unavailable()); }
+         let before_stories = parse_json(self.get_document_story_information_native()?)?;
+         let original = self.document.sections[section].clone();
+-        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        let caption_path = caption_steps(path);
+         let hwp = matches!(self.source_format, crate::parser::FileFormat::Hwp);
+         let result = (|| {
+             use crate::model::raw_provenance::record_digest;
+@@ -222,8 +219,7 @@ impl DocumentCore {
+                 return Err(unavailable());
+             }
+             let after_stories = parse_json(self.get_document_story_information_native()?)?;
+-            let caption_story = format!("section/{section}/body/p/{parent}/control/{}/cell/{}/p/{}/control/{}/caption/p/0",
+-                path[0].0, path[0].1, path[0].2, path[1].0);
++            let caption_story = caption_story(section, parent, path);
+             let (removed, others): (Vec<_>, Vec<_>) = before_stories["paragraphs"].as_array().ok_or_else(unavailable)?
+                 .iter().partition(|row| row["path"] == caption_story);
+             let [caption] = removed.as_slice() else { return Err(unavailable()); };
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach.rs b/src/document_core/commands/table_ops/nested_caption_attach.rs
+--- a/src/document_core/commands/table_ops/nested_caption_attach.rs
++++ b/src/document_core/commands/table_ops/nested_caption_attach.rs
+@@ -68,11 +68,38 @@ fn same_cells(boxes: &[Value], control: &Value) -> bool {
+     })
+ }
+ 
+-fn reads_target_cell(row: &Value, section: usize, parent: usize, path: &Path, owner: &Value) -> bool {
++fn reads_target_cell(row: &Value, section: usize, parent: usize, path: &Path, _owner: &Value) -> bool {
++    // Every ancestor step must match; the last step names the target table and any of its cells.
++    let Some(((control, _, _), ancestors)) = path.split_last() else { return false; };
++    let prefix = path_value(ancestors);
+     row["secIdx"] == section && row["parentParaIdx"] == parent
+-        && row["cellPath"].as_array().is_some_and(|steps| steps.len() == 2 && steps[0] == *owner
+-            && steps[1]["controlIndex"] == path[1].0
+-            && steps[1]["cellIndex"].as_u64().is_some_and(|cell| cell < TABLE_CAPTION_CELL_SENTINEL as u64))
++        && row["cellPath"].as_array().is_some_and(|steps| steps.len() == path.len()
++            && prefix.as_array().is_some_and(|prefix| steps[..ancestors.len()] == prefix[..])
++            && steps[ancestors.len()]["controlIndex"] == *control
++            && steps[ancestors.len()]["cellIndex"].as_u64().is_some_and(|cell| cell < TABLE_CAPTION_CELL_SENTINEL as u64))
++}
++
++/// The caption story path of the nested table at the end of `path`.
++fn caption_steps(path: &Path) -> Vec<(usize, usize, usize)> {
++    let mut steps = path[..path.len().saturating_sub(1)].to_vec();
++    if let Some(&(control, _, _)) = path.last() { steps.push((control, TABLE_CAPTION_CELL_SENTINEL, 0)); }
++    steps
++}
++
++fn caption_story(section: usize, parent: usize, path: &Path) -> String {
++    let mut story = format!("section/{section}/body/p/{parent}");
++    if let Some(((control, _, _), ancestors)) = path.split_last() {
++        for (step, cell, paragraph) in ancestors {
++            story.push_str(&format!("/control/{step}/cell/{cell}/p/{paragraph}"));
++        }
++        story.push_str(&format!("/control/{control}/caption/p/0"));
++    }
++    story
++}
++
++/// A table control that contains the owner cell: the root table or any intermediate nested table.
++fn is_ancestor_table(control: &Value, owner_box: (f64, f64, f64, f64)) -> bool {
++    control["type"] == "table" && box_size(control).is_some_and(|bounds| inside(owner_box, bounds))
+ }
+ 
+ struct Placement {
+@@ -102,8 +129,7 @@ fn verify_top_placement(
+     let new_boxes = after.fixed[1].as_array()?;
+     let old_controls = before.fixed[2]["controls"].as_array()?;
+     let new_controls = after.fixed[2]["controls"].as_array()?;
+-    let root_path = json!([section, parent, path[0].0]);
+-    let [ancestor] = old_controls.iter().filter(|v| v["type"] == "table" && v["stableIndex"] == root_path
++    let [ancestor] = old_controls.iter().filter(|v| v["type"] == "table"
+         && before.fixed[0].as_array().is_some_and(|cells| same_cells(cells, v))).collect::<Vec<_>>()[..] else { return None; };
+     let [old_target] = old_controls.iter().filter(|v| v["type"] == "table" && same_cells(old_boxes, v)).collect::<Vec<_>>()[..] else { return None; };
+     let [new_target] = new_controls.iter().filter(|v| v["type"] == "table" && v["stableIndex"] == old_target["stableIndex"]
+@@ -131,7 +157,7 @@ fn verify_top_placement(
+     {
+         return None;
+     }
+-    let obstacles = new_controls.iter().filter(|v| !std::ptr::eq(*v, new_target) && v["stableIndex"] != root_path)
++    let obstacles = new_controls.iter().filter(|v| !std::ptr::eq(*v, new_target) && !is_ancestor_table(v, before.owner_box))
+         .chain(new_other.into_iter().filter(|v| v["text"].as_str().is_some_and(|text| !text.is_empty())));
+     for obstacle in obstacles {
+         let bounds = box_size(obstacle)?;
+@@ -144,24 +170,31 @@ impl DocumentCore {
+     fn plain_nested_caption_source(
+         &self, section: usize, parent: usize, path: &Path,
+     ) -> Option<(&Table, &Paragraph)> {
+-        let &[(outer_control, owner_cell, owner_para), (inner_control, 0, 0)] = path else { return None; };
++        // Every ancestor cell is a plain one-by-one cell whose paragraph holds only the next table.
++        let Some((&(inner_control, 0, 0), ancestors)) = path.split_last() else { return None; };
++        if ancestors.is_empty() { return None; }
+         if self.page_count() > MAX_CAPTION_PAGES || self.document.sections.len() != 1 || section != 0
+             || !matches!(self.source_format, crate::parser::FileFormat::Hwp | crate::parser::FileFormat::Hwpx)
+         {
+             return None;
+         }
+         let root = self.document.sections.get(section)?.paragraphs.get(parent)?;
+-        let Control::Table(outer) = root.controls.get(outer_control)? else { return None; };
++        let mut host = root;
++        for &(outer_control, owner_cell, owner_para) in ancestors {
++        let Control::Table(outer) = host.controls.get(outer_control)? else { return None; };
+         let owner = outer.cells.get(owner_cell)?;
+         let container = owner.paragraphs.get(owner_para)?;
+         if outer.repeat_header || !outer.zones.is_empty() || owner.row_span != 1 || owner.col_span != 1
+             || owner.is_header || owner.text_direction != 0 || owner.field_name.is_some()
+             || !container.field_ranges.is_empty() || !container.orphan_field_ends.is_empty()
+             || !container.range_tags.is_empty() || !container.markpen_marks.is_empty()
+-            || !container.title_marks.is_empty() || container.controls.len() != 1 || inner_control != 0
++            || !container.title_marks.is_empty() || container.controls.len() != 1
+         {
+             return None;
+         }
++        host = container;
++        }
++        if inner_control != 0 { return None; }
+         let table = self.nested_axis_table(section, parent, path)?;
+         if !table.common.treat_as_char || table.row_count > 8
+             || table.col_count > 8 || table.cells.len() > 32 || table.common.width == 0
+@@ -181,13 +214,18 @@ impl DocumentCore {
+     ) -> Result<Placement, HwpError> {
+         let pages = self.page_count();
+         if pages == 0 || pages > MAX_CAPTION_PAGES { return Err(unavailable()); }
+-        let owner_path = path_value(&[(path[0].0, 0, 0)]);
++        // The owner table path ends with its own control; its cell and paragraph are placeholders.
++        let ancestors = &path[..path.len().checked_sub(1).filter(|depth| *depth > 0).ok_or_else(unavailable)?];
++        let owner_cell = ancestors[ancestors.len() - 1].1;
++        let mut owner_steps = ancestors.to_vec();
++        if let Some(step) = owner_steps.last_mut() { step.1 = 0; step.2 = 0; }
++        let owner_path = path_value(&owner_steps);
+         let table_path = path_value(path);
+-        let caption_path = path_value(&[path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)]);
++        let caption_path = path_value(&caption_steps(path));
+         let outer = parse_json(self.get_table_cell_bboxes_by_path_native(section, parent, &owner_path.to_string())?)?;
+         let target = parse_json(self.get_table_cell_bboxes_by_path_native(section, parent, &table_path.to_string())?)?;
+         // The owner cell is painted once. Its page holds the nested table, the caption and the evidence.
+-        let mut owners = outer.as_array().into_iter().flatten().filter(|cell| cell["cellIdx"] == path[0].1);
++        let mut owners = outer.as_array().into_iter().flatten().filter(|cell| cell["cellIdx"] == owner_cell);
+         let owner = owners.next().ok_or_else(unavailable)?;
+         if owners.next().is_some() { return Err(unavailable()); }
+         let page_index = owner["pageIndex"].as_u64().and_then(|page| u32::try_from(page).ok())
+@@ -285,7 +323,7 @@ impl DocumentCore {
+         let caption = Caption { direction, width, max_width: width, spacing: 283,
+             paragraphs: vec![paragraph], ..Default::default() };
+         let original = self.document.sections[section].clone();
+-        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        let caption_path = caption_steps(path);
+         let result = (|| {
+             let table = self.resolve_table_mut_by_cell_path(section, parent, path)?;
+             table.caption = Some(caption);
+@@ -323,8 +361,7 @@ impl DocumentCore {
+             if let Some(stories) = &before_stories {
+                 verify_top_placement(&before, &after, section, parent, path, run, &evidence, self.dpi).ok_or_else(unavailable)?;
+                 let after_stories = parse_json(self.get_document_story_information_native()?)?;
+-                let caption_story = format!("section/{section}/body/p/{parent}/control/{}/cell/{}/p/{}/control/{}/caption/p/0",
+-                    path[0].0, path[0].1, path[0].2, path[1].0);
++                let caption_story = caption_story(section, parent, path);
+                 let existing = stories["paragraphs"].as_array().ok_or_else(unavailable)?;
+                 let (new, others): (Vec<_>, Vec<_>) = after_stories["paragraphs"].as_array().ok_or_else(unavailable)?
+                     .iter().partition(|row| row["path"] == caption_story);

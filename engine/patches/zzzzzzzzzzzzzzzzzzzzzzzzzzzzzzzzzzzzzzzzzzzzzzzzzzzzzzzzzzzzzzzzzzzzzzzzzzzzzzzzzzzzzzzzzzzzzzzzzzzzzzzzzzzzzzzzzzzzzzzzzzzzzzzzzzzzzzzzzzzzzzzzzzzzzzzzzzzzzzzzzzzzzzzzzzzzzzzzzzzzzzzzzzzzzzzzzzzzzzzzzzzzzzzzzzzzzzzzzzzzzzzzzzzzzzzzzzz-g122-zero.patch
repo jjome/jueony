@@ -1,0 +1,13 @@
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -123,6 +123,10 @@
+         "%.2f" => format!("{n:.2}"),
+         _ => unreachable!(),
+     };
++    // A SUM of no values is -0.0 (Iterator::sum starts at -0.0 since Rust 1.83) and a small
++    // negative result rounds to zero. Neither is shown or stored with a minus sign.
++    let signed_zero = text.strip_prefix('-').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte == b'0' || byte == b'.'));
++    let text = if signed_zero { text[1..].to_owned() } else { text };
+     if !grouped {
+         return Ok(text);
+     }

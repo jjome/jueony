@@ -7,11 +7,28 @@ use jueony_editor_native::{NestedCaptionDirection, NestedVerticalCaption};
 use crate::preview::nested_table_read::nested_caption_label;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
+#[path = "window_nested_caption_lifecycle.rs"]
+mod window_nested_caption_lifecycle;
+#[path = "window_deep_nested_cell.rs"]
+mod window_deep_nested_cell;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_nested_caption_lifecycle_test.rs"]
+mod window_nested_caption_lifecycle_test;
+
 impl WindowState {
-    pub(super) fn capture_agent_positioned_nested_caption_request(&self, hwnd: HWND, vertical: Option<NestedVerticalCaption>)
-        -> Result<Option<crate::preview::nested_table_read::PositionedNestedCaptionReview>, crate::agent_review::AgentEditError>
+    pub(super) fn capture_agent_positioned_nested_caption_request(
+        &self, hwnd: HWND, request: crate::preview::nested_table_read::NestedCaptionCommand,
+    ) -> Result<Option<crate::preview::nested_table_read::PositionedNestedCaptionReview>, crate::agent_review::AgentEditError>
     {
         use crate::agent_review::AgentEditError;
+        use crate::preview::nested_table_read::NestedCaptionCommand;
+        let vertical = match request {
+            NestedCaptionCommand::Replace(vertical) => vertical,
+            NestedCaptionCommand::Create(direction) =>
+                return self.capture_agent_nested_caption_lifecycle_request(hwnd, direction, true),
+            NestedCaptionCommand::Remove(direction) =>
+                return self.capture_agent_nested_caption_lifecycle_request(hwnd, direction, false),
+        };
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err(AgentEditError::ChangedContext);
         }
@@ -50,16 +67,25 @@ impl WindowState {
     pub(super) fn approve_layout_body_read(
         &self, hwnd: HWND,
     ) -> Option<jueony_editor_native::selection_read::ApprovedSelectionRead> {
+        self.approve_local_body_read(hwnd, w!("배치 점검의 선택 본문 읽기 승인"))
+    }
+
+    pub(super) fn approve_local_body_read(
+        &self, hwnd: HWND, title: PCWSTR,
+    ) -> Option<jueony_editor_native::selection_read::ApprovedSelectionRead> {
         let (review, description) = self.preview.borrow().review_local_selection_read()?;
         if description.contains('\0') {
             return None;
         }
-        review.respond(show(hwnd, w!("배치 점검의 선택 본문 읽기 승인"), &description))
+        review.respond(show(hwnd, title, &description))
     }
 
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
         if self.file_prompt.get() || !self.document_read_input_ready() {
             return;
+        }
+        if self.preview.borrow().has_deep_nested_selection() {
+            return self.confirm_deep_nested_read(hwnd);
         }
         if self.preview.borrow().has_nested_read_selection() {
             return self.confirm_local_nested_read(hwnd, nested_workspace_directory());
@@ -134,18 +160,18 @@ impl WindowState {
             return self.set_notice(hwnd, "저장된 HWP 또는 HWPX 문서에서 지원되는 중첩 셀을 선택하세요.");
         };
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 셀 바꿀 단어",
-            "셀 문단 전체를 바꿀 새 단어를 입력하세요.", "");
+        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 셀 바꿀 문구",
+            "셀 문단 전체를 바꿉니다. 문자·숫자·단어 사이 공백만 최대 64자.", "");
         let review = match input {
             Ok(Some(replacement)) => self.preview.borrow().review_nested_word(target, workspace, thread, &replacement),
             Ok(None) | Err(_) => { self.file_prompt.set(false); return; }
         };
         let Ok(review) = review else {
             self.file_prompt.set(false);
-            return self.set_notice(hwnd, "한 단어로 된 대상과 새 단어를 확인하세요.");
+            return self.set_notice(hwnd, "기존 문구와 새 문구에 문자·숫자와 단어 사이 공백 한 칸만 사용하세요. 최대 64자입니다.");
         };
         let summary = format!("파일: {}\n형식: {format:?}\n업무: {name}\n\n{}", file.0.display(), review.description());
-        let approved = review.respond(show(hwnd, w!("중첩 셀 단어 바꾸기 확인"), &summary));
+        let approved = review.respond(show(hwnd, w!("중첩 셀 한 줄 바꾸기 확인"), &summary));
         self.file_prompt.set(false);
         let Some(approved) = approved else { return; };
         let current = live_scope().is_some_and(|(current_workspace, current_thread, _)| {
@@ -161,7 +187,7 @@ impl WindowState {
                 return preview.show_notice("원본이 바뀌었거나 읽기 전용이라 바꾸지 않았습니다.");
             }
             match preview.apply_nested_word(approved, workspace, thread) {
-                Ok(()) => preview.show_notice("중첩 셀 단어를 바꿨습니다."),
+                Ok(()) => preview.show_notice("중첩 셀 문구를 바꿨습니다."),
                 Err(_) => preview.show_notice("문서나 선택이 바뀌었거나 바꾸기를 지원하지 않습니다."),
             }
         });
@@ -187,7 +213,7 @@ impl WindowState {
         let prepared = (|| {
             let preview = self.preview.borrow();
             let file = preview.view_source().ok()?;
-            let target = preview.capture_nested_table_read(workspace, thread).ok()?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
             let (direction, source, end_edit) = match preview.capture_nested_caption_direction(
                 &target, workspace, thread, vertical.map(NestedCaptionDirection::Vertical))
             {
@@ -208,8 +234,12 @@ impl WindowState {
         let hangul_end = |replacement: &str| hangul_end_available
             && jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, replacement);
         let bottom_end_available = direction == NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom);
+        let bottom_hangul = |replacement: &str| {
+            jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, replacement)
+                && !jueony_editor_native::is_nested_hangul_caption_end_change(&source, replacement)
+        };
         let bottom_end = |replacement: &str| bottom_end_available
-            && jueony_editor_native::is_nested_caption_end_change(&source, replacement);
+            && (jueony_editor_native::is_nested_caption_end_change(&source, replacement) || bottom_hangul(replacement));
         let needs_stamp = |replacement: &str| end_edit || hangul_end(replacement) || bottom_end(replacement);
         let workspace_stamp = if end_edit {
             let Some(stamp @ (Some(current), _)) = self.formatting_workspace().ok().flatten() else {
@@ -228,6 +258,9 @@ impl WindowState {
         let input = crate::story_dialog::edit_single_line(hwnd, &format!("중첩 표 {label} 캡션 바꾸기"),
             if end_edit { "한 줄의 끝에서 영문자 한 글자를 추가하거나 삭제합니다." }
             else if hangul_end_available { "같은 길이로 바꾸거나 끝 완성형 한글 한 글자만 추가·삭제합니다." }
+            else if bottom_end_available && bottom_hangul(&format!("{source}가")) {
+                "같은 길이로 바꾸거나 끝 완성형 한글·영문 한 글자를 추가·삭제합니다."
+            }
             else if bottom_end_available { "같은 길이로 바꾸거나 끝 영문자 한 글자만 추가·삭제합니다." }
             else if vertical.is_some() { "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }
             else { "한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }, &source);
@@ -288,6 +321,142 @@ impl WindowState {
                 Err(jueony_editor_native::DocumentError::ProtectedDocument) =>
                     preview.show_notice("수정 금지 상태이거나 보호 정책을 확인할 수 없습니다."),
                 Err(_) => preview.show_notice("선택이 바뀌었거나 기존 캡션 서식·배치를 보존할 수 없습니다."),
+            }
+        });
+    }
+
+    pub(super) fn confirm_nested_vertical_caption_removal(&self, hwnd: HWND, direction: NestedVerticalCaption) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        let label = nested_caption_label(NestedCaptionDirection::Vertical(direction));
+        let directory = nested_workspace_directory();
+        let live_scope = || {
+            let session = WorkspaceSession::existing(directory.clone()).ok()??;
+            session.active_generation()
+        };
+        let Some(stamp @ (workspace, thread, _)) = live_scope() else {
+            return self.set_notice(hwnd, "먼저 업무와 대화를 선택하세요.");
+        };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무 또는 문서의 수정 권한을 확인할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let writable_source = |preview: &crate::preview::Preview| {
+            preview.view_source().ok().filter(|(path, _)| {
+                std::fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
+            })
+        };
+        let prepared = (|| {
+            let preview = self.preview.borrow();
+            let file = writable_source(&preview)?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
+            let source = preview.inspect_nested_vertical_caption_removal(&target, workspace, thread, direction).ok()?;
+            Some((file, target, source))
+        })();
+        let Some((file, target, source)) = prepared else {
+            return self.set_notice(hwnd, &format!("저장된 문서에서 삭제할 수 있는 {label} 캡션이 있는 중첩 표의 셀을 선택하세요."));
+        };
+        let summary = format!("{}\n{}\n\n삭제할 {label} 캡션: {source}\n\n표는 유지합니다.",
+            file.0.display(), target.description());
+        self.file_prompt.set(true);
+        let title = match direction {
+            NestedVerticalCaption::Top => w!("중첩 표 위쪽 캡션 삭제 확인"),
+            NestedVerticalCaption::Bottom => w!("중첩 표 아래쪽 캡션 삭제 확인"),
+        };
+        let approved = show(hwnd, title, &summary);
+        self.file_prompt.set(false);
+        if !approved { return; }
+
+        let same_scope = || live_scope() == Some(stamp)
+            && self.active_document_tab() == tab;
+        if !same_scope() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무·탭 또는 문서 권한이 바뀌어 삭제하지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            if !same_scope() || writable_source(preview).as_ref() != Some(&file)
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice("업무·탭·원본 또는 문서 권한이 바뀌어 삭제하지 않았습니다.");
+            }
+            match preview.apply_nested_vertical_caption_removal(target, workspace, thread, direction, &source) {
+                Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 삭제했습니다.")),
+                Err(_) => preview.show_notice("선택이 바뀌었거나 삭제 후 문서 보존을 확인할 수 없습니다."),
+            }
+        });
+    }
+
+    pub(super) fn confirm_nested_vertical_caption_creation(&self, hwnd: HWND, direction: NestedVerticalCaption) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        let label = nested_caption_label(NestedCaptionDirection::Vertical(direction));
+        let directory = nested_workspace_directory();
+        let live_scope = || {
+            let session = WorkspaceSession::existing(directory.clone()).ok()??;
+            session.active_generation()
+        };
+        let Some(stamp @ (workspace, thread, _)) = live_scope() else {
+            return self.set_notice(hwnd, "먼저 업무와 대화를 선택하세요.");
+        };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무 또는 문서의 수정 권한을 확인할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let writable_source = |preview: &crate::preview::Preview| {
+            preview.view_source().ok().filter(|(path, _)| {
+                std::fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
+            })
+        };
+        let prepared = (|| {
+            let preview = self.preview.borrow();
+            let file = writable_source(&preview)?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
+            preview.inspect_nested_vertical_caption_creation(&target, workspace, thread, direction).ok()?;
+            Some((file, target))
+        })();
+        let Some((file, target)) = prepared else {
+            return self.set_notice(hwnd, &format!("저장된 문서에서 {label} 캡션을 추가할 중첩 표의 셀을 선택하세요."));
+        };
+        self.file_prompt.set(true);
+        let input = crate::story_dialog::edit_single_line(
+            hwnd, &format!("중첩 표 {label} 캡션 추가"), "추가할 한 줄의 캡션을 입력하세요.", "",
+        );
+        let approved = match input {
+            Ok(Some(text)) if !text.is_empty() && text.trim() == text
+                && text.chars().take(161).count() <= 160
+                && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}')) =>
+            {
+                let summary = format!("{}\n{}\n\n추가할 {label} 캡션: {text}", file.0.display(), target.description());
+                Ok(show(hwnd, w!("중첩 표 캡션 추가 확인"), &summary).then_some(text))
+            }
+            Ok(Some(_)) => Err("앞뒤 공백 없이 160자 이내 한 줄을 입력하세요."),
+            Ok(None) => Ok(None),
+            Err(_) => Err("캡션 입력 창을 열 수 없습니다."),
+        };
+        self.file_prompt.set(false);
+        let text = match approved {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
+
+        let same_scope = || live_scope() == Some(stamp)
+            && self.active_document_tab() == tab;
+        if !same_scope() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무·탭 또는 문서 권한이 바뀌어 추가하지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            if !same_scope() || writable_source(preview).as_ref() != Some(&file)
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice("업무·탭·원본 또는 문서 권한이 바뀌어 추가하지 않았습니다.");
+            }
+            match preview.apply_nested_vertical_caption_creation(target, workspace, thread, direction, &text) {
+                Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 추가했습니다. 저장하면 파일에 반영됩니다.")),
+                Err(_) => preview.show_notice("선택이 바뀌었거나 추가 후 문서 보존을 확인할 수 없습니다."),
             }
         });
     }
@@ -357,7 +526,7 @@ mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{FindWindowExW, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER,
-            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
+            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PeekMessageW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
     };
     use std::cell::{Cell, RefCell};
 
@@ -376,6 +545,17 @@ mod tests {
         let length = unsafe { GetWindowTextW(dialog, &mut title) };
         let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
         let button = match title.as_str() {
+            "중첩 표 위쪽 캡션 삭제 확인" => {
+                let mut child = None;
+                while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                    let mut text = [0; 1024];
+                    let size = unsafe { GetWindowTextW(item, &mut text) };
+                    let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
+                    if text.contains("삭제할 위쪽 캡션: Nested proof") { CAPTION_TRACE.set(true); }
+                    child = Some(item);
+                }
+                if timer % 10 == 1 { IDCANCEL } else { IDOK }
+            }
             "중첩 표 위쪽 캡션 바꾸기" | "중첩 표 아래쪽 캡션 바꾸기"
             | "중첩 표 왼쪽 캡션 바꾸기" | "중첩 표 오른쪽 캡션 바꾸기" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
@@ -451,19 +631,19 @@ mod tests {
                 }
                 if timer % 10 == 1 { IDCANCEL } else { IDOK }
             }
-            "중첩 셀 바꿀 단어" => {
+            "중첩 셀 바꿀 문구" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return };
-                if unsafe { SetWindowTextW(edit, w!("가쪽")) }.is_err() { return; }
+                if unsafe { SetWindowTextW(edit, w!("가쪽 칸")) }.is_err() { return; }
                 unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
                 return;
             }
-            "중첩 셀 단어 바꾸기 확인" => {
+            "중첩 셀 한 줄 바꾸기 확인" => {
                 let mut child = None;
                 while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
                     let mut text = [0; 1024];
                     let size = unsafe { GetWindowTextW(item, &mut text) };
                     let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
-                    if ["파일:", "형식:", "업무:", "리비전", "부모 셀", "선택 셀", "왼쪽", "가쪽"]
+                    if ["파일:", "형식:", "업무:", "리비전", "부모 셀", "선택 셀", "왼쪽", "가쪽 칸"]
                         .iter().all(|part| text.contains(part)) {
                         LOCATION.set(true);
                     }
@@ -785,6 +965,9 @@ mod tests {
                 ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwpx, "hwpx"),
                 ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwp, "hwp"),
                 ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwpx, "hwpx"),
+                ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwp, "hwp"),
+                ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwpx, "hwpx"),
+                ("REMOVE-TOP-NEIGHBOR", MenuCommand::DeleteNestedTopCaption, 120, DocumentFormat::Hwp, "hwp"),
             ] {
                 if (offset == 100) != plain_only {
                     continue;
@@ -793,7 +976,11 @@ mod tests {
                 let plain_hangul = offset == 100;
                 let hangul = (60..80).contains(&offset) || plain_hangul;
                 let bottom_end = (80..100).contains(&offset);
-                let fixture = if plain_hangul { fixture::nested_top_plain_hangul_caption() }
+                let removing = command == MenuCommand::DeleteNestedTopCaption;
+                let moving_neighbor = offset == 120;
+                let fixture = if moving_neighbor { fixture::nested_removable_top_caption() }
+                    else if removing { fixture::isolated_removable_top_caption() }
+                    else if plain_hangul { fixture::nested_top_plain_hangul_caption() }
                     else if bottom_end { fixture::nested_spaced_bottom_caption() }
                     else if hangul { fixture::nested_top_hangul_caption() }
                     else if end_edit { fixture::nested_top_emoji_caption() }
@@ -803,7 +990,9 @@ mod tests {
                 let bytes = reader.encode_document(seed, format).unwrap();
                 let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                let scenarios: &[usize] = if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
+                let scenarios: &[usize] = if moving_neighbor { &[6022] }
+                    else if removing { &[6021, 6022] }
+                    else if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
                     else if offset < 20 { &[6021, 6023, 6024, 6025, 6022] }
                     else { &[6021, 6022, 6023] };
                 for &timer in scenarios {
@@ -850,6 +1039,43 @@ mod tests {
                     assert_eq!(CAPTION_TRACE.get(), timer != 6024, "{side}/{ext}/{timer}");
                     assert_eq!(CHANGED.get(), matches!(timer, 6023 | 6025 | 6026));
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                    if removing {
+                        if moving_neighbor {
+                            assert_eq!(window.state.preview.borrow().notice(),
+                                Some("선택이 바뀌었거나 삭제 후 문서 보존을 확인할 수 없습니다."));
+                            assert_eq!(stamp(), before);
+                            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                            assert_eq!(stamp(), before);
+                            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                            continue;
+                        }
+                        if timer == 6021 {
+                            assert_eq!(stamp(), before);
+                            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                            assert_eq!(stamp(), before);
+                            continue;
+                        }
+                        assert_eq!(window.state.preview.borrow().notice(), Some("중첩 표 위쪽 캡션을 삭제했습니다."));
+                        assert_eq!(stamp().revision, before.revision + 1);
+                        for (step, present) in [("delete", false), ("undo-delete", true)] {
+                            if present {
+                                unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                                assert_eq!(stamp().revision, before.revision + 2);
+                            }
+                            let output = temp.path().join(format!("{step}-{side}.{ext}"));
+                            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let reopened = reader.open_file(output).unwrap();
+                            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+                            let layout = reader.page_layout(reopened, 0..1).unwrap();
+                            assert_eq!(layout.total_pages, 1);
+                            assert_eq!(layout.pages[0].text.iter().any(|run| run.text == "Nested proof"), present);
+                            if present {
+                                assert_eq!(reader.read_nested_table_caption(reopened, 0, &address), Ok("Nested proof"));
+                            }
+                        }
+                        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                        continue;
+                    }
                     if timer != 6022 {
                         assert_eq!(stamp(), before);
                         let expected = match timer {
@@ -905,7 +1131,7 @@ mod tests {
                 }
                 exercised += 1;
             }
-            assert_eq!(exercised, if plain_only { 2 } else { 20 });
+            assert_eq!(exercised, if plain_only { 2 } else { 23 });
             if plain_only {
                 println!("N006: plain Hangul top caption, HWP/HWPX source preservation and edit/undo/redo");
             } else {
@@ -989,9 +1215,12 @@ mod tests {
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                 }
             }
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PM_NOREMOVE};
+            let hwnd = window.hwnd;
             drop(window);
+            assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
             let mut quit = MSG::default();
-            assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+            assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_NOREMOVE) }.as_bool());
             WORKSPACE.take();
         });
     }
@@ -1079,7 +1308,7 @@ mod tests {
                         let saved = temp.path().join(format!("changed.{ext}"));
                         window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                         let version = reader.open_file(saved).unwrap();
-                        assert_eq!(reader.nested_cell_text(version, address), Ok("가쪽"));
+                        assert_eq!(reader.nested_cell_text(version, address), Ok("가쪽 칸"));
                         assert_eq!(std::fs::read(&file).unwrap(), bytes);
                         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(crate::window::MenuCommand::Undo as usize)), None); }
                         let undone = temp.path().join(format!("undone.{ext}"));

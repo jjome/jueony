@@ -1,0 +1,701 @@
+//! 한글 2024 명령과 Jueony 네이티브 명령의 대응표 (N019).
+//!
+//! 행은 `docs/hangul-2024-feature-audit.csv`의 B001~B182와 같은 순서다. 각 행은
+//! 네이티브 메뉴 명령, 키보드 접근 경로, 활성화 조건과 대응 범위를 기록한다.
+//! 메뉴 줄, 빠른 메뉴와 대응표 창은 이 표를 함께 읽는다.
+
+use crate::document_menu::MenuCommand;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HangulArea {
+    File,
+    Edit,
+    View,
+    Insert,
+    Format,
+    Page,
+    Security,
+    Review,
+    Tools,
+    Table,
+    Shortcut,
+}
+
+impl HangulArea {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::File => "파일",
+            Self::Edit => "편집",
+            Self::View => "보기",
+            Self::Insert => "입력",
+            Self::Format => "서식",
+            Self::Page => "쪽",
+            Self::Security => "보안",
+            Self::Review => "검토",
+            Self::Tools => "도구",
+            Self::Table => "표",
+            Self::Shortcut => "단축키",
+        }
+    }
+}
+
+/// 한글에서 명령이 놓이는 문맥. 비교 자료의 `context` 열과 같다.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HangulContext {
+    Document,
+    Cells,
+    Table,
+    Object,
+}
+
+impl HangulContext {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Document => "",
+            Self::Cells => "셀 블록",
+            Self::Table => "표",
+            Self::Object => "개체",
+        }
+    }
+}
+
+/// 네이티브 명령이 한글 명령을 덮는 범위.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Coverage {
+    /// 같은 기능을 메뉴와 키보드로 실행한다.
+    Full,
+    /// 일부 범위만 실행한다. `note`가 빠진 범위를 적는다.
+    Partial,
+    /// 메뉴 항목 없이 키로만 실행한다.
+    KeyOnly,
+    /// 네이티브 기능이 없다. `note`가 이유를 적는다.
+    None,
+}
+
+impl Coverage {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Full => "대응",
+            Self::Partial => "부분",
+            Self::KeyOnly => "키 전용",
+            Self::None => "없음",
+        }
+    }
+}
+
+/// 명령을 실행할 수 있는 문서 상태.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Activation {
+    /// 대화상자가 열려 있지 않으면 실행한다.
+    Always,
+    /// 보호되지 않은 문서에서 실행한다.
+    Editable,
+    /// 본문에 포커스가 있으면 읽기 전용 문서에서도 실행한다.
+    BodyRead,
+    /// 편집 가능한 본문 캐럿이나 선택에서 실행한다.
+    BodyText,
+    /// 편집 가능한 본문이나 글자를 받는 표 셀 캐럿에서 실행한다(셀 블록 제외).
+    BodyTextOrCellCaret,
+    /// 편집 가능한 본문 선택 범위가 있어야 한다.
+    BodySelection,
+    /// 표 셀 안에서 실행한다.
+    TableCell,
+    /// F5 셀 블록에서 실행한다.
+    CellBlock,
+    /// 그림, 수식, 글상자 같은 개체를 선택해야 한다.
+    ObjectSelected,
+    /// 네이티브 기능이 없어 실행하지 않는다.
+    Unavailable,
+}
+
+impl Activation {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Always => "항상",
+            Self::Editable => "편집 가능한 문서",
+            Self::BodyRead => "본문 포커스",
+            Self::BodyText => "편집 가능한 본문",
+            Self::BodyTextOrCellCaret => "편집 가능한 본문·셀 캐럿",
+            Self::BodySelection => "본문 선택 범위",
+            Self::TableCell => "표 셀",
+            Self::CellBlock => "셀 블록",
+            Self::ObjectSelected => "개체 선택",
+            Self::Unavailable => "실행 안 함",
+        }
+    }
+
+    /// 같은 문서 상태에서 한글과 같은 유효성을 내는지 판정한다.
+    pub(crate) const fn holds(self, facts: CommandFacts) -> bool {
+        if facts.modal {
+            return false;
+        }
+        match self {
+            Self::Always => true,
+            Self::Unavailable => false,
+            Self::BodyRead => facts.body_text,
+            Self::ObjectSelected => facts.object_selected && !facts.composing,
+            Self::Editable => facts.editable && !facts.read_only_view && !facts.composing,
+            Self::BodyText => facts.body_text && facts.editable && !facts.read_only_view && !facts.composing,
+            Self::BodyTextOrCellCaret => {
+                (facts.body_text || (facts.cell_caret && !facts.cell_block))
+                    && facts.editable && !facts.read_only_view && !facts.composing
+            }
+            Self::BodySelection => {
+                facts.body_selection && facts.body_text && facts.editable && !facts.read_only_view && !facts.composing
+            }
+            Self::TableCell => facts.table_cell && facts.editable && !facts.read_only_view && !facts.composing,
+            Self::CellBlock => facts.cell_block && facts.editable && !facts.read_only_view && !facts.composing,
+        }
+    }
+}
+
+/// 활성화 판정에 쓰는 현재 문서 상태.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CommandFacts {
+    /// 파일·서식 대화상자나 문맥 메뉴가 열려 있다.
+    pub(crate) modal: bool,
+    /// 한글 입력 조합 중이다.
+    pub(crate) composing: bool,
+    /// 현재 문서가 업무 보호나 읽기 전용이 아니다.
+    pub(crate) editable: bool,
+    /// 여러 구역 읽기 선택이나 읽기 전용 개체 보기다.
+    pub(crate) read_only_view: bool,
+    /// 표, 개체가 아닌 일반 본문에 포커스가 있다.
+    pub(crate) body_text: bool,
+    /// 편집할 수 있는 본문 선택 범위가 있다.
+    pub(crate) body_selection: bool,
+    /// 표 셀에 캐럿이나 선택이 있다.
+    pub(crate) table_cell: bool,
+    /// 글자를 받는 표 셀 캐럿이 있다(셀 보기·셀 블록·병합 셀 선택이 아니다).
+    pub(crate) cell_caret: bool,
+    /// 최상위 표의 F5 셀 블록이다.
+    pub(crate) cell_block: bool,
+    /// 그림, 수식, 글상자나 사각형을 선택했다.
+    pub(crate) object_selected: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HangulCommand {
+    /// 비교 자료의 B 번호.
+    pub(crate) id: u16,
+    pub(crate) area: HangulArea,
+    pub(crate) name: &'static str,
+    /// 한글 2024 기본 글자판의 단축키.
+    pub(crate) hangul_keys: &'static str,
+    pub(crate) context: HangulContext,
+    /// 같은 기능을 실행하는 네이티브 메뉴 명령.
+    pub(crate) commands: &'static [MenuCommand],
+    /// 네이티브 키 또는 메뉴 위치.
+    pub(crate) access: &'static str,
+    pub(crate) activation: Activation,
+    pub(crate) coverage: Coverage,
+    pub(crate) note: &'static str,
+}
+
+use Activation as C;
+use Coverage as V;
+use HangulArea as A;
+use HangulContext as X;
+use MenuCommand as M;
+
+const fn mapped(
+    id: u16, area: HangulArea, name: &'static str, hangul_keys: &'static str, context: HangulContext,
+    commands: &'static [MenuCommand], access: &'static str, activation: Activation, coverage: Coverage,
+    note: &'static str,
+) -> HangulCommand {
+    HangulCommand { id, area, name, hangul_keys, context, commands, access, activation, coverage, note }
+}
+
+const fn missing(
+    id: u16, area: HangulArea, name: &'static str, hangul_keys: &'static str, context: HangulContext,
+    note: &'static str,
+) -> HangulCommand {
+    HangulCommand {
+        id, area, name, hangul_keys, context, commands: &[], access: "",
+        activation: Activation::Unavailable, coverage: Coverage::None, note,
+    }
+}
+
+pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
+    // 파일
+    mapped(1, A::File, "새 문서", "Alt+N", X::Document, &[M::New], "Alt+N / Ctrl+N", C::Always, V::Full, ""),
+    mapped(2, A::File, "새 탭", "Ctrl+Alt+T", X::Document, &[M::NewTab], "Ctrl+Alt+T / Ctrl+T", C::Always, V::Full, ""),
+    mapped(3, A::File, "문서마당", "Ctrl+Alt+N", X::Document, &[M::BusinessTemplates], "업무 메뉴", C::Always, V::Partial,
+        "기관 양식 업무 템플릿에서 새 문서를 만든다. 한글 서식 파일 갤러리와 Ctrl+Alt+N은 없다."),
+    mapped(4, A::File, "문서 시작 도우미", "", X::Document, &[M::BusinessTemplates, M::ModelBodyDraft], "업무·AI 메뉴",
+        C::Always, V::Partial, "기관 양식 템플릿과 AI 새 문서 초안으로 시작한다. 시작 도우미 화면은 없다."),
+    mapped(5, A::File, "불러오기", "Alt+O", X::Document, &[M::Open, M::OpenInNewTab], "Alt+O / Ctrl+O", C::Always, V::Full,
+        "한글의 Ctrl+O(문서 끼워 넣기)를 열기에 쓴다."),
+    mapped(6, A::File, "최근 문서", "", X::Document, &[], "파일 > 최근 문서", C::Always, V::Full,
+        "하위 메뉴 항목은 동적 ID 1600~1609를 쓴다."),
+    mapped(7, A::File, "PDF 문서 변환", "", X::Document, &[M::ImportPdfCopy, M::ImportPdfOcrCopy], "파일 메뉴", C::Always, V::Partial,
+        "HWPX 텍스트 사본과 한 쪽 OCR만 가져온다."),
+    missing(8, A::File, "그림 문서 변환", "", X::Document, "그림 파일을 문서로 바꾸는 기능이 없다."),
+    missing(9, A::File, "XML 탭·서식·문서 입출력", "", X::Document, "XML 입출력이 없다."),
+    mapped(10, A::File, "저장", "Alt+S / Ctrl+S", X::Document, &[M::Save], "Alt+S / Ctrl+S", C::Always, V::Full, ""),
+    mapped(11, A::File, "다른 이름 저장", "Alt+V", X::Document, &[M::SaveAs], "Alt+V / Ctrl+Shift+S", C::Always, V::Full, ""),
+    mapped(12, A::File, "PDF 저장", "", X::Document, &[M::ExportPdf], "Ctrl+Shift+E", C::Always, V::Full, ""),
+    missing(13, A::File, "모바일 문서 저장", "", X::Document, "모바일 최적화 저장이 없다."),
+    missing(14, A::File, "문서 정보", "Ctrl+Q,I / Ctrl+Q,D", X::Document, "문서 정보 창이 없다."),
+    missing(15, A::File, "DAISY 문서", "", X::Document, "DAISY 출력이 없다."),
+    missing(16, A::File, "CCL·공공누리 표시", "", X::Document, "저작권 표시 넣기가 없다."),
+    missing(17, A::File, "점자 변환", "", X::Document, "점자 변환이 없다."),
+    missing(18, A::File, "한컴독스·메일·웹 보내기", "", X::Document, "외부 서비스로 보내지 않는다."),
+    mapped(19, A::File, "인쇄 미리 보기", "", X::Document, &[M::PrintPreview], "파일 메뉴", C::Always, V::Full, ""),
+    mapped(20, A::File, "인쇄", "Alt+P / Ctrl+P", X::Document,
+        &[M::Print, M::PrintFit, M::PrintOrdered, M::PrintTwoUp, M::PrintFourUp], "Alt+P / Ctrl+P", C::Always, V::Full, ""),
+    mapped(21, A::File, "문서 닫기", "Ctrl+F4", X::Document, &[M::CloseTab], "Ctrl+F4 / Ctrl+W", C::Always, V::Full, ""),
+    mapped(22, A::File, "프로그램 종료", "Alt+X", X::Document, &[M::Close], "Alt+X / Alt+F4", C::Always, V::Full, ""),
+    // 편집
+    mapped(23, A::Edit, "되돌리기", "Ctrl+Z", X::Document, &[M::Undo], "Ctrl+Z", C::Editable, V::Full, ""),
+    mapped(24, A::Edit, "다시 실행", "Ctrl+Shift+Z", X::Document, &[M::Redo], "Ctrl+Shift+Z / Ctrl+Y", C::Editable, V::Full,
+        "한글의 Ctrl+Y(한 줄 지우기)를 다시 실행에 쓴다."),
+    mapped(25, A::Edit, "잘라내기", "Ctrl+X / Shift+Delete", X::Document, &[M::Cut], "Ctrl+X / Shift+Delete", C::Editable, V::Full, ""),
+    mapped(26, A::Edit, "복사", "Ctrl+C / Ctrl+Insert", X::Document, &[M::Copy], "Ctrl+C / Ctrl+Insert", C::Always, V::Full, ""),
+    mapped(27, A::Edit, "붙이기", "Ctrl+V / Shift+Insert", X::Document, &[M::Paste], "Ctrl+V / Shift+Insert", C::Editable, V::Full, ""),
+    mapped(28, A::Edit, "골라 붙이기", "Ctrl+Alt+V", X::Document, &[M::PasteChoice], "Ctrl+Alt+V", C::BodyText, V::Partial,
+        "서식 없는 텍스트 한 가지 형식만 고른다."),
+    mapped(29, A::Edit, "모양 복사", "Alt+C", X::Document, &[M::CaptureBodyFormat, M::ApplyBodyFormat], "Alt+C", C::BodyText, V::Full,
+        "선택이 없으면 모양을 복사하고, 선택이 있으면 적용 확인을 연다."),
+    mapped(30, A::Edit, "선택 내용 지우기", "Ctrl+E", X::Document, &[M::DeleteSelection], "Ctrl+E / Delete", C::Editable, V::Full, ""),
+    missing(31, A::Edit, "조판 부호 삭제", "", X::Document, "조판 부호를 골라 지우는 기능이 없다."),
+    mapped(32, A::Edit, "전체 선택", "Ctrl+A", X::Document, &[M::SelectAllBody], "Ctrl+A", C::BodyRead, V::Full, ""),
+    mapped(33, A::Edit, "찾기", "Ctrl+Q,F", X::Document, &[M::Find], "Ctrl+Q,F / Ctrl+F", C::Always, V::Full,
+        "한글의 Ctrl+F(탐색 작업 창)를 찾기에 쓴다."),
+    mapped(34, A::Edit, "바꾸기", "Ctrl+F2 / Ctrl+Q,A / Ctrl+H", X::Document, &[M::Replace], "Ctrl+F2 / Ctrl+Q,A / Ctrl+H",
+        C::Editable, V::Full, ""),
+    mapped(35, A::Edit, "다음 검색", "Ctrl+L", X::Document, &[M::FindNext], "Ctrl+L / Ctrl+Q,L", C::Always, V::Full,
+        "Ctrl+Q,L은 반대 방향으로 찾는다."),
+    mapped(36, A::Edit, "이동 대화상자", "Alt+G", X::Document, &[M::FindBodyBookmark, M::PreviousPage, M::NextPage],
+        "편집·보기 메뉴 / Ctrl+PageUp / Ctrl+PageDown", C::Always, V::Partial,
+        "책갈피 이름과 앞뒤 쪽 이동만 있고 쪽 번호를 지정하는 창은 없다."),
+    missing(37, A::Edit, "글자 변환·정렬", "", X::Document, "대소문자 변환과 줄 정렬이 없다."),
+    mapped(38, A::Edit, "선택 개체 고치기", "Ctrl+N,K", X::Object,
+        &[M::ResizePicture, M::InspectEquation, M::EditEquation, M::EditTextBox], "P / Shift+F10", C::ObjectSelected, V::Partial,
+        "개체 선택 중의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,K 연속키가 없다."),
+    mapped(39, A::Edit, "이전·다음 커서 위치", "Ctrl+= / Ctrl+Shift+=", X::Document,
+        &[M::PreviousCaretPosition, M::NextCaretPosition], "Ctrl+= / Ctrl+Shift+=", C::BodyRead, V::Partial,
+        "두 문단 이상 떨어지거나 구역을 넘은 본문 캐럿 이동만 기록한다. 본문의 Ctrl+=는 화면 확대 대신 이 명령이다."),
+    missing(40, A::Edit, "문서 끼워넣기", "Ctrl+O", X::Document, "다른 문서를 끼워 넣는 기능이 없다."),
+    // 보기
+    mapped(41, A::View, "확대 축소", "", X::Document, &[M::SetZoomPercent, M::ZoomIn, M::ZoomOut, M::ActualSize],
+        "Ctrl++ / Ctrl+-", C::Always, V::Full, ""),
+    mapped(42, A::View, "쪽·폭 맞춤", "Ctrl+G,P / Ctrl+G,W", X::Document, &[M::FitPage, M::FitWidth],
+        "Ctrl+G,P / Ctrl+G,W", C::Always, V::Full, ""),
+    missing(43, A::View, "조판 부호", "Ctrl+G,C", X::Document, "조판 부호 표시가 없다."),
+    missing(44, A::View, "문단 부호", "Ctrl+G,T", X::Document, "문단 부호 표시가 없다."),
+    missing(45, A::View, "투명 선", "", X::Document, "투명 선 표시 전환이 없다."),
+    missing(46, A::View, "쪽 윤곽", "Ctrl+G,L", X::Document, "항상 쪽 윤곽으로 그린다."),
+    missing(47, A::View, "교정 부호·그림 표시", "", X::Document, "표시 전환이 없다."),
+    missing(48, A::View, "메모 표시·안내선", "", X::Document, "메모 여백 표시가 없다."),
+    missing(49, A::View, "한자 발음 표시", "", X::Document, "한자 발음 표시가 없다."),
+    missing(50, A::View, "격자 표시", "", X::Document, "격자가 없다."),
+    missing(51, A::View, "격자 설정", "", X::Document, "격자가 없다."),
+    missing(52, A::View, "개체 이동 안내선", "", X::Document, "개체 안내선이 없다."),
+    missing(53, A::View, "문서 보기 색", "", X::Document, "보기 색 설정이 없다."),
+    mapped(54, A::View, "기본 도구 상자", "Ctrl+F1", X::Document, &[M::ToggleBasicToolbar], "보기 메뉴", C::Always, V::Partial,
+        "떠 있는 글자 단추 도구 상자다. 리본·아이콘과 Ctrl+F1 키는 없다."),
+    mapped(55, A::View, "서식 도구 상자", "", X::Document, &[M::ToggleFormatToolbar], "보기 메뉴", C::Always, V::Partial,
+        "떠 있는 글자 단추 도구 상자다. 글꼴 이름·크기 입력 상자는 없다."),
+    mapped(56, A::View, "도구 상자 사용자 설정", "", X::Document, &[M::CustomizeToolbars], "보기 메뉴", C::Always, V::Partial,
+        "단추마다 보이기만 켜고 끈다. 순서 바꾸기와 새 도구 상자 만들기는 없다."),
+    mapped(57, A::View, "스타일 작업 창", "", X::Document, &[M::ParagraphStyle, M::CharacterStyle], "편집 메뉴 / Ctrl+1~0",
+        C::BodyText, V::Partial, "작업 창 대신 스타일 선택 메뉴를 연다."),
+    mapped(58, A::View, "탐색 작업 창", "Ctrl+F", X::Document, &[M::WorkspaceNavigationPane], "업무 메뉴", C::Always, V::Partial,
+        "업무 문서 트리만 보여 주고 문서 내부 개요 탐색은 없다."),
+    mapped(59, A::View, "책갈피·개요·클립보드 작업 창", "", X::Document,
+        &[M::FindBodyBookmark, M::PreviousBodyBookmark, M::NextBodyBookmark], "편집 메뉴", C::BodyRead, V::Partial,
+        "작업 창 대신 책갈피 이름 이동 창과 앞뒤 이동을 쓴다. 개요·클립보드 작업 창은 없다."),
+    missing(60, A::View, "번역·사전·스크립트 작업 창", "", X::Document, "해당 작업 창이 없다."),
+    mapped(61, A::View, "문서 탭·상황선·눈금자", "", X::Document,
+        &[M::NextDocumentTab, M::PreviousDocumentTab, M::DocumentFocusView], "Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+Shift+F6",
+        C::Always, V::Partial, "눈금자가 없다."),
+    missing(62, A::View, "편집 화면 분할", "Ctrl+W,H / Ctrl+W,V", X::Document, "화면 분할이 없다. Ctrl+W는 탭 닫기에 쓴다."),
+    missing(63, A::View, "문서 창 배열", "", X::Document, "한 창의 문서 탭만 쓴다."),
+    // 입력
+    missing(64, A::Insert, "도형", "", X::Document, "새 도형을 넣지 않는다. 기존 사각형과 글상자만 편집한다."),
+    mapped(65, A::Insert, "그림", "Ctrl+N,I", X::Document, &[M::InsertPng, M::ResizePicture, M::DeletePicture], "Ctrl+N,I",
+        C::BodyText, V::Partial, "PNG 파일만 넣는다."),
+    mapped(66, A::Insert, "그리기마당·스크린샷·OCR", "", X::Document, &[M::ImportPdfOcrCopy], "파일 메뉴", C::Always, V::Partial,
+        "스캔 PDF 한 쪽을 OCR로 가져오는 것만 있다. 그리기마당과 화면 캡처는 없다."),
+    mapped(67, A::Insert, "표 만들기", "Ctrl+N,T", X::Document, &[M::InsertTable], "Ctrl+N,T", C::BodyText, V::Full, ""),
+    missing(68, A::Insert, "표 그리기·지우개", "", X::Document, "마우스로 표를 그리지 않는다."),
+    mapped(69, A::Insert, "문자열-표 변환", "", X::Document,
+        &[M::ConvertTabularText, M::ConvertCommaTextToTable, M::ConvertSemicolonTextToTable, M::ConvertTableToText,
+            M::ConvertTableToCommaText, M::ConvertTableToSemicolonText], "편집 메뉴", C::Editable, V::Full, ""),
+    missing(70, A::Insert, "차트 생성", "", X::Document, "차트를 만들지 않는다."),
+    missing(71, A::Insert, "차트 데이터 편집", "", X::Object, "차트를 편집하지 않는다."),
+    mapped(72, A::Insert, "글상자", "Ctrl+N,B", X::Document, &[M::EditTextBox, M::ViewTextBoxParagraphs], "Enter / P / F2",
+        C::ObjectSelected, V::Partial, "새 글상자는 넣지 않고 기존 글상자만 편집한다."),
+    missing(73, A::Insert, "멀티미디어", "", X::Document, "동영상과 소리를 넣지 않는다."),
+    mapped(74, A::Insert, "수식", "Ctrl+N,M", X::Document, &[M::InsertEquation, M::EditEquation, M::DeleteEquation, M::InspectEquation],
+        "Ctrl+N,M", C::BodyText, V::Full, ""),
+    missing(75, A::Insert, "글맵시", "", X::Document, "글맵시가 없다."),
+    missing(76, A::Insert, "OLE 개체", "Ctrl+N,O", X::Document, "OLE 개체를 넣지 않는다."),
+    mapped(77, A::Insert, "필드", "Ctrl+K,E", X::Document, &[M::EditBodyInputField, M::FillBodyFormFields], "편집·파일 메뉴",
+        C::BodyText, V::Partial, "기존 누름틀 편집과 양식 채우기만 있다."),
+    missing(78, A::Insert, "양식 개체", "", X::Document, "양식 개체를 넣지 않는다."),
+    mapped(79, A::Insert, "캡션", "Ctrl+N,C", X::Object, &[M::EditObjectCaption, M::EditFirstTableCaption], "편집 메뉴",
+        C::ObjectSelected, V::Partial, "기존 캡션 문단만 편집한다. Ctrl+N,C 연속키는 없다."),
+    missing(80, A::Insert, "문단 띠", "Ctrl+N,L", X::Document, "문단 띠를 넣지 않는다."),
+    mapped(81, A::Insert, "상용구", "", X::Document, &[M::RegisterCommonSnippet, M::InsertCommonSnippet, M::ManageCommonSnippets],
+        "편집 메뉴", C::BodyText, V::Full, ""),
+    missing(82, A::Insert, "글자 겹치기", "", X::Document, "글자 겹치기가 없다."),
+    missing(83, A::Insert, "로마자·외래어 표기", "", X::Document, "표기 변환이 없다."),
+    mapped(84, A::Insert, "표 자동 채우기", "A", X::Cells,
+        &[M::FillTableIntegers, M::FillTableDatesDaily, M::FillTableDatesWeekly, M::FillTableDatesDayInterval,
+            M::FillTableDatesMonthly, M::FillTableDatesYearly, M::FillTableFormulas, M::FillTableFormulaValues,
+            M::FillTableCopies],
+        "편집 메뉴 / 셀 블록 빠른 메뉴", C::CellBlock, V::Partial, "정수·날짜·수식·같은 값 채우기만 있고 A 한 글자 키는 없다."),
+    mapped(85, A::Insert, "각주", "Ctrl+N,N", X::Document, &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote],
+        "Ctrl+N,N", C::BodyText, V::Full, ""),
+    mapped(86, A::Insert, "미주", "Ctrl+N,E", X::Document,
+        &[M::AddEndnote, M::EditEndnote, M::ViewBodyEndnote, M::ViewDirectCellEndnote, M::PreviousEndnote, M::NextEndnote],
+        "Ctrl+N,E", C::BodyText, V::Full, ""),
+    missing(87, A::Insert, "각주·미주 모양", "", X::Document, "각주·미주 모양 창이 없다."),
+    mapped(88, A::Insert, "날짜·시간·파일명", "", X::Document, &[M::InsertCalendarStamp], "Ctrl+K,D", C::BodyText, V::Partial,
+        "날짜·시간 문자열만 넣는다."),
+    missing(89, A::Insert, "덧말", "", X::Document, "덧말이 없다."),
+    mapped(90, A::Insert, "문자표", "Ctrl+F10", X::Document, &[M::InsertSymbol], "Ctrl+F10", C::BodyText, V::Full, ""),
+    missing(91, A::Insert, "한자 입력", "F9", X::Document, "한자 변환은 Windows 입력기에 맡긴다."),
+    mapped(92, A::Insert, "메모", "", X::Document,
+        &[M::EditBodyMemo, M::DeleteBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo], "편집 메뉴",
+        C::BodyText, V::Partial, "기존 메모 편집·삭제·이동만 있고 새 메모는 넣지 않는다."),
+    missing(93, A::Insert, "상호 참조", "Ctrl+K,R", X::Document, "상호 참조를 넣지 않는다."),
+    mapped(94, A::Insert, "책갈피", "Ctrl+K,B", X::Document,
+        &[M::AddBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark, M::FindBodyBookmark, M::PreviousBodyBookmark,
+            M::NextBodyBookmark, M::BackBodyBookmark, M::ForwardBodyBookmark], "Ctrl+K,B", C::BodyText, V::Full,
+        "Ctrl+K,B는 캐럿 위치에 책갈피를 추가한다."),
+    missing(95, A::Insert, "하이퍼링크", "Ctrl+K,H", X::Document, "하이퍼링크를 넣지 않는다."),
+    // 서식
+    mapped(96, A::Format, "글자 모양", "Alt+L", X::Document,
+        &[M::FontHangul, M::FontLatin, M::FontHanja, M::FontJapanese, M::FontOther, M::FontSymbol, M::FontUser,
+            M::Bold, M::Italic, M::Underline, M::CharacterStyle], "편집 > 글꼴 선택", C::BodyText, V::Partial,
+        "글자 모양 창 대신 글꼴·속성 메뉴를 쓴다."),
+    mapped(97, A::Format, "문단 모양", "Alt+T", X::Document,
+        &[M::ParagraphFirstLineIndent, M::ParagraphSpacingAfter, M::ParagraphTabs, M::ParagraphSolidBackground,
+            M::ParagraphSolidBorder], "편집 메뉴", C::BodyText, V::Partial, "문단 모양 창 대신 개별 명령을 쓴다."),
+    mapped(98, A::Format, "스타일", "F6", X::Document,
+        &[M::ParagraphStyle, M::ParagraphStyleRename, M::ParagraphStyleCreate, M::CharacterStyle, M::CharacterStyleCreate,
+            M::UserStyleShortcuts], "편집 메뉴 / Ctrl+1~0", C::BodyText, V::Partial, "F6은 채팅 구분선 포커스에 쓴다."),
+    mapped(99, A::Format, "문단 번호", "Ctrl+K,N", X::Document,
+        &[M::ParagraphNumbering, M::CreateBasicNumbering, M::CloneBasicNumbering], "Ctrl+K,N", C::BodyText, V::Full, ""),
+    mapped(100, A::Format, "글머리표", "", X::Document, &[M::ParagraphBullet, M::CreateBasicBullet], "편집 메뉴", C::BodyText, V::Full, ""),
+    mapped(101, A::Format, "개요 번호", "", X::Document, &[M::ParagraphOutline], "편집 메뉴", C::BodyText, V::Partial,
+        "문단 개요 수준만 바꾼다."),
+    mapped(102, A::Format, "단계 증가·감소", "Ctrl+Num- / Ctrl+Num+", X::Document, &[M::ParagraphOutline], "편집 메뉴",
+        C::BodyText, V::Partial, "Ctrl+숫자판 +/-는 화면 배율에 쓴다."),
+    mapped(103, A::Format, "진하게·기울임·밑줄", "Ctrl+B / Ctrl+I / Ctrl+U", X::Document, &[M::Bold, M::Italic, M::Underline],
+        "Ctrl+B / Ctrl+I / Ctrl+U", C::Editable, V::Full, ""),
+    mapped(104, A::Format, "위·아래 첨자", "Alt+Shift+P / Alt+Shift+S", X::Document, &[M::BodySuperscript, M::BodySubscript],
+        "Alt+Shift+P / Alt+Shift+S / Ctrl+Alt+A", C::BodySelection, V::Full, ""),
+    mapped(105, A::Format, "보통 모양", "Alt+Shift+C", X::Document, &[M::NormalCharacterShape], "Alt+Shift+C",
+        C::BodySelection, V::Partial, "한 문단 선택의 진하게·기울임·밑줄·취소선·첨자를 끈다. 선택 없이 다음 입력 모양을 바꾸지는 않는다."),
+    mapped(106, A::Format, "크기·자간·장평 조정", "", X::Document, &[M::BodySizeLarger, M::BodySizeSmaller],
+        "Ctrl+] / Ctrl+[ / Alt+Shift+E / Alt+Shift+R", C::BodySelection, V::Partial,
+        "글자 크기와 글꼴 순환(Alt+Shift+F/G)만 있고 자간·장평은 없다."),
+    mapped(107, A::Format, "문단 정렬", "", X::Document,
+        &[M::ParagraphLeft, M::ParagraphCenter, M::ParagraphRight, M::ParagraphJustify, M::ParagraphDistribute, M::ParagraphSplit],
+        "편집 > 문단 정렬", C::BodyTextOrCellCaret, V::Full,
+        "표 셀 캐럿에서는 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(양쪽·배분·나눔은 셀에서 알림)."),
+    mapped(108, A::Format, "빠른 내어쓰기", "Shift+Tab", X::Document, &[M::QuickHangingIndent], "Shift+Tab",
+        C::BodyText, V::Partial, "문단 첫 줄의 캐럿 위치에서만 둘째 줄부터 맞춘다."),
+    mapped(109, A::Format, "문단 여백·첫줄 빠른키", "", X::Document, &[M::ParagraphFirstLineIndent],
+        "Ctrl+F5~F8 / Ctrl+Alt+F5~F8 / Ctrl+Shift+G·D·F·I", C::BodyText, V::Full, ""),
+    mapped(110, A::Format, "스타일 번호 바로키", "Ctrl+1..0", X::Document, &[M::UserStyleShortcuts], "Ctrl+1~0", C::BodyText, V::Full, ""),
+    // 쪽
+    mapped(111, A::Page, "편집 용지", "F7", X::Document, &[M::PageSetup, M::AllSectionsPageSetup, M::SectionRangePageSetup],
+        "F7", C::Editable, V::Full, ""),
+    missing(112, A::Page, "글자 방향", "", X::Document, "세로쓰기 전환이 없다."),
+    mapped(113, A::Page, "쪽 테두리·배경", "", X::Document,
+        &[M::SectionPageBorderPolicy, M::SectionSolidBackground, M::SectionOddBackground, M::SectionEvenBackground,
+            M::SectionPngBackground, M::SectionPageGradient, M::SectionOddGradient, M::SectionEvenGradient], "파일 메뉴",
+        C::Editable, V::Partial, "테두리 범위와 단색·그러데이션·PNG 배경만 있다."),
+    mapped(114, A::Page, "바탕쪽", "", X::Document, &[M::SectionMasterLine, M::SectionMasterPosition], "파일 메뉴", C::Editable,
+        V::Partial, "양쪽 공통 한 줄 문구만 편집한다."),
+    mapped(115, A::Page, "머리말·꼬리말", "Ctrl+N,H", X::Document,
+        &[M::EditHeader, M::EditFooter, M::CreateHeader, M::CreateFooter, M::DeleteHeader, M::DeleteFooter, M::CenterHeader,
+            M::CenterFooter, M::BoldHeader, M::BoldFooter], "Ctrl+N,H", C::BodyText, V::Full,
+        "Ctrl+N,H는 머리말·꼬리말 편집과 만들기를 고르는 메뉴를 연다."),
+    mapped(116, A::Page, "쪽 번호 매기기", "Ctrl+N,P", X::Document, &[M::PageNumberPlacement], "Ctrl+N,P", C::BodyText, V::Partial,
+        "위·아래 가운데 위치만 고른다."),
+    missing(117, A::Page, "새 번호 시작", "", X::Document, "쪽 번호를 새로 시작하지 않는다."),
+    mapped(118, A::Page, "쪽 감추기", "Ctrl+N,S", X::Document, &[M::HideBodyPage], "Ctrl+N,S", C::BodyText, V::Full, ""),
+    mapped(119, A::Page, "줄 번호", "", X::Document, &[M::SectionLineNumbers], "파일 메뉴", C::Editable, V::Partial, "HWPX 문서만 지원한다."),
+    mapped(120, A::Page, "쪽 나누기", "Ctrl+Enter / Ctrl+J", X::Document, &[M::InsertPageBreak], "Ctrl+Enter / Ctrl+J",
+        C::BodyText, V::Full, ""),
+    mapped(121, A::Page, "단 나누기", "Ctrl+Shift+Enter", X::Document, &[M::InsertColumnBreak], "Ctrl+Shift+Enter",
+        C::BodyText, V::Partial, "다단으로 설정한 구역에서만 나눈다. 한 단 구역은 쪽 나누기를 쓴다."),
+    mapped(122, A::Page, "단 설정", "", X::Document, &[M::SectionColumnsDialog, M::SectionTwoColumns, M::SectionOneColumn],
+        "파일 메뉴", C::Editable, V::Full, ""),
+    mapped(123, A::Page, "단 설정 나누기", "Ctrl+Alt+Enter", X::Document, &[M::InsertMultiColumnBreak],
+        "Ctrl+Alt+Enter / 편집 메뉴", C::BodyText, V::Partial,
+        "캐럿 뒤를 새 단 영역으로 나누고 같은 너비 단의 수·간격만 묻는다. 단 너비·구분선 창은 없다."),
+    mapped(124, A::Page, "구역 설정", "Ctrl+N,G", X::Document, &[M::SectionDefaultTabs, M::SectionRangePageSetup], "파일 메뉴",
+        C::Editable, V::Partial, "구역 창이 없고 기본 탭과 구역 범위 용지만 바꾼다."),
+    mapped(125, A::Page, "구역 나누기", "Alt+Shift+Enter", X::Document,
+        &[M::InsertSectionBreak, M::MergeBodySection, M::RemoveEmptySection], "Alt+Shift+Enter", C::BodyText, V::Full, ""),
+    missing(126, A::Page, "원고지·라벨", "", X::Document, "원고지와 라벨 문서를 만들지 않는다."),
+    mapped(127, A::Page, "쪽 삭제", "", X::Document, &[M::RemoveBodyPage], "편집 메뉴", C::Editable, V::Full, ""),
+    // 보안
+    mapped(128, A::Security, "문서 암호 설정·변경·해제", "", X::Document, &[M::SavePasswordCopy, M::ProtectOriginal], "파일 메뉴",
+        C::Always, V::Partial,
+        "원본에 암호 걸기와 암호 사본을 지원한다. 변경과 해제는 보호 문서를 열 때 고르고, 해제는 평문 사본으로만 저장한다."),
+    missing(129, A::Security, "배포용 문서 저장·편집", "", X::Document, "배포용 문서를 만들지 않는다."),
+    missing(130, A::Security, "개인정보 보호·해제", "", X::Document, "개인정보 찾아 가리기가 없다."),
+    missing(131, A::Security, "문서 보안 설정", "", X::Document, "보안 수준 설정이 없다."),
+    // 검토
+    missing(132, A::Review, "교정 부호·자료 연결", "", X::Document, "교정 부호가 없다."),
+    mapped(133, A::Review, "변경 내용 추적·표시", "", X::Document, &[M::CurrentDocumentHistory, M::CompareBody], "파일 메뉴",
+        C::Always, V::Partial, "입력 중 추적 대신 저장 이력과 본문 비교로 바뀐 곳을 본다."),
+    mapped(134, A::Review, "문서 이력", "", X::Document, &[M::CurrentDocumentHistory], "파일 메뉴", C::Always, V::Full, ""),
+    mapped(135, A::Review, "문서 비교", "", X::Document, &[M::CompareBody], "파일 메뉴", C::Always, V::Partial,
+        "본문과 일반 표만 비교한다."),
+    mapped(136, A::Review, "메모 넣기·모양·표시", "", X::Document, &[M::EditBodyMemo, M::DeleteBodyMemo, M::FindBodyMemo],
+        "편집 메뉴", C::BodyText, V::Partial, "기존 메모 편집·삭제·찾기만 있다."),
+    // 도구
+    missing(137, A::Tools, "맞춤법", "F8", X::Document, "맞춤법 검사가 없다."),
+    missing(138, A::Tools, "한컴·한자·유의어 사전", "", X::Document, "사전이 없다."),
+    missing(139, A::Tools, "번역", "", X::Document, "번역 도구가 없다."),
+    missing(140, A::Tools, "빠른 교정·자동 실행", "", X::Document, "빠른 교정이 없다."),
+    mapped(141, A::Tools, "메일 머지", "Alt+M", X::Document, &[M::FillBodyFormFields], "파일 메뉴", C::Editable, V::Partial,
+        "한 문서의 기관 양식 항목을 채운다. 자료 목록으로 여러 문서를 만들지는 않는다."),
+    mapped(142, A::Tools, "스크립트 매크로", "Alt+Shift+H", X::Document, &[M::MacroReplace, M::MacroLibrary], "업무 메뉴",
+        C::Editable, V::Partial, "키 기록 매크로 대신 반복 치환 정의를 쓴다."),
+    missing(143, A::Tools, "차례·색인", "", X::Document, "차례와 색인을 만들지 않는다."),
+    missing(144, A::Tools, "참고 문헌", "", X::Document, "참고 문헌 관리가 없다."),
+    missing(145, A::Tools, "문서 찾기", "", X::Document, "파일 내용 검색이 없다."),
+    missing(146, A::Tools, "개인 정보 변환", "", X::Document, "개인 정보 변환이 없다."),
+    missing(147, A::Tools, "프레젠테이션", "", X::Document, "프레젠테이션 보기가 없다."),
+    missing(148, A::Tools, "글자판 설정", "", X::Document, "글자판은 Windows 입력기를 따른다."),
+    missing(149, A::Tools, "COM 추가 기능", "", X::Document, "추가 기능을 불러오지 않는다."),
+    mapped(150, A::Tools, "사용자 설정", "", X::Document, &[M::CustomizeToolbars, M::UserStyleShortcuts], "보기·편집 메뉴",
+        C::Always, V::Partial, "도구 상자 단추와 스타일 번호만 바꾼다. 메뉴와 단축키는 바꾸지 않는다."),
+    mapped(151, A::Tools, "환경 설정", "", X::Document,
+        &[M::AutoRecoverySettings, M::NewDocumentPaperDefaults, M::NewDocumentFontDefaults, M::SaveStartupView],
+        "파일·보기 메뉴", C::Always, V::Partial, "자동 복구, 새 문서 기본값과 시작 보기만 설정한다."),
+    missing(152, A::Tools, "스킨 설정", "", X::Document, "스킨이 없다."),
+    // 표
+    mapped(153, A::Table, "셀 속성", "P", X::Cells,
+        &[M::TableCellSize, M::TableCellPadding, M::TableDefaultPadding, M::TableOuterMargin], "Shift+F10 / 편집 메뉴",
+        C::TableCell, V::Partial, "크기와 여백만 바꾼다. P 키는 개체 속성에만 쓴다."),
+    mapped(154, A::Table, "각 셀 테두리·배경", "L / C", X::Cells, &[M::AgentCellFill], "AI 메뉴", C::TableCell, V::Partial,
+        "셀 배경색 변경 검토만 있고 테두리 창은 없다."),
+    missing(155, A::Table, "여러 셀 테두리·배경", "B / F", X::Cells, "셀 블록 테두리·배경 창이 없다."),
+    mapped(156, A::Table, "표 나누기", "Ctrl+N,A", X::Table, &[M::SplitTableAtRow], "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial,
+        "표 셀의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,A 연속키가 없다."),
+    mapped(157, A::Table, "표 붙이기", "Ctrl+N,Z", X::Table, &[M::JoinTableWithNext], "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial,
+        "표 셀의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,Z 연속키가 없다."),
+    mapped(158, A::Table, "행·열 추가", "Alt+Insert", X::Table,
+        &[M::InsertRowAbove, M::InsertRowBelow, M::InsertColumnLeft, M::InsertColumnRight], "Alt+Insert", C::TableCell, V::Full,
+        "Alt+Insert는 위·아래 행과 왼쪽·오른쪽 열을 고르는 메뉴를 연다."),
+    mapped(159, A::Table, "행·열 삭제", "Alt+Delete", X::Table, &[M::DeleteTableRow, M::DeleteTableColumn], "Alt+Delete",
+        C::TableCell, V::Full, "Alt+Delete는 행과 열을 고르는 메뉴를 연다."),
+    mapped(160, A::Table, "셀 분할", "S", X::Cells, &[M::SplitTableCell, M::SubdivideBodyCell], "S / 셀 빠른 메뉴", C::TableCell, V::Partial,
+        "병합 셀 풀기와 HWPX 행·열 지정 나누기만 있다. S는 선택한 병합 셀과 최상위 표의 한 칸 블록에서 받는다."),
+    mapped(161, A::Table, "셀 병합", "M", X::Cells, &[M::MarkMergeStart, M::MergeTableCells], "M / 셀 빠른 메뉴", C::TableCell, V::Full,
+        "M은 최상위 표의 F5 셀 블록과 한 단계 중첩 표의 같은 행 블록을 병합한다."),
+    mapped(162, A::Table, "높이·너비 균등", "H / W", X::Cells, &[M::EqualTableRows, M::EqualTableColumns], "H / W", C::CellBlock, V::Full, ""),
+    missing(163, A::Table, "표마당", "", X::Table, "표 서식 갤러리가 없다."),
+    missing(164, A::Table, "표 뒤집기", "T", X::Object, "표 뒤집기가 없다."),
+    mapped(165, A::Table, "블록 계산", "Ctrl+Shift+S / Ctrl+Shift+A / Ctrl+Shift+P", X::Cells, &[M::CalculateTableCell],
+        "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial, "계산 창에서 합계·평균·곱을 고른다. Ctrl+Shift+S는 새 이름 저장에 쓴다."),
+    mapped(166, A::Table, "쉬운 계산식", "", X::Table, &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues],
+        "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial, "계산 창과 수식 채우기로 실행한다."),
+    mapped(167, A::Table, "계산식", "Ctrl+N,F", X::Table, &[M::CalculateTableCell, M::EditStoredTableFormula],
+        "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial, "표 셀의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,F 연속키가 없다."),
+    missing(168, A::Table, "자릿점", "", X::Table, "자릿점 넣기·빼기 명령이 없다."),
+    // 단축키
+    mapped(169, A::Shortcut, "첫 셀·셀 블록", "F5", X::Table, &[M::ToggleCellBlock, M::EditCellBlockFocus], "F5 / Enter",
+        C::TableCell, V::Full, ""),
+    mapped(170, A::Shortcut, "본문 블록 확대", "F3", X::Document, &[M::ExpandBlockSelection], "F3", C::BodyRead, V::Full, ""),
+    mapped(171, A::Shortcut, "칸 전체 블록", "F7", X::Cells, &[M::SelectBlockColumns], "F7", C::CellBlock, V::Partial,
+        "최상위 표 셀 블록에서 표시 중인 쪽의 칸 전체를 잡는다. 셀 블록 밖의 F7은 용지 설정이다."),
+    mapped(172, A::Shortcut, "줄 전체 블록", "F8", X::Cells, &[M::SelectBlockRows], "F8", C::CellBlock, V::Partial,
+        "최상위 표 셀 블록에서 표시 중인 쪽의 줄 전체를 잡는다."),
+    mapped(173, A::Shortcut, "셀 이동·표 안 탭", "Tab / Shift+Tab / Ctrl+Tab", X::Table, &[], "Tab / Shift+Tab", C::TableCell,
+        V::KeyOnly, "Ctrl+Tab은 문서 탭 전환에 쓴다."),
+    mapped(174, A::Shortcut, "개체 속성", "P", X::Object, &[M::ResizePicture, M::InspectEquation, M::EditTextBox], "P",
+        C::ObjectSelected, V::Full, ""),
+    missing(175, A::Shortcut, "개체 묶기·풀기", "G / U", X::Object, "개체를 묶지 않는다."),
+    mapped(176, A::Shortcut, "개체 순서", "Shift+PageUp / Shift+PageDown", X::Object, &[],
+        "Shift+PageUp / Shift+PageDown", C::ObjectSelected, V::KeyOnly,
+        "떠 있는 PNG를 같은 구역의 도형·그림 사이에서 한 단계 앞·뒤로 옮긴다. 사각형·글상자·수식은 아직 받지 않는다."),
+    mapped(177, A::Shortcut, "개체 배치 앞·뒤", "Shift+Home / Shift+End", X::Object, &[],
+        "Shift+Home / Shift+End, Ctrl+Shift+Home / Ctrl+Shift+End", C::ObjectSelected, V::KeyOnly,
+        "떠 있는 PNG만 받는다. Shift+Home/End는 맨 앞·맨 뒤, Ctrl+Shift+Home/End는 글 앞·글 뒤 배치로 둔다. \
+         한글 2024의 정확한 키 배정은 설치본에서 확인해야 한다."),
+    mapped(178, A::Shortcut, "개체 크기·위치", "화살표 / Shift+화살표", X::Object, &[], "화살표 / Shift+화살표", C::ObjectSelected,
+        V::Partial, "글자처럼 놓인 PNG의 너비·높이를 Shift+화살표로, 떠 있는 PNG의 위치를 화살표로 1mm씩 바꾼다. \
+         다른 개체 종류와 Alt+화살표의 미세 이동은 없다."),
+    mapped(179, A::Shortcut, "메뉴 키팁", "Alt / F10", X::Document, &[], "Alt / F10", C::Always, V::KeyOnly,
+        "Win32 메뉴 줄의 접근 글자를 쓴다."),
+    mapped(180, A::Shortcut, "빠른 메뉴", "Shift+F10", X::Document, &[], "Shift+F10 / 메뉴 키 / 오른쪽 단추", C::Always, V::KeyOnly,
+        "본문, 표 셀, 셀 블록과 개체마다 다른 메뉴를 연다."),
+    mapped(181, A::Shortcut, "문서 탭 순환", "Ctrl+Tab", X::Document, &[M::NextDocumentTab, M::PreviousDocumentTab],
+        "Ctrl+Tab / Ctrl+Shift+Tab", C::Always, V::Full, ""),
+    mapped(182, A::Shortcut, "특수 공백·하이픈", "", X::Document, &[], "Alt+Space / Ctrl+Alt+Space / Ctrl+Shift+-", C::BodyText,
+        V::KeyOnly, ""),
+];
+
+/// 메뉴 명령을 덮는 첫 행의 활성화 조건.
+pub(crate) fn activation_for(command: MenuCommand) -> Option<Activation> {
+    HANGUL_COMMANDS.iter().find(|row| row.commands.contains(&command)).map(|row| row.activation)
+}
+
+/// 대응 범위별 행 수를 `[대응, 부분, 키 전용, 없음]` 순서로 센다.
+pub(crate) fn coverage_counts() -> [usize; 4] {
+    let mut counts = [0; 4];
+    for row in HANGUL_COMMANDS {
+        counts[match row.coverage {
+            Coverage::Full => 0,
+            Coverage::Partial => 1,
+            Coverage::KeyOnly => 2,
+            Coverage::None => 3,
+        }] += 1;
+    }
+    counts
+}
+
+/// 대응표 창에 보여 줄 줄 단위 문자열.
+pub(crate) fn command_map_text() -> String {
+    use std::fmt::Write as _;
+
+    let [full, partial, key_only, none] = coverage_counts();
+    let mut text = format!(
+        "한글 2024 명령 {}개 · 대응 {full} · 부분 {partial} · 키 전용 {key_only} · 없음 {none}\r\n",
+        HANGUL_COMMANDS.len(),
+    );
+    let mut area = None;
+    for row in HANGUL_COMMANDS {
+        if area != Some(row.area) {
+            area = Some(row.area);
+            let _ = write!(text, "\r\n[{}]\r\n", row.area.label());
+        }
+        let keys = if row.hangul_keys.is_empty() { "-" } else { row.hangul_keys };
+        let _ = write!(text, "B{:03} {} ({keys}", row.id, row.name);
+        if !row.context.label().is_empty() {
+            let _ = write!(text, " · {}", row.context.label());
+        }
+        let _ = write!(text, ") → {}", row.coverage.label());
+        if !row.access.is_empty() {
+            let _ = write!(text, " · {}", row.access);
+        }
+        if row.coverage != Coverage::None {
+            let _ = write!(text, " · 조건: {}", row.activation.label());
+        }
+        if !row.note.is_empty() {
+            let _ = write!(text, " · {}", row.note);
+        }
+        text.push_str("\r\n");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+
+    #[test]
+    fn n019_every_hangul_audit_row_is_listed_once_in_order() {
+        assert_eq!(HANGUL_COMMANDS.len(), 182);
+        for (index, row) in HANGUL_COMMANDS.iter().enumerate() {
+            assert_eq!(usize::from(row.id), index + 1, "B{:03} is out of order", row.id);
+            assert!(!row.name.is_empty());
+        }
+    }
+
+    #[test]
+    fn n019_mapped_rows_name_installed_menu_commands_and_a_keyboard_route() {
+        for row in HANGUL_COMMANDS {
+            for command in row.commands {
+                assert_eq!(
+                    MenuCommand::from_window_message(WPARAM(*command as usize), LPARAM(0)), Some(*command),
+                    "B{:03} names {command:?}, which the menu bar does not install", row.id,
+                );
+            }
+            match row.coverage {
+                Coverage::Full | Coverage::Partial => {
+                    assert!(!row.commands.is_empty() || !row.access.is_empty(), "B{:03} has no native entry", row.id);
+                    assert!(!row.access.is_empty(), "B{:03} has no keyboard route", row.id);
+                    assert_ne!(row.activation, Activation::Unavailable, "B{:03}", row.id);
+                }
+                Coverage::KeyOnly => {
+                    assert!(row.commands.is_empty() && !row.access.is_empty(), "B{:03}", row.id);
+                    assert_ne!(row.activation, Activation::Unavailable, "B{:03}", row.id);
+                }
+                Coverage::None => {
+                    assert!(row.commands.is_empty() && row.access.is_empty(), "B{:03}", row.id);
+                    assert_eq!(row.activation, Activation::Unavailable, "B{:03}", row.id);
+                    assert!(!row.note.is_empty(), "B{:03} needs a reason", row.id);
+                }
+            }
+            if row.coverage == Coverage::Partial {
+                assert!(!row.note.is_empty(), "B{:03} needs the missing range", row.id);
+            }
+        }
+    }
+
+    #[test]
+    fn n019_activation_follows_the_same_document_state() {
+        let body = CommandFacts { editable: true, body_text: true, ..CommandFacts::default() };
+        let selection = CommandFacts { body_selection: true, ..body };
+        let cell = CommandFacts { editable: true, table_cell: true, cell_caret: true, ..CommandFacts::default() };
+        let block = CommandFacts { cell_block: true, cell_caret: false, ..cell };
+        let object = CommandFacts { editable: true, object_selected: true, ..CommandFacts::default() };
+        let protected = CommandFacts { editable: false, ..selection };
+        let read_only = CommandFacts { read_only_view: true, ..selection };
+        let composing = CommandFacts { composing: true, ..selection };
+        let modal = CommandFacts { modal: true, ..selection };
+
+        let cases = [
+            (Activation::Always, [true, true, true, true, true, true, true, true, false]),
+            (Activation::Editable, [true, true, true, true, true, false, false, false, false]),
+            (Activation::BodyRead, [true, true, false, false, false, true, true, true, false]),
+            (Activation::BodyText, [true, true, false, false, false, false, false, false, false]),
+            (Activation::BodyTextOrCellCaret, [true, true, true, false, false, false, false, false, false]),
+            (Activation::BodySelection, [false, true, false, false, false, false, false, false, false]),
+            (Activation::TableCell, [false, false, true, true, false, false, false, false, false]),
+            (Activation::CellBlock, [false, false, false, true, false, false, false, false, false]),
+            (Activation::ObjectSelected, [false, false, false, false, true, false, false, false, false]),
+            (Activation::Unavailable, [false; 9]),
+        ];
+        let states = [body, selection, cell, block, object, protected, read_only, composing, modal];
+        for (activation, expected) in cases {
+            for (state, expected) in states.into_iter().zip(expected) {
+                assert_eq!(activation.holds(state), expected, "{activation:?} in {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn n019_new_menu_ids_stay_in_the_reserved_range_and_are_installed() {
+        let added = [
+            MenuCommand::PasteChoice, MenuCommand::DeleteSelection, MenuCommand::FindNext, MenuCommand::ToggleCellBlock,
+            MenuCommand::ExpandBlockSelection, MenuCommand::BodySuperscript, MenuCommand::BodySubscript,
+            MenuCommand::BodySizeLarger, MenuCommand::BodySizeSmaller, MenuCommand::ZoomIn, MenuCommand::ZoomOut,
+            MenuCommand::NextDocumentTab, MenuCommand::PreviousDocumentTab, MenuCommand::ShowShortcutMatrix,
+            MenuCommand::ShowHangulCommandMap, MenuCommand::SelectBlockColumns, MenuCommand::SelectBlockRows,
+            MenuCommand::QuickHangingIndent, MenuCommand::NormalCharacterShape, MenuCommand::InsertColumnBreak,
+            MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition, MenuCommand::ToggleBasicToolbar,
+            MenuCommand::ToggleFormatToolbar, MenuCommand::CustomizeToolbars, MenuCommand::InsertMultiColumnBreak,
+        ];
+        for (offset, command) in added.into_iter().enumerate() {
+            assert_eq!(command as usize, 2160 + offset, "{command:?}");
+            assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
+        }
+    }
+
+    #[test]
+    fn n019_command_lookup_and_text_cover_every_row() {
+        assert_eq!(activation_for(MenuCommand::InsertTable), Some(Activation::BodyText));
+        assert_eq!(activation_for(MenuCommand::EqualTableRows), Some(Activation::CellBlock));
+        assert_eq!(activation_for(MenuCommand::ModelPrompt), None);
+        assert_eq!(coverage_counts().iter().sum::<usize>(), HANGUL_COMMANDS.len());
+        let text = command_map_text();
+        for row in HANGUL_COMMANDS {
+            assert!(text.contains(&format!("B{:03} {}", row.id, row.name)), "B{:03} is missing from the text", row.id);
+        }
+    }
+}

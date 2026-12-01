@@ -16,6 +16,8 @@ pub(crate) struct EmptyRowDeleteReview {
     owner: SplitPrimaryTarget,
     cell: CellParagraph,
     kind: RowDeletion,
+    /// The structure list rows, recorded while the row, titles and merge heights are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl EmptyRowDeleteReview {
@@ -37,10 +39,11 @@ impl EmptyRowDeleteReview {
             }
             Some(vertical_heights::<3>(editor, version, cell)?)
         } else { None };
-        let last_title_options = if kind == RowDeletion::LastTitle {
+        let title_options = if matches!(kind, RowDeletion::FirstTitle | RowDeletion::LastTitle) {
             let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
             if page != 0 || cell.paragraph != 0 || !options.repeat_header
-                || options.header_rows < 2 || row.checked_add(1) != Some(options.header_rows)
+                || options.header_rows < 2
+                || (kind == RowDeletion::LastTitle && row.checked_add(1) != Some(options.header_rows))
             {
                 return Err(AgentEditError::ProtectedRange);
             }
@@ -50,12 +53,7 @@ impl EmptyRowDeleteReview {
         preflight_document(editor, version, format, |copy, version| {
             delete_row(copy, version, cell, kind)
         }, |copy, version, path| {
-            if kind == RowDeletion::FirstTitle
-                && !copy.table_pagination(version, cell.table).is_ok_and(|options| options.repeat_header && options.header_rows == 1)
-            {
-                return Err(AgentEditError::PreflightReadback);
-            }
-            if let Some(mut expected) = last_title_options {
+            if let Some(mut expected) = title_options {
                 expected.header_rows -= 1;
                 if copy.table_pagination(version, cell.table).map_err(document_error)? != expected {
                     return Err(AgentEditError::PreflightReadback);
@@ -89,19 +87,46 @@ impl EmptyRowDeleteReview {
             before.push_str(&format!("\r\n2행 2열: 빈 셀 · 삭제 행 {blank} HWPUNIT\r\n왼쪽 1–3행 병합 {merged} HWPUNIT · 오른쪽 {upper}, {blank}, {lower} HWPUNIT"));
             format!("가운데 빈 행 삭제 · 왼쪽 1–2행 병합 {remaining_merge} HWPUNIT · 오른쪽 {remaining_upper}, {remaining_lower} HWPUNIT")
         } else if kind == RowDeletion::FirstTitle {
-            before.push_str("\r\n첫 제목 행 1·2열: 빈 셀 · 반복 제목 2행");
-            "첫 빈 제목 행 삭제 · 기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 1행".into()
-        } else if let Some(options) = last_title_options {
+            let headings = title_options.ok_or(AgentEditError::PreflightReadback)?.header_rows;
+            before.push_str(&format!("\r\n첫 제목 행 1·2열: 빈 셀 · 반복 제목 {headings}행"));
+            format!("첫 빈 제목 행 삭제 · 기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 {}행", headings - 1)
+        } else if let Some(options) = title_options {
             before.push_str(&format!("\r\n마지막 제목 행: 빈 셀 · 반복 제목 {}행", options.header_rows));
             format!("마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 {}행", options.header_rows - 1)
+        } else if super::agent_simple_row::table_has_merged_cells(editor, selection)? {
+            format!("선택한 빈 행 삭제 ({}행)\r\n병합 셀 구조 유지 · 삭제 행을 지나는 세로 병합은 한 행 줄어듦", u32::from(row) + 1)
         } else {
             format!("선택한 빈 행 삭제 ({}행)", u32::from(row) + 1)
         };
-        let review = AgentReviewText {
-            before, after,
-            changed: 1,
+        // The text describes one deleted row with its title count or merge, so its units start it.
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(row) + 1, u32::from(cell.column) + 1);
+        let label = match kind {
+            RowDeletion::FirstTitle => "첫 빈 제목 행",
+            RowDeletion::LastTitle => "마지막 빈 제목 행",
+            RowDeletion::RepeatedBody => "첫 본문 행",
+            RowDeletion::VerticalMerge => "가운데 빈 행",
+            RowDeletion::Empty => "빈 행",
         };
-        Ok((Self { owner, cell, kind }, review))
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::delete(StructureKind::Table, &location, &format!("{label} ({}행)", u32::from(row) + 1)));
+        if let Some(options) = title_options {
+            text.unit(StructureUnit::replace(StructureKind::Table, &location,
+                &format!("반복 제목 {}행", options.header_rows), &format!("반복 제목 {}행", options.header_rows - 1)));
+        }
+        if let (Some((merged, _)), Some((remaining, _))) = (original_heights, proposed_heights) {
+            text.unit(StructureUnit::replace(StructureKind::Table, &format!("{location} · 왼쪽 병합"),
+                &format!("1–3행 {merged} HWPUNIT"), &format!("1–2행 {remaining} HWPUNIT")));
+        }
+        text.sides(&before, &after);
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        Ok((Self { owner, cell, kind, units: text.units }, review))
+    }
+
+    /// The deleted row and the title count or merge it shortens, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
@@ -116,7 +141,14 @@ fn delete_row(
     editor: &mut Jueony, version: DocumentVersion, cell: CellParagraph, kind: RowDeletion,
 ) -> Result<DocumentVersion, AgentEditError> {
     let result = match kind {
-        RowDeletion::Empty => editor.delete_empty_table_row(version, cell.table, cell.row),
+        RowDeletion::Empty => match editor.delete_empty_table_row(version, cell.table, cell.row) {
+            // A merged table is outside the simple port. Its verified grid edit keeps every span.
+            Err(jueony_editor_native::DocumentError::Unsupported) => editor.edit_merged_table_grid(
+                version, cell.table,
+                jueony_editor_native::MergedTableEdit::DeleteRow { row: cell.row, empty_only: true },
+            ),
+            result => result,
+        },
         RowDeletion::RepeatedBody => editor.delete_repeated_first_body_row(version, cell.table, cell.row),
         RowDeletion::VerticalMerge => editor.delete_table_strip(version, cell, true),
         RowDeletion::FirstTitle => editor.delete_empty_first_title_row(version, cell.table, cell.row),

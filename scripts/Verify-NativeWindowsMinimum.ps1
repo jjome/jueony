@@ -15,6 +15,7 @@ $cases = [ordered]@{
     document = 'window::window_tabs_test::native_page_break_updates_caret_and_round_trips_both_formats'
     focus = 'window::window_tabs_test::native_nested_caret_and_f5_block_restore_in_both_formats'
     render = 'render::target_loss_test::d2d_target_loss_recreates_the_window_target_and_repaints_the_same_document'
+    blank_page = 'render::target_loss_test::g003_blank_page_follows_dpi_change_and_device_loss_in_a_real_window'
 }
 $results = foreach ($entry in $cases.GetEnumerator()) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $out $entry.Key)).FullName

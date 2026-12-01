@@ -67,13 +67,13 @@ impl WindowState {
         };
         let Ok(source) = source else { return self.set_notice(hwnd, CALCULATION_STALE); };
         let approved_values = RefCell::new(None);
-        let approval = dialog::approve_formula_fill(hwnd, output, &|template| {
+        let approval = dialog::approve_formula_fill(hwnd, output, &|template, format| {
             let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
             let result = match output {
                 FormulaFillOutput::StoredFormula => preview.preview_formula_fill(target, template),
                 FormulaFillOutput::PlainValue => {
                     approved_values.replace(None);
-                    preview.preview_formula_value_fill(target, template).map(|(summary, values)| {
+                    preview.preview_formula_value_fill(target, template, format).map(|(summary, values)| {
                         approved_values.replace(Some(values));
                         summary
                     })
@@ -105,11 +105,12 @@ impl WindowState {
                 return preview.show_notice(CALCULATION_STALE);
             }
             let result = match output {
-                FormulaFillOutput::StoredFormula => preview.apply_formula_fill(target, &approval.formula, &approval.value)
+                FormulaFillOutput::StoredFormula => preview.apply_formatted_formula_fill(
+                    target, &approval.formula, approval.format, &approval.value)
                     .map(|()| "수식 채우기를 적용했습니다."),
                 FormulaFillOutput::PlainValue => {
                     let Some(values) = approved_values.as_deref() else { return preview.show_notice(CALCULATION_STALE); };
-                    preview.apply_formula_value_fill(target, &approval.formula, values).map(|changed| {
+                    preview.apply_formula_value_fill(target, &approval.formula, approval.format, values).map(|changed| {
                         if changed { "계산값 채우기를 적용했습니다." } else { "계산값이 기존 셀 값과 같습니다." }
                     })
                 }
@@ -119,6 +120,60 @@ impl WindowState {
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
                 Err(_) if output == FormulaFillOutput::PlainValue => preview.show_notice("선택한 셀에 계산값을 저장할 수 없습니다."),
                 Err(_) => preview.show_notice("선택한 셀에 수식을 저장할 수 없습니다."),
+            }
+        });
+    }
+
+    pub(super) fn run_stored_table_formula_edit(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 저장 수식은 편집할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let prepared = {
+            let preview = self.preview.borrow();
+            preview.calculation_target().and_then(|target| {
+                let (source, current) = preview.stored_formula_edit_source(&target)?;
+                Some((target, source, current.expression().to_owned()))
+            })
+        };
+        let Some((target, source, initial)) = prepared else {
+            return self.set_notice(hwnd, "지원되는 HWPX 저장 수식 셀이나 그 바로 오른쪽 셀을 선택하세요.");
+        };
+        let reviewed = RefCell::new(None);
+        self.file_prompt.set(true);
+        let answer = dialog::approve_stored_formula_edit(hwnd, &initial, &|formula, format| {
+            reviewed.replace(None);
+            let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
+            let approval = preview.preview_selected_formula_edit(&target, source, formula, format)
+                .map_err(|_| "직접 참조 수식과 표시 형식, 원본 및 선택을 확인하세요.")?;
+            let result = format!("{}행 {}열 · {} → {}", u32::from(source.row) + 1,
+                u32::from(source.column) + 1, approval.stored(), approval.calculated());
+            reviewed.replace(Some(approval));
+            Ok(result)
+        });
+        self.file_prompt.set(false);
+        match answer {
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "저장 수식 편집 창을 열 수 없습니다."),
+        }
+        if self.tsf_is_composing() || self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, CALCULATION_STALE);
+        }
+        let Some(approval) = reviewed.into_inner() else { return self.set_notice(hwnd, CALCULATION_STALE); };
+        self.run_edit_key(hwnd, |preview| {
+            if super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice(CALCULATION_STALE);
+            }
+            match preview.apply_adjacent_sum_refresh(&target, approval) {
+                Ok(true) => preview.show_notice("수식과 표시 형식을 문서에 적용했습니다. 저장으로 파일에 반영할 수 있습니다."),
+                Ok(false) => preview.show_notice("기존 수식과 표시 형식이 같습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice(CALCULATION_STALE),
+                Err(_) => preview.show_notice("저장 후 문서 보존을 확인할 수 없어 변경하지 않았습니다."),
             }
         });
     }
@@ -137,8 +192,9 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
-        let initial_formula = self.preview.borrow().adjacent_stored_sum(&target);
         let refresh = self.preview.borrow().adjacent_sum_refresh(&target);
+        let initial_formula = refresh.as_ref().map(|(_, approval)| approval.expression().to_owned())
+            .or_else(|| self.preview.borrow().adjacent_stored_sum(&target));
         let summary = refresh.as_ref().map(|(cell, approval)| format!(
             "왼쪽 저장 수식 · {}행 {}열 · 필드 {}\r\n{}   저장 {} → 계산 {}",
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, approval.field_id(),
@@ -216,6 +272,7 @@ mod tests {
         CalculationUnchanged,
         RecalculateAdjacentSum,
         StoredRefresh { supported: bool, stale: bool },
+        EditStoredFormula,
         CalculationOverflow,
         FormulaOverflow,
     }
@@ -1055,7 +1112,7 @@ mod tests {
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, before_result);
                 click_table_cell(&window, 1, 0, false);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "20");
-                assert_eq!(std::fs::read(path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 println!("{extension}: numeric input edit, explicit adjacent SUM recalculation, reopen and Undo");
                 let supported = extension == "hwpx";
                 for (cancel, stale) in [(true, false), (false, true), (false, false)] {
@@ -1091,6 +1148,27 @@ mod tests {
                     assert_eq!((undone.field_id(), undone.stored(), undone.calculated()),
                         (refreshed.field_id(), "3", "21"));
                     assert_eq!(fixture.cell_paragraph(saved, CellParagraph { row: 1, column: 0, ..result }).unwrap(), "20");
+                }
+                if supported {
+                    let working = scratch.path().join("stored-formula-edit.hwpx");
+                    state.preview.borrow_mut().save_new_file(working.clone()).unwrap();
+                    state.open_document_path(owner, working.clone());
+                    click_table_cell(&window, 0, 2, false);
+                    let before = current();
+                    DRIVER.with(|driver| driver.replace(Some(Driver {
+                        preview: &state.preview, mode: Mode::EditStoredFormula,
+                        cancel: false, attempts: 0, observed: false,
+                    })));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::EditStoredTableFormula as usize)), None) };
+                    let _ = unsafe { KillTimer(Some(owner), 223) };
+                    assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                    assert_eq!(current().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };
+                    let saved = fixture.open_file(working).unwrap();
+                    assert_eq!(fixture.stored_formula_parts(saved, stored), Some(("=AVERAGE(A1:A2)", "%.1f", "10.5")));
+                    assert_eq!(fixture.cell_paragraph(saved, result), Ok("3.0"));
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 }
             }
         });
@@ -1129,6 +1207,26 @@ mod tests {
         let (mode, cancel) = DRIVER.with(|driver| {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
+        if matches!(mode, Some(Mode::EditStoredFormula)) {
+            let mut title = [0_u16; 64];
+            let title_len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+            let field = unsafe { GetDlgItem(Some(dialog), dialog::FORMULA.into()) }.unwrap();
+            let mut initial = [0_u16; 64];
+            let length = unsafe { GetWindowTextW(field, &mut initial) }.max(0) as usize;
+            let format = unsafe { GetDlgItem(Some(dialog), dialog::ONE_DECIMAL.into()) }.ok();
+            let observed = owner_disabled && String::from_utf16_lossy(&title[..title_len]) == "왼쪽 저장 수식과 표시 형식 편집"
+                && String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
+                && set(w!("=AVERAGE(A1:A2)")) && format.is_some_and(|button| {
+                    unsafe { SendMessageW(button, windows::Win32::UI::WindowsAndMessaging::BM_CLICK, None, None) };
+                    press(dialog::PREVIEW.into());
+                    label().is_some_and(|text| text == "저장값 → 결과  1행 2열 · 3 → 10.5")
+                });
+            DRIVER.with(|driver| {
+                if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
+            });
+            press(if observed { IDOK.0 } else { IDCANCEL.0 } as usize);
+            return;
+        }
         if let Some(Mode::StoredRefresh { supported, stale }) = mode {
             let button = unsafe { GetDlgItem(Some(dialog), dialog::REFRESH_STORED.into()) }.is_ok();
             let summary = unsafe { GetDlgItem(Some(dialog), dialog::STORED_SUMMARY.into()) }.ok().map(|field| {

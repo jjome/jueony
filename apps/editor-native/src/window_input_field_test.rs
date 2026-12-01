@@ -35,6 +35,7 @@ fn native_input_field_selection_survives_restart_in_both_formats() {
         let mut editor = jueony_editor_native::open();
         let mut originals = Vec::new();
         let mut modified_on_disk = Vec::new();
+        let mut replace_on_disk = Vec::new();
         for (extension, format, bytes) in [
             ("hwp", DocumentFormat::Hwp, include_bytes!("../tests/fixtures/win32-input-field.hwp").as_slice()),
             ("hwpx", DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/win32-input-field.hwpx").as_slice()),
@@ -56,6 +57,11 @@ fn native_input_field_selection_survives_restart_in_both_formats() {
                 originals.push((path, source.clone()));
             }
             std::fs::write(root.path().join(format!("copy.{extension}")), &source).unwrap();
+            let replacement = root.path().join(format!("same-bytes.{extension}"));
+            std::fs::write(&replacement, &source).unwrap();
+            window.state.open_document_path(window.hwnd, replacement.clone());
+            assert_eq!(visit_input_field(&window, Some((3, 0))), (3, 0));
+            replace_on_disk.push((replacement, source.clone()));
             let stale_path = root.path().join(format!("changed.{extension}"));
             std::fs::write(&stale_path, &source).unwrap();
             window.state.open_document_path(window.hwnd, stale_path.clone());
@@ -69,6 +75,12 @@ fn native_input_field_selection_survives_restart_in_both_formats() {
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
         drop(window);
+        for (path, bytes) in &replace_on_disk {
+            let parked = path.with_extension(format!("{}.original", path.extension().unwrap().to_str().unwrap()));
+            std::fs::rename(path, &parked).unwrap();
+            std::fs::write(path, bytes).unwrap();
+            assert_eq!(std::fs::read(parked).unwrap(), *bytes);
+        }
         for (path, bytes) in &modified_on_disk {
             std::fs::write(path, bytes).unwrap();
         }
@@ -78,7 +90,7 @@ fn native_input_field_selection_survives_restart_in_both_formats() {
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(result.status.success() && stdout.contains("1 passed"),
             "{stdout} {}", String::from_utf8_lossy(&result.stderr));
-        for (path, bytes) in originals.into_iter().chain(modified_on_disk) {
+        for (path, bytes) in originals.into_iter().chain(modified_on_disk).chain(replace_on_disk) {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     });
@@ -134,10 +146,11 @@ fn input_field_restart_probe() {
                     let mut editor = jueony_editor_native::open();
                     let version = editor.open_document(&bytes).unwrap();
                     let [owner] = editor.body_fields(version).unwrap().try_into().unwrap();
-                    assert_eq!(saved.restore(fingerprint, &editor, version, &owner), Some((7, 0)));
+                    let generation = state.preview.borrow().verified_view_source().unwrap().generation;
+                    assert_eq!(saved.restore_bound(fingerprint, generation, &editor, version, &owner), Some((7, 0)));
                     let mut different = owner;
                     different.address.control += 1;
-                    assert_eq!(saved.restore(fingerprint, &editor, version, &different), None);
+                    assert_eq!(saved.restore_bound(fingerprint, generation, &editor, version, &different), None);
                     assert_eq!(std::fs::read(path).unwrap(), bytes);
                 }
                 state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 });
@@ -145,6 +158,11 @@ fn input_field_restart_probe() {
             }
             state.open_document_path(window.hwnd, root.join(format!("copy.{extension}")));
             assert_ne!(visit_input_field(&window, None), (3, 0));
+            state.open_document_path(window.hwnd, root.join(format!("same-bytes.{extension}")));
+            position_input_field(&window);
+            let (version, field) = state.preview.borrow().input_field_at_caret().unwrap().unwrap();
+            assert_eq!(state.open_input_field_view(version, &field).unwrap().range, None);
+            assert_eq!(visit_input_field(&window, None), (0, 0));
             state.open_document_path(window.hwnd, root.join(format!("changed.{extension}")));
             assert_ne!(visit_input_field(&window, None), (3, 0));
             state.open_document_path(window.hwnd, root.join(format!("empty.{extension}")));

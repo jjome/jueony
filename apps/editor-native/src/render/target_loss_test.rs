@@ -98,7 +98,7 @@ fn check_recreation() {
         view, sheet, document_page: Some(&document), notice: None, focused: true,
         caret: Some(TextCaret { position: BODY.encode_utf16().count() as i32, source }),
         anchor: None, preedit: None, search: &[], cell_block: &[], selected_picture_pair: None, selected_direct_objects: None,
-        selected_equation: None, selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3],
+        selected_equation: None, selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[], selected_object_bounds: &[],
         selected_text_box: None,
         text_box_caret: None,
         text_box_caret_painted: None,
@@ -190,6 +190,88 @@ fn tags(target: &ID2D1HwndRenderTarget) -> (u64, u64) {
     let (mut first, mut second) = (0, 0);
     unsafe { target.GetTags(Some(&mut first), Some(&mut second)) };
     (first, second)
+}
+
+/// G003 (NR-02): a blank page renders as paper on a real HWND, follows a DPI change on the same target,
+/// and repaints the same pixels after the device target is lost.
+#[test]
+fn g003_blank_page_follows_dpi_change_and_device_loss_in_a_real_window() {
+    on_test_desktop(check_blank_page);
+}
+
+fn check_blank_page() {
+    const PAPER: u32 = 0x00ff_ffff;
+    const TARGET_TAGS: (u64, u64) = (3, 7);
+
+    let window = TestWindow::open().unwrap();
+    let size = window.client_size().unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let layout = editor.page_layout(blank, 0..1).unwrap();
+    assert_eq!(layout.total_pages, 1);
+    let document = layout.pages.into_iter().next().unwrap();
+    assert!(document.pictures.is_empty());
+    assert!(document.text.iter().all(|run| run.text.trim().is_empty()), "a new document has no visible text");
+    let sheet = Sheet { width: document.size.width as f32, height: document.size.height as f32 };
+    let frame = Frame {
+        view: View::fit(), sheet, document_page: Some(&document), notice: None, focused: true,
+        caret: None, anchor: None, preedit: None, search: &[], cell_block: &[], selected_picture_pair: None,
+        selected_direct_objects: None, selected_equation: None, selected_rectangle: None,
+        selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3], selected_rectangle_set: &[],
+        selected_object_bounds: &[], selected_text_box: None, text_box_caret: None, text_box_caret_painted: None,
+        painted_object_owners: None,
+    };
+    // Five paper points inside the sheet and one desk point beside it, in device pixels for one DPI.
+    let points_at = |dpi: u32| {
+        let scale = dpi as f32 / 96.0;
+        let page = View::fit().page(size.width as f32 / scale, size.height as f32 / scale, sheet);
+        assert!(page.fit && page.left > 4.0, "the blank page must fit inside the window with a visible desk");
+        let pixel = |dip: f32| (dip * scale).floor() as i32;
+        let (width, height) = (page.right - page.left, page.bottom - page.top);
+        let fractions: [(f32, f32); 5] = [(0.5, 0.5), (0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)];
+        let mut points: Vec<(i32, i32)> = fractions
+            .iter()
+            .map(|&(x, y)| (pixel(page.left + width * x), pixel(page.top + height * y)))
+            .collect();
+        points.push((pixel(page.left * 0.5), pixel(page.top + height * 0.5)));
+        assert!(points.iter().all(|&(x, y)| x >= 0 && y >= 0 && (x as u32) < size.width && (y as u32) < size.height));
+        points
+    };
+    let assert_blank_page = |pixels: &[u32], dpi: u32| {
+        assert_eq!(pixels.len(), 6);
+        assert!(pixels[..5].iter().all(|&pixel| pixel == PAPER), "paper pixels at {dpi} DPI: {pixels:08x?}");
+        assert_ne!(pixels[5], PAPER, "the desk beside the page at {dpi} DPI must not be paper");
+    };
+
+    let mut renderer = Renderer::new().unwrap();
+    renderer.target_probe = Some(TargetProbe::for_points(points_at(96)));
+    assert!(renderer.draw(window.0, size, 96, &frame).unwrap().is_empty(), "a frame without a caret draws none");
+    assert_target(&renderer.surface.as_ref().unwrap().target, &window, size, 96);
+    assert_blank_page(renderer.target_probe.as_ref().unwrap().pixels(), 96);
+
+    // A DPI change keeps the HWND target and redraws the same page at the new scale.
+    unsafe { renderer.surface.as_ref().unwrap().target.SetTags(TARGET_TAGS.0, TARGET_TAGS.1) };
+    renderer.target_probe.as_mut().unwrap().points = points_at(144);
+    assert!(renderer.draw(window.0, size, 144, &frame).unwrap().is_empty());
+    let scaled = &renderer.surface.as_ref().unwrap().target;
+    assert_target(scaled, &window, size, 144);
+    assert_eq!(tags(scaled), TARGET_TAGS, "a DPI change must not recreate the target");
+    let at_144 = renderer.target_probe.as_ref().unwrap().pixels().to_vec();
+    assert_blank_page(&at_144, 144);
+
+    // A lost device target is recreated and the same blank page is painted again.
+    renderer.target_probe.as_mut().unwrap().inject_after_draw = Some(D2DERR_RECREATE_TARGET);
+    assert!(renderer.draw(window.0, size, 144, &frame).unwrap().is_empty());
+    let rebuilt = &renderer.surface.as_ref().unwrap().target;
+    assert_target(rebuilt, &window, size, 144);
+    assert_eq!(tags(rebuilt), (0, 0), "the lost target's tags must not carry over");
+    let proof = renderer.target_probe.as_ref().unwrap();
+    assert_eq!(proof.successful_samples, 4, "96 DPI, 144 DPI, the lost attempt and its retry");
+    assert!(proof.inject_after_draw.is_none());
+    assert!(proof.pixels() == at_144.as_slice(), "the recreated target painted different pixels");
+    assert_eq!(editor.page_layout(blank, 0..1).unwrap().pages[0], document);
+    println!("blank page on a real HWND: {} x {} px at 96 and 144 DPI, recreated after 0x{:08x}",
+        size.width, size.height, D2DERR_RECREATE_TARGET.0 as u32);
 }
 
 fn sample_png(color: [u8; 4]) -> Vec<u8> {

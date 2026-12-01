@@ -18,6 +18,7 @@ mod cell_view_state;
 mod header_footer_view_state;
 pub use header_footer_view_state::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
 pub use header_footer_view_state::{TwoParagraphStorySelection, TwoParagraphStorySnapshot};
+pub use header_footer_view_state::{ParagraphStorySelection, ParagraphStorySnapshot, STORY_VIEW_PARAGRAPHS};
 pub use crate::adapters::DocumentCellViewResolver;
 pub use crate::adapters::DocumentCellViewResolver as EngineCellViewResolver;
 pub(crate) use cell_view_state::validate_cell_view_location;
@@ -41,6 +42,7 @@ const EQUATION_PAIR_STATE_SCHEMA: u32 = 12;
 const DIRECT_TRIPLE_STATE_SCHEMA: u32 = 13;
 const EQUATION_PICTURE_TRIPLE_STATE_SCHEMA: u32 = 14;
 const FOUR_DIRECT_OBJECT_STATE_SCHEMA: u32 = 15;
+const ORDERED_DIRECT_OBJECT_STATE_SCHEMA: u32 = 16;
 
 pub fn equation_payload_fingerprint(script: &str, svg: &str) -> DocumentContentFingerprint {
     let mut digest = Sha256::new();
@@ -415,21 +417,29 @@ impl StoredEquationPictureTriple {
     }
 }
 
-/// Two PNGs followed by two equations, each pair in click order.
+/// Two PNGs and two equations, with each pair in click order and explicit equation positions.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredFourDirectObjects {
     ordered_pictures: [StoredPictureSelection; 2],
     ordered_equations: [StoredEquationSelection; 2],
     picture_bounds: [[u64; 4]; 2],
+    #[serde(default = "png_first_equation_positions", skip_serializing_if = "is_png_first_equation_positions")]
+    equation_positions: [u8; 2],
     generation: ViewSourceGeneration,
+}
+
+fn png_first_equation_positions() -> [u8; 2] { [2, 3] }
+
+fn is_png_first_equation_positions(positions: &[u8; 2]) -> bool {
+    *positions == png_first_equation_positions()
 }
 
 impl StoredFourDirectObjects {
     pub fn capture(
         fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         page: &crate::DocumentPage, pictures: [BodyPictureAddress; 2],
-        equations: [crate::BodyObjectAddress; 2], generation: ViewSourceGeneration,
+        equations: [crate::BodyObjectAddress; 2], equation_positions: [u8; 2], generation: ViewSourceGeneration,
     ) -> Option<Self> {
         if page.pictures.len() != 2 || page.equations.len() != 2 { return None; }
         let capture_picture = |owner: BodyPictureAddress| {
@@ -453,6 +463,7 @@ impl StoredFourDirectObjects {
                 StoredEquationSelection::capture(fingerprint, page, equations[1])?,
             ],
             picture_bounds: [first_bounds, second_bounds],
+            equation_positions,
             generation,
         };
         saved.is_valid().then_some(saved)
@@ -463,19 +474,21 @@ impl StoredFourDirectObjects {
     pub fn restore(
         self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         page: &crate::DocumentPage, generation: ViewSourceGeneration,
-    ) -> Option<([BodyPictureAddress; 2], [crate::BodyObjectAddress; 2])> {
+    ) -> Option<([BodyPictureAddress; 2], [crate::BodyObjectAddress; 2], [u8; 2])> {
         if generation != self.generation || !self.is_valid() { return None; }
         let [first, second] = self.ordered_equations;
         let equations = [first.restore(fingerprint, page)?, second.restore(fingerprint, page)?];
         let pictures = self.ordered_pictures.map(|item| item.owner);
-        (Self::capture(fingerprint, editor, version, page, pictures, equations, generation)? == self)
-            .then_some((pictures, equations))
+        (Self::capture(fingerprint, editor, version, page, pictures, equations, self.equation_positions, generation)? == self)
+            .then_some((pictures, equations, self.equation_positions))
     }
 
     fn is_valid(self) -> bool {
         let [a, b] = self.ordered_equations;
         let [c, d] = self.ordered_pictures;
+        let [first, second] = self.equation_positions;
         if !(StoredEquationPair { order: [a, b], generation: self.generation }).is_valid()
+            || first >= second || second >= 4
             || c.fingerprint != a.fingerprint || d.fingerprint != a.fingerprint || c.asset == d.asset
         {
             return false;
@@ -492,26 +505,133 @@ impl StoredFourDirectObjects {
     }
 }
 
-/// Bounded direct-object rosters supported by the document view.
 #[derive(Clone, Copy)]
+pub enum OrderedDirectObjectAddress {
+    Equation(crate::BodyObjectAddress),
+    InlinePicture(BodyPictureAddress),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum StoredOrderedDirectMember {
+    Equation(StoredEquationSelection),
+    InlinePicture { picture: StoredPictureSelection, bounds: [u64; 4] },
+}
+
+impl StoredOrderedDirectMember {
+    fn owner(self) -> BodyPictureAddress {
+        match self { Self::Equation(item) => item.owner, Self::InlinePicture { picture, .. } => picture.owner }
+    }
+
+    fn bounds(self) -> [f64; 4] {
+        match self { Self::Equation(item) => item.bounds, Self::InlinePicture { bounds, .. } => bounds }.map(f64::from_bits)
+    }
+}
+
+/// Click order on a single page. The final member is active.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredOrderedDirectObjects {
+    ordered_members: Vec<StoredOrderedDirectMember>,
+    page: u32,
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+}
+
+impl StoredOrderedDirectObjects {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: &crate::DocumentPage, order: &[OrderedDirectObjectAddress], generation: ViewSourceGeneration,
+    ) -> Option<Self> {
+        let roster = (page.equations.len(), page.pictures.len());
+        let count = roster.0.checked_add(roster.1)?;
+        if !(2..=32).contains(&count) || !(2..=count).contains(&order.len())
+            || (roster == (2, 2) && order.len() != count)
+        {
+            return None;
+        }
+        let ordered_members = order.iter().map(|address| match *address {
+            OrderedDirectObjectAddress::Equation(owner) => StoredEquationSelection::capture(fingerprint, page, owner)
+                .map(StoredOrderedDirectMember::Equation),
+            OrderedDirectObjectAddress::InlinePicture(owner) => {
+                let address = crate::BodyObjectAddress {
+                    anchor: crate::Paragraph { section: owner.section as usize, index: owner.paragraph as usize },
+                    control: owner.control as usize,
+                };
+                let mut candidates = page.pictures.iter().filter(|item| item.owner == Some(address));
+                let item = candidates.next()?;
+                if !item.inline || item.png.is_empty() || candidates.next().is_some() { return None; }
+                let r = item.bounds;
+                Some(StoredOrderedDirectMember::InlinePicture {
+                    picture: StoredPictureSelection::capture(fingerprint, editor, version, owner).ok()?,
+                    bounds: [r.x, r.y, r.width, r.height].map(f64::to_bits),
+                })
+            }
+        }).collect::<Option<Vec<_>>>()?;
+        let saved = Self { ordered_members, page: page.index, fingerprint, generation };
+        saved.is_valid().then_some(saved)
+    }
+
+    pub fn restore(
+        &self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: &crate::DocumentPage, generation: ViewSourceGeneration,
+    ) -> Option<Vec<OrderedDirectObjectAddress>> {
+        if generation != self.generation || fingerprint != self.fingerprint || page.index != self.page || !self.is_valid() {
+            return None;
+        }
+        let order = self.ordered_members.iter().map(|member| match *member {
+            StoredOrderedDirectMember::Equation(item) => item.restore(fingerprint, page).map(OrderedDirectObjectAddress::Equation),
+            StoredOrderedDirectMember::InlinePicture { picture, .. } => Some(OrderedDirectObjectAddress::InlinePicture(picture.owner)),
+        }).collect::<Option<Vec<_>>>()?;
+        (Self::capture(fingerprint, editor, version, page, &order, generation)? == *self).then_some(order)
+    }
+
+    fn is_valid(&self) -> bool {
+        (2..=32).contains(&self.ordered_members.len())
+            && self.ordered_members.iter().copied().enumerate().all(|(index, item)| {
+                let scope_matches = match item {
+                    StoredOrderedDirectMember::Equation(equation) => equation.fingerprint == self.fingerprint && equation.page == self.page,
+                    StoredOrderedDirectMember::InlinePicture { picture, .. } => picture.fingerprint == self.fingerprint,
+                };
+                let [x, y, w, h] = item.bounds();
+                scope_matches && [x, y, w, h, x + w, y + h].into_iter().all(f64::is_finite) && w > 0.0 && h > 0.0
+                    && self.ordered_members[..index].iter().copied().all(|prior| {
+                        let [l, t, width, height] = prior.bounds();
+                        let repeated_payload = match (item, prior) {
+                            (StoredOrderedDirectMember::Equation(a), StoredOrderedDirectMember::Equation(b)) => a.payload == b.payload,
+                            (StoredOrderedDirectMember::InlinePicture { picture: a, .. },
+                                StoredOrderedDirectMember::InlinePicture { picture: b, .. }) => a.asset == b.asset,
+                            _ => false,
+                        };
+                        item.owner() != prior.owner() && !repeated_payload
+                            && !(x < l + width && l < x + w && y < t + height && t < y + h)
+                    })
+            })
+    }
+}
+
+/// Bounded direct-object rosters supported by the document view.
+#[derive(Clone)]
 pub enum StoredDirectObjectView {
     TwoPictures(StoredDirectObjectTriple),
     TwoEquations(StoredEquationPictureTriple),
     Four(StoredFourDirectObjects),
+    Ordered(StoredOrderedDirectObjects),
 }
 
 impl StoredDirectObjectView {
-    pub fn page(self) -> u32 {
+    pub fn page(&self) -> u32 {
         match self {
             Self::TwoPictures(view) => view.page(),
             Self::TwoEquations(view) => view.page(),
             Self::Four(view) => view.page(),
+            Self::Ordered(view) => view.page,
         }
     }
 }
 
 // Each variant retains its own JSON shape.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 enum StoredEquationView {
     Single(StoredEquationSelection),
@@ -520,10 +640,11 @@ enum StoredEquationView {
     DirectTriple(StoredDirectObjectTriple),
     EquationPictureTriple(StoredEquationPictureTriple),
     Four(StoredFourDirectObjects),
+    Ordered(StoredOrderedDirectObjects),
 }
 
 impl StoredEquationView {
-    fn scope(self) -> [u8; 32] {
+    fn scope(&self) -> [u8; 32] {
         match self {
             Self::Single(equation) => equation.fingerprint.scope,
             Self::Mixed(selection) => selection.equation.fingerprint.scope,
@@ -531,6 +652,7 @@ impl StoredEquationView {
             Self::DirectTriple(selection) => selection.equation.fingerprint.scope,
             Self::EquationPictureTriple(selection) => selection.equations[0].fingerprint.scope,
             Self::Four(selection) => selection.ordered_equations[0].fingerprint.scope,
+            Self::Ordered(selection) => selection.fingerprint.scope,
         }
     }
 }
@@ -602,6 +724,7 @@ const MAX_BYTES: u64 = 512;
 const MAX_DOCUMENT_BYTES: u64 = 768;
 const MAX_CELL_DOCUMENT_BYTES: u64 = 2048;
 const MAX_FOUR_OBJECT_DOCUMENT_BYTES: u64 = 3072;
+const MAX_ORDERED_OBJECT_DOCUMENT_BYTES: u64 = 24 * 1024;
 const REPARSE_POINT: u32 = 0x0400;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -875,30 +998,31 @@ impl VersionedViewPreferences {
     }
 
     pub fn equation_selection(&self) -> Option<StoredEquationSelection> {
-        let StoredEquationView::Single(selection) = self.current.as_ref()?.equation_selection? else { return None; };
-        Some(selection)
+        let StoredEquationView::Single(selection) = self.current.as_ref()?.equation_selection.as_ref()? else { return None; };
+        Some(*selection)
     }
 
     pub fn mixed_object_selection(&self) -> Option<StoredMixedObjectSelection> {
-        let StoredEquationView::Mixed(selection) = self.current.as_ref()?.equation_selection? else { return None; };
-        Some(selection)
+        let StoredEquationView::Mixed(selection) = self.current.as_ref()?.equation_selection.as_ref()? else { return None; };
+        Some(*selection)
     }
 
     pub fn equation_pair(&self) -> Option<StoredEquationPair> {
-        let StoredEquationView::Pair(selection) = self.current.as_ref()?.equation_selection? else { return None; };
-        Some(selection)
+        let StoredEquationView::Pair(selection) = self.current.as_ref()?.equation_selection.as_ref()? else { return None; };
+        Some(*selection)
     }
 
     pub fn direct_object_triple(&self) -> Option<StoredDirectObjectTriple> {
-        let StoredEquationView::DirectTriple(selection) = self.current.as_ref()?.equation_selection? else { return None; };
-        Some(selection)
+        let StoredEquationView::DirectTriple(selection) = self.current.as_ref()?.equation_selection.as_ref()? else { return None; };
+        Some(*selection)
     }
 
     pub fn direct_object_view(&self) -> Option<StoredDirectObjectView> {
-        match self.current.as_ref()?.equation_selection? {
-            StoredEquationView::DirectTriple(selection) => Some(StoredDirectObjectView::TwoPictures(selection)),
-            StoredEquationView::EquationPictureTriple(selection) => Some(StoredDirectObjectView::TwoEquations(selection)),
-            StoredEquationView::Four(selection) => Some(StoredDirectObjectView::Four(selection)),
+        match self.current.as_ref()?.equation_selection.as_ref()? {
+            StoredEquationView::DirectTriple(selection) => Some(StoredDirectObjectView::TwoPictures(*selection)),
+            StoredEquationView::EquationPictureTriple(selection) => Some(StoredDirectObjectView::TwoEquations(*selection)),
+            StoredEquationView::Four(selection) => Some(StoredDirectObjectView::Four(*selection)),
+            StoredEquationView::Ordered(selection) => Some(StoredDirectObjectView::Ordered(selection.clone())),
             _ => None,
         }
     }
@@ -1199,11 +1323,9 @@ pub struct NewDocumentFontChoices {
 
 /// Provides the blank template's portable named faces in native language order.
 pub fn new_document_font_choices() -> Result<NewDocumentFontChoices, ViewPreferencesError> {
-    let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default())
+    let blank = crate::adapters::engine_calls::BlankTemplate::new()
         .map_err(|_| ViewPreferencesError::InvalidEntry)?;
-    let template = blank.body_font_ids_at(rhwp_wrap::TextPosition {
-        paragraph: rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, byte: 0,
-    }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+    let template = blank.body_font_ids().map_err(|_| ViewPreferencesError::InvalidEntry)?;
     let mut by_language = std::array::from_fn(|_| Vec::new());
     for (language, choices) in by_language.iter_mut().enumerate() {
         let declared = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
@@ -1241,7 +1363,7 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::Conflict);
         }
         let _directory = checked_directory(&self.directory)?;
-        rhwp_wrap::new_document_with_defaults(defaults.paper.map(crate::adapters::engine_page_setup), defaults.font_ids)
+        crate::adapters::engine_calls::BlankTemplate::with_defaults(defaults.paper, defaults.font_ids)
             .map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let _writer = lock_writers(&self.directory.join("new-document-defaults.lock"))?;
         let target = self.directory.join(NEW_DOCUMENT_DEFAULTS);
@@ -1270,7 +1392,7 @@ impl ViewPreferencesStore {
     /// Exports paper and named language defaults from the current blank template.
     pub fn export_new_document_defaults(&self) -> Result<Vec<u8>, ViewPreferencesError> {
         let NewDocumentDefaults { paper, font_ids } = self.load_new_document_defaults()?;
-        let blank = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+        let blank = crate::adapters::engine_calls::BlankTemplate::with_defaults(paper, font_ids)
             .map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let font_names = font_ids.map(|ids| {
             let mut names: [String; 7] = std::array::from_fn(|_| String::new());
@@ -1299,7 +1421,7 @@ impl ViewPreferencesStore {
         let backup: NewDocumentDefaultsBackup = serde_json::from_slice(bytes)
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         let font_ids = backup.font_names.map(|names| {
-            let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+            let blank = crate::adapters::engine_calls::BlankTemplate::new().map_err(|_| ViewPreferencesError::InvalidEntry)?;
             let mut ids = [0; 7];
             for (language, (name, id)) in names.into_iter().zip(&mut ids).enumerate() {
                 let fonts = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
@@ -1379,7 +1501,7 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
-        if let Some(equation) = expected.current.as_ref().and_then(|saved| saved.equation_selection) {
+        if let Some(equation) = expected.current.as_ref().and_then(|saved| saved.equation_selection.clone()) {
             return self.save_state_with_equation(expected, state, None, None, None, None, Some(equation));
         }
         self.save_state(expected, state, expected.cell_selection().cloned(),
@@ -1489,6 +1611,7 @@ impl ViewPreferencesStore {
             StoredDirectObjectView::TwoPictures(selection) if selection.is_valid() => StoredEquationView::DirectTriple(selection),
             StoredDirectObjectView::TwoEquations(selection) if selection.is_valid() => StoredEquationView::EquationPictureTriple(selection),
             StoredDirectObjectView::Four(selection) if selection.is_valid() => StoredEquationView::Four(selection),
+            StoredDirectObjectView::Ordered(selection) if selection.is_valid() => StoredEquationView::Ordered(selection),
             _ => return Err(ViewPreferencesError::Conflict),
         };
         if !self.document || record.scope() != self.cell_scope() { return Err(ViewPreferencesError::Conflict); }
@@ -1606,7 +1729,7 @@ impl ViewPreferencesStore {
             && observed.current.as_ref().and_then(|saved| saved.picture_selection) == picture_selection
             && observed.story_selection() == story_selection
             && observed.current.as_ref().and_then(|saved| saved.rectangle_selection) == rectangle_selection
-            && observed.current.as_ref().and_then(|saved| saved.equation_selection) == equation_selection
+            && observed.current.as_ref().and_then(|saved| saved.equation_selection.as_ref()) == equation_selection.as_ref()
         {
             return Ok(observed);
         }
@@ -1615,7 +1738,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if matches!(equation_selection, Some(StoredEquationView::Four(_))) {
+        let schema = if matches!(equation_selection, Some(StoredEquationView::Ordered(_))) {
+            ORDERED_DIRECT_OBJECT_STATE_SCHEMA
+        } else if matches!(equation_selection, Some(StoredEquationView::Four(_))) {
             FOUR_DIRECT_OBJECT_STATE_SCHEMA
         } else if matches!(equation_selection, Some(StoredEquationView::EquationPictureTriple(_))) {
             EQUATION_PICTURE_TRIPLE_STATE_SCHEMA
@@ -1655,7 +1780,7 @@ impl ViewPreferencesStore {
             serde_json::to_vec(&updated)
         }.map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         let max_bytes = self.max_bytes();
-        if bytes.len() as u64 > max_bytes {
+        if bytes.len() as u64 > max_bytes.min(document_snapshot_limit(schema)) {
             return Err(ViewPreferencesError::TooLarge);
         }
         let _writer = lock_writers(&self.lock)?;
@@ -1703,7 +1828,7 @@ impl ViewPreferencesStore {
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
             || current.as_ref().and_then(|snapshot| snapshot.rectangle_selection)
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
-            || current.as_ref().and_then(|snapshot| snapshot.equation_selection)
+            || current.as_ref().and_then(|snapshot| snapshot.equation_selection.as_ref())
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
         {
             return Err(ViewPreferencesError::Conflict);
@@ -1721,7 +1846,7 @@ impl ViewPreferencesStore {
     }
 
     fn max_bytes(&self) -> u64 {
-        if self.document { MAX_FOUR_OBJECT_DOCUMENT_BYTES } else { MAX_BYTES }
+        if self.document { MAX_ORDERED_OBJECT_DOCUMENT_BYTES } else { MAX_BYTES }
     }
 }
 
@@ -1808,10 +1933,18 @@ fn read_bounded(file: impl Read, max_bytes: u64) -> Result<Vec<u8>, ViewPreferen
     Ok(bytes)
 }
 
+fn document_snapshot_limit(schema: u32) -> u64 {
+    match schema {
+        ORDERED_DIRECT_OBJECT_STATE_SCHEMA => MAX_ORDERED_OBJECT_DOCUMENT_BYTES,
+        FOUR_DIRECT_OBJECT_STATE_SCHEMA => MAX_FOUR_OBJECT_DOCUMENT_BYTES,
+        _ => MAX_CELL_DOCUMENT_BYTES,
+    }
+}
+
 fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError> {
     let invalid = |_| ViewPreferencesError::CorruptSnapshot;
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(invalid)?;
-    if document && header.schema != FOUR_DIRECT_OBJECT_STATE_SCHEMA && bytes.len() as u64 > MAX_CELL_DOCUMENT_BYTES {
+    if document && bytes.len() as u64 > document_snapshot_limit(header.schema) {
         return Err(ViewPreferencesError::TooLarge);
     }
     match header.schema {
@@ -1832,23 +1965,24 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
         DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | PICTURE_PAIR_STATE_SCHEMA | STORY_STATE_SCHEMA
         | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA
         | EQUATION_STATE_SCHEMA | MIXED_OBJECT_STATE_SCHEMA | EQUATION_PAIR_STATE_SCHEMA | DIRECT_TRIPLE_STATE_SCHEMA
-        | EQUATION_PICTURE_TRIPLE_STATE_SCHEMA | FOUR_DIRECT_OBJECT_STATE_SCHEMA if document => {
+        | EQUATION_PICTURE_TRIPLE_STATE_SCHEMA | FOUR_DIRECT_OBJECT_STATE_SCHEMA | ORDERED_DIRECT_OBJECT_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
             let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
-            let equation_schema = match snapshot.equation_selection {
+            let equation_schema = match snapshot.equation_selection.as_ref() {
                 Some(StoredEquationView::Single(_)) => Some(EQUATION_STATE_SCHEMA),
                 Some(StoredEquationView::Mixed(selection)) if selection.is_valid() => Some(MIXED_OBJECT_STATE_SCHEMA),
                 Some(StoredEquationView::Pair(selection)) if selection.is_valid() => Some(EQUATION_PAIR_STATE_SCHEMA),
                 Some(StoredEquationView::DirectTriple(selection)) if selection.is_valid() => Some(DIRECT_TRIPLE_STATE_SCHEMA),
                 Some(StoredEquationView::EquationPictureTriple(selection)) if selection.is_valid() => Some(EQUATION_PICTURE_TRIPLE_STATE_SCHEMA),
                 Some(StoredEquationView::Four(selection)) if selection.is_valid() => Some(FOUR_DIRECT_OBJECT_STATE_SCHEMA),
+                Some(StoredEquationView::Ordered(selection)) if selection.is_valid() => Some(ORDERED_DIRECT_OBJECT_STATE_SCHEMA),
                 Some(_) => return Err(ViewPreferencesError::CorruptSnapshot),
                 None => None,
             };
             if equation_schema != [EQUATION_STATE_SCHEMA, MIXED_OBJECT_STATE_SCHEMA, EQUATION_PAIR_STATE_SCHEMA, DIRECT_TRIPLE_STATE_SCHEMA,
-                EQUATION_PICTURE_TRIPLE_STATE_SCHEMA, FOUR_DIRECT_OBJECT_STATE_SCHEMA]
+                EQUATION_PICTURE_TRIPLE_STATE_SCHEMA, FOUR_DIRECT_OBJECT_STATE_SCHEMA, ORDERED_DIRECT_OBJECT_STATE_SCHEMA]
                 .contains(&header.schema).then_some(header.schema)
             {
                 return Err(ViewPreferencesError::CorruptSnapshot);
@@ -1864,7 +1998,8 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, None, None, None, MIXED_OBJECT_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, EQUATION_PAIR_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, DIRECT_TRIPLE_STATE_SCHEMA | EQUATION_PICTURE_TRIPLE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
-                (None, None, None, None, FOUR_DIRECT_OBJECT_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, None, None, None, FOUR_DIRECT_OBJECT_STATE_SCHEMA | ORDERED_DIRECT_OBJECT_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() => {},
@@ -1922,3 +2057,20 @@ pub mod text_box_view;
 
 #[path = "rectangle_view.rs"]
 pub mod rectangle_view;
+
+#[path = "rectangle_set_view.rs"]
+pub mod rectangle_set_view;
+
+#[path = "rectangle_object_mix.rs"]
+pub mod rectangle_object_mix;
+
+#[path = "group_child_order.rs"]
+pub mod group_child_order;
+
+#[path = "cell_text_box_view.rs"]
+pub mod cell_text_box_view;
+
+#[path = "deep_group_text_box_view.rs"]
+pub mod deep_group_text_box_view;
+#[path = "view_record_recovery.rs"]
+pub mod view_record_recovery;

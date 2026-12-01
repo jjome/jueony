@@ -136,6 +136,18 @@ impl BodyParagraphFormatReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The paragraph format value that changes in one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same described values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         use ParagraphAlignment::*;
         let describe = |ParagraphFormatValues { alignment, geometry, line_spacing }| match self.choice {
             ParagraphFormatChoice::Align(_) => match alignment {
@@ -156,13 +168,13 @@ impl BodyParagraphFormatReview {
                 f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0,
                 f64::from(geometry.indent) / 200.0),
         };
+        let (before, after) = (describe(self.before), describe(self.after));
         let paragraph = self.context.caret.paragraph;
         let target = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
-        AgentReviewText {
-            before: format!("{target}\n{}", describe(self.before)),
-            after: format!("{target}\n{}", describe(self.after)),
-            changed: 1,
-        }
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Paragraph, &target, &before, &after))
+            .both(&target).both("\n").sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn check(&self, editor: &Jueony, context: &ParagraphFormatContext) -> Result<(), AgentEditError> {

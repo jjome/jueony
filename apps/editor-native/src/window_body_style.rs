@@ -84,9 +84,19 @@ impl super::WindowState {
     }
 }
 
+#[path = "window_gallery_style_shortcuts.rs"]
+mod gallery_style_shortcuts;
+#[path = "window_character_style_definition.rs"]
+mod character_style_definition;
+
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";
 const STYLE_PROFILE_ERROR: &str = "프로필의 사용자 스타일 번호 배정을 읽거나 저장할 수 없습니다.";
+const GALLERY_IMPORT_ONLY_NOTICE: &str = "기관 스타일 정의만 가져왔습니다. 본문 서식은 바꾸지 않았습니다.";
+const GALLERY_BEFORE_FIRST_SAVE: &str =
+    "아직 저장하지 않은 새 문서입니다. HWP와 HWPX 두 저장 형식의 검증을 모두 통과한 정의만 가져오며, 본문은 유지합니다.";
+const GALLERY_APPLY_STALE_NOTICE: &str =
+    "문서 원본 또는 선택이 변경되어 가져온 스타일을 적용하지 않았습니다. 가져온 정의는 문서에 남아 있습니다.";
 
 struct SavedStyleScope {
     store: ViewPreferencesStore,
@@ -124,6 +134,11 @@ pub(in crate::window) fn set_test_style_menu_position(point: POINT) {
     STYLE_TEST_ANCHOR.set(Some(point));
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(in crate::window) fn replace_test_style_menu_position(point: Option<POINT>) -> Option<POINT> {
+    STYLE_TEST_ANCHOR.replace(point)
+}
+
 pub(super) fn style_menu_position() -> Result<POINT, &'static str> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(position) = STYLE_TEST_ANCHOR.get() {
@@ -154,7 +169,7 @@ impl WindowState {
             directory
         };
         let path = file.canonicalize().map_err(|_| STYLE_PROFILE_ERROR)?;
-        let store = ViewPreferencesStore::open_document(&directory, id, &path).map_err(|_| STYLE_PROFILE_ERROR)?;
+        let store = crate::preference_session::document(&directory, id, &path).map_err(|_| STYLE_PROFILE_ERROR)?;
         let snapshot = store.load_style_shortcuts().map_err(|_| STYLE_PROFILE_ERROR)?;
         if snapshot.is_none() && !for_save {
             return Ok(None);
@@ -172,10 +187,47 @@ impl WindowState {
         Ok(Some(SavedStyleScope { store, workspace: id, path, content, snapshot }))
     }
 
+    /// N013: after a save leaves the document clean, the number keys bound in this
+    /// session (for example the declarations of an imported gallery profile, which
+    /// always follow an edit) are stored with the saved content, as an assignment
+    /// made on a clean saved document is, so a restart restores them. Only keys of
+    /// this document whose numbers still name the same stored styles are stored; a
+    /// session without numbers leaves the saved record as it is.
+    pub(super) fn persist_session_user_style_shortcuts(&self, hwnd: HWND) {
+        let slots = {
+            let keys = self.user_style_shortcuts.borrow();
+            let Some(keys) = keys.as_ref() else { return };
+            let preview = self.preview.borrow();
+            if !(0..10).any(|digit| preview.user_style_claims(keys, digit)) {
+                return;
+            }
+            keys.saved_slots()
+        };
+        let Some(mut store) = self.user_style_workspace() else { return };
+        let restored = {
+            let preview = self.preview.borrow();
+            let Ok(Some(saved)) = self.saved_user_style_scope(&preview, &mut store, true) else { return };
+            let Some(content) = saved.content else { return };
+            if saved.snapshot.as_ref().and_then(|snapshot| snapshot.slots(&content)) == Some(&slots) {
+                return;
+            }
+            let Ok(restored) = preview.restore_user_style_shortcuts(&mut store, &slots) else { return };
+            if saved.store.save_style_shortcuts(saved.snapshot.as_ref(), content, slots).is_err() {
+                None
+            } else {
+                Some(restored)
+            }
+        };
+        match restored {
+            // The restored keys belong to the saved revision, so the numbers keep working.
+            Some(keys) => { self.user_style_shortcuts.replace(Some(keys)); }
+            None => self.set_notice(hwnd, "번호 배정을 저장본에 기록하지 못했습니다. 다시 배정하세요."),
+        }
+    }
+
     fn user_style_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
-        let directory = profile.as_ref()?.with_area(super::ProfileArea::Workspaces).existing().ok()??;
-        WorkspaceStore::open(&directory).ok()
+        crate::workspace_session::WorkspaceSession::existing_store(profile.as_ref()?)
     }
 
     pub(super) fn preview_style_gallery(&self, hwnd: HWND) {
@@ -236,6 +288,161 @@ impl WindowState {
         if let Err(message) = result { self.set_notice(hwnd, message); }
     }
 
+    pub(super) fn import_gallery_paragraph(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) { return; }
+        // N013: a never-saved document may import; a saved one must be unchanged since its save.
+        let (eligible, before_first_save) = {
+            let preview = self.preview.borrow();
+            let before_first_save = preview.gallery_import_before_first_save();
+            ((before_first_save || !preview.has_unsaved_changes()) && preview.gallery_paragraph_style().is_ok(),
+                before_first_save)
+        };
+        if !eligible {
+            return self.set_notice(hwnd, "변경 사항을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요.");
+        }
+        let Some(mut store) = self.user_style_workspace() else {
+            return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
+        };
+        let Some(workspace) = store.state().active_workspace() else {
+            return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
+        };
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let approval = (|| {
+            let Some(path) = crate::file_dialog::open_style_gallery(hwnd)
+                .map_err(|_| "기관 스타일 JSON 선택 창을 열 수 없습니다.")? else { return Ok(None) };
+            let current = || !self.tsf_is_composing() && self.formatting_target_matches(&self.preview.borrow(), &target);
+            if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
+            let review = store.preview_style_gallery(workspace.get(), &path)
+                .map_err(|_| "기관 스타일 JSON 또는 업무 범위를 확인할 수 없습니다.")?;
+            let choices: Vec<_> = review.entries.iter().enumerate()
+                .filter(|(_, entry)| entry.supports_style_import())
+                .map(|(index, entry)| (index as u16, entry.label.clone())).collect();
+            let index = match choices.as_slice() {
+                [] => return Err("가져올 수 있는 스타일 항목이 기관 프로필에 없습니다."),
+                [(index, _)] => *index,
+                _ => {
+                    let point = style_menu_position()?;
+                    let Some(index) = crate::preview::body_font_menu::choose_declaration(
+                        hwnd, point.x, point.y, &choices, None,
+                    ).map_err(|_| "기관 스타일 항목 목록을 열 수 없습니다.")? else { return Ok(None) };
+                    index
+                }
+            };
+            let entry = review.entries.get(usize::from(index)).ok_or("선택한 기관 스타일 항목을 찾을 수 없습니다.")?;
+            let entry_id = entry.id.clone();
+            let mut comparison = format!("기관: {} · 프로필: {} · 항목: {}", review.organization, review.profile_name, entry.label);
+            for style in &entry.styles {
+                let title = if style.style_type == 1 {
+                    format!("새 글자 스타일: {}", style.name)
+                } else {
+                    let next = &entry.styles[style.next_package_index];
+                    format!("새 문단 스타일: {} · 다음 스타일: {}", style.name, next.name)
+                };
+                comparison.push_str(&format!("\n{title}\n정의 SHA-256: {}", style.definition_sha256));
+            }
+            // N013: the profile's number declarations are bound after the import under
+            // this same approval, all or none.
+            if !review.declared_shortcuts.is_empty() {
+                comparison.push_str("\n\n번호 선언 · 가져온 뒤 모든 선언이 문서의 스타일과 정의에 맞을 때만 한 번에 배정");
+                for binding in &review.declared_shortcuts {
+                    comparison.push_str(&format!("\nCtrl+{}: {}", binding.slot, binding.style_name));
+                }
+            }
+            if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
+            let before = if before_first_save {
+                GALLERY_BEFORE_FIRST_SAVE
+            } else {
+                "본문과 저장된 스타일·번호 지정은 유지합니다."
+            };
+            if !crate::model_dialog::confirm_gallery_style_import(hwnd, before, &comparison)
+                .map_err(|_| "기관 스타일 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            let review = review.select_import_entry(&entry_id).map_err(|_| "선택한 기관 스타일 항목이 변경되었습니다.")?;
+            Ok(Some((path, review)))
+        })();
+        self.file_prompt.set(false);
+        match approval {
+            Ok(Some((path, review))) => {
+                let mut imported = None;
+                self.run_formatting_edit(hwnd, target, |preview| {
+                    let notice = match preview.import_gallery_styles(&mut store, &review, &path) {
+                        Ok(ids) => {
+                            imported = Some(ids);
+                            "검토한 기관 스타일 정의를 추가했습니다."
+                        }
+                        Err(jueony_editor_native::DocumentError::StaleVersion) =>
+                            "기관 프로필 또는 활성 업무가 변경되었습니다. 다시 선택하세요.",
+                        Err(error) => style_import_error_notice(error),
+                    };
+                    preview.show_notice(notice);
+                });
+                if let Some(ids) = imported {
+                    self.offer_imported_gallery_style(hwnd, &ids);
+                    self.bind_declared_after_gallery_import(hwnd, &mut store, &review, &path);
+                }
+            },
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
+    fn offer_imported_gallery_style(&self, hwnd: HWND, ids: &[u8]) {
+        use crate::preview::body_style_selection::BodyStyleSelection;
+        use jueony_editor_native::CharacterStyleSelection;
+
+        enum Target {
+            Paragraph(BodyStyleSelection),
+            Character(CharacterStyleSelection),
+        }
+        let rows_for = |catalog: &[(u8, String)], action| -> Vec<_> {
+            ids.iter().filter_map(|id| {
+                catalog.iter().find(|(candidate, _)| candidate == id)
+                    .map(|(id, name)| (u16::from(*id), format!("{action}: {name}")))
+            }).collect()
+        };
+        let (selection, mut rows) = {
+            let preview = self.preview.borrow();
+            let Ok(paragraph) = preview.capture_body_style_application() else { return };
+            let rows = rows_for(&paragraph.declarations, "선택 문단에 적용");
+            if rows.is_empty() {
+                let Ok((selection @ CharacterStyleSelection::Body { .. }, declarations)) =
+                    preview.capture_character_style_selection() else { return };
+                let rows = rows_for(&declarations, "선택 글자에 적용");
+                if rows.is_empty() { return; }
+                (Target::Character(selection), rows)
+            } else {
+                (Target::Paragraph(paragraph), rows)
+            }
+        };
+        const KEEP: u16 = 256;
+        rows.push((KEEP, "가져오기만 완료".into()));
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        let Ok(point) = style_menu_position() else { return };
+        self.file_prompt.set(true);
+        let choice = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &rows, None);
+        self.file_prompt.set(false);
+        // Closing the list and choosing "import only" both leave the body as it was.
+        let Some(id) = choice.ok().flatten().and_then(|id| u8::try_from(id).ok()) else {
+            return self.set_notice(hwnd, GALLERY_IMPORT_ONLY_NOTICE);
+        };
+        if self.tsf_is_composing() { return; }
+        // A document source or selection replaced while the list was open is refused by the
+        // formatting target check; the imported definitions stay in the document either way.
+        self.run_formatting_edit(hwnd, target, |preview| {
+            let applied = match selection {
+                Target::Paragraph(selection) => preview.apply_imported_body_style_selection(selection, id),
+                Target::Character(selection) => preview.apply_character_style_selection(selection, id),
+            };
+            match applied {
+                Ok(()) => preview.show_notice("가져온 기관 스타일을 적용했습니다."),
+                Err(jueony_editor_native::DocumentError::StaleVersion) => preview.show_notice(GALLERY_APPLY_STALE_NOTICE),
+                Err(_) => preview.show_notice("현재 선택에 기관 스타일을 적용할 수 없습니다."),
+            }
+        });
+    }
+
     pub(super) fn configure_user_style_shortcut(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -290,13 +497,50 @@ impl WindowState {
             .ok_or(stale)?;
         let workspace = format!("{} (ID {})", workspace.name(), workspace.id().get());
         const CLEAR: u16 = 256;
-        let mut rows: Vec<_> = choices.iter().map(|choice| (u16::from(choice.id), choice.name.clone())).collect();
+        const SWAP_FIRST: u16 = CLEAR + 1;
+        const RESET_ALL: u16 = SWAP_FIRST + 10;
+        let slots = keys.saved_slots();
+        let other_digit = |style: u8| {
+            (0..10u8).find(|&number| number != digit
+                && slots[usize::from(number)].as_ref().is_some_and(|choice| choice.id == style))
+        };
+        let mut rows: Vec<_> = choices.iter().map(|choice| {
+            let display = other_digit(choice.id).map_or_else(
+                || choice.name.clone(), |from| format!("{} (Ctrl+{from})", choice.name),
+            );
+            (u16::from(choice.id), display)
+        }).collect();
+        if let Some(old) = old.as_ref() {
+            for (other, choice) in slots.iter().enumerate() {
+                if let Some(choice) = choice.as_ref().filter(|choice| choice.id != old.id) {
+                    rows.push((SWAP_FIRST + other as u16, format!("Ctrl+{digit} ↔ Ctrl+{other} 배정 교환 · {}", choice.name)));
+                }
+            }
+        }
+        if slots.iter().flatten().count() >= 2 {
+            rows.push((RESET_ALL, "사용자 번호 배정 모두 해제".into()));
+        }
         rows.push((CLEAR, "배정 해제".into()));
         let point = style_menu_position()?;
         let Some(chosen) = crate::preview::body_font_menu::choose_declaration(
             hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
         ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
-        let replacement = choices.into_iter().find(|choice| u16::from(choice.id) == chosen);
+        let reset_all = chosen == RESET_ALL;
+        let swap = (SWAP_FIRST..RESET_ALL).contains(&chosen);
+        let replacement = match chosen {
+            CLEAR | RESET_ALL => None,
+            id if swap => Some(slots.get(usize::from(id - SWAP_FIRST))
+                .and_then(Option::as_ref).cloned().ok_or("교환할 번호 배정을 확인하세요.")?),
+            id => Some(choices.into_iter().find(|choice| u16::from(choice.id) == id)
+                .ok_or("선택한 스타일을 확인하세요.")?),
+        };
+        let move_from = replacement.as_ref().and_then(|choice| other_digit(choice.id).map(|from| (from, choice.id)));
+        let swap_with = if swap {
+            let (from, _) = move_from.ok_or("교환할 번호 배정을 확인하세요.")?;
+            Some((from, old.as_ref().ok_or("교환할 번호 배정을 확인하세요.")?.clone()))
+        } else {
+            None
+        };
         let label = |choice: Option<&jueony_editor_native::user_style_shortcuts::StyleChoice>| {
             choice.map_or_else(|| "기본 동작".into(), |choice| format!("[{}] {}", choice.id, choice.name))
         };
@@ -304,7 +548,19 @@ impl WindowState {
         let new_name = label(replacement.as_ref());
         let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
         let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
-        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{reset}\n{lifetime}");
+        let release = move_from.map_or_else(String::new, |(from, _)| {
+            let after = if swap { old_name.as_str() } else { "기본 동작" };
+            format!("\nCtrl+{from}: {new_name} → {after}")
+        });
+        let changes = if reset_all {
+            slots.iter().enumerate().filter_map(|(number, choice)| {
+                let style = choice.as_ref()?;
+                Some(format!("Ctrl+{number}: {} → 기본 동작", label(Some(style))))
+            }).collect::<Vec<_>>().join("\n")
+        } else {
+            format!("Ctrl+{digit}: {old_name} → {new_name}{release}")
+        };
+        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\n{changes}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
             return Ok(None);
@@ -315,9 +571,24 @@ impl WindowState {
         // the window did not change to a different profile during the dialog.
         let active = self.user_style_workspace().ok_or(stale)?;
         if active.directory() != store.directory() { return Err(stale) }
-        preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
-            digit, expected: old.map(|choice| choice.id), replacement,
-        }).map_err(user_style_error)?;
+        // Changes are visible together only after the saved profile is published.
+        let mut assignments = Vec::new();
+        if reset_all {
+            assignments.extend(slots.iter().enumerate().filter_map(|(number, choice)| {
+                Some(AssignmentChange { digit: number as u8, expected: Some(choice.as_ref()?.id), replacement: None })
+            }));
+        } else {
+            if let Some((from, style)) = move_from {
+                assignments.push(AssignmentChange { digit: from, expected: Some(style), replacement: None });
+            }
+            assignments.push(AssignmentChange { digit, expected: old.map(|choice| choice.id), replacement });
+            if let Some((from, old)) = swap_with {
+                assignments.push(AssignmentChange { digit: from, expected: None, replacement: Some(old) });
+            }
+        }
+        for assignment in assignments {
+            preview.replace_user_style_shortcut(&mut keys, store, assignment).map_err(user_style_error)?;
+        }
         if let Some(saved) = saved_scope {
             let (path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
             if path != saved.path || Some(content) != saved.content
@@ -329,6 +600,39 @@ impl WindowState {
                 .map_err(|_| STYLE_PROFILE_ERROR)?;
         }
         Ok(Some(keys))
+    }
+
+    pub(super) fn change_next_paragraph_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let chosen = (|| -> Result<_, String> {
+            let scope = self.next_style_scope()?;
+            let Some(review) = self.choose_next_style_review(hwnd)? else { return Ok(None) };
+            let comparison = self.preview.borrow().check_next_style_review(&review, scope)
+                .map_err(|error| error.to_string())?;
+            if !crate::model_dialog::confirm_next_style(hwnd, &comparison.before, &comparison.after)
+                .map_err(|_| "다음 문단 스타일 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            if self.tsf_is_composing() || self.next_style_scope()? != scope {
+                return Err("확인 중 문서 또는 활성 업무가 변경되었습니다.".into());
+            }
+            Ok(Some((review, scope)))
+        })();
+        self.file_prompt.set(false);
+        match chosen {
+            Ok(Some((review, scope))) => self.run_formatting_edit(hwnd, target, |preview| {
+                match preview.apply_next_style_review(review, scope) {
+                    Ok(()) => preview.show_notice("다음 문단 스타일을 변경했습니다."),
+                    Err(error) => preview.show_notice(&error.to_string()),
+                }
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, &message),
+        }
     }
 
     pub(super) fn change_style_definition_alignment(&self, hwnd: HWND) {
@@ -434,46 +738,99 @@ impl WindowState {
         });
     }
 
+    pub(super) fn delete_unused_style(&self, hwnd: HWND, character: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MessageBoxW};
+        use windows::core::{PCWSTR, w};
+
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        let styles = {
+            let preview = self.preview.borrow();
+            if character { preview.stored_character_styles() }
+            else { preview.stored_body_styles().map(|(_, styles)| styles) }
+        };
+        let Ok(mut styles) = styles else { return self.set_notice(hwnd, "스타일 목록을 열 수 없습니다."); };
+        let kind = if character { "글자" } else { "문단" };
+        let title = if character { w!("미사용 글자 스타일 삭제") } else { w!("미사용 문단 스타일 삭제") };
+        styles.retain(|(id, _)| *id != 0);
+        let Ok(point) = style_menu_position() else { return };
+        self.file_prompt.set(true);
+        let selected = (|| {
+            let id = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &styles, None).ok()??;
+            let (_, name) = styles.iter().find(|(candidate, _)| *candidate == id)?;
+            let question: Vec<_> = format!("{kind} 스타일 [{id}] {name}을 삭제할까요?\r\n기본 제공 스타일과 참조 중인 스타일은 삭제할 수 없습니다.")
+                .encode_utf16().chain([0]).collect();
+            (unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title, MB_YESNO | MB_DEFBUTTON2) } == IDYES)
+                .then_some(id)
+        })();
+        self.file_prompt.set(false);
+        let Some(id) = selected else { return };
+        if self.tsf_is_composing() { return; }
+        self.run_formatting_edit(hwnd, target, |preview| {
+            let deleted = if character { preview.delete_unused_character_style(id) }
+                else { preview.delete_unused_paragraph_style(id) };
+            match deleted {
+                Ok(()) => preview.show_notice(&format!("미사용 {kind} 스타일을 삭제했습니다.")),
+                Err(jueony_editor_native::DocumentError::StaleVersion) => preview.show_notice("대상 문서가 변경되었습니다."),
+                Err(_) => preview.show_notice(&format!("삭제할 수 있는 미사용 사용자 {kind} 스타일을 선택하세요.")),
+            }
+        });
+    }
+
     pub(super) fn rename_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
-            return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
-        };
-        if declarations.iter().all(|(id, _)| *id == 0) {
-            return self.set_notice(hwnd, "이름을 바꿀 문단 스타일이 없습니다.");
-        }
-        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        self.file_prompt.set(true);
-        let chosen = choose_style_rename(hwnd, &declarations, |id| {
-            let preview = self.preview.try_borrow().map_err(|_| "문서 또는 선택이 변경되었습니다.")?;
-            if !self.formatting_target_matches(&preview, &scope) {
-                return Err("문서 또는 선택이 변경되었습니다.");
+        // G038: after an order move the manager reopens on the moved style with the new
+        // revision and neighbors, so a style can travel several positions. Every step
+        // stays one edit and one Undo, checked against the document as it is then.
+        let mut reopened: Option<u8> = None;
+        loop {
+            let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
+                return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
+            };
+            if declarations.iter().all(|(id, _)| *id == 0) {
+                return self.set_notice(hwnd, "이름을 바꿀 문단 스타일이 없습니다.");
             }
-            preview.next_body_style_for_rename(version, id).map_err(|_| "다음 스타일을 읽을 수 없습니다.")
-        }, |from, to| {
-            use jueony_editor_native::DocumentError;
-            let stale = "문서 또는 선택이 변경되었습니다.";
-            let mut preview = self.preview.try_borrow_mut().map_err(|_| stale)?;
-            if self.tsf_is_composing() || !self.formatting_target_matches(&preview, &scope) {
-                return Err(stale);
+            let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+            let moved = std::cell::Cell::new(None);
+            self.file_prompt.set(true);
+            let chosen = choose_style_rename(hwnd, &declarations, reopened.take(), |id| {
+                let preview = self.preview.try_borrow().map_err(|_| "문서 또는 선택이 변경되었습니다.")?;
+                if !self.formatting_target_matches(&preview, &scope) {
+                    return Err("문서 또는 선택이 변경되었습니다.");
+                }
+                preview.next_body_style_for_rename(version, id).map_err(|_| "다음 스타일을 읽을 수 없습니다.")
+            }, |from, to| {
+                use jueony_editor_native::DocumentError;
+                let stale = "문서 또는 선택이 변경되었습니다.";
+                let mut preview = self.preview.try_borrow_mut().map_err(|_| stale)?;
+                if self.tsf_is_composing() || !self.formatting_target_matches(&preview, &scope) {
+                    return Err(stale);
+                }
+                preview.move_body_style(version, from, to).map_err(|error| match error {
+                    DocumentError::StaleVersion | DocumentError::InvalidRange =>
+                        "문서 또는 스타일 순서가 변경되었습니다.",
+                    _ => "현재 문서에서 이 스타일을 이동할 수 없습니다.",
+                })?;
+                preview.show_notice("문단 스타일 순서를 변경했습니다.");
+                self.sync_active_tsf(&mut preview);
+                super::invalidate(hwnd);
+                // Adjacent definitions were exchanged: the moved style now has the neighbor's ID.
+                moved.set(Some(to.0));
+                Ok(())
+            });
+            self.file_prompt.set(false);
+            match chosen {
+                Ok(Some((id, name))) => return self.confirm_current_style_rename(hwnd, scope, id, &name),
+                Ok(None) => match moved.take() {
+                    Some(id) if !self.tsf_is_composing() && self.drain_tsf(hwnd, false) => reopened = Some(id),
+                    _ => return,
+                },
+                Err(message) => return self.set_notice(hwnd, message),
             }
-            preview.move_body_style(version, from, to).map_err(|error| match error {
-                DocumentError::StaleVersion | DocumentError::InvalidRange =>
-                    "문서 또는 스타일 순서가 변경되었습니다.",
-                _ => "현재 문서에서 이 스타일을 이동할 수 없습니다.",
-            })?;
-            preview.show_notice("문단 스타일 순서를 변경했습니다.");
-            self.sync_active_tsf(&mut preview);
-            super::invalidate(hwnd);
-            Ok(())
-        });
-        self.file_prompt.set(false);
-        match chosen {
-            Ok(Some((id, name))) => self.confirm_current_style_rename(hwnd, scope, id, &name),
-            Ok(None) => {}
-            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -519,6 +876,73 @@ impl WindowState {
                 Err(_) => preview.show_notice("선택한 문단 스타일의 이름을 바꿀 수 없습니다."),
             }
         });
+    }
+
+    pub(super) fn create_body_character_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Ok(range) = self.preview.borrow().body_character_style_source() else {
+            return self.set_notice(hwnd, "일반 본문 한 문단에서 같은 글자 모양의 범위를 선택하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "새 글자 스타일", "선택한 글자 모양을 저장할 이름", "",
+        );
+        self.file_prompt.set(false);
+        match name {
+            Ok(Some(name)) => self.run_formatting_edit(hwnd, scope, |preview| {
+                use jueony_editor_native::DocumentError;
+                let notice = match preview.create_body_character_style(range, &name) {
+                    Ok(()) => "새 글자 스타일을 만들었습니다.",
+                    Err(DocumentError::InvalidRange) => "스타일 이름과 기존 이름과의 중복 여부를 확인하세요.",
+                    Err(DocumentError::StaleVersion) => "문서 또는 선택이 변경되었습니다.",
+                    Err(_) => "같은 글자 모양의 일반 본문 범위를 선택하세요.",
+                };
+                preview.show_notice(notice);
+            }),
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "글자 스타일 이름 창을 열 수 없습니다."),
+        }
+    }
+
+    pub(super) fn rename_stored_character_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        let choices = self.preview.borrow().stored_character_styles().unwrap_or_default();
+        if choices.is_empty() {
+            return self.set_notice(hwnd, "이름을 바꿀 글자 스타일이 없습니다.");
+        }
+        self.file_prompt.set(true);
+        let selected = (|| {
+            let point = style_menu_position()?;
+            let Some(id) = crate::preview::body_font_menu::choose_declaration(
+                hwnd, point.x, point.y, &choices, None,
+            ).map_err(|_| "글자 스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
+            if !self.formatting_target_matches(&self.preview.borrow(), &target) {
+                return Err("스타일 선택 중 문서가 변경되었습니다.");
+            }
+            let (_, old) = choices.iter().find(|(style, _)| *style == id)
+                .ok_or("선택한 글자 스타일을 찾을 수 없습니다.")?;
+            let name = crate::story_dialog::edit_single_line(hwnd, "글자 스타일 이름 변경", "새 이름", old)
+                .map_err(|_| "글자 스타일 이름 창을 열 수 없습니다.")?;
+            Ok(name.filter(|name| name != old).map(|name| (id, name)))
+        })();
+        self.file_prompt.set(false);
+        match selected {
+            Ok(Some((id, name))) => self.run_formatting_edit(hwnd, target, |preview| {
+                let notice = match preview.rename_stored_character_style(id, &name) {
+                    Ok(()) => "글자 스타일 이름을 변경했습니다.",
+                    Err(error) => style_import_error_notice(error),
+                };
+                preview.show_notice(notice);
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
     }
 
     pub(super) fn choose_character_style(&self, hwnd: HWND) {
@@ -590,6 +1014,55 @@ impl WindowState {
         self.set_notice(hwnd, message);
     }
 
+    pub(super) fn export_portable_style_bundle(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) { return; }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
+            return self.set_notice(hwnd, "문단 스타일 목록을 열 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let selected = (|| {
+            const FINISH: u16 = 256;
+            let mut roots = Vec::new();
+            loop {
+                if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
+                    return Err("선택 중 문서 또는 활성 업무가 변경되었습니다.");
+                }
+                let mut options: Vec<_> = if roots.len() < 64 {
+                    declarations.iter().filter(|(id, _)| !roots.contains(id))
+                        .map(|(id, name)| (u16::from(*id), format!("묶음에 추가: {name}"))).collect()
+                } else { Vec::new() };
+                if !roots.is_empty() {
+                    options.push((FINISH, format!("선택 {}개와 연결된 다음 스타일 저장…", roots.len())));
+                }
+                let point = style_menu_position()?;
+                let Some(choice) = crate::preview::body_font_menu::choose_declaration(
+                    hwnd, point.x, point.y, &options, None,
+                ).map_err(|_| "문단 스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
+                if choice == FINISH { break; }
+                roots.push(u8::try_from(choice).map_err(|_| "문단 스타일을 확인할 수 없습니다.")?);
+            }
+            crate::file_dialog::save_portable_styles(hwnd).map(|path| path.map(|path| (path, roots)))
+                .map_err(|_| "스타일 묶음을 저장할 새 JSON 파일을 선택하세요.")
+        })();
+        self.file_prompt.set(false);
+        let (path, roots) = match selected {
+            Ok(Some(selected)) => selected,
+            Ok(None) => return,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
+        if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
+            return self.set_notice(hwnd, "선택 중 문서 또는 활성 업무가 변경되었습니다.");
+        }
+        let notice = match self.document_file_session().publish_portable_paragraph_style_roots(&path, version, &roots) {
+            Ok(()) => "선택한 문단 스타일과 연결된 다음 스타일을 한 파일에 저장했습니다.",
+            Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)) =>
+                "서식을 그대로 내보낼 수 있는 문단 스타일을 선택하세요. 연결된 스타일은 총 64개까지 지원합니다.",
+            Err(error) => super::file_error_message(error),
+        };
+        self.set_notice(hwnd, notice);
+    }
+
     pub(super) fn export_portable_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -641,12 +1114,38 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let selected = crate::file_dialog::open_portable_styles(hwnd);
+        let selected = (|| {
+            let Some(path) = crate::file_dialog::open_portable_styles(hwnd)
+                .map_err(|_| "스타일 파일을 열 수 없습니다.")? else { return Ok(None); };
+            let current = || !self.tsf_is_composing() && self.formatting_target_matches(&self.preview.borrow(), &scope);
+            if !current() { return Err("파일 선택 중 대상 문서가 변경되었습니다."); }
+            let review = jueony_editor_native::workspaces::PortableStyleImportReview::read(&path)
+                .map_err(|_| "가져올 수 있는 문단 또는 글자 스타일 JSON을 선택하세요.")?;
+            let styles = review.styles();
+            let mut definitions = String::new();
+            for style in styles {
+                if style.style_type == 0 {
+                    let next = &styles[style.next_package_index];
+                    definitions.push_str(&format!("문단: {} · 다음 스타일: {}\r\n", style.name, next.name));
+                } else {
+                    definitions.push_str(&format!("글자: {}\r\n", style.name));
+                }
+            }
+            let summary = format!("스타일 정의 {}개를 현재 문서에 추가합니다.", styles.len());
+            if !crate::model_dialog::confirm_portable_style_import(hwnd, &summary, &definitions)
+                .map_err(|_| "스타일 가져오기 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            if !current() { return Err("확인 중 대상 문서가 변경되었습니다."); }
+            Ok(Some((path, review)))
+        })();
         self.file_prompt.set(false);
         match selected {
-            Ok(Some(path)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let message = match preview.import_portable_styles(version, &path) {
+            Ok(Some((path, review))) => self.run_formatting_edit(hwnd, scope, |preview| {
+                let message = match preview.import_portable_styles(version, &path, &review) {
                     Ok(()) => "스타일을 가져왔습니다.",
+                    Err(jueony_editor_native::DocumentError::StaleVersion) =>
+                        "확인한 JSON 원본 또는 대상 문서가 변경되었습니다. 파일을 다시 선택하세요.",
                     Err(jueony_editor_native::DocumentError::Unsupported) =>
                         "스타일의 JSON 형식과 대상 문서에 있는 서식을 확인하세요.",
                     Err(error) => style_import_error_notice(error),
@@ -654,7 +1153,7 @@ impl WindowState {
                 preview.show_notice(message);
             }),
             Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "스타일 파일을 열 수 없습니다."),
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -672,9 +1171,10 @@ impl WindowState {
         self.file_prompt.set(false);
         match result {
             Ok(Some(choice)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                if let Err(message) = choice.check_source() {
-                    return preview.show_notice(message);
-                }
+                let _source = match choice.hold_source() {
+                    Ok(source) => source,
+                    Err(message) => return preview.show_notice(message),
+                };
                 let imported = if choice.id.character {
                     preview.import_character_style(version, &choice.bytes, choice.id.id, &choice.name)
                 } else {
@@ -724,9 +1224,9 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let captured = self.preview.borrow().capture_body_style_selection();
+        let captured = self.preview.borrow().capture_body_style_application();
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "스타일을 바꿀 한 문단의 본문 범위를 확인하세요.");
+            return self.set_notice(hwnd, "스타일을 바꿀 일반 본문 문단에 커서를 놓으세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let point = match style_menu_position() {
@@ -850,7 +1350,7 @@ fn style_gallery_text(
             };
             let _ = write!(text, "{message}\r\n");
         }
-        text.push_str("번호 선언은 미리보기에서만 표시됩니다.\r\n");
+        text.push_str("번호 선언은 기관 스타일 가져오기 검토 또는 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다.\r\n");
     }
     text
 }
@@ -873,16 +1373,24 @@ const EXPORT_NAME_TITLE: &str = "문단 스타일 사본 이름";
 const RENAME_STYLE_TITLE: &str = "문단 스타일 관리";
 const MAX_STYLE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Shows the style manager for the style chosen from the list, or directly for
+/// `preselected` when the manager reopens after an order move.
 fn choose_style_rename(
-    hwnd: HWND, declarations: &[(u8, String)],
+    hwnd: HWND, declarations: &[(u8, String)], preselected: Option<u8>,
     next_style: impl Fn(u8) -> Result<Option<u8>, &'static str>,
     move_style: impl Fn(&(u8, String), &(u8, String)) -> Result<(), &'static str>,
 ) -> Result<Option<(u8, String)>, &'static str> {
-    let point = style_menu_position()?;
-    let visible: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).cloned().collect();
-    let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &visible, None)
-        .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
-    let Some(id) = chosen else { return Ok(None) };
+    let id = match preselected {
+        Some(id) => id,
+        None => {
+            let point = style_menu_position()?;
+            let visible: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).cloned().collect();
+            let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &visible, None)
+                .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
+            let Some(id) = chosen else { return Ok(None) };
+            id
+        }
+    };
     let row = declarations.iter().position(|(entry, _)| *entry == id)
         .ok_or("선택한 스타일을 찾을 수 없습니다.")?;
     let original = &declarations[row];
@@ -940,7 +1448,6 @@ fn choose_style_export(
 
 struct StyleImportChoice {
     bytes: Vec<u8>,
-    fingerprint: DocumentContentFingerprint,
     id: TransferStyleId,
     name: String,
     source: jueony_editor_native::Jueony,
@@ -960,11 +1467,12 @@ fn style_import_error_notice(error: jueony_editor_native::DocumentError) -> &'st
 }
 
 impl StyleImportChoice {
-    fn check_source(&self) -> Result<(), &'static str> {
-        if self.source.view_source(self.version).ok().map(|(_, stamp)| stamp) != Some(self.fingerprint) {
-            return Err("선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.");
-        }
-        Ok(())
+    fn hold_source(&self) -> Result<File, &'static str> {
+        use jueony_editor_native::FileError;
+        self.source.hold_verified_source(self.version).map_err(|error| match error {
+            FileError::ExternalChange | FileError::NotFound => "선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.",
+            _ => "선택한 원본 파일을 잠글 수 없습니다. 파일 사용을 마친 뒤 다시 시도하세요.",
+        })
     }
 }
 
@@ -988,15 +1496,33 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<StyleImportChoice>, &'static
     let characters = source.character_style_declarations(version).map_err(|_| "원본 글자 스타일을 읽을 수 없습니다.")?;
     let declarations = style_transfer_catalog(declarations, characters);
     if declarations.is_empty() {
-        return Err("원본에 가져올 문단 스타일이 없습니다.");
+        return Err("원본에 가져올 문단 또는 글자 스타일이 없습니다.");
     }
-    let Some(selected) = select_transfer_style(hwnd, &declarations)? else { return Ok(None) };
+    let style_name = |wanted| declarations.iter().find(|(candidate, _)| !candidate.character && candidate.id == wanted)
+        .map(|(_, name)| name.as_str());
+    let point = style_menu_position()?;
+    let options: Vec<_> = declarations.iter().map(|(id, name)| {
+        let label = if id.character {
+            format!("{name} (글자)")
+        } else {
+            let next = source.next_paragraph_style(version, id.id).ok().flatten();
+            match next {
+                Some(next) if next == id.id => format!("{name} · 다음: 자기 자신"),
+                Some(next) => format!("{name} · 다음: {}", style_name(next).unwrap_or("확인 불가")),
+                None => format!("{name} · 다음: 확인 불가"),
+            }
+        };
+        (id.id, label)
+    }).collect();
+    let Some(selected) = crate::preview::body_font_menu::choose_declaration(
+        hwnd, point.x, point.y, &options, None,
+    ).map_err(|_| "원본 스타일 메뉴를 열 수 없습니다.")? else { return Ok(None); };
     let (id, original_name) = declarations.iter().find(|(id, _)| id.id == selected)
-        .ok_or("선택한 원본 문단 스타일을 찾을 수 없습니다.")?;
+        .ok_or("선택한 원본 스타일을 찾을 수 없습니다.")?;
     let name = crate::story_dialog::edit_single_line(
         hwnd, IMPORT_NAME_TITLE, "대상 문서에서 사용할 고유한 이름", original_name,
     ).map_err(|_| "스타일 이름 입력 창을 열 수 없습니다.")?;
-    Ok(name.map(|name| StyleImportChoice { bytes, fingerprint, id: *id, name, source, version }))
+    Ok(name.map(|name| StyleImportChoice { bytes, id: *id, name, source, version }))
 }
 
 fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
@@ -1023,6 +1549,9 @@ mod g039_win32;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
+    mod unused_character_style {
+        include!("window_unused_character_style_test.rs");
+    }
     mod gallery_fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/style_gallery_profile.rs"));
     }
@@ -1294,7 +1823,7 @@ mod tests {
                 let summary = super::style_gallery_text("합성 기관 업무", &review, Some(&basics), Some(&catalog), None,
                     |style, families| editor.match_paragraph_style_basics(version, style, families.each_ref().map(String::as_str)).is_ok());
                 assert!(summary.contains("기본 서식·글꼴 확인 · 전체 정의 미확인"), "{format:?} {field}");
-                assert!(summary.contains("번호 선언은 미리보기에서만 표시됩니다."), "{format:?} {field}");
+                assert!(summary.contains("번호 선언은 기관 스타일 가져오기 검토 또는 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다."), "{format:?} {field}");
                 let marker = "다음 스타일 참조 차이";
                 assert!(!summary.contains(marker), "{format:?} {field}: unknown next");
                 let next_is_self = editor.next_paragraph_style(version, style).unwrap().map(|id| id == style);
@@ -1488,6 +2017,7 @@ mod tests {
         on_test_desktop("N013Restart", |_| {
             let root = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_ROOT").unwrap());
             let source = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_SOURCE").unwrap());
+            let digit: u8 = std::env::var("JUEONY_N013_RESTART_DIGIT").unwrap().parse().unwrap();
             let expected: u8 = std::env::var("JUEONY_N013_RESTART_STYLE").unwrap().parse().unwrap();
             let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
             let window = Window::create().unwrap();
@@ -1503,7 +2033,7 @@ mod tests {
             let paragraph = Paragraph { section: 0, index: 0 };
             let mut reader = jueony_editor_native::open();
             let before = state.preview.borrow().page_with_version().unwrap().0;
-            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            shortcut(state, hwnd, u16::from(b'0' + digit), true, false);
             if expected == 0 {
                 assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
                 assert!(state.preview.borrow().notice().unwrap().contains("만료"));
@@ -1581,6 +2111,7 @@ mod tests {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
+            let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
             let state = &window.state;
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
             window.draw_initial_frame().unwrap();
@@ -1616,11 +2147,12 @@ mod tests {
                 let input = scratch.path().join(format!("source.{ext}"));
                 let bytes = editor.encode_document(initial, format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
-                let restart = |scenario: &str, expected: u8| {
+                let restart = |scenario: &str, digit: u8, expected: u8| {
                     let child = std::process::Command::new(std::env::current_exe().unwrap())
                         .args(["n013_native_restart_child", "--nocapture"])
                         .env("JUEONY_N013_RESTART_ROOT", scratch.path())
                         .env("JUEONY_N013_RESTART_SOURCE", &input)
+                        .env("JUEONY_N013_RESTART_DIGIT", digit.to_string())
                         .env("JUEONY_N013_RESTART_STYLE", expected.to_string())
                         .output().unwrap();
                     assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
@@ -1655,7 +2187,7 @@ mod tests {
 
                 choose(2, 3, true);
                 choose(2, 2, true);
-                restart("confirmed style and Undo", user);
+                restart("confirmed style and Undo", 2, user);
                 // Reopen without restoring any digits, then rename the saved slot's style
                 // before the first key press. The default style must not take over Ctrl+2.
                 state.open_document_path(hwnd, input.clone());
@@ -1677,7 +2209,45 @@ mod tests {
                 println!("N013 {ext}: dirty renamed style reserves the unhydrated saved digit");
                 state.open_document_path(hwnd, input.clone());
                 choose(3, 2, true);
-                assert!(state.preview.borrow().notice().unwrap().contains("이미 다른 번호"));
+                let moved = prefs.load_style_shortcuts().unwrap().unwrap();
+                let fingerprint = jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&bytes);
+                let slots = moved.slots(&fingerprint).unwrap();
+                assert!(slots[2].is_none());
+                assert_eq!(slots[3].as_ref().map(|choice| choice.id), Some(user));
+                choose(2, 3, true);
+                let original_pair = prefs.load_style_shortcuts().unwrap().unwrap();
+                let pair = |snapshot: &jueony_editor_native::view_preferences::style_shortcuts::StyleShortcutSnapshot| {
+                    let slots = snapshot.slots(&fingerprint).unwrap();
+                    [2, 3].map(|index| slots[index].as_ref().map(|style| style.id))
+                };
+                assert_eq!(pair(&original_pair), [Some(earlier), Some(user)]);
+                let unedited = version();
+                // With two assigned digits the last rows are Swap, Reset all, Clear.
+                choose(2, 3, false);
+                let swap_prompt = CONFIRMATION.take();
+                assert!(swap_prompt.contains(&format!("Ctrl+2: [{earlier}] N013 먼저 등록한 서식 → [{user}] N013 기업 서식")));
+                assert!(swap_prompt.contains(&format!("Ctrl+3: [{user}] N013 기업 서식 → [{earlier}] N013 먼저 등록한 서식")));
+                assert_eq!(prefs.load_style_shortcuts().unwrap().as_ref(), Some(&original_pair));
+                choose(2, 3, true);
+                let swapped = prefs.load_style_shortcuts().unwrap().unwrap();
+                assert_eq!(pair(&swapped), [Some(user), Some(earlier)]);
+                restart("swapped Ctrl+2 and Undo", 2, user);
+                restart("swapped Ctrl+3 and Undo", 3, earlier);
+                choose(2, 2, false);
+                let reset_prompt = CONFIRMATION.take();
+                assert!(reset_prompt.contains(&format!("Ctrl+2: [{user}] N013 기업 서식 → 기본 동작")));
+                assert!(reset_prompt.contains(&format!("Ctrl+3: [{earlier}] N013 먼저 등록한 서식 → 기본 동작")));
+                assert_eq!(prefs.load_style_shortcuts().unwrap().as_ref(), Some(&swapped));
+                choose(2, 2, true);
+                let cleared = prefs.load_style_shortcuts().unwrap().unwrap();
+                assert!(cleared.slots(&fingerprint).unwrap().iter().all(Option::is_none));
+                let outline = editor.paragraph_style_declarations(initial).unwrap().into_iter()
+                    .find(|(_, name)| name == "개요 1").unwrap().0;
+                restart("cleared Ctrl+2 restores 본문", 2, default);
+                restart("cleared Ctrl+3 restores 개요 1", 3, outline);
+                assert_eq!(version(), unedited);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                choose(2, 2, true);
                 press(2);
                 read("custom", user);
                 send_command(hwnd, MenuCommand::Undo);
@@ -1691,7 +2261,7 @@ mod tests {
 
                 choose(2, 2, true);
                 store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
-                restart("other workspace uses default and Undo", default);
+                restart("other workspace uses default and Undo", 2, default);
                 press(2);
                 assert_eq!(version(), undone);
                 choose(2, 2, true);
@@ -1712,7 +2282,7 @@ mod tests {
                     editor.paragraph_style_declarations(initial));
                 assert_eq!(reopened.next_paragraph_style(reopened_version, user), Ok(Some(next)));
                 std::fs::write(&input, &changed).unwrap();
-                restart("same name and ID with changed definition is rejected", 0);
+                restart("same name and ID with changed definition is rejected", 2, 0);
                 assert_eq!(std::fs::read(&input).unwrap(), changed);
 
                 if format == DocumentFormat::Hwpx {
@@ -2074,9 +2644,13 @@ mod tests {
                     format: CharacterFormat { weight: Some(FontWeight::Regular), slant: Some(FontSlant::Upright) },
                 }), Ok(disk_document));
                 assert_eq!(shape_snapshot(&editor, disk_document, default, BUILTIN).2, original_runs);
-                let mut styled_runs = original_runs.clone();
-                assert!(styled_runs[0][1..3].iter().all(|(_, id)| *id != shape));
-                for (_, id) in &mut styled_runs[0][1..3] { *id = shape; }
+                assert!(original_runs[0][1..3].iter().all(|(_, id)| *id != shape));
+                // One stored character shape without its ID attribute.
+                let char_record = |properties: &str, id: u16| {
+                    let opening = format!("<hh:charPr id=\"{id}\"");
+                    let start = properties.find(&opening).unwrap_or_else(|| panic!("{opening}")) + opening.len();
+                    properties[start..start + properties[start..].find("</hh:charPr>").unwrap()].to_owned()
+                };
 
                 assert!(state.create_document_tab(hwnd, Some(path.clone())));
                 let before = version();
@@ -2102,7 +2676,8 @@ mod tests {
                 // Save through the bound document menu, then reopen independently.
                 let mut resources = None;
                 let mut undone_bytes = None;
-                for (phase, expected) in [("applied", &styled_runs), ("undone", &original_runs), ("redone", &styled_runs)] {
+                let mut owned_shape = None;
+                for (phase, styled) in [("applied", true), ("undone", false), ("redone", true)] {
                     if phase == "undone" { send_command(hwnd, MenuCommand::Undo); }
                     if phase == "redone" { send_command(hwnd, MenuCommand::Redo); }
                     send_command(hwnd, MenuCommand::Save);
@@ -2114,11 +2689,51 @@ mod tests {
                     assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
                     let (imported_shape, structure, runs) = shape_snapshot(&readback, saved, id, IMPORTED);
                     let builtin_shape = shape_snapshot(&readback, saved, default, BUILTIN).0;
-                    assert_eq!(imported_shape, builtin_shape); // Both names resolve to the same stored format.
-                    assert_eq!(&runs, expected);
+                    // N012: a menu import into a saved file gives the style a record of its own
+                    // with the built-in style's format, so its later definition edits reach it alone.
+                    assert_ne!(imported_shape, builtin_shape);
+                    let properties = structure[1].as_str();
+                    assert_eq!(char_record(properties, imported_shape), char_record(properties, builtin_shape));
+                    assert_eq!(*owned_shape.get_or_insert(imported_shape), imported_shape);
+                    let mut expected = original_runs.clone();
+                    if styled {
+                        for (_, shape_id) in &mut expected[0][1..3] { *shape_id = imported_shape; }
+                    }
+                    assert_eq!(runs, expected);
                     if let Some(baseline) = &resources { assert_eq!(&structure, baseline); }
                     else { resources = Some(structure); }
                     println!("{ext} bound Save and independent reopen: {phase}");
+                }
+                let owned_shape = owned_shape.unwrap();
+                let mut styled_runs = original_runs.clone();
+                for (_, shape_id) in &mut styled_runs[0][1..3] { *shape_id = owned_shape; }
+
+                const RENAMED: &str = "가져온 본문 글자 스타일";
+                // Undo/Redo collapsed the range at its caret, just after 앞.
+                // Select 한🙂 again before checking that the rename preserves it.
+                shortcut(state, hwnd, VK_LEFT.0, false, false);
+                select();
+                let before_rename = version();
+                let style_id = state.preview.borrow().stored_character_styles().unwrap().into_iter()
+                    .find(|(_, name)| name == IMPORTED).unwrap().0;
+                drive_style_dialogs(hwnd, MenuCommand::CharacterStyleRename, StyleDialogAnswers {
+                    path: None, name: Some(RENAMED), name_title: "글자 스타일 이름 변경", popup_key: Some(b'2'), step: 1,
+                }, 3);
+                assert_eq!(version().revision, before_rename.revision + 1);
+                assert_eq!(state.preview.borrow().capture_character_style_selection().unwrap().0, reverse);
+                for (command, name) in [(MenuCommand::Undo, IMPORTED), (MenuCommand::Redo, RENAMED)] {
+                    send_command(hwnd, command);
+                    send_command(hwnd, MenuCommand::Save);
+                    let mut readback = jueony_editor_native::open();
+                    let saved = readback.open_file(path.clone()).unwrap();
+                    let styles = readback.character_style_declarations(saved).unwrap();
+                    assert!(styles.iter().any(|(id, stored)| *id == style_id && stored == name));
+                    assert!(!styles.iter().any(|(_, stored)| stored == if name == IMPORTED { RENAMED } else { IMPORTED }));
+                    let (saved_shape, structure, runs) = shape_snapshot(&readback, saved, style_id, name);
+                    assert_eq!(saved_shape, owned_shape);
+                    assert_eq!(runs, styled_runs);
+                    assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
+                    assert_eq!(&structure[1..], &resources.as_ref().unwrap()[1..]);
                 }
 
                 // A separate tab keeps the deliberately replaced binding away from Save.
@@ -2255,14 +2870,15 @@ mod tests {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use jueony_editor_native::{CharacterStyleSelection, DocumentError};
 
-        on_test_desktop("N012BodyCharacterStyle", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("n012_native_body_character_style_keeps_exact_stored_shape_and_undo", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();
             let body = Paragraph { section: 0, index: 0 };
             let at = |byte| TextPosition { paragraph: body, byte };
@@ -2299,6 +2915,11 @@ mod tests {
                 }
 
                 state.open_document_path(hwnd, input.clone());
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+                    assert_eq!(windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(), hwnd);
+                }
                 for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
                 for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
                 let selection = || state.preview.borrow().capture_character_style_selection().unwrap().0;
@@ -2630,6 +3251,12 @@ mod tests {
         });
     }
 
+    fn rows_for_last_paragraph_style(
+        editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
+    ) -> u8 {
+        u8::try_from(editor.character_style_declarations(version).unwrap().len() + 1).unwrap()
+    }
+
     struct StyleDialogAnswers {
         path: Option<String>,
         name: Option<&'static str>,
@@ -2643,12 +3270,19 @@ mod tests {
         static STYLE_ORDER_BUTTON: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
         static STYLE_ORDER_ROWS_FROM_END: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
         static STYLE_ORDER_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        // Buttons to press, in order, on the manager each time it reopens after a move.
+        static STYLE_ORDER_CHAIN: RefCell<std::collections::VecDeque<u16>> = const { RefCell::new(std::collections::VecDeque::new()) };
+        // The label of every manager that reopened after a move.
+        static STYLE_ORDER_REOPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
         static IMPORT_SOURCE_CHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
+        static IMPORT_WRITABLE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static IMPORT_WRITER: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
         static CHARACTER_FILE_REPLACEMENT: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
         static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
+        static PORTABLE_IMPORT_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
 
     fn replace_character_style_file(_: HWND) {
@@ -2661,15 +3295,42 @@ mod tests {
     }
 
     unsafe extern "system" fn answer_style_dialog(owner: HWND, _: u32, _: usize, _: u32) {
-        if RENAME_CONFIRM.get().is_some() {
-            if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 이름 변경 확인")) } {
-                let (accept, before) = RENAME_CONFIRM.take().unwrap();
+        let confirmation = if RENAME_CONFIRM.get().is_some() {
+            Some((&RENAME_CONFIRM, w!("문단 스타일 이름 변경 확인")))
+        } else if PORTABLE_IMPORT_CONFIRM.get().is_some() {
+            Some((&PORTABLE_IMPORT_CONFIRM, w!("JSON 스타일 가져오기 확인")))
+        } else {
+            None
+        };
+        if let Some((answer, title)) = confirmation {
+            if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), title) } {
+                let (accept, before) = answer.take().unwrap();
                 if let Some(before) = before { before(owner); }
                 let button = if accept { IDOK.0 as usize } else { 2 };
                 unsafe {
                     SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
                     if accept {
                         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
+                    }
+                }
+                return;
+            }
+        }
+        // G038: after an order move the manager reopens on the moved style. A scripted command
+        // makes one move, so the reopened manager gets the next chained button or is closed.
+        if STYLE_DIALOG_ANSWERS.with(|answers| answers.borrow().as_ref().is_some_and(|answer| {
+            answer.step >= 3 && answer.name_title == super::RENAME_STYLE_TITLE
+        })) {
+            let title: Vec<_> = super::RENAME_STYLE_TITLE.encode_utf16().chain([0]).collect();
+            if let Ok(manager) = unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) } {
+                let mut label = [0u16; 256];
+                let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(manager, 609, &mut label) };
+                STYLE_ORDER_REOPENED.with(|seen| seen.borrow_mut().push(String::from_utf16_lossy(&label[..length as usize])));
+                let next = STYLE_ORDER_CHAIN.with(|chain| chain.borrow_mut().pop_front());
+                unsafe {
+                    match next {
+                        Some(button) => { SendMessageW(manager, WM_COMMAND, Some(WPARAM(button.into())), None); }
+                        None => { SendMessageW(manager, WM_CLOSE, None, None); }
                     }
                 }
                 return;
@@ -2708,6 +3369,11 @@ mod tests {
         })) {
             if let Some((path, bytes)) = IMPORT_SOURCE_CHANGE.take() {
                 std::fs::write(path, bytes).expect("replace synthetic source during style name confirmation");
+            }
+            if let Some(path) = IMPORT_WRITABLE_SOURCE.take() {
+                let writer = std::fs::OpenOptions::new().write(true).open(path)
+                    .expect("hold a synthetic source open for writing during import");
+                assert!(IMPORT_WRITER.replace(Some(writer)).is_none());
             }
             replace_character_style_file(owner);
         }
@@ -2761,6 +3427,18 @@ mod tests {
                 SendMessageW(window, WM_CLOSE, None, None);
             }
         }
+    }
+
+    fn import_portable_style_via_menu(hwnd: HWND, path: &Path, accept: bool) {
+        use crate::file_dialog::modal_test::VIEW_BACKUP_REQUEST;
+
+        VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), false)));
+        PORTABLE_IMPORT_CONFIRM.set(Some((accept, None)));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 872, 100, Some(answer_style_dialog)) }, 0);
+        send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
+        let _ = unsafe { KillTimer(Some(hwnd), 872) };
+        assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        assert!(PORTABLE_IMPORT_CONFIRM.take().is_none(), "missing import confirmation: {path:?}");
     }
 
     fn import_via_menu(hwnd: HWND, path: Option<&Path>, name: Option<&'static str>, steps: u8) {
@@ -2863,7 +3541,7 @@ mod tests {
     #[test]
     fn g038_native_style_order_roundtrips_and_undoes_once() {
         use crate::story_dialog::{STYLE_DOWN, STYLE_UP};
-        on_test_desktop("G038StyleOrder", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("g038_native_style_order_roundtrips_and_undoes_once", || {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -2964,10 +3642,232 @@ mod tests {
         });
     }
 
+    #[test]
+    fn g038_native_style_manager_reopens_for_consecutive_moves() {
+        use crate::story_dialog::STYLE_DOWN;
+        on_test_desktop("G038ConsecutiveMoves", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let first = Paragraph { section: 0, index: 0 };
+            let second = Paragraph { index: 1, ..first };
+            let at = TextPosition { paragraph: first, byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let (added, moving) = editor.create_paragraph_style(blank, 0, "G038 가").unwrap();
+            let (added, middle) = editor.create_paragraph_style(added, 0, "G038 나").unwrap();
+            let (added, last) = editor.create_paragraph_style(added, 0, "G038 다").unwrap();
+            assert_eq!((middle, last), (moving + 1, moving + 2));
+            // The last style continues with the moving one, so its link must follow both moves.
+            let linked = editor.set_next_paragraph_style(added, last, moving).unwrap();
+            let body = editor.paste_body(linked, at, at, "첫 문단🙂\n다른 문단").unwrap().version;
+            let body = editor.set_paragraph_style(body, first, moving).unwrap();
+            let body = editor.set_paragraph_style(body, second, last).unwrap();
+            let canonical = editor.encode_document(body, DocumentFormat::Hwpx).unwrap();
+            let body = editor.open_document(&canonical).unwrap();
+
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let input = scratch.path().join(format!("consecutive.{ext}"));
+                let bytes = editor.encode_document(body, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                // Where the moving, middle and last styles are after `steps` moves down.
+                let verify = |label: &str, steps: u8| {
+                    let (moving_id, middle_id, last_id) = match steps {
+                        0 => (moving, middle, last),
+                        1 => (middle, moving, last),
+                        _ => (last, moving, middle),
+                    };
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut reader = jueony_editor_native::open();
+                    let saved = reader.open_file(path).unwrap();
+                    let declarations = reader.paragraph_style_declarations(saved).unwrap();
+                    for expected in [(moving_id, "G038 가"), (middle_id, "G038 나"), (last_id, "G038 다")] {
+                        assert!(declarations.contains(&(expected.0, expected.1.into())), "{format:?} {label}: {declarations:?}");
+                    }
+                    assert_eq!(reader.next_paragraph_style(saved, last_id), Ok(Some(moving_id)), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, first), Ok(moving_id), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, second), Ok(last_id), "{format:?} {label}");
+                    assert_eq!(reader.paragraph(saved, first), Ok("첫 문단🙂"));
+                    assert_eq!(reader.paragraph(saved, second), Ok("다른 문단"));
+                };
+
+                let before = version();
+                STYLE_ORDER_REOPENED.take();
+                STYLE_ORDER_CHAIN.with(|chain| chain.borrow_mut().push_back(STYLE_DOWN));
+                STYLE_ORDER_BUTTON.set(Some(STYLE_DOWN));
+                // The three user styles close the list: the moving style is the third row from its end.
+                STYLE_ORDER_ROWS_FROM_END.set(3);
+                drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                    path: None, name: None, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert!(!STYLE_ORDER_REJECTED.take(), "{format:?}");
+                assert!(STYLE_ORDER_CHAIN.with(|chain| chain.borrow().is_empty()), "{format:?}: the reopened manager was not shown");
+                let reopened = STYLE_ORDER_REOPENED.take();
+                // The manager reopened on the moved style after each move; the last one was only closed.
+                assert_eq!(reopened.len(), 2, "{format:?}: {reopened:?}");
+                assert!(reopened[0].starts_with(&format!("G038 가 (#{middle})")), "{format:?}: {reopened:?}");
+                assert!(reopened[1].starts_with(&format!("G038 가 (#{last})")), "{format:?}: {reopened:?}");
+                assert_eq!(version().revision, before.revision + 2, "{format:?}: every move is its own edit");
+                verify("moved-twice", 2);
+                send_command(hwnd, MenuCommand::Undo);
+                verify("undo-once", 1);
+                send_command(hwnd, MenuCommand::Undo);
+                verify("undo-twice", 0);
+                let restored = version();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), restored, "{format:?}: two moves leave exactly two Undo steps");
+                send_command(hwnd, MenuCommand::Redo);
+                send_command(hwnd, MenuCommand::Redo);
+                verify("redo-twice", 2);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                println!("G038 {ext}: manager reopened on the moved style for two consecutive moves");
+            }
+        });
+    }
+
+    /// The G038 all-owner input: the object-stories fixture (a body table with
+    /// a caption and a rectangle text box) with two adjacent paragraph styles
+    /// that every paragraph outside a locked object references in turn, in
+    /// document order. The HWP input is the same document saved by the editor.
+    fn g038_owner_order_fixture(format: DocumentFormat) -> Vec<u8> {
+        use std::io::{Cursor, Read};
+        const SOURCE: &[u8] = include_bytes!("../tests/fixtures/object-stories.hwpx");
+        let mut header = String::new();
+        zip::ZipArchive::new(Cursor::new(SOURCE)).unwrap()
+            .by_name("Contents/header.xml").unwrap().read_to_string(&mut header).unwrap();
+        let count = {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let styles = xml.descendants().find(|node| node.has_tag_name("styles")).unwrap();
+            styles.children().filter(|node| node.has_tag_name("style")).count()
+        };
+        let first = u8::try_from(count).unwrap();
+        let second = first + 1;
+        let with_styles = rewrite_style_header(SOURCE, |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let styles = xml.descendants().find(|node| node.has_tag_name("styles")).unwrap();
+            let base = styles.children().find(|node| node.has_tag_name("style") && node.attribute("id") == Some("0")).unwrap();
+            let (para, character, language) = (
+                base.attribute("paraPrIDRef").unwrap(), base.attribute("charPrIDRef").unwrap(), base.attribute("langID").unwrap(),
+            );
+            let added: String = [(first, "G038 소유 앞", second), (second, "G038 소유 뒤", first)].iter()
+                .map(|(id, name, next)| format!(concat!(
+                    r#"<hh:style id="{id}" type="PARA" name="{name}" engName="" paraPrIDRef="{para}" "#,
+                    r#"charPrIDRef="{character}" nextStyleIDRef="{next}" langID="{language}" lockForm="0"/>"#,
+                ), id = id, name = name, para = para, character = character, next = next, language = language))
+                .collect();
+            let end = styles.children().filter(|node| node.has_tag_name("style")).last().unwrap().range().end;
+            let item_count = styles.attribute_node("itemCnt").unwrap().range_value();
+            header.insert_str(end, &added);
+            header.replace_range(item_count, &(count + 2).to_string());
+            header
+        });
+        let rewritten = rewrite_style_xml(&with_styles, "Contents/section0.xml", |mut section| {
+            let xml = roxmltree::Document::parse(&section).unwrap();
+            let references: Vec<_> = xml.descendants()
+                .filter(|node| node.has_tag_name("p"))
+                .filter(|node| !node.ancestors().any(|owner| owner.attribute("lock") == Some("1")))
+                .filter_map(|node| node.attribute_node("styleIDRef").map(|attribute| attribute.range_value()))
+                .collect();
+            assert!(references.len() > 2, "object-stories has nested paragraph lists");
+            for (index, range) in references.into_iter().enumerate().rev() {
+                section.replace_range(range, &(if index % 2 == 0 { first } else { second }).to_string());
+            }
+            section
+        });
+        let mut editor = jueony_editor_native::open();
+        let version = editor.open_document(&rewritten).unwrap();
+        editor.encode_document(version, format).unwrap()
+    }
+
+    #[test]
+    fn g038_native_all_owner_style_order_in_both_formats() {
+        use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, story_dialog::STYLE_DOWN};
+        on_test_desktop("G038AllOwners", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            // Body paragraph 0 hosts the rectangle text box and paragraph 1 the table, so the
+            // paragraph style read refuses both as not plain. The empty paragraph after the table
+            // is plain; as the seventh paragraph list in document order it references `first`.
+            let body = Paragraph { section: 0, index: 2 };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                // A body table with a caption and a rectangle text box; every paragraph
+                // list references the two last paragraph styles in turn.
+                let bytes = g038_owner_order_fixture(format);
+                let input = scratch.path().join(format!("owner-order.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                let styles = state.preview.borrow().stored_body_styles().unwrap().1;
+                let id = |name: &str| styles.iter().find(|(_, label)| label == name).unwrap().0;
+                let (first, second) = (id("G038 소유 앞"), id("G038 소유 뒤"));
+                assert_eq!(second, first + 1, "{format:?}");
+                let reference = |label: &str, moved: bool| {
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut reader = jueony_editor_native::open();
+                    let saved = reader.open_file(path).unwrap();
+                    let (front, back) = if moved { (second, first) } else { (first, second) };
+                    let declarations = reader.paragraph_style_declarations(saved).unwrap();
+                    assert!(declarations.contains(&(front, "G038 소유 앞".into())), "{format:?} {label}: {declarations:?}");
+                    assert!(declarations.contains(&(back, "G038 소유 뒤".into())), "{format:?} {label}: {declarations:?}");
+                    assert_eq!(reader.next_paragraph_style(saved, front), Ok(Some(back)), "{format:?} {label}");
+                    assert_eq!(reader.paragraph(saved, body), Ok(""), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, body), Ok(front), "{format:?} {label}");
+                };
+                reference("opened", false);
+                state.open_document_path(hwnd, input.clone());
+                let before = version();
+                let unchanged = state.preview.borrow().serialize_for_page_approval_test(format);
+
+                STYLE_ORDER_REOPENED.take();
+                STYLE_ORDER_BUTTON.set(Some(STYLE_DOWN));
+                // The two fixture styles close the paragraph style list.
+                STYLE_ORDER_ROWS_FROM_END.set(2);
+                drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                    path: None, name: None, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert!(!STYLE_ORDER_REJECTED.take(), "{format:?}: {:?}", state.preview.borrow().notice());
+                assert_eq!(version().revision, before.revision + 1, "{format:?}: {:?}", state.preview.borrow().notice());
+                assert_eq!(STYLE_ORDER_REOPENED.take().len(), 1, "{format:?}: the manager reopens once and is closed");
+                let moved = state.preview.borrow().serialize_for_page_approval_test(format);
+                assert_ne!(moved, unchanged);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), unchanged, "{format:?} Undo");
+                send_command(hwnd, MenuCommand::Redo);
+                assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), moved, "{format:?} Redo");
+
+                let copy = scratch.path().join(format!("saved-as.{ext}"));
+                FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+                send_command(hwnd, MenuCommand::SaveAs);
+                assert!(FORM_SAVE_REQUEST.take().is_none());
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(copy).unwrap();
+                assert_eq!(reader.paragraph_style(saved, body), Ok(second), "{format:?} SaveAs");
+                assert!(reader.paragraph_style_declarations(saved).unwrap().contains(&(second, "G038 소유 앞".into())));
+                reference("moved", true);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes, "{format:?}: the opened file is not rewritten");
+                println!("G038 {ext}: caption, text box and body references moved with one Undo and SaveAs");
+            }
+        });
+    }
+
     fn assert_g038_caption_style_order(window: &Window, scratch: &Path) {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use crate::story_dialog::{STYLE_DOWN, STYLE_UP};
         use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, CellParagraph, CellTextRange, ReplaceCellText};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow, SetFocus};
 
         let mut editor = jueony_editor_native::open();
         let host = Paragraph { section: 0, index: 0 };
@@ -2981,7 +3881,8 @@ mod tests {
         let version = editor.set_next_paragraph_style(version, neighboring_style, caption_style).unwrap();
         let version = editor.paste_body(version, at, at, "\n독립 본문").unwrap().version;
         let version = editor.set_paragraph_style(version, after_table, neighboring_style).unwrap();
-        let version = editor.insert_table(version, at, 1, 2).unwrap();
+        // Leave room inside the body clip for either lateral caption and the complete table.
+        let version = editor.insert_table_with_width(version, at, 1, 2, jueony_editor_native::PageLength(28_000)).unwrap().version;
         // Table creation adds an empty body paragraph immediately after the table.
         assert_eq!(editor.paragraph(version, after_table), Ok(""));
         assert_eq!(editor.paragraph_style(version, after_table), Ok(0));
@@ -2999,7 +3900,7 @@ mod tests {
             }).unwrap().version;
         }
         let basic = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-        let fixture = |side| rewrite_style_xml(&basic, "Contents/section0.xml", |mut xml| {
+        let fixture = |side, multiple: bool| rewrite_style_xml(&basic, "Contents/section0.xml", |mut xml| {
             let parsed = roxmltree::Document::parse(&xml).unwrap();
             let mut tables = parsed.descendants().filter(|node| node.has_tag_name("tbl"));
             let table = tables.next().expect("one direct fixture table");
@@ -3011,24 +3912,37 @@ mod tests {
             let left = left.attribute_node("styleIDRef").unwrap().range_value();
             xml.replace_range(right, &caption_style.to_string());
             xml.replace_range(left, &neighboring_style.to_string());
-            xml.insert_str(before_margin, &format!(concat!(
-                r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="850" lastWidth="42520">"#,
-                r#"<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" "#,
-                r#"linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">"#,
-                r#"<hp:p id="2001" paraPrIDRef="0" styleIDRef="{style}" pageBreak="0" columnBreak="0" merged="0">"#,
+            let line_size = if matches!(side, "LEFT" | "RIGHT") { 7000 } else { 42520 };
+            let caption_paragraph = |id| format!(concat!(
+                r#"<hp:p id="{id}" paraPrIDRef="0" styleIDRef="{style}" pageBreak="0" columnBreak="0" merged="0">"#,
                 r#"<hp:run charPrIDRef="0"><hp:t>Caption1</hp:t></hp:run>"#,
                 r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" "#,
-                r#"baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray>"#,
-                r#"</hp:p></hp:subList></hp:caption>"#,
-            ), side = side, style = caption_style));
+                r#"baseline="850" spacing="600" horzpos="0" horzsize="{line_size}" flags="393216"/></hp:linesegarray></hp:p>"#,
+            ), id = id, style = caption_style, line_size = line_size);
+            let first = caption_paragraph(2001);
+            let second = if multiple { caption_paragraph(2002) } else { String::new() };
+            xml.insert_str(before_margin, &format!(concat!(
+                r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="850" lastWidth="{line_size}">"#,
+                r#"<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" "#,
+                r#"linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">"#,
+                "{first}{second}</hp:subList></hp:caption>",
+            ), side = side, width = if matches!(side, "LEFT" | "RIGHT") { 7000 } else { 8504 },
+                line_size = line_size, first = first, second = second));
             xml
         });
-        let top = editor.open_document(&fixture("TOP")).unwrap();
-        let bottom = editor.open_document(&fixture("BOTTOM")).unwrap();
-        let lateral = editor.open_document(&fixture("LEFT")).unwrap();
+        let top = editor.open_document(&fixture("TOP", false)).unwrap();
+        let bottom = editor.open_document(&fixture("BOTTOM", false)).unwrap();
+        let left = editor.open_document(&fixture("LEFT", false)).unwrap();
+        let right = editor.open_document(&fixture("RIGHT", false)).unwrap();
+        let multiline = editor.open_document(&fixture("LEFT", true)).unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         let choose = |button, rows| {
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+                assert_eq!(GetActiveWindow(), hwnd, "caption style popup owner");
+            }
             STYLE_ORDER_BUTTON.set(Some(button));
             STYLE_ORDER_ROWS_FROM_END.set(rows);
             drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
@@ -3037,7 +3951,7 @@ mod tests {
         };
         let current = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
-            for (direction, caption_document) in [("TOP", top), ("BOTTOM", bottom)] {
+            for (direction, caption_document) in [("TOP", top), ("BOTTOM", bottom), ("LEFT", left), ("RIGHT", right)] {
                 let bytes = editor.encode_document(caption_document, format).unwrap();
                 let before = editor.open_document(&bytes).unwrap();
                 let layout = editor.page_layout(before, 0..1).unwrap();
@@ -3052,6 +3966,14 @@ mod tests {
                 assert_eq!(editor.body_object_text(before, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
                 let proof = g038_caption_reference(&bytes, direction);
                 assert_eq!(proof.0, caption_style);
+                if matches!(direction, "LEFT" | "RIGHT") {
+                    let page = &layout.pages[0];
+                    let ink = page.text.iter().find(|run| run.text == "Caption1").unwrap().bounds;
+                    let left = page.table_cells[0].bounds;
+                    let right = page.table_cells[1].bounds;
+                    assert!(if direction == "LEFT" { ink.x + ink.width <= left.x + 0.02 }
+                        else { ink.x >= right.x + right.width - 0.02 }, "{ext} {direction}: {ink:?}");
+                }
 
 
                 let input = scratch.join(format!("g038-{direction}-caption.{ext}"));
@@ -3078,6 +4000,7 @@ mod tests {
                 };
                 let readback = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
                 let previous = current();
+                eprintln!("G038 {format:?} {direction} caption style order");
                 choose(STYLE_UP, 1);
                 assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} direct {direction} caption");
                 assert_eq!(current().revision, previous.revision + 1);
@@ -3099,18 +4022,73 @@ mod tests {
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
 
-            let unsupported = scratch.join(format!("g038-lateral-caption.{ext}"));
-            let lateral_bytes = editor.encode_document(lateral, format).unwrap();
-            std::fs::write(&unsupported, &lateral_bytes).unwrap();
-            state.open_document_path(hwnd, unsupported.clone());
+            // A caption with two paragraphs is not a direct caption story, so the all-owner path
+            // moves it, as it moves the two-paragraph object-stories caption in the wrapper. This
+            // new document's template track-change record kept it out until `6d9ae1965`; now both
+            // caption paragraphs, the cells and the body neighbour move as one edit with one Undo.
+            let multiple = scratch.join(format!("g038-multiple-paragraph-caption.{ext}"));
+            let multiline_bytes = editor.encode_document(multiline, format).unwrap();
+            let reopened = editor.open_document(&multiline_bytes).unwrap();
+            let multiline_layout = editor.page_layout(reopened, 0..1).unwrap();
+            let check = |bytes: &[u8], moved: bool| {
+                let (caption, neighbor_id) = if moved { (neighboring_style, caption_style) } else { (caption_style, neighboring_style) };
+                let mut reader = jueony_editor_native::open();
+                let version = reader.open_document(bytes).unwrap();
+                let declarations = reader.paragraph_style_declarations(version).unwrap();
+                assert!(declarations.contains(&(caption, "G038 위쪽 캡션".into())), "{format:?} multiple: {declarations:?}");
+                assert!(declarations.contains(&(neighbor_id, "G038 표 이웃".into())), "{format:?} multiple: {declarations:?}");
+                assert_eq!(reader.next_paragraph_style(version, caption), Ok(Some(neighbor_id)), "{format:?} multiple");
+                assert_eq!(reader.next_paragraph_style(version, neighbor_id), Ok(Some(caption)), "{format:?} multiple");
+                assert_eq!(reader.paragraph_style(version, after_table), Ok(0), "{format:?} multiple");
+                assert_eq!(reader.paragraph_style(version, neighbor), Ok(neighbor_id), "{format:?} multiple");
+                assert_eq!(reader.paragraph(version, neighbor), Ok("독립 본문"), "{format:?} multiple");
+                assert_eq!(reader.page_layout(version, 0..1).unwrap(), multiline_layout, "{format:?} multiple");
+                assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, neighbor_id), (0, 1, caption)]);
+                assert_eq!(g038_caption_styles(bytes), [caption, caption], "{format:?}: both caption paragraphs");
+            };
+            check(&multiline_bytes, false);
+            std::fs::write(&multiple, &multiline_bytes).unwrap();
+            state.open_document_path(hwnd, multiple.clone());
             let unchanged = current();
+            let opened = state.preview.borrow().serialize_for_page_approval_test(format);
             choose(STYLE_DOWN, 2);
-            assert!(STYLE_ORDER_REJECTED.take());
-            assert_eq!(current(), unchanged);
+            assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} multiple-paragraph caption: {:?}", state.preview.borrow().notice());
+            assert_eq!(current().revision, unchanged.revision + 1, "{format:?} multiple-paragraph caption");
+            let moved = state.preview.borrow().serialize_for_page_approval_test(format);
+            check(&moved, true);
             send_command(hwnd, MenuCommand::Undo);
-            assert_eq!(current(), unchanged);
-            assert_eq!(std::fs::read(unsupported).unwrap(), lateral_bytes);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), opened, "{format:?} multiple Undo");
+            let undone = current();
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), undone, "{format:?}: the move is one Undo step");
+            send_command(hwnd, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), moved, "{format:?} multiple Redo");
+            let output = scratch.join(format!("g038-multiple-paragraph-caption-saved.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            check(&std::fs::read(output).unwrap(), true);
+            assert_eq!(std::fs::read(multiple).unwrap(), multiline_bytes);
         }
+    }
+
+    /// The style references of every paragraph of the one saved caption, in order.
+    fn g038_caption_styles(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Read;
+
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(inspection)).unwrap();
+        let mut section = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let tree = roxmltree::Document::parse(&section).unwrap();
+        let mut captions = tree.descendants().filter(|node| node.has_tag_name("caption"));
+        let caption = captions.next().expect("one saved caption");
+        assert!(captions.next().is_none());
+        let list = caption.children().find(|node| node.has_tag_name("subList")).unwrap();
+        list.children().filter(|node| node.has_tag_name("p"))
+            .map(|paragraph| paragraph.attribute("styleIDRef").unwrap().parse().unwrap())
+            .collect()
     }
 
     fn g038_caption_reference(bytes: &[u8], direction: &str) -> (u8, u16, u16) {
@@ -3739,7 +4717,9 @@ mod tests {
             assert!(state.create_document_tab(hwnd, Some(path.with_file_name(format!("other.{extension}")))));
         }
 
-        on_test_desktop("RenameStyle", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("native_paragraph_style_rename_preserves_links_and_updates_export_name", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -3747,7 +4727,6 @@ mod tests {
             state.enable_document_tabs(hwnd).unwrap();
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();
             let first = Paragraph { section: 0, index: 0 };
             let second = Paragraph { index: 1, ..first };
@@ -3775,6 +4754,12 @@ mod tests {
                 assert_eq!(editor.rename_paragraph_style(native, id, "본문"), Err(DocumentError::InvalidRange));
                 assert_eq!(editor.rename_paragraph_style(native, id, " Normal "), Err(DocumentError::InvalidRange));
                 state.open_document_path(hwnd, input.clone());
+                unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                    assert_eq!(GetFocus(), hwnd);
+                }
                 let version = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = version();
                 let rename = |name| drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
@@ -3846,6 +4831,7 @@ mod tests {
                 let current = version();
                 let copy_path = scratch.path().join(format!("renamed-copy-{ext}.hwpx"));
                 FORM_SAVE_REQUEST.set(Some((copy_path.clone(), false)));
+                STYLE_ORDER_ROWS_FROM_END.set(rows_for_last_paragraph_style(&editor, native));
                 drive_style_dialogs(hwnd, MenuCommand::ExportParagraphStyle, StyleDialogAnswers {
                     path: None, name: Some(COPY), name_title: EXPORT_NAME_TITLE, popup_key: None, step: 1,
                 }, 3);
@@ -4318,11 +5304,7 @@ mod tests {
         let (authored, _) = author_portable_pair_with_tabs(
             &mut editor, &canonical, &[single, third, second, first], geometry, false,
         );
-        let import = |path: &Path| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), false)));
-            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let import = |path: &Path| import_portable_style_via_menu(hwnd, path, true);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = editor.encode_document(authored, format).unwrap();
             let source = scratch.join(format!("style-chain-source.{ext}"));
@@ -4465,11 +5447,7 @@ mod tests {
         let (target_template, target_shape) = author(true, None);
         let (resized_template, _) = author(false, Some(1773));
         assert_ne!(source_shape, target_shape);
-        let choose_import = |path: &Path, cancel| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
-            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let choose_import = |path: &Path, cancel: bool| import_portable_style_via_menu(hwnd, path, !cancel);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let source_bytes = editor.encode_document(source_template, format).unwrap();
             let target_bytes = editor.encode_document(target_template, format).unwrap();
@@ -4834,11 +5812,10 @@ mod tests {
         original: &Path, package: &Path, resources: PortablePairResources, geometry: jueony_editor_native::ParagraphGeometry,
         outline_id: u16,
     ) {
-        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
 
         let state = &window.state;
         let hwnd = window.hwnd;
-        let command = MenuCommand::ImportPortableParagraphStyles;
         let original_bytes = std::fs::read(original).unwrap();
         let package_bytes = std::fs::read(package).unwrap();
         let mut reference = jueony_editor_native::open();
@@ -4884,11 +5861,7 @@ mod tests {
         };
         let revision = || state.preview.borrow().page_with_version().unwrap().0;
         let encode = || state.preview.borrow().serialize_for_page_approval_test(format);
-        let choose = |path: &Path, cancel| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
-            send_command(hwnd, command);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let choose = |path: &Path, cancel: bool| import_portable_style_via_menu(hwnd, path, !cancel);
 
         let before = revision();
         let unchanged = encode();
@@ -5057,10 +6030,6 @@ mod tests {
             let paragraph = Paragraph { section: 0, index: 0 };
             let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
             let revision = || state.preview.borrow().page_with_version().unwrap().0;
-            let rows_for_last_paragraph_style = |editor: &jueony_editor_native::Jueony, version| {
-                u8::try_from(editor.character_style_declarations(version).unwrap().len() + 1).unwrap()
-            };
-
             let blank = editor.create_document().unwrap();
             let blank_catalog = editor.paragraph_style_declarations(blank).unwrap();
             let b_name = &blank_catalog.iter().find(|(id, _)| *id == B).unwrap().1;
@@ -5206,7 +6175,7 @@ mod tests {
         });
     }
 
-    fn rewrite_font_declarations(bytes: &[u8], unavailable: bool) -> Vec<u8> {
+    fn rewrite_font_declarations(bytes: &[u8], conflicting: bool) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -5221,10 +6190,15 @@ mod tests {
                 entry.read_to_string(&mut xml).unwrap();
                 let tree = roxmltree::Document::parse(&xml).unwrap();
                 let mut edits = Vec::new();
-                if unavailable {
-                    for font in tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/head", "font"))) {
-                        let face = font.attribute_node("face").unwrap();
-                        edits.push((face.range_value(), format!("{}.import-missing", face.value())));
+                if conflicting {
+                    // N011 declares a face the target lacks under a new ID, so a
+                    // renamed face no longer refuses an import. Keep each name and
+                    // change its stored weight instead: a target face with the same
+                    // name and a different record can be neither reused nor declared.
+                    for info in tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/head", "typeInfo"))) {
+                        let weight = info.attribute_node("weight").unwrap();
+                        let changed = if weight.value() == "9" { "8" } else { "9" };
+                        edits.push((weight.range_value(), changed.to_owned()));
                     }
                 } else {
                     for group in tree.descendants().filter(|node| node.tag_name().name() == "fontface") {
@@ -5375,7 +6349,7 @@ mod tests {
             }).unwrap();
             let source_hwpx = editor.encode_document(source_version, DocumentFormat::Hwpx).unwrap();
             let swapped = editor.open_document(&rewrite_font_declarations(&source_hwpx, false)).unwrap();
-            let unavailable = editor.open_document(&rewrite_font_declarations(&source_hwpx, true)).unwrap();
+            let conflicting = editor.open_document(&rewrite_font_declarations(&source_hwpx, true)).unwrap();
             let target = editor.open_document(&editor.encode_document(target, DocumentFormat::Hwpx).unwrap()).unwrap();
             assert_ne!(
                 editor.body_font_ids_at(swapped, TextPosition { paragraph, byte: 0 }).unwrap(),
@@ -5388,7 +6362,7 @@ mod tests {
                 ("hwpx", DocumentFormat::Hwpx, "hwp", DocumentFormat::Hwp),
             ] {
                 let bytes = editor.encode_document(swapped, source_format).unwrap();
-                let absent_bytes = editor.encode_document(unavailable, source_format).unwrap();
+                let absent_bytes = editor.encode_document(conflicting, source_format).unwrap();
                 let source = scratch.path().join(format!("원본-{extension}.{source_ext}"));
                 let absent = scratch.path().join(format!("누락-{extension}.{source_ext}"));
                 let target_path = scratch.path().join(format!("대상-{source_ext}.{extension}"));
@@ -5443,9 +6417,21 @@ mod tests {
                 assert_eq!(revision(), before, "stale source must not add an Undo entry");
                 std::fs::write(&source, &bytes).unwrap();
                 println!("{source_ext} → {extension}: changed source rejected before import");
+                // Same face names as the target with different stored records.
                 import_via_menu(hwnd, Some(&absent), Some(NAME), 3);
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                IMPORT_WRITABLE_SOURCE.replace(Some(source.clone()));
+                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                assert!(IMPORT_WRITABLE_SOURCE.take().is_none());
+                assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
+                assert_eq!(state.preview.borrow().notice(),
+                    Some("선택한 원본 파일을 잠글 수 없습니다. 파일 사용을 마친 뒤 다시 시도하세요."));
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before, "an open source writer must not add an Undo entry");
+                drop(IMPORT_WRITER.take().expect("source writer must span the import"));
                 import_via_menu(hwnd, Some(&source), Some(NAME), 3);
                 let after = revision();
                 assert_eq!(after.revision, before.revision + 1,
@@ -5635,6 +6621,8 @@ mod tests {
     fn exercise_style_menu(format: DocumentFormat, source_extension: &str) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
+        // A popup or message box nothing answers fails this test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
         let state = &window.state;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
@@ -5659,9 +6647,12 @@ mod tests {
         state.open_document_path(hwnd, input.clone());
         let revision = || state.preview.borrow().page_with_version().unwrap().0;
         let before = revision();
-        send_command(hwnd, MenuCommand::ParagraphStyle);
+        // Since 1d1ce4ad0 a plain body caret is a paragraph style target, so the command opens the
+        // style menu here instead of asking for a range. The old undriven command waited in that
+        // menu forever; cancelling it changes nothing.
+        operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
         assert_eq!(revision(), before);
-        assert!(state.preview.borrow().notice().unwrap().contains("본문 범위"));
+        crate::window::window_tabs_test::fail_on_modal_hook_failure();
 
         for _ in 0..3 {
             shortcut(state, hwnd, VK_RIGHT.0, false, false);

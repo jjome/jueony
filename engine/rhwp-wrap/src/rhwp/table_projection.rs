@@ -1,6 +1,180 @@
 use super::{Control, EngineDocument, LayoutDocumentError, Paragraph, RenderNode, RenderNodeType, Table, page_rect};
 use crate::{BodyParagraph, PageRange};
 use std::ops::Range;
+use std::sync::Arc;
+
+/// The most pages a nested caption creation or removal renders and compares.
+const MAX_CAPTION_PAGES: u32 = 64;
+
+/// The table at the end of a nested control path below one body paragraph.
+fn path_table_mut<'a>(paragraph: &'a mut Paragraph, path: &[(usize, usize, usize)]) -> Option<&'a mut Table> {
+    let (&(control, cell, index), rest) = path.split_first()?;
+    let Control::Table(table) = paragraph.controls.get_mut(control)? else { return None; };
+    if rest.is_empty() {
+        return Some(&mut **table);
+    }
+    path_table_mut(table.cells.get_mut(cell)?.paragraphs.get_mut(index)?, rest)
+}
+
+fn path_table<'a>(paragraph: &'a Paragraph, path: &[(usize, usize, usize)]) -> Option<&'a Table> {
+    let (&(control, cell, index), rest) = path.split_first()?;
+    let Control::Table(table) = paragraph.controls.get(control)? else { return None; };
+    if rest.is_empty() {
+        return Some(&**table);
+    }
+    path_table(table.cells.get(cell)?.paragraphs.get(index)?, rest)
+}
+
+/// Reports why a nested caption creation or removal stopped, so a test run shows the stage
+/// and the engine's own message behind `EditFailed`.
+fn report(step: &str, detail: impl std::fmt::Debug) {
+    eprintln!("[rhwp-wrap N006] nested caption {step}: {detail:?}");
+}
+
+/// The section with every HWPX paragraph ID (`<hp:p id>`) cleared. A standard HWPX save numbers
+/// paragraphs in serialization order, so adding or removing a caption paragraph moves every
+/// later ID. Only body paragraphs, table cells and table captions are walked. Any other control
+/// may hold paragraphs or references to these IDs, so the comparison is refused.
+fn without_hwpx_paragraph_ids(mut section: ::rhwp::model::document::Section) -> Option<::rhwp::model::document::Section> {
+    fn clear(paragraph: &mut Paragraph) -> Option<()> {
+        let header = &mut paragraph.raw_header_extra;
+        if header.len() == 10 && header[..6] == [0; 6] {
+            header.clear();
+        }
+        for control in &mut paragraph.controls {
+            match control {
+                Control::SectionDef(_) | Control::ColumnDef(_) => {}
+                Control::Table(table) => {
+                    for cell in &mut table.cells {
+                        for paragraph in &mut cell.paragraphs { clear(paragraph)?; }
+                    }
+                    if let Some(caption) = &mut table.caption {
+                        for paragraph in &mut caption.paragraphs { clear(paragraph)?; }
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+    if !section.section_def.master_pages.is_empty() {
+        return None;
+    }
+    for paragraph in &mut section.paragraphs { clear(paragraph)?; }
+    Some(section)
+}
+
+/// A saved caption keeps the content the live caption had. Its row records and paragraph ID
+/// are rebuilt by the save, so they are not compared here.
+fn same_caption_content(saved: &::rhwp::model::shape::Caption, live: &::rhwp::model::shape::Caption) -> bool {
+    use ::rhwp::model::raw_provenance::record_digest;
+    let ([saved_paragraph], [live_paragraph]) = (saved.paragraphs.as_slice(), live.paragraphs.as_slice()) else {
+        return false;
+    };
+    saved.direction == live.direction && saved.spacing == live.spacing && saved.width == live.width
+        && saved.max_width == live.max_width && saved.include_margin == live.include_margin
+        && record_digest(&saved.vert_align) == record_digest(&live.vert_align)
+        && saved_paragraph.text == live_paragraph.text && saved_paragraph.controls.is_empty()
+        && saved_paragraph.para_shape_id == live_paragraph.para_shape_id
+        && record_digest(&saved_paragraph.char_shapes) == record_digest(&live_paragraph.char_shapes)
+}
+
+/// Binds creation to the inspected document and selected nested table.
+pub struct NestedVerticalCaptionCreation {
+    direction: crate::NestedVerticalCaption,
+    identity: Arc<()>,
+    address: crate::NestedCellAddress,
+    format: crate::DocumentFormat,
+    token: String,
+}
+
+/// Approval for deleting one existing top caption from the inspected document.
+pub struct NestedTopCaptionRemoval {
+    direction: crate::NestedVerticalCaption,
+    identity: Arc<()>,
+    address: crate::NestedCellAddress,
+    format: crate::DocumentFormat,
+    text: String,
+    token: String,
+}
+
+impl NestedTopCaptionRemoval {
+    pub(crate) fn is_top(&self) -> bool {
+        self.direction == crate::NestedVerticalCaption::Top
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+fn canonical_hwpx_caption_removal_ids(
+    document: &::rhwp::model::document::Document,
+    section: &mut ::rhwp::model::document::Section,
+    path: &[(usize, usize, usize)],
+    anchor: BodyParagraph,
+) -> bool {
+    fn header_matches(paragraph: &Paragraph, id: u32) -> bool {
+        let header = paragraph.raw_header_extra.as_slice();
+        header.len() == 10 && header[..6] == [0; 6] && header[6..] == id.to_le_bytes()
+    }
+
+    fn shift(paragraph: &mut Paragraph, id: u32) -> bool {
+        if !header_matches(paragraph, id) { return false; }
+        paragraph.raw_header_extra[6..10].copy_from_slice(&(id - 1).to_le_bytes());
+        true
+    }
+
+    use ::rhwp::model::document::{HWP3_ORIGIN_HWPX_MARKER_PATH, HWP5_ORIGIN_HWPX_MARKER_PATH};
+    // Package extensions can contain references to these IDs. Keep them outside
+    // this proof. The standard settings caret addresses the body list by ordinal.
+    if document.sections.len() != 1 || anchor != (BodyParagraph { section: 0, paragraph: 0 })
+        || !section.section_def.master_pages.is_empty()
+        || document.hwpx_aux_entries.iter().any(|(path, bytes)| match path.as_str() {
+            "version.xml" | "Preview/PrvText.txt" | "Preview/PrvImage.png"
+            | HWP3_ORIGIN_HWPX_MARKER_PATH | HWP5_ORIGIN_HWPX_MARKER_PATH => false,
+            "settings.xml" => !std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+                let Some((_, tail)) = xml.split_once("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"") else { return false; };
+                let Some(position) = tail.strip_suffix("\"/></ha:HWPApplicationSetting>") else { return false; };
+                !position.is_empty() && position.bytes().all(|byte| byte.is_ascii_digit())
+                    && xml.matches('<').count() == 4
+            }),
+            "Contents/content.hpf" => !std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+                let lower = xml.to_ascii_lowercase();
+                !lower.contains("paraid") && !lower.contains("paragraphid") && !lower.contains("javascript")
+            }),
+            _ => true,
+        })
+    {
+        return false;
+    }
+    let [(2, 0, 1), (0, 0, 0)] = path else { return false; };
+    let [body] = section.paragraphs.as_mut_slice() else { return false; };
+    let [Control::SectionDef(section_def), Control::ColumnDef(_), Control::Table(outer)] =
+        body.controls.as_mut_slice() else { return false; };
+    if !section_def.master_pages.is_empty() || outer.caption.is_some() || (outer.row_count, outer.col_count) != (1, 2) {
+        return false;
+    }
+    let [owner, sibling] = outer.cells.as_mut_slice() else { return false; };
+    if (owner.row, owner.col, sibling.row, sibling.col) != (0, 0, 0, 1) { return false; }
+    let [lead, host] = owner.paragraphs.as_mut_slice() else { return false; };
+    let [sibling] = sibling.paragraphs.as_mut_slice() else { return false; };
+    if !lead.controls.is_empty() || !sibling.controls.is_empty() || !header_matches(lead, 0) { return false; }
+    let [Control::Table(target)] = host.controls.as_mut_slice() else { return false; };
+    if (target.row_count, target.col_count, target.cells.len()) != (2, 2, 4) || target.caption.is_some() {
+        return false;
+    }
+    // Each containing paragraph gets its ID after serializing its child table.
+    for (index, cell) in target.cells.iter_mut().enumerate() {
+        let [paragraph] = cell.paragraphs.as_mut_slice() else { return false; };
+        if (usize::from(cell.row), usize::from(cell.col)) != (index / 2, index % 2)
+            || !paragraph.controls.is_empty() || !shift(paragraph, index as u32 + 2)
+        {
+            return false;
+        }
+    }
+    shift(host, 6) && shift(sibling, 7) && shift(body, 8)
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TableOwnerStep {
@@ -130,7 +304,7 @@ pub struct TableCellPage {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaptionEdit {
-    BottomAsciiEnd,
+    BottomEnd,
     EqualLength,
     AsciiEnd,
     HangulEnd,
@@ -164,9 +338,27 @@ fn lower_caption_intersects_object(node: &RenderNode, bounds: crate::Rect) -> bo
         || node.children.iter().any(|child| lower_caption_intersects_object(child, bounds))
 }
 
+/// Splits a resolved nested path into the owner steps above its table, the table's
+/// control and the selected model cell. A body table alone has no nested owner.
+fn nested_owner_steps(path: &[(usize, usize, usize)]) -> Option<(Vec<TableOwnerStep>, usize, usize)> {
+    let (&(control, cell, _), ancestors) = path.split_last()?;
+    if ancestors.is_empty() { return None; }
+    let steps = ancestors.iter().map(|&(control, cell, paragraph)| TableOwnerStep { control, cell, paragraph }).collect();
+    Some((steps, control, cell))
+}
+
+/// Whether `cell` contains the table below `ancestors`: the body table cell, or an owner
+/// cell at any nested level down to the direct parent. At depth one only the parent cell matches.
+fn is_owner_chain_cell(cell: &ProjectedTableCell, anchor: BodyParagraph, ancestors: &[TableOwnerStep]) -> bool {
+    cell.owner.anchor == anchor && ancestors.iter().enumerate().any(|(depth, step)| {
+        cell.owner.ancestors.as_slice() == &ancestors[..depth]
+            && cell.owner.control == step.control && cell.model_cell == step.cell
+    })
+}
+
 fn check_caption_clearance(
     projected: &(crate::PageLayout, TableCellPage, ProjectedRightCaption),
-    ancestor: TableOwnerStep, is_bottom: bool,
+    ancestors: &[TableOwnerStep], is_bottom: bool,
 ) -> Result<(), crate::EditDocumentError> {
     use crate::EditDocumentError::UnsupportedContent;
     let (layout, page, caption) = projected;
@@ -177,8 +369,7 @@ fn check_caption_clearance(
         || text_runs.iter().any(|run| !target(run) && !run.text.trim().is_empty()
             && super::intersect_rects(run.bounds, bounds).is_some())
         || page.cells.iter().any(|cell| {
-            !(cell.owner.anchor == caption.anchor && cell.owner.ancestors.is_empty()
-                && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
+            !is_owner_chain_cell(cell, caption.anchor, ancestors)
                 && super::intersect_rects(cell.bounds, bounds).is_some_and(|overlap| {
                     !is_bottom || !lower_caption_touches_own_cell(caption, cell, overlap)
                 })
@@ -190,6 +381,312 @@ fn check_caption_clearance(
 }
 
 impl EngineDocument {
+    pub(crate) fn prepare_nested_vertical_caption_creation(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<NestedVerticalCaptionCreation, crate::EditDocumentError> {
+        use crate::EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() < 2 {
+            return Err(UnsupportedContent);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let evidence = self.core.inspect_nested_vertical_caption_creation_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
+            .map_err(|error| { report("creation inspection in the engine", &error); UnsupportedContent })?;
+        let token = evidence["token"].as_str().ok_or(UnsupportedContent)?.to_owned();
+        if evidence["page"] != page {
+            report("creation inspection", format!("owner page {} differs from page {page}", evidence["page"]));
+            return Err(UnsupportedContent);
+        }
+        Ok(NestedVerticalCaptionCreation {
+            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token, direction,
+        })
+    }
+
+    pub(crate) fn create_nested_vertical_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedVerticalCaptionCreation, text: &str,
+    ) -> Result<(), crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+        use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
+        const FLAG: u32 = 1 << 29;
+
+        if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address
+            || text.is_empty() || text.trim() != text || text.chars().count() > 160
+            || text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
+        {
+            return Err(InvalidRange);
+        }
+        let current = self.prepare_nested_vertical_caption_creation(page, address, approval.direction)?;
+        if current.token != approval.token || current.format != approval.format { return Err(InvalidRange); }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            report("creation", "the section cannot be rebuilt from its model");
+            return Err(UnsupportedContent);
+        }
+        let hwp = approval.format == crate::DocumentFormat::Hwp;
+        // After the same-format save, the section without the caption must equal the section
+        // before the edit. HWPX renumbers paragraph IDs on every save, so they are left out.
+        let comparable = move |section: ::rhwp::model::document::Section| -> Option<[u8; 32]> {
+            let section = if hwp { section } else { without_hwpx_paragraph_ids(section)? };
+            Some(section_model_digest(&section))
+        };
+        let original = comparable(copy_section_model(section)).ok_or_else(|| {
+            report("creation", "the section holds a control whose HWPX paragraph IDs cannot be compared");
+            UnsupportedContent
+        })?;
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        let top = approval.direction == crate::NestedVerticalCaption::Top;
+        let direction = if top { ::rhwp::model::shape::CaptionDirection::Top } else { ::rhwp::model::shape::CaptionDirection::Bottom };
+        let request = serde_json::json!({"token": approval.token, "text": text}).to_string();
+        let pages = self.core.page_count();
+        let other_pages = |doc: &Self| (0..pages).filter(|other| *other != page)
+            .map(|other| doc.layout(PageRange(other..other + 1)).map_err(|_| EditFailed))
+            .collect::<Result<Vec<_>, _>>();
+        let others_before = other_pages(self)?;
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| {
+            let target = path_table_mut(&mut expected.paragraphs[anchor.paragraph], &path).ok_or(UnsupportedContent)?;
+            let flags = target.common.attr;
+            if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
+                || target.raw_ctrl_data.get(..4) != Some(flags.to_le_bytes().as_slice())
+                || target.raw_ctrl_seal != Some(record_digest(&target.common))))
+            {
+                report("creation", "the table already has a caption or its HWP header is out of sync");
+                return Err(UnsupportedContent);
+            }
+            self.core.create_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, top)
+                .map_err(|error| { report("creation in the engine", &error); EditFailed })?;
+            let live = self.core.document();
+            let live_section = &live.sections[anchor.section];
+            let table = path_table(&live_section.paragraphs[anchor.paragraph], &path).ok_or(EditFailed)?;
+            let caption = table.caption.as_ref().ok_or(EditFailed)?;
+            let [paragraph] = caption.paragraphs.as_slice() else { return Err(EditFailed); };
+            if caption.direction != direction || caption.spacing != 283
+                || caption.width != target.common.width || caption.max_width != target.common.width
+                || caption.include_margin || paragraph.text != text || !paragraph.controls.is_empty()
+            {
+                report("created caption", "direction, spacing, width or text differs from the request");
+                return Err(EditFailed);
+            }
+            let created = caption.clone();
+            target.caption = Some(created.clone());
+            target.common.attr |= FLAG;
+            if hwp {
+                target.attr = target.common.attr;
+                target.raw_ctrl_data[..4].copy_from_slice(&target.common.attr.to_le_bytes());
+                target.raw_ctrl_seal = Some(record_digest(&target.common));
+            }
+            let digest = section_model_digest(&expected);
+            if self.core.page_count() != pages {
+                report("live document", "the page count changed");
+                return Err(EditFailed);
+            }
+            if live.sections.get(anchor.section).map(section_model_digest) != Some(digest) {
+                report("live section", "something other than the new caption changed");
+                return Err(EditFailed);
+            }
+            if other_section_state(live, anchor.section) != neighbors || document_resource_state(live) != resources {
+                report("live document", "another section or a shared resource changed");
+                return Err(EditFailed);
+            }
+            if other_pages(self)? != others_before {
+                report("live document", "another page changed");
+                return Err(EditFailed);
+            }
+            let saved = self.encode(approval.format).map_err(|_| { report("same-format save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            let model = reopened.core.document();
+            if reopened.core.page_count() != pages || other_section_state(model, anchor.section) != neighbors
+                || document_resource_state(model) != resources
+            {
+                report("reopened document", "the page count, another section or a shared resource changed");
+                return Err(EditFailed);
+            }
+            // The saved caption keeps the live content; without it the section is the one before the edit.
+            let mut kept = copy_section_model(model.sections.get(anchor.section).ok_or(EditFailed)?);
+            let host = kept.paragraphs.get_mut(anchor.paragraph).ok_or(EditFailed)?;
+            let table = path_table_mut(host, &path).ok_or(EditFailed)?;
+            let stored = table.caption.take().ok_or(EditFailed)?;
+            if !same_caption_content(&stored, &created) {
+                report("reopened caption", "its content differs from the live caption");
+                return Err(EditFailed);
+            }
+            // The caption flag is an HWP CTRL_HEADER bit. HWPX rebuilds `common.attr` from the
+            // placement attributes alone, so a reopened HWPX table never carries it.
+            if hwp && table.common.attr & FLAG == 0 {
+                report("reopened caption", "the HWP caption flag is missing");
+                return Err(EditFailed);
+            }
+            table.common.attr &= !FLAG;
+            if hwp {
+                table.attr = table.common.attr;
+                let head = table.raw_ctrl_data.get_mut(..4).ok_or(EditFailed)?;
+                head.copy_from_slice(&table.common.attr.to_le_bytes());
+                table.raw_ctrl_seal = Some(record_digest(&table.common));
+            }
+            if comparable(kept) != Some(original) {
+                report("reopened section", "without the caption it differs from the section before the edit");
+                return Err(EditFailed);
+            }
+            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)? {
+                report("reopened layout", "a page differs from the live layout");
+                return Err(EditFailed);
+            }
+            if self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+            {
+                report("reopened cells", "a projected table cell differs from the live projection");
+                return Err(EditFailed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        if !restored { return Err(RecoveryFailed); }
+        result
+    }
+    pub(crate) fn prepare_nested_vertical_caption_removal(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {
+        use crate::EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() < 2 {
+            return Err(UnsupportedContent);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let evidence = self.core.inspect_nested_vertical_caption_removal_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
+            .map_err(|error| { report("removal inspection in the engine", &error); UnsupportedContent })?;
+        let (Some(text), Some(token)) = (evidence["text"].as_str(), evidence["token"].as_str())
+            else { return Err(UnsupportedContent); };
+        if evidence["page"] != page { return Err(UnsupportedContent); }
+        Ok(NestedTopCaptionRemoval {
+            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format,
+            text: text.to_owned(), token: token.to_owned(), direction,
+        })
+    }
+
+    pub(crate) fn remove_nested_vertical_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+        use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
+
+        if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address {
+            return Err(InvalidRange);
+        }
+        let current = self.prepare_nested_vertical_caption_removal(page, address, approval.direction)?;
+        if current.token != approval.token || current.text != approval.text || current.format != approval.format {
+            return Err(InvalidRange);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(UnsupportedContent);
+        }
+        let table = path_table_mut(&mut expected.paragraphs[anchor.paragraph], &path).ok_or(UnsupportedContent)?;
+        const CAPTION_FLAG: u32 = 1 << 29;
+        let original_attr = table.common.attr;
+        let hwp = approval.format == crate::DocumentFormat::Hwp;
+        if hwp && (original_attr & CAPTION_FLAG == 0 || table.attr != original_attr
+            || table.raw_ctrl_data.get(..4) != Some(original_attr.to_le_bytes().as_slice())
+            || table.raw_ctrl_seal != Some(record_digest(&table.common)))
+        {
+            return Err(UnsupportedContent);
+        }
+        let canonical_hwpx_caption = !hwp && approval.direction == crate::NestedVerticalCaption::Top && table.caption.as_ref().is_some_and(|caption| {
+            matches!(caption.paragraphs.as_slice(), [paragraph]
+                if paragraph.controls.is_empty()
+                    && paragraph.raw_header_extra.as_slice() == [0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+        });
+        table.caption = None;
+        table.common.attr &= !CAPTION_FLAG;
+        if hwp {
+            // HWP reparsing derives Table.attr and the seal from the CTRL_HEADER.
+            table.attr = table.common.attr;
+            table.raw_ctrl_data[..4].copy_from_slice(&table.common.attr.to_le_bytes());
+            table.raw_ctrl_seal = Some(record_digest(&table.common));
+        }
+        let live_digest = section_model_digest(&expected);
+        // A standard HWPX save renumbers paragraph IDs, so outside the canonical shape below the
+        // reopened section is compared without them. Taken before that shape shifts any ID.
+        let expected_without_ids = if hwp { None } else {
+            Some(without_hwpx_paragraph_ids(expected.clone()).map(|section| section_model_digest(&section)).ok_or_else(|| {
+                report("removal", "the section holds a control whose HWPX paragraph IDs cannot be compared");
+                UnsupportedContent
+            })?)
+        };
+        let canonical = canonical_hwpx_caption
+            && canonical_hwpx_caption_removal_ids(document, &mut expected, &path, anchor);
+        let reopened_digest = if canonical { section_model_digest(&expected) } else { live_digest };
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        let request = serde_json::json!({"token": approval.token}).to_string();
+        let pages = self.core.page_count();
+        let other_pages = |doc: &Self| (0..pages).filter(|other| *other != page)
+            .map(|other| doc.layout(PageRange(other..other + 1)).map_err(|_| EditFailed))
+            .collect::<Result<Vec<_>, _>>();
+        let others_before = other_pages(self)?;
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| {
+            self.core.remove_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, approval.direction == crate::NestedVerticalCaption::Top)
+                .map_err(|error| { report("removal in the engine", &error); EditFailed })?;
+            let verify = |stage: &str, doc: &Self, digest: Option<[u8; 32]>| {
+                let model = doc.core.document();
+                let section = model.sections.get(anchor.section);
+                let matches = match digest {
+                    Some(digest) => section.map(section_model_digest) == Some(digest),
+                    // HWPX outside the canonical shape: every paragraph ID is left out.
+                    None => section.map(copy_section_model).and_then(without_hwpx_paragraph_ids)
+                        .map(|section| section_model_digest(&section)) == expected_without_ids,
+                };
+                if doc.core.page_count() != pages || !matches
+                    || other_section_state(model, anchor.section) != neighbors
+                    || document_resource_state(model) != resources
+                {
+                    report(stage, "the page count, the section without the caption, another section or a shared resource differs");
+                    return Err(EditFailed);
+                }
+                Ok(())
+            };
+            verify("live document", self, Some(live_digest))?;
+            if other_pages(self)? != others_before {
+                report("live document", "another page changed");
+                return Err(EditFailed);
+            }
+            let saved = self.encode(approval.format).map_err(|_| { report("same-format save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            verify("reopened document", &reopened, if hwp || canonical { Some(reopened_digest) } else { None })?;
+            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
+            {
+                report("reopened layout", "a page differs from the live layout");
+                return Err(EditFailed);
+            }
+            if self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+            {
+                report("reopened cells", "a projected table cell differs from the live projection");
+                return Err(EditFailed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        if !restored { return Err(RecoveryFailed); }
+        result
+    }
+
     pub(crate) fn replace_positioned_nested_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
         direction: crate::NestedCaptionDirection,
@@ -218,7 +715,7 @@ impl EngineDocument {
     ) -> Result<bool, crate::EditDocumentError> {
         self.replace_nested_caption_checked(page, address, source, replacement,
             crate::NestedCaptionDirection::Vertical(crate::NestedVerticalCaption::Bottom),
-            CaptionEdit::BottomAsciiEnd)
+            CaptionEdit::BottomEnd)
     }
 
     fn replace_nested_caption_checked(
@@ -232,13 +729,17 @@ impl EngineDocument {
 
         let format = self.opened_format.ok_or(UnsupportedContent)?;
         let end_edit = edit == CaptionEdit::AsciiEnd;
+        let bottom_hangul = edit == CaptionEdit::BottomEnd
+            && crate::is_manual_nested_hangul_caption_end_change(source, replacement)
+            && !crate::is_nested_hangul_caption_end_change(source, replacement);
         let matches_edit = match edit {
             CaptionEdit::EqualLength => source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)),
-            CaptionEdit::AsciiEnd | CaptionEdit::BottomAsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::AsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::BottomEnd => bottom_hangul || crate::is_nested_caption_end_change(source, replacement),
             CaptionEdit::HangulEnd => crate::is_manual_nested_hangul_caption_end_change(source, replacement),
         };
-        let plain_hangul = edit == CaptionEdit::HangulEnd
-            && !crate::is_nested_hangul_caption_end_change(source, replacement);
+        let plain_hangul = bottom_hangul || (edit == CaptionEdit::HangulEnd
+            && !crate::is_nested_hangul_caption_end_change(source, replacement));
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
             || replacement.trim() != replacement || replacement.chars().any(char::is_control)
             || !matches_edit
@@ -247,14 +748,14 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
+        // The owner chain runs from the body table down to the caption's own table, at any depth.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let layout = |doc: &Self, text| {
             let mut projected = doc.nested_caption_edit_layout(
-                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomAsciiEnd || plain_hangul, None,
+                address.anchor, &ancestors, inner, text, end_edit, edit == CaptionEdit::BottomEnd || plain_hangul, None,
             )?;
-            if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomAsciiEnd) {
-                check_caption_clearance(&projected, ancestor, edit == CaptionEdit::BottomAsciiEnd)?;
+            if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomEnd) {
+                check_caption_clearance(&projected, &ancestors, edit == CaptionEdit::BottomEnd)?;
                 let bounds = projected.2.bounds;
                 let run = projected.0.pages[0].text.iter_mut()
                     .find(|run| run.bounds == bounds && run.text.is_empty()).ok_or(UnsupportedContent)?;
@@ -262,10 +763,21 @@ impl EngineDocument {
                 run.bounds.x = center;
                 run.bounds.width = 0.0;
                 projected.2.bounds = run.bounds;
+            } else if edit == CaptionEdit::EqualLength {
+                // The same glyphs summed in another order can differ in the last bit, so the
+                // blanked run is compared at the end edits' micro-DIP precision.
+                let bounds = projected.2.bounds;
+                let run = projected.0.pages[0].text.iter_mut()
+                    .find(|run| run.bounds == bounds && run.text.is_empty()).ok_or(UnsupportedContent)?;
+                let micro = |value: f64| (value * 1000000.0).round() / 1000000.0;
+                run.bounds = crate::Rect {
+                    x: micro(bounds.x), y: micro(bounds.y), width: micro(bounds.width), height: micro(bounds.height),
+                };
+                projected.2.bounds = run.bounds;
             }
             Ok(projected)
         };
-        let before = layout(self, source)?;
+        let before = layout(self, source).map_err(|error| { report("text edit layout before the edit", &error); error })?;
         let document = self.core.document();
         let section = &document.sections[address.anchor.section];
         if !raw_section_can_rebuild(section, &copy_section_model(section)) {
@@ -275,16 +787,15 @@ impl EngineDocument {
         let resources = document_resource_state(document);
         let mut updated = document.clone();
         let section = &mut updated.sections[address.anchor.section];
-        let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[ancestor.control]
-            else { return Err(UnsupportedContent); };
-        if plain_hangul && outer.common.locked {
-            return Err(UnsupportedContent);
+        let host = section.paragraphs.get_mut(address.anchor.paragraph).ok_or(UnsupportedContent)?;
+        if plain_hangul {
+            // A plain Hangul end edit refuses a locked table anywhere from the body table down.
+            let shared: &Paragraph = host;
+            if (1..=path.len()).any(|depth| path_table(shared, &path[..depth]).is_none_or(|table| table.common.locked)) {
+                return Err(UnsupportedContent);
+            }
         }
-        let Control::Table(inner_table) = &mut outer.cells[ancestor.cell].paragraphs[ancestor.paragraph].controls[*inner]
-            else { return Err(UnsupportedContent); };
-        if plain_hangul && inner_table.common.locked {
-            return Err(UnsupportedContent);
-        }
+        let inner_table = path_table_mut(host, &path).ok_or(UnsupportedContent)?;
         let caption = inner_table.caption.as_mut().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_mut_slice() else { return Err(UnsupportedContent); };
         let shapes = character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -315,22 +826,42 @@ impl EngineDocument {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         self.core.set_document(updated);
         let result = (|| {
-            let verify = |doc: &Self| {
-                if doc.nested_table_caption_with_mode(0, address, end_edit)?.1 != replacement
-                    || layout(doc, replacement)? != before
-                    || section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected
-                {
+            let verify = |stage: &str, doc: &Self| {
+                let read = doc.nested_table_caption_with_mode(0, address, end_edit)
+                    .map_err(|error| { report(stage, format!("the caption does not read back: {error:?}")); error })?.1;
+                if read != replacement {
+                    report(stage, format!("the caption reads {read:?}"));
+                    return Err(EditFailed);
+                }
+                let after = layout(doc, replacement)
+                    .map_err(|error| { report(stage, format!("the caption layout does not project: {error:?}")); error })?;
+                if after != before {
+                    let (old, new) = (&before.0.pages[0].text, &after.0.pages[0].text);
+                    let detail = match old.iter().zip(new).position(|(left, right)| left != right) {
+                        Some(index) => format!("run {index} moved: {:?} {:?} -> {:?} {:?}",
+                            old[index].text, old[index].bounds, new[index].text, new[index].bounds),
+                        None if old.len() != new.len() => format!("run count {} -> {}", old.len(), new.len()),
+                        None if before.1 != after.1 => "a projected cell changed".to_owned(),
+                        None => format!("caption bounds {:?} -> {:?}", before.2.bounds, after.2.bounds),
+                    };
+                    report(stage, detail);
+                    return Err(EditFailed);
+                }
+                if section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected {
+                    report(stage, "the section differs from the expected text edit");
                     return Err(EditFailed);
                 }
                 Ok(())
             };
-            verify(self)?;
+            verify("text edit in the live document", self)?;
             let live = self.core.document();
             if other_section_state(live, address.anchor.section) != neighbors || document_resource_state(live) != resources {
+                report("text edit in the live document", "another section or a shared resource changed");
                 return Err(EditFailed);
             }
-            let reopened = Self::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
-            verify(&reopened)?;
+            let saved = self.encode(format).map_err(|_| { report("text edit save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("text edit save", "the saved bytes do not reopen"); EditFailed })?;
+            verify("text edit after the same-format save", &reopened)?;
             Ok(true)
         })();
         if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
@@ -341,7 +872,7 @@ impl EngineDocument {
     }
 
     fn nested_caption_edit_layout(
-        &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str, end_edit: bool,
+        &self, anchor: BodyParagraph, ancestors: &[TableOwnerStep], control: usize, text: &str, end_edit: bool,
         check_lower_objects: bool,
         evidence: Option<&mut Vec<CaptionRunGeometry>>,
     ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
@@ -354,7 +885,7 @@ impl EngineDocument {
         let mut captions = Vec::new();
         collect_captions_with_mode(self, &tree.root, paper, paper, false, &page.cells, &mut captions, false, end_edit);
         let mut matches = captions.into_iter().filter(|caption|
-            caption.anchor == anchor && caption.ancestors == [ancestor] && caption.control == control);
+            caption.anchor == anchor && caption.ancestors.as_slice() == ancestors && caption.control == control);
         let mut caption = matches.next().ok_or(UnsupportedContent)?;
         if matches.next().is_some() { return Err(UnsupportedContent); }
         if check_lower_objects && lower_caption_intersects_object(&tree.root, caption.bounds) {
@@ -369,8 +900,7 @@ impl EngineDocument {
             if layout.pages[0].text.iter().any(|run| !belongs_to_line(run)
                 && !run.text.trim().is_empty() && super::intersect_rects(run.bounds, bounds).is_some())
                 || page.cells.iter().any(|cell| {
-                    !(cell.owner.anchor == anchor && cell.owner.ancestors.is_empty()
-                        && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
+                    !is_owner_chain_cell(cell, anchor, ancestors)
                         && super::intersect_rects(cell.bounds, bounds).is_some()
                 })
             {
@@ -457,11 +987,10 @@ impl EngineDocument {
             self.read_nested_top_caption_for_end_edit(page, address)?
         };
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
+        // The owner is the whole chain from the body table, at any depth; depth one keeps one step.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Control::Table(table) = &host.controls[*outer] else { return Err(InvalidRange); };
-        let Control::Table(table) = &table.cells[*cell].paragraphs[*parent].controls[*inner] else { return Err(InvalidRange); };
+        let table = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = table.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         let shapes = super::preservation::character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -474,9 +1003,9 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, !hangul, false, Some(&mut runs))?;
+        self.nested_caption_edit_layout(address.anchor, &ancestors, inner, text, !hangul, false, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
-            format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
+            format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors, control: inner },
             text: text.to_owned(), resolved_format, runs: runs.try_into().map_err(|_| UnsupportedContent)?,
             caption_width: caption.width, caption_max_width: caption.max_width,
             caption_spacing: caption.spacing,
@@ -497,12 +1026,10 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
+        // The owner is the whole chain from the body table, at any depth; depth one keeps one step.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Control::Table(outer_table) = &host.controls[*outer] else { return Err(InvalidRange); };
-        let Control::Table(table) = &outer_table.cells[*cell].paragraphs[*parent].controls[*inner]
-            else { return Err(InvalidRange); };
+        let table = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = table.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         let shapes = super::preservation::character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -516,20 +1043,21 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        let projected = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, false, true, Some(&mut runs))?;
-        check_caption_clearance(&projected, ancestor, true)?;
+        let projected = self.nested_caption_edit_layout(address.anchor, &ancestors, inner, text, false, true, Some(&mut runs))?;
+        check_caption_clearance(&projected, &ancestors, true)?;
         let [run] = runs.as_slice() else { return Err(UnsupportedContent); };
-        let owner = ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner };
-        let mut parent_count = 0;
+        let owner = ProjectedTableOwner { anchor: address.anchor, ancestors: ancestors.clone(), control: inner };
+        // The evidence holds the caption's own cells and one owner cell per level, in paint order.
+        // At depth one that is the parent cell alone, so a recorded digest is unchanged.
+        let mut owner_counts = vec![0_usize; ancestors.len()];
         let mut inner_count = 0;
         let mut cells = Vec::new();
         for cell in projected.1.cells {
             if cell.owner == owner {
                 inner_count += 1;
-            } else if cell.owner.anchor == owner.anchor && cell.owner.ancestors.is_empty()
-                && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell
-            {
-                parent_count += 1;
+            } else if is_owner_chain_cell(&cell, owner.anchor, &ancestors) {
+                // A chain cell's own owner has as many steps as its level.
+                owner_counts[cell.owner.ancestors.len()] += 1;
             } else {
                 continue;
             }
@@ -543,7 +1071,7 @@ impl EngineDocument {
                 bounds: [x, y, width, height],
             });
         }
-        if parent_count != 1 || inner_count == 0 {
+        if owner_counts.iter().any(|count| *count != 1) || inner_count == 0 {
             return Err(UnsupportedContent);
         }
         Ok(NestedBottomCaptionEvidence {
@@ -557,23 +1085,21 @@ impl EngineDocument {
         &self, page: u32, address: &crate::NestedCellAddress, end_edit: bool,
     ) -> Result<(::rhwp::model::shape::CaptionDirection, &str), crate::EditDocumentError> {
         use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
-        if page >= self.core.page_count() || address.path.len() != 2 {
+        if page >= self.core.page_count() || address.path.len() < 2 {
             return Err(InvalidRange);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer_control, parent_cell, parent_paragraph), (inner_control, model_cell, _)] =
-            path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep {
-            control: *outer_control, cell: *parent_cell, paragraph: *parent_paragraph,
-        };
+        // Every owner step from the body table down binds the caption, so a table two or more
+        // levels deep is read through its whole chain. Depth one keeps its single step.
+        let (ancestors, inner_control, model_cell) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let tree = self.core.build_page_render_tree(page).map_err(|_| InvalidRange)?;
         let paper = page_rect(tree.root.bbox);
         let mut cells = Vec::new();
         self.collect_table_cells(&tree.root, page, false, None, Some(paper), &mut cells);
-        let matches_owner = |anchor, ancestors: &[TableOwnerStep], control| {
-            anchor == address.anchor && ancestors == [ancestor] && control == *inner_control
+        let matches_owner = |anchor, owner_ancestors: &[TableOwnerStep], control| {
+            anchor == address.anchor && owner_ancestors == ancestors.as_slice() && control == inner_control
         };
-        if cells.iter().filter(|cell| cell.model_cell == *model_cell
+        if cells.iter().filter(|cell| cell.model_cell == model_cell
             && matches_owner(cell.owner.anchor, &cell.owner.ancestors, cell.owner.control)).count() != 1
         {
             return Err(UnsupportedContent);
@@ -586,9 +1112,7 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Some(Control::Table(outer)) = host.controls.get(*outer_control) else { return Err(InvalidRange); };
-        let Some(Control::Table(inner)) = outer.cells[*parent_cell].paragraphs[*parent_paragraph]
-            .controls.get(*inner_control) else { return Err(InvalidRange); };
+        let inner = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = inner.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         if paragraph.text.contains(char::is_control) {
@@ -975,8 +1499,9 @@ fn split_top_caption_run<'a>(
     let [first, emoji, tail] = children.as_slice() else { return None; };
     let RenderNodeType::TextRun(first_run) = &first.node_type else { return None; };
     let context = first_run.cell_context.as_ref()?;
-    let [outer, leaf] = context.path.as_slice() else { return None; };
-    if context.in_textbox || outer.text_direction != 0 || leaf.text_direction != 0
+    let (leaf, owners) = context.path.split_last()?;
+    if context.in_textbox || owners.is_empty() || owners.iter().any(|owner| owner.text_direction != 0)
+        || leaf.text_direction != 0
         || leaf.cell_index != super::objects::TABLE_CAPTION_CELL || leaf.cell_para_index != 0
     { return None; }
     let mut bounds = page_rect(first.bbox);
@@ -1026,14 +1551,32 @@ fn collect_nested_right_captions(
     overflow_only: bool, end_edit: bool,
 ) {
     let Some((table, owner)) = engine.resolve_table(rendered, None) else { return; };
-    if !full_flat_grid(table, &owner, cells) { return; }
+    collect_owner_cell_captions(engine, node, table, &owner, paper, clip, cells, captions, overflow_only, end_edit);
+}
+
+/// Captions of the tables placed directly in the cells of `table`. The read and edit projection
+/// also descends into each nested full grid, clipped by every owner cell; the right overflow
+/// projection stays at depth one.
+fn collect_owner_cell_captions(
+    engine: &EngineDocument, node: &RenderNode, table: &Table, owner: &ProjectedTableOwner,
+    paper: crate::Rect, clip: crate::Rect, cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+    overflow_only: bool, end_edit: bool,
+) {
+    if !full_flat_grid(table, owner, cells) { return; }
     for parent in &node.children {
-        let Some(cell) = project_cell(parent, table, &owner) else { continue; };
+        let Some(cell) = project_cell(parent, table, owner) else { continue; };
         let Some(viewport) = super::intersect_rects(paper, cell.bounds) else { continue; };
         let Some(visible) = super::intersect_rects(viewport, clip) else { continue; };
         for line in &parent.children {
-            if let Some(caption) = nested_caption(engine, line, parent, &owner, cell.model_cell, visible, viewport, cells, overflow_only, end_edit) {
+            if let Some(caption) = nested_caption(engine, line, parent, owner, cell.model_cell, visible, viewport, cells, overflow_only, end_edit) {
                 captions.push(caption);
+            }
+        }
+        if overflow_only { continue; }
+        for child in parent.children.iter().filter(|child| child.visible && !child.editor_only) {
+            let RenderNodeType::Table(rendered) = &child.node_type else { continue; };
+            if let Some((nested, nested_owner)) = engine.resolve_table(rendered, Some((owner, cell.model_cell))) {
+                collect_owner_cell_captions(engine, child, nested, &nested_owner, paper, visible, cells, captions, false, end_edit);
             }
         }
     }
@@ -1056,8 +1599,10 @@ fn nested_caption(
     // The line and nested table are siblings of the same physical parent cell.
     // The leaf tag alone identifies only the local paragraph/control.
     let step = TableOwnerStep { control: parent_owner.control, cell: model_cell, paragraph: tag.para_idx };
+    let mut ancestors = parent_owner.ancestors.clone();
+    ancestors.push(step);
     let expected = ProjectedTableOwner {
-        anchor: parent_owner.anchor, ancestors: vec![step], control: tag.control_idx,
+        anchor: parent_owner.anchor, ancestors, control: tag.control_idx,
     };
     let mut tables = parent.children.iter().filter_map(|child| {
         if !child.visible || child.editor_only { return None; }
@@ -1088,10 +1633,13 @@ fn nested_caption(
         let (run, context) = caption_run(node, &paragraph.text)?;
         (page_rect(run.bbox), context)
     };
-    let [outer, leaf] = context.path.as_slice() else { return None; };
+    // The run's cell path must spell the whole owner chain, then the caption's own table.
+    let (leaf, steps) = context.path.split_last()?;
     if context.parent_para_index != parent_owner.anchor.paragraph
-        || outer.control_index != step.control || outer.cell_index != step.cell
-        || outer.cell_para_index != step.paragraph || leaf.control_index != tag.control_idx
+        || steps.len() != expected.ancestors.len()
+        || !steps.iter().zip(&expected.ancestors).all(|(entry, step)| entry.control_index == step.control
+            && entry.cell_index == step.cell && entry.cell_para_index == step.paragraph)
+        || leaf.control_index != tag.control_idx
     { return None; }
     let right = viewport.x + viewport.width;
     if ![bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f64::is_finite)

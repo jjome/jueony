@@ -46,7 +46,8 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
         if !title[..count].iter().copied().eq("AI 표 날짜 채우기 간격".encode_utf16()) { return; }
         let Some(choice) = INTERVAL_INPUT.take() else { return };
         let command = if choice < 0 { IDCANCEL } else {
-            let input = [b'0' as u16 + choice as u16, 0];
+            let input: Vec<_> = if choice == 4 { "월 -2".encode_utf16().chain([0]).collect() }
+                else { vec![b'0' as u16 + choice as u16, 0] };
             unsafe { SetDlgItemTextW(dialog, 610, windows::core::PCWSTR(input.as_ptr())).unwrap(); }
             IDOK
         };
@@ -131,11 +132,11 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 &["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
                 "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply",
-                "day-reverse", "year", "year-reverse", "week-reverse", "week-overflow", "week-protected", "cancel-input", "invalid-input",
+                "day-reverse", "year", "year-reverse", "week-reverse", "week-overflow", "week-protected", "cancel-input", "invalid-input", "apply-custom-month",
                 "dotted-month-reverse", "dotted-invalid-leap", "korean-month-reverse", "weekday-month-reverse"]
             };
             for &scenario in scenarios {
-                let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "week-reverse" | "week-overflow" | "week-protected" | "cancel-input" | "invalid-input");
+                let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "week-reverse" | "week-overflow" | "week-protected" | "cancel-input" | "invalid-input" | "apply-custom-month");
                 if extra && !interval { continue; }
                 if interval && matches!(scenario, "dotted-month-reverse" | "dotted-invalid-leap" | "korean-month-reverse" | "weekday-month-reverse") { continue; }
                 let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "week-reverse" | "dotted-month-reverse" | "korean-month-reverse" | "weekday-month-reverse");
@@ -166,6 +167,7 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     (true, "week-protected") => (3, "2024-02-22", "", "", "한 주"),
                     (true, "cancel-input") => (-1, "2024.02.28", "", "", "하루"),
                     (true, "invalid-input") => (0, "2024.02.28", "", "", "하루"),
+                    (true, "apply-custom-month") => (4, "2024.05.31", "2024.03.31", "2024.01.31", "-2개월"),
                     (true, _) => (1, "2024.02.28", "2024.02.29", "2024.03.01", "하루"),
                     (false, "invalid") => (0, "2024-02-30", "", "", "한 달"),
                     (false, "dotted-invalid-leap") => (0, "2023.02.29", "", "", "한 달"),

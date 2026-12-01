@@ -9,6 +9,9 @@ use crate::model_runtime::{
     winhttp::post_json,
 };
 
+#[path = "openai_nested_agent.rs"]
+mod nested_agent;
+
 const TOOL: &str = "add_body_bookmark";
 pub const OPENAI_BOOKMARK_MODEL: &str = "gpt-4.1-mini";
 
@@ -186,7 +189,7 @@ impl OpenAiResponses {
     pub const TABLE_PAGE_BREAK_PROMPT: &'static str = "로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.";
 
     pub const SECTION_MERGE_PROMPT: &'static str = "로컬에서 확인한 인접 본문 구역 합치기를 제안하세요.";
-    pub const EMPTY_SECTION_REMOVAL_PROMPT: &'static str = "로컬에서 확인한 빈 중간 구역 삭제를 제안하세요.";
+    pub const EMPTY_SECTION_REMOVAL_PROMPT: &'static str = "로컬에서 확인한 빈 본문 구역 삭제를 제안하세요.";
 
     pub fn generate_empty_section_removal(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
@@ -236,6 +239,32 @@ impl OpenAiResponses {
         }
         self.send_single_slot_tool(request, key, cancellation, timeout, "toggle_table_header_repeat",
             "Propose the locally verified table header repeat change at slot 0.")
+    }
+
+    /// G047: the fixed request for a locally checked equal column width change.
+    pub const EQUAL_COLUMNS_PROMPT: &'static str = "로컬에서 확인한 표 열 너비 같게 변경을 제안하세요.";
+
+    pub fn generate_equal_columns(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EQUAL_COLUMNS_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "equalize_table_columns",
+            "Propose the locally verified equal column widths of the selected full-height band at slot 0.")
+    }
+
+    /// G049: the fixed request for a locally checked equal row height change.
+    pub const EQUAL_ROWS_PROMPT: &'static str = "로컬에서 확인한 표 행 높이 같게 변경을 제안하세요.";
+
+    pub fn generate_equal_rows(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EQUAL_ROWS_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "equalize_table_rows",
+            "Propose the locally verified equal row heights of the selected full-width band at slot 0.")
     }
 
     pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
@@ -479,6 +508,48 @@ impl OpenAiResponses {
         )
     }
 
+    /// N005: the fixed start of a chosen-grid request. The approved request continues with the
+    /// user's short instruction only; the selected cell's text, address and file are not sent.
+    pub const SUBDIVISION_GRID_PROMPT: &'static str = "로컬에서 선택한 비병합 셀 하나를 사용자 지시에 맞게 나눌 행 수와 열 수를 제안하세요. 각 축은 1~8이며 1행 × 1열은 제안하지 마세요.";
+    /// The longest approved chosen-grid request, in bytes.
+    pub const SUBDIVISION_GRID_PROMPT_BYTES: usize = 1024;
+
+    /// N005: the model chooses the grid of the locally sealed cell. Returns rows and columns that
+    /// pass the shared body cell gate (1..=8 per axis, not 1×1); anything else is refused here.
+    /// The caller still binds the grid to the sealed cell and dry-runs it on a copy before review.
+    pub fn generate_subdivision_grid(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(u16, u16), ModelFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            rows: u16,
+            columns: u16,
+        }
+        if !request.prompt.starts_with(Self::SUBDIVISION_GRID_PROMPT)
+            || request.prompt.len() > Self::SUBDIVISION_GRID_PROMPT_BYTES
+        {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        let arguments = self.send_strict_tool(
+            request, key, cancellation, timeout, None, "split_table_cell_into",
+            "Propose the number of rows and columns into which the locally selected unmerged table cell is split.",
+            json!({
+                "type":"object",
+                "properties":{
+                    "rows":{"type":"integer","enum":[1,2,3,4,5,6,7,8]},
+                    "columns":{"type":"integer","enum":[1,2,3,4,5,6,7,8]}
+                },
+                "required":["rows","columns"],"additionalProperties":false
+            }),
+        )?;
+        let Arguments { rows, columns } = serde_json::from_str(&arguments).map_err(|_| ModelFailure::InvalidResponse)?;
+        if !crate::supports_body_cell_subdivision_dimensions(rows, columns) {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok((rows, columns))
+    }
+
     #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     pub fn generate_line_numbers_loopback(
         port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
@@ -674,6 +745,37 @@ impl OpenAiResponses {
             "Propose the locally configured nested table upper caption replacement at slot 0.")
     }
 
+    pub const NESTED_TOP_CAPTION_CREATE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 추가를 제안하세요.";
+    pub const NESTED_BOTTOM_CAPTION_CREATE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 추가를 제안하세요.";
+    pub const NESTED_TOP_CAPTION_DELETE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 삭제를 제안하세요.";
+    pub const NESTED_BOTTOM_CAPTION_DELETE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 삭제를 제안하세요.";
+
+    /// The fixed prompt, tool name and tool description for adding or deleting one nested table caption.
+    pub fn nested_caption_lifecycle_wire(
+        direction: crate::NestedVerticalCaption, create: bool,
+    ) -> (&'static str, &'static str, &'static str) {
+        use crate::NestedVerticalCaption::{Bottom, Top};
+        match (direction, create) {
+            (Top, true) => (Self::NESTED_TOP_CAPTION_CREATE_PROMPT, "create_nested_top_caption",
+                "Propose adding the locally written upper caption to the selected nested table at slot 0."),
+            (Bottom, true) => (Self::NESTED_BOTTOM_CAPTION_CREATE_PROMPT, "create_nested_bottom_caption",
+                "Propose adding the locally written lower caption to the selected nested table at slot 0."),
+            (Top, false) => (Self::NESTED_TOP_CAPTION_DELETE_PROMPT, "delete_nested_top_caption",
+                "Propose deleting the locally confirmed upper caption of the selected nested table at slot 0."),
+            (Bottom, false) => (Self::NESTED_BOTTOM_CAPTION_DELETE_PROMPT, "delete_nested_bottom_caption",
+                "Propose deleting the locally confirmed lower caption of the selected nested table at slot 0."),
+        }
+    }
+
+    pub fn generate_nested_caption_lifecycle(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        direction: crate::NestedVerticalCaption, create: bool,
+    ) -> Result<(), ModelFailure> {
+        let (prompt, tool, description) = Self::nested_caption_lifecycle_wire(direction, create);
+        if request.prompt != prompt { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, tool, description)
+    }
+
     pub const TABLE_ROW_SPLIT_PROMPT: &'static str = "로컬에서 확인한 행 경계에서 표를 나누도록 제안하세요.";
 
     pub fn generate_table_row_split(
@@ -828,6 +930,49 @@ impl OpenAiResponses {
             "Propose refreshing the locally reviewed stored table sum at slot 0.")
     }
 
+    /// The request continues with the current expression and number format of the local slot.
+    pub const STORED_FORMULA_EDIT_PROMPT: &str = "로컬 슬롯의 저장 수식과 표시 형식 변경을 제안하세요. 직접 셀 참조의 SUM 또는 AVERAGE만 씁니다.";
+
+    /// Returns the proposed expression and number format. The caller evaluates both on the document.
+    pub fn generate_stored_formula_edit(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(String, String), ModelFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            slot: usize,
+            expression: String,
+            format: String,
+        }
+        const FORMATS: [&str; 6] = ["%.0f", "%.1f", "%.2f", "%.0f,", "%.1f,", "%.2f,"];
+        if !request.prompt.starts_with(Self::STORED_FORMULA_EDIT_PROMPT) || request.prompt.len() > 256 {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        let arguments = self.send_strict_tool(
+            request, key, cancellation, timeout, None, "edit_stored_table_formula",
+            "Propose a direct SUM or AVERAGE cell reference expression and a number format for the stored table formula at slot 0.",
+            json!({
+                "type":"object",
+                "properties":{
+                    "slot":{"type":"integer","enum":[0]},
+                    "expression":{"type":"string","maxLength":40},
+                    "format":{"type":"string","enum":FORMATS}
+                },
+                "required":["slot","expression","format"],"additionalProperties":false
+            }),
+        )?;
+        let Arguments { slot: 0, expression, format } = serde_json::from_str(&arguments)
+            .map_err(|_| ModelFailure::InvalidResponse)?
+        else { return Err(ModelFailure::InvalidResponse) };
+        if expression.len() > 40 || !(expression.starts_with("=SUM(") || expression.starts_with("=AVERAGE("))
+            || !expression.ends_with(')') || !expression.bytes().all(|byte| byte.is_ascii_graphic())
+            || !FORMATS.contains(&format.as_str())
+        {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok((expression, format))
+    }
+
     pub const FORMULA_FILL_PROMPT: &str = "로컬 슬롯의 표 수식 채우기를 제안하세요.";
 
     pub fn generate_formula_fill(
@@ -838,6 +983,18 @@ impl OpenAiResponses {
         }
         self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_formulas",
             "Propose applying the locally prepared table formula fill at slot 0.")
+    }
+
+    pub const COPY_FILL_PROMPT: &str = "로컬 슬롯의 같은 값 채우기를 제안하세요.";
+
+    pub fn generate_copy_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::COPY_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_copies",
+            "Propose copying the locally prepared seed cell values at slot 0.")
     }
 
     pub const MONTH_FILL_PROMPT: &str = "로컬 슬롯의 한 달 간격 날짜 채우기를 제안하세요.";
@@ -888,6 +1045,58 @@ impl OpenAiResponses {
             "Propose applying the locally specified paper setup to slot 0.")
     }
 
+    /// G053: the scope and inclusion stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_PAGE_BORDER_PROMPT: &str = "로컬 슬롯의 구역 쪽 테두리 범위 적용을 제안하세요.";
+
+    pub fn generate_section_page_border(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_PAGE_BORDER_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_page_border",
+            "Propose applying the locally specified page border scope and inclusion to slot 0.")
+    }
+
+    /// G054: the colors, angle and parity stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_GRADIENT_PROMPT: &str = "로컬 슬롯의 구역 두 색 그러데이션 배경 적용을 제안하세요.";
+
+    pub fn generate_section_gradient(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_GRADIENT_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_page_gradient",
+            "Propose applying the locally specified two-color page gradient to slot 0.")
+    }
+
+    /// G056: the section range and its paper stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_PAPER_RANGE_PROMPT: &str = "로컬 슬롯의 구역 범위 용지 설정 적용을 제안하세요.";
+
+    pub fn generate_section_paper_range(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_PAPER_RANGE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_paper_range",
+            "Propose applying the locally specified paper setup to the section range at slot 0.")
+    }
+
+    /// G057: the master text and its position stay local; only this prompt and slot 0 are sent.
+    pub const MASTER_POSITION_PROMPT: &str = "로컬 슬롯의 바탕쪽 가로 위치 적용을 제안하세요.";
+
+    pub fn generate_master_position(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::MASTER_POSITION_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_master_position",
+            "Propose moving the locally specified one-line master text to the position at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,
@@ -915,6 +1124,10 @@ impl OpenAiResponses {
         if request.selection.name() != OPENAI_BOOKMARK_MODEL {
             return Err(ModelFailure::InvalidModel);
         }
+        if let Some(port) = self.strict_port() {
+            let tool = crate::model_runtime::StrictTool { name: tool, description, parameters };
+            return port.call_strict_tool(request, references, tool, key, cancellation, budget.remaining()?);
+        }
         let mut payload = request_payload(&request, request_input(&request, references)?);
         payload["tools"] = json!([{
             "type": "function", "name": tool, "strict": true,
@@ -929,6 +1142,19 @@ impl OpenAiResponses {
         )?;
         budget.remaining()?;
         completed_arguments(&response, tool)
+    }
+}
+
+impl crate::model_runtime::StrictToolPort for OpenAiResponses {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>,
+        tool: crate::model_runtime::StrictTool<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.send_strict_tool(request, key, cancellation, timeout, references, tool.name, tool.description, tool.parameters)
+    }
+
+    fn supports_strict_tool(&self, selection: &crate::model_runtime::ModelSelection) -> bool {
+        crate::model_runtime::tool_support::supports_tool(selection, crate::model_runtime::tool_support::AgentTool::StrictFunction)
     }
 }
 

@@ -1,5 +1,5 @@
 use ::rhwp::model::{
-    control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
+    control::Control, document::Section, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
     shape::{HorzAlign, RectangleControlKind, ShapeObject, TextWrap, VertAlign}, style::FillType,
 };
 use ::rhwp::renderer::render_tree::{ControlCode, EquationNode, RectangleNode, RenderNode, RenderNodeType};
@@ -20,6 +20,383 @@ thread_local! {
 }
 
 impl EngineDocument {
+    pub(crate) fn replace_direct_group_text_line(
+        &mut self, format: crate::DocumentFormat, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        use ::rhwp::document_core::{FillTemplateRequest, ParagraphBlockPathStep as Step, TemplateBinding, TemplateFillTarget, TemplateScope};
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        if self.core.page_count() != 1 || self.core.document().sections.len() != 1
+            || hit.group.anchor.section != 0 || hit.root_bounds.is_none()
+            || replacement.is_empty() || replacement.len() > 256
+            || replacement.chars().any(char::is_control)
+            || !original.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16))
+            || self.direct_group_text_view(0, point.0, point.1).as_ref()
+                .is_none_or(|(current, text)| current != hit || text != original)
+        {
+            return Err(unsupported);
+        }
+        if original == replacement { return Ok(false); }
+        let host = hit.group.anchor.paragraph;
+        let control = hit.group.control;
+        let child = hit.child;
+        let expected_layout = |document: &Self| {
+            let mut layout = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = layout.pages.as_mut_slice() else { return Err(failed); };
+            let mut runs = page.text.iter_mut().filter(|run| run.bounds == hit.bounds && run.text == original);
+            let run = runs.next().ok_or(failed)?;
+            if runs.next().is_some() { return Err(failed); }
+            run.text = replacement.to_owned();
+            Ok(layout)
+        };
+        let before = crate::open_document(&self.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
+        let live_layout = expected_layout(self)?;
+        let saved_layout = expected_layout(&before.inner)?;
+        if live_layout != saved_layout || before.inner.core.document().sections.len() != 1 {
+            return Err(unsupported);
+        }
+        let request = FillTemplateRequest {
+            scope: TemplateScope { section_index: 0, start: host, end: host.checked_add(1).ok_or(unsupported)?,
+                limits: Default::default() },
+            bindings: vec![TemplateBinding {
+                key: "text".into(),
+                target: TemplateFillTarget::TextRange {
+                    path: vec![Step::Paragraph(0), Step::Control(control), Step::Shape, Step::GroupChild(child),
+                        Step::TextBox, Step::Paragraph(0)],
+                    start: 0, end: original.chars().count(),
+                },
+            }],
+            record: [("text".into(), replacement.to_owned())].into(),
+        };
+        self.core.preview_fill_template_native(&request).map_err(|_| unsupported)?;
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            let baseline = self.core.document();
+            let expected = copy_section_model(&baseline.sections[0]);
+            if !raw_section_can_rebuild(&baseline.sections[0], &expected) { return Err(unsupported); }
+            let resources = document_resource_state(baseline);
+            let result = self.core.fill_template_native(&request).map_err(|_| failed)?;
+            if result.section_index != 0 || result.paragraphs.as_slice() != [host] || result.target_count != 1
+                || self.core.document().sections.len() != 1
+                || !group_line_edit_preserves_model(&expected, &self.core.document().sections[0], hit, replacement)
+                || document_resource_state(self.core.document()) != resources
+                || self.layout(crate::PageRange(0..1)).map_err(|_| failed)? != live_layout
+                || self.direct_group_text_view(0, point.0, point.1).as_ref()
+                    .is_none_or(|(current, text)| current != hit || text != replacement)
+            {
+                return Err(failed);
+            }
+            let reopened = crate::open_document(&self.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
+            if reopened.inner.core.document().sections.len() != 1 || !group_line_edit_preserves_model(
+                &before.inner.core.document().sections[0], &reopened.inner.core.document().sections[0], hit, replacement,
+            ) || document_resource_state(before.inner.core.document()) != document_resource_state(reopened.inner.core.document())
+                || reopened.inner.layout(crate::PageRange(0..1)).map_err(|_| failed)? != saved_layout
+                || reopened.direct_group_text_view(0, point.0, point.1).as_ref()
+                    .is_none_or(|(current, text)| current != hit || text != replacement)
+            {
+                return Err(failed);
+            }
+            Ok(true)
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
+    pub(crate) fn delete_inline_equation(
+        &mut self, format: crate::DocumentFormat, page: u32, owner: BodyObjectAddress, original: &str,
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let BodyObjectAddress { anchor, control } = owner;
+        if page != 0 || anchor.section != 0 {
+            return Err(unsupported);
+        }
+
+        let expected_section = |document: &::rhwp::model::document::Document| {
+            let [section] = document.sections.as_slice() else { return Err(unsupported); };
+            if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+                return Err(unsupported);
+            }
+            let mut expected = copy_section_model(section);
+            if !raw_section_can_rebuild(section, &expected) {
+                return Err(unsupported);
+            }
+            let parent = expected.paragraphs.get_mut(anchor.paragraph).ok_or(unsupported)?;
+            let Some(Control::Equation(equation)) = parent.controls.get(control) else {
+                return Err(unsupported);
+            };
+            if parent.text.is_empty() || !parent.has_para_text || !parent.field_ranges.is_empty()
+                || control != parent.controls.len() - 1
+                || parent.control_text_positions().get(control) != Some(&parent.text.chars().count())
+                || equation.script != original || !equation.common.treat_as_char || equation.common.locked
+                || equation.attr & 1 != 0 || equation.eqedit & 1 != 0
+                || parent.ctrl_data_records.get(control).is_some_and(Option::is_some)
+            {
+                return Err(unsupported);
+            }
+            parent.char_count = parent.char_count.checked_sub(8).ok_or(unsupported)?;
+            parent.controls.pop();
+            if control < parent.ctrl_data_records.len() {
+                parent.ctrl_data_records.remove(control);
+            }
+            Ok(expected)
+        };
+        let matches_section = |mut expected: Section, actual: &Section| {
+            let Some(actual_parent) = actual.paragraphs.get(anchor.paragraph) else { return false; };
+            let parent = &mut expected.paragraphs[anchor.paragraph];
+            // Deleting the final control may rebuild its host's cached line and shape-control bit.
+            parent.line_segs.clone_from(&actual_parent.line_segs);
+            parent.control_mask = (parent.control_mask & !(1 << 11)) | (actual_parent.control_mask & (1 << 11));
+            section_model_digest(&expected) == section_model_digest(actual)
+        };
+        let layout = |document: &Self, before: bool| {
+            let mut projection = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = projection.pages.as_mut_slice() else { return Err(failed); };
+            if document.core.page_count() != 1 {
+                return Err(unsupported);
+            }
+            let mut matches = page.equations.iter().enumerate().filter(|(_, equation)| equation.owner == owner);
+            match matches.next() {
+                Some((index, equation)) if before && matches.next().is_none()
+                    && equation.script == original && equation.svg_content.is_some() => { page.equations.remove(index); }
+                None if !before => {}
+                _ => return Err(failed),
+            }
+            Ok(projection)
+        };
+        let reopen = |document: &Self| {
+            let bytes = document.encode(format).map_err(|_| failed)?;
+            crate::open_document(&bytes).map_err(|_| failed)
+        };
+        let expected_live = expected_section(self.core.document())?;
+        let live_layout = layout(self, true)?;
+        let live_resources = document_resource_state(self.core.document());
+        let saved_before = reopen(self)?;
+        let expected_saved = expected_section(saved_before.inner.core.document())?;
+        let saved_layout = layout(&saved_before.inner, true)?;
+        let saved_resources = document_resource_state(saved_before.inner.core.document());
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            self.core.delete_equation_control_native(0, anchor.paragraph, control).map_err(|_| failed)?;
+            let live = self.core.document();
+            let [section] = live.sections.as_slice() else { return Err(failed); };
+            if !matches_section(expected_live, section) || document_resource_state(live) != live_resources
+                || layout(self, false)? != live_layout
+            {
+                return Err(failed);
+            }
+            let saved = reopen(self)?;
+            let saved_model = saved.inner.core.document();
+            let [section] = saved_model.sections.as_slice() else { return Err(failed); };
+            if !matches_section(expected_saved, section) || document_resource_state(saved_model) != saved_resources
+                || layout(&saved.inner, false)? != saved_layout
+            {
+                return Err(failed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
+    pub(crate) fn replace_inline_equation_script(
+        &mut self, format: crate::DocumentFormat, page: u32, owner: BodyObjectAddress,
+        original: &str, script: &str,
+    ) -> Result<bool, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let BodyObjectAddress { anchor, control } = owner;
+        if page != 0 || anchor.section != 0 || script.trim().is_empty()
+            || script.len() > 4096 || script.chars().any(char::is_control)
+        {
+            return Err(unsupported);
+        }
+
+        let normalized_layout = |document: &Self, expected_script: &str| {
+            if document.core.page_count() != 1 {
+                return Err(unsupported);
+            }
+            let mut layout = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = layout.pages.as_mut_slice() else { return Err(failed); };
+            let mut equations = page.equations.iter_mut().filter(|equation| equation.owner == owner);
+            let equation = equations.next().ok_or(unsupported)?;
+            if equations.next().is_some() || equation.script != expected_script
+                || equation.svg_content.as_ref().is_none_or(String::is_empty)
+            {
+                return Err(failed);
+            }
+            equation.script.clear();
+            equation.svg_content = None;
+            Ok(layout)
+        };
+        let expected_section = |document: &::rhwp::model::document::Document| {
+            let [section] = document.sections.as_slice() else { return Err(unsupported); };
+            if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+                return Err(unsupported);
+            }
+            let mut expected = copy_section_model(section);
+            if !raw_section_can_rebuild(section, &expected) {
+                return Err(unsupported);
+            }
+            let paragraph = expected.paragraphs.get_mut(anchor.paragraph).ok_or(unsupported)?;
+            let Some(Control::Equation(equation)) = paragraph.controls.get_mut(control) else {
+                return Err(unsupported);
+            };
+            let common = &equation.common;
+            if equation.script != original || !common.treat_as_char || common.locked
+                || equation.attr & 1 != 0 || equation.eqedit & 1 != 0
+            {
+                return Err(unsupported);
+            }
+            let size = (common.width, common.height);
+            let (width, height) = ::rhwp::renderer::equation::intrinsic_size_hwp(script, equation.font_size);
+            if width == 0 || height == 0 || width > size.0 || height > size.1 {
+                return Err(unsupported);
+            }
+            equation.script = script.to_owned();
+            if equation.raw_ctrl_seal.is_none() {
+                equation.raw_ctrl_data.clear();
+            }
+            Ok((section_model_digest(&expected), size))
+        };
+
+        let (expected_live, (width, height)) = expected_section(self.core.document())?;
+        let live_layout = normalized_layout(self, original)?;
+        if original == script {
+            return Ok(false);
+        }
+        let reopen = |document: &Self| {
+            let bytes = document.encode(format).map_err(|_| failed)?;
+            crate::open_document(&bytes).map_err(|_| failed)
+        };
+        let saved_before = reopen(self)?;
+        let (expected_saved, _) = expected_section(saved_before.inner.core.document())?;
+        let saved_layout = normalized_layout(&saved_before.inner, original)?;
+        let live_resources = document_resource_state(self.core.document());
+        let saved_resources = document_resource_state(saved_before.inner.core.document());
+        let properties = serde_json::json!({ "script": script, "width": width, "height": height }).to_string();
+
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            self.core.set_equation_properties_native(0, anchor.paragraph, control, None, None, &properties)
+                .map_err(|_| failed)?;
+            let live = self.core.document();
+            let [live_section] = live.sections.as_slice() else { return Err(failed); };
+            if section_model_digest(live_section) != expected_live
+                || document_resource_state(live) != live_resources
+                || normalized_layout(self, script)? != live_layout
+            {
+                return Err(failed);
+            }
+            let saved = reopen(self)?;
+            let saved_model = saved.inner.core.document();
+            let [saved_section] = saved_model.sections.as_slice() else { return Err(failed); };
+            if section_model_digest(saved_section) != expected_saved
+                || document_resource_state(saved_model) != saved_resources
+                || normalized_layout(&saved.inner, script)? != saved_layout
+            {
+                return Err(failed);
+            }
+            Ok(true)
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
+    pub(crate) fn insert_clipboard_equation(
+        &mut self, at: crate::TextPosition, format: crate::DocumentFormat, script: &str,
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        if script.trim().is_empty() || script.len() > 4096 || script.chars().any(char::is_control) {
+            return Err(unsupported);
+        }
+        let parent = super::structurally_editable_paragraph(&self.core, at.paragraph)?;
+        // Append at the body paragraph's text end, after existing section controls.
+        if at.byte != parent.text.len() { return Err(unsupported); }
+        let offset = parent.text.chars().count();
+        let control = parent.controls.len();
+        let char_count = parent.char_count.checked_add(8).ok_or(unsupported.clone())?;
+        let styles = character_shapes(parent).ok_or(unsupported.clone())?;
+        let BodyParagraph { section, paragraph } = at.paragraph;
+        let document = self.core.document();
+        if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+            return Err(unsupported);
+        }
+        let original = &document.sections[section];
+        let mut expected = copy_section_model(original);
+        if !raw_section_can_rebuild(original, &expected) { return Err(unsupported); }
+        expected.paragraphs[paragraph].align_ctrl_data_records();
+        let resources = document_resource_state(document);
+        let neighbors = other_section_state(document, section);
+        let verify_equation = |parent: &Paragraph| {
+            matches!(parent.controls.get(control), Some(Control::Equation(equation))
+                if equation.script == script && equation.common.treat_as_char
+                    && equation.common.width > 0 && equation.common.height > 0)
+                && parent.control_text_positions().get(control) == Some(&offset)
+                && parent.controls.len() == control + 1
+        };
+        self.atomic_edit(|core| {
+            core.insert_equation_native(section, paragraph, offset, script, 1_000, 0).map_err(|_| failed.clone())?;
+            let document = core.document();
+            let Some(Control::Equation(inserted)) = document.sections[section].paragraphs[paragraph].controls.get(control)
+                else { return Err(failed); };
+            if document.sections.iter().flat_map(|section| &section.paragraphs)
+                .flat_map(|paragraph| &paragraph.controls).filter(|item| {
+                    matches!(item, Control::Equation(equation) if equation.common.instance_id == inserted.common.instance_id)
+                }).count() != 1
+            {
+                return Err(failed);
+            }
+            let mut actual = copy_section_model(&document.sections[section]);
+            let parent = &mut actual.paragraphs[paragraph];
+            if !verify_equation(parent) || parent.char_count != char_count
+                || character_shapes(parent).as_ref() != Some(&styles)
+                || parent.ctrl_data_records.get(control).is_none_or(Option::is_some)
+            {
+                return Err(failed.clone());
+            }
+            parent.controls.remove(control);
+            parent.ctrl_data_records.remove(control);
+            let before = &mut expected.paragraphs[paragraph];
+            if parent.control_mask != (before.control_mask | (1 << 11)) || !parent.has_para_text {
+                return Err(failed.clone());
+            }
+            before.char_count = parent.char_count;
+            before.control_mask = parent.control_mask;
+            before.has_para_text = parent.has_para_text;
+            before.char_offsets.clone_from(&parent.char_offsets);
+            before.char_shapes.clone_from(&parent.char_shapes);
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if section_model_digest(&actual) != section_model_digest(&expected)
+                || document_resource_state(document) != resources || other_section_state(document, section) != neighbors
+            {
+                return Err(failed.clone());
+            }
+            let exported = match format {
+                crate::DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+                crate::DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+            }.map_err(|_| failed.clone())?;
+            if !exported.content_loss().is_empty() { return Err(failed.clone()); }
+            let reopened = crate::open_document(&exported.into_bytes()).map_err(|_| failed.clone())?;
+            if !body_paragraph(&reopened.inner.core, at.paragraph).is_some_and(|saved| {
+                verify_equation(saved) && saved.text == expected.paragraphs[paragraph].text
+                    && character_shapes(saved).as_ref() == Some(&styles)
+            }) {
+                return Err(failed.clone());
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn direct_group_text_hit(
         &self, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
@@ -62,7 +439,7 @@ impl EngineDocument {
         })
     }
 
-    fn with_group_run<T>(
+    pub(super) fn with_group_run<T>(
         &self, page: u32, x: f64, y: f64,
         resolve: impl FnOnce(&RenderNode, Rect, &[&RenderNode]) -> Option<T>,
     ) -> Option<T> {
@@ -81,12 +458,12 @@ impl EngineDocument {
     fn direct_group_run(
         &self, node: &RenderNode, clip: Rect, path: &[&RenderNode], whole_story: bool,
     ) -> Option<(crate::DirectGroupTextHit, &str)> {
-        let (group, rectangle, root_float) = direct_group_hit_ancestors(path)?;
-        let RenderNodeType::Group(rendered_group) = &group.node_type else { return None; };
+        let (group_node, rectangle, root_float) = direct_group_hit_ancestors(path)?;
+        let RenderNodeType::Group(rendered_group) = &group_node.node_type else { return None; };
         let marker = rectangle.direct_group_rectangle_source()?;
         if (rendered_group.section_index, rendered_group.para_index, rendered_group.control_index)
             != (Some(marker.section), Some(marker.paragraph), Some(marker.control))
-            || group.children.iter().filter(|child|
+            || group_node.children.iter().filter(|child|
                 child.direct_group_rectangle_source() == Some(marker)).count() != 1
         {
             return None;
@@ -115,7 +492,16 @@ impl EngineDocument {
                 return None;
             }
         }
-        Some((crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds }, &paragraph.text))
+        let root_bounds = Some(page_rect(group_node.bbox))
+            .filter(|root| !group.common.locked && group.caption.is_none()
+                && group.shape_attr.rotation_angle == 0 && !group.shape_attr.horz_flip && !group.shape_attr.vert_flip
+                && [root.x, root.y, root.width, root.height].into_iter().all(f64::is_finite)
+                && root.width > 0.0 && root.height > 0.0
+                && root.x <= bounds.x && root.y <= bounds.y
+                && bounds.x + bounds.width <= root.x + root.width && bounds.y + bounds.height <= root.y + root.height
+                && root.x >= clip.x && root.y >= clip.y
+                && root.x + root.width <= clip.x + clip.width && root.y + root.height <= clip.y + clip.height);
+        Some((crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds, root_bounds }, &paragraph.text))
     }
 
     fn nested_group_run(
@@ -185,7 +571,31 @@ impl EngineDocument {
     }
 }
 
-fn verified_group_run(
+fn group_line_edit_preserves_model(
+    before: &Section, after: &Section,
+    hit: &crate::DirectGroupTextHit, replacement: &str,
+) -> bool {
+    fn line<'a>(section: &'a mut Section, hit: &crate::DirectGroupTextHit) -> Option<&'a mut Paragraph> {
+        let Control::Shape(shape) = section.paragraphs.get_mut(hit.group.anchor.paragraph)?.controls.get_mut(hit.group.control)?
+            else { return None; };
+        let ShapeObject::Group(group) = shape.as_mut() else { return None; };
+        let ShapeObject::Rectangle(leaf) = group.children.get_mut(hit.child)? else { return None; };
+        let [line] = leaf.drawing.text_box.as_mut()?.paragraphs.as_mut_slice() else { return None; };
+        Some(line)
+    }
+    let mut baseline = copy_section_model(before);
+    let mut actual = copy_section_model(after);
+    let (Some(original), Some(edited)) = (line(&mut baseline, hit), line(&mut actual, hit)) else { return false; };
+    if edited.text != replacement || !plain_text_box_paragraph(edited) || original.para_shape_id != edited.para_shape_id
+        || original.style_id != edited.style_id || character_shapes(original) != character_shapes(edited)
+    {
+        return false;
+    }
+    *edited = original.clone();
+    section_model_digest(&baseline) == section_model_digest(&actual)
+}
+
+pub(super) fn verified_group_run(
     paragraph: &Paragraph, node: &RenderNode, clip: Rect, rectangle: &RenderNode, owner: BodyObjectAddress,
 ) -> Option<(Range<usize>, Rect)> {
     if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
@@ -365,7 +775,11 @@ pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),
     Pair([PageBasicRectangle; 2]),
     Triple([PageBasicRectangle; 3]),
+    /// Four to thirty-two independently selectable rectangles in address order.
+    Set(Vec<PageBasicRectangle>),
 }
+
+pub(crate) const MAX_BASIC_RECTANGLE_SET: usize = 32;
 
 pub(super) fn preview_basic_rectangles(
     core: &DocumentCore, root: &RenderNode, page: Rect,
@@ -384,8 +798,32 @@ pub(super) fn preview_basic_rectangles(
             Some(BasicRectangles::Pair(pair))
         }
         [_, _, _] => project_basic_rectangle_triple(core, root, section, clip, &candidates).map(BasicRectangles::Triple),
+        many if (4..=MAX_BASIC_RECTANGLE_SET).contains(&many.len()) =>
+            project_basic_rectangle_set(core, root, section, clip, many).map(BasicRectangles::Set),
         _ => None,
     }
+}
+
+/// Every candidate must pass the single-rectangle projection and stay unlocked,
+/// so a page either exposes its complete eligible set or none of it.
+fn project_basic_rectangle_set(
+    core: &DocumentCore, root: &RenderNode, section: usize, clip: Rect, candidates: &[&RenderNode],
+) -> Option<Vec<PageBasicRectangle>> {
+    if !(4..=MAX_BASIC_RECTANGLE_SET).contains(&candidates.len()) {
+        return None;
+    }
+    let mut set = Vec::with_capacity(candidates.len());
+    for node in candidates {
+        let projected = project_basic_rectangle(core, root, section, node, clip)?;
+        let host = body_paragraph(core, projected.owner.anchor)?;
+        let Control::Shape(shape) = host.controls.get(projected.owner.control)? else { return None };
+        if shape.common().locked || shape.common().size_protect {
+            return None;
+        }
+        set.push(projected);
+    }
+    set.sort_by_key(rectangle_key);
+    set.windows(2).all(|pair| pair[0].owner != pair[1].owner).then_some(set)
 }
 
 fn rectangle_key(rectangle: &PageBasicRectangle) -> (usize, usize, usize) {
@@ -545,14 +983,113 @@ pub(super) fn preview_text_box(
             if !first.text.is_empty() && !last.text.is_empty()
                 && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
                 && text_box_paragraph_has_plain_content(middle) && character_shapes(middle).is_some());
+    let paragraphs = text_box.paragraphs.as_slice();
+    // Four to sixteen paragraphs follow the three-paragraph rule: the first and the last,
+    // which is the edit target, keep one character shape; paragraphs between them are only read.
+    let restorable_plain_paragraph_count = (plain_rectangle
+        && (4..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs.last().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
+            text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
+        })).then_some(paragraphs.len());
+    // A captioned rectangle follows the same story rules for one to sixteen paragraphs. The
+    // caption is a separate story; only the selection and last-paragraph edit use these flags,
+    // so a one-paragraph captioned box keeps the plain F2 and TSF flags unset.
+    let captioned_story_paragraphs = (matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+        && !rectangle.common.locked && drawing.caption.is_some()
+        && component.group_level == 0 && component.rotation_angle == 0
+        && !component.horz_flip && !component.vert_flip
+        && component.render_sx == 1.0 && component.render_sy == 1.0
+        && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4]
+        && (1..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs.last().is_some_and(|paragraph| {
+            (paragraphs.len() == 2 || !paragraph.text.is_empty()) && plain_text_box_paragraph(paragraph)
+        })
+        // The paragraphs between the first and the last; none for one or two paragraphs.
+        && paragraphs.iter().skip(1).take(paragraphs.len().saturating_sub(2)).all(|paragraph| {
+            text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
+        })).then_some(paragraphs.len());
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
-        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph, story_runs: None,
+        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
+        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None,
     })
 }
 
-fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
+/// A direct text box painted with a pure rotation. Flips, shear or scale in the shape matrix,
+/// grouping, captions, locks and cell placement are left out of this projection.
+pub(super) fn preview_rotated_text_box(
+    core: &DocumentCore, node: &RenderNode, rectangle: &RectangleNode, clip: Rect,
+) -> Option<crate::PageRotatedTextBox> {
+    let transform = rectangle.transform;
+    if transform.horz_flip || transform.vert_flip || !transform.rotation.is_finite()
+        || transform.rotation.rem_euclid(360.0) == 0.0
+        || rectangle.cell_index.is_some() || rectangle.cell_para_index.is_some()
+        || rectangle.outer_table_control_index.is_some()
+        || !matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+        || !node.children.iter().any(|child| child.visible && matches!(child.node_type, RenderNodeType::TextBox))
+    {
+        return None;
+    }
+    let anchor = BodyParagraph { section: rectangle.section_index?, paragraph: rectangle.para_index? };
+    let control = rectangle.control_index?;
+    let Control::Shape(shape) = body_paragraph(core, anchor)?.controls.get(control)? else { return None };
+    let ShapeObject::Rectangle(source) = shape.as_ref() else { return None };
+    let drawing = &source.drawing;
+    let text_box = drawing.text_box.as_ref()?;
+    let component = &drawing.shape_attr;
+    // The stored matrix may carry the rotation itself, but never a scale or shear.
+    let orthonormal = (component.render_sx - component.render_sy).abs() < 1e-6
+        && (component.render_b + component.render_c).abs() < 1e-6
+        && (component.render_sx * component.render_sx + component.render_b * component.render_b - 1.0).abs() < 1e-6;
+    if source.common.locked || drawing.caption.is_some() || component.group_level != 0
+        || component.rotation_angle == 0 || component.horz_flip || component.vert_flip || !orthonormal
+    {
+        return None;
+    }
+    let frame = page_rect(node.bbox);
+    let (sin, cos) = transform.rotation.to_radians().sin_cos();
+    let (half_width, half_height) = (
+        (frame.width * cos.abs() + frame.height * sin.abs()) / 2.0,
+        (frame.width * sin.abs() + frame.height * cos.abs()) / 2.0,
+    );
+    let (cx, cy) = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let outer = Rect { x: cx - half_width, y: cy - half_height, width: half_width * 2.0, height: half_height * 2.0 };
+    if ![frame.x, frame.y, frame.width, frame.height, outer.x, outer.y, outer.width, outer.height]
+        .into_iter().all(f64::is_finite) || frame.width <= 0.0 || frame.height <= 0.0
+    {
+        return None;
+    }
+    let bounds = intersect_rects(outer, clip)?;
+    let story_paragraphs = story_paragraph_count(&text_box.paragraphs);
+    Some(crate::PageRotatedTextBox {
+        owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
+        story_runs: None,
+    })
+}
+
+/// Paragraph count of a one- to sixteen-paragraph story whose last paragraph is a supported
+/// edit target: the first and last paragraphs keep one character shape and the first is not
+/// empty when there are two or more; paragraphs between them are only read.
+pub(super) fn story_paragraph_count(paragraphs: &[Paragraph]) -> Option<usize> {
+    match paragraphs {
+        [only] => plain_text_box_paragraph(only),
+        [first, last] => !first.text.is_empty() && plain_text_box_paragraph(first) && plain_text_box_paragraph(last),
+        [first, middle @ .., last] => paragraphs.len() <= MAX_TEXT_BOX_STORY_PARAGRAPHS
+            && !first.text.is_empty() && !last.text.is_empty()
+            && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
+            && middle.iter().all(|paragraph| text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()),
+        [] => false,
+    }.then_some(paragraphs.len())
+}
+
+/// The most paragraphs of a direct text box story that carry a restorable selection.
+pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
+
+pub(super) fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
     text_box_paragraph_has_plain_content(paragraph)
         && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }
@@ -986,6 +1523,170 @@ mod tests {
                     assert_eq!(rejected.encode(format).unwrap(), unchanged);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn four_or_more_direct_rectangles_project_one_ordered_set_in_both_formats() {
+        use crate::PageRange;
+        for rows in 1..=2 {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            for row in 0..rows {
+                for column in 0..4 {
+                    seed.inner.core.create_shape_control_native(
+                        0, 0, 0, 6_000, 4_000, 12_000 + column * 8_000, 18_000 + row * 8_000,
+                        false, "Square", "rectangle", false, false, &[],
+                    ).unwrap();
+                }
+            }
+            let expected = rows as usize * 4;
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let bytes = seed.encode(format).unwrap();
+                let document = open_document(&bytes).unwrap();
+                let before = document.encode(format).unwrap();
+                let projection = document.layout(PageRange(0..1)).unwrap();
+                let page = &projection.pages[0];
+                assert!(page.basic_rectangle.is_none() && page.basic_rectangle_pair.is_none()
+                    && page.basic_rectangle_triple.is_none(), "{format:?}/{expected}");
+                let set = page.basic_rectangle_set.clone();
+                assert_eq!(set.len(), expected, "{format:?}");
+                let owners: Vec<_> = document.body_objects(BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                    .into_iter().filter(|object| object.kind == BodyObjectKind::Shape).map(|object| object.address).collect();
+                assert_eq!(set.iter().map(|rectangle| rectangle.owner).collect::<Vec<_>>(), owners);
+                assert_eq!(document.encode(format).unwrap(), before);
+                assert_eq!(open_document(&before).unwrap().layout(PageRange(0..1)).unwrap().pages[0].basic_rectangle_set, set);
+
+                let last = set[expected - 1].owner;
+                for case in ["locked", "size-protected", "rotation", "group", "caption", "clipped", "overlap"] {
+                    let mut rejected = open_document(&before).unwrap();
+                    let mut model = rejected.inner.core.document().clone();
+                    let controls = &mut model.sections[last.anchor.section].paragraphs[last.anchor.paragraph].controls;
+                    let Control::Shape(shape) = &mut controls[last.control] else { unreachable!() };
+                    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                    match case {
+                        "locked" => rectangle.common.locked = true,
+                        "size-protected" => rectangle.common.size_protect = true,
+                        "rotation" => rectangle.drawing.shape_attr.rotation_angle = 15,
+                        "group" => rectangle.drawing.shape_attr.group_level = 1,
+                        "caption" => rectangle.drawing.caption = Some(Default::default()),
+                        "clipped" => rectangle.common.horizontal_offset = 5_000,
+                        "overlap" => rectangle.common.horizontal_offset = 12_000,
+                        _ => unreachable!(),
+                    }
+                    rejected.inner.core.set_document(model);
+                    let unchanged = rejected.encode(format).unwrap();
+                    let page = rejected.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                    assert!(page.basic_rectangle_set.is_empty(), "{format:?}/{expected}/{case}");
+                    assert!(page.basic_rectangle.is_none() && page.basic_rectangle_pair.is_none()
+                        && page.basic_rectangle_triple.is_none(), "{format:?}/{expected}/{case}");
+                    assert_eq!(rejected.encode(format).unwrap(), unchanged);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_frame_hits_follow_the_clockwise_page_rotation() {
+        let frame = Rect { x: -50.0, y: -10.0, width: 100.0, height: 20.0 };
+        let rotated = |rotation| crate::PageRotatedTextBox {
+            owner: BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control: 0 },
+            frame, rotation, bounds: frame, story_paragraphs: Some(1), story_runs: None,
+        };
+        // Clockwise on a y-down page turns the right end of a horizontal bar downward.
+        assert!(rotated(45.0).hits(30.0, 30.0) && !rotated(45.0).hits(30.0, -30.0));
+        assert!(rotated(-45.0).hits(30.0, -30.0) && !rotated(-45.0).hits(30.0, 30.0));
+        assert!(rotated(90.0).hits(0.0, 40.0) && !rotated(90.0).hits(40.0, 0.0));
+        assert!(rotated(0.0).hits(40.0, 0.0) && !rotated(0.0).hits(0.0, 40.0));
+    }
+
+    #[test]
+    fn rotated_direct_text_box_is_projected_apart_from_unrotated_boxes_in_both_formats() {
+        use crate::PageRange;
+        for (format, bytes) in [
+            (DocumentFormat::Hwp, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let plain = open_document(bytes).unwrap();
+            let page = plain.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            let [item] = page.text_boxes.as_slice() else { panic!("{format:?}: one text box") };
+            assert!(page.rotated_text_boxes.is_empty(), "{format:?}");
+            let owner = item.owner;
+            let rotate = |angle, paragraphs: usize, flip: bool| {
+                let mut document = open_document(bytes).unwrap();
+                let mut model = document.inner.core.document().clone();
+                let controls = &mut model.sections[owner.anchor.section].paragraphs[owner.anchor.paragraph].controls;
+                let Control::Shape(shape) = &mut controls[owner.control] else { unreachable!() };
+                let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                rectangle.drawing.shape_attr.rotation_angle = angle;
+                rectangle.drawing.shape_attr.horz_flip = flip;
+                let story = rectangle.drawing.text_box.as_mut().unwrap();
+                let first = story.paragraphs[0].clone();
+                story.paragraphs = vec![first; paragraphs];
+                document.inner.core.set_document(model);
+                document.layout(PageRange(0..1)).unwrap().pages.remove(0)
+            };
+            for paragraphs in [1, 2, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
+                let page = rotate(15, paragraphs, false);
+                assert!(page.text_boxes.iter().all(|item| item.owner != owner), "{format:?}/{paragraphs}: kept out of text_boxes");
+                let [rotated] = page.rotated_text_boxes.as_slice() else { panic!("{format:?}/{paragraphs}: one rotated box") };
+                assert_eq!(rotated.owner, owner);
+                assert!(rotated.rotation != 0.0 && rotated.story_paragraphs == Some(paragraphs), "{format:?} {rotated:?}");
+                let center = (rotated.frame.x + rotated.frame.width / 2.0, rotated.frame.y + rotated.frame.height / 2.0);
+                assert!(rotated.hits(center.0, center.1), "{format:?}");
+                assert!(!rotated.hits(rotated.bounds.x - 1.0, rotated.bounds.y - 1.0), "{format:?}");
+            }
+            assert!(rotate(15, MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, false).rotated_text_boxes.iter()
+                .all(|rotated| rotated.story_paragraphs.is_none()), "{format:?}");
+            assert!(rotate(15, 1, true).rotated_text_boxes.is_empty(), "{format:?}: flipped boxes stay out");
+            assert!(rotate(0, 2, false).rotated_text_boxes.is_empty(), "{format:?}");
+            assert_eq!(open_document(bytes).unwrap().encode(format).unwrap(), plain.encode(format).unwrap());
+        }
+    }
+
+    #[test]
+    fn captioned_text_box_story_reports_only_its_own_paragraph_count_in_both_formats() {
+        use crate::PageRange;
+        for (format, bytes) in [
+            (DocumentFormat::Hwp, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let plain = open_document(bytes).unwrap();
+            let [item] = plain.layout(PageRange(0..1)).unwrap().pages.remove(0).text_boxes.try_into().unwrap();
+            assert!(item.restorable_selection && item.captioned_story_paragraphs.is_none(), "{format:?}");
+            let owner = item.owner;
+            let edited = |paragraphs: usize, caption: bool, rotation: i16| {
+                let mut document = open_document(bytes).unwrap();
+                let mut model = document.inner.core.document().clone();
+                let controls = &mut model.sections[owner.anchor.section].paragraphs[owner.anchor.paragraph].controls;
+                let Control::Shape(shape) = &mut controls[owner.control] else { unreachable!() };
+                let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                let story = rectangle.drawing.text_box.as_mut().unwrap();
+                let first = story.paragraphs[0].clone();
+                story.paragraphs = vec![first; paragraphs];
+                if caption {
+                    rectangle.drawing.caption = Some(Default::default());
+                }
+                rectangle.drawing.shape_attr.rotation_angle = rotation as _;
+                document.inner.core.set_document(model);
+                let page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                page.text_boxes.into_iter().find(|item| item.owner == owner)
+            };
+            for paragraphs in [1, 2, 3, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
+                let captioned = edited(paragraphs, true, 0).unwrap_or_else(|| panic!("{format:?}/{paragraphs}: captioned box"));
+                assert_eq!(captioned.captioned_story_paragraphs, Some(paragraphs), "{format:?}");
+                assert!(!captioned.restorable_selection && !captioned.restorable_second_paragraph
+                    && !captioned.restorable_middle_paragraph && captioned.restorable_plain_paragraph_count.is_none(),
+                    "{format:?}/{paragraphs}: plain flags stay for uncaptioned boxes");
+                let uncaptioned = edited(paragraphs, false, 0).unwrap();
+                assert!(uncaptioned.captioned_story_paragraphs.is_none(), "{format:?}/{paragraphs}");
+            }
+            for (paragraphs, rotation) in [(MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, 0)] {
+                let item = edited(paragraphs, true, rotation);
+                assert!(item.is_none_or(|item| item.captioned_story_paragraphs.is_none()), "{format:?}/{paragraphs}");
+            }
+            // A rotated captioned box is not projected as a selectable text box at all.
+            assert!(edited(2, true, 30).is_none_or(|item| item.captioned_story_paragraphs.is_none()), "{format:?}");
+            assert_eq!(open_document(bytes).unwrap().encode(format).unwrap(), plain.encode(format).unwrap());
         }
     }
 

@@ -17,7 +17,7 @@ mod inventory;
 pub use inventory::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 
 const UNSUPPORTED: HeaderFooterError = HeaderFooterError::UnsupportedContent;
-const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 1..=4;
+const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl EngineDocument {
     pub(crate) fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
@@ -142,6 +142,12 @@ fn fits_text_budget(rows: &[&str]) -> bool {
 }
 
 fn story_paragraphs(section: &Section, address: HeaderFooterAddress) -> Option<&[Paragraph]> {
+    story_paragraphs_within(section, address, FORM_PARAGRAPH_COUNT)
+}
+
+fn story_paragraphs_within(
+    section: &Section, address: HeaderFooterAddress, counts: std::ops::RangeInclusive<usize>,
+) -> Option<&[Paragraph]> {
     let host = section.paragraphs.get(address.anchor.paragraph)?;
     if host.ctrl_data_records.get(address.control).is_some_and(Option::is_some) { return None; }
     let marker = page_marker(address.pages);
@@ -155,9 +161,31 @@ fn story_paragraphs(section: &Section, address: HeaderFooterAddress) -> Option<&
             && footer.list_attr == 0 && footer.text_ref == 0 && footer.num_ref == 0 => &footer.paragraphs,
         _ => return None,
     };
-    if !FORM_PARAGRAPH_COUNT.contains(&paragraphs.len()) { return None; }
+    if !counts.contains(&paragraphs.len()) { return None; }
     let rows: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
     fits_text_budget(&rows).then_some(paragraphs.as_slice())
+}
+
+/// Paragraph counts of the read-only story view, as for text box stories.
+const VIEW_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 2..=16;
+
+impl EngineDocument {
+    /// Reads two to eight fully rendered single-line plain paragraphs of the
+    /// page's header or footer. Same checks as the editable form, read-only.
+    pub(crate) fn header_footer_view(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        if self.page_header_footer(page, address.kind, true).ok().flatten()? != address {
+            return None;
+        }
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section)?;
+        if !supports_form_section(document, section) { return None; }
+        let paragraphs = story_paragraphs_within(section, address, VIEW_PARAGRAPH_COUNT)?;
+        let rows: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        let style_fingerprints = paragraphs.iter().map(|paragraph| form_style(paragraph, &document.doc_info))
+            .collect::<Option<Vec<_>>>()?;
+        if !covered_pages(&self.core, address, &rows)?.contains(&page) { return None; }
+        Some(HeaderFooterForm { text: rows.join("\r\n"), style_fingerprints })
+    }
 }
 
 fn supports_form_section(document: &super::EngineModel, section: &Section) -> bool {

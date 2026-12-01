@@ -196,14 +196,13 @@ fn body_run_span(run: &TextRunNode, source: &str, span: Range<usize>) -> Option<
 }
 
 pub(super) fn owned_direct_story_runs(
-    core: &DocumentCore, rectangle: &RenderNode, page: u32, textbox: crate::PageTextBox,
+    core: &DocumentCore, rectangle: &RenderNode, page: u32, owner: crate::BodyObjectAddress, outer: crate::Rect,
     first: usize, projected: &[PageTextRun],
 ) -> Option<crate::TextBoxStoryRuns> {
     use ::rhwp::model::shape::ShapeObject;
     if projected.is_empty() {
         return None;
     }
-    let owner = textbox.owner;
     let host = body_paragraph(core, owner.anchor)?;
     let Control::Shape(shape) = host.controls.get(owner.control)? else { return None };
     let ShapeObject::Rectangle(model) = shape.as_ref() else { return None };
@@ -235,7 +234,6 @@ pub(super) fn owned_direct_story_runs(
         let bounds = fragment.bounds;
         // Reconstructing the intersection's width/height subtracts the origin
         // from a rounded edge. Compare the original edges instead.
-        let outer = textbox.bounds;
         let (right, bottom) = (bounds.x + bounds.width, bounds.y + bounds.height);
         let (outer_right, outer_bottom) = (outer.x + outer.width, outer.y + outer.height);
         if fragment.run != index || bounds != run.bounds || fragment.utf16.start != 0

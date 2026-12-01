@@ -55,14 +55,23 @@ pub(super) fn approve_calculation(
 }
 
 pub(super) fn approve_formula_fill(
-    owner: HWND, output: FormulaFillOutput, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
+    owner: HWND, output: FormulaFillOutput,
+    evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
 ) -> Result<Option<CalculationApproval>> {
     let (title, result_label) = match output {
         FormulaFillOutput::StoredFormula => ("수식 채우기", "적용할 수식"),
         FormulaFillOutput::PlainValue => ("계산값 채우기", "적용할 계산값"),
     };
-    approve_formula(owner, title, "첫 셀의 수식 입력   예: =A1+$A$1", result_label, false,
-        &|formula, _| evaluate(formula), None, None, None)
+    approve_formula(owner, title, "첫 셀의 수식 입력   예: =A1+$A$1", result_label,
+        true, evaluate, None, None, None)
+}
+
+pub(super) fn approve_stored_formula_edit(
+    owner: HWND, initial: &str,
+    evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
+) -> Result<Option<CalculationApproval>> {
+    approve_formula(owner, "왼쪽 저장 수식과 표시 형식 편집", "직접 참조 수식   예: =AVERAGE(A1:A2)",
+        "저장값 → 결과", true, evaluate, None, Some(initial), None)
 }
 
 fn approve_formula(

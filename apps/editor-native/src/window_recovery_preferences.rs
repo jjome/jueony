@@ -1,19 +1,13 @@
-use super::{HWND, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState};
+use super::{HWND, ProfileArea, ProfileDirectory, WindowState};
 use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 
 #[path = "recovery_preferences_dialog.rs"]
 mod dialog;
 
-fn load(profile: &ProfileDirectory) -> Result<AutoRecoverySchedule, Box<dyn std::error::Error>> {
-    let Some(directory) = profile.existing()? else { return Ok(AutoRecoverySchedule::DEFAULT); };
-    let store = ViewPreferencesStore::open(&directory)?;
-    Ok(store.load_auto_recovery_setting()?.schedule())
-}
-
 impl WindowState {
     pub(super) fn load_auto_recovery_settings(&self, hwnd: HWND, recovery: &ProfileDirectory) {
         let profile = recovery.with_area(ProfileArea::ViewPreferences);
-        match load(&profile) {
+        match crate::preference_session::auto_recovery_schedule(&profile) {
             Ok(schedule) => self.auto_recovery_schedule.set(schedule),
             Err(_) => {
                 self.auto_recovery_schedule.set(AutoRecoverySchedule::DEFAULT.paused());
@@ -33,8 +27,8 @@ impl WindowState {
         let profile = self.auto_recovery_profile();
         let opened = || -> Result<_, Box<dyn std::error::Error>> {
             let directory = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?.ensure()?;
-            let store = ViewPreferencesStore::open(&directory)?;
-            let expected = store.load_auto_recovery_setting()?;
+            let store = crate::preference_session::at(&directory)?;
+            let expected = store.load_auto_recovery_setting_for_edit()?;
             Ok((directory, store, expected))
         };
         let Ok((directory, store, expected)) = opened() else {
@@ -42,7 +36,7 @@ impl WindowState {
             return self.set_notice(hwnd, "자동 복구 설정을 읽을 수 없어 새 자동 저장을 중지했습니다.");
         };
 
-        let schedule = match dialog::choose(hwnd, expected.schedule()) {
+        let schedule = match dialog::choose(hwnd, expected.schedule(), expected.needs_repair()) {
             Ok(Some(schedule)) => schedule,
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "자동 복구 설정 창을 열 수 없습니다."),
@@ -64,6 +58,7 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+    use jueony_editor_native::view_preferences::ViewPreferencesStore;
     use crate::profile_directory::MACRO_TEST_PROFILE;
     use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
     use jueony_editor_native::{DraftRecovery, Paragraph};
@@ -85,6 +80,7 @@ mod tests {
         checked: bool,
         accept: bool,
         schedule: Option<AutoRecoverySchedule>,
+        reset: bool,
         deadline: Instant,
     }
 
@@ -94,10 +90,10 @@ mod tests {
     }
 
     fn toggle_dialog(window: &Window, checked: bool, accept: bool) {
-        drive_settings(window, checked, accept, None);
+        drive_settings(window, checked, accept, None, false);
     }
 
-    fn drive_settings(window: &Window, checked: bool, accept: bool, schedule: Option<AutoRecoverySchedule>) {
+    fn drive_settings(window: &Window, checked: bool, accept: bool, schedule: Option<AutoRecoverySchedule>, reset: bool) {
         let (hwnd, state) = (window.hwnd, &window.state);
         let tab = state.active_document_tab();
         let version = state.preview.borrow().document_version();
@@ -105,7 +101,7 @@ mod tests {
             let _ = SetActiveWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
         }
-        TOGGLE.set(Some(Toggle { checked, accept, schedule, deadline: Instant::now() + Duration::from_secs(6) }));
+        TOGGLE.set(Some(Toggle { checked, accept, schedule, reset, deadline: Instant::now() + Duration::from_secs(6) }));
         KEYBOARD_RESULT.set(None);
         let timer = unsafe { SetTimer(Some(hwnd), 0x62c, 25, Some(drive_toggle)) };
         assert_ne!(timer, 0);
@@ -154,7 +150,9 @@ mod tests {
         if checked() != isize::from(u8::from(toggle.checked)) {
             return Err(format!("initial checkbox value is {}", checked()));
         }
-        let wanted = toggle.schedule.map_or(!toggle.checked, AutoRecoverySchedule::enabled);
+        let wanted = if toggle.reset { toggle.checked } else {
+            toggle.schedule.map_or(!toggle.checked, AutoRecoverySchedule::enabled)
+        };
         if wanted != toggle.checked {
             for message in [WM_KEYDOWN, WM_KEYUP] {
                 if !dialog_key(popup, check, message, VK_SPACE.0) {
@@ -181,7 +179,7 @@ mod tests {
             }
         }
         let mut focused = check;
-        let through = [dialog::PERIODIC, dialog::MINUTES, dialog::IDLE, dialog::SECONDS, IDOK.0];
+        let through = [dialog::PERIODIC, dialog::MINUTES, dialog::IDLE, dialog::SECONDS, dialog::RESET, IDOK.0];
         for id in through.into_iter().chain((!toggle.accept).then_some(IDCANCEL.0)) {
             let next = control(id)?;
             let predicted = unsafe { GetNextDlgTabItem(popup, Some(focused), false) }
@@ -195,6 +193,25 @@ mod tests {
                 return Err(format!("Tab from {} to {id} was consumed={consumed}, focus={}", control_id(focused), control_id(actual)));
             }
             focused = next;
+            if toggle.reset && id == dialog::RESET {
+                if window_text(focused) != "기본값 복원" {
+                    return Err("the reset action label differs".into());
+                }
+                for message in [WM_KEYDOWN, WM_KEYUP] {
+                    if !dialog_key(popup, focused, message, VK_SPACE.0) {
+                        unsafe { SendMessageW(focused, message, Some(WPARAM(usize::from(VK_SPACE.0))), Some(key_flags(message))); }
+                    }
+                }
+                let button_checked = |id| {
+                    let button = control(id)?;
+                    Ok::<_, String>(unsafe { SendMessageW(button, BM_GETCHECK, None, None) }.0)
+                };
+                if checked() != 1 || button_checked(dialog::PERIODIC)? != 0 || button_checked(dialog::IDLE)? != 1
+                    || window_text(control(dialog::SECONDS)?) != AutoRecoverySchedule::NATIVE_IDLE_SECONDS.to_string()
+                {
+                    return Err("reset did not stage the native defaults".into());
+                }
+            }
         }
         if let Some(schedule) = toggle.schedule.filter(|_| toggle.accept) {
             let status = control(dialog::STATUS)?;
@@ -332,7 +349,7 @@ mod tests {
             assert_eq!(read(new), "다");
 
             let schedule = AutoRecoverySchedule::new(true, Some(1), Some(10)).unwrap();
-            drive_settings(&window, true, true, Some(schedule));
+            drive_settings(&window, true, true, Some(schedule), false);
             assert_eq!(state.auto_recovery_schedule.get(), schedule);
             assert_eq!(store.load_auto_recovery_setting().unwrap().schedule(), schedule);
             let pending = publication + Duration::from_secs(10);
@@ -374,6 +391,17 @@ mod tests {
             restarted.state.load_view_profile(profile.clone());
             restarted.state.start_recovery_timer(restarted.hwnd, location);
             assert_eq!(restarted.state.auto_recovery_schedule.get(), schedule);
+            unsafe { let _ = ShowWindow(restarted.hwnd, SW_SHOWNOACTIVATE); }
+            restarted.draw_initial_frame().unwrap();
+            let setting_file = profile.ensure().unwrap().join("auto-recovery.json");
+            let custom_bytes = std::fs::read(&setting_file).unwrap();
+            drive_settings(&restarted, true, false, None, true);
+            assert_eq!(restarted.state.auto_recovery_schedule.get(), schedule);
+            assert_eq!(std::fs::read(&setting_file).unwrap(), custom_bytes);
+            drive_settings(&restarted, true, true, None, true);
+            assert_eq!(restarted.state.auto_recovery_schedule.get(), AutoRecoverySchedule::DEFAULT);
+            assert_eq!(store.load_auto_recovery_setting().unwrap().schedule(), AutoRecoverySchedule::DEFAULT);
+            assert_eq!(drafts.drafts().unwrap(), updated);
             drop(restarted);
             MACRO_TEST_PROFILE.set(None);
         });

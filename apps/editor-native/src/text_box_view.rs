@@ -3,6 +3,100 @@ use crate::BodyObjectAddress;
 
 const MAX_BYTES: u64 = 2048;
 const GROUP_TEXT_BOX_SELECTION: &str = "group-text-box.json";
+const NESTED_GROUP_TEXT_BOX_SELECTION: &str = "nested-group-text-box.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NestedGroupTextBoxView {
+    leaf: GroupTextBoxView,
+    parent: usize,
+}
+
+impl NestedGroupTextBoxView {
+    pub fn capture(fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::NestedGroupTextHit, text: &str, range: (usize, usize)) -> Option<Self> {
+        let [parent, child] = hit.children;
+        let direct = crate::DirectGroupTextHit { group: hit.group, child, utf16: hit.utf16.clone(), bounds: hit.bounds, root_bounds: None };
+        Some(Self { leaf: GroupTextBoxView::capture(fingerprint, generation, page, &direct, text, range)?, parent })
+    }
+
+    pub fn restore(self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::NestedGroupTextHit, text: &str) -> Option<(usize, usize)> {
+        let range = (self.leaf.view.anchor, self.leaf.view.focus);
+        (Self::capture(fingerprint, generation, page, hit, text, range)? == self).then_some(range)
+    }
+}
+const DIRECT_GROUP_FOCUS: &str = "direct-group-focus.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectGroupFocus {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    target: Option<DirectGroupFocusTarget>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectGroupFocusTarget {
+    address: [usize; 3],
+    child: usize,
+    point: [u64; 2],
+    bounds: [u64; 4],
+    range: [usize; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_bounds: Option<[u64; 4]>,
+}
+
+impl DirectGroupFocus {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        point: (f64, f64), hit: &crate::DirectGroupTextHit, root_selected: bool,
+    ) -> Option<Self> {
+        let (x, y) = point;
+        let r = hit.bounds;
+        if ![x, y, r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]
+            .into_iter().all(f64::is_finite)
+            || !(x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            || hit.utf16.is_empty()
+        {
+            return None;
+        }
+        let root_bounds = if root_selected {
+            let root = hit.root_bounds?;
+            if ![root.x, root.y, root.width, root.height, root.x + root.width, root.y + root.height]
+                .into_iter().all(f64::is_finite)
+                || root.width <= 0.0 || root.height <= 0.0 || r.x < root.x || r.y < root.y
+                || r.x + r.width > root.x + root.width || r.y + r.height > root.y + root.height
+            { return None; }
+            Some([root.x, root.y, root.width, root.height].map(f64::to_bits))
+        } else { None };
+        Some(Self {
+            fingerprint, generation,
+            target: Some(DirectGroupFocusTarget {
+                address: [hit.group.anchor.section, hit.group.anchor.index, hit.group.control],
+                child: hit.child, point: [x, y].map(f64::to_bits),
+                bounds: [r.x, r.y, r.width, r.height].map(f64::to_bits),
+                range: [hit.utf16.start, hit.utf16.end],
+                root_bounds,
+            }),
+        })
+    }
+
+    pub fn cleared(fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration) -> Self {
+        Self { fingerprint, generation, target: None }
+    }
+
+    pub fn has_target(self) -> bool { self.target.is_some() }
+
+    pub fn selects_root(self) -> bool { self.target.is_some_and(|target| target.root_bounds.is_some()) }
+
+    pub fn point(self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration) -> Option<(f64, f64)> {
+        if self.fingerprint != fingerprint || self.generation != generation { return None; }
+        let [x, y] = self.target?.point.map(f64::from_bits);
+        (x.is_finite() && y.is_finite()).then_some((x, y))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +136,33 @@ impl GroupTextBoxView {
 }
 
 impl ViewPreferencesStore {
+    pub fn load_nested_group_text_box_view(&self) -> Result<footnote_view::ScopedSelectionSnapshot<NestedGroupTextBoxView>, ViewPreferencesError> {
+        self.load_scoped_selection(NESTED_GROUP_TEXT_BOX_SELECTION, |selection: &NestedGroupTextBoxView| {
+            selection.leaf.view.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_nested_group_text_box_view(
+        &self, expected: &footnote_view::ScopedSelectionSnapshot<NestedGroupTextBoxView>, selection: NestedGroupTextBoxView,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.leaf.view.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(NESTED_GROUP_TEXT_BOX_SELECTION, expected, selection)
+    }
+    pub fn load_direct_group_focus(&self) -> Result<footnote_view::ScopedSelectionSnapshot<DirectGroupFocus>, ViewPreferencesError> {
+        self.load_scoped_selection(DIRECT_GROUP_FOCUS, |selection: &DirectGroupFocus| {
+            selection.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_direct_group_focus(
+        &self, expected: &footnote_view::ScopedSelectionSnapshot<DirectGroupFocus>, selection: DirectGroupFocus,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() { return Err(ViewPreferencesError::Conflict); }
+        self.save_scoped_selection(DIRECT_GROUP_FOCUS, expected, selection)
+    }
+
     pub fn load_group_text_box_view(&self) -> Result<footnote_view::ScopedSelectionSnapshot<GroupTextBoxView>, ViewPreferencesError> {
         self.load_scoped_selection(GROUP_TEXT_BOX_SELECTION, |selection: &GroupTextBoxView| {
             selection.view.fingerprint.scope == self.cell_scope()
@@ -71,29 +192,45 @@ pub struct TextBoxView {
 }
 
 impl TextBoxView {
-    /// Validates a directed selection in the read-only two- or three-paragraph projection.
+    /// The most paragraphs of a direct text box story that the read-only view and a saved range cover.
+    pub const MAX_STORY_PARAGRAPHS: usize = 16;
+
+    /// Validates a directed selection in the read-only two- to eight-paragraph projection.
     pub fn paragraph_range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        Self::range_is_valid_within(text, range, 8)
+    }
+
+    /// Validates a directed selection in a direct text box story of two to sixteen paragraphs.
+    pub fn story_range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        Self::range_is_valid_within(text, range, Self::MAX_STORY_PARAGRAPHS)
+    }
+
+    fn range_is_valid_within(text: &str, range: (usize, usize), limit: usize) -> bool {
         let (anchor, focus) = range;
         if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
             return false;
         }
-        let Some((first, tail)) = text.split_once("\r\n") else { return false };
-        let first_break = first.len() + 1;
-        if anchor == first_break || focus == first_break {
-            return false;
+        let mut paragraphs = text.split("\r\n");
+        let Some(first) = paragraphs.next() else { return false };
+        let mut last = first;
+        let mut count = 1;
+        let mut end = first.len();
+        for paragraph in paragraphs {
+            // The byte between CR and LF does not belong to either paragraph.
+            if count == limit || anchor == end + 1 || focus == end + 1 {
+                return false;
+            }
+            count += 1;
+            end += 2 + paragraph.len();
+            last = paragraph;
         }
-        let Some((second, third)) = tail.split_once("\r\n") else {
-            return true;
-        };
-        let second_break = first.len() + 2 + second.len() + 1;
-        !first.is_empty() && !third.is_empty() && !third.contains("\r\n")
-            && anchor != second_break && focus != second_break
+        count == 2 || (count >= 3 && !first.is_empty() && !last.is_empty())
     }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),
     ) -> Option<Self> {
         if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
-            || (text.contains("\r\n") && !Self::paragraph_range_is_valid(text, range))
+            || (text.contains("\r\n") && !Self::story_range_is_valid(text, range))
         {
             return None;
         }
@@ -267,6 +404,51 @@ mod tests {
         assert_eq!(saved.restore(changed, owner, three), None);
         assert_eq!(std::fs::read(path).unwrap(), b"changed");
         assert!(store.load_text_box_view().unwrap().selection.is_none());
+    }
+
+    #[test]
+    fn n014_story_range_covers_nine_to_sixteen_paragraphs_and_keeps_the_eight_paragraph_rule() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "긴 글상자" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let path = root.path().join("long-story.hwpx");
+        std::fs::write(&path, b"original").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(b"original").unwrap();
+        let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 };
+        let story = |count: usize| (1..=count).map(|index| format!("문단😀{index}")).collect::<Vec<_>>().join("\r\n");
+
+        for count in [9, 12, TextBoxView::MAX_STORY_PARAGRAPHS] {
+            let text = story(count);
+            let last = text.rfind("\r\n").unwrap() + 2;
+            let reverse = (last + "문단😀".len(), "문단".len());
+            assert!(TextBoxView::story_range_is_valid(&text, reverse), "{count}");
+            // Header, footer and footnote views keep their own eight-paragraph ceiling.
+            assert!(!TextBoxView::paragraph_range_is_valid(&text, reverse), "{count}");
+            let view = TextBoxView::capture(fingerprint, owner, &text, reverse).unwrap();
+            assert_eq!(view.restore(fingerprint, owner, &text), Some(reverse), "{count}");
+            assert_eq!(view.restore(fingerprint, owner, &story(count - 1)), None, "{count}");
+            assert_eq!(view.restore(fingerprint, BodyObjectAddress { control: 3, ..owner }, &text), None, "{count}");
+            // The byte between CR and LF and a split scalar are not positions in any paragraph.
+            for invalid in [(last - 1, 0), (0, last - 1), ("문단".len() + 1, 0)] {
+                assert!(!TextBoxView::story_range_is_valid(&text, invalid), "{count} {invalid:?}");
+                assert!(TextBoxView::capture(fingerprint, owner, &text, invalid).is_none(), "{count} {invalid:?}");
+            }
+        }
+        let eight = story(8);
+        assert!(TextBoxView::paragraph_range_is_valid(&eight, (0, eight.len())));
+        assert!(TextBoxView::story_range_is_valid(&eight, (0, eight.len())));
+        let seventeen = story(TextBoxView::MAX_STORY_PARAGRAPHS + 1);
+        assert!(!TextBoxView::story_range_is_valid(&seventeen, (0, 0)));
+        assert!(TextBoxView::capture(fingerprint, owner, &seventeen, (0, 0)).is_none());
+        for empty_edge in [format!("\r\n{}", story(9)), format!("{}\r\n", story(9))] {
+            assert!(!TextBoxView::story_range_is_valid(&empty_edge, (0, 0)));
+        }
+        let blank_middle = format!("{}\r\n\r\n{}", story(4), story(5));
+        let caret = story(4).len() + 2;
+        assert!(TextBoxView::story_range_is_valid(&blank_middle, (caret, caret)));
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
     }
 
     #[test]

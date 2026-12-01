@@ -1,5 +1,6 @@
 mod activity_record;
 pub use activity_record::{ActivityEditOutcome, ActivityEnd, ActivityRecord, ActivityRecordReview, ActivityRecordScope, ActivityRunId, ActivityUsage, ApprovedActivityRecord};
+pub use activity_record::{AgentRunActivity, AgentRunActivityReview, ApprovedAgentRunActivity};
 mod linked_folders;
 mod linked_observer;
 pub use linked_observer::{LinkedFolderObserver, LinkedFolderChangeHint};
@@ -8,11 +9,15 @@ pub use linked_file::{LinkedFileId, LinkedReferenceFile};
 pub(crate) use linked_folders::CheckedDirectory;
 mod model;
 mod legacy_import;
+pub use legacy_import::{LegacyTabDocument, LegacyWorkspaceDocuments};
+mod open_tabs;
+pub use open_tabs::{MAX_OPEN_TABS, OpenTabList, OpenTabStore, OpenTabsError};
 mod store;
 pub(crate) use store::read_legacy_source;
 mod style_gallery_preview;
 pub(crate) use style_gallery_preview::{hold_portable_styles, PortableStyleScope};
-pub use style_gallery_preview::{read_portable_paragraph_pair, read_portable_paragraph_styles, read_portable_styles, StyleGalleryPreview, StyleGalleryPreviewError};
+pub(crate) use style_gallery_preview::{stored_portable_shapes, GalleryShortcutDefinition, PortableShapes};
+pub use style_gallery_preview::{read_portable_paragraph_pair, read_portable_paragraph_styles, read_portable_styles, PortableStyleImportReview, StyleGalleryPreview, StyleGalleryPreviewError};
 
 pub use linked_folders::{
     FolderEntry, FolderEntryKind, FolderId, FolderListing, FolderRelativePath, LinkedFolder,

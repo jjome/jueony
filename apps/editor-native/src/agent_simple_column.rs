@@ -7,6 +7,35 @@ pub(crate) struct SimpleColumnReview {
     owner: SplitPrimaryTarget,
     column: u16,
     merged_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
+    /// The selected unmerged cell belongs to a table with merged cells elsewhere.
+    span_grid: bool,
+    /// The structure list rows, recorded while the selected cell is known.
+    units: Vec<crate::review_structure::StructureUnit>,
+}
+
+/// Whether the selection is an unmerged cell of a table that shows merged cells on the selected page.
+pub(super) fn span_grid_owner(editor: &Jueony, selection: Selection) -> Result<bool, AgentEditError> {
+    let Selection { version, page, cell, .. } = selection;
+    let end = page.checked_add(1).ok_or(AgentEditError::InvalidRange)?;
+    let layout = editor.page_layout(version, page..end).map_err(document_error)?;
+    let [shown] = layout.pages.as_slice() else { return Ok(false) };
+    Ok(cell.paragraph == 0 && shown.merged_cells.iter().any(|region| region.table == cell.table)
+        && shown.table_cells.iter().any(|region| {
+            (region.table, region.row, region.column) == (cell.table, cell.row, cell.column)
+        }))
+}
+
+/// Inserts the blank column right of `column`, through the merged grid edit when the table has spans.
+fn insert_right(
+    editor: &mut Jueony, version: DocumentVersion, table: jueony_editor_native::TableAddress, column: u16, span_grid: bool,
+) -> Result<DocumentVersion, AgentEditError> {
+    if span_grid {
+        let index = column.checked_add(1).ok_or(AgentEditError::InvalidRange)?;
+        return editor.edit_merged_table_grid(version, table, jueony_editor_native::MergedTableEdit::InsertColumn { index })
+            .map(|(version, _)| version).map_err(document_error);
+    }
+    editor.insert_table_column(version, table, column, TableColumnSide::Right)
+        .map(|receipt| receipt.version).map_err(document_error)
 }
 
 impl SimpleColumnReview {
@@ -26,20 +55,35 @@ impl SimpleColumnReview {
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
-        if merged_source.is_none() {
-            require_flat_column_owner(editor, selection)?;
-        }
-        preflight_column(editor, selection, verify_copy)?;
-        let review = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after: format!("선택 열 바로 오른쪽에 빈 열 하나 삽입 ({}열)", u32::from(column) + 2),
-            changed: 1,
+        let span_grid = match merged_source {
+            Some(_) => false,
+            None => match require_flat_column_owner(editor, selection) {
+                Ok(()) => false,
+                Err(AgentEditError::ProtectedRange) if span_grid_owner(editor, selection)? => true,
+                Err(error) => return Err(error),
+            },
         };
-        let review_token = Self { owner, column, merged_source };
+        preflight_column(editor, selection, span_grid, verify_copy)?;
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let inserted = format!("선택 열 바로 오른쪽에 빈 열 하나 삽입 ({}열)", u32::from(column) + 2);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::insert(StructureKind::Table, &location, &inserted)).sides(&location, &inserted);
+        if span_grid {
+            text.sides("", "\r\n병합 셀 구조 유지 · 삽입 위치를 지나는 가로 병합은 한 열 넓어짐");
+        }
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        let review_token = Self { owner, column, merged_source, span_grid, units: text.units };
         if review_token.merged_source.is_some() {
             review_token.verify(editor, selection)?;
         }
         Ok((review_token, review))
+    }
+
+    /// The inserted column, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
@@ -56,8 +100,7 @@ impl SimpleColumnReview {
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         self.verify(editor, selection)?;
-        editor.insert_table_column(selection.version, selection.cell.table, self.column, TableColumnSide::Right)
-            .map(|receipt| receipt.version).map_err(document_error)
+        insert_right(editor, selection.version, selection.cell.table, self.column, self.span_grid)
     }
 }
 
@@ -75,13 +118,12 @@ fn merged_source(
 }
 
 fn preflight_column(
-    editor: &Jueony, selection: Selection,
+    editor: &Jueony, selection: Selection, span_grid: bool,
     verify: impl Fn(&Jueony, DocumentVersion, &Jueony, DocumentVersion) -> Result<(), AgentEditError>,
 ) -> Result<(), AgentEditError> {
     let Selection { version, cell, format, .. } = selection;
     preflight_document(editor, version, format, |copy, version| {
-        copy.insert_table_column(version, cell.table, cell.column, TableColumnSide::Right)
-            .map(|receipt| receipt.version).map_err(document_error)
+        insert_right(copy, version, cell.table, cell.column, span_grid)
     }, |copy, version, path| {
         copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
     }, verify)
@@ -143,7 +185,7 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     let selection = Selection { version, page: 0, cell: cell(0, 0), format };
     assert!(matches!(SimpleColumnReview::prepare(&editor, selection), Err(AgentEditError::ProtectedRange)));
     let comparisons = std::cell::Cell::new(0);
-    let result = preflight_column(&editor, selection, |left, v, right, reopened| {
+    let result = preflight_column(&editor, selection, false, |left, v, right, reopened| {
         comparisons.set(comparisons.get() + 1);
         verify_copy(left, v, right, reopened)
     });

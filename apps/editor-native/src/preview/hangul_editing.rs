@@ -1,0 +1,236 @@
+//! 한글 단축키로 여는 본문 편집 (N021 2차): 단 나누기, 보통 모양, 빠른 내어쓰기, 커서 위치 이력의 캐럿 이동.
+
+use super::*;
+
+/// 문단 거리 단위(1/14400 인치)와 DIP(1/96 인치)의 비.
+const UNITS_PER_DIP: f64 = 150.0;
+const MEASURE_LIMIT: i32 = 999 * 200;
+/// 그림 크기의 아래·위 한계(1mm·1m, HWP 단위).
+const PICTURE_NUDGE_MIN: u32 = 283;
+const PICTURE_NUDGE_MAX: u32 = 283_465;
+
+impl Preview {
+    pub(crate) fn can_insert_column_break(&self) -> bool {
+        self.page_break_position().is_ok_and(|(version, at)| self.editor.can_insert_column_break(version, at))
+    }
+
+    /// 다단 구역에서 캐럿 뒤를 다음 단으로 보낸다(Ctrl+Shift+Enter).
+    pub(crate) fn insert_column_break(&mut self) -> bool {
+        let Ok((version, at)) = self.page_break_position() else {
+            self.show_notice("단을 나눌 본문 위치에 캐럿을 놓으세요.");
+            return false;
+        };
+        if !self.editor.can_insert_column_break(version, at) {
+            self.show_notice("다단으로 설정한 구역의 본문에서만 단을 나눌 수 있습니다.");
+            return false;
+        }
+        let result = self.editor.insert_column_break(version, at);
+        let changed = result.is_ok();
+        if changed {
+            self.cancel_pending_input();
+        }
+        self.apply_edit(result);
+        changed
+    }
+
+    /// 다단 설정 나누기(Ctrl+Alt+Enter)의 대상 캐럿과 그 자리 단 영역의 단 수·간격.
+    /// 같은 너비 단이 아닌 영역은 단 수를 읽을 수 없어 한 단으로 제안한다.
+    pub(crate) fn multi_column_break_target(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), (u8, PageLength)), DocumentError> {
+        let (version, at) = self.page_break_position()?;
+        if !self.editor.can_insert_multi_column_break(version, at) {
+            return Err(DocumentError::Unsupported);
+        }
+        let columns = self.editor.region_columns_at(version, at.paragraph).unwrap_or((1, PageLength(0)));
+        Ok(((version, at), columns))
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self) -> bool {
+        self.multi_column_break_target().is_ok()
+    }
+
+    /// 단 수를 묻는 동안 캐럿·문서가 그대로였을 때만 캐럿 뒤를 새 단 영역으로 나눈다.
+    pub(crate) fn insert_captured_multi_column_break(
+        &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
+    ) -> bool {
+        if self.page_break_position().ok() != Some(target) {
+            self.show_notice("단 수를 고르는 동안 캐럿이나 문서가 바뀌어 다단 설정을 나누지 않았습니다.");
+            return false;
+        }
+        match self.editor.insert_multi_column_break(target.0, target.1, count, gap) {
+            Ok(receipt) => {
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(DocumentError::InvalidRange) => {
+                self.show_notice("단 수와 간격이 본문 폭에 맞지 않습니다.");
+                false
+            }
+            Err(error) => {
+                self.apply_edit(Err(error));
+                false
+            }
+        }
+    }
+
+    /// 선택한 한 문단 본문의 진하게·기울임·밑줄·취소선·첨자를 끈다(Alt+Shift+C).
+    pub(crate) fn set_plain_selected_character_shape(&mut self) {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
+            || self.has_picture_focus() || self.has_rectangle_focus() || self.equation_focus.is_some()
+            || self.text_box_focus.is_some() || self.merged_cell.is_some() || self.pending_high_surrogate.is_some()
+        {
+            return self.show_notice("보통 모양으로 바꿀 한 문단의 본문을 선택하세요.");
+        }
+        let bytes = match self.selected_bytes() {
+            Ok(Some(bytes)) => bytes,
+            _ => return self.show_notice("보통 모양으로 바꿀 한 문단의 본문을 선택하세요."),
+        };
+        let range = TextRange { paragraph: self.caret.paragraph, bytes };
+        match self.editor.set_plain_body_character_shape(self.version, range) {
+            Ok(version) if version != self.version => self.refresh_formatted_body(version),
+            Ok(_) => self.show_notice("선택 범위가 이미 보통 모양입니다."),
+            Err(_) => self.show_notice("선택 범위의 글자 모양을 보통 모양으로 바꿀 수 없습니다."),
+        }
+    }
+
+    pub(crate) fn can_quick_hanging_indent(&self) -> bool {
+        self.quick_hanging_indent_offset().is_some()
+    }
+
+    /// 첫 줄의 캐럿 위치를 기준으로 둘째 줄부터 내어 쓴다(Shift+Tab).
+    pub(crate) fn quick_hanging_indent(&mut self) {
+        let Some(offset) = self.quick_hanging_indent_offset() else {
+            return self.show_notice("문단 첫 줄에서 둘째 줄을 맞출 위치에 캐럿을 놓으세요.");
+        };
+        self.apply_body_paragraph_measure(
+            |geometry| {
+                // 첫 줄 시작은 그대로 두고 나머지 줄을 캐럿 위치로 옮긴다.
+                let first_line = geometry.margin_left.checked_add(geometry.indent.max(0)).ok_or(DocumentError::Unsupported)?;
+                if !(0..=MEASURE_LIMIT).contains(&first_line) || !(1..=MEASURE_LIMIT).contains(&offset) {
+                    return Err(DocumentError::Unsupported);
+                }
+                geometry.margin_left = first_line;
+                geometry.indent = -offset;
+                Ok(())
+            },
+            "현재 문단은 이미 그 위치에서 내어 쓰고 있습니다.",
+            "현재 문단의 내어쓰기를 바꿀 수 없습니다.",
+        );
+    }
+
+    /// 첫 줄의 시작과 캐럿 사이 거리(문단 거리 단위). 첫 줄이 아니거나 선택이 있으면 `None`.
+    fn quick_hanging_indent_offset(&self) -> Option<i32> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
+            || self.has_body_span() || self.has_picture_focus() || self.has_rectangle_focus()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
+            || self.pending_high_surrogate.is_some() || !matches!(self.selected_bytes(), Ok(None))
+            || self.caret.byte == 0
+        {
+            return None;
+        }
+        let start = self.editor.caret_rect(self.version, TextPosition { byte: 0, ..self.caret }).ok()?;
+        let caret = self.editor.caret_rect(self.version, self.caret).ok()?;
+        if start.page_index != caret.page_index || (start.y - caret.y).abs() > 0.5 || caret.x <= start.x {
+            return None;
+        }
+        let units = ((caret.x - start.x) * UNITS_PER_DIP).round();
+        (units >= 1.0 && units <= f64::from(MEASURE_LIMIT)).then_some(units as i32)
+    }
+
+    /// 커서 위치 이력의 본문 위치로 캐럿을 옮긴다. 옮긴 캐럿의 화면 위치를 돌려준다.
+    pub(crate) fn move_body_caret_to(&mut self, target: TextPosition) -> Option<BodyCaretRect> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_read_only_body_span()
+            || self.has_read_only_direct_objects() || self.pending_high_surrogate.is_some()
+        {
+            return None;
+        }
+        let text = self.editor.paragraph(self.version, target.paragraph).ok()?;
+        if !text.is_char_boundary(target.byte) {
+            return None;
+        }
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.block_selection = None;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
+    pub(crate) fn can_nudge_selected_picture(&self) -> bool {
+        self.picture_resize_for_edit().is_ok()
+    }
+
+    /// 선택한 글자처럼 놓인 PNG의 너비(`dx`)·높이(`dy`)를 HWP 단위만큼 바꾼다(Shift+화살표).
+    pub(crate) fn nudge_selected_picture(&mut self, dx: i32, dy: i32) -> Result<bool, DocumentError> {
+        let capture = self.picture_resize_for_edit()?;
+        let resize = |length: PageLength, delta: i32| -> Result<PageLength, DocumentError> {
+            let next = i64::from(length.0) + i64::from(delta);
+            if !(i64::from(PICTURE_NUDGE_MIN)..=i64::from(PICTURE_NUDGE_MAX)).contains(&next) {
+                return Err(DocumentError::Unsupported);
+            }
+            Ok(PageLength(next as u32))
+        };
+        let (width, height) = capture.size;
+        let size = (resize(width, dx)?, resize(height, dy)?);
+        self.apply_picture_resize(capture, size)
+    }
+
+    /// 고른 떠 있는 PNG. 글자처럼 놓인 그림·다른 쪽의 선택은 `None`.
+    fn selected_floating_picture(&self) -> Option<BodyObjectAddress> {
+        let (_, _, owner) = self.picture_focus?;
+        if self.selected_caption_owner() != Some(owner) {
+            return None;
+        }
+        self.editor.floating_png_placement(self.version, owner).ok().map(|_| owner)
+    }
+
+    /// 현재 개정에서 떠 있는 PNG 하나의 위치·순서·글 앞뒤 배치.
+    pub(crate) fn floating_png_placement(
+        &self, owner: BodyObjectAddress,
+    ) -> Result<jueony_editor_native::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.editor.floating_png_placement(self.version, owner)
+    }
+
+    pub(crate) fn can_edit_selected_floating_picture(&self) -> bool {
+        self.selected_floating_picture().is_some()
+    }
+
+    /// 고른 떠 있는 PNG를 옮기거나 순서·글 앞뒤 배치를 바꾼다(한글 개체 키). 선택은 유지한다.
+    pub(crate) fn edit_selected_floating_picture(
+        &mut self, edit: jueony_editor_native::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<bool, DocumentError> {
+        let owner = self.selected_floating_picture().ok_or(DocumentError::Unsupported)?;
+        let updated = self.editor.edit_floating_png(self.version, owner, edit)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        self.picture_focus = self.page()
+            .filter(|page| page.pictures.iter().any(|picture| picture.owner == Some(owner)))
+            .map(|page| (updated, page.index, owner));
+        Ok(true)
+    }
+
+    /// 커서 위치 이력이 기록할 현재 본문 캐럿. 표·개체·읽기 선택에서는 `None`.
+    pub(crate) fn body_caret_mark(&self) -> Option<(DocumentVersion, TextPosition)> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_read_only_body_span()
+            || self.has_read_only_direct_objects()
+        {
+            return None;
+        }
+        Some((self.version, self.caret))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MEASURE_LIMIT, UNITS_PER_DIP};
+
+    #[test]
+    fn n021_hanging_indent_units_follow_paragraph_distance_scale() {
+        // 1pt는 200단위, 1DIP는 0.75pt이다.
+        assert_eq!(UNITS_PER_DIP, 200.0 * 0.75);
+        assert_eq!(MEASURE_LIMIT, 199_800);
+    }
+}

@@ -20,6 +20,8 @@ use crate::FileError;
 
 const LEGACY_SCHEMA_VERSION: u32 = 1;
 const ACTIVITY_SCHEMA_VERSION: u32 = 2;
+/// Snapshots with recorded N031 agent runs. Earlier readers refuse them instead of misreading.
+const AGENT_RUN_SCHEMA_VERSION: u32 = 3;
 const SNAPSHOT_FILE: &str = "workspaces.json";
 const LOCK_FILE: &str = "workspaces.lock";
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -323,6 +325,54 @@ impl WorkspaceStore {
         })
     }
 
+    pub fn has_workspace_snapshot(&self) -> bool {
+        self.snapshot_bytes.is_some()
+    }
+
+    /// Adds reviewed legacy workspaces under new IDs, retaining the current active workspace.
+    pub fn add_previewed_legacy_workspaces(&mut self, source: &Path, sha256: &str) -> Result<bool, WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        if sha256 != legacy_digest(&bytes) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
+        }
+        self.update(|next| {
+            let initial_count = next.workspaces().len();
+            super::legacy_import::append(&bytes, next)?;
+            let added = next.workspaces().len() != initial_count;
+            Ok((added, added))
+        })
+    }
+
+    /// Imports reviewed legacy workspaces into an empty profile, or adds them
+    /// under new IDs while keeping the current active workspace, and returns
+    /// the documents each imported workspace had open (export version 2).
+    pub fn import_previewed_legacy_with_documents(
+        &mut self, source: &Path, sha256: &str,
+    ) -> Result<(bool, Vec<super::LegacyWorkspaceDocuments>), WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        if sha256 != legacy_digest(&bytes) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
+        }
+        let fresh = self.snapshot_bytes.is_none();
+        self.update(|next| {
+            if fresh {
+                *next = WorkspaceState::default();
+            }
+            let initial_count = next.workspaces().len();
+            let documents = super::legacy_import::append_with_documents(&bytes, next)?;
+            let added = next.workspaces().len() != initial_count;
+            Ok(((added, documents), added || fresh))
+        })
+    }
+
+    /// Counts the open documents an export carries, after the same checks as an import.
+    pub fn preview_legacy_documents(source: &Path) -> Result<usize, WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        let mut scratch = WorkspaceState::default();
+        let documents = super::legacy_import::append_with_documents(&bytes, &mut scratch)?;
+        Ok(documents.iter().map(|workspace| workspace.documents.len()).sum())
+    }
+
     /// Validates an export and summarizes its supported fields without opening a destination.
     pub fn preview_legacy_profile(source: &Path) -> Result<LegacyProfilePreview, WorkspaceStoreError> {
         let (_source, bytes) = read_legacy_source(source)?;
@@ -471,6 +521,19 @@ impl WorkspaceStore {
         })
     }
 
+    /// Rename only the displayed registration at the reviewed workspace revision.
+    pub fn rename_reference_file(
+        &mut self, workspace: WorkspaceId, revision: u64, id: LinkedFileId, name: &str,
+    ) -> Result<bool, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != revision || next.active_workspace() != Some(workspace) {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let changed = next.rename_reference_file(workspace, id, name).map_err(WorkspaceStoreError::Command)?;
+            Ok((changed, changed))
+        })
+    }
+
     /// Rebinds the selected registration to a checked original while retaining its ID and label.
     pub fn relink_reference_file(
         &mut self, workspace: WorkspaceId, revision: u64, id: LinkedFileId, path: &Path,
@@ -512,6 +575,18 @@ impl WorkspaceStore {
             return Err(WorkspaceStoreError::StaleState);
         }
         Ok((bytes, identity, hold))
+    }
+
+    pub fn rename_folder_display(
+        &mut self, workspace: WorkspaceId, revision: u64, folder: FolderId, name: &str,
+    ) -> Result<bool, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != revision || next.active_workspace() != Some(workspace) {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let changed = next.rename_folder_display(workspace, folder, name).map_err(WorkspaceStoreError::Command)?;
+            Ok((changed, changed))
+        })
     }
 
     pub fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceStoreError> {
@@ -639,7 +714,8 @@ fn encode_snapshot(state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreErro
     if !state.is_valid() {
         return Err(WorkspaceStoreError::CorruptSnapshot);
     }
-    let schema = if state.has_activity() { ACTIVITY_SCHEMA_VERSION } else { LEGACY_SCHEMA_VERSION };
+    let schema = if state.has_agent_runs() { AGENT_RUN_SCHEMA_VERSION }
+        else if state.has_activity() { ACTIVITY_SCHEMA_VERSION } else { LEGACY_SCHEMA_VERSION };
     let data = serde_json::to_vec(&Snapshot { schema, state })
         .map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
     if data.len() > MAX_SNAPSHOT_BYTES {
@@ -756,12 +832,14 @@ fn read_snapshot_bytes(read: impl Read) -> Result<Vec<u8>, WorkspaceStoreError> 
 
 fn decode_snapshot(data: &[u8]) -> Result<WorkspaceState, WorkspaceStoreError> {
     let header: SnapshotHeader = serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
-    if !matches!(header.schema, LEGACY_SCHEMA_VERSION | ACTIVITY_SCHEMA_VERSION) {
+    if !matches!(header.schema, LEGACY_SCHEMA_VERSION | ACTIVITY_SCHEMA_VERSION | AGENT_RUN_SCHEMA_VERSION) {
         return Err(WorkspaceStoreError::UnsupportedSchema(header.schema));
     }
     let Snapshot { schema, state }: Snapshot<WorkspaceState> =
         serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
-    if !state.is_valid() || (schema == LEGACY_SCHEMA_VERSION && state.has_activity()) {
+    if !state.is_valid() || (schema == LEGACY_SCHEMA_VERSION && state.has_activity())
+        || (schema != AGENT_RUN_SCHEMA_VERSION && state.has_agent_runs())
+    {
         return Err(WorkspaceStoreError::CorruptSnapshot);
     }
     Ok(state)
@@ -774,3 +852,7 @@ mod tests;
 #[cfg(test)]
 #[path = "exchange_tests.rs"]
 mod exchange_tests;
+
+#[cfg(test)]
+#[path = "store_state_tests.rs"]
+mod state_tests;

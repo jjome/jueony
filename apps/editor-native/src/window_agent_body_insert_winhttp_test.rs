@@ -168,6 +168,11 @@ fn native_openai_a002_body_paragraph_insert_menu() {
                 assert_eq!(REVIEW_ACTION.take().is_none(), review);
                 if review {
                     let [_, old, new] = OBSERVED.take().unwrap();
+                    assert!(old.contains("대상 문단 수: 1"));
+                    assert!(new.contains(if two { "대상 문단 수: 2" } else { "대상 문단 수: 3" }));
+                    assert!(new.contains("문단 1: 로컬앞🧩비공개하나"));
+                    assert!(new.contains("문단 2: 비공개🧪둘"));
+                    assert_eq!(new.contains("문단 3: "), !two);
                     assert!(old.contains(ORIGINAL));
                     assert!(new.contains("비공개🧪둘"));
                 }

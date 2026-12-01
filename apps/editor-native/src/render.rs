@@ -88,28 +88,28 @@ pub(crate) struct PaintedPicture {
     pub(crate) payload: jueony_editor_native::view_preferences::DocumentContentFingerprint,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum DirectObjectPaint {
     TwoPictures { equation: PaintedEquation, pictures: [jueony_editor_native::BodyObjectAddress; 2] },
     TwoEquations { equations: [PaintedEquation; 2], picture: PaintedPicture },
-    Four { equations: [PaintedEquation; 2], pictures: [PaintedPicture; 2] },
+    Ordered { equations: Vec<PaintedEquation>, pictures: Vec<PaintedPicture> },
 }
 
 impl DirectObjectPaint {
-    pub(crate) fn matches(self, equations: &[PaintedEquation], pictures: &[PaintedPicture]) -> bool {
+    pub(crate) fn matches(&self, equations: &[PaintedEquation], pictures: &[PaintedPicture]) -> bool {
         match self {
-            Self::TwoPictures { equation, pictures: owners } => equations == [equation]
+            Self::TwoPictures { equation, pictures: owners } => equations == [*equation]
                 && pictures.len() == 2 && owners.iter().all(|owner| pictures.iter().any(|entry| entry.owner == *owner)),
             Self::TwoEquations { equations: [first, second], picture } =>
-                (equations == [first, second] || equations == [second, first]) && pictures == [picture],
-            Self::Four { equations: expected_equations, pictures: expected_pictures } =>
-                equations.len() == 2 && pictures.len() == 2
+                (equations == [*first, *second] || equations == [*second, *first]) && pictures == [*picture],
+            Self::Ordered { equations: expected_equations, pictures: expected_pictures } =>
+                equations.len() == expected_equations.len() && pictures.len() == expected_pictures.len()
                     && expected_equations.iter().all(|item| equations.contains(item))
                     && expected_pictures.iter().all(|item| pictures.contains(item)),
         }
     }
 
-    pub(crate) fn is_two_equations(self) -> bool { matches!(self, Self::TwoEquations { .. }) }
+    pub(crate) fn is_two_equations(&self) -> bool { matches!(self, Self::TwoEquations { .. }) }
 }
 
 pub(crate) struct DirectObjectHighlight {
@@ -133,6 +133,10 @@ pub struct Frame<'a> {
     pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
+    /// Click order on a page that exposes four to thirty-two rectangles; the last one is active.
+    pub selected_rectangle_set: &'a [jueony_editor_native::BodyObjectAddress],
+    /// N015 mixed rectangle, picture and equation bounds in click order; the last one is active.
+    pub selected_object_bounds: &'a [jueony_editor_native::PageRect],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
     pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret: Option<(SelectedTextBoxFrame, u32)>,
@@ -381,8 +385,20 @@ impl Surface {
                 (frame.focused && selection.owner == item.owner && item.restorable_selection)
                     .then_some(item)
             });
-            let selected_story = document_page.zip(selected_text_box).and_then(|(document, item)| {
-                let proof = item.story_runs?;
+            // N014: without a selected plain box, a selected rotated one-line box supplies the
+            // story proof; its page runs are painted unrotated like every page run.
+            let selected_proof = match selected_text_box {
+                Some(item) => item.story_runs,
+                None => document_page.and_then(|document| {
+                    let selection = frame.selected_text_box.filter(|_| frame.focused)?;
+                    let mut rotated = document.rotated_text_boxes.iter().filter(|item| item.owner == selection.owner);
+                    match (rotated.next(), rotated.next()) {
+                        (Some(item), None) => item.story_runs,
+                        _ => None,
+                    }
+                }),
+            };
+            let selected_story = document_page.zip(selected_proof).and_then(|(document, proof)| {
                 let end = proof.first.checked_add(proof.count)?;
                 let runs = document.text.get(proof.first..end)?;
                 (!runs.is_empty()
@@ -510,6 +526,7 @@ impl Surface {
                 for rectangle in document_page.into_iter().flat_map(|document| {
                     document.basic_rectangle.into_iter().chain(document.basic_rectangle_pair.into_iter().flatten())
                         .chain(document.basic_rectangle_triple.into_iter().flatten())
+                        .chain(document.basic_rectangle_set.iter().copied())
                 }) {
                     let bounds = document_rect(rectangle.bounds, &page);
                     if let Some([r, g, b]) = rectangle.fill {
@@ -524,8 +541,10 @@ impl Surface {
                     if frame.selected_rectangle == Some(rectangle.owner)
                         || frame.selected_rectangle_pair.contains(&Some(rectangle.owner))
                         || frame.selected_rectangle_triple.contains(&Some(rectangle.owner))
+                        || frame.selected_rectangle_set.contains(&rectangle.owner)
                     {
-                        let triple_active = frame.selected_rectangle_triple.iter().rev().flatten().next() == Some(&rectangle.owner);
+                        let triple_active = frame.selected_rectangle_triple.iter().rev().flatten().next() == Some(&rectangle.owner)
+                            || frame.selected_rectangle_set.last() == Some(&rectangle.owner);
                         let width = if frame.selected_rectangle_pair[1] == Some(rectangle.owner) || triple_active { 2.0 } else { 1.0 };
                         self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }
@@ -539,6 +558,10 @@ impl Surface {
                             None => {}
                         }
                     }
+                }
+                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
+                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
+                    self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
                     for (bounds, width) in [(first, 1.0), (active, 2.0)] {

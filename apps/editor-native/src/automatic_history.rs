@@ -172,6 +172,10 @@ pub(crate) fn save_event() -> io::Result<String> {
     history_event("auto")
 }
 
+pub(crate) fn before_restore_event() -> io::Result<String> {
+    history_event("before-restore")
+}
+
 pub(crate) fn restore_event() -> io::Result<String> {
     history_event("restore")
 }

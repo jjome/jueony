@@ -76,6 +76,19 @@ impl BodyReplacementRecipe {
         Ok((needle, replacement))
     }
 
+    /// G087: each `${name}` placeholder of both templates once, in order of first use.
+    pub fn variable_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for part in self.needle.0.iter().chain(&self.replacement.0) {
+            if let TemplatePart::Variable(name) = part {
+                if !names.contains(&name.as_str()) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
     #[cfg(windows)]
     pub(crate) fn variables_declared_in<T>(&self, variables: &BTreeMap<String, T>) -> bool {
         self.needle.0.iter().chain(&self.replacement.0).all(|part| match part {
@@ -435,7 +448,10 @@ mod tests {
             let bytes = editor.encode_document(original, format).unwrap();
             let mut separate = open();
             let same_local_version = separate.open_document(&bytes).unwrap();
-            assert_eq!(original, same_local_version);
+            // Document IDs come from one process-wide counter, so another host never reuses this
+            // document's ID; the revision is the same, and the approval must still be refused.
+            assert_ne!(original.document, same_local_version.document);
+            assert_eq!(original.revision, same_local_version.revision);
             assert_eq!(other_host.apply(&mut separate, same_local_version), Err(MacroRecipeError::StaleDocument));
             assert_body(&separate, same_local_version, FIRST_TEXT, SECOND_TEXT);
 

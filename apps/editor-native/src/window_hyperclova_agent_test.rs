@@ -124,11 +124,22 @@ fn native_hyperclova_rewrite_winhttp_integration() {
                 serve_wire(PATH, response)
             };
             HYPERCLOVA_PORT.set(Some(port));
-            with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelRewrite));
+            let reviewed = std::rc::Rc::new(RefCell::new(None));
+            let capture = std::rc::Rc::clone(&reviewed);
+            with_review_driver(owner, provider, Some(model), None, Some(Box::new(move || {
+                let popup = owned_popup(owner).unwrap();
+                let mut text = [0u16; 512];
+                let len = unsafe { GetDlgItemTextW(popup, 106, &mut text) } as usize;
+                let prompt = String::from_utf16(&text[..len]).unwrap().replace("\r\n", "\n");
+                assert!(prompt.contains("replace_body_text 도구가 제공되면 슬롯 0에 제안"));
+                assert!(prompt.contains("도구가 없으면 일반 텍스트로 답해 주세요."));
+                capture.replace(Some(prompt));
+            })), || menu(owner, MenuCommand::ModelRewrite));
             let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
             server.join().unwrap();
             let prompt = payload["messages"][0]["content"].as_str().unwrap();
             let normalized = prompt.replace("\r\n", "\n");
+            assert_eq!(reviewed.borrow().as_deref(), Some(normalized.as_str()), "{scenario}");
             assert_eq!(normalized.split_once("\n\n").map(|(_, selected)| selected), Some("ABCD"), "{scenario}: {prompt:?}");
             assert_eq!(payload["maxTokens"], 2048);
             assert!(payload.get("includeAiFilters").is_none());

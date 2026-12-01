@@ -44,8 +44,24 @@ impl SectionTabsReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |spacing: PageLength| format!("{}구역 · {} HWPUNIT", self.section + 1, spacing.0);
-        AgentReviewText { before: describe(self.before), after: describe(self.after), changed: 1 }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The default tab spacing of the section, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let section = format!("{}구역", self.section + 1);
+        let spacing = |value: PageLength| format!("{} HWPUNIT", value.0);
+        let (before, after) = (spacing(self.before), spacing(self.after));
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Section, &format!("{section} · 기본 탭 간격"), &before, &after))
+            .both(&section).both(" · ").sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn authorize(self, confirmed: bool) -> Option<ApprovedSectionTabs> {
@@ -77,6 +93,28 @@ impl ApprovedSectionTabs {
     pub(crate) fn apply(
         self, editor: &mut Jueony, current: DocumentVersion, current_section: usize,
     ) -> Result<DocumentVersion, AgentEditError> {
+        let review = self.checked(editor, current, current_section)?;
+        editor.set_section_default_tab_spacing(current, current_section, review.after).map_err(document_error)
+    }
+
+    /// G068: applies the approved spacing as one Undo step only after `validate` accepted the
+    /// page at `caret` of the changed document. A refused page leaves the document, its revision
+    /// and both history stacks as they were, so the caller keeps showing the page it had.
+    pub(crate) fn apply_for_preview(
+        self, editor: &mut Jueony, current: DocumentVersion, current_section: usize, caret: jueony_editor_native::TextPosition,
+        displayed: u32, validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<jueony_editor_native::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<jueony_editor_native::DocumentPage>), AgentEditError> {
+        let review = self.checked(editor, current, current_section)?;
+        editor.set_section_default_tab_spacing_for_preview(current, current_section, review.after, caret, displayed, validate)
+            .map_err(document_error)
+    }
+
+    /// The rechecks before an approved spacing may reach the document: the same editor, document,
+    /// revision, section, spacing and bound source as at review, then a same-format copy that
+    /// takes the change, saves, reopens and matches.
+    fn checked(
+        self, editor: &Jueony, current: DocumentVersion, current_section: usize,
+    ) -> Result<SectionTabsReview, AgentEditError> {
         let Self(review) = self;
         review.check(editor, current, current_section)?;
         preflight_document(
@@ -95,7 +133,7 @@ impl ApprovedSectionTabs {
                 }
             },
         )?;
-        editor.set_section_default_tab_spacing(current, current_section, review.after).map_err(document_error)
+        Ok(review)
     }
 }
 

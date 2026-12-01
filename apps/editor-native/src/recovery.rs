@@ -3,6 +3,12 @@ use crate::{BodyObjectAddress, Paragraph, DocumentError, DocumentFormat, Documen
 use std::fmt;
 use std::path::Path;
 
+/// The record schema a draft is stored with when it records its verified original and that
+/// original's identity, as every draft of a saved document does. Tests that read a stored header
+/// compare against this rather than a number.
+#[doc(hidden)]
+pub const SCOPED_DRAFT_SCHEMA: u16 = crate::recovery_store::SCOPE_SCHEMA;
+
 pub struct DraftRecovery {
     store: RecoveryStore,
 }
@@ -109,6 +115,132 @@ impl DraftTextBoxSelection {
         (Self::capture(owner, text, self.range)? == self).then_some(self.range)
     }
 
+    /// The most paragraphs a text box story may hold for its last paragraph to carry a draft range.
+    pub const MAX_STORY_PARAGRAPHS: usize = 32;
+
+    /// Binds a range in the last paragraph of a multi-paragraph text box to the text of
+    /// every paragraph. The record layout is unchanged: the digest is domain-separated,
+    /// so a one-paragraph reader rejects the range and still restores the document.
+    pub fn capture_story(owner: BodyObjectAddress, paragraphs: &[&str], range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        let last = paragraphs.last()?;
+        if !(2..=Self::MAX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+            || !last.is_char_boundary(range.0) || !last.is_char_boundary(range.1)
+            || paragraphs.iter().any(|paragraph| paragraph.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.text-box.story.v1\0");
+        digest.update((paragraphs.len() as u32).to_le_bytes());
+        for paragraph in paragraphs {
+            digest.update((paragraph.len() as u64).to_le_bytes());
+            digest.update(paragraph.as_bytes());
+        }
+        let selection = Self { owner, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    /// Returns the range only for the same owner and the same complete story.
+    pub fn restore_story(self, owner: BodyObjectAddress, paragraphs: &[&str]) -> Option<(usize, usize)> {
+        (Self::capture_story(owner, paragraphs, self.range)? == self).then_some(self.range)
+    }
+
+    /// A range in the last paragraph of a rotated text box with one or more paragraphs. The
+    /// digest also binds the painted rotation in hundredths of a degree, so one-paragraph and
+    /// story readers reject it and an unrotated or re-rotated box never receives it.
+    pub fn capture_rotated(
+        owner: BodyObjectAddress, rotation: f64, paragraphs: &[&str], range: (usize, usize),
+    ) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        let last = paragraphs.last()?;
+        let centidegrees = (rotation * 100.0).round();
+        if !centidegrees.is_finite() || centidegrees.abs() > f64::from(i32::MAX) || centidegrees == 0.0
+            || paragraphs.len() > Self::MAX_STORY_PARAGRAPHS
+            || !last.is_char_boundary(range.0) || !last.is_char_boundary(range.1)
+            || paragraphs.iter().any(|paragraph| paragraph.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.text-box.rotated.v1\0");
+        digest.update((centidegrees as i32).to_le_bytes());
+        digest.update((paragraphs.len() as u32).to_le_bytes());
+        for paragraph in paragraphs {
+            digest.update((paragraph.len() as u64).to_le_bytes());
+            digest.update(paragraph.as_bytes());
+        }
+        let selection = Self { owner, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_rotated(self, owner: BodyObjectAddress, rotation: f64, paragraphs: &[&str]) -> Option<(usize, usize)> {
+        (Self::capture_rotated(owner, rotation, paragraphs, self.range)? == self).then_some(self.range)
+    }
+
+    /// The most group levels a group child path may cross.
+    pub const MAX_GROUP_PATH: usize = 8;
+
+    /// A range in the one-line text box of a group child. `group` is the root body group and
+    /// `path` the child index at each group level (one for a direct child, up to eight for deep groups).
+    /// The digest binds the path and the line, so text box readers never accept it.
+    pub fn capture_group(group: BodyObjectAddress, path: &[usize], text: &str, range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        if !(1..=Self::MAX_GROUP_PATH).contains(&path.len()) || text.is_empty() || text.chars().any(char::is_control)
+            || !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.group-child.v1\0");
+        digest.update((path.len() as u32).to_le_bytes());
+        for &child in path {
+            digest.update(u32::try_from(child).ok()?.to_le_bytes());
+        }
+        digest.update((text.len() as u64).to_le_bytes());
+        digest.update(text.as_bytes());
+        let selection = Self { owner: group, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_group(self, group: BodyObjectAddress, path: &[usize], text: &str) -> Option<(usize, usize)> {
+        (Self::capture_group(group, path, text, self.range)? == self).then_some(self.range)
+    }
+
+    /// A range in the last paragraph of a text box inside a direct table cell. The owner is
+    /// the table; the digest binds the cell, cell paragraph and shape control with every story
+    /// paragraph, so body text box, story, rotated and group readers never accept it.
+    pub fn capture_cell(owner: crate::CellTextBoxAddress, paragraphs: &[&str], range: (usize, usize)) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        let last = paragraphs.last()?;
+        if paragraphs.len() > Self::MAX_STORY_PARAGRAPHS
+            || !last.is_char_boundary(range.0) || !last.is_char_boundary(range.1)
+            || paragraphs.iter().any(|paragraph| paragraph.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.cell-text-box.v1\0");
+        for index in [owner.cell, owner.paragraph, owner.control] {
+            digest.update(u32::try_from(index).ok()?.to_le_bytes());
+        }
+        digest.update((paragraphs.len() as u32).to_le_bytes());
+        for paragraph in paragraphs {
+            digest.update((paragraph.len() as u64).to_le_bytes());
+            digest.update(paragraph.as_bytes());
+        }
+        let selection = Self { owner: owner.table, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_cell(self, owner: crate::CellTextBoxAddress, paragraphs: &[&str]) -> Option<(usize, usize)> {
+        (Self::capture_cell(owner, paragraphs, self.range)? == self).then_some(self.range)
+    }
+
     pub(crate) const LENGTH: usize = 52;
 
     pub(crate) fn encode(self) -> Option<[u8; Self::LENGTH]> {
@@ -197,9 +329,8 @@ impl DraftRecovery {
         let Ok(layout) = editor.page_layout(version, page..page + 1) else { return false };
         let owner = selection.owner();
         let [rendered] = layout.pages.as_slice() else { return false };
-        if rendered.index != page || !matches!(rendered.text_boxes.as_slice(), [item]
-            if item.owner == owner && item.restorable_selection)
-        {
+        let [item] = rendered.text_boxes.as_slice() else { return false };
+        if rendered.index != page || item.owner != owner {
             return false;
         }
         let Some(index) = owner.anchor.index.checked_add(1) else { return false };
@@ -210,14 +341,54 @@ impl DraftRecovery {
         }) {
             return false;
         }
-        let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
         let mut candidate = snapshot.0.clone();
         candidate.text_box = Some(selection);
-        let Some(bytes) = encode_captured_page_candidate(&id.0, &candidate, page, layout.total_pages, owner, value) else { return false };
+        let encoded = if item.restorable_selection {
+            let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
+            encode_captured_page_candidate(&id.0, &candidate, page, layout.total_pages, owner, value)
+        } else {
+            // A multi-paragraph story binds the range in its last paragraph to every paragraph.
+            let Some(story) = text_box_story(&editor, version, owner) else { return false };
+            if !story_item_supported(item, story.len()) {
+                return false;
+            }
+            let story: Vec<&str> = story.iter().map(String::as_str).collect();
+            crate::recovery_store::encode_verified_page_candidate(&id.0, &candidate, page, layout.total_pages,
+                |selection| selection.restore_story(owner, &story).is_some())
+        };
+        let Some(bytes) = encoded else { return false };
         self.store.publish_companion_candidate(&id.0, &candidate, page, &bytes, activation, |stage, path| {
             stage.persist(path).map(|_| ()).map_err(|error| error.error)
         }).is_ok()
     }
+}
+
+/// Whether the engine marks the last of `paragraphs` paragraphs of `item` as a supported edit target.
+pub fn story_item_supported(item: &crate::PageTextBox, paragraphs: usize) -> bool {
+    // Captioned boxes carry their own count; the plain flags stay unset for them.
+    if paragraphs >= 2 && item.captioned_story_paragraphs == Some(paragraphs) {
+        return true;
+    }
+    match paragraphs {
+        2 => item.restorable_second_paragraph,
+        3 => item.restorable_middle_paragraph,
+        4..=DraftTextBoxSelection::MAX_STORY_PARAGRAPHS => item.restorable_plain_paragraph_count == Some(paragraphs),
+        _ => false,
+    }
+}
+
+/// Every paragraph of a direct text box story with two to [`DraftTextBoxSelection::MAX_STORY_PARAGRAPHS`] paragraphs.
+pub fn text_box_story(editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress) -> Option<Vec<String>> {
+    let mut paragraphs = Vec::new();
+    loop {
+        match editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, paragraphs.len()) {
+            Ok(text) if paragraphs.len() < DraftTextBoxSelection::MAX_STORY_PARAGRAPHS => paragraphs.push(text.to_owned()),
+            Ok(_) => return None,
+            Err(DocumentError::InvalidRange) => break,
+            Err(_) => return None,
+        }
+    }
+    (paragraphs.len() >= 2).then_some(paragraphs)
 }
 
 impl DraftSnapshot {
@@ -230,13 +401,21 @@ impl DraftSnapshot {
         // Keep the draft publishable even if its saved source cannot be verified.
         #[cfg(windows)]
         let origin = editor.verified_streaming_view_source(version).ok().map(|source| DraftSourceOrigin(source.generation.0));
+        // The original's identity lets a protected conversion find this plain draft later.
+        #[cfg(windows)]
+        let scope = origin.and_then(|_| editor.recovery_scope_key(version).ok());
         #[cfg(not(windows))]
         let origin = None;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin }, RecoveryReadEvidence::default(), None))
+        #[cfg(not(windows))]
+        let scope = None;
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin, scope }, RecoveryReadEvidence::default(), None))
     }
 
     /// Legacy, unbound and unverifiable captures can still be restored without this evidence.
     pub fn source_origin(&self) -> Option<DraftSourceOrigin> { self.0.origin }
+
+    /// The original file's identity, recorded only for a draft captured from a verified binding.
+    pub fn source_scope(&self) -> Option<crate::RecoveryScopeKey> { self.0.scope }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;
@@ -335,4 +514,122 @@ fn public_recovery_diagnostics_distinguish_directory_and_publish_failure() {
         println!("{format:?}: {diagnostic}; old bytes preserved, same-ID retry reopened");
     }
     println!("missing directory: {}", directory.diagnostic());
+}
+
+#[cfg(test)]
+#[test]
+fn g091_story_selection_binds_every_paragraph_and_keeps_the_record_layout() {
+    let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 3 }, control: 2 };
+    let story = ["가😀다", "", "나😀끝"];
+    let range = ("나😀".len(), 0);
+    assert!(DraftTextBoxSelection::capture_story(owner, &story, (1, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_story(owner, &story[2..], range).is_none());
+    assert!(DraftTextBoxSelection::capture_story(owner, &["가", "나\r\n다"], (0, 0)).is_none());
+    let many = vec!["문단"; DraftTextBoxSelection::MAX_STORY_PARAGRAPHS + 1];
+    assert!(DraftTextBoxSelection::capture_story(owner, &many, (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_story(owner, &many[1..], (6, 0)).is_some());
+
+    let selected = DraftTextBoxSelection::capture_story(owner, &story, range).unwrap();
+    assert_eq!(selected.owner(), owner);
+    assert_eq!(selected.restore_story(owner, &story), Some(range));
+    // The fixed 52-byte record round-trips the same owner, range and digest.
+    assert_eq!(DraftTextBoxSelection::decode(selected.encode().unwrap()), selected);
+    for changed in [["가😀다", "", "나😀끝!"], ["가😀나", "", "나😀끝"], ["가😀다", " ", "나😀끝"]] {
+        assert_eq!(selected.restore_story(owner, &changed), None, "{changed:?}");
+    }
+    // Paragraph boundaries are part of the digest, not only the joined text.
+    assert_eq!(selected.restore_story(owner, &["가😀다", "나😀끝"]), None);
+    assert_eq!(DraftTextBoxSelection::capture_story(owner, &["가", "나다"], (0, 0)).unwrap()
+        .restore_story(owner, &["가나", "다"]), None);
+    assert_eq!(selected.restore_story(BodyObjectAddress { control: 3, ..owner }, &story), None);
+    // One-paragraph and story records never validate each other.
+    assert_eq!(selected.restore(owner, "나😀끝"), None);
+    assert_eq!(selected.restore(owner, "가😀다\r\n\r\n나😀끝"), None);
+    let single = DraftTextBoxSelection::capture(owner, "나😀끝", range).unwrap();
+    assert_eq!(single.restore_story(owner, &story), None);
+    assert_ne!(single, selected);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_rotated_selection_binds_rotation_and_rejects_other_record_kinds() {
+    let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 };
+    let story = ["가😀다", "나😀끝"];
+    let range = ("나😀".len(), 0);
+    let rotated = DraftTextBoxSelection::capture_rotated(owner, 15.0, &story, range).unwrap();
+    assert_eq!(rotated.restore_rotated(owner, 15.0, &story), Some(range));
+    assert_eq!(rotated.restore_rotated(owner, 15.004, &story), Some(range), "hundredths of a degree");
+    assert_eq!(rotated.restore_rotated(owner, 16.0, &story), None);
+    assert_eq!(rotated.restore_rotated(owner, -15.0, &story), None);
+    assert_eq!(rotated.restore_rotated(owner, 15.0, &["가😀다", "나😀끝!"]), None);
+    assert_eq!(rotated.restore_rotated(BodyObjectAddress { control: 3, ..owner }, 15.0, &story), None);
+    assert_eq!(rotated.restore_story(owner, &story), None);
+    assert_eq!(rotated.restore(owner, "나😀끝"), None);
+    assert!(DraftTextBoxSelection::capture_rotated(owner, 0.0, &story, range).is_none(), "unrotated boxes use the other records");
+    assert!(DraftTextBoxSelection::capture_rotated(owner, f64::NAN, &story, range).is_none());
+    let single = DraftTextBoxSelection::capture_rotated(owner, 15.0, &["가😀다"], (3, 0)).unwrap();
+    assert_eq!(single.restore_rotated(owner, 15.0, &["가😀다"]), Some((3, 0)));
+    assert_eq!(single.restore(owner, "가😀다"), None);
+    assert_eq!(DraftTextBoxSelection::capture(owner, "가😀다", (3, 0)).unwrap().restore_rotated(owner, 15.0, &["가😀다"]), None);
+    assert_eq!(DraftTextBoxSelection::decode(rotated.encode().unwrap()), rotated);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_group_child_selection_binds_the_child_path_and_line() {
+    let group = BodyObjectAddress { anchor: Paragraph { section: 0, index: 1 }, control: 0 };
+    let range = ("둘째".len(), "둘째".len());
+    let direct = DraftTextBoxSelection::capture_group(group, &[1], "둘째 칸", range).unwrap();
+    assert_eq!(direct.owner(), group);
+    assert_eq!(direct.restore_group(group, &[1], "둘째 칸"), Some(range));
+    assert_eq!(direct.restore_group(group, &[0], "둘째 칸"), None, "another child");
+    assert_eq!(direct.restore_group(group, &[1, 0], "둘째 칸"), None, "a nested path");
+    assert_eq!(direct.restore_group(group, &[1], "둘째 칠"), None, "another line");
+    assert_eq!(direct.restore_group(BodyObjectAddress { control: 1, ..group }, &[1], "둘째 칸"), None);
+    assert_eq!(direct.restore(group, "둘째 칸"), None, "text box records never match");
+    assert_eq!(direct.restore_story(group, &["둘째 칸", "x"]), None);
+    let nested = DraftTextBoxSelection::capture_group(group, &[1, 0], "둘째 칸", range).unwrap();
+    assert_ne!(nested, direct);
+    assert_eq!(nested.restore_group(group, &[1, 0], "둘째 칸"), Some(range));
+    let deep = DraftTextBoxSelection::capture_group(group, &[1, 0, 2], "둘째 칸", range).unwrap();
+    assert_ne!(deep, nested, "a deep path is bound like the others");
+    assert_eq!(deep.restore_group(group, &[1, 0, 2], "둘째 칸"), Some(range));
+    assert_eq!(deep.restore_group(group, &[1, 0], "둘째 칸"), None);
+    for invalid in [&[][..], &[0; DraftTextBoxSelection::MAX_GROUP_PATH + 1][..]] {
+        assert!(DraftTextBoxSelection::capture_group(group, invalid, "둘째 칸", range).is_none());
+    }
+    assert!(DraftTextBoxSelection::capture_group(group, &[1], "", (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_group(group, &[1], "둘째 칸", (1, 1)).is_none());
+    assert_eq!(DraftTextBoxSelection::decode(nested.encode().unwrap()), nested);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_cell_text_box_selection_binds_the_cell_path_and_story() {
+    let table = BodyObjectAddress { anchor: Paragraph { section: 0, index: 2 }, control: 0 };
+    let owner = crate::CellTextBoxAddress { table, cell: 3, paragraph: 0, control: 1 };
+    let range = ("셀".len(), "셀 글상자".len());
+    let story = ["첫 줄", "셀 글상자"];
+    let selection = DraftTextBoxSelection::capture_cell(owner, &story, range).unwrap();
+    assert_eq!(selection.owner(), table);
+    assert_eq!(selection.restore_cell(owner, &story), Some(range));
+    for other in [
+        crate::CellTextBoxAddress { cell: 2, ..owner },
+        crate::CellTextBoxAddress { paragraph: 1, ..owner },
+        crate::CellTextBoxAddress { control: 0, ..owner },
+        crate::CellTextBoxAddress { table: BodyObjectAddress { control: 1, ..table }, ..owner },
+    ] {
+        assert_eq!(selection.restore_cell(other, &story), None, "{other:?}");
+    }
+    assert_eq!(selection.restore_cell(owner, &["첫 줄", "셀 글상자!"]), None, "another last paragraph");
+    assert_eq!(selection.restore_cell(owner, &["셀 글상자"]), None, "another story");
+    assert_eq!(selection.restore(table, "셀 글상자"), None, "body text box records never match");
+    assert_eq!(selection.restore_story(table, &story), None);
+    assert_eq!(selection.restore_group(table, &[3], "셀 글상자"), None);
+    let single = DraftTextBoxSelection::capture_cell(owner, &["셀 글상자"], range).unwrap();
+    assert_ne!(single, selection);
+    assert!(DraftTextBoxSelection::capture_cell(owner, &[], (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_cell(owner, &["셀\n글상자"], (0, 0)).is_none());
+    assert!(DraftTextBoxSelection::capture_cell(owner, &story, (1, 1)).is_none());
+    assert_eq!(DraftTextBoxSelection::decode(selection.encode().unwrap()), selection);
 }

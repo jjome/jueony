@@ -26,7 +26,7 @@ use windows::{
 
 use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
-use workspace_layout::scale;
+pub(super) use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
 use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ChatPaneWidthSnapshot, ViewPreferencesError};
 use super::window_history_summary::HistorySummaryPane;
@@ -188,6 +188,11 @@ impl WindowState {
         self.cancel_text_drag(owner);
         self.clear_tsf_viewport();
         self.layout_chat_pane(owner);
+        self.save_workspace_pane_view();
+    }
+
+    pub(super) fn workspace_pane_shown(&self) -> bool {
+        self.chat_pane.workspace_button.get().is_some()
     }
 
     pub(super) fn workspace_pane_command(&self, owner: HWND, word: WPARAM, parameter: LPARAM) -> bool {
@@ -229,6 +234,73 @@ impl WindowState {
             && self.chat_pane.reference_pane.borrow().as_ref().is_some_and(ReferencePane::is_visible)
     }
 
+    pub(super) fn open_selected_workspace_reference(&self, owner: HWND) {
+        let target = self.chat_pane.reference_pane.borrow().as_ref()
+            .filter(|pane| pane.is_visible()).and_then(ReferencePane::selected_target);
+        let Some((workspace, revision, target)) = target else {
+            return self.set_notice(owner, "업무 패널에서 참고 폴더 또는 연결 HWP·HWPX 파일을 선택하세요.");
+        };
+        let request_tab = self.active_document_tab();
+        if request_tab.is_none() || !self.begin_file_prompt(owner) {
+            return;
+        }
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let mut session = WorkspaceSession::existing(workspace_session_fixture())?
+                .filter(|session| session.active_workspace_id() == Some(workspace)
+                    && session.store().state().revision() == revision)
+                .ok_or("참고 자료 연결이나 현재 업무가 변경됐습니다. 목록에서 다시 선택하세요.")?;
+            let (path, bytes, _hold) = match target {
+                ReferenceId::File(id) => {
+                    let path = session.store().state().workspace(workspace)
+                        .and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
+                        .ok_or("현재 업무에서 선택한 참고 파일을 찾을 수 없습니다.")?.path().to_owned();
+                    let (bytes, _, hold) = session.store_mut().read_reference_file_held(workspace, id)?;
+                    (path, bytes, hold)
+                }
+                ReferenceId::Folder(folder) => {
+                    let Some(path) = crate::reference_selection_dialog::pick_workspace_reference_document(
+                        owner, session.store(), workspace, folder,
+                    )? else { return Ok(()) };
+                    session.store_mut().refresh()?;
+                    if session.active_workspace_id() != Some(workspace) || session.store().state().revision() != revision
+                        || self.active_document_tab() != request_tab
+                    {
+                        return Err("원본을 고르는 동안 업무 또는 탭이 바뀌었습니다.".into());
+                    }
+                    let (bytes, _, hold) = session.store().read_linked_original_held(workspace, folder, &path)?;
+                    (path.as_path().to_owned(), bytes, hold)
+                }
+            };
+            let name = path.file_name().and_then(|name| name.to_str())
+                .ok_or("참고 원본 파일명을 확인할 수 없습니다.")?.to_owned();
+            let extension = path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
+            let valid_format = match extension.as_deref() {
+                Some("hwp") => bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+                Some("hwpx") => bytes.starts_with(b"PK\x03\x04"),
+                _ => false,
+            };
+            if !valid_format {
+                return Err("지원되는 연결 HWP·HWPX 원본이 아닙니다.".into());
+            }
+            let preview = Preview::new_read_only_reference(&bytes, name)
+                .map_err(|_| "참고 원본을 읽기 전용으로 열 수 없습니다.")?;
+            session.store_mut().refresh()?;
+            if self.active_document_tab() != request_tab || session.active_workspace_id() != Some(workspace)
+                || session.store().state().revision() != revision
+            {
+                return Err("원본을 여는 동안 업무 또는 탭이 바뀌었습니다.".into());
+            }
+            if !self.publish_document_tab(owner, preview) {
+                return Err("참고 원본 탭을 열 수 없습니다.".into());
+            }
+            Ok(())
+        })();
+        self.end_file_prompt(owner);
+        if let Err(error) = result {
+            self.set_notice(owner, error.to_string());
+        }
+    }
+
     fn manage_selected_reference(&self, owner: HWND) {
         let target = self.chat_pane.reference_pane.borrow().as_ref().and_then(ReferencePane::selected_target);
         let Some((workspace, revision, id)) = target else { return };
@@ -253,9 +325,13 @@ impl WindowState {
     }
 
     pub(super) fn refresh_workspace_pane_label(&self) {
-        let Some(button) = self.chat_pane.workspace_button.get() else { return };
+        let button = self.chat_pane.workspace_button.get();
+        if button.is_none() && self.reference_search_return.borrow().is_none() { return; }
         let session = WorkspaceSession::existing(workspace_session_fixture());
-        self.reload_work_document_tree(session.as_ref().ok().and_then(|session| session.as_ref()));
+        let current = session.as_ref().ok().and_then(|session| session.as_ref());
+        self.discard_stale_reference_registration(current.map(WorkspaceSession::store));
+        let Some(button) = button else { return };
+        self.reload_work_document_tree(current);
         if let Some(pane) = self.chat_pane.reference_pane.borrow_mut().as_mut() {
             let store = session.as_ref().ok().and_then(|session| session.as_ref()).map(WorkspaceSession::store);
             let _ = pane.reload(store);
@@ -300,8 +376,7 @@ impl WindowState {
         let width = layout.left.len() as i32;
         let mut tree_end = height;
         if let Some(pane) = self.chat_pane.reference_pane.borrow().as_ref() {
-            let available = (height - top).max(0);
-            let reference_height = if available >= scale(180, dpi) { available / 3 } else { 0 };
+            let reference_height = workspace_layout::reference_pane_height(height - top, dpi);
             tree_end -= reference_height;
             pane.layout(width, tree_end, reference_height, scale(20, dpi));
         }
@@ -315,10 +390,9 @@ impl WindowState {
             let dpi = dpi(owner);
             let layout = self.chat_pane.layout(size.width, dpi);
             let height = size.height as i32;
-            let available = if self.chat_pane.controls.get().is_some() {
-                (height / 2).min(scale(245, dpi))
-            } else { height };
-            self.chat_pane.history_summary.layout(owner, layout.right, available, dpi)
+            self.chat_pane.history_summary.layout(
+                owner, layout.right, height, dpi, self.chat_pane.controls.get().is_some(),
+            )
         });
         if let (Some(size), Some(controls)) = (client_size(owner), self.chat_pane.controls.get()) {
             if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
@@ -500,19 +574,14 @@ impl WindowState {
     }
 
     fn chat_width_snapshot(&self) -> Option<ChatPaneWidthSnapshot> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Some(ChatPaneWidthSnapshot::default()) };
-        let Some(directory) = profile.existing().ok()? else { return Some(ChatPaneWidthSnapshot::default()) };
-        ViewPreferencesStore::open(&directory).ok()?.load_chat_pane_width_snapshot().ok()
+        crate::preference_session::chat_pane_width_snapshot(self.view_profile.borrow().as_ref())
     }
 
     fn save_chat_width(&self, owner: HWND, expected: Option<&ChatPaneWidthSnapshot>) {
         let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow();
             let Some(profile) = profile.as_ref() else { return Ok(()) };
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            store.save_chat_pane_width(self.chat_pane.width.get(), expected)?;
-            Ok(())
+            crate::preference_session::save_chat_pane_width(profile, self.chat_pane.width.get(), expected)
         };
         if let Err(error) = save() {
             self.set_notice(owner, format!("채팅 영역 너비는 현재 창에만 적용했습니다. {error}"));
@@ -528,10 +597,7 @@ impl WindowState {
     }
 
     pub(super) fn observe_chat_pane_view(&self, profile: &ProfileDirectory) {
-        let snapshot = (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
-            let Some(directory) = profile.existing()? else { return Ok(ChatPaneViewSnapshot::default()) };
-            Ok(ViewPreferencesStore::open(&directory)?.load_chat_pane_view()?)
-        })();
+        let snapshot = crate::preference_session::chat_pane_view(profile);
         self.chat_pane.saved_view.replace(snapshot.ok());
     }
 
@@ -541,8 +607,7 @@ impl WindowState {
             let Some(profile) = profile.as_ref() else { return Ok(()) };
             let mut snapshot = self.chat_pane.saved_view.borrow_mut();
             let expected = snapshot.as_ref().ok_or(ViewPreferencesError::CorruptSnapshot)?;
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            *snapshot = Some(store.save_chat_pane_view(expected, self.chat_pane.view.get().setting())?);
+            *snapshot = Some(crate::preference_session::save_chat_pane_view(profile, expected, self.chat_pane.view.get().setting())?);
             Ok(())
         };
         if let Err(error) = save() {

@@ -8,6 +8,17 @@ use crate::agent_review::{AgentEditError, preflight_document, verify_copy};
 use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
 #[path = "nested_word_hwp_readback.rs"]
 mod nested_word_hwp_readback;
+#[path = "nested_caption_lifecycle.rs"]
+mod nested_caption_lifecycle;
+#[path = "deep_nested_target.rs"]
+mod deep_nested_target;
+#[path = "nested_cell_agent.rs"]
+mod nested_cell_agent;
+#[path = "nested_span_agent.rs"]
+mod nested_span_agent;
+pub(crate) use nested_caption_lifecycle::NestedCaptionCommand;
+pub(crate) use nested_cell_agent::NestedCellTextReview;
+pub(crate) use nested_span_agent::NestedSpanReview;
 
 use super::{DocumentError, DocumentVersion, Preview, body_style_selection};
 
@@ -54,6 +65,10 @@ enum PositionedNestedCaptionOperation {
     EqualLength,
     TopHangulEnd,
     BottomAsciiEnd,
+    /// Adds a caption where none exists. The target source is empty.
+    Create,
+    /// Deletes the whole stored caption. The replacement is empty.
+    Remove,
 }
 
 impl PositionedNestedCaptionTarget {
@@ -65,14 +80,61 @@ impl PositionedNestedCaptionReview {
     pub(crate) fn direction(&self) -> jueony_editor_native::NestedCaptionDirection { self.target.direction }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured(&self.owner());
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The caption of the nested table cell and its text, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured(&self.owner()).units
+    }
+
+    /// The page, body paragraph and owner cell path of the caption.
+    fn owner(&self) -> String {
         let target = &self.target;
-        let [parent, cell] = target.address.path.as_slice() else { unreachable!("sealed depth-one path") };
         let side = nested_caption_label(target.direction);
-        let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
-            target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
-            u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-        AgentReviewText { before: format!("{owner}\n{}", target.source),
-            after: format!("{owner}\n{}", self.replacement), changed: 1 }
+        let anchor = target.address.anchor;
+        match target.address.path.as_slice() {
+            [parent, cell] => format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
+                target.page + 1, anchor.section + 1, anchor.index + 1,
+                u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
+            steps => {
+                // Deeper captions name every owner cell from the body table to the selected cell.
+                let chain = steps.iter().map(|step| format!("{}행 {}열", u32::from(step.row) + 1, u32::from(step.column) + 1))
+                    .collect::<Vec<_>>().join(" › ");
+                format!("{}쪽 · 구역 {} · 본문 문단 {} · 중첩 깊이 {} · 부모 셀 경로 {chain} · {side} 캡션",
+                    target.page + 1, anchor.section + 1, anchor.index + 1, steps.len().saturating_sub(1))
+            }
+        }
+    }
+
+    /// Writes the caption text after its owner line and places its unit at the owner.
+    fn structured(&self, owner: &str) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let describe = |text: &str| {
+            if text.is_empty() { return "\n캡션 없음".to_owned(); }
+            let lines = text.split('\n').count();
+            let characters = text.chars().filter(|&ch| ch != '\n' && ch != '\r').count();
+            format!("\n캡션 문구: {lines}줄 · {characters}자\n{text}")
+        };
+        let value = |caption: &str| {
+            let mut lines = caption.lines();
+            let first = lines.next().unwrap_or_default().to_owned();
+            match lines.count() {
+                0 => first,
+                more => format!("{first} 외 {more}줄"),
+            }
+        };
+        let (source, replacement) = (self.target.source.as_str(), self.replacement.as_str());
+        // Adding or deleting a whole caption is an insertion or a deletion, not a replacement.
+        let unit = match self.operation {
+            PositionedNestedCaptionOperation::Create => StructureUnit::insert(StructureKind::Object, owner, &value(replacement)),
+            PositionedNestedCaptionOperation::Remove => StructureUnit::delete(StructureKind::Object, owner, &value(source)),
+            _ => StructureUnit::replace(StructureKind::Object, owner, &value(source), &value(replacement)),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(owner).sides(&describe(source), &describe(replacement));
+        text.finish()
     }
 
     fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
@@ -88,13 +150,23 @@ impl PositionedNestedCaptionReview {
             PositionedNestedCaptionOperation::BottomAsciiEnd => {
                 editor.change_nested_bottom_caption_end(version, page, address, source, replacement)
             }
+            PositionedNestedCaptionOperation::Create | PositionedNestedCaptionOperation::Remove => {
+                let NestedCaptionDirection::Vertical(direction) = target.direction else {
+                    return Err(DocumentError::Unsupported);
+                };
+                if matches!(self.operation, PositionedNestedCaptionOperation::Create) {
+                    editor.create_nested_vertical_caption(version, page, address, direction, replacement)
+                } else {
+                    editor.remove_nested_vertical_caption(version, page, address, direction, source)
+                }
+            }
         }
     }
 }
 
 impl NestedWordReview {
     pub(crate) fn description(&self) -> String {
-        format!("{}\n리비전 {}\n\n기존 단어: {}\n바꿀 단어: {}", self.target.word_location(),
+        format!("{}\n리비전 {}\n\n기존 문구: {}\n바꿀 문구: {}", self.target.word_location(),
             self.target.version.revision, self.source, self.replacement)
     }
 
@@ -114,15 +186,28 @@ impl NestedTableReadTarget {
     }
 
     fn location(&self) -> String {
-        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
-        format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}",
-            u64::from(self.page) + 1, self.address.anchor.section + 1, self.address.anchor.index + 1,
-            u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
-            u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1)
+        let (page, anchor) = (u64::from(self.page) + 1, self.address.anchor);
+        if let [parent, cell] = self.address.path.as_slice() {
+            return format!("{page}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}",
+                anchor.section + 1, anchor.index + 1,
+                u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
+                u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1);
+        }
+        // A caption target two or more tables deep names every owner cell from the body table down.
+        let last = self.address.path.len().saturating_sub(1);
+        let mut lines = vec![format!("{page}쪽 · 구역 {} · 문단 {}의 중첩 표 · 중첩 깊이 {last}",
+            anchor.section + 1, anchor.index + 1)];
+        for (level, step) in self.address.path.iter().enumerate() {
+            let owner = if level == 0 { "본문 표".to_owned() } else { format!("{level}단계 중첩 표") };
+            let role = if level == last { "선택 셀" } else { "부모 셀" };
+            lines.push(format!("{owner} 컨트롤 {} · {role} {}행 {}열 · 문단 {}", step.control + 1,
+                u32::from(step.row) + 1, u32::from(step.column) + 1, step.paragraph + 1));
+        }
+        lines.join("\n")
     }
 
     fn word_location(&self) -> String {
-        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
+        let [parent, cell] = self.address.path.as_slice() else { return self.location() };
         format!("{}\n본문 표 컨트롤 위치 {} · 중첩 표 컨트롤 위치 {}",
             self.location(), parent.control + 1, cell.control + 1)
     }
@@ -161,7 +246,8 @@ impl Preview {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
-        let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
+        // A table two or more levels deep is bound through its owner chain, as for creation and removal.
+        let (page, address) = self.selected_caption_address().map_err(document_error)?;
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location).ok_or(AgentEditError::ChangedContext)?;
         let (direction, source) = self.read_nested_caption_in_direction(self.version, page, &address, direction)
@@ -216,7 +302,15 @@ impl Preview {
         {
             return Err(AgentEditError::ChangedContext);
         }
-        let current = self.capture_agent_positioned_nested_caption(scope, Some(expected.direction))?;
+        let current = match (&review.operation, expected.direction) {
+            (PositionedNestedCaptionOperation::Create, NestedCaptionDirection::Vertical(direction)) =>
+                self.capture_agent_nested_caption_lifecycle(scope, direction, true)?,
+            (PositionedNestedCaptionOperation::Remove, NestedCaptionDirection::Vertical(direction)) =>
+                self.capture_agent_nested_caption_lifecycle(scope, direction, false)?,
+            (PositionedNestedCaptionOperation::Create | PositionedNestedCaptionOperation::Remove, _) =>
+                return Err(AgentEditError::ChangedContext),
+            _ => self.capture_agent_positioned_nested_caption(scope, Some(expected.direction))?,
+        };
         if current.page != expected.page || current.address != expected.address || current.byte != expected.byte
             || current.source != expected.source || current.layout != expected.layout || current.file != expected.file
         {
@@ -242,14 +336,16 @@ impl Preview {
         Ok(())
     }
 
-    /// Prepares one exact whole-cell word. Search alone never authorizes an edit.
+    /// Prepares an exact replacement of the selected cell's single plain paragraph.
     pub(crate) fn review_nested_word(
         &self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, replacement: &str,
     ) -> Result<NestedWordReview, DocumentError> {
         let source = self.read_nested_table_target(&target, workspace, thread)?;
-        let word = |text: &str| !text.is_empty() && text.chars().take(65).count() <= 64
-            && text.chars().all(char::is_alphanumeric);
-        if !word(source) || !word(replacement) || source == replacement {
+        let plain_line = |text: &str| {
+            text.chars().take(65).count() <= 64
+                && text.split(' ').all(|word| !word.is_empty() && word.chars().all(char::is_alphanumeric))
+        };
+        if !plain_line(source) || !plain_line(replacement) || source == replacement {
             return Err(DocumentError::InvalidRange);
         }
         let matches = self.editor.find_nested_cell_text(target.version, source)?;
@@ -357,6 +453,40 @@ impl Preview {
         Ok(NestedTableReadTarget {
             editor: self.editor.review_identity(), workspace, thread, version: self.version, page, address,
         })
+    }
+
+    pub(crate) fn inspect_nested_vertical_caption_creation(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.inspect_nested_vertical_caption_creation(target.version, target.page, &target.address, direction)
+    }
+
+    pub(crate) fn apply_nested_vertical_caption_creation(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption, text: &str,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(&target, workspace, thread)?;
+        let version = self.editor.create_nested_vertical_caption(target.version, target.page, &target.address, direction, text)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.inspect_nested_vertical_caption_removal(target.version, target.page, &target.address, direction)
+    }
+
+    pub(crate) fn apply_nested_vertical_caption_removal(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption, source: &str,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(&target, workspace, thread)?;
+        let version = self.editor.remove_nested_vertical_caption(target.version, target.page, &target.address, direction, source)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
     }
 
     pub(crate) fn apply_positioned_nested_caption(
@@ -497,7 +627,9 @@ impl Preview {
         {
             return Err(DocumentError::StaleVersion);
         }
-        let (page, address) = self.selected_single_nested_read_address().map_err(|_| DocumentError::StaleVersion)?;
+        // A depth-one target never matches a deeper selection, and a deep caption target is
+        // re-bound through its owner chain and painted frames.
+        let (page, address) = self.selected_caption_address().map_err(|_| DocumentError::StaleVersion)?;
         if page != target.page || address != target.address {
             return Err(DocumentError::StaleVersion);
         }

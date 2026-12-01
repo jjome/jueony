@@ -88,13 +88,18 @@ fn n013_style_gallery_exports_only_approved_original_bytes_to_a_new_path() {
     let source = root.path().join("gallery.json");
     let destination = root.path().join("export.json");
     let absent = root.path().join("must-not-exist.json");
-    let mut original = serde_json::to_vec_pretty(&legacy_profile()).unwrap();
+    let signature = "\u{feff}".as_bytes();
+    let mut original = signature.to_vec();
+    original.extend(serde_json::to_vec_pretty(&legacy_profile()).unwrap());
     original.extend_from_slice(b"\r\n");
     fs::write(&source, &original).unwrap();
     let approved = store.preview_style_gallery(id, &source).unwrap();
     assert_eq!(approved.source_sha256, format!("{:x}", Sha256::digest(&original)));
     store.export_reviewed_style_gallery(&approved, &source, &destination).unwrap();
     assert_eq!(fs::read(&destination).unwrap(), original);
+    let copy = store.preview_style_gallery(id, &destination).unwrap();
+    assert_eq!(copy.source_sha256, approved.source_sha256);
+    assert_eq!(copy.entries[0].styles[0].name, "기관 제목");
     assert_eq!(fs::read(&source).unwrap(), original);
     assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &destination), Err(Export(_))));
     assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &source), Err(Export(_))));
@@ -103,6 +108,8 @@ fn n013_style_gallery_exports_only_approved_original_bytes_to_a_new_path() {
     let identical = root.path().join("different-identity.json");
     fs::write(&identical, &original).unwrap();
     assert!(matches!(store.export_reviewed_style_gallery(&approved, &identical, &absent), Err(SourceChanged)));
+    fs::write(&source, &original[signature.len()..]).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &absent), Err(SourceChanged)));
     let mut invalid = legacy_profile();
     invalid["shortcuts"][0]["styleName"] = json!("참조할 정의 없음");
     fs::write(&source, serde_json::to_vec(&invalid).unwrap()).unwrap();
@@ -210,6 +217,10 @@ fn n013_style_gallery_preview_rejects_ambiguous_and_unsupported_definitions() {
     assert!(matches!(parse(&input), Err(InvalidDefinition)));
     let mut input = profile.clone();
     input["gallery"][0]["package"]["styles"][0]["para"]["tabs"] = json!({});
+    assert!(matches!(parse(&input), Err(InvalidDefinition)));
+    input["gallery"][0]["package"]["styles"][0]["para"]["tabs"] = json!({
+        "autoLeft": false, "autoRight": false, "stops": [{"position": 1000, "type": 0, "fill": 0}]
+    });
     assert!(matches!(parse(&input), Err(UnsupportedDefinition)));
     let mut input = profile;
     input["shortcuts"].as_array_mut().unwrap().push(json!({"slot": 2, "styleName": "다른 이름"}));

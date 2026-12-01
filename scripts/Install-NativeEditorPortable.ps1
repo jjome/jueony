@@ -3,12 +3,18 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
-    [Parameter(Mandatory)][string]$InstallRoot
+    [Parameter(Mandatory)][string]$InstallRoot,
+    [switch]$CheckOnly,
+    [switch]$LaunchEditor,
+    [switch]$ReuseVerifiedInstall,
+    [string]$InstitutionPolicyPath,
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionPolicySha256
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'Native portable installation requires Windows and PowerShell 7.' }
+if ($CheckOnly -and $LaunchEditor) { throw '-CheckOnly cannot launch the editor.' }
 
 function Get-LocalDirectory([string]$Path) {
     $location = Get-Location
@@ -45,6 +51,32 @@ function Get-VerifiedPayload([string]$Directory, [string]$TrustedDigest) {
     return @('package.json') + @($manifest['files'] | ForEach-Object { $_['path'] })
 }
 
+function Get-VerifiedInstitutionPolicy([string]$Path, [string]$TrustedDigest) {
+    if (![IO.Path]::IsPathFullyQualified($Path)) { throw 'Provide an absolute local institution policy path.' }
+    $parent = Get-LocalDirectory ([IO.Path]::GetDirectoryName($Path))
+    $entry = Get-Item -LiteralPath (Join-Path $parent.FullName ([IO.Path]::GetFileName($Path))) -Force
+    if ($entry.PSIsContainer -or $entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $entry.Name.Contains(':')) {
+        throw 'The institution policy must be a regular local file.'
+    }
+    $stream = [IO.File]::Open($entry.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($stream.Length -gt 64KB -or $stream.Length -eq 0) { throw 'Invalid institution policy file size.' }
+        $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        if ($digest -ine $TrustedDigest) { throw 'Institution policy SHA-256 differs from the expected digest.' }
+        return [pscustomobject]@{ Path = $entry.FullName; Sha256 = $digest.ToLowerInvariant() }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+if ([bool]$InstitutionPolicyPath -ne [bool]$ExpectedInstitutionPolicySha256) {
+    throw 'Specify both the institution policy path and its trusted SHA-256.'
+}
+$institutionPolicy = if ($InstitutionPolicyPath) {
+    Get-VerifiedInstitutionPolicy $InstitutionPolicyPath $ExpectedInstitutionPolicySha256
+}
+
 $verify = Join-Path $PSScriptRoot 'Package-NativeEditor.ps1'
 $package = & $verify -VerifyDirectory $PackageDirectory -ExpectedManifestSha256 $ExpectedManifestSha256
 $root = Get-LocalDirectory $InstallRoot
@@ -53,9 +85,56 @@ if ($root.FullName.Equals($package.Directory, [StringComparison]::OrdinalIgnoreC
     throw 'Choose an installation root outside the input package.'
 }
 $destination = Join-Path $root.FullName ('Jueony-{0}-win-x64' -f $package.Version)
-if (Test-Path -LiteralPath $destination) { throw "Installation destination already exists: $destination" }
+$destinationExists = Test-Path -LiteralPath $destination
+if ($destinationExists -and !$ReuseVerifiedInstall) { throw "Installation destination already exists: $destination" }
 $null = Get-LocalDirectory $package.Directory
 $names = @(Get-VerifiedPayload $package.Directory $package.ManifestSha256)
+$existingInstall = if ($destinationExists) {
+    $null = Get-LocalDirectory $destination
+    & $verify -VerifyDirectory $destination -ExpectedManifestSha256 $package.ManifestSha256
+}
+
+function New-InstallResult($Verified, [bool]$Reused) {
+    if ($institutionPolicy) {
+        $env:JUEONY_INSTITUTION_POLICY_SHA256 = $institutionPolicy.Sha256
+        $env:JUEONY_INSTITUTION_POLICY = $institutionPolicy.Path
+    }
+    $editor = Join-Path $destination 'jueony-editor-native.exe'
+    $process = if ($LaunchEditor) {
+        Start-Process -FilePath $editor -WorkingDirectory $destination -PassThru
+    }
+    [pscustomobject]@{
+        Directory = $destination
+        Version = $Verified.Version
+        Target = $Verified.Target
+        ManifestSha256 = $Verified.ManifestSha256
+        EditorExecutable = $editor
+        EditorProcessId = if ($process) { $process.Id } else { $null }
+        CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
+        WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
+        Reused = $Reused
+        InstitutionPolicy = $institutionPolicy
+    }
+}
+
+if ($CheckOnly) {
+    [pscustomobject]@{
+        Status = if ($existingInstall) { 'ExistingInstallVerified' } else { 'PreflightPassed' }
+        PackageDirectory = $package.Directory
+        InstallRoot = $root.FullName
+        PlannedDirectory = $destination
+        InstitutionPolicy = $institutionPolicy
+        Version = $package.Version
+        Target = $package.Target
+        ManifestSha256 = $package.ManifestSha256
+    }
+    return
+}
+
+if ($existingInstall) {
+    New-InstallResult $existingInstall $true
+    return
+}
 
 $stage = Join-Path $root.FullName ('.jueony-install-' + [guid]::NewGuid().ToString('N'))
 $stageEntry = New-Item -Path $stage -ItemType Directory
@@ -90,12 +169,4 @@ try {
     }
 }
 
-[pscustomobject]@{
-    Directory = $destination
-    Version = $installed.Version
-    Target = $installed.Target
-    ManifestSha256 = $installed.ManifestSha256
-    EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
-    CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
-    WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
-}
+New-InstallResult $installed $false

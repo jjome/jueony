@@ -15,6 +15,8 @@ enum FieldViewKind {
 pub struct InputFieldView {
     kind: FieldViewKind,
     fingerprint: CellDocumentFingerprint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<ViewSourceGeneration>,
     section: usize,
     paragraph: usize,
     control: usize,
@@ -38,13 +40,26 @@ impl InputFieldView {
             return None;
         }
         Some(Self {
-            kind: FieldViewKind::BodyInputField, fingerprint,
+            kind: FieldViewKind::BodyInputField, fingerprint, generation: None,
             section: field.address.anchor.section, paragraph: field.address.anchor.index,
             control: field.address.control, field_id: field.address.field_id,
             start: field.range.bytes.start, end: field.range.bytes.end,
             value_fingerprint: DocumentContentFingerprint::of(value.as_bytes()),
             anchor: range.0, focus: range.1,
         })
+    }
+
+    pub fn bind_generation(mut self, generation: ViewSourceGeneration) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
+    pub fn restore_bound(
+        self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        editor: &crate::Jueony, version: crate::DocumentVersion, field: &BodyField,
+    ) -> Option<(usize, usize)> {
+        let range = (self.anchor, self.focus);
+        (Self::capture(fingerprint, editor, version, field, range)?.bind_generation(generation) == self).then_some(range)
     }
 
     pub fn restore(

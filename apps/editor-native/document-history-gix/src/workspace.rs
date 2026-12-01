@@ -108,6 +108,10 @@ impl WorkspaceHistory {
         self.0.label_version(document, format, id, label)
     }
 
+    pub fn remove_label(&self, document: &str, format: Format, id: &VersionId, label: &str) -> Result<(), Error> {
+        self.0.remove_label(document, format, id, label)
+    }
+
     pub fn version_by_label(&self, document: &str, format: Format, label: &str) -> Result<Option<Version>, Error> {
         self.0.version_by_label(document, format, label)
     }

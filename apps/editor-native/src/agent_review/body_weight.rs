@@ -184,10 +184,25 @@ impl BodyWeightReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The selected range of one body paragraph and its character format, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let range = self.context.range();
         let target = format!("구역 {} · 문단 {} · 선택 범위 {}–{} (UTF-8 바이트)",
             range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
-        AgentReviewText { before: format!("{target}\n{}", self.before_label), after: format!("{target}\n{}", self.after_label), changed: 1 }
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Paragraph, &target, &self.before_label, &self.after_label))
+            .both(&target).both("\n").sides(&self.before_label, &self.after_label);
+        text.finish()
     }
 
     pub(crate) fn check(&self, editor: &Jueony, context: &BodyWeightContext) -> Result<(), AgentEditError> {

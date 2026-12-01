@@ -211,8 +211,9 @@ fn g019_tab_switch_drains_source_commit_and_late_updates_cannot_cross_documents(
         assert_eq!(second_projection.1.start, 1);
         assert_eq!(second_projection.1.end, 3);
         assert_eq!(second_projection.1.active, ActiveEnd::Start);
-        // Each tab owns a different editor; local document IDs and revisions can coincide.
-        assert_eq!(first.version, second.version);
+        // The two editors can reach the same revision, but document IDs are unique across tabs.
+        assert_eq!(first.version.revision, second.version.revision);
+        assert_ne!(first.version.document, second.version.document);
         assert_ne!(first.text, second.text);
         key(&window, VK_TAB.0, true, false);
         assert_eq!(snapshot(&window), first);

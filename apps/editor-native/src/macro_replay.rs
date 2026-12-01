@@ -53,6 +53,31 @@ pub mod empty_table_row_recording;
 pub use simple_table_column_recording::{ApprovedSimpleTableColumn, SimpleTableColumnRecipe, SimpleTableColumnReview};
 pub use simple_table_row_recording::{SimpleTableRowRecipe, SimpleTableRowReview, ApprovedSimpleTableRow};
 use rectangle_resize_recording::RectangleResize;
+#[path = "section_page_recipes.rs"]
+mod section_page_recipes;
+pub use section_page_recipes::{
+    ApprovedMasterLineCreation, ApprovedSectionPageBorder, ApprovedSectionParityBackground,
+    MasterLineCreationProposal, SectionPageBorderProposal, SectionParityBackgroundProposal,
+};
+use section_page_recipes::{MasterLineCreation, SectionPageBorderChange, SectionParityBackgroundChange};
+#[path = "table_object_recipes.rs"]
+mod table_object_recipes;
+pub use table_object_recipes::{ApprovedTableObjectEdit, TableObjectProposal, TableObjectRequest, TableObjectTarget};
+use table_object_recipes::{CellFillChange, CellPaddingChange, CellSizeChange, ObjectTextChange, TableMarginsChange};
+#[path = "section_structure_recipes.rs"]
+mod section_structure_recipes;
+pub use section_structure_recipes::{
+    ApprovedSectionStructureEdit, RecordedTarget, SectionStructureProposal, SectionStructureRequest,
+};
+use section_structure_recipes::{
+    PageHideChange, PageNumberChange, SectionBreakChange, SectionGradientChange, SectionMergeChange, SectionPngChange,
+};
+#[path = "nested_object_recipes.rs"]
+mod nested_object_recipes;
+pub use nested_object_recipes::{ApprovedNestedObjectEdit, NestedObjectProposal, NestedObjectRequest};
+use nested_object_recipes::{
+    EquationScriptChange, InlinePictureResizeChange, NestedCellTextChange, NestedTableSpanChange, RectangleFillChange, TableSpanChange,
+};
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -94,6 +119,19 @@ pub enum ReplayError {
     ChangedInlinePng,
     ChangedRectangle,
     MissingMatch,
+    ChangedSectionPageBorder,
+    ChangedSectionParityBackground,
+    ChangedCellFill,
+    ChangedCellPadding,
+    ChangedCellSize,
+    ChangedTableMargins,
+    ChangedObjectText,
+    ChangedPageNumber,
+    ChangedPageHide,
+    ChangedSectionStructure,
+    ChangedTableSpan,
+    ChangedNestedCellText,
+    ChangedEquation,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -149,6 +187,28 @@ enum Command {
     InsertLeftTableColumn(SimpleTableColumnRecipe),
     DeleteEmptyTableColumn(SimpleTableColumnRecipe),
     DeleteEmptyTableRow(empty_table_row_recording::EmptyTableRowRecipe),
+    SetSectionPageBorder(SectionPageBorderChange),
+    SetSectionParityBackground(SectionParityBackgroundChange),
+    CreateMasterLine(MasterLineCreation),
+    SetCellFill(CellFillChange),
+    SetCellPadding(CellPaddingChange),
+    SetCellSize(CellSizeChange),
+    SetTableMargins(TableMarginsChange),
+    ReplaceObjectText(ObjectTextChange),
+    SetPageNumberPosition(PageNumberChange),
+    SetPageHide(PageHideChange),
+    SetSectionGradient(SectionGradientChange),
+    SetSectionPngBackground(SectionPngChange),
+    InsertSectionBreak(SectionBreakChange),
+    MergeSections(SectionMergeChange),
+    EditTableSpan(TableSpanChange),
+    ReplaceNestedCellText(NestedCellTextChange),
+    ReplaceEquationScript(EquationScriptChange),
+    EditNestedTableSpan(NestedTableSpanChange),
+    // NR-23 3차 N038: the plain fill of one direct body rectangle.
+    SetRectangleFill(RectangleFillChange),
+    // NR-23 3차 N038: the size of one inline PNG, JPEG or BMP picture.
+    ResizeInlinePicture(InlinePictureResizeChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1276,17 +1336,31 @@ impl DocumentMacro {
     pub fn preview_recorded_background(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionBackgroundProposal, ReplayError> {
-        let [Command::SetSectionBackground(change)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedSectionBackground);
-        };
-        if !self.variables.is_empty() || change.section != section {
+        // Another section is a changed target before it is read, even when it does not exist.
+        if matches!(self.commands.as_slice(), [Command::SetSectionBackground(change)] if change.section != section) {
             return Err(ReplayError::ChangedSectionBackground);
         }
-        let proposal = SectionBackgroundProposal::preview(editor, version, section, change.after)?;
-        if proposal.review() != *change {
+        let (recorded, proposal) = self.preview_background_at_selected_section(editor, version, section)?;
+        if recorded != section {
             return Err(ReplayError::ChangedSectionBackground);
         }
         Ok(proposal)
+    }
+
+    pub fn preview_background_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<(usize, SectionBackgroundProposal), ReplayError> {
+        let [Command::SetSectionBackground(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionBackground);
+        };
+        if !self.variables.is_empty() {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let proposal = SectionBackgroundProposal::preview(editor, version, section, change.after)?;
+        if proposal.review().before != change.before {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        Ok((change.section, proposal))
     }
 
     pub fn record_section_background(
@@ -1356,14 +1430,25 @@ impl DocumentMacro {
     pub fn preview_recorded_section(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionPageSetupProposal, ReplayError> {
-        let [Command::SetSectionPageSetup(change)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedSectionPageSetup);
-        };
-        let proposal = SectionPageSetupProposal::preview(editor, version, section, change.after)?;
-        if proposal.review() != *change {
+        let (recorded, proposal) = self.preview_section_paper_at_selected_section(editor, version, section)?;
+        if recorded != section {
             return Err(ReplayError::ChangedSectionPageSetup);
         }
         Ok(proposal)
+    }
+
+    /// Prepare an exact before/after review for the section explicitly selected by the editor.
+    pub fn preview_section_paper_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, selected: usize,
+    ) -> Result<(usize, SectionPageSetupProposal), ReplayError> {
+        let [Command::SetSectionPageSetup(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        };
+        let proposal = SectionPageSetupProposal::preview(editor, version, selected, change.after)?;
+        if proposal.review().before != change.before {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        Ok((change.section, proposal))
     }
     pub fn record_cell_paragraph(
         &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedCellParagraph,
@@ -1428,6 +1513,14 @@ impl DocumentMacro {
             Command::AlignParagraph { .. } => 15,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
+            Command::SetSectionPageBorder(_) | Command::SetSectionParityBackground(_) | Command::CreateMasterLine(_) => 38,
+            Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+            | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) => 39,
+            Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+            | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) => 40,
+            Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) => 41,
+            Command::EditNestedTableSpan(_) => 42,
+            Command::SetRectangleFill(_) | Command::ResizeInlinePicture(_) => 43,
         }).max().unwrap_or(1)
     }
 
@@ -1489,6 +1582,14 @@ impl DocumentMacro {
                 }
                 Some("본문 단일 범위 편집")
             }
+            [Command::CenterTableCell(_)] => Some("표 셀 가운데 정렬"),
+            [Command::AlignTableCell(change)] => change.exchange_label(),
+            [Command::SetCellVerticalAlignment(change)] => Some(change.exchange_label()),
+            [Command::InsertSimpleTableRow(_)] => Some("표에 빈 행 삽입"),
+            [Command::InsertSimpleTableColumn(_)] => Some("표 오른쪽에 빈 열 삽입"),
+            [Command::InsertLeftTableColumn(_)] => Some("표 왼쪽에 빈 열 삽입"),
+            [Command::DeleteEmptyTableColumn(_)] => Some("표의 빈 열 삭제"),
+            [Command::DeleteEmptyTableRow(_)] => Some("표의 빈 행 삭제"),
             [Command::CenterParagraph(_)] => Some("가운데 정렬"),
             [Command::AlignParagraph { target, .. }] => match target {
                 crate::ParagraphAlignment::Left => Some("왼쪽 정렬"),
@@ -1497,6 +1598,12 @@ impl DocumentMacro {
                 crate::ParagraphAlignment::Distribute => Some("배분 정렬"),
                 _ => None,
             },
+            [Command::SetSectionPageBorder(_)] => Some("구역 쪽 테두리 표시"),
+            [Command::SetSectionParityBackground(_)] => Some("구역 홀짝 쪽 배경"),
+            [Command::CreateMasterLine(_)] => Some("바탕쪽 한 줄 만들기"),
+            [command] => table_object_recipes::exchange_label(command)
+                .or_else(|| section_structure_recipes::exchange_label(command))
+                .or_else(|| nested_object_recipes::exchange_label(command)),
             _ => None,
         }
     }
@@ -1545,6 +1652,19 @@ impl DocumentMacro {
                 Command::CenterTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::AlignTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetCellVerticalAlignment(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::SetSectionPageBorder(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::SetSectionParityBackground(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::CreateMasterLine(creation) => self.commands.len() == 1 && self.variables.is_empty() && creation.valid(),
+                Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+                | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && table_object_recipes::valid_command(command),
+                Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+                | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && section_structure_recipes::valid_command(command),
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
+                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_)
+                | Command::ResizeInlinePicture(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && nested_object_recipes::valid_command(command),
             })
     }
 
@@ -1615,6 +1735,8 @@ impl DocumentMacro {
                 Command::SetSectionColumns(_) => return Err(ReplayError::ChangedSectionColumns),
                 Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_) => return Err(ReplayError::ChangedMasterLine),
                 Command::NestedTopCaptionEnd(_) | Command::NestedTopHangulCaptionEnd(_) | Command::NestedBottomCaptionEnd(_) => return Err(ReplayError::ChangedNestedCaption),
+                Command::SetSectionTabs(change) if self.commands.len() == 1 && self.variables.is_empty() =>
+                    change.apply_to_copy(&mut editor, version)?,
                 Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
@@ -1636,6 +1758,19 @@ impl DocumentMacro {
                 Command::SetCellBold(_) => return Err(ReplayError::ChangedCellBold),
                 Command::CenterTableCell(_) | Command::AlignTableCell(_) => return Err(ReplayError::ChangedCellCenter),
                 Command::SetCellVerticalAlignment(_) => return Err(ReplayError::ChangedCellVerticalAlignment),
+                Command::SetSectionPageBorder(change) => change.apply_to_copy(&mut editor, version)?,
+                Command::SetSectionParityBackground(change) => change.apply_to_copy(&mut editor, version)?,
+                Command::CreateMasterLine(creation) => creation.apply_to_copy(&mut editor, version)?,
+                Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+                | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
+                    table_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
+                Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+                | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
+                    section_structure_recipes::apply_command_to_copy(command, &mut editor, version)?,
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
+                | Command::EditNestedTableSpan(_) | Command::SetRectangleFill(_)
+                | Command::ResizeInlinePicture(_) =>
+                    nested_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
             };
         }
         Ok((editor, version))

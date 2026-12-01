@@ -1,4 +1,4 @@
-use super::table_fill::resolve_fill_cell;
+use super::table_fill::{fill_area, merged_fill_plan, resolve_fill_cell};
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
 use crate::{CellParagraph, TableDateFillError, TableDateStep};
 
@@ -6,17 +6,23 @@ impl EngineDocument {
     pub(crate) fn fill_table_dates(
         &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
-        let plan = self.date_fill_plan(seed, through, step)?;
+        let plan = self.date_line_plan(seed, through, step)?;
         self.apply_table_fill(seed.table, &plan).map_err(TableDateFillError::Edit)
     }
 
     pub(crate) fn preview_table_dates(
         &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<Vec<String>, TableDateFillError> {
-        self.date_fill_plan(seed, through, step)?.into_iter().map(|(target, value)| {
-            super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableDateFillError::Edit)?;
-            Ok(value)
-        }).collect()
+        Ok(self.date_line_plan(seed, through, step)?.into_iter().map(|(_, value)| value).collect())
+    }
+
+    /// A straight date line. A merged cell on the line must lie wholly on it, and every position
+    /// it covers would need the same date, so a merged cell longer than one step refuses the line.
+    fn date_line_plan(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<(CellParagraph, String)>, TableDateFillError> {
+        let plan = self.date_fill_plan(seed, through, step)?;
+        merged_fill_plan(&self.core, seed.table, fill_area(seed, through), plan).map_err(TableDateFillError::Edit)
     }
 
     pub(crate) fn preview_table_dates_two_rows(
@@ -57,18 +63,16 @@ impl EngineDocument {
         {
             return Err(InvalidRange);
         }
-        let page = self.flat_fill_grid_page(address).map_err(Edit)?;
+        let page = self.fill_grid_page(address).map_err(Edit)?;
 
         let mut plan = Vec::new();
         for row in top_left.row..=bottom {
             let seed = CellParagraph { row, ..top_left };
             resolve_fill_cell(&self.core, seed).map_err(Edit)?;
-            let destinations = self.date_fill_plan(seed, (row, right), step)?;
-            for (target, _) in &destinations {
-                resolve_fill_cell(&self.core, *target).map_err(Edit)?;
-            }
-            plan.extend(destinations);
+            plan.extend(self.date_fill_plan(seed, (row, right), step)?);
         }
+        // A merged destination wholly inside the rectangle takes the date its rows share.
+        let plan = merged_fill_plan(&self.core, address, fill_area(top_left, (bottom, right)), plan).map_err(Edit)?;
         Ok((page, plan))
     }
 
@@ -87,6 +91,10 @@ impl EngineDocument {
         };
         if increment == 0 {
             return Err(InvalidRange);
+        }
+        let table = body_table(&self.core, seed.table).ok_or(InvalidRange)?;
+        if table.common.locked || table.common.size_protect {
+            return Err(Edit(crate::EditDocumentError::UnsupportedContent));
         }
         let first = resolve_cell_paragraph(&self.core, seed).map_err(Edit)?;
         if first.cell.cell_protect() {
@@ -109,6 +117,26 @@ impl EngineDocument {
             Ok((CellParagraph { row, column, ..seed }, date.format(&notation)))
         }).collect()
     }
+}
+
+/// The `count` dates after one seed text, keeping its notation, as the straight fill writes them.
+pub(super) fn date_series(seed: &str, step: TableDateStep, count: usize) -> Result<Vec<String>, TableDateFillError> {
+    use TableDateFillError::{InvalidDate, InvalidRange};
+    let increment = match step {
+        TableDateStep::Days(value) | TableDateStep::Months(value) | TableDateStep::Years(value) => value,
+    };
+    if increment == 0 || count == 0 || count > 1000 {
+        return Err(InvalidRange);
+    }
+    let (date, notation) = Date::parse(seed).ok_or(InvalidDate)?;
+    (1..=count as i64).map(|index| {
+        let offset = i64::from(increment) * index;
+        match step {
+            TableDateStep::Days(_) => date.shift_days(offset),
+            TableDateStep::Months(_) => date.shift_months(offset),
+            TableDateStep::Years(_) => date.shift_months(12 * offset),
+        }.map(|date| date.format(&notation)).ok_or(InvalidDate)
+    }).collect()
 }
 
 fn next_diagonal(seed: CellParagraph) -> Result<(u16, u16), TableDateFillError> {

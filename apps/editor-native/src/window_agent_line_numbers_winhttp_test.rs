@@ -502,10 +502,16 @@ fn exercise_single_slot(rename: bool) {
         );
 }
 
+thread_local! {
+    /// 줄 번호 제안 설정 창에 넣을 값: 표시, 재시작(쪽=1/구역=2), 시작 번호, 주기, 거리.
+    static LINE_NUMBER_INPUT: std::cell::Cell<windows::core::PCWSTR> =
+        const { std::cell::Cell::new(windows::core::w!("1, 2, 7, 1, 450")) };
+}
+
 unsafe extern "system" fn drive_line_number_settings(owner: HWND, _: u32, timer: usize, _: u32) {
     use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
     let Some(dialog) = owned_popup(owner) else { return };
-    if unsafe { SetDlgItemTextW(dialog, 610, windows::core::w!("1, 2, 7, 1, 450")) }.is_err() { return; }
+    if unsafe { SetDlgItemTextW(dialog, 610, LINE_NUMBER_INPUT.get()) }.is_err() { return; }
     unsafe {
         let _ = KillTimer(Some(owner), timer);
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
@@ -515,9 +521,30 @@ unsafe extern "system" fn drive_line_number_settings(owner: HWND, _: u32, timer:
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a043_release_menu() {
+    on_test_desktop("OpenAiLineNumbersRelease", |desktop| {
+        exercise_line_number_release_menu(desktop, jueony_editor_native::LineNumberRestart::Section);
+    });
+}
+
+/// G058: AI 메뉴 1639로 HWPX 줄 번호(쪽마다 재시작)를 요청하고, 루프백 모델 응답을 검토해 한 번 거절·한 번
+/// 승인한 뒤 결과·재열기·한 번의 되돌리기를 확인한다. HWP는 같은 메뉴에서 전송 없이 거절한다.
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn g058_agent_window_menu_1639_applies_hwpx_page_restart_line_numbers_with_decline_approve_and_undo() {
+    on_test_desktop("G058LineNumbersRelease", |desktop| {
+        exercise_line_number_release_menu(desktop, jueony_editor_native::LineNumberRestart::Page);
+    });
+}
+
+/// 메뉴 1639의 줄 번호 제안: HWP 거절, 전송 거절·정책·오래된 편집과 탭, 승인한 적용·재열기·되돌리기.
+fn exercise_line_number_release_menu(desktop: usize, restart: jueony_editor_native::LineNumberRestart) {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
-    on_test_desktop("OpenAiLineNumbersRelease", |desktop| {
+    LINE_NUMBER_INPUT.set(match restart {
+        jueony_editor_native::LineNumberRestart::Page => windows::core::w!("1, 1, 7, 1, 450"),
+        jueony_editor_native::LineNumberRestart::Section => windows::core::w!("1, 2, 7, 1, 450"),
+    });
+    {
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
@@ -526,6 +553,8 @@ fn native_openai_a043_release_menu() {
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
+        // 20초 동안 아무도 답하지 않는 대화상자·메뉴는 닫고 시험을 실패시킨다(멈추지 않게).
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "line number agent window steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
@@ -635,6 +664,7 @@ fn native_openai_a043_release_menu() {
                 let updated = state.preview.borrow().current_section_line_numbers().unwrap();
                 assert_eq!(updated.0.revision, before.0.revision + 1);
                 assert_eq!(updated.2.start, 7);
+                assert_eq!(updated.2.restart, restart, "the chosen page or section restart is applied");
                 let output = scratch.path().join("saved.hwpx");
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let mut reopened = jueony_editor_native::open();
@@ -653,11 +683,12 @@ fn native_openai_a043_release_menu() {
                 assert_eq!(state.preview.borrow().current_section_line_numbers().unwrap().2, before.2);
             }
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
-            println!("{scenario}: verified");
+            println!("{restart:?}/{scenario}: verified");
         }
         set_institutional_policy_fixture(None);
         FIXTURE.take();
-    });
+    }
+    LINE_NUMBER_INPUT.set(windows::core::w!("1, 2, 7, 1, 450"));
 }
 
 unsafe extern "system" fn drive_solid_background(owner: HWND, _: u32, timer: usize, _: u32) {

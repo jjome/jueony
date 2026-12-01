@@ -1,11 +1,14 @@
 use super::{WindowState, workspace_session_fixture};
 use super::window_history_summary::SummaryScope;
 use crate::{
-    comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::show_saved_document_comparison,
+    comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::{SavedComparisonAction, show_saved_document_comparison},
     workspace_dialog::document_history::{HistoryComparison, choose_workspace_comparison},
 };
 use crate::workspace_session::WorkspaceSession;
-use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore}};
+use jueony_editor_native::{
+    DocumentFormat, document_compare::ComparisonSide, document_history::compare_workspace_versions,
+    workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore},
+};
 use windows::Win32::Foundation::HWND;
 
 #[path = "window_history_restore.rs"]
@@ -77,7 +80,9 @@ impl WindowState {
         workspace: WorkspaceId, document: &str, format: DocumentFormat,
     ) {
         let current = self.preview.borrow().document_version();
+        let tab_epoch = self.manual_model_tab_epoch.get();
         let same_document = || self.active_document_tab() == Some(tab)
+            && self.manual_model_tab_epoch.get() == tab_epoch
             && self.preview.borrow().is_current_version(current);
         if !same_document() {
             return;
@@ -87,26 +92,57 @@ impl WindowState {
             preview.preferred_format() == format
                 && preview.workspace_history_document_id(store, workspace).is_ok_and(|id| id.as_deref() == Some(document))
         };
-        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, same_document, binding_is_current) {
+        let file_name = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "제목 없음".into());
+        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, &file_name, same_document, binding_is_current) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let Some(scope) = SummaryScope::capture(tab, current, store) else { return };
-        let (name, bytes) = match selection {
-            HistoryComparison::Current { name, bytes } => (name, bytes),
+        let generation = store.state().revision();
+        let (name, bytes, id) = match selection {
+            HistoryComparison::Current { name, bytes, id } => (name, bytes, id),
+            HistoryComparison::OpenCopy { bytes } => {
+                if self.open_reviewed_document_copy(hwnd, &bytes, format) {
+                    self.set_notice(hwnd, "선택한 저장본을 제목 없는 새 탭에 열었습니다.");
+                }
+                return;
+            }
             HistoryComparison::Restore { name, id } => {
                 self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
                 return;
             }
-            HistoryComparison::Saved { before, after, comparison } => {
-                let (left, right) = comparison_text(comparison.report());
-                if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
-                    self.set_notice(hwnd, error.to_string());
-                } else {
-                    self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
+            HistoryComparison::Saved { mut before, mut after, mut comparison } => {
+                loop {
+                    let (left, right) = comparison_text(comparison.report());
+                    let action = match show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
+                        Ok(SavedComparisonAction::Close) => {
+                            self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
+                            return;
+                        }
+                        Ok(action) => action,
+                        Err(error) => return self.set_notice(hwnd, error.to_string()),
+                    };
+                    if !same_document() || !binding_is_current(store) || store.refresh().is_err()
+                        || store.state().active_workspace() != Some(workspace)
+                        || store.state().revision() != generation
+                    {
+                        return self.set_notice(hwnd, "문서 또는 업무가 변경됐습니다. 이력을 다시 열어 주세요.");
+                    }
+                    if action == SavedComparisonAction::RestoreCompared {
+                        self.restore_workspace_history(hwnd, store, tab, workspace, current,
+                            &after, comparison.version_id(ComparisonSide::After));
+                        return;
+                    }
+                    match compare_workspace_versions(store, workspace, document, format,
+                        comparison.version_id(ComparisonSide::After), comparison.version_id(ComparisonSide::Before),
+                    ) {
+                        Ok(swapped) => comparison = Box::new(swapped),
+                        Err(error) => return self.set_notice(hwnd, error.to_string()),
+                    }
+                    std::mem::swap(&mut before, &mut after);
                 }
-                return;
             }
         };
         let mut other = jueony_editor_native::open();
@@ -114,9 +150,19 @@ impl WindowState {
             Ok(version) => version,
             Err(_) => return self.set_notice(hwnd, "이력 문서를 열 수 없습니다."),
         };
-        let report = self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), || {
+        let restore_requested = std::cell::Cell::new(false);
+        let report = self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), Some(&restore_requested), || {
             same_document() && store.refresh().is_ok() && store.state().active_workspace() == Some(workspace)
         });
+        if restore_requested.get() {
+            if !same_document() || !binding_is_current(store) || store.refresh().is_err()
+                || store.state().active_workspace() != Some(workspace) || store.state().revision() != generation
+            {
+                return self.set_notice(hwnd, "문서 또는 업무가 변경됐습니다. 이력을 다시 열어 주세요.");
+            }
+            self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
+            return;
+        }
         if let Some(report) = report {
             let name_current = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
                 .map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "제목 없음".into());

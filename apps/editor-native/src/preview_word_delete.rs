@@ -49,6 +49,58 @@ fn cell_address(path: &CellTablePath, cell: CellCoordinate, paragraph: usize) ->
 }
 
 impl Preview {
+    pub(crate) fn move_body_word(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        self.change_body_word_selection(forward, false)
+    }
+
+    pub(crate) fn extend_body_word(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        self.change_body_word_selection(forward, true)
+    }
+
+    fn change_body_word_selection(&mut self, forward: bool, extend: bool) -> Option<BodyCaretRect> {
+        let allowed = if extend { self.allows_body_word_extension() } else { self.allows_body_line_caret_move() };
+        if !allowed || self.has_ordered_object_selection()
+            || self.displayed_caret_at(self.caret.byte, true).ok()?.page_index != self.page()?.index
+        {
+            return None;
+        }
+        let direction = if forward { Direction::Right } else { Direction::Left };
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
+        if !text.is_char_boundary(self.caret.byte) {
+            return None;
+        }
+        let target = match word_range(text, self.caret.byte, direction) {
+            Some(range) => TextPosition {
+                byte: if forward { range.end } else { range.start },
+                ..self.caret
+            },
+            None => {
+                let paragraph = self.adjacent_editable_body_paragraph(forward)?;
+                let byte = if forward { 0 } else { self.editor.paragraph(self.version, paragraph).ok()?.len() };
+                TextPosition { paragraph, byte }
+            }
+        };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        let anchor = if extend { self.selection.anchor().unwrap_or(self.caret) } else { target };
+        if extend && target.paragraph != anchor.paragraph {
+            if target.paragraph.section != anchor.paragraph.section
+                || target.paragraph.index.abs_diff(anchor.paragraph.index) != 1
+                || self.editor.caret_rect(self.version, anchor).ok()?.page_index != destination.page_index
+            {
+                return None;
+            }
+            let (start, end) = if target.paragraph.index < anchor.paragraph.index {
+                (target, anchor)
+            } else {
+                (anchor, target)
+            };
+            self.editor.body_span_cut_text(self.version, start, end).ok()?;
+        }
+        self.set_body_selection(target, anchor, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     fn delete_following_body_boundary(&mut self) {
         let Ok((version, at)) = self.body_insertion() else { return };
         let first = at.paragraph;
@@ -147,5 +199,34 @@ mod tests {
         assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
         assert_eq!(word_range(&text, latin, Direction::Left), Some("한".len()..latin));
         assert_eq!(word_range(&text, "한".len() + 1, Direction::Right), None);
+    }
+
+    /// G115: Ctrl+Backspace (left) and Ctrl+Delete (right) take whole Unicode-scalar runs with
+    /// no fifty-character cut, split the context where the character class changes, carry the
+    /// spaces after a word with it, and do nothing at the text ends or inside a character.
+    #[test]
+    fn g115_word_ranges_follow_unicode_scalar_classes_past_fifty_characters() {
+        let hangul = "가".repeat(80);
+        let text = format!("{hangul}🙂🙂abc  123");
+        let emoji = hangul.len();
+        let latin = emoji + "🙂🙂".len();
+        let spaces = latin + "abc".len();
+        let digits = spaces + 2;
+        assert_eq!(text.len(), digits + 3);
+        // Eighty Hangul syllables are one word in either direction.
+        assert_eq!(word_range(&text, 0, Direction::Right), Some(0..emoji));
+        assert_eq!(word_range(&text, emoji, Direction::Left), Some(0..emoji));
+        // The supplementary-plane characters are their own run on both sides.
+        assert_eq!(word_range(&text, emoji, Direction::Right), Some(emoji..latin));
+        assert_eq!(word_range(&text, latin, Direction::Left), Some(emoji..latin));
+        // A Latin word takes the spaces after it, and the left word skips them back to the word.
+        assert_eq!(word_range(&text, latin, Direction::Right), Some(latin..digits));
+        assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
+        assert_eq!(word_range(&text, text.len(), Direction::Left), Some(digits..text.len()));
+        // Nothing at the ends, and nothing from inside a four-byte character.
+        assert_eq!(word_range(&text, text.len(), Direction::Right), None);
+        assert_eq!(word_range(&text, 0, Direction::Left), None);
+        assert_eq!(word_range(&text, emoji + 2, Direction::Right), None);
+        assert_eq!(word_range(&text, emoji + 2, Direction::Left), None);
     }
 }

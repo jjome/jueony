@@ -245,11 +245,23 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
             std::fs::write(&unsupported, &unsupported_bytes).unwrap();
             state.open_document_path(hwnd, unsupported.clone());
             click_table_cell(&window, 0, 0, true);
+            // N004: a primary that covers two rows refuses a change that grows its rows.
             let unsupported_version = state.preview.borrow().page_with_version().unwrap().0;
             drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
-                &[("병합 셀 문단 선택", Some("1"), None)]);
+                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하"), None)]);
+            assert_eq!(state.preview.borrow().notice(), Some("이 문단에 교체 내용을 적용할 수 없습니다."), "{ext}");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, unsupported_version);
+            drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
+                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("교체"), None)]);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision,
+                unsupported_version.revision + 1, "{ext}: vertical primary edit");
+            let vertical_copy = scratch.path().join(format!("vertical-copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(vertical_copy.clone()).unwrap();
+            let reopened = editor.open_file(vertical_copy).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(reopened, cell(0, 0, 0)), Ok("유지"), "{ext}");
+            assert_eq!(editor.merged_primary_paragraph(reopened, cell(0, 0, 1)), Ok("교체"), "{ext}");
+            assert_eq!(editor.cell_paragraph(reopened, cell(0, 1, 0)), Ok("원래"), "{ext}");
             assert_eq!(std::fs::read(unsupported).unwrap(), unsupported_bytes);
 
             let input = scratch.path().join(format!("input.{ext}"));
@@ -435,6 +447,76 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
     });
 }
 
+/// G012: the File menu advertises its Ctrl shortcuts, and each advertised key reaches the file
+/// command that the same menu item runs. The pairs below are the item's arm in `menu_command`.
+#[test]
+fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+
+    on_worker_desktop("g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items", || {
+        let window = Window::create().unwrap();
+        let menu = unsafe { GetMenu(window.hwnd) };
+        let label = |command: MenuCommand| {
+            let mut units = [0u16; 256];
+            let count = unsafe { GetMenuStringW(menu, command as u32, Some(&mut units), MF_BYCOMMAND) };
+            assert!(count > 0, "{command:?} is installed in the menu bar");
+            String::from_utf16_lossy(&units[..count as usize])
+        };
+        for (command, shortcut, key, shift, expected) in [
+            (MenuCommand::New, "Ctrl+N", VK_N.0, false, FileCommand::New),
+            (MenuCommand::Open, "Ctrl+O", VK_O.0, false, FileCommand::Open),
+            (MenuCommand::NewTab, "Ctrl+T", VK_T.0, false, FileCommand::NewTab),
+            (MenuCommand::CloseTab, "Ctrl+W", VK_W.0, false, FileCommand::CloseTab),
+            (MenuCommand::Save, "Ctrl+S", VK_S.0, false, FileCommand::Save),
+            (MenuCommand::SaveAs, "Ctrl+Shift+S", VK_S.0, true, FileCommand::SaveNew),
+            (MenuCommand::ExportPdf, "Ctrl+Shift+E", VK_E.0, true, FileCommand::ExportPdf),
+            (MenuCommand::Print, "Ctrl+P", VK_P.0, false, FileCommand::Print(NUpMode::One)),
+        ] {
+            let text = label(command);
+            let keys = text.split_once('\t').map(|(_, keys)| keys).unwrap_or_default();
+            assert!(keys.split(" / ").any(|advertised| advertised == shortcut),
+                "{command:?}: the label {text:?} advertises {shortcut}");
+            assert_eq!(file_shortcut(key, true, shift), Some(expected), "{shortcut}");
+            assert_eq!(file_shortcut(key, false, shift), None, "{shortcut} without Ctrl");
+        }
+    });
+}
+
+/// G018: with the caret in body text and no table cell, the table structure commands are greyed
+/// in the Edit menu. Sent anyway, each shows the refusal of its own target check, the document
+/// keeps its version and Undo stays unavailable, so nothing reads as a successful edit.
+#[test]
+fn g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change() {
+    use crate::file_dialog::modal_test::ModalWatchdog;
+
+    on_worker_desktop("g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change", || {
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        // A dialog nothing answers for 20 s is cancelled and reported instead of hanging the run.
+        let _watchdog = ModalWatchdog::start(hwnd, || "G018 refused table command steps".to_owned());
+        state.preview.borrow_mut().new_document().unwrap();
+        let version = state.preview.borrow().document_version();
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo));
+        for (menu, refusal) in [
+            (MenuCommand::MergeTableCells, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::SplitTableCell, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::DeleteTableRow, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::DeleteTableColumn, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::EqualTableColumns, "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요."),
+            (MenuCommand::EqualTableRows, "한 쪽 일반 HWPX 표에서 높이가 다른 행 두 개 이상을 전체 열에 걸쳐 선택하세요."),
+            (MenuCommand::JoinTableWithNext, "붙일 수 있는 다음 표가 있는 일반 본문 표의 셀을 선택하세요."),
+        ] {
+            assert!(!edit_menu_enabled(hwnd, menu), "{menu:?} is offered without a table cell");
+            command(hwnd, menu);
+            fail_on_modal_hook_failure();
+            assert_eq!(state.preview.borrow().notice(), Some(refusal), "{menu:?}");
+            assert!(state.preview.borrow().is_current_version(version), "{menu:?} changed the document");
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo), "{menu:?} left an Undo step");
+        }
+    });
+}
+
 #[test]
 fn closing_window_retires_its_request_before_owner_drop() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
@@ -468,6 +550,12 @@ fn closing_window_retires_its_request_before_owner_drop() {
         assert!(!fresh.state.model_session.has_request());
         assert!(fresh.state.model_session.finish_current(request_id).is_none());
     });
+}
+
+/// R03 (NR-02): closing the window retires its model request before the owner drops.
+#[test]
+fn r03_window_close_retires_the_model_request_before_the_owner() {
+    closing_window_retires_its_request_before_owner_drop();
 }
 
 #[test]
@@ -510,6 +598,12 @@ fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
         assert_eq!(std::fs::read(source).unwrap(), bytes);
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
+}
+
+/// R03 (NR-02): a failed first frame destroys the prepared window and a retry with the same profile starts once.
+#[test]
+fn r03_failed_first_frame_cleans_up_and_the_retry_starts_once() {
+    failed_first_frame_allows_startup_retry_with_the_same_profile();
 }
 
 #[test]
@@ -1963,7 +2057,9 @@ fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
             let original = editor.paragraph_outline(source, paragraph).unwrap();
             let style = editor.paragraph_style(source, paragraph).unwrap();
             assert!(original.supports_level(1));
-            assert_eq!(editor.paragraph_outline(source, neighbor), Err(DocumentError::Unsupported));
+            // A011: the numbered neighbor reads as having no outline level; setting one stays refused.
+            let listed = editor.paragraph_outline(source, neighbor).unwrap();
+            assert_eq!((listed.level, listed.definition_id), (None, original.definition_id));
             assert_eq!(editor.set_paragraph_outline(source, neighbor, Some(1)), Err(DocumentError::Unsupported));
             let stale = editor.open_document(&bytes).unwrap();
             let current = editor.set_paragraph_outline(stale, paragraph, Some(1)).unwrap();
@@ -2198,24 +2294,32 @@ fn native_startup_view_rejects_source_replacement_during_approval() {
             let observed = result.clone();
             let (source_path, competing_path) = (source.clone(), competing.clone());
             AFTER_VIEW_BACKUP_APPROVAL.replace(Some(Box::new(move || {
+                // Windows PowerShell 5.1 is on every Windows; PowerShell 7 (`pwsh.exe`) is not,
+                // and without it the spawn failed. 5.1 has no overwriting `File.Move`, so the
+                // replacing move calls `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, as that
+                // overload does. The declaration goes through the environment so the command
+                // line holds no double quotes, and 5.1 may wrap a .NET error in another one.
+                const NATIVE: &str = "[DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] \
+                    public static extern bool MoveFileExW(string from, string to, int flags);";
                 let code = r#"
                     $ErrorActionPreference='Stop'
                     try {
                         [IO.File]::WriteAllBytes($env:G034_APPROVED, [IO.File]::ReadAllBytes($env:G034_COMPETING))
                         exit 9
-                    } catch [IO.IOException] {
-                        if (($_.Exception.HResult -band 65535) -ne 32) { throw }
-                    }
-                    try {
-                        [IO.File]::Move($env:G034_COMPETING, $env:G034_APPROVED, $true)
-                        exit 8
                     } catch {
-                        if (($_.Exception.InnerException.HResult -band 65535) -notin @(5, 32)) { throw }
+                        $failure = $_.Exception
+                        if ($failure.InnerException) { $failure = $failure.InnerException }
+                        if (($failure.HResult -band 65535) -ne 32) { throw }
                     }
+                    Add-Type -Namespace G034 -Name Native -MemberDefinition $env:G034_NATIVE
+                    if ([G034.Native]::MoveFileExW($env:G034_COMPETING, $env:G034_APPROVED, 1)) { exit 8 }
+                    $moveError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                    if ($moveError -notin @(5, 32)) { throw ('MoveFileExW failed with ' + $moveError) }
                     exit 0
                 "#;
-                let output = Command::new("pwsh.exe").args(["-NoProfile", "-NonInteractive", "-Command", code])
-                    .env("G034_APPROVED", &source_path).env("G034_COMPETING", &competing_path).output();
+                let output = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", code])
+                    .env("G034_APPROVED", &source_path).env("G034_COMPETING", &competing_path)
+                    .env("G034_NATIVE", NATIVE).output();
                 observed.replace(Some(output));
             })));
             VIEW_BACKUP_REQUEST.set(Some((source.clone(), false)));
@@ -2417,7 +2521,15 @@ fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
             reopened.state.persist_document_view();
             unsafe { SendMessageW(reopened.hwnd, WM_CLOSE, None, None); }
             assert!(!unsafe { IsWindow(Some(reopened.hwnd)).as_bool() });
-            assert_eq!(std::fs::read(snapshot).unwrap(), corrupt.as_slice());
+            // R14: opening the document moved the unreadable record aside with its bytes, so the
+            // document's view is saved again in a fresh record at the same place.
+            let aside_prefix = format!("{}.damaged-", snapshot.file_name().unwrap().to_string_lossy());
+            let aside: Vec<_> = std::fs::read_dir(&settings).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&aside_prefix)))
+                .collect();
+            assert_eq!(aside.len(), 1, "{aside:?}");
+            assert_eq!(std::fs::read(&aside[0]).unwrap(), corrupt.as_slice());
+            assert_eq!(store.load().unwrap().document_state().unwrap().view, ViewPreferences::FitPage);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     });
@@ -2939,6 +3051,12 @@ fn native_inline_picture_highlight_restores_only_exact_saved_files() {
             assert!(window.state.preview.borrow_mut().begin_text_drag(
                 bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
             ).is_some());
+            // Only a picture selection whose frame was painted is saved (N015 receipt). A click in
+            // the window paints it at once (window_pointer_drag.rs); this selection is made in the
+            // preview, so the hidden window is shown and drawn before the view is saved.
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            assert!(!window.state.preview.borrow().has_unpainted_inline_picture_selection(), "{format:?}: painted selection");
             window.state.persist_document_view();
             drop(window);
             let reopened = open();
@@ -3395,6 +3513,12 @@ fn drive_single_line_dialog_steps_with(window: &Window, steps: &[DialogStep<'_>]
     trigger();
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
     assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
+}
+
+/// G003 (NR-02): the minimum Windows runner's focus case, addressable by its checklist ID.
+#[test]
+fn g003_real_window_focus_click_keys_and_f5_restore_in_both_formats() {
+    native_nested_caret_and_f5_block_restore_in_both_formats();
 }
 
 #[test]
@@ -3938,6 +4062,81 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
 }
 
 #[test]
+fn native_n010_fixed_value_fill_menu_cancels_applies_and_reopens_both_formats() {
+    on_test_desktop("FixedValueFill", |_| {
+        use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let menu = MenuCommand::FillTableCopies;
+        let title = "같은 값 채우기";
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let version = editor.create_document().unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let mut version = editor.insert_table(version, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+            let table = editor.tables(version, anchor).unwrap()[0];
+            for (row, column, replacement) in [(0, 0, "결재"), (1, 0, "보류"), (1, 2, "보존")] {
+                let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let input = scratch.path().join(format!("copies-input.{ext}"));
+            let output = scratch.path().join(format!("copies-output.{ext}"));
+            let original = editor.encode_document(version, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            assert!(!edit_menu_enabled(hwnd, menu));
+            // A one-row block copies the first cell to the rest of the row.
+            click_table_cell(&window, 0, 0, false);
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert!(edit_menu_enabled(hwnd, menu));
+
+            let revision = || state.preview.borrow().paragraph_snapshot().unwrap().version.revision;
+            let count = |value| state.preview.borrow().page().unwrap().text.iter().filter(|run| run.text == value).count();
+            let before = revision();
+            answer_fill_dialog(hwnd, menu, title, IDNO.0);
+            assert_eq!(state.preview.borrow().notice(), Some("셀 채우기를 취소했습니다."));
+            assert_eq!((revision(), count("결재")), (before, 1));
+            answer_fill_dialog(hwnd, menu, title, IDYES.0);
+            assert_eq!((revision(), count("결재")), (before + 1, 3), "{ext}");
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(count("결재"), 1);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(count("결재"), 3);
+
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let filled = std::fs::read(&output).unwrap();
+            let reopened = editor.open_document(&filled).unwrap();
+            let table = editor.tables(reopened, anchor).unwrap()[0];
+            for (row, column, value) in [(0, 1, "결재"), (0, 2, "결재"), (1, 0, "보류"), (1, 1, ""), (1, 2, "보존")] {
+                let cell = CellParagraph { table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value, "{ext} {row},{column}");
+            }
+            // Repeating the same fill changes nothing.
+            click_table_cell(&window, 0, 0, false);
+            for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+                shortcut(state, hwnd, key.0, false, false);
+            }
+            let before = revision();
+            answer_fill_dialog(hwnd, menu, title, IDYES.0);
+            assert_eq!(state.preview.borrow().notice(), Some("채울 값이 기존 셀 값과 같습니다."));
+            assert_eq!(revision(), before);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+#[test]
 fn native_n010_date_grid_menu_round_trips_both_formats() {
     exercise_native_n010_grid_fill::<true>("N010DateGrid");
 }
@@ -4195,6 +4394,8 @@ fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats(
                 attempt(&window, DuringReview::None, false);
                 select_dates(&window);
                 assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                assert!(matches!(state.preview.borrow().preview_manual_table_fill(TableFillKind::Dates(TableDateStep::Months(1))),
+                    Err(DocumentError::InvalidTableDate)), "{ext} {name}");
                 attempt(&window, DuringReview::None, false);
                 assert!(state.preview.borrow().notice().unwrap().contains("날짜 범위"));
                 command(hwnd, MenuCommand::Undo);
@@ -4223,10 +4424,11 @@ fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats(
             let original = current();
             assert!(state.create_document_tab(hwnd, Some(first.0.clone())));
             select_dates(&window);
-            assert_eq!(current(), original, "the two tabs must exercise colliding local versions");
+            assert_eq!(current().revision, original.revision);
+            assert_ne!(current().document, original.document);
             attempt(&window, DuringReview::SwitchTab, true);
             assert_eq!(state.active_document_tab(), other_tab);
-            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            assert!(state.preview.borrow().notice().unwrap().contains("문서 탭이 바뀌었습니다"));
             let other_plan = state.preview.borrow()
                 .preview_table_fill(TableFillKind::Dates(TableDateStep::Months(1))).unwrap();
             assert_eq!(other_plan.values, ["2024-03-29", "2024-04-29"]);
@@ -4319,6 +4521,16 @@ pub(super) fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     state & MF_GRAYED.0 == 0
 }
 
+/// Fails the test with a check that failed inside a modal file dialog hook. Such a hook runs under
+/// the window procedure, where a panic would abort the test binary, so it records the failure and
+/// reads as a cancelled dialog instead (`file_dialog::modal_test::HOOK_FAILURE`). A test that went
+/// on and failed because of that cancel has the hook's message in its output already.
+pub(crate) fn fail_on_modal_hook_failure() {
+    if let Some(failure) = crate::file_dialog::modal_test::take_hook_failure() {
+        panic!("modal test hook failed: {failure}");
+    }
+}
+
 pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
@@ -4331,7 +4543,11 @@ pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
         // Read and write desktop objects and allow test windows and menus.
         let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        (desktop.0.addr(), unsafe { GetCurrentThreadId() }, std::panic::catch_unwind(|| exercise(desktop.0.addr())))
+        (desktop.0.addr(), unsafe { GetCurrentThreadId() }, std::panic::catch_unwind(|| {
+            crate::file_dialog::modal_test::take_hook_failure();
+            exercise(desktop.0.addr());
+            fail_on_modal_hook_failure();
+        }))
     }).join().unwrap();
     let desktop = HANDLE(address as *mut c_void);
     let close = unsafe { CloseDesktop(desktop) }.ok();
@@ -4967,12 +5183,16 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             None
         };
         if save {
+            // The shared watchdog cancels a dialog nothing answers for 20 s and records which one,
+            // so the hard exit below only catches a close path that stops pumping messages.
+            let modal_watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd,
+                || "R12 locked close expected the save question, then the refused save's file error".to_owned());
             let (finished, waiting) = std::sync::mpsc::channel();
             let watchdog = std::thread::spawn(move || {
-                if matches!(waiting.recv_timeout(std::time::Duration::from_secs(15)),
+                if matches!(waiting.recv_timeout(std::time::Duration::from_secs(45)),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout))
                 {
-                    r12_close_trace(format_args!("{extension}: WM_CLOSE timed out after 15 seconds"));
+                    r12_close_trace(format_args!("{extension}: WM_CLOSE timed out after 45 seconds"));
                     // The isolated runner executes this scenario in a dedicated child.
                     std::process::exit(124);
                 }
@@ -4981,13 +5201,23 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             drive_locked_close_dialogs(hwnd, || unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); });
             let _ = finished.send(());
             watchdog.join().unwrap();
+            drop(modal_watchdog);
             r12_close_trace(format_args!("{extension}: WM_CLOSE returned"));
+            fail_on_modal_hook_failure();
         } else {
             unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         }
         println!("R12 {extension} save={save}: WM_CLOSE returned");
         if save {
             assert_eq!(R12_LOCKED_CLOSE_DIALOGS.take(), 2, "{extension}: save approval and file error");
+            // The bound save publishes through a transacted move. A target held without delete
+            // sharing can refuse it as a denied access or a failed write, and a volume without
+            // transactions refuses atomic saves; each leaves the file and the binding unchanged.
+            let refusals = [FileError::PermissionDenied, FileError::WriteFailed, FileError::AtomicSaveUnavailable]
+                .map(file_error_message);
+            let error = R12_LOCKED_CLOSE_ERROR.take();
+            assert!(error.as_deref().is_some_and(|text| refusals.contains(&text)),
+                "{extension}: the refused save reported {error:?}");
         } else {
             assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         }
@@ -5012,6 +5242,8 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
 
 thread_local! {
     static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
+    /// The message of the file error box the locked close answered.
+    static R12_LOCKED_CLOSE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static R12_LOCKED_CLOSE_TRACE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -5032,13 +5264,15 @@ fn r12_close_trace(message: std::fmt::Arguments<'_>) {
 
 fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetDlgItem, GetWindow,
-        GetWindowThreadProcessId, IDCANCEL, IDOK, IDYES, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT,
+        EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow,
+        GetWindowThreadProcessId, IDCANCEL, IDOK, IDYES, IsWindowVisible, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+        WM_GETTEXT,
     };
     windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> windows::Win32::Foundation::HANDLE);
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: windows::Win32::Foundation::HANDLE) -> windows::core::BOOL);
 
-    struct Probe { owner: HWND, step: u8 }
+    const SAVE_QUESTION: &str = "저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?";
+    struct Probe { owner: HWND, step: u8, answered: Option<HWND>, error: Option<String> }
     fn text(window: HWND) -> String {
         let mut buffer = [0u16; 256];
         let mut length = 0;
@@ -5047,20 +5281,32 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
         if result.0 == 0 { return String::new(); }
         String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
     }
+    fn is_static(window: HWND) -> bool {
+        let mut class = [0u16; 16];
+        let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        String::from_utf16_lossy(&class[..length]).eq_ignore_ascii_case("Static")
+    }
 
     unsafe extern "system" fn visit(dialog: HWND, data: LPARAM) -> windows::core::BOOL {
         let probe = unsafe { &mut *(data.0 as *mut Probe) };
-        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) || text(dialog) != "Jueony" {
+        // A box answered on an earlier poll can stay, hidden, until its modal loop ends.
+        if probe.answered == Some(dialog) || !unsafe { IsWindowVisible(dialog) }.as_bool()
+            || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) || text(dialog) != "Jueony"
+        {
             return true.into();
         }
-        let (button, expected) = if probe.step == 0 {
-            (IDYES, "저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?")
-        } else {
-            (IDOK, "파일에 접근할 수 있는 권한이 없습니다.")
-        };
+        let button = if probe.step == 0 { IDYES } else { IDOK };
         let mut children = unsafe { GetWindow(dialog, GW_CHILD) };
         while let Ok(child) = children {
-            if text(child) == expected {
+            let message = text(child);
+            // Step 0 is the exact save question. Step 1 is whichever file error the refused save
+            // reports; the test checks that text once WM_CLOSE returns.
+            let found = if probe.step == 0 {
+                message == SAVE_QUESTION
+            } else {
+                !message.is_empty() && message != SAVE_QUESTION && is_static(child)
+            };
+            if found {
                 // MB_OK may expose its sole confirmation button as control ID 2.
                 let control = unsafe { GetDlgItem(Some(dialog), button.0) }.map(|control| (button, control))
                     .or_else(|error| {
@@ -5068,10 +5314,16 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
                         unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.map(|control| (IDCANCEL, control))
                     });
                 let Ok((button, control)) = control else { return true.into() };
-                r12_close_trace(format_args!("owned dialog step {}: {expected}", probe.step));
+                r12_close_trace(format_args!("owned dialog step {}: {message}", probe.step));
                 let result = unsafe { SendMessageTimeoutW(dialog, WM_COMMAND, WPARAM(button.0 as usize),
                     LPARAM(control.0 as isize), SMTO_ABORTIFHUNG, 500, None) };
-                if result.0 != 0 { probe.step += 1; }
+                if result.0 != 0 {
+                    probe.answered = Some(dialog);
+                    if probe.step == 1 {
+                        probe.error = Some(message);
+                    }
+                    probe.step += 1;
+                }
                 return false.into();
             }
             children = unsafe { GetWindow(child, GW_HWNDNEXT) };
@@ -5086,7 +5338,7 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
         let original = unsafe { GetThreadDesktop(GetWindowThreadProcessId(HWND(owner_address as _), None)) };
         assert!(!original.is_invalid());
         assert!(unsafe { SetThreadDesktop(original) }.as_bool());
-        let mut probe = Probe { owner: HWND(owner_address as _), step: 0 };
+        let mut probe = Probe { owner: HWND(owner_address as _), step: 0, answered: None, error: None };
         while probe.step < 2 {
             match stopped.recv_timeout(std::time::Duration::from_millis(20)) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -5096,14 +5348,17 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
                 let _ = EnumThreadWindows(thread, Some(visit), LPARAM(std::ptr::from_mut(&mut probe) as isize));
             }
         }
-        probe.step
+        (probe.step, probe.error)
     });
     R12_LOCKED_CLOSE_DIALOGS.set(0);
+    R12_LOCKED_CLOSE_ERROR.set(None);
     R12_LOCKED_CLOSE_TRACE.set(true);
     invoke();
     let _ = stop.send(());
     R12_LOCKED_CLOSE_TRACE.set(false);
-    R12_LOCKED_CLOSE_DIALOGS.set(driver.join().unwrap());
+    let (answered, error) = driver.join().unwrap();
+    R12_LOCKED_CLOSE_DIALOGS.set(answered);
+    R12_LOCKED_CLOSE_ERROR.set(error);
 }
 
 #[test]
@@ -6385,6 +6640,12 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
 
 #[path = "window_group_text_box_view_test.rs"]
 mod group_text_box_view_test;
+
+#[path = "window_rectangle_set_test.rs"]
+mod rectangle_set_test;
+
+#[path = "window_cell_text_box_test.rs"]
+mod cell_text_box_test;
 
 #[test]
 fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {

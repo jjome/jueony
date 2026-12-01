@@ -1,0 +1,57 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -6427,6 +6427,53 @@ impl DocumentCore {
+             section_idx, para_idx, control_idx, source_type
+         ))
+     }
++
++    /// The table cell that owns one footnote rendered on a page.
++    ///
++    /// Returns `None` for a footnote owned by a body paragraph or a text box.
++    /// The tuple is `(section, body paragraph, table control, cell index,
++    /// cell paragraph, cell control, rendered number, whole)`, where `whole`
++    /// is false when only a fragment of the footnote is drawn on this page.
++    pub fn page_cell_footnote_source_native(
++        &self,
++        page_num: u32,
++        footnote_index: usize,
++    ) -> Result<Option<(usize, usize, usize, usize, usize, usize, u16, bool)>, HwpError> {
++        use crate::renderer::pagination::FootnoteSource;
++
++        let (section_idx, local_page) = self.find_section_for_page(page_num);
++        let page = self
++            .pagination
++            .get(section_idx)
++            .and_then(|result| result.pages.get(local_page))
++            .ok_or_else(|| HwpError::RenderError("페이지를 찾을 수 없습니다".to_string()))?;
++        let fn_ref = page.footnotes.get(footnote_index).ok_or_else(|| {
++            HwpError::RenderError(format!(
++                "각주 인덱스 {} 범위 초과 (총 {}개)",
++                footnote_index,
++                page.footnotes.len()
++            ))
++        })?;
++        Ok(match &fn_ref.source {
++            FootnoteSource::TableCell {
++                para_index,
++                table_control_index,
++                cell_index,
++                cell_para_index,
++                cell_control_index,
++            } => Some((
++                section_idx,
++                *para_index,
++                *table_control_index,
++                *cell_index,
++                *cell_para_index,
++                *cell_control_index,
++                fn_ref.number,
++                fn_ref.fragment.is_none(),
++            )),
++            _ => None,
++        })
++    }
+ }
+ 
+ #[cfg(test)]

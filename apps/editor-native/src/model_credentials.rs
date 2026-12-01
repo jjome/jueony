@@ -89,6 +89,10 @@ impl CredentialStore {
     /// Publishes ciphertext only, after testing decryption from the staged file.
     pub fn set(&self, provider: ProviderId, key: &ApiKey) -> Result<(), CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
+        // A connected-account access token belongs to its registration slot, never to a key slot.
+        if key.is_account_access() {
+            return Err(CredentialError::InvalidEntry);
+        }
         self.publish(slot.filename, slot.entropy, key.expose().as_bytes())
     }
 
@@ -113,6 +117,39 @@ impl CredentialStore {
         existing_regular_file(&destination)?;
         staged.persist(&destination).map_err(|error| file_error(error.error))?;
         Ok(())
+    }
+
+    /// Publishes a key only into an empty slot. A file already in the slot,
+    /// including one that appears while this call runs, is left unchanged.
+    pub fn set_if_absent(&self, provider: ProviderId, key: &ApiKey) -> Result<bool, CredentialError> {
+        let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
+        if key.is_account_access() {
+            return Err(CredentialError::InvalidEntry);
+        }
+        let destination = self.directory.join(slot.filename);
+        if existing_regular_file(&destination)? {
+            return Ok(false);
+        }
+        let raw = key.expose().as_bytes();
+        let protected = protect_payload(slot.entropy, raw)?;
+        let data = protected.bytes(MAX_FILE_BYTES - FILE_HEADER.len())?;
+        let mut staged = Builder::new().prefix(".credential-").tempfile_in(&self.directory)
+            .map_err(file_error)?;
+        let file = staged.as_file_mut();
+        file.write_all(FILE_HEADER).and_then(|()| file.write_all(data))
+            .and_then(|()| file.sync_all()).and_then(|()| file.rewind()).map_err(file_error)?;
+        drop(protected);
+
+        let restored = read_payload(file, slot.entropy).map_err(|_| CredentialError::VerifyFailed)?;
+        if restored.as_slice() != raw {
+            return Err(CredentialError::VerifyFailed);
+        }
+        drop(restored);
+        match staged.persist_noclobber(&destination) {
+            Ok(_) => Ok(true),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(file_error(error.error)),
+        }
     }
 
     pub fn get(&self, provider: ProviderId) -> Result<Option<ApiKey>, CredentialError> {
@@ -302,6 +339,9 @@ impl Drop for DpapiOutput {
 fn file_error(error: io::Error) -> CredentialError {
     CredentialError::File(error.kind(), error.raw_os_error())
 }
+
+#[path = "model_credentials_google_account.rs"]
+pub mod google_account_store;
 
 #[cfg(test)]
 #[path = "model_credentials_google_slot_test.rs"]

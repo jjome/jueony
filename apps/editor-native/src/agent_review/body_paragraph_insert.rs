@@ -72,14 +72,38 @@ impl BodyParagraphInsertReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let heading = format!("구역 {} · 문단 {} · 글자 뒤 {} · 리비전 {}",
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The split body paragraph and each paragraph it inserts after it, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the line of each changed or added paragraph.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let original = self.capture.selected_text();
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("구역 {} · 문단 {} · 글자 뒤 {} · 리비전 {}\n",
             self.at.paragraph.section + 1, self.at.paragraph.index + 1,
-            self.capture.selected_text()[..self.at.byte].chars().count(), self.version.revision);
-        AgentReviewText {
-            before: format!("{heading}\n{}", self.capture.selected_text()),
-            after: format!("{heading}\n{}", self.expected.join("\n")),
-            changed: 1,
+            original[..self.at.byte].chars().count(), self.version.revision));
+        text.sides("대상 문단 수: 1\n", &format!("대상 문단 수: {}\n", self.expected.len()));
+        for (offset, paragraph) in self.expected.iter().enumerate() {
+            let location = format!("문단 {}", self.paragraph_at(offset).index + 1);
+            if offset == 0 {
+                if paragraph != original {
+                    text.unit(StructureUnit::replace(StructureKind::Paragraph, &location, original, paragraph));
+                }
+                text.sides(&format!("{location}: {original}"), &format!("{location}: {paragraph}"));
+            } else {
+                text.sides("", "\n")
+                    .unit(StructureUnit::insert(StructureKind::Paragraph, &location, paragraph))
+                    .sides("", &format!("{location}: {paragraph}"));
+            }
         }
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedBodyParagraphInsert {
@@ -319,8 +343,14 @@ mod tests {
                 let scope = target(START.len());
                 let prepare = |editor: &Jueony| BodyParagraphInsertReview::prepare(editor, base, scope, parts, format).unwrap();
                 let review = prepare(&editor);
-                assert!(review.comparison().before.ends_with(TEXT));
-                assert!(review.comparison().after.ends_with(&expected[1..expected.len() - 1].join("\n")));
+                // The approval text counts the target paragraphs and numbers each one (bf14fdecf).
+                let inserted = &expected[1..expected.len() - 1];
+                let shown = inserted.iter().enumerate()
+                    .map(|(offset, text)| format!("문단 {}: {text}", offset + 2)).collect::<Vec<_>>().join("\n");
+                assert!(review.comparison().before.ends_with(&format!("대상 문단 수: 1\n문단 2: {TEXT}")));
+                assert!(review.comparison().after.ends_with(&format!("대상 문단 수: {}\n{shown}", inserted.len())));
+                // The split paragraph changes and every following one is added.
+                assert_eq!(review.structure_units().len(), inserted.len());
                 drop(review);
                 assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
                 assert_eq!(editor.encode_document(base, format).unwrap(), baseline);

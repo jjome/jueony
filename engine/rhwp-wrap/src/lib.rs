@@ -21,11 +21,13 @@ mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
+pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
     BottomCaptionCellGeometry, CaptionRunGeometry, NestedBottomCaptionEvidence, NestedTopCaptionEvidence,
+    NestedVerticalCaptionCreation, NestedTopCaptionRemoval,
     ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
@@ -116,6 +118,93 @@ pub enum CharacterStyleRange {
     NestedCell(NestedCellRange),
 }
 
+/// Whether the text that stores a character style's shape can be attributed
+/// to that style alone. HWP and HWPX keep no style ID on a run: the stored
+/// character-shape ID is the only durable link to the definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CharacterStyleOwnership {
+    /// No other style declares the shape. Direct formatting never resolves to
+    /// a shape that a character style declares, so every run that stores it
+    /// belongs to this style.
+    Owned,
+    /// These other style definitions declare the same shape. Their text and
+    /// this style's text cannot be told apart.
+    SharedWithStyles(Vec<u8>),
+    /// A numbering head or bullet draws with the same shape.
+    ReferencedByResources,
+}
+
+/// The story that holds a linked character range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterStyleStory {
+    /// Body paragraphs, including table cells anchored in the body.
+    Body,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    /// Hidden comments and field memos.
+    Memo,
+    TextBox,
+    /// Table, picture and drawing captions.
+    Caption,
+    MasterPage,
+}
+
+/// One stretch of text that stores the shape declared by a character style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterStyleLinkedRange {
+    /// The body paragraph that anchors the story's outermost control. For a
+    /// master page it is the first paragraph of its section.
+    pub anchor: BodyParagraph,
+    pub story: CharacterStyleStory,
+    /// The text is in a table cell of that story.
+    pub in_table: bool,
+    /// UTF-8 bytes in the paragraph that holds the text.
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
+/// The stored link between a named character style and the text using it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterStyleLink {
+    /// The character-shape record ID the style declares.
+    pub shape: u16,
+    /// Identity of the declaration and its shape content. A definition edit
+    /// must present the value read from the current document.
+    pub definition: [u8; 32],
+    pub ownership: CharacterStyleOwnership,
+    /// Text in every story that a definition edit moves to the new definition.
+    pub linked: Vec<CharacterStyleLinkedRange>,
+    /// Stored references outside the listed text, such as paragraph-end marks,
+    /// overlapped characters and duplicated master page copies. A definition
+    /// edit of an owned style moves them as well.
+    pub other_references: usize,
+}
+
+/// Properties to change in a character style definition. `None` keeps the value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CharacterStyleDefinitionChange {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    /// Turns the bottom underline on or off. Its colour and line shape stay.
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
+    /// Size in hundredths of a point, from 100 through 20000.
+    pub size: Option<i32>,
+    /// Text colour as red, green and blue.
+    pub text_color: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterStyleDefinitionEdit {
+    pub changed: bool,
+    /// The character-shape record the style declares after the edit.
+    pub shape: u16,
+    /// Linked text ranges that received the new definition.
+    pub ranges: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CellSearchFragment {
     pub page_index: u32,
@@ -145,9 +234,30 @@ pub struct NestedGroupTextHit {
     pub bounds: Rect,
 }
 
+/// N014: a read-only hit on the line of a text box three or more group levels below a root
+/// body group, with the child index at each level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeepGroupTextHit {
+    pub group: BodyObjectAddress,
+    pub path: Vec<usize>,
+    /// Range in the leaf's sole paragraph, in UTF-16 code units.
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: Rect,
+}
+
+/// N015: a read-only hit on a direct child of a root body group, of any shape kind, with its visible bounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DirectGroupShapeHit {
+    pub group: BodyObjectAddress,
+    /// Zero-based index in the saved group's children.
+    pub child: usize,
+    pub bounds: Rect,
+}
+
 /// A read-only hit on a rendered run of a direct child of a root body group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DirectGroupTextHit {
+    pub root_bounds: Option<Rect>,
     pub group: BodyObjectAddress,
     /// Zero-based index in the saved group's children.
     pub child: usize,
@@ -174,9 +284,44 @@ impl Document {
         self.inner.direct_group_text_hit(page, x, y)
     }
 
+    /// Reads the whole plain line of a text box three or more group levels below a root body group.
+    pub fn deep_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(DeepGroupTextHit, String)> {
+        self.inner.deep_group_text_view(page, x, y)
+    }
+
+    /// Replaces one verified line three or more group levels below a root body group, with
+    /// same-format readback.
+    pub fn replace_deep_group_text_line(
+        &mut self, format: DocumentFormat, point: (f64, f64), hit: &DeepGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_deep_group_text_line(format, point, hit, original, replacement)
+    }
+
+    /// The topmost direct child of a root body group visible under the point, of any shape kind.
+    pub fn direct_group_shape_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
+        self.inner.direct_group_shape_hit(page, x, y)
+    }
+
     /// Reads the entire single plain paragraph of a verified, visible direct group child.
     pub fn direct_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(DirectGroupTextHit, String)> {
         self.inner.direct_group_text_view(page, x, y)
+    }
+
+    /// Replaces one verified direct group textbox line, with same-format readback.
+    pub fn replace_direct_group_text_line(
+        &mut self, format: DocumentFormat, point: (f64, f64), hit: &DirectGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_direct_group_text_line(format, point, hit, original, replacement)
+    }
+
+    /// Replaces one verified line two group levels below a root body group, with same-format readback.
+    pub fn replace_nested_group_text_line(
+        &mut self, format: DocumentFormat, point: (f64, f64), hit: &NestedGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_nested_group_text_line(format, point, hit, original, replacement)
     }
 
     /// Resolves a verified two-level group hit in this document's current Screen render.
@@ -570,6 +715,20 @@ pub enum TableColumnSide {
     Right,
 }
 
+/// One row or column edit of a one-page body table whose merged cells tile its grid exactly.
+/// Merged cells that cross the edited row or column grow or shrink with it and keep their content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpanGridEdit {
+    /// Insert a blank row that becomes row `index`. The row count appends a row.
+    InsertRow { index: u16 },
+    /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    DeleteRow { row: u16, empty_only: bool },
+    /// Insert a blank column that becomes column `index`. HWPX keeps every surviving paragraph ID.
+    InsertColumn { index: u16 },
+    /// Delete one column. With `empty_only`, every removed cell must be blank and the last column is kept.
+    DeleteColumn { column: u16, empty_only: bool },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedTableColumnInsertion {
     pub table: TableAddress,
@@ -587,6 +746,27 @@ pub struct AppliedTableCreation {
     pub width: PageLength,
 }
 
+/// Relative stacking change for a floating body object among the section's shapes and pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectOrder {
+    Forward,
+    Backward,
+    Front,
+    Back,
+}
+
+/// Position, stacking and text side of a floating body PNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FloatingPicturePlacement {
+    /// Signed HWPUNIT offset from the horizontal reference.
+    pub horizontal_offset: i32,
+    /// Signed HWPUNIT offset from the vertical reference.
+    pub vertical_offset: i32,
+    pub z_order: i32,
+    /// `Some(true)` in front of the text, `Some(false)` behind it, `None` for wrapping layouts.
+    pub over_text: Option<bool>,
+}
+
 /// A top-level picture control in a body paragraph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureAddress {
@@ -602,6 +782,28 @@ pub struct BodyPngPicture {
     pub natural_height_px: u32,
     pub inline: bool,
     pub png: Vec<u8>,
+}
+
+/// [NR-23 N038] An embedded picture format that the engine decodes for painting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureImageFormat {
+    Png,
+    Jpeg,
+    Bmp,
+    Tiff,
+}
+
+/// [NR-23 N038] One embedded PNG, JPEG, BMP or TIFF body picture, identified by its format,
+/// pixel size and a digest of the embedded bytes that a resize must keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyPictureImage {
+    pub width: PageLength,
+    pub height: PageLength,
+    pub natural_width_px: u32,
+    pub natural_height_px: u32,
+    pub inline: bool,
+    pub format: PictureImageFormat,
+    pub digest: [u8; 32],
 }
 
 /// A paragraph inside an unmerged cell of a top-level table.
@@ -833,6 +1035,63 @@ pub struct Page {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two verified, unlocked, unobscured body rectangles in
+    /// section, paragraph, control order. Empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
+    /// Direct text boxes drawn with a rotation. They are kept apart from `text_boxes`, whose
+    /// single-box rules, caret geometry and F2 input assume an unrotated frame.
+    pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+    /// Direct text boxes in a cell paragraph of a direct body table.
+    pub cell_text_boxes: Vec<PageCellTextBox>,
+}
+
+/// A direct text box anchored in a paragraph of one cell of a direct body table.
+/// `table` names the table control in its body paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellTextBoxAddress {
+    pub table: BodyObjectAddress,
+    /// Index in the table's cell list.
+    pub cell: usize,
+    /// Paragraph inside that cell.
+    pub paragraph: usize,
+    /// Shape control inside that cell paragraph.
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageCellTextBox {
+    pub owner: CellTextBoxAddress,
+    pub bounds: Rect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+}
+
+/// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageRotatedTextBox {
+    pub owner: BodyObjectAddress,
+    /// Unrotated frame in page DIPs.
+    pub frame: Rect,
+    /// Clockwise rotation in degrees, as painted.
+    pub rotation: f64,
+    /// Axis-aligned bounds of the rotated frame, clipped to the body.
+    pub bounds: Rect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+    /// The page runs of a one-paragraph box on one line, inside its unrotated frame.
+    pub story_runs: Option<TextBoxStoryRuns>,
+}
+
+impl PageRotatedTextBox {
+    /// Whether a page point lies inside the rotated frame.
+    pub fn hits(&self, x: f64, y: f64) -> bool {
+        let (cx, cy) = (self.frame.x + self.frame.width / 2.0, self.frame.y + self.frame.height / 2.0);
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (dx, dy) = (x - cx, y - cy);
+        // Undo the clockwise rotation of a y-down page.
+        let (ux, uy) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        ux.abs() * 2.0 < self.frame.width && uy.abs() * 2.0 < self.frame.height
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -858,6 +1117,10 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
+    pub restorable_plain_paragraph_count: Option<usize>,
+    /// Paragraph count of a captioned, unrotated direct text box story whose last paragraph
+    /// is a supported edit target; two to sixteen paragraphs.
+    pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
 }
 
@@ -998,6 +1261,17 @@ pub enum TableDateStep {
     Days(i32),
     Months(i32),
     Years(i32),
+}
+
+/// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NestedTableFill {
+    /// Dates after each line's first cell.
+    Dates(TableDateStep),
+    /// Integers after each line's first two cells.
+    Integers,
+    /// The text of each line's first cell.
+    Copies,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1267,6 +1541,38 @@ pub struct BodyField {
     pub range: TextRange,
     pub name: Option<String>,
     pub value: String,
+}
+
+/// A footnote owned by a paragraph of a direct table cell, read whole from
+/// the page it is drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellFootnoteView {
+    pub cell: CellParagraph,
+    /// Control index of the footnote in the cell paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
+/// The only footnote of a body text box, read whole from the page it is drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextBoxFootnoteView {
+    /// The text box's shape control in its body paragraph.
+    pub owner: BodyObjectAddress,
+    /// Paragraph of the text box that owns the footnote.
+    pub paragraph: usize,
+    /// Control index of the footnote in that paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
 }
 
 /// Exact paragraph of a cell endnote, independent of the rendered virtual paragraph.
@@ -1698,9 +2004,16 @@ impl Document {
         self.inner.header_footer_text(address)
     }
 
-    /// Read two to four fully rendered paragraphs of a direct form story.
+    /// Read two to eight fully rendered paragraphs of a direct form story.
     pub fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
         self.inner.header_footer_form(page, address)
+    }
+
+    /// Read two to sixteen fully rendered single-line plain paragraphs of the
+    /// page's header or footer, with each paragraph's stored style identity.
+    /// The view is read-only and reaches sixteen paragraphs; the editable form reaches eight.
+    pub fn header_footer_view(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        self.inner.header_footer_view(page, address)
     }
 
     /// Inventory plain body paragraphs and all direct story declarations in a single section.
@@ -1777,6 +2090,32 @@ impl Document {
 
     /// Read exactly four plain paragraphs of the sole fully rendered root footnote.
     /// The three CRLF separators are part of the read-only view text.
+    pub fn extended_root_footnote_view(&self, page: u32, address: BodyNoteAddress) -> Result<String, BodyNoteError> {
+        self.inner.extended_root_footnote_view(page, address)
+    }
+
+    /// Read the only footnote drawn on `page` when a paragraph of a direct,
+    /// unmerged, unprotected table cell owns it and the whole note is drawn
+    /// there. Notes of one to sixteen plain paragraphs are read.
+    pub fn page_cell_footnote_view(&self, page: u32) -> Result<CellFootnoteView, BodyNoteError> {
+        self.inner.page_cell_footnote_view(page)
+    }
+
+    /// Read every footnote of a direct table cell drawn on `page`, in page
+    /// order, when all footnotes on the page, of cells or of the body, are one
+    /// to sixteen plain notes drawn whole and in order with their own numbers.
+    pub fn page_cell_footnote_views(&self, page: u32) -> Result<Vec<CellFootnoteView>, BodyNoteError> {
+        self.inner.page_cell_footnote_views(page)
+    }
+
+    /// Read every footnote of a body text box drawn whole on `page`, in page
+    /// order, under the same page proof as cell footnotes. A text box that
+    /// holds more than one footnote is refused, since the page names the text
+    /// box but not the paragraph that owns the note.
+    pub fn page_text_box_footnote_views(&self, page: u32) -> Result<Vec<TextBoxFootnoteView>, BodyNoteError> {
+        self.inner.page_text_box_footnote_views(page)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
@@ -1985,8 +2324,20 @@ impl Document {
 
     /// Move an existing paragraph style to a new positional ID in a plain body
     /// document. The fallback style (ID 0) is fixed.
+    pub fn delete_unused_character_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.inner.delete_unused_character_style(id)
+    }
+
+    pub fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.inner.delete_unused_paragraph_style(id)
+    }
+
     pub fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
         self.inner.move_paragraph_style(from, to)
+    }
+
+    pub fn rename_character_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        self.inner.rename_character_style(id, name)
     }
 
     pub fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
@@ -2003,22 +2354,76 @@ impl Document {
         self.inner.apply_character_style(range, style)
     }
 
+    /// Reads whether a named character style owns its stored shape and which
+    /// text ranges store that shape.
+    pub fn character_style_link(&self, style: u8) -> Result<CharacterStyleLink, EditDocumentError> {
+        self.inner.character_style_link(style)
+    }
+
+    /// Gives a character style its own copy of the shape it declares, so later
+    /// applications are linked to this style alone. Text that already stores
+    /// the previous shape is left as it is.
+    pub fn dedicate_character_style_shape(
+        &mut self, style: u8, definition: [u8; 32],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.dedicate_character_style_shape(style, definition)
+    }
+
+    /// Separates a character style that shares its shape with other styles:
+    /// the style gets its own copy and the `picked` ranges, indexes into the
+    /// `listed` linked ranges read with `definition`, move to it in one edit.
+    /// Master page ranges cannot be picked. Nothing picked is a plain
+    /// dedication.
+    pub fn separate_character_style_ranges(
+        &mut self, style: u8, definition: [u8; 32], listed: usize, picked: &[usize],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.separate_character_style_ranges(style, definition, listed, picked)
+    }
+
+    /// Separates a character style from numbering heads and bullets that draw
+    /// with its shape: all of the style's text moves to its own copy in one
+    /// edit, and the numbering and bullet definitions keep the previous shape.
+    pub fn separate_character_style_from_resources(
+        &mut self, style: u8, definition: [u8; 32],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.separate_character_style_from_resources(style, definition)
+    }
+
+    /// Changes an owned character style definition and moves its linked text
+    /// to the new definition in one edit. Shared or externally referenced
+    /// definitions and a stale `definition` identity are refused unchanged.
+    pub fn set_character_style_definition(
+        &mut self, style: u8, definition: [u8; 32], change: CharacterStyleDefinitionChange,
+    ) -> Result<CharacterStyleDefinitionEdit, EditDocumentError> {
+        self.inner.set_character_style_definition(style, definition, change)
+    }
+
     /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.
     pub fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(id, true)
+        self.inner.export_portable_paragraph_styles(&[id], true, None)
     }
 
     /// Appends two mutually linked styles in one edit using existing exact resource bindings.
     pub fn import_portable_paragraph_pair(
         &mut self, styles: &[PortableParagraphStyleDefinition; 2],
     ) -> Result<[u8; 2], EditDocumentError> {
-        self.inner.import_portable_paragraph_styles(&[(&styles[0], 1), (&styles[1], 0)])?
+        self.inner.import_portable_paragraph_styles(&[(&styles[0], 1), (&styles[1], 0)], None)?
             .try_into().map_err(|_| EditDocumentError::EditFailed)
     }
 
     /// Serializes the selected style and every paragraph style reachable through its next link.
     pub fn export_portable_paragraph_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(id, false)
+        self.inner.export_portable_paragraph_styles(&[id], false, None)
+    }
+
+    pub fn export_portable_paragraph_style_roots(&self, roots: &[u8]) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_styles(roots, false, None)
+    }
+
+    pub fn export_portable_paragraph_styles_from_saved_format(
+        &self, roots: &[u8], pair_only: bool, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_styles(roots, pair_only, saved_format)
     }
 
     /// Appends all styles and their package-local links in one verified edit.
@@ -2029,18 +2434,53 @@ impl Document {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
-        self.inner.import_portable_paragraph_styles(&entries)
+        self.inner.import_portable_paragraph_styles(&entries, None)
     }
 
     pub fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_styles(id)
+        self.inner.export_portable_styles(id, None)
+    }
+
+    pub fn export_portable_styles_from_saved_format(
+        &self, id: u8, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_styles(id, saved_format)
     }
 
     pub fn import_portable_styles(&mut self, package: &PortableStylePackage) -> Result<Vec<u8>, EditDocumentError> {
+        self.import_portable_styles_with_validation_format(package, None)
+    }
+
+    /// N013: imports a portable package into a document created in memory and
+    /// never opened from a file, as one edit. The package is proved on an HWP and
+    /// an HWPX copy of this revision, which must append the same style records
+    /// and nothing else; the live document then appends them and both of its
+    /// saves must read them back. Refusals print the step and the engine error.
+    pub fn import_portable_styles_before_first_save(
+        &mut self, package: &PortableStylePackage,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.import_portable_styles_in_memory(package)
+    }
+
+    /// Uses the saved file's format for preflight when the live document was created in memory.
+    pub fn import_portable_styles_with_validation_format(
+        &mut self, package: &PortableStylePackage, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
         match package {
-            PortableStylePackage::Paragraphs(styles) => self.import_portable_paragraph_styles(styles),
-            PortableStylePackage::Character(style) => self.inner.import_portable_character_style(style).map(|id| vec![id]),
+            PortableStylePackage::Paragraphs(styles) => {
+                if !(1..=64).contains(&styles.len()) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
+                self.inner.import_portable_paragraph_styles(&entries, saved_format)
+            }
+            PortableStylePackage::Character(style) =>
+                self.inner.import_portable_character_style(style, saved_format).map(|id| vec![id]),
         }
+    }
+
+    pub fn create_body_character_style(&mut self, range: TextRange, name: &str) -> Result<u8, EditDocumentError> {
+        self.inner.create_body_character_style(range, name)
     }
 
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
@@ -2057,6 +2497,77 @@ impl Document {
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
         self.inner.import_character_style(&source.inner, style, name)
+    }
+
+    /// Imports a paragraph style and appends the basic line border, tab,
+    /// numbering, bullet and shape records it references when the target has
+    /// no equal record. Fonts must already be declared in the target.
+    pub fn import_paragraph_style_with_resources(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_paragraph_style_with_resources(&source.inner, style, name)
+    }
+
+    /// Imports a character style and appends its character shape or basic
+    /// line border when the target has no equal record.
+    pub fn import_character_style_with_resources(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_character_style_with_resources(&source.inner, style, name)
+    }
+
+    /// Creates a character style from a uniformly formatted body selection on
+    /// a character-shape record of its own. With `link_selection` the
+    /// selection is moved to that record in the same edit.
+    pub fn create_owned_body_character_style(
+        &mut self, range: TextRange, name: &str, link_selection: bool,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.create_owned_body_character_style(range, name, link_selection)
+    }
+
+    /// Imports a character style from another document onto a record of its own.
+    pub fn import_owned_character_style(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_owned_character_style(&source.inner, style, name)
+    }
+
+    /// Imports a portable v1 package like `import_portable_styles_with_validation_format`.
+    /// When no existing shapes match, builds the paragraph shape, character
+    /// shape, tab definition and basic border from the package values and
+    /// requires their portable projection to equal the package. Fonts must be
+    /// declared in the target; outline-linked styles keep the strict rules.
+    pub fn import_portable_styles_constructing(
+        &mut self, package: &PortableStylePackage, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.import_portable_styles_constructing(package, saved_format)
+    }
+
+    /// Imports an outline paragraph style and, when the two section outline
+    /// definitions differ, moves the source definition into this document's
+    /// single section. Refused while any paragraph here uses an outline shape,
+    /// because those paragraphs would be renumbered.
+    pub fn import_outline_paragraph_style_with_definition(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_outline_paragraph_style_with_definition(&source.inner, style, name)
+    }
+
+    /// Like `import_outline_paragraph_style_with_definition` for documents
+    /// with several sections: the outline definition of the source section
+    /// moves into the chosen target section. Refused while any paragraph of
+    /// that target section uses an outline shape; other sections keep theirs.
+    pub fn import_outline_paragraph_style_into_section(
+        &mut self, source: &Self, source_section: usize, style: u8, name: &str, target_section: usize,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_outline_paragraph_style_into_section(&source.inner, source_section, style, name, target_section)
+    }
+
+    /// Imports a portable v1 character style onto a record of its own.
+    pub fn import_owned_portable_character_style(
+        &mut self, style: &PortableParagraphStyleDefinition, saved_format: Option<DocumentFormat>,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_owned_portable_character_style(style, saved_format)
     }
 
     pub fn set_body_paragraph_style(
@@ -2137,6 +2648,16 @@ impl Document {
         &mut self, paragraph: BodyParagraph, color: [u8; 3],
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_paragraph_solid_background(paragraph, color)
+    }
+
+    /// Removes a body paragraph's solid background; its border is kept.
+    pub fn clear_body_paragraph_solid_background(&mut self, paragraph: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.clear_body_paragraph_solid_background(paragraph)
+    }
+
+    /// Removes a body paragraph's border on all four sides; its background is kept.
+    pub fn clear_body_paragraph_solid_border(&mut self, paragraph: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.clear_body_paragraph_solid_border(paragraph)
     }
 
     pub fn create_basic_numbering(
@@ -2266,6 +2787,16 @@ impl Document {
         self.inner.preview_stored_sum_refresh(source)
     }
 
+    pub fn preview_stored_direct_formula_refresh(&self, source: CellParagraph) -> Option<StoredSumRefresh> {
+        self.inner.preview_stored_direct_formula_refresh(source)
+    }
+
+    pub fn preview_stored_direct_formula_edit(
+        &self, source: CellParagraph, expression: &str, format: &str,
+    ) -> Option<StoredSumRefresh> {
+        self.inner.preview_stored_direct_formula_edit(source, expression, format)
+    }
+
     pub fn apply_stored_sum_refresh(&mut self, source: CellParagraph, approved: &StoredSumRefresh)
         -> Result<bool, EditDocumentError>
     {
@@ -2315,6 +2846,37 @@ impl Document {
         &mut self, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, EditDocumentError> {
         self.inner.fill_table_integers(first, through)
+    }
+
+    /// Read the values a fill of a nested table would write. `first` addresses the selection's
+    /// first cell by its full path, and `through` is the opposite cell in the same nested table.
+    pub fn preview_nested_table_fill(
+        &self, first: &NestedCellAddress, through: (u16, u16), fill: NestedTableFill,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.inner.preview_nested_table_fill(first, through, fill)
+    }
+
+    /// Fill one line or rectangle of a nested table in one transaction.
+    /// Returns the number of cells whose text changed.
+    pub fn fill_nested_table(
+        &mut self, first: &NestedCellAddress, through: (u16, u16), fill: NestedTableFill,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_nested_table(first, through, fill)
+    }
+
+    /// Read the fixed values a copy fill would write, without changing the document.
+    pub fn preview_table_copies(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, EditDocumentError> {
+        self.inner.preview_table_copies(first, through)
+    }
+
+    /// Copy the first cell along one row or column, or each row's left cell across a rectangle,
+    /// in one transaction. Returns the number of cells whose text changed.
+    pub fn fill_table_copies(
+        &mut self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.fill_table_copies(first, through)
     }
 
     /// Read the proposed dates without changing the document.
@@ -2629,6 +3191,12 @@ impl Document {
         self.inner.insert_table_column(table, selected_column, side)
     }
 
+    /// Edits one row or column of a verified merged table and returns its new row and column counts.
+    /// The stored sizes, the layout and a same-format readback must agree, otherwise nothing changes.
+    pub fn edit_span_grid(&mut self, table: TableAddress, edit: SpanGridEdit) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.edit_span_grid(table, edit)
+    }
+
     /// Creates a plain body table with equal-as-possible columns whose widths sum
     /// to the requested physical width. The entire table must fit in one page body.
     pub fn insert_table_with_width(
@@ -2686,6 +3254,19 @@ impl Document {
         bytes: std::ops::Range<usize>, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
         self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
+    }
+
+    /// Read one paragraph of a text box in a cell paragraph of a direct body table.
+    pub fn cell_text_box_text(&self, owner: CellTextBoxAddress, paragraph: usize) -> Result<&str, EditDocumentError> {
+        self.inner.cell_text_box_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range inside one plain paragraph of a cell text box atomically.
+    pub fn replace_cell_text_box_text(
+        &mut self, owner: CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_cell_text_box_text(owner, paragraph, bytes, replacement)
     }
 
     /// Read one paragraph of an existing caption on a direct body table or picture.
@@ -2764,6 +3345,26 @@ impl Document {
         self.inner.make_body_png_inline(address)
     }
 
+    /// Reads the position, stacking and text side of a direct floating PNG.
+    pub fn floating_png_placement(&self, address: PictureAddress) -> Result<FloatingPicturePlacement, PictureError> {
+        self.inner.floating_png_placement(address)
+    }
+
+    /// Moves a direct floating PNG by signed HWPUNIT steps. Returns whether it moved.
+    pub fn move_floating_png(&mut self, address: PictureAddress, dx: i32, dy: i32) -> Result<bool, PictureError> {
+        self.inner.move_floating_png(address, dx, dy)
+    }
+
+    /// Changes a direct floating PNG's stacking among the section's shapes and pictures.
+    pub fn reorder_floating_png(&mut self, address: PictureAddress, order: ObjectOrder) -> Result<bool, PictureError> {
+        self.inner.reorder_floating_png(address, order)
+    }
+
+    /// Places a direct floating PNG in front of (`true`) or behind the body text.
+    pub fn set_floating_png_over_text(&mut self, address: PictureAddress, over: bool) -> Result<bool, PictureError> {
+        self.inner.set_floating_png_over_text(address, over)
+    }
+
     /// Resize a direct inline PNG without replacing its embedded image.
     pub fn resize_inline_png(
         &mut self,
@@ -2776,6 +3377,25 @@ impl Document {
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.
     /// Physical width and height are separate from the PNG's pixel dimensions.
+    pub fn delete_inline_equation(
+        &mut self, format: DocumentFormat, page: u32, owner: BodyObjectAddress, original: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.delete_inline_equation(format, page, owner, original)
+    }
+
+    pub fn replace_inline_equation_script(
+        &mut self, format: DocumentFormat, page: u32, owner: BodyObjectAddress,
+        original: &str, script: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_inline_equation_script(format, page, owner, original, script)
+    }
+
+    pub fn insert_clipboard_equation(
+        &mut self, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.insert_clipboard_equation(at, format, script)
+    }
+
     pub fn insert_inline_png(
         &mut self,
         at: TextPosition,
@@ -2819,6 +3439,10 @@ impl Document {
     }
 
     /// Adjusts the existing margins of an adjacent pair in a supported direct table atomically.
+    pub fn set_cell_paragraph_indent(&mut self, target: CellParagraph, indent: i32) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_paragraph_indent(target, indent)
+    }
+
     pub fn adjust_adjacent_cell_paragraph_margins(
         &mut self, targets: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<bool, EditDocumentError> {
@@ -2963,6 +3587,31 @@ impl Document {
         self.inner.can_insert_page_break(at)
     }
 
+    /// Splits a body paragraph in a multi-column region and starts the rest in the next column.
+    pub fn insert_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_column_break(at)
+    }
+
+    pub fn can_insert_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_column_break(at)
+    }
+
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    pub fn region_columns_at(&self, at: BodyParagraph) -> Result<(u8, PageLength), EditDocumentError> {
+        self.inner.region_columns_at(at)
+    }
+
+    /// Splits a body paragraph and starts a new equal-width column region with the rest.
+    pub fn insert_multi_column_break(
+        &mut self, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_multi_column_break(at, count, gap)
+    }
+
+    pub fn can_insert_multi_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_multi_column_break(at)
+    }
+
     /// Splits inside a plain body paragraph and starts a new section with the
     /// current section's page setup. The resulting caret is at the new start.
     /// Read-only fingerprint of the exact section accepted by manual section splitting.
@@ -3004,6 +3653,13 @@ impl Document {
     /// Resolve a verified, visible horizontal body line on the given page.
     pub fn body_line_range(&self, page: u32, at: TextPosition) -> Option<std::ops::Range<usize>> {
         self.inner.body_line_range(page, at)
+    }
+
+    /// Resolve the first or last complete ordinary body line in a page-local viewport.
+    pub fn viewport_body_line(
+        &self, page: u32, viewport: Rect, end: bool,
+    ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
+        self.inner.viewport_body_line(page, viewport, end)
     }
 
     /// Return the visible source line and its wrapped trailing caret, when verified.
@@ -3058,8 +3714,8 @@ impl Document {
         self.inner.nested_cell_text(address)
     }
 
-    /// Reads a fully visible, plain, single-line caption of the depth-one nested
-    /// table that owns the specified cell and is rendered on the specified page.
+    /// Reads a fully visible, plain, single-line caption of the nested table, at any
+    /// depth, that owns the specified cell and is rendered on the specified page.
     pub fn read_nested_table_caption(
         &self, page: u32, address: &NestedCellAddress,
     ) -> Result<&str, EditDocumentError> {
@@ -3102,6 +3758,43 @@ impl Document {
         &self, page: u32, address: &NestedCellAddress, direction: NestedCaptionDirection,
     ) -> Result<&str, EditDocumentError> {
         self.inner.read_positioned_nested_caption(page, address, direction)
+    }
+
+    pub fn prepare_nested_top_caption_removal(
+        &self, page: u32, address: &NestedCellAddress,
+    ) -> Result<NestedTopCaptionRemoval, EditDocumentError> {
+        self.prepare_nested_vertical_caption_removal(page, address, NestedVerticalCaption::Top)
+    }
+
+    pub fn prepare_nested_vertical_caption_creation(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
+    ) -> Result<NestedVerticalCaptionCreation, EditDocumentError> {
+        self.inner.prepare_nested_vertical_caption_creation(page, address, direction)
+    }
+
+    pub fn create_nested_vertical_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedVerticalCaptionCreation, text: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.create_nested_vertical_caption(page, address, approval, text)
+    }
+
+    pub fn prepare_nested_vertical_caption_removal(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
+    ) -> Result<NestedTopCaptionRemoval, EditDocumentError> {
+        self.inner.prepare_nested_vertical_caption_removal(page, address, direction)
+    }
+
+    pub fn remove_nested_vertical_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.remove_nested_vertical_caption(page, address, approval)
+    }
+
+    pub fn remove_nested_top_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), EditDocumentError> {
+        if !approval.is_top() { return Err(EditDocumentError::InvalidRange); }
+        self.remove_nested_vertical_caption(page, address, approval)
     }
 
     pub fn read_nested_top_caption_for_end_edit(&self, page: u32, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
@@ -3267,6 +3960,11 @@ impl Document {
 
     pub fn set_body_script(&mut self, range: TextRange, script: BodyScript) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_script(range, script)
+    }
+
+    /// Turns off bold, italic, underline, strikethrough and scripts in one body range.
+    pub fn set_plain_body_character_shape(&mut self, range: TextRange) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_plain_body_character_shape(range)
     }
 
     /// Read the effective base font size in hundredths of a point.
@@ -3587,6 +4285,7 @@ pub struct StoredSumRefresh {
     pub stored: String,
     pub calculated: String,
     command: String,
+    replacement_format: Option<String>,
 }
 
 /// Verified same-width calculation result for a new HWP copy.

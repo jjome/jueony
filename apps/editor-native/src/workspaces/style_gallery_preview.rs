@@ -8,6 +8,7 @@ use super::{
     CheckedDirectory, LinkedFileIdentity, WorkspaceMutations, WorkspaceStore, WorkspaceStoreError,
     save_owner, store::read_legacy_source,
 };
+use crate::model::{PortableStyleDefinition, PortableStyleEntry, PortableStyles};
 
 #[derive(Debug)]
 pub enum StyleGalleryPreviewError {
@@ -49,6 +50,8 @@ pub struct StyleGalleryPreview {
     workspace_directory: LinkedFileIdentity,
     #[serde(skip)]
     source_identity: LinkedFileIdentity,
+    #[serde(skip)]
+    import_entry_id: Option<String>,
     pub workspace_id: u64,
     pub workspace_revision: u64,
     pub source_sha256: String,
@@ -64,6 +67,8 @@ pub struct GalleryEntryPreview {
     pub id: String,
     pub label: String,
     pub styles: Vec<StylePreview>,
+    #[serde(skip)]
+    importable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +83,41 @@ pub struct StylePreview {
     pub basics: StyleBasics,
 }
 
+pub struct PortableStyleImportReview {
+    source_identity: LinkedFileIdentity,
+    source_sha256: String,
+    styles: Vec<StylePreview>,
+}
+
+impl PortableStyleImportReview {
+    pub fn read(source: &Path) -> Result<Self> {
+        let (file, bytes) = read_legacy_source(source).map_err(Source)?;
+        let source_identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        Ok(Self {
+            source_identity,
+            source_sha256: digest(&bytes),
+            styles: read_portable_styles(&bytes)?,
+        })
+    }
+
+    pub fn styles(&self) -> &[StylePreview] {
+        &self.styles
+    }
+
+    pub(crate) fn hold(
+        &self, source: &Path,
+    ) -> Result<(std::fs::File, PortableStyles)> {
+        let (file, bytes) = read_legacy_source(source).map_err(|_| SourceChanged)?;
+        let identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        if identity != self.source_identity || digest(&bytes) != self.source_sha256 {
+            return Err(SourceChanged);
+        }
+        let package = parse_portable_styles(&bytes, PortableStyleScope::AllSupported)?;
+        styles(&package, true)?;
+        Ok((file, portable_package(package)?))
+    }
+}
+
 #[derive(Debug)]
 pub struct StyleBasics {
     pub fonts: [String; 7],
@@ -85,6 +125,23 @@ pub struct StyleBasics {
     pub bold: bool,
     pub italic: bool,
     pub alignment: String,
+}
+
+impl StyleGalleryPreview {
+    pub fn select_import_entry(mut self, id: &str) -> Result<Self> {
+        if !self.entries.iter().any(|entry| entry.id == id && entry.supports_style_import()) {
+            return Err(UnsupportedDefinition);
+        }
+        self.import_entry_id = Some(id.into());
+        Ok(self)
+    }
+}
+
+impl GalleryEntryPreview {
+    #[doc(hidden)]
+    pub fn supports_style_import(&self) -> bool {
+        self.importable
+    }
 }
 
 impl StylePreview {
@@ -310,9 +367,10 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
 
 impl WorkspaceStore {
     /// Publishes the reviewed v1 bytes while the source and workspace are pinned.
-    pub fn export_reviewed_style_gallery(
-        &mut self, review: &StyleGalleryPreview, source: &Path, destination: &Path,
-    ) -> Result<()> {
+    fn with_reviewed_gallery_source<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        use_source: impl FnOnce(&Self, &[u8], StyleGalleryPreview) -> Result<R>,
+    ) -> Result<R> {
         let workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
             .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
         let workspace_identity = workspace_directory.identity()
@@ -334,34 +392,65 @@ impl WorkspaceStore {
             return Err(SourceChanged);
         }
         let parsed = parse(&bytes, review.workspace_id, review.workspace_revision, workspace_identity, source_identity)?;
-        for shortcut in &parsed.declared_shortcuts {
-            let mut styles = parsed.entries.iter().flat_map(|entry| &entry.styles)
-                .filter(|style| shortcut.matches_name(&style.name));
-            if !styles.next().is_some_and(|style| style.style_type == 0) || styles.next().is_some() {
-                return Err(InvalidExportKeymap);
+        use_source(self, &bytes, parsed)
+    }
+
+    pub(crate) fn with_reviewed_gallery_styles<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        import: impl FnOnce(&PortableStyles) -> R,
+    ) -> Result<R> {
+        self.with_reviewed_gallery_source(review, source, |_, bytes, parsed| {
+            let entry = match review.import_entry_id.as_deref() {
+                Some(id) => parsed.entries.iter().find(|entry| entry.id == id).ok_or(SourceChanged)?,
+                None => {
+                    let [entry] = parsed.entries.as_slice() else { return Err(UnsupportedDefinition) };
+                    entry
+                }
+            };
+            if !entry.supports_style_import() {
+                return Err(UnsupportedDefinition);
             }
-        }
-        if !destination.is_absolute()
-            || !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        {
-            return Err(Source(WorkspaceStoreError::InvalidEntry));
-        }
-        let filename = destination.file_name().filter(|name| !name.as_encoded_bytes().contains(&b':'))
-            .ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
-        let parent = destination.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
-        let destination_directory = CheckedDirectory::open_local_for_preview(parent)
-            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
-        let target = destination_directory.canonical_path()
-            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?.join(filename);
-        let roots = self.state().workspaces().iter()
-            .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
-        if let Some((owner, root, relative)) = save_owner(&target, roots).map_err(Export)? {
-            let policy = WorkspaceMutations::for_workspace(root, self.directory(), owner).map_err(Export)?;
-            let prepared = policy.prepare_copy(relative).map_err(Export)?;
-            policy.publish_copy(prepared, &bytes).map_err(Export)
-        } else {
-            crate::native_storage::write_new_output(&target, &bytes).map_err(Export)
-        }
+            let profile = read_gallery_profile(bytes)?;
+            let entry = profile.gallery.into_iter().find(|candidate| candidate.id == entry.id)
+                .ok_or(InvalidDefinition)?;
+            styles(&entry.package, true)?;
+            Ok(import(&portable_package(entry.package)?))
+        })
+    }
+
+    pub fn export_reviewed_style_gallery(
+        &mut self, review: &StyleGalleryPreview, source: &Path, destination: &Path,
+    ) -> Result<()> {
+        self.with_reviewed_gallery_source(review, source, |store, bytes, parsed| {
+            for shortcut in &parsed.declared_shortcuts {
+                let mut styles = parsed.entries.iter().flat_map(|entry| &entry.styles)
+                    .filter(|style| shortcut.matches_name(&style.name));
+                if !styles.next().is_some_and(|style| style.style_type == 0) || styles.next().is_some() {
+                    return Err(InvalidExportKeymap);
+                }
+            }
+            if !destination.is_absolute()
+                || !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                return Err(Source(WorkspaceStoreError::InvalidEntry));
+            }
+            let filename = destination.file_name().filter(|name| !name.as_encoded_bytes().contains(&b':'))
+                .ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+            let parent = destination.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+            let destination_directory = CheckedDirectory::open_local_for_preview(parent)
+                .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
+            let target = destination_directory.canonical_path()
+                .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?.join(filename);
+            let roots = store.state().workspaces().iter()
+                .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+            if let Some((owner, root, relative)) = save_owner(&target, roots).map_err(Export)? {
+                let policy = WorkspaceMutations::for_workspace(root, store.directory(), owner).map_err(Export)?;
+                let prepared = policy.prepare_copy(relative).map_err(Export)?;
+                policy.publish_copy(prepared, bytes).map_err(Export)
+            } else {
+                crate::native_storage::write_new_output(&target, bytes).map_err(Export)
+            }
+        })
     }
 
     pub fn preview_style_gallery_in(directory: &Path, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {
@@ -396,17 +485,127 @@ impl WorkspaceStore {
     }
 }
 
-fn parse(
-    bytes: &[u8], workspace_id: u64, workspace_revision: u64,
-    workspace_directory: LinkedFileIdentity, source_identity: LinkedFileIdentity,
-) -> Result<StyleGalleryPreview> {
+/// One paragraph style definition apart from its local name: the shapes, the English
+/// name and the name of its next style. It is canonicalized the same way for a profile
+/// entry and for a definition exported from a stored document.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PortableShapes {
+    paragraph: Value,
+    character: Value,
+    english_name: String,
+    /// The next style's NFC name inside the same package; a self link names the style itself.
+    next_name: String,
+}
+
+/// What a number declaration of a reviewed profile names inside that profile.
+#[derive(Debug, PartialEq)]
+pub(crate) enum GalleryShortcutDefinition {
+    /// Exactly one importable paragraph style of the profile carries the name.
+    Paragraph(PortableShapes),
+    Missing,
+    Ambiguous,
+    CharacterStyle,
+    Unsupported,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct GalleryShortcutDeclaration {
+    pub(crate) slot: u8,
+    pub(crate) style_name: String,
+    pub(crate) definition: GalleryShortcutDefinition,
+}
+
+impl GalleryShortcutDeclaration {
+    pub(crate) fn matches_name(&self, name: &str) -> bool {
+        nfc(name).is_ok_and(|name| name == self.style_name)
+    }
+}
+
+fn canonical_shapes(package: &Package, index: usize) -> Result<PortableShapes> {
+    let style = package.styles.get(index).ok_or(InvalidDefinition)?;
+    let next = package.styles.get(style.next).ok_or(InvalidDefinition)?;
+    let definition = portable_paragraph_definition(Style {
+        name: style.name.clone(), english_name: style.english_name.clone(), style_type: style.style_type,
+        next: style.next, char: style.char.clone(), para: style.para.clone(),
+    });
+    Ok(PortableShapes {
+        paragraph: definition.paragraph, character: definition.character,
+        english_name: nfc(&style.english_name)?, next_name: nfc(&next.name)?,
+    })
+}
+
+/// The definition of the first style in an engine-exported portable paragraph package.
+pub(crate) fn stored_portable_shapes(exported: &[u8]) -> Result<PortableShapes> {
+    let package = parse_portable_styles(exported, PortableStyleScope::Paragraphs)?;
+    styles(&package, true)?;
+    canonical_shapes(&package, 0)
+}
+
+fn declared_shortcut_definitions(profile: Profile) -> Result<Vec<GalleryShortcutDeclaration>> {
+    let definitions: Vec<(&Package, usize)> = profile.gallery.iter()
+        .flat_map(|entry| (0..entry.package.styles.len()).map(move |index| (&entry.package, index)))
+        .collect();
+    let mut declarations = Vec::with_capacity(profile.shortcuts.len());
+    for shortcut in &profile.shortcuts {
+        let style_name = nfc(&shortcut.style_name)?;
+        let mut named = Vec::new();
+        for &(package, index) in &definitions {
+            if nfc(&package.styles[index].name)? == style_name {
+                named.push((package, index));
+            }
+        }
+        let definition = match named.as_slice() {
+            [] => GalleryShortcutDefinition::Missing,
+            [(package, index)] => {
+                let style = &package.styles[*index];
+                if style.style_type != 0 {
+                    GalleryShortcutDefinition::CharacterStyle
+                } else if validate_shapes(&style.char, &style.para, true).is_err() {
+                    GalleryShortcutDefinition::Unsupported
+                } else {
+                    match canonical_shapes(package, *index) {
+                        Ok(shapes) => GalleryShortcutDefinition::Paragraph(shapes),
+                        Err(_) => GalleryShortcutDefinition::Unsupported,
+                    }
+                }
+            }
+            _ => GalleryShortcutDefinition::Ambiguous,
+        };
+        declarations.push(GalleryShortcutDeclaration { slot: shortcut.slot, style_name, definition });
+    }
+    declarations.sort_by_key(|declaration| declaration.slot);
+    Ok(declarations)
+}
+
+impl WorkspaceStore {
+    /// Reads the number declarations of the reviewed bytes while the source and
+    /// workspace are pinned. A replaced or edited profile is `SourceChanged`.
+    pub(crate) fn with_reviewed_gallery_shortcuts<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        use_declarations: impl FnOnce(&[GalleryShortcutDeclaration]) -> R,
+    ) -> Result<R> {
+        self.with_reviewed_gallery_source(review, source, |_, bytes, _| {
+            let declarations = declared_shortcut_definitions(read_gallery_profile(bytes)?)?;
+            Ok(use_declarations(&declarations))
+        })
+    }
+}
+
+fn read_gallery_profile(bytes: &[u8]) -> Result<Profile> {
     let source = std::str::from_utf8(bytes).map_err(|_| CorruptJson)?;
     if source.encode_utf16().count() > 2_000_000 {
         return Err(Source(WorkspaceStoreError::TooLarge));
     }
-    let mut profile: Profile = serde_json::from_str(source).map_err(|error| {
+    serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(source)).map_err(|error| {
         if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
-    })?;
+    })
+}
+
+fn parse(
+    bytes: &[u8], workspace_id: u64, workspace_revision: u64,
+    workspace_directory: LinkedFileIdentity, source_identity: LinkedFileIdentity,
+) -> Result<StyleGalleryPreview> {
+    let mut profile = read_gallery_profile(bytes)?;
     if profile.format != "jueony-style-gallery-profile" || profile.version != 1 {
         return Err(UnsupportedVersion);
     }
@@ -429,7 +628,12 @@ fn parse(
         if !labels.insert(label.to_lowercase()) {
             return Err(InvalidDefinition);
         }
-        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(&entry.package, false)? });
+        let checked = styles(&entry.package, false)?;
+        let definitions = &entry.package.styles;
+        let importable = (definitions.iter().all(|style| style.style_type == 0)
+            || portable_character_entry(definitions))
+            && definitions.iter().all(|style| validate_shapes(&style.char, &style.para, true).is_ok());
+        entries.push(GalleryEntryPreview { id: entry.id, label, styles: checked, importable });
     }
     let mut slots = HashSet::new();
     for shortcut in &mut profile.shortcuts {
@@ -441,6 +645,7 @@ fn parse(
     profile.shortcuts.sort_by_key(|value| value.slot);
     Ok(StyleGalleryPreview {
         workspace_directory, source_identity,
+        import_entry_id: None,
         workspace_id, workspace_revision, source_sha256: digest(bytes), profile_id: profile.id,
         profile_name: nfc(&profile.name)?, organization: nfc(&profile.organization)?, entries,
         declared_shortcuts: profile.shortcuts,
@@ -470,22 +675,35 @@ pub(crate) enum PortableStyleScope { Pair, Paragraphs, AllSupported }
 
 pub(crate) fn hold_portable_styles(
     source: &Path, scope: PortableStyleScope,
-) -> Result<(std::fs::File, rhwp_wrap::PortableStylePackage)> {
+) -> Result<(std::fs::File, PortableStyles)> {
     let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
     let package = parse_portable_styles(&bytes, scope)?;
     styles(&package, true)?;
-    if matches!(package.styles.as_slice(), [style] if style.style_type == 1) {
-        let style = package.styles.into_iter().next().ok_or(InvalidDefinition)?;
-        return Ok((hold, rhwp_wrap::PortableStylePackage::Character(portable_paragraph_definition(style))));
-    }
-    let entries = package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
-        next_package_index: style.next,
-        definition: portable_paragraph_definition(style),
-    }).collect();
-    Ok((hold, rhwp_wrap::PortableStylePackage::Paragraphs(entries)))
+    Ok((hold, portable_package(package)?))
 }
 
-fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagraphStyleDefinition {
+fn portable_package(package: Package) -> Result<PortableStyles> {
+    if matches!(package.styles.as_slice(), [style] if style.style_type == 1) {
+        if !portable_character_entry(&package.styles) {
+            return Err(UnsupportedDefinition);
+        }
+        let style = package.styles.into_iter().next().ok_or(InvalidDefinition)?;
+        return Ok(PortableStyles::Character(portable_paragraph_definition(style)));
+    }
+    Ok(PortableStyles::Paragraphs(
+        package.styles.into_iter().map(|style| PortableStyleEntry {
+            next_package_index: style.next,
+            definition: portable_paragraph_definition(style),
+        }).collect(),
+    ))
+}
+
+fn portable_character_entry(styles: &[Style]) -> bool {
+    matches!(styles, [style] if style.style_type == 1 && style.next == 0
+        && !["tabs", "decoration", "outline"].iter().any(|key| style.para.contains_key(*key)))
+}
+
+fn portable_paragraph_definition(mut style: Style) -> PortableStyleDefinition {
     for key in ["borderConnect", "borderIgnoreMargin"] {
         style.para.entry(key.to_owned()).or_insert(Value::Bool(false));
     }
@@ -515,7 +733,7 @@ fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagra
     let mut character = Value::Object(style.char);
     canonicalize_numbers(&mut paragraph);
     canonicalize_numbers(&mut character);
-    rhwp_wrap::PortableParagraphStyleDefinition {
+    PortableStyleDefinition {
         name: style.name, english_name: style.english_name, paragraph, character,
     }
 }
@@ -527,9 +745,7 @@ fn parse_portable_styles(bytes: &[u8], scope: PortableStyleScope) -> Result<Pack
     let package: Package = serde_json::from_slice(bytes).map_err(|error| {
         if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
     })?;
-    if scope == PortableStyleScope::AllSupported && matches!(package.styles.as_slice(), [style]
-        if style.style_type == 1 && style.next == 0 && !["tabs", "decoration", "outline"].iter().any(|key| style.para.contains_key(*key)))
-    {
+    if scope == PortableStyleScope::AllSupported && portable_character_entry(&package.styles) {
         return Ok(package);
     }
     if package.styles.iter().any(|style| style.style_type != 0) {

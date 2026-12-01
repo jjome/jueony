@@ -10,6 +10,8 @@ pub(crate) struct RenameReview {
     id: u8,
     name: String,
     owners: ParagraphStyleOwners,
+    /// The structure list rows, written with the approval text while the previous name is known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedRename(RenameReview);
@@ -33,6 +35,11 @@ impl RenameReview {
     pub(crate) fn approve_fixed(self) -> ApprovedRename {
         ApprovedRename(self)
     }
+
+    /// The renamed paragraph style with its previous and new name, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
+    }
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, paragraph: Paragraph, name: &str, format: DocumentFormat)
         -> Result<(Self, AgentReviewText), AgentEditError>
     {
@@ -53,12 +60,17 @@ impl RenameReview {
             .collect::<Vec<_>>().join(", ");
         let links = owners.next_style_sources.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let scope = format!("스타일 ID {id}\n본문: {body}\n다음 스타일 링크의 원본 ID: {links}");
-        let comparison = AgentReviewText {
-            before: format!("{scope}\n이름: {old}"),
-            after: format!("{scope}\n이름: {name}"),
-            changed: 1,
+        let (old_name, new_name) = (format!("이름: {old}"), format!("이름: {name}"));
+        let mut text = crate::review_structure::ReviewTextBuilder::default();
+        text.both(&scope).both("\n")
+            .unit(crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::Style,
+                &format!("스타일 ID {id}"), &old_name, &new_name))
+            .sides(&old_name, &new_name);
+        let text = text.finish();
+        let comparison = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        let review = Self {
+            editor: editor.review_identity(), version, tab, format, id, name: name.into(), owners, units: text.units,
         };
-        let review = Self { editor: editor.review_identity(), version, tab, format, id, name: name.into(), owners };
         review.preflight(editor, version)?;
         Ok((review, comparison))
     }

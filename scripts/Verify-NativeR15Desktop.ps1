@@ -81,7 +81,7 @@ if ($DocumentApprovalsAndReferences) {
         bookmark_add_menu = @('window::window_model_agent_test::window_agent_bookmark_test::menu_test::native_openai_bookmark_release_menu', '--ignored')
         bookmark_rename_menu = @('window::window_model_agent_test::window_agent_bookmark_test::rename_test::wire_test::native_openai_bookmark_rename_release_menu', '--ignored')
         bookmark_delete_internal = @('window::window_model_agent_test::window_agent_bookmark_test::delete_test::native_agent_point_bookmark_delete_approval')
-        bookmark_delete_wire = @('window::window_model_agent_test::window_agent_bookmark_test::delete_test::wire_test::native_openai_bookmark_delete_loopback', '--ignored')
+        bookmark_delete_wire = @('window::window_model_agent_test::window_agent_bookmark_test::delete_test::wire_test::native_openai_bookmark_delete_release_menu', '--ignored')
         body_page_delete = @('window::window_remove_body_page::tests::native_body_page_menu_checks_display_caret_and_stale_confirmation')
         paragraph_border = @('window::window_tabs_test::native_paragraph_solid_border_preserves_fill_and_direct2d_pixels')
         reference_refresh = @('window::window_model_agent_test::reference_evidence_test::native_linked_reference_refresh_dispatch', '--ignored')

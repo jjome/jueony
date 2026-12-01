@@ -92,25 +92,41 @@ impl RepeatTitlesTarget {
         if !self.is_assignment() {
             self.preflight(editor, live)?;
         }
-        let after = self.after();
-        let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
-        let describe = |settings: TablePagination| {
-            let mode = match settings.page_break {
-                TablePageBreak::None => "나누지 않음",
-                TablePageBreak::Cell => "셀 단위 나눔",
-                TablePageBreak::Row => "행 단위 나눔",
-            };
-            format!("연속 제목행 {}개 · {} · {mode}", settings.header_rows, state(settings.repeat_header))
-        };
-        let text = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열 · {}", u64::from(live.page) + 1,
-                u32::from(live.cell.row) + 1, u32::from(live.cell.column) + 1, describe(self.before)),
-            after: if self.is_assignment() { describe(after) } else {
-                format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header))
-            },
-            changed: 1,
-        };
+        let written = self.written(live.page, live.cell);
+        let text = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((RepeatTitlesReview(self), text))
+    }
+
+    /// Writes the approval text and places a unit for each title row and page break setting
+    /// that changes. The settings are what the text describes, so the units start it.
+    fn written(&self, page: u32, cell: CellParagraph) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let (before, after) = (self.before, self.after());
+        let state = |enabled| if enabled { "반복 켜짐" } else { "반복 꺼짐" };
+        let mode = |settings: TablePagination| match settings.page_break {
+            TablePageBreak::None => "나누지 않음",
+            TablePageBreak::Cell => "셀 단위 나눔",
+            TablePageBreak::Row => "행 단위 나눔",
+        };
+        let rows = |settings: TablePagination| format!("연속 제목행 {}개", settings.header_rows);
+        let describe = |settings: TablePagination| format!("{} · {} · {}",
+            rows(settings), state(settings.repeat_header), mode(settings));
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let mut text = ReviewTextBuilder::default();
+        for (old, new) in [
+            (rows(before), rows(after)),
+            (state(before.repeat_header).to_owned(), state(after.repeat_header).to_owned()),
+            (mode(before).to_owned(), mode(after).to_owned()),
+        ] {
+            if old != new {
+                text.unit(StructureUnit::replace(StructureKind::Table, &location, &old, &new));
+            }
+        }
+        let after_text = if self.is_assignment() { describe(after) } else {
+            format!("제목행 수와 행 단위 나눔을 유지하고 {}으로 변경합니다.", state(after.repeat_header))
+        };
+        text.sides(&format!("{location} · {}", describe(before)), &after_text);
+        text.finish()
     }
 
     fn preflight(&self, editor: &Jueony, live: RepeatTitlesContext) -> Result<(), AgentEditError> {
@@ -145,6 +161,11 @@ impl RepeatTitlesTarget {
 
 impl RepeatTitlesReview {
     pub(crate) fn approve(self) -> ApprovedRepeatTitles { ApprovedRepeatTitles(self.0) }
+
+    /// Each title row and page break setting of the table that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.0.written(self.0.context.page, self.0.context.cell).units
+    }
 }
 
 impl ApprovedRepeatTitles {

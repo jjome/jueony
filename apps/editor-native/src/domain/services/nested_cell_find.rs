@@ -123,6 +123,38 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn inspect_nested_vertical_caption_creation(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<(), DocumentError> {
+        self.engine.inspect_nested_vertical_caption_creation(&doc.document, page, address, direction)
+    }
+
+    pub(crate) fn create_nested_vertical_caption(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let (version, ()) = self.record_optional_change(doc, |engine, doc| {
+            engine.create_nested_vertical_caption(doc, page, address, direction, text)?;
+            Ok(((), true))
+        })?;
+        Ok(version)
+    }
+
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<String, DocumentError> {
+        self.engine.inspect_nested_vertical_caption_removal(&doc.document, page, address, direction)
+    }
+
+    pub(crate) fn remove_nested_vertical_caption(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption, source: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let (version, ()) = self.record_optional_change(doc, |engine, doc| {
+            engine.remove_nested_vertical_caption(doc, page, address, direction, source)?;
+            Ok(((), true))
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn find_nested_cell_text(
         &self, doc: &EngineDocument<E>, needle: &str,
     ) -> Result<NestedCellTextMatches, DocumentError> {
@@ -228,5 +260,53 @@ mod tests {
         let undone = editor.undo(all.version).unwrap();
         assert_eq!(editor.nested_cell_text(undone, &left), Ok("가📝한"));
         assert_eq!(editor.nested_cell_text(undone, &right), Ok("한📝"));
+    }
+
+    /// G109: nested-cell find lists literal matches in source order, a single replacement and a
+    /// replace-all are each one undoable and redoable edit, stale revisions and other literals
+    /// are refused without a change, protected cells are not searched, and the result reopens
+    /// from the same format.
+    #[test]
+    fn g109_nested_cell_find_replace_undo_redo_and_reopen_in_both_formats() {
+        use crate::DocumentFormat;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut editor = open();
+            let seed = editor.open_document(include_bytes!("../../../tests/fixtures/nested-cell-search.hwpx")).unwrap();
+            let source = editor.encode_document(seed, format).unwrap();
+            let version = editor.open_document(&source).unwrap();
+            let listed = editor.find_nested_cell_text(version, "한").unwrap();
+            assert_eq!(listed.matches.iter().map(NestedCellTextMatch::bytes).collect::<Vec<_>>(), [0..3, 7..10, 0..3],
+                "{format:?}: matches in source order, nested depth two first");
+            assert!(editor.find_nested_cell_text(version, "보호").unwrap().matches.is_empty(),
+                "{format:?}: protected cells are not searched");
+            assert!(matches!(editor.find_nested_cell_text(version, ""), Err(DocumentError::InvalidRange)), "{format:?}");
+            let left = listed.matches[0].address().clone();
+            let right = listed.matches[2].address().clone();
+
+            // A literal that is not at the match and a stale revision change nothing.
+            assert_eq!(editor.replace_nested_cell_match(listed.matches[0].clone(), "가", "나"), Err(DocumentError::InvalidRange));
+            let single = editor.replace_nested_cell_match(listed.matches[0].clone(), "한", "가").unwrap();
+            assert_eq!((single.replaced, single.version.revision), (1, version.revision + 1), "{format:?}");
+            assert_eq!(editor.replace_all_nested_cell_text(version, "한", "나"), Err(DocumentError::StaleVersion), "{format:?}");
+            let all = editor.replace_all_nested_cell_text(single.version, "한", "나").unwrap();
+            assert_eq!((all.replaced, all.version.revision), (2, single.version.revision + 1), "{format:?}: one edit");
+            assert_eq!(editor.nested_cell_text(all.version, &left), Ok("가📝나"), "{format:?}");
+            assert_eq!(editor.nested_cell_text(all.version, &right), Ok("나📝"), "{format:?}");
+
+            let undone = editor.undo(all.version).unwrap();
+            assert_eq!(editor.nested_cell_text(undone, &left), Ok("가📝한"), "{format:?}: one undo per replace-all");
+            assert_eq!(editor.nested_cell_text(undone, &right), Ok("한📝"), "{format:?}");
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.nested_cell_text(redone, &left), Ok("가📝나"), "{format:?}");
+            assert_eq!(editor.nested_cell_text(redone, &right), Ok("나📝"), "{format:?}");
+
+            // The same format reopens with the replacements and the same nested matches.
+            let saved = editor.encode_document(redone, format).unwrap();
+            let reopened = editor.open_document(&saved).unwrap();
+            assert_eq!(editor.nested_cell_text(reopened, &left), Ok("가📝나"), "{format:?}");
+            assert_eq!(editor.nested_cell_text(reopened, &right), Ok("나📝"), "{format:?}");
+            assert!(editor.find_nested_cell_text(reopened, "한").unwrap().matches.iter()
+                .all(|found| found.address() != &left && found.address() != &right), "{format:?}");
+        }
     }
 }

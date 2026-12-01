@@ -143,14 +143,9 @@ impl SimpleCellTextTarget {
         if remaining + replacement.chars().count() > 4000 || selected == replacement {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let context = format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단",
-            u64::from(self.context.page) + 1, u32::from(self.range.paragraph.row) + 1,
-            u32::from(self.range.paragraph.column) + 1, self.range.paragraph.paragraph + 1);
-        let text = AgentReviewText {
-            before: format!("{context}\r\n{}", comparison_fragment(selected)),
-            after: format!("{context}\r\n{}", comparison_fragment(replacement)),
-            changed: 1,
-        };
+        let location = structure_units::plain_location(self.context.page, self.range.paragraph);
+        let written = structure_units::cell_text(&location, selected, replacement);
+        let text = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SimpleCellTextReview(self, replacement.clone()), text))
     }
 }
@@ -210,6 +205,11 @@ impl SimpleCellTextReview {
 }
 
 impl SplitPrimaryTarget {
+    /// The displayed page the target was sealed on. `verify` keeps it current.
+    pub(super) fn page(&self) -> u32 {
+        self.page
+    }
+
     pub(super) fn verify_writable_source(&self) -> Result<(), AgentEditError> {
         if let Some((path, _)) = &self.source {
             let metadata = std::fs::metadata(path).map_err(|_| AgentEditError::SourceUnavailable)?;
@@ -231,10 +231,12 @@ impl SplitPrimaryTarget {
         if regions.next().is_some() || (region.row, region.column, cell.paragraph) != (cell.row, cell.column, 0) {
             return Err(AgentEditError::ProtectedRange);
         }
-        let vertical = format == DocumentFormat::Hwpx && (cell.row, cell.column) == (0, 0)
+        // A047: the review names the merge direction in both formats. Only the HWPX vertical
+        // primary skips the merged paragraph check, as before.
+        let vertical = (cell.row, cell.column) == (0, 0)
             && shown.table_cells.iter().filter(|region| region.table == cell.table)
                 .map(|region| (region.row, region.column)).eq([(0, 1), (1, 1)]);
-        if !vertical {
+        if !(vertical && format == DocumentFormat::Hwpx) {
             editor.merged_primary_paragraph(version, cell).map_err(document_error)?;
         }
         let edit = TableSpanEdit::Split { cell: (cell.row, cell.column) };
@@ -277,13 +279,16 @@ impl SplitPrimaryTarget {
             return Err(AgentEditError::InvalidRange);
         }
         self.verify(editor, version, page, cell, format)?;
-        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1,
-            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
-        let comparison = AgentReviewText {
-            before: format!("{location}\r\n{} 병합 셀", if self.vertical { "세로" } else { "가로" }),
-            after: format!("{location}\r\n기존 격자로 분할 · 주 셀에 문단 유지"),
-            changed: 1,
-        };
+        // A047: split a same-format copy, save and reopen it before the review is shown, so a split
+        // that the saved file cannot keep never reaches approval. The approval proves it again.
+        let (table, edit) = (self.cell.table, TableSpanEdit::Split { cell: (self.cell.row, self.cell.column) });
+        preflight_document(editor, version, format, |copy, before| {
+            copy.edit_table_span(before, table, edit).map_err(document_error)
+        }, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, verify_copy)?;
+        let written = structure_units::split_text(page, self.cell, self.vertical);
+        let comparison = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SplitPrimaryReview(self), comparison))
     }
 }
@@ -344,15 +349,24 @@ impl ReplacePrimaryTarget {
         if (self.original.is_empty() && updated.is_empty()) || updated.chars().count() > 4000 {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
-            u64::from(page) + 1, u32::from(self.paragraph.row) + 1, u32::from(self.paragraph.column) + 1,
-            self.paragraph.paragraph + 1, self.range.start, self.range.end);
-        let comparison = AgentReviewText {
-            before: format!("{location}\r\n{}", comparison_fragment(selected)),
-            after: format!("{location}\r\n{}", comparison_fragment(replacement)),
-            changed: usize::from(updated != self.original),
-        };
-        Ok((ReplacePrimaryReview(self, updated), comparison))
+        let location = structure_units::primary_location(page, self.paragraph, &self.range);
+        let changed = updated != self.original;
+        let written = structure_units::cell_text(&location, selected, replacement);
+        let comparison = AgentReviewText { before: written.before, after: written.after, changed: usize::from(changed) };
+        let review = ReplacePrimaryReview(self, updated);
+        if changed {
+            // Try the edit on a disposable copy, so a proposal that the existing merge cannot keep
+            // (such as a length change in a primary that covers several rows) never reaches approval.
+            let bytes = editor.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
+            let mut copy = jueony_editor_native::open();
+            let copied = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
+            review.edit_document(&mut copy, copied).map_err(|_error| {
+                #[cfg(test)]
+                eprintln!("merged primary proposal {format:?}: the dry run on a copy failed: {_error:?}");
+                AgentEditError::InvalidReplacement
+            })?;
+        }
+        Ok((review, comparison))
     }
 }
 
@@ -383,34 +397,33 @@ fn comparison_fragment(text: &str) -> String {
 
 impl ReplacePrimaryReview {
     pub(crate) fn approve(self) -> ApprovedReplacePrimaryReview { ApprovedReplacePrimaryReview(self) }
-}
 
-impl ApprovedReplacePrimaryReview {
-    pub(crate) fn apply(
-        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
-    ) -> Result<DocumentVersion, AgentEditError> {
-        self.apply_with_save(editor, version, page, cell, format, |copy, edited, path| {
+    pub(crate) fn preflight(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<(), AgentEditError> {
+        self.preflight_with_save(editor, version, page, cell, format, |copy, edited, path| {
             copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         })
     }
 
-    fn apply_with_save(
-        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    fn edit_document(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
+        let Self(target, updated) = self;
+        if target.field_tail {
+            return editor.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
+                paragraph: target.paragraph, bytes: target.range.clone(),
+            }, &target.original, updated).map_err(document_error);
+        }
+        editor.replace_merged_primary_paragraph(version, target.paragraph, &target.original, updated).map_err(document_error)
+    }
+
+    fn preflight_with_save(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
         save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
-    ) -> Result<DocumentVersion, AgentEditError> {
-        let Self(ReplacePrimaryReview(target, updated)) = self;
+    ) -> Result<(), AgentEditError> {
+        let Self(target, updated) = self;
         target.context.verify(editor, version, page, Some(cell), format)?;
         target.context.verify_writable_source()?;
-        let edit = |copy: &mut Jueony, version| {
-            if target.field_tail {
-                return copy.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
-                    paragraph: target.paragraph, bytes: target.range.clone(),
-                }, &target.original, &updated).map_err(document_error);
-            }
-            copy.replace_merged_primary_paragraph(version, target.paragraph, &target.original, &updated)
-                .map_err(document_error)
-        };
-        preflight_document(editor, version, format, edit, save, |copy, edited, reopened, saved| {
+        preflight_document(editor, version, format, |copy, version| self.edit_document(copy, version), save, |copy, edited, reopened, saved| {
             verify_copy(copy, edited, reopened, saved)?;
             if target.field_tail {
                 return Ok(());
@@ -431,10 +444,28 @@ impl ApprovedReplacePrimaryReview {
                 }
             }
             Ok(())
-        })?;
+        })
+    }
+}
+
+impl ApprovedReplacePrimaryReview {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        self.apply_with_save(editor, version, page, cell, format, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        })
+    }
+
+    fn apply_with_save(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let Self(review) = self;
+        review.preflight_with_save(editor, version, page, cell, format, save)?;
         // Keep the verified source open through the live edit. Its attributes
         // can still change, so check them after the copy preflight.
-        let _source = if target.context.source.is_some() {
+        let _source = if review.0.context.source.is_some() {
             let source = editor.hold_verified_source(version).map_err(|error| match error {
                 FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
                 _ => AgentEditError::SourceUnavailable,
@@ -447,13 +478,85 @@ impl ApprovedReplacePrimaryReview {
         } else {
             None
         };
-        edit(editor, version)
+        review.edit_document(editor, version)
     }
 }
 
 impl SplitPrimaryReview {
     pub(crate) fn approve(self) -> ApprovedSplitPrimaryReview {
         ApprovedSplitPrimaryReview(self.0)
+    }
+
+    /// The merged cell that splits back into its grid, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        let target = &self.0;
+        structure_units::split_text(target.page, target.cell, target.vertical).units
+    }
+}
+
+/// Approval text of the merged primary and plain cell edits, written with its structure units.
+mod structure_units {
+    use super::*;
+    use crate::review_structure::{BuiltReviewText, ReviewTextBuilder, StructureKind, StructureUnit};
+
+    /// The split of a merged cell back into its grid.
+    pub(super) fn split_text(page: u32, cell: CellParagraph, vertical: bool) -> BuiltReviewText {
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let merged = format!("{} 병합 셀", if vertical { "세로" } else { "가로" });
+        let split = "기존 격자로 분할 · 주 셀에 문단 유지";
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::TableCell, &location, &merged, split))
+            .both(&location).both("\r\n").sides(&merged, split);
+        text.finish()
+    }
+
+    /// A selected cell paragraph range and its replacement, each shown as a comparison fragment.
+    pub(super) fn cell_text(location: &str, selected: &str, replacement: &str) -> BuiltReviewText {
+        let (before, after) = (comparison_fragment(selected), comparison_fragment(replacement));
+        let unit = match (selected.is_empty(), replacement.is_empty()) {
+            (true, false) => StructureUnit::insert(StructureKind::TableCell, location, &after),
+            (false, true) => StructureUnit::delete(StructureKind::TableCell, location, &before),
+            _ => StructureUnit::replace(StructureKind::TableCell, location, &before, &after),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(location).both("\r\n").sides(&before, &after);
+        text.finish()
+    }
+
+    pub(super) fn primary_location(page: u32, paragraph: CellParagraph, range: &Range<usize>) -> String {
+        format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
+            u64::from(page) + 1, u32::from(paragraph.row) + 1, u32::from(paragraph.column) + 1,
+            paragraph.paragraph + 1, range.start, range.end)
+    }
+
+    pub(super) fn plain_location(page: u32, paragraph: CellParagraph) -> String {
+        format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단",
+            u64::from(page) + 1, u32::from(paragraph.row) + 1, u32::from(paragraph.column) + 1, paragraph.paragraph + 1)
+    }
+
+    impl ReplacePrimaryReview {
+        /// The replaced range of the merged primary cell paragraph.
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let target = &self.0;
+            // The stored paragraph keeps the text outside the range, so the replacement is the rest.
+            let (selected, replacement) = if target.field_tail {
+                (target.original.as_str(), self.1.as_str())
+            } else {
+                let tail = target.original.len() - target.range.end;
+                (&target.original[target.range.clone()], &self.1[target.range.start..self.1.len() - tail])
+            };
+            let location = primary_location(target.context.page, target.paragraph, &target.range);
+            cell_text(&location, selected, replacement).units
+        }
+    }
+
+    impl SimpleCellTextReview {
+        /// The selected text of a plain cell paragraph and its replacement.
+        pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
+            let target = &self.0;
+            let selected = target.original.get(target.range.bytes.clone()).unwrap_or_default();
+            cell_text(&plain_location(target.context.page, target.range.paragraph), selected, &self.1).units
+        }
     }
 }
 
@@ -887,6 +990,8 @@ fn a032_simple_cell_local_review_round_trip() {
         };
         let mut editor = open();
         let version = editor.open_file(source.clone()).unwrap();
+        // Document versions are unique across editors, so capture against this editor's version.
+        let capture = |editor: &Jueony| SimpleCellTextTarget::capture(editor, version, 0, 1, selection.clone(), format);
         let profile = scratch.path().join("profile");
         std::fs::create_dir(&profile).unwrap();
         let mut store = WorkspaceStore::open(&profile).unwrap();
@@ -912,3 +1017,13 @@ fn a032_simple_cell_local_review_round_trip() {
         assert_eq!(std::fs::read(source).unwrap(), bytes);
     }
 }
+
+#[cfg(test)]
+#[path = "n004_spanning_primary_agent_test.rs"]
+mod spanning_primary_agent_test;
+
+// It drives `Preview` and the agent edit controller, which the R10 context boundary target
+// (it includes this file) stubs or leaves out, as the other desktop agent tests are gated.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "a047_agent_test.rs"]
+mod a047_agent_test;

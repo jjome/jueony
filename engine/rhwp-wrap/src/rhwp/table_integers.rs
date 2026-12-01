@@ -1,5 +1,5 @@
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
-use super::table_fill::resolve_fill_cell;
+use super::table_fill::{fill_area, merged_fill_plan, resolve_fill_cell, resolve_fill_target};
 use crate::{CellParagraph, EditDocumentError};
 
 const MAX_CELLS: i32 = 1000;
@@ -28,13 +28,11 @@ impl EngineDocument {
     ) -> Result<(Option<u32>, Vec<(CellParagraph, String)>), EditDocumentError> {
         if first.row != through.0 && first.column != through.1 {
             let (page, plan) = self.integer_grid_plan(first, through)?;
-            return Ok((Some(page), plan));
+            // A merged destination wholly inside the rectangle takes the number its rows share.
+            return Ok((Some(page), merged_fill_plan(&self.core, first.table, fill_area(first, through), plan)?));
         }
         let plan = self.integer_line_plan(first, through)?;
-        for (target, _) in &plan {
-            resolve_fill_cell(&self.core, *target)?;
-        }
-        Ok((None, plan))
+        Ok((None, merged_fill_plan(&self.core, first.table, fill_area(first, through), plan)?))
     }
 
     fn integer_grid_plan(
@@ -47,11 +45,19 @@ impl EngineDocument {
         if first.paragraph != 0 || right - left < 2 || bottom >= table.row_count || right >= table.col_count {
             return Err(InvalidRange);
         }
-        let page = self.flat_fill_grid_page(first.table)?;
+        let page = self.fill_grid_page(first.table)?;
         let mut plan = Vec::new();
         for row in top..=bottom {
             for column in left..=right {
-                let cell = resolve_fill_cell(&self.core, CellParagraph { row, column, ..first })?;
+                // A merged cell is read at its origin. `merged_fill_plan` then requires the whole
+                // cell inside the rectangle and one value for it.
+                let owner = table.cell_index_at(row, column).and_then(|index| table.cells.get(index))
+                    .ok_or(InvalidRange)?;
+                let cell = if (owner.row_span, owner.col_span) == (1, 1) {
+                    resolve_fill_cell(&self.core, CellParagraph { row, column, ..first })?
+                } else {
+                    resolve_fill_target(&self.core, CellParagraph { row: owner.row, column: owner.col, ..first })?
+                };
                 if !cell.paragraph.controls.is_empty() || cell.paragraph.text.chars().any(char::is_control)
                     || cell.paragraph.char_shapes.windows(2).any(|run| run[0].char_shape_id != run[1].char_shape_id)
                 {
@@ -101,6 +107,27 @@ impl EngineDocument {
             Ok((address(index), format!("{sign}{magnitude:0padding$}")))
         }).collect()
     }
+}
+
+/// The `count` integers after two seed texts, with the straight fill's step and zero padding.
+pub(super) fn integer_series(first: &str, second: &str, count: usize) -> Result<Vec<String>, EditDocumentError> {
+    use EditDocumentError::{InvalidRange, UnsupportedContent};
+    if count == 0 || count >= MAX_CELLS as usize {
+        return Err(InvalidRange);
+    }
+    let (initial, initial_padding) = parse_seed(first).ok_or(UnsupportedContent)?;
+    let (next, next_padding) = parse_seed(second).ok_or(UnsupportedContent)?;
+    let step = next - initial;
+    let padding = initial_padding.max(next_padding);
+    (2..=count as i64 + 1).map(|index| {
+        let value = step.checked_mul(index).and_then(|offset| initial.checked_add(offset)).ok_or(InvalidRange)?;
+        let magnitude = value.unsigned_abs();
+        if magnitude > MAX_VALUE {
+            return Err(InvalidRange);
+        }
+        let sign = if value < 0 { "-" } else { "" };
+        Ok(format!("{sign}{magnitude:0padding$}"))
+    }).collect()
 }
 
 fn parse_seed(text: &str) -> Option<(i64, usize)> {

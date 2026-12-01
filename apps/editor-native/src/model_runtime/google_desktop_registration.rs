@@ -32,6 +32,7 @@ impl<'a> ConfirmedDesktopRegistration<'a> {
         self.project
     }
 
+    #[cfg(test)]
     fn matches(&self, client_id: &str, project: &str) -> bool {
         self.client_id == client_id && self.project == project
     }

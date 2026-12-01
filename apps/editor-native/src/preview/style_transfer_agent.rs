@@ -1,0 +1,58 @@
+//! N011 and N013 Agent paths: the live-document side of a paragraph style import and of an
+//! institution style gallery import. The reviews, preflights and single applies come from
+//! `agent_review::style_import` and `agent_review::gallery_import`.
+
+use super::Preview;
+use crate::agent_review::{
+    AgentEditError, AgentReviewText,
+    gallery_import::{ApprovedGalleryImport, GalleryImportCall, GalleryImportReview, GalleryImportSource},
+    next_paragraph_style::NextStyleScope,
+    style_import::{ApprovedStyleImport, StyleImportCall, StyleImportReview, StyleImportSource},
+};
+
+impl Preview {
+    pub(crate) fn review_style_import(
+        &self, scope: NextStyleScope, source: StyleImportSource, call: &StyleImportCall,
+    ) -> Result<(StyleImportReview, AgentReviewText), AgentEditError> {
+        if self.cell_view_active() {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        StyleImportReview::capture(&self.editor, self.version, scope, self.preferred_format(), source, call)
+    }
+
+    pub(crate) fn apply_style_import(
+        &mut self, approval: ApprovedStyleImport, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        let version = approval.apply(&mut self.editor, self.version, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
+    /// N013: a saved document must be unchanged since its save, and the caret in a plain body
+    /// paragraph, as for the gallery import menu.
+    fn gallery_import_ready(&self) -> Result<bool, AgentEditError> {
+        let before_first_save = self.gallery_import_before_first_save();
+        if self.cell_view_active() || (!before_first_save && self.has_unsaved_changes())
+            || self.gallery_paragraph_style().is_err()
+        {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        Ok(!before_first_save)
+    }
+
+    pub(crate) fn review_gallery_import(
+        &self, scope: NextStyleScope, source: GalleryImportSource, call: &GalleryImportCall,
+    ) -> Result<(GalleryImportReview, AgentReviewText), AgentEditError> {
+        let bound = self.gallery_import_ready()?;
+        GalleryImportReview::capture(&self.editor, self.version, scope, self.preferred_format(), bound, source, call)
+    }
+
+    pub(crate) fn apply_gallery_import(
+        &mut self, approval: ApprovedGalleryImport, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        self.gallery_import_ready()?;
+        let version = approval.apply(&mut self.editor, self.version, scope)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+}

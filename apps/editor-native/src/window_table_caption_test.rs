@@ -13,6 +13,7 @@ const DESKTOP_TEST_CHILD: &str = "JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD";
 enum Action {
     Cancel,
     Apply,
+    ReplaceSourceAndApply { source: PathBuf, displaced: PathBuf },
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
     Inspect { script: String, bounds: String },
@@ -30,6 +31,9 @@ struct Driver {
 thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
     static DELIVERED: Cell<bool> = const { Cell::new(false) };
+    /// Why the driver did not deliver its action: the check that failed inside the dialog, or the
+    /// owned windows it saw when it gave up.
+    static UNDELIVERED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 #[test]
@@ -281,6 +285,19 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
     assert!(!state.preview.borrow().has_unsaved_changes());
     command(hwnd, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(version));
+    let displaced = scratch.path().join(format!("displaced.{ext}"));
+    drive_object_modal(&window, Action::ReplaceSourceAndApply { source: input.clone(), displaced: displaced.clone() },
+        Some(REPLACEMENT), open);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
+    assert_eq!(read(), "가😀다");
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(&input).unwrap(), source);
+    assert_eq!(std::fs::read(&displaced).unwrap(), source);
+    std::fs::remove_file(&input).unwrap();
+    std::fs::rename(displaced, &input).unwrap();
     drive_object_modal(&window, Action::Apply, Some(REPLACEMENT), open);
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caret(), before);
@@ -349,8 +366,9 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
     assert!(!state.route_tsf_key(&key));
     assert!(!state.route_object_properties_key(hwnd, &key));
     command(hwnd, MenuCommand::ViewTextBoxParagraphs);
+    // 35d758e3e widened the read-only text box view to two through eight paragraphs.
     assert_eq!(state.preview.borrow().notice(),
-        Some("평문 두 문단 또는 세 문단이 있는 본문 글상자를 선택하세요."));
+        Some("평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요."));
     command(hwnd, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
@@ -1069,7 +1087,7 @@ fn n015_four_direct_owners_extend_the_png_pair_in_both_formats() {
                 } else {
                     assert!(saved.picture_pair().is_none());
                     assert!(matches!(saved.direct_object_view(),
-                        Some(jueony_editor_native::view_preferences::StoredDirectObjectView::Four(_))));
+                        Some(jueony_editor_native::view_preferences::StoredDirectObjectView::Ordered(_))));
                 }
             }
             shortcut(state, hwnd, VK_ESCAPE.0, false, false);
@@ -1895,7 +1913,7 @@ fn n015_direct_triple_restart_writer() {
             }
             state.persist_document_view();
             let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &source).unwrap();
-            assert!(matches!(store.load().unwrap().direct_object_view(), Some(StoredDirectObjectView::Four(_))));
+            assert!(matches!(store.load().unwrap().direct_object_view(), Some(StoredDirectObjectView::Ordered(_))));
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
             hold_published_direct_object_view(&folder);
         }
@@ -2538,6 +2556,20 @@ fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_format
     });
 }
 
+/// G022: the P key and the context menu show the selected body equation's script and bounds
+/// read-only in both formats; the shared watchdog closes any dialog left unanswered.
+#[test]
+fn g022_equation_properties_show_script_and_bounds_read_only_in_both_formats() {
+    on_caption_desktop("g022_equation_properties_show_script_and_bounds_read_only_in_both_formats", g022_equation_properties);
+}
+
+fn g022_equation_properties() {
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        exercise_equation_inspector(format, ext);
+        clear_quit();
+    }
+}
+
 fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     use super::window_body_font::tests::drive_single_item_popup;
 
@@ -2553,6 +2585,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "G022 equation properties steps".to_owned());
     state.enable_document_tabs(hwnd).unwrap();
     let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     let scratch = tempfile::tempdir().unwrap();
@@ -2625,6 +2658,20 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     };
     let sender = WPARAM(hwnd.0 as usize);
     let show_context = || unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(context_position(other))) };
+    let keyboard_context = || unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(LPARAM(-1))) };
+    assert!(!state.equation_context_menu(hwnd, WPARAM(0), LPARAM(-1)));
+    drive_single_item_popup(hwnd, false, None, || { keyboard_context(); });
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    drive_object_modal(&window, Action::Inspect {
+        script: primary.script.clone(),
+        bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
+    }, None, || {
+        drive_single_item_popup(hwnd, true, None, || { keyboard_context(); });
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    window.draw_initial_frame().unwrap();
     drive_single_item_popup(hwnd, false, None, || { show_context(); });
     assert_eq!(caret(), before);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
@@ -2639,7 +2686,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
     window.draw_initial_frame().unwrap();
-    drive_single_item_popup(hwnd, true, Some(change_equation_selection), || { show_context(); });
+    drive_single_item_popup(hwnd, true, Some(change_equation_selection), || { keyboard_context(); });
     assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다."));
     assert!(state.preview.borrow().selected_equation().is_none());
     assert_eq!(caret(), before);
@@ -2650,6 +2697,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     click(hwnd, point_for(&window, table).0);
     assert!(state.preview.borrow().selected_equation().is_none());
+    assert!(!state.equation_context_menu(hwnd, sender, LPARAM(-1)));
     assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     command(hwnd, MenuCommand::InspectEquation);
     assert_eq!(state.preview.borrow().notice(), Some("본문 직속 수식을 선택하세요."));
@@ -2675,7 +2723,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
         assert_eq!((projected.bounds.width, projected.bounds.height), (selected.bounds.width, selected.bounds.height));
         assert_eq!(projected.svg_content, selected.svg_content);
     }
-    assert_eq!(std::fs::read(input).unwrap(), source);
+    assert_eq!(std::fs::read(&input).unwrap(), source);
 
     // Ordinary body input resumes after the inspector closes and selection is cleared.
     click(hwnd, point);
@@ -2689,6 +2737,94 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
     command(hwnd, MenuCommand::Undo);
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+
+    // Carry the typed payload across the two real commands without using the OS clipboard.
+    use crate::clipboard::SYNTHETIC_EQUATION_TRANSFER;
+    state.open_document_path(hwnd, input.clone());
+    window.draw_initial_frame().unwrap();
+    click(hwnd, point_for_bounds(&window, primary.bounds).0);
+    window.draw_initial_frame().unwrap();
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(Vec::new()));
+    command(hwnd, MenuCommand::Copy);
+    let packet = SYNTHETIC_EQUATION_TRANSFER.take().unwrap();
+    assert_eq!(packet.split_first(), Some((&1, primary.script.as_bytes())));
+    assert_eq!(std::fs::read(&input).unwrap(), source);
+
+    let destination = scratch.path().join(format!("destination.{ext}"));
+    let blank = editor.create_document().unwrap();
+    let destination_bytes = editor.encode_document(blank, format).unwrap();
+    std::fs::write(&destination, &destination_bytes).unwrap();
+    state.open_document_path(hwnd, destination.clone());
+    let before = state.preview.borrow().document_version();
+    let mut unknown_version = packet.clone();
+    unknown_version[0] = 2;
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(unknown_version));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_EQUATION_TRANSFER.take().is_none());
+    assert_eq!(state.preview.borrow().document_version(), before);
+    assert!(state.preview.borrow().page().unwrap().equations.is_empty());
+
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(packet));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_EQUATION_TRANSFER.take().is_none());
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.document_version().revision, before.revision + 1, "{ext}: {:?}", preview.notice());
+        assert!(matches!(preview.page().unwrap().equations.as_slice(), [item] if item.script == primary.script));
+    }
+    let saved = scratch.path().join(format!("pasted-equation.{ext}"));
+    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+    let reopened = editor.open_file(saved).unwrap();
+    let layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(matches!(layout.pages[0].equations.as_slice(), [item]
+        if item.script == primary.script && item.svg_content.is_some()));
+    assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().page().unwrap().equations.is_empty());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(&destination).unwrap(), destination_bytes);
+    assert_eq!(std::fs::read(input).unwrap(), source);
+
+    use crate::clipboard::SYNTHETIC_PNG_TRANSFER;
+    let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+    let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let authored = editor.insert_inline_png(blank, TextPosition { paragraph, byte: 0 },
+        PageLength(6000), PageLength(3500), &png).unwrap();
+    let picture_source = scratch.path().join(format!("picture-source.{ext}"));
+    let picture_bytes = editor.encode_document(authored, format).unwrap();
+    std::fs::write(&picture_source, &picture_bytes).unwrap();
+    state.open_document_path(hwnd, picture_source.clone());
+    window.draw_initial_frame().unwrap();
+    let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+    click(hwnd, point_for_bounds(&window, bounds).0);
+    window.draw_initial_frame().unwrap();
+    SYNTHETIC_PNG_TRANSFER.set(Some(Vec::new()));
+    shortcut(state, hwnd, VK_C.0, true, false);
+    let copied = SYNTHETIC_PNG_TRANSFER.take().unwrap();
+    assert_eq!(copied, png);
+
+    state.open_document_path(hwnd, destination.clone());
+    let before = state.preview.borrow().document_version();
+    SYNTHETIC_PNG_TRANSFER.set(Some(copied));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_PNG_TRANSFER.take().is_none());
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.document_version().revision, before.revision + 1, "{ext}: {:?}", preview.notice());
+        assert!(matches!(preview.page().unwrap().pictures.as_slice(), [item] if item.inline && item.png == png));
+    }
+    let saved = scratch.path().join(format!("pasted-picture.{ext}"));
+    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+    let reopened = editor.open_file(saved).unwrap();
+    let layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(matches!(layout.pages[0].pictures.as_slice(), [item] if item.inline && item.png == png));
+    assert_eq!(editor.paragraph(reopened, paragraph), Ok(""));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().page().unwrap().pictures.is_empty());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(picture_source).unwrap(), picture_bytes);
+    assert_eq!(std::fs::read(destination).unwrap(), destination_bytes);
 }
 
 #[test]
@@ -3494,6 +3630,20 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
             select(picture);
             let before = state.preview.borrow().picture_selection_bounds();
             assert_eq!(before, Some(picture.bounds));
+            window.draw_initial_frame().unwrap();
+            let copied = std::cell::Cell::new(false);
+            state.preview.borrow_mut().clipboard(ClipboardCommand::Copy, &mut Publication(|wire: &[u8]| {
+                assert_eq!(wire, png.as_slice());
+                copied.set(true);
+            }));
+            assert!(copied.get(), "{ext}: selected PNG was not copied");
+            for menu in [false, true] {
+                SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+                if menu { command(hwnd, MenuCommand::Copy); } else { shortcut(state, hwnd, VK_C.0, true, false); }
+                assert!(SYNTHETIC_PNG_WRITE.take().is_none(), "{ext}: copy did not publish");
+                assert!(state.preview.borrow().is_current_version(version));
+                assert_eq!(state.preview.borrow().picture_selection_bounds(), before);
+            }
             for error in [ClipboardError::Busy, ClipboardError::TransferFailed] {
                 SYNTHETIC_PNG_WRITE.set(Some(Err(error)));
                 cut();
@@ -3642,6 +3792,12 @@ fn native_inline_png_cut_in_untitled_document_has_one_undo() {
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     use super::window_body_font::tests::drive_single_item_popup;
     use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange};
+
+    fn clear_picture_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().clear_pointer_object_focus();
+    }
+
     let mut editor = jueony_editor_native::open();
     let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
     let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
@@ -3688,10 +3844,14 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         let position = LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize);
         unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(position)) };
     };
+    let show_keyboard_context = || {
+        unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(LPARAM(-1))) };
+    };
     unsafe {
         let _ = SetActiveWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
+    assert!(!state.picture_context_menu(hwnd, WPARAM(hwnd.0 as usize), LPARAM(-1)));
     assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, old_point);
     check_caret();
@@ -3724,6 +3884,21 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     let other_bounds = state.preview.borrow().picture_selection_bounds().unwrap();
     window.draw_initial_frame().unwrap();
+    assert!(!state.picture_context_menu(hwnd, WPARAM(0), LPARAM(-1)));
+    drive_single_item_popup(hwnd, false, None, show_keyboard_context);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    drive_object_modal(&window, Action::InspectEditableText { initial: "1500, 900" }, None, || {
+        drive_single_item_popup(hwnd, true, None, show_keyboard_context);
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    assert!(state.preview.borrow().is_current_version(version));
+    window.draw_initial_frame().unwrap();
+    drive_single_item_popup(hwnd, true, Some(clear_picture_selection), show_keyboard_context);
+    assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."));
+    assert!(state.preview.borrow().picture_selection_bounds().is_none());
+    click(hwnd, point_for_bounds(&window, other.1).0);
+    window.draw_initial_frame().unwrap();
     drive_single_item_popup(hwnd, false, None, show_size_context);
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
     window.draw_initial_frame().unwrap();
@@ -3749,7 +3924,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
-        drive_single_item_popup(hwnd, true, None, show_size_context);
+        drive_single_item_popup(hwnd, true, None, show_keyboard_context);
     });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);
@@ -3839,7 +4014,9 @@ fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
         let result = std::panic::catch_unwind(|| {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+            crate::file_dialog::modal_test::take_hook_failure();
             exercise();
+            super::fail_on_modal_hook_failure();
         });
         let detached = unsafe { SetThreadDesktop(previous) }.ok();
         let closed = unsafe { CloseDesktop(desktop) }.ok();
@@ -4065,33 +4242,87 @@ fn properties_key(hwnd: HWND, flags: isize) -> MSG {
 fn drive_object_modal(window: &Window, action: Action, text: Option<&'static str>, open: impl FnOnce()) {
     DRIVER.set(Some(Driver { state: &*window.state, action, text, attempts: 0 }));
     DELIVERED.set(false);
+    UNDELIVERED.set(None);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
     assert_ne!(timer, 0);
     open();
     let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
-    DRIVER.set(None);
-    assert!(DELIVERED.get(), "object modal did not process the driver action");
+    let waiting = DRIVER.take().is_some();
+    if !DELIVERED.get() {
+        // A check that fails inside the dialog is caught there, so say which one it was.
+        let reason = UNDELIVERED.take().unwrap_or_else(|| if waiting {
+            format!("the command returned before any owned dialog with the driver's control appeared; notice {:?}",
+                window.state.preview.borrow().notice())
+        } else {
+            "the driver ran but recorded no reason".to_owned()
+        });
+        panic!("object modal did not process the driver action: {reason}");
+    }
+}
+
+/// The visible, enabled window owned (directly or through owned windows) by `owner` that has
+/// `control`. `GW_ENABLEDPOPUP` names only the first enabled owned popup in z-order, so another
+/// owned popup above the dialog would hide it. On failure, describes the owned windows seen.
+fn owned_dialog_with(owner: HWND, control: i32) -> std::result::Result<HWND, String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetClassNameW, IsWindowVisible};
+    let owned_by = |window: HWND| {
+        let mut next = unsafe { GetWindow(window, GW_OWNER) }.ok();
+        for _ in 0..8 {
+            match next {
+                Some(candidate) if candidate == owner => return true,
+                Some(candidate) => next = unsafe { GetWindow(candidate, GW_OWNER) }.ok(),
+                None => return false,
+            }
+        }
+        false
+    };
+    let mut seen = Vec::new();
+    let mut after = None;
+    while let Ok(window) = unsafe { FindWindowExW(None, after, PCWSTR::null(), PCWSTR::null()) } {
+        after = Some(window);
+        if window == owner || !unsafe { IsWindowVisible(window) }.as_bool() || !owned_by(window) {
+            continue;
+        }
+        let enabled = unsafe { IsWindowEnabled(window) }.as_bool();
+        if enabled && unsafe { GetDlgItem(Some(window), control) }.is_ok() {
+            return Ok(window);
+        }
+        let mut class = [0u16; 64];
+        let class_length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        let mut title = [0u16; 128];
+        let title_length = unsafe { GetWindowTextW(window, &mut title) }.max(0) as usize;
+        seen.push(format!("{} {:?} enabled={enabled}",
+            String::from_utf16_lossy(&class[..class_length]), String::from_utf16_lossy(&title[..title_length])));
+    }
+    Err(if seen.is_empty() {
+        "no visible window owned by the editor".to_owned()
+    } else {
+        format!("owned windows without an enabled control {control}: {seen:?}")
+    })
 }
 
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
-    let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
     let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. } | Action::PictureSize { .. } | Action::InspectEditableText { .. }) {
         CAPTION_EDIT
     } else {
         IDOK.0
     };
-    let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), control) }.is_ok()) else {
-        driver.attempts += 1;
-        if driver.attempts < 120 {
-            DRIVER.set(Some(driver));
-        } else {
-            unsafe {
-                let _ = KillTimer(Some(owner), timer);
-                PostQuitMessage(1);
+    let dialog = match owned_dialog_with(owner, control) {
+        Ok(dialog) => dialog,
+        Err(seen) => {
+            driver.attempts += 1;
+            if driver.attempts < 120 {
+                DRIVER.set(Some(driver));
+            } else {
+                UNDELIVERED.set(Some(format!("no dialog after 3 s: {seen}")));
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    PostQuitMessage(1);
+                }
             }
+            return;
         }
-        return;
     };
     let _ = unsafe { KillTimer(Some(owner), timer) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -4110,6 +4341,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         match driver.action {
             Action::Cancel | Action::InspectEditableText { .. } => return IDCANCEL,
             Action::Apply => {}
+            Action::ReplaceSourceAndApply { source, displaced } => {
+                let bytes = std::fs::read(&source).unwrap();
+                std::fs::rename(&source, displaced).unwrap();
+                std::fs::write(source, bytes).unwrap();
+            }
             Action::Inspect { script, bounds } => {
                 use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowLongPtrW};
                 let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };
@@ -4161,7 +4397,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         IDOK
     }));
     DELIVERED.set(result.is_ok());
-    let button = result.unwrap_or(IDCANCEL);
+    let button = result.unwrap_or_else(|panic| {
+        let message = panic.downcast_ref::<String>().map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("non-text panic");
+        UNDELIVERED.set(Some(format!("a check inside the dialog failed: {message}")));
+        IDCANCEL
+    });
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
 }
 
@@ -5014,6 +5256,9 @@ const DRAFT_BOX_TWIN: &str = "JUEONY_G091_TWIN";
 #[path = "window_draft_chat_focus_test.rs"]
 mod draft_chat_focus_test;
 
+#[path = "window_story_draft_restart_test.rs"]
+mod story_draft_restart_test;
+
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
     exercise_draft_text_box_process("0");
@@ -5155,8 +5400,9 @@ fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
             std::fs::rename(&original_file, &source).unwrap();
             draw(3);
 
+            // Since cc4ffdee2 a second character would continue at the updated caret, so this
+            // inserts exactly one syllable.
             character('한');
-            character('글');
             let after = state.preview.borrow().document_version();
             assert_eq!(after.revision, before.revision + 1);
             assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀한다");
@@ -5437,7 +5683,8 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                 let preview = state.preview.borrow();
                 assert_eq!(preview.document_version(), current.version);
                 assert_eq!(preview.selected_text_box_for_edit().unwrap().original, "가😀다");
-                assert_eq!(preview.notice(), Some("글상자에 문자를 삽입할 수 없습니다."));
+                // c7a544343 shares one refusal notice between typing and deleting at the caret.
+                assert_eq!(preview.notice(), Some("글상자 문구를 변경할 수 없습니다."));
                 assert!(!preview.has_unsaved_changes());
             }
             assert_eq!(std::fs::read(&source).unwrap(), fixture);
@@ -5548,8 +5795,9 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                     }
                     assert_eq!(std::fs::read(&source).unwrap(), fixture);
                 }
+                // Since cc4ffdee2 a second character continues at the updated caret by design, so
+                // only one is sent.
                 character(INPUT);
-                character('Y'); // A second character must not fall through after the edit invalidates the mode.
             }
             assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
             let expected = format!("{INPUT}가😀다");
@@ -5835,7 +6083,8 @@ fn draft_text_box_crash_writer() {
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
             .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
+        // A draft of a saved document records its verified origin and the original's identity.
+        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
         std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
         loop { std::thread::park(); }
     });
@@ -6142,7 +6391,8 @@ fn assert_recovery_rejects_swapped_owner(
     let entry = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
     let original = std::fs::read(&entry).unwrap();
-    assert_eq!(&original[8..10], &5_u16.to_le_bytes());
+    // The text box selection still follows the payload; the origin and identity come after it.
+    assert_eq!(&original[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
     let payload_length = u64::from_le_bytes(original[52..60].try_into().unwrap()) as usize;
     let selection_offset = 60 + 32 + payload_length;
     let mut swapped = original.clone();

@@ -142,3 +142,89 @@ fn exercise(kind: ParagraphDecoration) {
         println!("{extension}: local review, stale guards, exact background and border readback, and one Undo");
     }
 }
+
+/// A016 through the model path: the strict `set_body_paragraph_format` request, then
+/// removing the background and then the border of a paragraph that has both. Each
+/// removal is staged, approved under the same tab, applied once with the other
+/// decoration kept, saved, and undone once.
+#[test]
+fn a016_agent_clears_background_and_border_over_an_injected_strict_port() {
+    use crate::agent_edit_controller::{ReviewApplication, ReviewDecision, strict_port_tests::single_slot_contract};
+    use crate::{document_tabs::DocumentTabId, model_session::ModelSession, preview::Preview};
+    use jueony_editor_native::{Paragraph, model_runtime::OpenAiResponses, open};
+    use std::{cell::RefCell, fs};
+
+    let (tool, _) = single_slot_contract(
+        OpenAiResponses::generate_body_paragraph_format, OpenAiResponses::BODY_PARAGRAPH_FORMAT_PROMPT,
+    );
+    assert_eq!(tool, "set_body_paragraph_format");
+
+    let first = Paragraph { section: 0, index: 0 };
+    let neighbor = Paragraph { index: 1, ..first };
+    let caret = TextPosition { paragraph: first, byte: 0 };
+    let scope = (DocumentTabId::new(1), None);
+    let other_tab = (DocumentTabId::new(2), None);
+    let background = [0x12, 0x34, 0x56];
+    let border = [22, 48, 80];
+    let kinds = [ParagraphDecoration::Background, ParagraphDecoration::Border];
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let fixture = seed.paste_body(blank, caret, caret, "첫 문단🙂\n이웃 문단").unwrap().version;
+    let fixture = seed.set_paragraph_solid_background(fixture, first, background).unwrap();
+    let fixture = seed.set_paragraph_solid_border(fixture, first, border).unwrap();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("original.{extension}"));
+        let source_bytes = seed.encode_document(fixture, format).unwrap();
+        fs::write(&source, &source_bytes).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source.clone()).unwrap();
+        let live = RefCell::new(preview);
+        let session = ModelSession::default();
+        let apply = |id, active| session.apply_document_review(id, &live, Some(1), || false, || Ok(active), || Ok(None));
+        // Saves the live document and reads background and border of both paragraphs back.
+        let readback = |label: &str| {
+            let output = scratch.path().join(format!("{label}.{extension}"));
+            live.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut copy = open();
+            let saved = copy.open_file(output).unwrap();
+            assert_eq!(copy.paragraph(saved, first), Ok("첫 문단🙂"));
+            [first, neighbor].map(|paragraph| kinds.map(|kind| kind.read(&copy, saved, paragraph).unwrap()))
+        };
+        let bare = [None, None];
+        assert_eq!(readback("initial"), [[Some(background), Some(border)], bare]);
+
+        for (step, kind) in kinds.into_iter().enumerate() {
+            let before = live.borrow().document_version();
+            let stale = live.borrow().prepare_paragraph_decoration_clear_review(scope, kind).unwrap();
+            let review = live.borrow().prepare_paragraph_decoration_clear_review(scope, kind).unwrap();
+            let (id, comparison) = session.prepare_model_paragraph_decoration(&live.borrow(), scope, review).unwrap();
+            assert!(comparison.after.contains("없음"), "{extension}: {}", comparison.after);
+            // Approval under another tab is refused and leaves the document unchanged.
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, other_tab), ReviewApplication::Notice(_)));
+            assert_eq!(live.borrow().document_version(), before);
+
+            let review = live.borrow().prepare_paragraph_decoration_clear_review(scope, kind).unwrap();
+            let (id, _) = session.prepare_model_paragraph_decoration(&live.borrow(), scope, review).unwrap();
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, scope), ReviewApplication::Changed));
+            assert!(matches!(apply(id, scope), ReviewApplication::Ignored));
+            assert_eq!(live.borrow().document_version().revision, before.revision + 1, "{extension} step {step}");
+            // A review captured before the edit is stale, and nothing is left to remove.
+            assert!(session.prepare_model_paragraph_decoration(&live.borrow(), scope, stale).is_err());
+            assert!(matches!(live.borrow().prepare_paragraph_decoration_clear_review(scope, kind),
+                Err(AgentEditError::InvalidRange)));
+            let expected = [[[None, Some(border)], bare], [bare, bare]][step];
+            assert_eq!(readback(&format!("cleared-{step}")), expected, "{extension} step {step}");
+        }
+
+        // Each approved removal is one Undo step.
+        live.borrow_mut().restore_history(false);
+        assert_eq!(readback("undone-border"), [[None, Some(border)], bare]);
+        live.borrow_mut().restore_history(false);
+        assert_eq!(readback("undone-background"), [[Some(background), Some(border)], bare]);
+        assert_eq!(fs::read(source).unwrap(), source_bytes);
+        println!("{extension}: model-path background and border removal, approved once, saved and undone");
+    }
+}

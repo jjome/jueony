@@ -62,7 +62,15 @@ pub struct Reviewed {
     numbered_body_paragraphs: usize,
     numbering: Option<NumberingPlan>,
     direct_formats: Vec<Vec<(std::ops::Range<usize>, DirectFormat)>>,
+    /// G129: the body section's paper size and orientation, already accepted by the engine.
+    /// `None` keeps the default paper.
+    paper: Option<crate::SectionPageSetup>,
+    /// G129: the number of DOCX sections (`w:sectPr`), the last of which gives `paper`.
+    sections: usize,
 }
+
+/// G129: the notice when the source's paper size and orientation are carried over.
+const PAPER_NOTICE: &str = "Section paper size and orientation are retained; margins and other page layout are omitted.";
 
 #[derive(Default, PartialEq)]
 struct DirectFormat {
@@ -80,7 +88,7 @@ impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let (mut paragraphs, table, numbered_body_paragraphs, mut numbering, direct_formats) = with_docx_body(&bytes, |body, ns| {
+        let (mut paragraphs, table, numbered_body_paragraphs, mut numbering, direct_formats, paper, sections) = with_docx_body(&bytes, |body, ns| {
             let paragraphs = extract_paragraphs(body, ns)?;
             let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
                 plain_table(body, ns, paragraphs.len())
@@ -98,9 +106,24 @@ impl Reviewed {
             } else {
                 Vec::new()
             };
-            Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix, direct_formats))
+            Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix, direct_formats, docx_paper(body, ns), docx_sections(body, ns)))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
+        // The engine must accept the paper with its default margins; otherwise the default paper stays.
+        let paper = paper.and_then(|(paper_width, paper_height, orientation)| {
+            let mut scratch = open();
+            let blank = scratch.create_document().ok()?;
+            let margins = scratch.section_page_setup(blank, 0).ok()?.margins;
+            let setup = crate::SectionPageSetup { paper_width, paper_height, orientation, margins };
+            let version = scratch.create_document_with_defaults(Some(setup), None).ok()?;
+            // The save fits the table to this paper's body; the review keeps the paper only if
+            // the engine accepts that table, so it never promises a paper the save cannot use.
+            if let Some(table) = table {
+                let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+                scratch.insert_table_with_width(version, at, table.rows, table.columns, table_width(Some(setup))).ok()?;
+            }
+            Some(setup)
+        });
         if let Some(NumberingPlan::Nested(labels)) = &numbering {
             let output_bytes = paragraphs.iter().map(String::len).sum::<usize>()
                 + labels.iter().map(String::len).sum::<usize>();
@@ -130,7 +153,12 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, numbering, direct_formats })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, numbering, direct_formats, paper, sections })
+    }
+
+    /// G129: the paper the copy is created with, when the source's is carried over.
+    pub fn paper(&self) -> Option<crate::SectionPageSetup> {
+        self.paper
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
@@ -185,6 +213,15 @@ impl Reviewed {
         if self.has_direct_text_color() {
             losses.push("Explicit RGB text color on supported body runs is retained.".to_owned());
         }
+        if self.paper.is_some() {
+            losses.push(PAPER_NOTICE.to_owned());
+            if self.sections > 1 {
+                losses.push(format!(
+                    "The DOCX has {} sections; only the last section's paper size and orientation are used, and section breaks are omitted.",
+                    self.sections,
+                ));
+            }
+        }
         losses
     }
 
@@ -213,6 +250,8 @@ impl Reviewed {
             "preserved_direct_italic": self.has_direct_italic(),
             "preserved_direct_underline": self.has_direct_underline(),
             "preserved_direct_text_color": self.has_direct_text_color(),
+            "preserved_paper": self.paper.is_some(),
+            "source_sections": self.sections,
             "losses": self.detailed_losses(),
         })
     }
@@ -383,6 +422,50 @@ fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str
     rest.is_empty().then_some(ranges)
 }
 
+/// G129: the number of sections: one `w:sectPr` in a paragraph's properties ends each earlier
+/// section, and the body's final `w:sectPr` the last one.
+fn docx_sections(body: roxmltree::Node<'_, '_>, ns: &str) -> usize {
+    let breaks = body.descendants()
+        .filter(|node| node.has_tag_name((ns, "sectPr")) && node.parent().is_some_and(|parent| parent.has_tag_name((ns, "pPr"))))
+        .count();
+    breaks + 1
+}
+
+/// The width of the copied table: the usual 32,000 HWPUNIT, narrowed to fit the body width (page
+/// width less the left, right and gutter margins) of a carried paper that is narrower.
+fn table_width(paper: Option<crate::SectionPageSetup>) -> PageLength {
+    const USUAL: u32 = 32_000;
+    // The engine refuses a new table wider than the body area less its outer margins (2 × 283
+    // HWPUNIT, rhwp-wrap `table_creation::distribute_width`). A little more absorbs the rounding
+    // of the body area it measures.
+    const OUTER: u32 = 2 * 283 + 34;
+    let Some(setup) = paper else { return PageLength(USUAL) };
+    let page = match setup.orientation {
+        crate::PageOrientation::Portrait => setup.paper_width.0,
+        crate::PageOrientation::Landscape => setup.paper_height.0,
+    };
+    let margins = setup.margins;
+    let body = page.saturating_sub(margins.left.0).saturating_sub(margins.right.0).saturating_sub(margins.gutter.0);
+    PageLength(USUAL.min(body.saturating_sub(OUTER)))
+}
+
+/// G129: the paper of the body's final section (`w:sectPr/w:pgSz`) in 1/7200 inch (twips × 5),
+/// as stock width and height before orientation. A page wider than tall is landscape. Missing,
+/// zero or implausible sizes keep the default paper.
+fn docx_paper(body: roxmltree::Node<'_, '_>, ns: &str) -> Option<(PageLength, PageLength, crate::PageOrientation)> {
+    let section = body.children().filter(roxmltree::Node::is_element).last()
+        .filter(|node| node.has_tag_name((ns, "sectPr")))?;
+    let size = section.children().find(|node| node.has_tag_name((ns, "pgSz")))?;
+    // Up to 22 inches on a side.
+    let twips = |name: &str| size.attribute((ns, name))?.parse::<u32>().ok().filter(|value| (720..=31_680).contains(value));
+    let (width, height) = (twips("w")?, twips("h")?);
+    Some(if width > height {
+        (PageLength(height * 5), PageLength(width * 5), crate::PageOrientation::Landscape)
+    } else {
+        (PageLength(width * 5), PageLength(height * 5), crate::PageOrientation::Portrait)
+    })
+}
+
 fn exact_children<'a, 'input>(
     node: roxmltree::Node<'a, 'input>, ns: &str, required: &[&str], trailing: &[&str],
 ) -> Option<Vec<roxmltree::Node<'a, 'input>>> {
@@ -544,7 +627,10 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
         return Err(DocxCopyError::SourceChanged);
     }
     let mut editor = open();
-    let mut version = editor.create_document().map_err(DocxCopyError::Edit)?;
+    let mut version = match reviewed.paper {
+        Some(paper) => editor.create_document_with_defaults(Some(paper), None),
+        None => editor.create_document(),
+    }.map_err(DocxCopyError::Edit)?;
     let mut position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
     if let Some(table) = reviewed.table {
         let end_cell = table.first_cell + usize::from(table.rows * table.columns);
@@ -559,7 +645,7 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
             position = anchor.caret;
             version = anchor.version;
         }
-        let created = editor.insert_table_with_width(version, position, table.rows, table.columns, PageLength(32_000))
+        let created = editor.insert_table_with_width(version, position, table.rows, table.columns, table_width(reviewed.paper))
             .map_err(DocxCopyError::Edit)?;
         version = created.version;
         if let Some(after_text) = reviewed.paragraphs.get(end_cell) {
@@ -633,6 +719,7 @@ fn reports_only_explicit_nonzero_top_level_list_ids() {
     assert_eq!(numbered_body_paragraphs(xml.root_element(), "urn:word"), 1);
     let mut review = Reviewed {
         hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, numbering: None, direct_formats: Vec::new(),
+        paper: None, sections: 1,
     };
     assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
     let generic: &'static [&'static str] = review.losses();

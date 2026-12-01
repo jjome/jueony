@@ -6,6 +6,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellBoldReview {
     owner: SplitPrimaryTarget,
     value: CellCharacterFormat,
+    /// The structure list rows, recorded while the previous format and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl CellBoldReview {
@@ -52,10 +54,17 @@ impl CellBoldReview {
             CellCharacterFormat::FontSize(size) => format!("글자 크기 {:.2} pt", f64::from(size) / 100.0),
             CellCharacterFormat::TextColor([red, green, blue]) => format!("글자색 #{red:02X}{green:02X}{blue:02X}"),
         };
-        let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, state(value));
-        Ok((Self { owner, value }, AgentReviewText {
-            before: describe(original), after: describe(value), changed: 1,
-        }))
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
+        let location = format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1);
+        let (old, new) = (state(original), state(value));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::TableCell, &location, &old, &new),
+            &location, " · ", &old, &new);
+        Ok((Self { owner, value, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
+    }
+
+    /// The cell character format the approval changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn is_bold_change(&self) -> bool { matches!(self.value, CellCharacterFormat::Bold(_)) }

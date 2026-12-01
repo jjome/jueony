@@ -28,6 +28,113 @@ fn scoped_cell_find_on_native_desktop() {
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
 
+
+#[test]
+#[ignore = "opens an owned find/replace dialog on a private Windows desktop"]
+fn native_find_chords_repeat_the_last_search_in_either_direction() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_L, VK_Q, VK_MENU};
+    use windows::Win32::UI::WindowsAndMessaging::WM_KEYUP;
+
+    window_tabs_test::on_test_desktop("FindChords", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let focus = || unsafe {
+            let _ = SetActiveWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+            assert_eq!(GetFocus(), hwnd);
+        };
+        focus();
+        for unit in "가🙂 가🙂 가🙂".encode_utf16() {
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+        }
+        let send = |message, key: u16, ctrl, previous, time| {
+            let mut saved = [0; 256];
+            unsafe { GetKeyboardState(&mut saved).unwrap() };
+            let mut keys = saved;
+            keys[VK_CONTROL.0 as usize] = if ctrl { 0x80 } else { 0 };
+            keys[VK_SHIFT.0 as usize] = 0;
+            keys[VK_MENU.0 as usize] = 0;
+            unsafe { SetKeyboardState(&keys).unwrap() };
+            let flags = if previous { PREVIOUS_KEY_STATE } else { 0 };
+            window.dispatch_message(&MSG { hwnd, message, wParam: WPARAM(usize::from(key)),
+                lParam: LPARAM(1 | flags), time, ..MSG::default() });
+            unsafe { SetKeyboardState(&saved).unwrap() };
+        };
+        let chord = |suffix, t| {
+            send(WM_KEYDOWN, VK_Q.0, true, false, t);
+            send(WM_KEYUP, VK_Q.0, true, true, t + 1);
+            send(WM_KEYUP, VK_CONTROL.0, false, true, t + 2);
+            send(WM_KEYDOWN, suffix, false, false, t + 3);
+            send(WM_KEYDOWN, suffix, false, true, t + 4);
+            send(WM_KEYUP, suffix, false, true, t + 5);
+        };
+        let dialog = || state.find_dialog.borrow().as_ref().and_then(FindDialog::window);
+        let selection = || {
+            let preview = state.preview.borrow();
+            let snap = preview.paragraph_snapshot().unwrap();
+            let anchor = snap.anchor.unwrap();
+            let selected = snap.caret.min(anchor)..snap.caret.max(anchor);
+            assert_eq!(snap.text.get(selected.clone()), Some("가🙂"));
+            selected.start
+        };
+        let before = state.preview.borrow().document_version();
+        chord(VK_F.0, 10);
+        let find = dialog().expect("Ctrl+Q,F opens the Find dialog");
+        assert_eq!(state.find_dialog.borrow().as_ref().unwrap().mode(), FindDialogMode::Find);
+        unsafe {
+            SetDlgItemTextW(find, edt1 as i32, w!("가🙂")).unwrap();
+            let button = GetDlgItem(Some(find), IDOK.0).unwrap();
+            SendMessageW(find, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), Some(LPARAM(button.0 as isize)));
+        }
+        assert_eq!(selection(), 0);
+        assert!(state.close_find_dialog());
+        focus();
+        let stride = "가🙂 ".len();
+        send(WM_KEYDOWN, VK_L.0, true, false, 20);
+        assert_eq!(selection(), stride);
+        chord(VK_L.0, 30);
+        assert_eq!(selection(), 0);
+        send(WM_KEYDOWN, VK_L.0, true, false, 40);
+        assert_eq!(selection(), stride * 2);
+        chord(VK_L.0, 50);
+        assert_eq!(selection(), 0);
+        assert!(dialog().is_none());
+        assert_eq!(state.preview.borrow().document_version(), before);
+        chord(VK_A.0, 60);
+        let replace = dialog().expect("Ctrl+Q,A opens the Replace dialog");
+        assert_eq!(state.find_dialog.borrow().as_ref().unwrap().mode(), FindDialogMode::Replace);
+        let query = unsafe { GetDlgItem(Some(replace), edt1 as i32).unwrap() };
+        let wrong_window = MSG { hwnd: query, message: WM_KEYDOWN, wParam: WPARAM(usize::from(VK_Q.0)), ..MSG::default() };
+        assert!(!state.route_find_shortcut(hwnd, &wrong_window));
+        assert!(state.close_find_dialog());
+        focus();
+        send(WM_KEYDOWN, VK_Q.0, true, false, 100);
+        let expired = MSG { hwnd, message: WM_KEYDOWN, wParam: WPARAM(usize::from(VK_F.0)),
+            lParam: LPARAM(1), time: 700, ..MSG::default() };
+        assert!(!state.route_find_shortcut(hwnd, &expired));
+        assert!(state.find_prefix.get().is_none());
+        assert!(dialog().is_none());
+        assert_eq!(state.preview.borrow().document_version(), before);
+    });
+}
+
+/// G109: body, direct-cell and nested-cell find with next and previous, a single replacement,
+/// replace-all, the protected cell refusal and Undo/Redo, through the native find dialog in
+/// both formats, with the source file unchanged.
+#[test]
+#[ignore = "opens an owned find/replace dialog on a private Windows desktop"]
+fn g109_scoped_find_and_replace_in_body_and_cells_with_undo_redo_in_both_formats() {
+    window_tabs_test::on_test_desktop("G109ScopedFind", g109_scoped_find);
+}
+
+fn g109_scoped_find(_: usize) {
+    exercise_scoped_find(DocumentFormat::Hwp, "hwp");
+    exercise_scoped_find(DocumentFormat::Hwpx, "hwpx");
+}
+
 fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let file = scratch.path().join("scoped-search").with_extension(extension);
@@ -45,6 +152,7 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     std::fs::write(&file, &original).unwrap();
 
     let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G109 scoped find steps".to_owned());
     window.state.enable_document_tabs(window.hwnd).unwrap();
     let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
     window.draw_initial_frame().unwrap();

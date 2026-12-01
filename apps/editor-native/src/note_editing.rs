@@ -39,6 +39,69 @@ pub struct BodyNoteEditReceipt {
     pub return_to: TextPosition,
 }
 
+/// A footnote owned by a paragraph of a direct table cell, read whole from
+/// the page it is drawn on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellFootnoteView {
+    pub cell: crate::CellParagraph,
+    /// Control index of the footnote in the cell paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
+/// The only footnote of a body text box, read whole from the page it is drawn on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextBoxFootnoteView {
+    /// The text box's shape control in its body paragraph.
+    pub owner: crate::BodyObjectAddress,
+    /// Paragraph of the text box that owns the footnote.
+    pub paragraph: usize,
+    /// Control index of the footnote in that paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
+impl CellFootnoteView {
+    /// Chooses the cell footnote a page view opens: the first one owned by the
+    /// caret's cell paragraph, then the first one in the caret's cell,
+    /// otherwise the only cell footnote on the page.
+    pub fn choose(views: Vec<Self>, caret: Option<crate::CellParagraph>) -> Option<Self> {
+        if let Some(caret) = caret {
+            let same_cell = |view: &Self| {
+                (view.cell.table, view.cell.row, view.cell.column) == (caret.table, caret.row, caret.column)
+            };
+            let exact = views.iter().position(|view| view.cell == caret);
+            if let Some(index) = exact.or_else(|| views.iter().position(same_cell)) {
+                return views.into_iter().nth(index);
+            }
+        }
+        let [only] = <[_; 1]>::try_from(views).ok()?;
+        Some(only)
+    }
+
+    /// The cell footnote after `current` in the same cell, in page order,
+    /// wrapping to the cell's first one. `None` when `current` is not on the page.
+    pub fn next_after(views: Vec<Self>, current: (crate::CellParagraph, usize)) -> Option<Self> {
+        let (cell, control) = current;
+        let mut same_cell: Vec<Self> = views.into_iter()
+            .filter(|view| (view.cell.table, view.cell.row, view.cell.column) == (cell.table, cell.row, cell.column))
+            .collect();
+        let index = same_cell.iter().position(|view| (view.cell, view.control) == (cell, control))?;
+        let next = (index + 1) % same_cell.len();
+        Some(same_cell.swap_remove(next))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BodyNoteCreationReceipt {
     pub version: DocumentVersion,

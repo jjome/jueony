@@ -5,20 +5,39 @@ pub(crate) struct TableRowSplitReview {
     scope: NextStyleScope,
     format: DocumentFormat,
     target: TableCellTarget,
+    rear_anchor: jueony_editor_native::Paragraph,
     upper_span: Option<jueony_editor_native::TableCellRegion>,
 }
 
 impl TableRowSplitReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The table that splits into two and the row the new rear table takes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the moved row and at the split result.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let target = &self.target;
         let place = format!("{}쪽 · {}구역 · 본문 {}문단의 표", target.page + 1,
             target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
-        AgentReviewText {
-            before: format!("{place}\n2행 × 2열 표 1개"),
-            after: format!("{place}\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개{}", target.cell.row + 1,
-                if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" }),
-            changed: 1,
-        }
+        let row = target.cell.row + 1;
+        let rear = format!("본문 {}문단의 뒤 표", self.rear_anchor.index + 1);
+        let moved = format!("원래 {row}행을 {rear} 1행으로 옮김");
+        let split = format!("선택한 {row}행 위에서 나누어 1행 × 2열 표 2개{}",
+            if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" });
+        let mut text = ReviewTextBuilder::default();
+        text.both(&place).both("\n")
+            .unit(StructureUnit::insert(StructureKind::Table, &rear, &moved))
+            .sides("", &format!("{moved}\n"))
+            .unit(StructureUnit::replace(StructureKind::Table, &place, "2행 × 2열 표 1개", &split))
+            .sides("2행 × 2열 표 1개", &split);
+        text.finish()
     }
 }
 
@@ -30,10 +49,17 @@ impl Preview {
         if !matches!(format, DocumentFormat::Hwp | DocumentFormat::Hwpx) {
             return Err(AgentEditError::ProtectedRange);
         }
+        let target = self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?;
+        let anchor = target.cell.table.anchor;
+        let rear_anchor = jueony_editor_native::Paragraph {
+            index: anchor.index.checked_add(2).ok_or(AgentEditError::OutsideScope)?,
+            ..anchor
+        };
         let review = TableRowSplitReview {
             scope,
             format,
-            target: self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?,
+            target,
+            rear_anchor,
             upper_span: self.page().and_then(|page| page.merged_cells.first()).copied(),
         };
         self.check_agent_table_row_split(scope, &review)?;
@@ -46,7 +72,7 @@ impl Preview {
         let bytes = copy.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
         let mut saved = jueony_editor_native::open();
         let reopened = saved.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        if saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
+        if rear.anchor != review.rear_anchor || saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
             || saved.tables(reopened, rear.anchor).as_deref() != Ok(&[rear])
         {
             return Err(AgentEditError::PreflightReadback);

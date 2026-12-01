@@ -4,8 +4,25 @@ use jueony_editor_native::view_preferences::{
     representative_fonts::RepresentativeFontSnapshot,
 };
 
+use windows::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+};
+
 use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
 use super::{HWND, MenuCommand, POINT, WindowState};
+
+fn visible_font_popup_point(body: RECT, work_area: RECT, caret: Option<POINT>) -> Option<POINT> {
+    let left = body.left.max(work_area.left);
+    let top = body.top.max(work_area.top);
+    let right = body.right.min(work_area.right);
+    let bottom = body.bottom.min(work_area.bottom);
+    if left >= right || top >= bottom {
+        return None;
+    }
+    caret.filter(|point| (left..right).contains(&point.x) && (top..bottom).contains(&point.y))
+        .or_else(|| Some(POINT { x: left.midpoint(right - 1), y: top.midpoint(bottom - 1) }))
+}
 
 impl WindowState {
     pub(super) fn body_font_popup_anchor(&self, hwnd: HWND) -> Option<POINT> {
@@ -13,10 +30,12 @@ impl WindowState {
 
         let size = self.document_client_size(hwnd)?;
         let dpi = super::dpi(hwnd);
-        let viewport = super::viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd))?;
+        let mut viewport = super::viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd))?;
         let tabs = self.tab_height.get();
-        let top = viewport.top.checked_add(i32::try_from(tabs).ok()?)?;
-        if top >= viewport.bottom {
+        viewport.top = viewport.top.checked_add(i32::try_from(tabs).ok()?)?;
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             return None;
         }
         let preview = self.preview.borrow();
@@ -27,11 +46,11 @@ impl WindowState {
             (size.width, size.height.checked_sub(tabs)?), dpi, self.view.get(),
             preview.sheet(), (caret.x, caret.y),
         ));
-        Some(match point {
-            Some(point) => POINT { x: viewport.left + point.x, y: top + point.y },
-            None => POINT { x: viewport.left + (viewport.right - viewport.left) / 2,
-                y: top + (viewport.bottom - top) / 2 },
-        })
+        let caret = point.and_then(|point| Some(POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(point.y)?,
+        }));
+        visible_font_popup_point(viewport, info.rcWork, caret)
     }
 
     pub(super) fn body_font_context_allows_edit(&self) -> bool {
@@ -69,7 +88,14 @@ impl WindowState {
                 }
             }),
             Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let committed = representative.ok().is_some_and(|expected| {
+                // A saved choice no version can read is moved aside, bytes kept, so the new one can be saved.
+                let expected = match representative {
+                    Ok(expected) => Some(expected),
+                    Err(_) => self.font_preferences_store().ok()
+                        .and_then(|store| store.set_aside_damaged_representative_fonts().ok().flatten())
+                        .map(|_| None),
+                };
+                let committed = expected.is_some_and(|expected| {
                     let Ok((fonts, confirmed_ttf)) = preview.capture_representative_fonts(&captured) else { return false };
                     self.font_preferences_store()
                         .is_ok_and(|store| store.save_verified_representative_fonts(expected.as_ref(), fonts, confirmed_ttf).is_ok())
@@ -99,23 +125,17 @@ impl WindowState {
     }
 
     fn load_recent_fonts(&self) -> std::result::Result<RecentFonts, Box<dyn std::error::Error>> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(RecentFonts::default()) };
-        let Some(directory) = profile.existing()? else { return Ok(RecentFonts::default()) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_recent_fonts()?)
+        crate::preference_session::recent_fonts(self.view_profile.borrow().as_ref())
     }
 
     fn load_representative_fonts(&self) -> std::result::Result<Option<RepresentativeFontSnapshot>, Box<dyn std::error::Error>> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(None) };
-        let Some(directory) = profile.existing()? else { return Ok(None) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_representative_fonts()?)
+        crate::preference_session::representative_fonts(self.view_profile.borrow().as_ref())
     }
 
     fn font_preferences_store(&self) -> std::result::Result<ViewPreferencesStore, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
-        Ok(ViewPreferencesStore::open(&profile.ensure()?)?)
+        crate::preference_session::ensure(profile)
     }
 
     fn choose_recent_font_display(&self, hwnd: HWND, recent: RecentFonts) {
@@ -337,7 +357,7 @@ pub(super) mod tests {
                     let path = root.path().join(format!("source.{ext}"));
                     std::fs::write(&path, &bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
-                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    let window_dpi = crate::window::window_test_state::test_window_dpi(Some((hwnd, start_dpi)));
                     unsafe {
                         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)),
                             Some(LPARAM(&original_frame as *const RECT as isize)));
@@ -359,7 +379,7 @@ pub(super) mod tests {
                     let mut narrowed = RECT::default();
                     unsafe { GetWindowRect(hwnd, &mut narrowed).unwrap(); }
                     assert_eq!((narrowed.right - narrowed.left, crate::window::dpi(hwnd)), (560, next_dpi));
-                    crate::window::TEST_WINDOW_DPI.take();
+                    drop(window_dpi);
                     assert_eq!((fresh.x, fresh.y), (current.x, current.y), "{ext}: current geometry");
                     assert_ne!((old.x, old.y), (fresh.x, fresh.y), "{ext}: stale and current anchors");
                     assert_eq!(DECLARATION_POPUP_ANCHOR.take(), Some((hwnd, fresh.x, fresh.y)), "{ext}");
@@ -375,6 +395,15 @@ pub(super) mod tests {
 
     #[test]
     fn n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats() {
+        let body = RECT { left: -120, top: 90, right: 200, bottom: 380 };
+        let area = RECT { left: 0, top: 0, right: 240, bottom: 200 };
+        let hidden = POINT { x: -20, y: 240 };
+        let visible = POINT { x: 23, y: 120 };
+        let fallback = visible_font_popup_point(body, area, Some(hidden)).unwrap();
+        assert!((0..200).contains(&fallback.x) && (90..200).contains(&fallback.y));
+        let retained = visible_font_popup_point(body, area, Some(visible)).unwrap();
+        assert_eq!((retained.x, retained.y), (visible.x, visible.y));
+        assert!(visible_font_popup_point(RECT { top: 200, ..body }, area, None).is_none());
         use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -386,7 +415,7 @@ pub(super) mod tests {
             "n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats",
             || {
                 let scratch = tempfile::tempdir().unwrap();
-                crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+                let test_profile = crate::window::window_test_state::test_profile(Some(scratch.path().to_owned()));
                 let profile = ProfileDirectory::from_local_app_data(
                     scratch.path(), ProfileArea::ViewPreferences,
                 ).unwrap();
@@ -451,7 +480,7 @@ pub(super) mod tests {
                     std::fs::write(&path, &source_bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
                     let start_frame = LPARAM(&original_frame as *const RECT as isize);
-                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    let window_dpi = crate::window::window_test_state::test_window_dpi(Some((hwnd, start_dpi)));
                     unsafe {
                         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)), Some(start_frame));
                     }
@@ -535,29 +564,78 @@ pub(super) mod tests {
                         assert_eq!(inspection.body_font_ids_at(reopened, at(byte)), Ok(expected), "{ext}: byte {byte}");
                     }
                     assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
-                    crate::window::TEST_WINDOW_DPI.take();
+                    drop(window_dpi);
                 }
                 drop(window);
-                crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+                drop(test_profile);
             },
         );
     }
 
     #[test]
     fn g120_format_modal_checks_bound_source_and_scope() {
-        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use crate::window::window_tabs_test::drive_single_line_dialog;
+        use crate::window::window_test_state::{
+            form_save_request, override_cell, override_ref_cell, style_menu_anchor, test_profile, test_window_dpi,
+            test_work_area,
+        };
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn GetGuiResources(process: HANDLE, flags: u32) -> u32);
+
+        /// This process's GDI and USER object counts. Each process may hold
+        /// at most 10,000 of either, so objects leaked by earlier tests in
+        /// the same binary can make later window creation fail.
+        fn gui_objects() -> (u32, u32) {
+            unsafe { (GetGuiResources(GetCurrentProcess(), 0), GetGuiResources(GetCurrentProcess(), 1)) }
+        }
+
+        /// On a panic, writes the last verified step and the object counts
+        /// straight to stderr. Captured test output is printed only when the
+        /// run ends, which a later hung test can prevent.
+        struct FailureTrace {
+            step: std::cell::RefCell<String>,
+            start: (u32, u32),
+        }
+        impl Drop for FailureTrace {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    use std::io::Write as _;
+                    let _ = writeln!(std::io::stderr(),
+                        "G120 failed after {:?}; GDI and USER objects at start {:?}, now {:?}",
+                        self.step.borrow(), self.start, gui_objects());
+                }
+            }
+        }
 
         on_test_desktop("G120FormattingSource", |desktop| {
             assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            let trace = FailureTrace { step: std::cell::RefCell::new("start".to_owned()), start: gui_objects() };
             let scratch = tempfile::tempdir().unwrap();
-            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            // Every test hook this exercise reads starts from a known value
+            // and is put back when the exercise ends or panics.
+            let _hooks = [
+                test_profile(Some(scratch.path().to_owned())),
+                test_work_area(None),
+                test_window_dpi(None),
+                form_save_request(None),
+                style_menu_anchor(None),
+                override_cell(&ACTION, 0),
+                override_cell(&INPUT, None),
+                override_cell(&OPTION_KEY, None),
+                override_cell(&BEFORE_KEY, None),
+                override_ref_cell(&FORMAT_CHANGE, None),
+                override_cell(&OPTIONS_RESIZE, None),
+                override_cell(&OPTIONS_FRESH_ANCHOR, None),
+            ];
             let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
             let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             let window = Window::create().unwrap();
             let (hwnd, state) = (window.hwnd, &window.state);
+            // A popup or dialog nothing answers fails G120 instead of hanging the binary.
+            let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
             state.load_view_profile(profile.clone());
             state.enable_document_tabs(hwnd).unwrap();
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
@@ -640,6 +718,7 @@ pub(super) mod tests {
                         assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, text);
                         let expected: &[u8] = if scenario == "external-edit" { b"external synthetic edit" } else { &original };
                         assert_eq!(std::fs::read(input).unwrap(), expected);
+                        *trace.step.borrow_mut() = format!("{extension} {command:?} {scenario}");
                         println!("{extension} {command:?} {scenario}: verified");
                     }
                 }
@@ -872,14 +951,8 @@ pub(super) mod tests {
     fn exercise_g113_representative_run(language: usize, format: rhwp_wrap::DocumentFormat) {
         use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
-        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
-
-        struct TestProfile(Option<std::path::PathBuf>);
-        impl Drop for TestProfile {
-            fn drop(&mut self) {
-                MACRO_TEST_PROFILE.set(self.0.take());
-            }
-        }
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use crate::window::window_test_state::test_profile;
 
         thread_local! {
             static POPUP_LOCKED: Cell<bool> = const { Cell::new(false) };
@@ -909,7 +982,7 @@ pub(super) mod tests {
                 rhwp_wrap::DocumentFormat::Hwpx => "hwpx",
             };
             let scratch = tempfile::tempdir().unwrap();
-            let _profile = TestProfile(MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned())));
+            let _profile = test_profile(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
             let work_root = scratch.path().join("work");
             std::fs::create_dir(&work_root).unwrap();

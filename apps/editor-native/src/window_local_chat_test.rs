@@ -4,7 +4,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 thread_local! {
     static DRIVER: Cell<Option<(u16, u8, bool, bool, Instant)>> = const { Cell::new(None) };
     static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static BEFORE_LOCAL_SEND_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
+    static CHAT_SAVE_DECISION: Cell<Option<bool>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
@@ -201,7 +203,7 @@ fn check_read_range_edit<const SUITE: u8>() {
             VERIFIED_REOPEN => &["verified-reopen"],
             READ_EDIT_APPROVALS => &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
                 "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success",
-                "local-send-cancel", "local-stale-source", "local-slot", "local-apply-cancel", "local-success"],
+                "local-send-cancel", "local-stale-source", "local-slot", "local-apply-cancel", "local-success", "local-undo"],
             _ => unreachable!(),
         };
         use jueony_editor_native::{
@@ -285,6 +287,16 @@ fn check_read_range_edit<const SUITE: u8>() {
                 server.join().unwrap();
                 select("가".len(), "가🧩".len());
 
+                let local_apply = matches!(case, "local-success" | "local-undo");
+                if local_apply {
+                    assert!(invoke_read_range_review(owner, true));
+                    select(0, "가".len());
+                    menu(owner, MenuCommand::ModelEditLocalReadParagraph);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(state.preview.borrow().notice(), Some("확인한 선택 범위로 돌아가 교체 제안을 요청하세요."));
+                    select("가".len(), "가🧩".len());
+                }
+
                 if case.starts_with("local-") {
                     let proposal = json!({"slot": usize::from(case == "local-slot"), "replacement": "🧪"}).to_string();
                     let (sender, observed) = mpsc::channel();
@@ -303,6 +315,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                     assert_eq!(state.preview.borrow().document_version(), version);
                     if matches!(case, "local-send-cancel" | "local-stale-source") {
                         assert!(!state.model_session.has_request());
+                        assert_eq!(state.read_paragraph_proof.borrow().is_some(), case == "local-send-cancel");
                         assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
                         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_some());
                         if case == "local-stale-source" {
@@ -319,7 +332,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         }));
                         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
                         let timer = if case == "local-slot" { None } else {
-                            REVIEW_ACTION.set(Some((case == "local-success", Instant::now() + Duration::from_secs(5))));
+                            REVIEW_ACTION.set(Some((local_apply, Instant::now() + Duration::from_secs(5))));
                             Some(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) })
                         };
                         let id = state.model_session.test_worker().unwrap().id;
@@ -333,7 +346,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         let queued = unsafe {
                             PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                         }.as_bool();
-                        assert_eq!(queued, case == "local-success");
+                        assert_eq!(queued, local_apply);
                         if queued {
                             unsafe { let _ = DispatchMessageW(&message); }
                             assert!(state.model_session.read_range_receipt.borrow().as_ref().is_some_and(|receipt| {
@@ -351,6 +364,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         crate::model_dialog::chat_model_win32_test::decline_network_review(
                             owner, provider, OPENAI_BOOKMARK_MODEL, || menu(owner, MenuCommand::ModelEditReadParagraph),
                         );
+                        assert!(state.read_paragraph_proof.borrow().is_some());
                     } else {
                         let policy = policy.clone();
                         let directory = directory.clone();
@@ -587,7 +601,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                     if case == "late-source" { fs::write(&path, &bytes).unwrap(); }
                 }
                 let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
-                if matches!(case, "success" | "local-success") {
+                if case == "success" || local_apply {
                     assert_eq!(text(), AFTER);
                     assert!(state.preview.borrow().notice().is_some_and(|notice| {
                         notice.starts_with("AI 제안 적용 완료") && notice.contains("UTF-8 3..7")
@@ -614,16 +628,34 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_eq!(view_read_range_result(owner), None, "another workspace cannot display the receipt");
                         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
                         assert_eq!(view_read_range_result(owner), None, "an old workspace activation has expired");
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
                         assert_eq!(input(), applied);
                         assert_eq!(fs::read(&path).unwrap(), bytes);
                     }
                     let copy = directory.join(format!("verified-{case}.{extension}"));
-                    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                      if matches!(case, "success" | "local-undo") {
+                          let preview = state.preview.borrow();
+                          let encoded = preview.reference_editor().encode_document(applied.0, format).unwrap();
+                          fs::write(&copy, encoded).unwrap();
+                      } else {
+                          state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                      }
                     let mut reopened = jueony_editor_native::open();
                     let saved = reopened.open_file(copy).unwrap();
                     assert_eq!(reopened.paragraph(saved, paragraph).unwrap(), AFTER);
                     assert_eq!(reopened.body_character_format_at(saved, chosen).unwrap(), expected_format);
-                    menu(owner, MenuCommand::Undo);
+                      if matches!(case, "success" | "local-undo") {
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
+                          assert_eq!(text(), BEFORE);
+                          assert!(state.model_session.read_range_receipt.borrow().is_none());
+                          let undone = input();
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
+                          assert_eq!(input(), undone);
+                          let restored = directory.join(format!("verified-{case}-undone.{extension}"));
+                          state.preview.borrow_mut().save_new_file(restored).unwrap();
+                      } else {
+                          menu(owner, MenuCommand::Undo);
+                      }
                     assert_eq!(text(), BEFORE);
                     state.preview.borrow_mut().save_file().unwrap();
                 } else if matches!(case, "stop-after" | "unverified" | "verified-switch") {
@@ -643,7 +675,8 @@ fn check_read_range_edit<const SUITE: u8>() {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
                 assert_eq!(fs::read(&path).unwrap(), bytes);
-                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert_eq!(state.read_paragraph_proof.borrow().is_some(),
+                    matches!(case, "send-cancel" | "local-send-cancel"), "{format:?}/{case}");
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
                 if matches!(case, "stop-after" | "unverified" | "verified-switch") {
@@ -803,7 +836,7 @@ fn n030_successful_read_locks_only_one_local_selection_for_review() {
                 if case == "source" { fs::write(&path, &bytes).unwrap(); }
                 select(paragraph, "가".len(), "가🧩".len());
                 assert!(!invoke_read_range_review(owner, true), "{format:?}/{case}: replay");
-                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert_eq!(state.read_paragraph_proof.borrow().is_some(), case == "success");
                 assert!(state.pending_read_paragraph.borrow().is_none());
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
@@ -1331,15 +1364,23 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
             "OpenAI 호환 (로컬) 응답" => {
                 let mut text = [0u16; 128];
                 let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
-                SAVE.set(Some((expected, String::from_utf16_lossy(&text[..length]) == expected, deadline)));
+                let checked = CHAT_SAVE_DECISION.get().is_none() || unsafe {
+                    (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState)
+                        .as_ref().is_some_and(|state| state.file_prompt.get())
+                };
+                SAVE.set(Some((expected, checked && String::from_utf16_lossy(&text[..length]) == expected, deadline)));
                 unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
                 return;
             }
             "업무 채팅에 저장" => {
-                if seen { SAVE.set(None); }
+                let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+                let guarded = state.is_some_and(|state| state.file_prompt.get());
+                let reviewed = seen && guarded;
+                let approve = reviewed && CHAT_SAVE_DECISION.get().unwrap_or(true);
+                if reviewed { SAVE.set(None); }
                 unsafe {
                     let _ = KillTimer(Some(owner), timer);
-                    let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if seen { IDYES.0 } else { IDNO.0 } as usize)), None);
+                    let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if approve { IDYES.0 } else { IDNO.0 } as usize)), None);
                 }
                 return;
             }
@@ -1404,6 +1445,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             if String::from_utf16_lossy(&destination[..size]) != format!("http://127.0.0.1:{port}/v1/chat/completions") {
                 return;
             }
+            if let Some(change) = BEFORE_LOCAL_SEND_APPROVAL.take() { change(); }
             if approve { IDOK } else { IDCANCEL }
         }
         _ => return,
@@ -1523,6 +1565,27 @@ fn native_local_model_menu_sends_only_after_review_and_leaves_document_intact() 
             "messages": [{"role": "user", "content": crate::model_job::LOCAL_CONNECTION_CHECK_PROMPT}],
         }));
         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
+        crate::model_job::LOCAL_OFFLINE_REPLY.set(Some(Box::new(|_| {
+            serde_json::json!({"choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": REPLY}}]}).to_string().into_bytes()
+        })));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).existing().unwrap().unwrap();
+        state.load_view_profile(profile);
+        invoke_connection_check(owner, PORT, true);
+        wait_for_worker(state);
+        WorkspaceStore::open(&directory).unwrap().apply(WorkspaceCommand::RenameWorkspace {
+            workspace: probe_workspace, name: "응답 뒤 바뀐 업무".into(),
+        }).unwrap();
+        SAVE.set(Some((REPLY, false, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+        assert_ne!(timer, 0);
+        unsafe {
+            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        assert!(SAVE.take().is_some_and(|(_, shown, _)| !shown));
+        assert_eq!(state.preview.borrow().notice(), Some("연결을 확인하던 창이나 업무가 바뀌어 응답을 표시하지 않았습니다."));
         crate::model_job::LOCAL_OFFLINE_ONLY.set(false);
         assert!(state.preview.borrow().is_current_version(untouched));
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
@@ -1593,7 +1656,31 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             assert_eq!(visited, 3);
         };
 
-        for case in ["cancel", "tab", "workspace", "replacement"] {
+        let blocked = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        blocked.set_nonblocking(true).unwrap();
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().document_version();
+        BEFORE_LOCAL_SEND_APPROVAL.set(Some(Box::new(move || {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            state.change_tab_during_test_prompt(owner);
+            state.change_tab_during_test_prompt(owner);
+        })));
+        let excerpt_shown = std::rc::Rc::new(Cell::new(false));
+        let observed_excerpt = std::rc::Rc::clone(&excerpt_shown);
+        pdf_driver::with_background_search(|| {
+            pdf_driver::drive_reference(owner, scenario(samples[0].0, HWP), move || {
+                observed_excerpt.set(true);
+                false
+            }, || invoke_with_reference(owner, blocked.local_addr().unwrap().port(), true, true))
+        });
+        assert!(BEFORE_LOCAL_SEND_APPROVAL.take().is_none());
+        assert!(!excerpt_shown.get());
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(state.preview.borrow().is_current_version(version));
+        assert!(!state.model_session.has_request());
+        assert!(matches!(blocked.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+
+        for case in ["cancel", "tab", "tab-return", "workspace", "replacement"] {
             let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             no_request.set_nonblocking(true).unwrap();
             let port = no_request.local_addr().unwrap().port();
@@ -1606,9 +1693,14 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             invoke_reference(port, scenario(samples[0].0, HWP), Box::new(move || {
                 match case {
                     "cancel" => return false,
-                    "tab" => {
+                    "tab" | "tab-return" => {
                         let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
                         state.change_tab_during_test_prompt(owner);
+                        if case == "tab-return" {
+                            state.change_tab_during_test_prompt(owner);
+                            assert_eq!(state.active_document_tab(), tab);
+                            assert!(state.preview.borrow().is_current_version(version));
+                        }
                     }
                     "workspace" => {
                         let mut competing = WorkspaceStore::open(&directory).unwrap();
@@ -1630,6 +1722,9 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 assert_eq!(state.active_document_tab(), tab);
             }
             assert!(state.preview.borrow().is_current_version(version));
+            if case == "tab-return" {
+                assert_eq!(state.preview.borrow().notice(), Some("확인한 탭 또는 문서가 바뀌어 전송하지 않았습니다."));
+            }
             if case == "workspace" {
                 store.refresh().unwrap();
                 store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
@@ -1640,9 +1735,52 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         alternate.set_nonblocking(true).unwrap();
         let version = state.preview.borrow().document_version();
         let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":ANSWER}}]});
-        for (label, excerpt, _) in &samples {
-            let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
-            invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
+        for ((label, excerpt, _), save) in [(&samples[0], None), (&samples[1], Some(false)), (&samples[1], Some(true))] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            if *excerpt == HWP {
+                let request_tab = state.active_document_tab();
+                let tab_count = state.tabs.borrow().as_ref().unwrap().session.entries().len();
+                pdf_driver::OPEN_NATIVE_ORIGINAL.set(true);
+                let (_, visited) = pdf_driver::with_background_search(|| {
+                    pdf_driver::drive_reference(owner, scenario(label, excerpt), || panic!("citation approved before return"), || {
+                        DRIVER.set(Some((port, 0, true, true, Instant::now() + Duration::from_secs(20))));
+                        let timer = unsafe { SetTimer(Some(owner), 137, 20, Some(drive)) };
+                        assert_ne!(timer, 0);
+                        menu(owner, MenuCommand::ModelOpenAiCompatible);
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert_eq!(DRIVER.take().unwrap().1, 2);
+                    })
+                });
+                assert_eq!(visited, 2);
+                assert_ne!(state.active_document_tab(), request_tab);
+                assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tab_count + 1);
+                assert!(state.preview.borrow().content_read_only());
+                assert_eq!(state.preview.borrow().linked_original_name(), Some(*label));
+                assert!(state.reference_search_return.borrow().is_some());
+                assert!(!state.model_session.has_request());
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                let (_, visited) = pdf_driver::with_background_search(|| {
+                    pdf_driver::drive_reference(owner, scenario(label, excerpt), || true, || {
+                        DRIVER.set(Some((port, 0, true, true, Instant::now() + Duration::from_secs(20))));
+                        let timer = unsafe { SetTimer(Some(owner), 137, 20, Some(drive)) };
+                        assert_ne!(timer, 0);
+                        menu(owner, MenuCommand::ResumeReferenceSearch);
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert_eq!(DRIVER.take().unwrap().1, 4);
+                    })
+                });
+                assert_eq!(visited, 3);
+                assert_eq!(state.active_document_tab(), request_tab);
+                assert!(state.preview.borrow().is_current_version(version));
+                assert!(state.reference_search_return.borrow().is_none());
+            } else {
+                invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
+            }
+            // The listening socket queues an approved connection while the dialogs return.
+            let (_, observed, server) = synthetic_model_server_on(listener,
+                vec![("200 OK", response.to_string().into_bytes())], false, None, true, String::new());
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
             assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
@@ -1655,8 +1793,11 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 }]
             }));
             server.join().unwrap();
-            if *excerpt == HWPX {
+            if let Some(approve_save) = save {
                 wait_for_worker(state);
+                let profile = scratch.path().join("workspaces.json");
+                let before = std::fs::read(&profile).unwrap();
+                CHAT_SAVE_DECISION.set(Some(approve_save));
                 SAVE.set(Some((ANSWER, false, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
                 assert_ne!(timer, 0);
@@ -1664,7 +1805,12 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                     let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
                     let _ = KillTimer(Some(owner), timer);
                 }
-                assert!(SAVE.take().is_none());
+                CHAT_SAVE_DECISION.take();
+                assert!(SAVE.take().is_none(), "response and save dialogs must both hold the guard");
+                assert!(!state.file_prompt.get());
+                if !approve_save {
+                    assert_eq!(std::fs::read(&profile).unwrap(), before);
+                }
             } else {
                 let (id, worker) = state.model_session.take_test_worker().unwrap();
                 unsafe { let _ = KillTimer(Some(owner), id); }

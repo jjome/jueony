@@ -18,7 +18,7 @@ impl Drop for Popup {
     }
 }
 
-pub(super) enum Action { Protect(bool), Rename, CreateFolder, ImportCopy, Move }
+pub(super) enum Action { Protect(bool), Rename, CreateFolder, ImportCopy, Move, Duplicate, OpenNewTab, CopyToFolder }
 
 fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_protection: bool) -> windows::core::Result<Popup> {
     let popup = Popup(unsafe { CreatePopupMenu()? });
@@ -34,6 +34,13 @@ fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_pr
     unsafe { AppendMenuW(popup.0, flags, id, label)? };
     if document {
         unsafe { AppendMenuW(popup.0, flags, 6, w!("폴더로 이동…"))? };
+        if !directly_locked && ancestor.is_none() {
+            unsafe {
+                AppendMenuW(popup.0, MF_STRING, 7, w!("저장본 사본 만들기…"))?;
+                AppendMenuW(popup.0, MF_STRING, 9, w!("저장본을 다른 작업 폴더에 복사…"))?;
+            }
+        }
+        unsafe { AppendMenuW(popup.0, MF_STRING, 8, w!("새 탭에서 열기"))? };
     } else {
         unsafe { AppendMenuW(popup.0, flags, 5, w!("문서 사본 반입…"))? };
     }
@@ -47,7 +54,7 @@ pub(super) fn show(
     let result = unsafe {
         TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, point.x, point.y, None, owner, None)
     };
-    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), 5 => Some(Action::ImportCopy), 6 => Some(Action::Move), _ => None })
+    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), 5 => Some(Action::ImportCopy), 6 => Some(Action::Move), 7 => Some(Action::Duplicate), 8 => Some(Action::OpenNewTab), 9 => Some(Action::CopyToFolder), _ => None })
 }
 
 #[cfg(test)]
@@ -68,7 +75,9 @@ mod tests {
         assert_ne!(unsafe { GetMenuState(locked.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         assert_ne!(unsafe { GetMenuState(locked.0, 1, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         let inherited = build(true, Some(Path::new(r"C:\합성 & 보호")), true, true).unwrap();
-        assert_eq!(unsafe { GetMenuItemCount(Some(inherited.0)) }, 4);
+        assert_eq!(unsafe { GetMenuItemCount(Some(inherited.0)) }, 5);
+        assert_eq!(unsafe { GetMenuItemID(inherited.0, 4) }, 8);
+        assert_eq!(unsafe { GetMenuState(inherited.0, 4, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 1) }, 2);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 2) }, 3);
         assert_ne!(unsafe { GetMenuState(inherited.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);
@@ -78,6 +87,8 @@ mod tests {
         assert_eq!(unsafe { GetMenuItemID(writable.0, 1) }, 3);
         assert_eq!(unsafe { GetMenuState(writable.0, 1, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         assert_eq!(unsafe { GetMenuState(writable.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);
+        assert_eq!(unsafe { GetMenuItemID(writable.0, 4) }, 9);
+        assert_eq!(unsafe { GetMenuState(writable.0, 4, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         let state = unsafe { GetMenuState(inherited.0, 0, MF_BYPOSITION) };
         assert_ne!(state & MF_GRAYED.0, 0);
         let mut text = [0; 128];

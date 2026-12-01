@@ -7,9 +7,10 @@ use super::{
     body_fonts::effective_shape_ids,
     nested_cell::resolve_leaf_model,
     preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild},
-    replacement_source, structurally_editable_paragraph, BodyParagraph, Control, EngineDocument,
+    body_paragraph, replacement_source, structurally_editable_paragraph, unmerged_cell, BodyParagraph, Control,
+    EngineDocument,
 };
-use crate::{CharacterStyleRange, EditDocumentError};
+use crate::{CharacterStyleRange, EditDocumentError, NestedCellAddress};
 
 impl EngineDocument {
     pub(crate) fn character_style_declarations(&self) -> Vec<(u8, String)> {
@@ -32,7 +33,9 @@ impl EngineDocument {
                 Vec::new(), &range.bytes,
             ),
             CharacterStyleRange::NestedCell(range) => {
-                if range.address.path.len() < 2 {
+                // A direct cell paragraph or a nested leaf holds the text. A
+                // cell paragraph that hosts another table is not a text range.
+                if names_table_container(&self.core, &range.address) {
                     return Err(EditDocumentError::InvalidRange);
                 }
                 let (paragraph, path) = resolve_leaf_model(&self.core, &range.address)?;
@@ -108,6 +111,19 @@ impl EngineDocument {
             Ok(true)
         })
     }
+}
+
+/// Whether the address leads, through existing tables, to a cell paragraph
+/// that hosts another table.
+fn names_table_container(core: &::rhwp::DocumentCore, address: &NestedCellAddress) -> bool {
+    let Some(mut host) = body_paragraph(core, address.anchor) else { return false };
+    for step in &address.path {
+        let Some(Control::Table(table)) = host.controls.get(step.control) else { return false };
+        let Ok((_, cell)) = unmerged_cell(table, step.row, step.column) else { return false };
+        let Some(paragraph) = cell.paragraphs.get(step.paragraph) else { return false };
+        host = paragraph;
+    }
+    !address.path.is_empty() && host.controls.iter().any(|control| matches!(control, Control::Table(_)))
 }
 
 fn character_shape_id(resources: &DocInfo, style: u8) -> Result<u32, EditDocumentError> {

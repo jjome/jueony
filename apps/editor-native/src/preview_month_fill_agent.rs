@@ -15,37 +15,68 @@ pub(crate) struct MonthFillTarget {
     seeds: Vec<(CellParagraph, String)>,
     targets: Vec<(CellParagraph, String)>,
     changed: usize,
+    month_shortcut: bool,
 }
 
 impl MonthFillTarget {
     pub(crate) fn is_month_shortcut(&self) -> bool {
-        matches!(self.proposal.kind, TableFillKind::Dates(TableDateStep::Months(1)))
+        self.month_shortcut
+    }
+
+    /// A fixed-value fill shares this review: the seed text is copied unchanged.
+    pub(crate) fn is_copy_fill(&self) -> bool {
+        matches!(self.proposal.kind, TableFillKind::Copies)
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |values: Vec<&str>| {
-            let interval = match self.proposal.kind {
-                TableFillKind::Dates(TableDateStep::Days(1)) => "하루",
-                TableFillKind::Dates(TableDateStep::Days(7)) => "한 주",
-                TableFillKind::Dates(TableDateStep::Years(1)) => "1년",
-                _ => "한 달",
-            };
-            let mut lines = vec![format!("간격 · {interval}")];
-            for (seed, value) in &self.seeds {
-                lines.push(format!("기준 셀 · {}행 {}열 · {value}",
-                    u32::from(seed.row) + 1, u32::from(seed.column) + 1));
-            }
-            for ((cell, _), value) in self.targets.iter().zip(values) {
-                lines.push(format!("{}행 {}열 · {}", u32::from(cell.row) + 1, u32::from(cell.column) + 1,
-                    if value.is_empty() { "(빈 셀)" } else { value }));
-            }
-            lines.join("\n")
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: self.changed }
+    }
+
+    /// Each filled cell whose value changes, for the structure list. Seed cells are context.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the interval, the seed cells and one line per filled cell, and places a unit at
+    /// each filled cell whose value changes.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let interval = match self.proposal.kind {
+            TableFillKind::Copies => "같은 값 복사".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(1)) => "하루".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(7)) => "한 주".to_owned(),
+            TableFillKind::Dates(TableDateStep::Years(1)) => "1년".to_owned(),
+            TableFillKind::Dates(TableDateStep::Months(1)) => "한 달".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(count)) => format!("{count:+}일"),
+            TableFillKind::Dates(TableDateStep::Months(count)) => format!("{count:+}개월"),
+            TableFillKind::Dates(TableDateStep::Years(count)) => format!("{count:+}년"),
+            _ => unreachable!("date review captures a date fill"),
         };
-        AgentReviewText {
-            before: describe(self.targets.iter().map(|(_, before)| before.as_str()).collect()),
-            after: describe(self.proposal.values.iter().map(String::as_str).collect()),
-            changed: self.changed,
+        let shown = |value: &str| if value.is_empty() { "(빈 셀)".to_owned() } else { value.to_owned() };
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("간격 · {interval}"));
+        for (seed, value) in &self.seeds {
+            text.both(&format!("\n기준 셀 · {}행 {}열 · {value}", u32::from(seed.row) + 1, u32::from(seed.column) + 1));
         }
+        for (index, (cell, before)) in self.targets.iter().enumerate() {
+            let location = format!("{}행 {}열", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            let Some(after) = self.proposal.values.get(index) else {
+                // A target without a proposed value is shown on the before side only.
+                text.sides(&format!("\n{location} · {}", shown(before)), "");
+                continue;
+            };
+            text.both("\n");
+            if before != after {
+                text.unit(if before.is_empty() {
+                    StructureUnit::insert(StructureKind::TableCell, &location, &shown(after))
+                } else {
+                    StructureUnit::replace(StructureKind::TableCell, &location, &shown(before), &shown(after))
+                });
+            }
+            text.sides(&format!("{location} · {}", shown(before)), &format!("{location} · {}", shown(after)));
+        }
+        text.finish()
     }
 }
 
@@ -56,12 +87,26 @@ impl Preview {
     }
 
     pub(crate) fn capture_agent_month_fill(
-        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep,
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep, month_shortcut: bool,
     ) -> Result<MonthFillTarget, AgentEditError> {
-        if !matches!(step, TableDateStep::Days(1 | 7) | TableDateStep::Months(1) | TableDateStep::Years(1)) {
+        if matches!(step, TableDateStep::Days(0) | TableDateStep::Months(0) | TableDateStep::Years(0))
+            || (month_shortcut && step != TableDateStep::Months(1))
+        {
             return Err(AgentEditError::InvalidRange);
         }
-        let kind = TableFillKind::Dates(step);
+        self.capture_agent_table_fill(tab, workspace, TableFillKind::Dates(step), month_shortcut)
+    }
+
+    /// Captures a fixed-value fill of the selected line or rectangle for Agent review.
+    pub(crate) fn capture_agent_copy_fill(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
+    ) -> Result<MonthFillTarget, AgentEditError> {
+        self.capture_agent_table_fill(tab, workspace, TableFillKind::Copies, false)
+    }
+
+    fn capture_agent_table_fill(
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, kind: TableFillKind, month_shortcut: bool,
+    ) -> Result<MonthFillTarget, AgentEditError> {
         let (selection, date_grid) = self.agent_date_fill_selection().ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
@@ -71,7 +116,7 @@ impl Preview {
         if page != 0 || destinations > 24 {
             return Err(AgentEditError::InvalidRange);
         }
-        validate_flat_table(&self.editor, version, first.table)?;
+        validate_date_fill_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
         let proposal = self.preview_manual_table_fill(kind).map_err(document_error)?;
@@ -102,7 +147,7 @@ impl Preview {
         };
         let changed = targets.iter().zip(&proposal.values).filter(|((_, before), after)| before != *after).count();
         if changed == 0 { return Err(AgentEditError::InvalidRange); }
-        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seeds, targets, changed })
+        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seeds, targets, changed, month_shortcut })
     }
 
     pub(crate) fn check_agent_month_fill(&self, tab: Option<u64>, target: &MonthFillTarget) -> Result<(), AgentEditError> {
@@ -122,31 +167,44 @@ impl Preview {
         self.check_agent_month_fill(tab, &target)?;
         let selection = target.proposal.selection;
         let TableFillSelection { first, through, version, page } = selection;
-        let TableFillKind::Dates(step) = target.proposal.kind else { return Err(AgentEditError::InvalidRange); };
+        let kind = target.proposal.kind;
+        if matches!(kind, TableFillKind::Integers) { return Err(AgentEditError::InvalidRange); }
         preflight_document(
             &self.editor, version, target.format,
             |copy, copy_version| {
-                let (values, edit) = if selection.is_grid() {
-                    let top_left = selection.top_left();
-                    let bottom_right = selection.bottom_right();
-                    (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
-                        .map_err(document_error)?,
-                        TableValueEdit::FillDateGrid { top_left, bottom_right, step })
-                } else {
-                    (copy.preview_table_dates(copy_version, first, through, step).map_err(document_error)?,
-                        TableValueEdit::FillDates { seed: first, through, step })
+                let (values, edit) = match kind {
+                    TableFillKind::Copies => (copy.preview_table_copies(copy_version, first, through)
+                        .map_err(document_error)?, TableValueEdit::FillCopies { first, through }),
+                    TableFillKind::Dates(step) if selection.is_grid() => {
+                        let top_left = selection.top_left();
+                        let bottom_right = selection.bottom_right();
+                        (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
+                            .map_err(document_error)?,
+                            TableValueEdit::FillDateGrid { top_left, bottom_right, step })
+                    }
+                    TableFillKind::Dates(step) => (copy.preview_table_dates(copy_version, first, through, step)
+                        .map_err(document_error)?, TableValueEdit::FillDates { seed: first, through, step }),
+                    TableFillKind::Integers => return Err(AgentEditError::InvalidRange),
                 };
                 if values != target.proposal.values {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 let receipt = copy.edit_table_values(copy_version, edit).map_err(document_error)?;
-                if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) if n == target.changed) {
+                if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) | TableValueOutcome::CopiesFilled(n)
+                    if n == target.changed)
+                {
                     return Err(AgentEditError::PreflightReadback);
                 }
                 for ((cell, _), result) in target.targets.iter().zip(&target.proposal.values) {
                     if checked_cell(copy, receipt.version, *cell)? != result {
                         return Err(AgentEditError::PreflightReadback);
                     }
+                }
+                // Merged cells beside the fill keep their place and size on the copy.
+                let before = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
+                let after = copy.page_layout(receipt.version, page..page + 1).map_err(document_error)?;
+                if before.pages.first().map(|shown| &shown.merged_cells) != after.pages.first().map(|shown| &shown.merged_cells) {
+                    return Err(AgentEditError::PreflightReadback);
                 }
                 if selection.is_grid() {
                     let layout = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
@@ -194,6 +252,27 @@ pub(super) fn checked_cell(editor: &Jueony, version: DocumentVersion, cell: Cell
         .map_err(document_error)?;
     if caret.page_index != 0 { return Err(AgentEditError::ChangedContext); }
     editor.cell_paragraph(version, cell).map_err(document_error)
+}
+
+/// Date fills may also run beside merged cells. Every seed and destination is still read as an
+/// unmerged cell, and the engine accepts only a one-page table whose merged cells tile its grid.
+fn validate_date_fill_table(editor: &Jueony, version: DocumentVersion, table: TableAddress) -> Result<(), AgentEditError> {
+    let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
+    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::InvalidRange); };
+    if page.merged_cells.is_empty() {
+        return validate_flat_table(editor, version, table);
+    }
+    if layout.total_pages != 1 || page.tables.len() != 1
+        || page.table_cells.iter().chain(&page.merged_cells).any(|region| region.table != table)
+    {
+        return Err(AgentEditError::InvalidRange);
+    }
+    for region in &page.table_cells {
+        editor.cell_paragraph(version, CellParagraph {
+            table, row: region.row, column: region.column, paragraph: 0,
+        }).map_err(document_error)?;
+    }
+    Ok(())
 }
 
 pub(super) fn validate_flat_table(editor: &Jueony, version: DocumentVersion, table: TableAddress) -> Result<(), AgentEditError> {

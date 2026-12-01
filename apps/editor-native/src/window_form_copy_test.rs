@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, FORM_SAVE_REQUEST},
+    file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST},
     profile_directory::MACRO_TEST_PROFILE,
 };
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, workspaces::{WorkspaceChange, WorkspaceCommand}};
@@ -17,13 +17,13 @@ struct ModalSteps {
 }
 
 thread_local! {
+    static FORM_REPLACEMENT_OVERRIDE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static TWO_LINE_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MACRO_ALIGNMENT_TARGET: Cell<Option<usize>> = const { Cell::new(None) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static FORM_STORY_KIND: Cell<Option<&'static str>> = const { Cell::new(None) };
-    static REGISTERED_FORM_OPERATION: Cell<Option<&'static str>> = const { Cell::new(None) };
     pub(super) static REVIEW_ATTACHMENT_CHOICE: Cell<Option<usize>> = const { Cell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -87,9 +87,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
-                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택" | "등록 양식 관리") }
+                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택") }
             {
-                if let Some(kind) = FORM_STORY_KIND.take().or_else(|| REGISTERED_FORM_OPERATION.take()) {
+                if let Some(kind) = FORM_STORY_KIND.take() {
                     let value: Vec<_> = kind.encode_utf16().chain([0]).collect();
                     SetDlgItemTextW(popup, 610, PCWSTR(value.as_ptr())).unwrap();
                 } else {
@@ -142,6 +142,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 SetDlgItemTextW(popup, 591, w!("둘째")).unwrap();
                 SetDlgItemTextW(popup, 592, w!("두 줄 합성 기록")).unwrap();
             } else if GetDlgItem(Some(popup), 592).is_ok() {
+                if let Some(replacement) = FORM_REPLACEMENT_OVERRIDE.take() {
+                    let value: Vec<_> = replacement.encode_utf16().chain([0]).collect();
+                    SetDlgItemTextW(popup, 591, PCWSTR(value.as_ptr())).unwrap();
+                }
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
                     SetDlgItemTextW(popup, 592, value).unwrap();
@@ -313,6 +317,7 @@ pub(super) fn drive_macro_steps<T>(
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_cell_vertical_alignment_recording_menu_round_trip() {
+    use crate::file_dialog::VIEW_BACKUP_REQUEST;
     use jueony_editor_native::{CellParagraph, CellTextRange, CellVerticalAlignment, PageLength, ReplaceCellText, TextPosition};
     use std::os::windows::fs::OpenOptionsExt;
     use super::window_tabs_test::click_table_cell;
@@ -398,6 +403,29 @@ fn native_cell_vertical_alignment_recording_menu_round_trip() {
             let recorded = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let recorded = std::fs::read(recorded).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&recorded).unwrap()["schema"], 36);
+
+            let stored = store.load_recording(workspace, name).unwrap().unwrap();
+            let exchange = scratch.path().join(format!("vertical-{ext}.json"));
+            VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+            run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 656)]), None, true);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+            let transfer = MacroStore::preview_manual_import(&exchange, workspace).unwrap();
+            assert_eq!(transfer.label(), format!("표 셀 세로 정렬 · {label}"));
+            let definition = store.list(workspace).unwrap().pop().unwrap();
+            store.remove_reviewed_recording(store.review_recording_removal(&definition).unwrap().unwrap()).unwrap();
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+            for answer in [IDCANCEL, IDOK] {
+                VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 657),
+                    ("반복 작업 기록 가져오기 확인", answer.0 as usize),
+                ]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                let imported = store.load_recording(workspace, name).unwrap();
+                assert_eq!(imported.as_ref(), (answer == IDOK).then_some(&stored));
+                assert_eq!(revision().revision, initial.revision + 1);
+            }
             undo();
             let undone = revision();
             undo();
@@ -1663,6 +1691,7 @@ fn exercise_local_form_suggestions(window: &Window, source: &Path, original: &[u
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_registered_business_form_reopens_and_rejects_changed_source() {
+    use crate::model_dialog::RegisteredFormAction;
     use jueony_editor_native::macro_store::MacroStoreError;
 
     on_test_desktop("RegisteredBusinessForm", |_| {
@@ -1697,14 +1726,12 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             std::fs::write(&source, &source_bytes).unwrap();
             std::fs::write(&new_source, &source_bytes).unwrap();
             let unchanged_snapshot = std::fs::read(&snapshot).unwrap();
-            let run_manage = |operation, picked: Option<&Path>, answer: Option<usize>| {
-                REGISTERED_FORM_OPERATION.set(operation);
+            let run_manage = |operation: Option<RegisteredFormAction>, picked: Option<&Path>, answer: Option<usize>| {
                 DOCUMENT_OPEN_REQUEST.set(picked.map(Path::to_owned));
                 let mut steps = VecDeque::from([("저장된 반복 치환", 683)]);
-                if operation.is_some() { steps.push_back(("등록 양식 관리", approve)); }
+                if let Some(operation) = operation { steps.push_back(("등록 양식 관리", operation as usize)); }
                 if let Some(answer) = answer { steps.push_back(("등록 양식 연결 확인", answer)); }
                 run_macro_steps(&window, steps, Some((unexpected.clone(), false)), false);
-                assert!(REGISTERED_FORM_OPERATION.take().is_none());
                 assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
             };
 
@@ -1721,34 +1748,33 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             assert_eq!(selected.name(), "이름 변경한 업무");
             assert_eq!(selected.local_template().unwrap().path(), source.canonicalize().unwrap());
 
-            REGISTERED_FORM_OPERATION.set(Some("사본"));
+            FORM_REPLACEMENT_OVERRIDE.set(Some("확정: ${term}"));
             run_macro_steps(&window, VecDeque::from([
-                ("저장된 반복 치환", 683), ("등록 양식 관리", approve),
+                ("저장된 반복 치환", 683), ("등록 양식 관리", RegisteredFormAction::SaveCopy as usize),
                 ("본문 반복 치환", approve), ("업무 양식 사본 확인", approve),
             ]), Some((target.clone(), false)), true);
-            assert!(REGISTERED_FORM_OPERATION.take().is_none());
             assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
             assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
             let (before, after) = MASTER_REVIEW.take().unwrap();
             assert!(before.contains("이름 변경한 업무") && before.contains(source.file_name().unwrap().to_str().unwrap()));
-            assert_eq!(after, "검토 완료");
+            assert_eq!(after, "확정: 검토 완료");
             let saved = editor.open_file(target).unwrap();
-            assert_eq!(editor.paragraph(saved, paragraph), Ok("업무 본문 검토 완료"));
+            assert_eq!(editor.paragraph(saved, paragraph), Ok("업무 본문 확정: 검토 완료"));
             assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
             window.state.close_active_tab(window.hwnd);
 
             let old_source = source.with_extension("original");
             std::fs::rename(&source, &old_source).unwrap();
             std::fs::copy(&old_source, &source).unwrap();
-            run_manage(Some("사본"), None, None);
+            run_manage(Some(RegisteredFormAction::SaveCopy), None, None);
             assert_eq!(window.state.preview.borrow().notice(),
                 Some("등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요."));
             assert_eq!(definition().local_template(), selected.local_template());
             assert!(!unexpected.exists());
 
-            run_manage(Some("변경"), Some(&new_source), Some(approve));
+            run_manage(Some(RegisteredFormAction::Relink), Some(&new_source), Some(approve));
             assert_eq!(definition().local_template().unwrap().path(), new_source.canonicalize().unwrap());
-            run_manage(Some("해제"), None, Some(approve));
+            run_manage(Some(RegisteredFormAction::Detach), None, Some(approve));
             assert!(definition().local_template().is_none());
             assert!(MacroStore::preview_definition_export(&snapshot, workspace).is_ok());
             for path in [&source, &old_source, &new_source] {
@@ -1794,7 +1820,7 @@ fn native_basic_drafts_review_save_and_reopen_hwpx() {
         let occupied = scratch.path().join("occupied.hwpx");
         std::fs::write(&occupied, b"protected target").unwrap();
         for (button, values, expected) in [
-            (625, "title=안내\r\nrecipient=업무팀\r\nrequest=회신", "공문 · 제목: 안내 / 수신: 업무팀 / 요청: 회신"),
+            (625, "title=안내\r\nrecipient=업무팀\r\nrequest=회신\r\nenclosure=첫 붙임 📝\r\nenclosure2=둘째 붙임", "공문 · 제목: 안내 / 수신: 업무팀 / 요청: 회신 / 붙임 1: 첫 붙임 📝 / 붙임 2: 둘째 붙임"),
             (626, "title=정리\r\npurpose=정비\r\nschedule=11월", "계획 · 제목: 정리 / 목적: 정비 / 일정: 11월"),
             (627, "title=정리\r\nactivity=점검\r\noutcome=완료", "결과 보고 · 제목: 정리 / 수행 내용: 점검 / 결과: 완료"),
         ] {
@@ -3981,7 +4007,29 @@ fn exercise_simple_column_macro(left: bool) {
             std::fs::rename(source.with_extension("original"), &source).unwrap();
             run(true, true);
             assert_eq!(version().revision, before.revision + 1);
-            assert!(macros.load_recording(workspace, ext).unwrap().is_some());
+            let recorded = macros.load_recording(workspace, ext).unwrap().unwrap();
+            if !left {
+                let exchange = scratch.path().join(format!("recorded-{ext}.json"));
+                MACRO_INDEX.set(usize::from(ext == "hwpx"));
+                VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+                run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 656)]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                let reviewed = MacroStore::preview_manual_import(&exchange, workspace).unwrap();
+                assert_eq!(reviewed.label(), "표 오른쪽에 빈 열 삽입");
+
+                let definition = macros.list(workspace).unwrap().into_iter()
+                    .find(|definition| definition.name() == ext).unwrap();
+                let removal = macros.review_recording_removal(&definition).unwrap().unwrap();
+                macros.remove_reviewed_recording(removal).unwrap();
+                assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+                VIEW_BACKUP_REQUEST.set(Some((exchange, false)));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 657),
+                    ("반복 작업 기록 가져오기 확인", IDOK.0 as usize),
+                ]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                assert_eq!(macros.load_recording(workspace, ext).unwrap().as_ref(), Some(&recorded));
+            }
             window.state.preview.borrow_mut().restore_history(false);
             choose();
             if left {
@@ -4226,7 +4274,7 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), save_cancel)));
             let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
             if let Some(accept) = approval {
-                steps.push_back(("본문·정렬 기록 가져오기 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+                steps.push_back(("반복 작업 기록 가져오기 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
             }
             run_macro_steps(&window, steps, None, true);
             assert!(VIEW_BACKUP_REQUEST.take().is_none());
@@ -5379,6 +5427,24 @@ fn section_default_tabs_macro_records_replays_and_rolls_back() {
             let records = records_dir.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let published = std::fs::read(&records).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 21);
+
+            let recording = store.load_recording(workspace, name).unwrap().unwrap();
+            let replayed = recording.replay(&bytes, format, &Default::default()).unwrap();
+            let mut copy = jueony_editor_native::open();
+            let replayed = copy.open_document(&replayed).unwrap();
+            assert_eq!(copy.section_default_tab_spacing(replayed, 0), Ok(goal));
+            assert_eq!(copy.section_default_tab_spacing(replayed, 1), Ok(neighbor));
+            assert_eq!(copy.page_layout(replayed, 0..2).unwrap().pages[1], original_layout.pages[1]);
+            assert_eq!(copy.paragraph_tabs(replayed, other), editor.paragraph_tabs(original, other));
+            for paragraph in [first, other] {
+                assert_eq!(copy.paragraph(replayed, paragraph), editor.paragraph(original, paragraph));
+            }
+            let mismatch_source = copy.open_document(&bytes).unwrap();
+            let mismatch = copy.set_section_default_tab_spacing(mismatch_source, 0, PageLength(before.2.0 + 10)).unwrap();
+            let mismatch = copy.encode_document(mismatch, format).unwrap();
+            assert_eq!(recording.replay(&mismatch, format, &Default::default()),
+                Err(jueony_editor_native::macro_replay::ReplayError::ChangedSectionTabs));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
             let output = scratch.path().join(format!("tabs-approved.{ext}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let reopened = editor.open_file(output).unwrap();

@@ -110,6 +110,23 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TableSpanEdit, TextPosition};
     use std::fs;
 
+    fn column_paragraph_ids(bytes: &[u8]) -> std::collections::BTreeMap<(u16, u16), u32> {
+        use std::io::{Cursor, Read};
+        let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut section = String::new();
+        input.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        xml.descendants().filter(|node| node.has_tag_name("tc")).map(|cell| {
+            let address = cell.children().find(|node| node.has_tag_name("cellAddr")).unwrap();
+            let row = address.attribute("rowAddr").unwrap().parse().unwrap();
+            let col = address.attribute("colAddr").unwrap().parse().unwrap();
+            let mut paragraphs = cell.descendants().filter(|node| node.has_tag_name("p"));
+            let id = paragraphs.next().unwrap().attribute("id").unwrap().parse().unwrap();
+            assert!(paragraphs.next().is_none());
+            ((row, col), id)
+        }).collect()
+    }
+
     window_tabs_test::on_worker_desktop("native_n007_hwp_disjoint_column_manual_menu", || {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -141,7 +158,7 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
         let binary = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let click = |column, merged| window_tabs_test::click_table_cell(&window, 0, column, merged);
-        for (name, bytes) in [("unsupported.hwpx", &xml), ("protected.hwp", &protected)] {
+        for (name, bytes) in [("protected.hwp", &protected)] {
             let path = folder.path().join(name);
             fs::write(&path, bytes).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -153,58 +170,112 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
             assert_eq!(stamp(), before, "{name}");
             assert_eq!(&fs::read(path).unwrap(), bytes);
         }
-
-        let source = folder.path().join("original.hwp");
-        fs::write(&source, &binary).unwrap();
-        assert!(state.create_document_tab(owner, Some(source.clone())));
-        let original = stamp();
-        let original_page = state.preview.borrow().page().unwrap().clone();
-        click(1, false);
-        menu(owner, MenuCommand::InsertColumnLeft);
-        assert_eq!(stamp().revision, original.revision + 1);
-        let added_page = state.preview.borrow().page().unwrap().clone();
-        assert_eq!(added_page.merged_cells, original_page.merged_cells);
-        assert_eq!(added_page.table_cells.len(), 4);
-        let added_file = folder.path().join("added.hwp");
-        state.preview.borrow_mut().save_new_file(added_file.clone()).unwrap();
-        let added_bytes = fs::read(&added_file).unwrap();
-        let saved = editor.open_file(added_file.clone()).unwrap();
-        assert_eq!(editor.cell_paragraph(saved, cell(0, 1)), Ok(""));
-        assert_eq!(editor.cell_paragraph(saved, cell(1, 1)), Ok(""));
-        assert_eq!(editor.cell_paragraph(saved, cell(0, 2)), Ok("위"));
-        assert_eq!(editor.cell_paragraph(saved, cell(1, 2)), Ok("아래"));
-        assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], added_page);
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        let undone = stamp();
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(stamp(), undone);
-
-        // Open the actual saved bytes in a separate tab before reverse deletion.
-        let reopened_path = folder.path().join("reopened.hwp");
-        fs::write(&reopened_path, &added_bytes).unwrap();
-        assert!(state.create_document_tab(owner, Some(reopened_path.clone())));
-        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
-        let reopened = stamp();
-        for (column, merged) in [(0, true), (2, false)] {
-            click(column, merged);
-            menu(owner, MenuCommand::DeleteTableColumn);
-            assert_eq!(stamp(), reopened);
+        // A converted HWPX package numbers its paragraphs again on every save. Its merged column
+        // insertion falls back to the verified grid edit, proved by its own HWPX save.
+        {
+            let path = folder.path().join("hwp5-origin.hwpx");
+            fs::write(&path, &xml).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let original_page = state.preview.borrow().page().unwrap().clone();
+            click(1, false);
+            let before = stamp();
+            menu(owner, MenuCommand::InsertColumnLeft);
+            assert_eq!(stamp().revision, before.revision + 1, "hwp5-origin.hwpx: {:?}", state.preview.borrow().notice());
+            assert_eq!(state.preview.borrow().page().unwrap().merged_cells.len(), original_page.merged_cells.len());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            assert_eq!(fs::read(path).unwrap(), xml);
         }
-        click(1, false);
-        menu(owner, MenuCommand::DeleteTableColumn);
-        assert_eq!(stamp().revision, reopened.revision + 1);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
-        let undone = stamp();
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(stamp(), undone);
-        menu(owner, MenuCommand::Redo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        assert_eq!(fs::read(reopened_path).unwrap(), added_bytes);
-        assert_eq!(fs::read(added_file).unwrap(), added_bytes);
-        assert_eq!(fs::read(source).unwrap(), binary);
+
+        let ordinary = {
+            let mut input = zip::ZipArchive::new(std::io::Cursor::new(&xml)).unwrap();
+            let marker = "META-INF/rhwp-hwp5-origin";
+            assert!(input.by_name(marker).is_ok());
+            let mut output = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for index in 0..input.len() {
+                let entry = input.by_index(index).unwrap();
+                if entry.name() != marker { output.raw_copy_file(entry).unwrap(); }
+            }
+            output.finish().unwrap().into_inner()
+        };
+        for (ext, bytes) in [("hwp", &binary), ("hwpx", &ordinary)] {
+            let source = folder.path().join(format!("original.{ext}"));
+            fs::write(&source, bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(source.clone())));
+            let original = stamp();
+            let original_page = state.preview.borrow().page().unwrap().clone();
+            click(1, false);
+            menu(owner, MenuCommand::InsertColumnLeft);
+            assert_eq!(stamp().revision, original.revision + 1, "{ext}: {:?}; direct insertion: {:?}; source cell IDs: {:?}",
+                state.preview.borrow().notice(), {
+                    let probe = editor.open_document(bytes).unwrap();
+                    editor.insert_table_column(probe, table, 1, jueony_editor_native::TableColumnSide::Left).err()
+                }, (ext == "hwpx").then(|| column_paragraph_ids(bytes)));
+            let added_page = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(added_page.merged_cells, original_page.merged_cells);
+            assert_eq!(added_page.table_cells.len(), 4);
+            let added_file = folder.path().join(format!("added.{ext}"));
+            state.preview.borrow_mut().save_new_file(added_file.clone()).unwrap();
+            let added_bytes = fs::read(&added_file).unwrap();
+            let saved = editor.open_file(added_file.clone()).unwrap();
+            assert_eq!(editor.cell_paragraph(saved, cell(0, 1)), Ok(""));
+            assert_eq!(editor.cell_paragraph(saved, cell(1, 1)), Ok(""));
+            assert_eq!(editor.cell_paragraph(saved, cell(0, 2)), Ok("위"));
+            assert_eq!(editor.cell_paragraph(saved, cell(1, 2)), Ok("아래"));
+            assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], added_page);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+
+            // Open the actual saved bytes in a separate tab before reverse deletion.
+            let reopened_path = folder.path().join(format!("reopened.{ext}"));
+            fs::write(&reopened_path, &added_bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(reopened_path.clone())));
+            assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+            let reopened = stamp();
+            for (column, merged) in [(0, true), (2, false)] {
+                click(column, merged);
+                menu(owner, MenuCommand::DeleteTableColumn);
+                assert_eq!(stamp(), reopened);
+            }
+            click(1, false);
+            menu(owner, MenuCommand::DeleteTableColumn);
+            assert_eq!(stamp().revision, reopened.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            menu(owner, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            let restored_file = folder.path().join(format!("restored.{ext}"));
+            state.preview.borrow_mut().save_new_file(restored_file.clone()).unwrap();
+            let restored = editor.open_file(restored_file.clone()).unwrap();
+            assert_eq!(editor.page_layout(restored, 0..1).unwrap().pages[0], original_page);
+            assert_eq!(editor.cell_paragraph(restored, cell(0, 1)), Ok("위"));
+            assert_eq!(editor.cell_paragraph(restored, cell(1, 1)), Ok("아래"));
+            if ext == "hwpx" {
+                let source_ids = column_paragraph_ids(bytes);
+                let added_ids = column_paragraph_ids(&added_bytes);
+                assert_eq!(source_ids.len(), 3);
+                assert_eq!(added_ids.len(), 5);
+                for ((row, column), id) in &source_ids {
+                    let moved = if *column == 1 { 2 } else { 0 };
+                    assert_eq!(added_ids[&(*row, moved)], *id);
+                }
+                let old_ids: std::collections::HashSet<_> = source_ids.values().collect();
+                let new = [added_ids[&(0, 1)], added_ids[&(1, 1)]];
+                assert_ne!(new[0], new[1]);
+                assert!(new.iter().all(|id| !old_ids.contains(id)));
+                assert_eq!(column_paragraph_ids(&fs::read(restored_file).unwrap()), source_ids);
+            }
+            assert_eq!(fs::read(reopened_path).unwrap(), added_bytes);
+            assert_eq!(fs::read(added_file).unwrap(), added_bytes);
+            assert_eq!(&fs::read(source).unwrap(), bytes);
+        }
         FIXTURE.take();
     });
 }
@@ -489,6 +560,316 @@ fn native_openai_a036_simple_column_menu() {
                 println!("{ext}/{case}: original and Undo preserved");
             }
             assert!(std::fs::read(path).unwrap() == original);
+        }
+        FIXTURE.take();
+    });
+}
+
+/// N007: AI column insertion and blank-column deletion beside a merged title, in both formats.
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn native_openai_n007_merged_title_column_insert_and_delete() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+    window_tabs_test::on_worker_desktop("native_openai_n007_merged_title_column_insert_and_delete", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let made = editor.insert_table_with_width(blank, TextPosition {
+            paragraph: Paragraph { section: 0, index: 0 }, byte: 0,
+        }, 3, 3, PageLength(27_000)).unwrap();
+        let table = made.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut version = made.version;
+        for (row, height) in [(0, 2400), (1, 2600), (2, 2800)] {
+            let (width, _) = editor.table_cell_size(version, cell(row, 0)).unwrap();
+            version = editor.set_table_cell_size(version, cell(row, 0), (width, PageLength(height))).unwrap();
+        }
+        for (address, replacement) in [(cell(0, 0), "제목🙂"), (cell(1, 0), "가"), (cell(1, 1), "나"), (cell(1, 2), "다"),
+            (cell(2, 0), "라"), (cell(2, 1), "마"), (cell(2, 2), "바")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let merged = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 2) }).unwrap();
+        let run = |command: MenuCommand, tool: &str, prompt: &str, title: &str| {
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[{
+                "type":"function_call","status":"completed","call_id":"merged_title","name":tool,
+                "arguments":json!({"slot":0}).to_string()
+            }]})).unwrap();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(hwnd, command));
+            set_institutional_policy_fixture(None);
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], prompt);
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), 127); }
+            assert!(REVIEW_ACTION.take().is_none());
+            assert_eq!(OBSERVED.take().unwrap()[0], title);
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(merged, format).unwrap();
+            let source = scratch.path().join(format!("merged-title.{ext}"));
+            std::fs::write(&source, &original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = stamp();
+            let baseline = state.preview.borrow().page().unwrap().clone();
+
+            window_tabs_test::click_table_cell(&window, 1, 1, false);
+            run(MenuCommand::ModelInsertSimpleColumn, TOOL, PROMPT, "AI 빈 열 추가 확인");
+            assert_eq!(stamp().revision, before.revision + 1, "{ext}");
+            let widened = state.preview.borrow().page().unwrap().clone();
+            let title = |page: &jueony_editor_native::DocumentPage| {
+                let [owner] = page.merged_cells.as_slice() else { panic!("{ext}: one merged title") };
+                (owner.row, owner.column, owner.bounds.width)
+            };
+            let (row, column, width) = title(&widened);
+            assert_eq!((row, column), (0, 0), "{ext}");
+            assert!(width > title(&baseline).2 + 1.0, "{ext}: the title widened");
+            let copy = scratch.path().join(format!("widened.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let saved = editor.open_file(copy).unwrap();
+            let saved_table = editor.tables(saved, Paragraph { section: 0, index: 0 }).unwrap()[0];
+            for (row, column, value) in [(1, 1, "나"), (1, 2, ""), (1, 3, "다"), (2, 1, "마"), (2, 2, ""), (2, 3, "바")] {
+                let address = CellParagraph { table: saved_table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(saved, address), Ok(value), "{ext} {row},{column}");
+            }
+
+            window_tabs_test::click_table_cell(&window, 1, 2, false);
+            run(MenuCommand::ModelDeleteEmptyColumn, "delete_empty_table_column",
+                "로컬에서 지정한 빈 열 삭제를 제안하세요.", "AI 빈 열 삭제 확인");
+            assert_eq!(stamp().revision, before.revision + 2, "{ext}");
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline, "{ext}");
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &widened, "{ext}");
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline, "{ext}");
+            assert_eq!(std::fs::read(source).unwrap(), original, "{ext}");
+        }
+        FIXTURE.take();
+    });
+}
+
+/// N010: the Agent proposes the locally prepared fixed-value fill of a selected row, in both formats.
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn native_openai_n010_copy_fill_applies_the_reviewed_values_in_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, Paragraph, ReplaceCellText, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F5, VK_RIGHT};
+    window_tabs_test::on_worker_desktop("native_openai_n010_copy_fill_applies_the_reviewed_values_in_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+        let table = editor.tables(version, anchor).unwrap()[0];
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for (address, replacement) in [(cell(0, 0), "결재"), (cell(1, 2), "보존")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(version, format).unwrap();
+            let source = scratch.path().join(format!("copy-fill.{ext}"));
+            std::fs::write(&source, &original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let count = || state.preview.borrow().page().unwrap().text.iter().filter(|run| run.text == "결재").count();
+            let before = stamp();
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+                window_tabs_test::shortcut(state, hwnd, key.0, false, false);
+            }
+            for apply in [false, true] {
+                let payload = serde_json::to_vec(&json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"copy_fill","name":"fill_table_copies",
+                    "arguments":json!({"slot":0}).to_string()
+                }]})).unwrap();
+                let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
+                OPENAI_WIRE.set(Some(port));
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                    || menu(hwnd, MenuCommand::ModelCopyFill));
+                set_institutional_policy_fixture(None);
+                let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                assert_eq!(sent["input"], jueony_editor_native::model_runtime::OpenAiResponses::COPY_FILL_PROMPT);
+                assert_eq!(sent["tools"][0]["name"], "fill_table_copies");
+                // The seed text stays on the computer.
+                assert!(!sent.to_string().contains("결재"));
+                server.join().unwrap();
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+                unsafe { let _ = KillTimer(Some(hwnd), 127); }
+                assert!(REVIEW_ACTION.take().is_none());
+                let [_, old, new] = OBSERVED.take().unwrap();
+                assert!(old.contains("같은 값 복사") && old.contains("(빈 셀)"), "{ext}: {old}");
+                assert!(new.contains("1행 3열 · 결재"), "{ext}: {new}");
+                let mut msg = MSG::default();
+                if unsafe { PeekMessageW(&mut msg, Some(hwnd), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&msg); }
+                }
+                assert_eq!(stamp().revision, before.revision + u64::from(apply), "{ext}");
+                assert_eq!(count(), if apply { 3 } else { 1 }, "{ext}");
+            }
+            let copy = scratch.path().join(format!("copied.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let saved = editor.open_file(copy).unwrap();
+            let saved_table = editor.tables(saved, anchor).unwrap()[0];
+            for (row, column, value) in [(0, 1, "결재"), (0, 2, "결재"), (1, 2, "보존")] {
+                let address = CellParagraph { table: saved_table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(saved, address), Ok(value), "{ext} {row},{column}");
+            }
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(count(), 1, "{ext}");
+            assert_eq!(std::fs::read(source).unwrap(), original, "{ext}");
+        }
+        FIXTURE.take();
+    });
+}
+
+/// N010: the monthly Agent date fill below a merged title, in both formats.
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn native_openai_n010_month_fill_beside_a_merged_title_in_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_RIGHT};
+    window_tabs_test::on_worker_desktop("native_openai_n010_month_fill_beside_a_merged_title_in_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let made = editor.insert_table_with_width(blank, TextPosition { paragraph: anchor, byte: 0 }, 3, 3, PageLength(30_000)).unwrap();
+        let table = made.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut version = made.version;
+        for (row, height) in [(0, 2400), (1, 2600), (2, 2800)] {
+            let (width, _) = editor.table_cell_size(version, cell(row, 0)).unwrap();
+            version = editor.set_table_cell_size(version, cell(row, 0), (width, PageLength(height))).unwrap();
+        }
+        for (address, replacement) in [(cell(0, 0), "일정표"), (cell(1, 0), "2024.01.31"), (cell(2, 0), "2024.02.29")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let merged = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 2) }).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(merged, format).unwrap();
+            let source = scratch.path().join(format!("merged-dates.{ext}"));
+            std::fs::write(&source, &original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = stamp();
+            let baseline = state.preview.borrow().page().unwrap().clone();
+            window_tabs_test::click_table_cell(&window, 1, 0, false);
+            for key in [VK_F5, VK_RIGHT, VK_RIGHT, VK_DOWN] {
+                window_tabs_test::shortcut(state, hwnd, key.0, false, false);
+            }
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[{
+                "type":"function_call","status":"completed","call_id":"merged_dates","name":"fill_month_dates",
+                "arguments":json!({"slot":0}).to_string()
+            }]})).unwrap();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                || menu(hwnd, MenuCommand::ModelMonthFill));
+            set_institutional_policy_fixture(None);
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], jueony_editor_native::model_runtime::OpenAiResponses::MONTH_FILL_PROMPT);
+            assert!(!sent.to_string().contains("2024"));
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), 127); }
+            assert!(REVIEW_ACTION.take().is_none());
+            let [_, _, new] = OBSERVED.take().unwrap();
+            assert!(new.contains("2024.03.31") && new.contains("2024.04.29"), "{ext}: {new}");
+            let mut msg = MSG::default();
+            if unsafe { PeekMessageW(&mut msg, Some(hwnd), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&msg); }
+            }
+            assert_eq!(stamp().revision, before.revision + 1, "{ext}");
+            let filled = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(filled.merged_cells, baseline.merged_cells, "{ext}: the merged title keeps its place");
+            let copy = scratch.path().join(format!("merged-dates-filled.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let saved = editor.open_file(copy).unwrap();
+            let saved_table = editor.tables(saved, anchor).unwrap()[0];
+            for (row, column, value) in [(1, 1, "2024.02.29"), (1, 2, "2024.03.31"), (2, 1, "2024.03.29"), (2, 2, "2024.04.29")] {
+                let address = CellParagraph { table: saved_table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(saved, address), Ok(value), "{ext} {row},{column}");
+            }
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline, "{ext}");
+            assert_eq!(std::fs::read(source).unwrap(), original, "{ext}");
         }
         FIXTURE.take();
     });

@@ -95,6 +95,34 @@ impl ViewPreferencesStore {
         self.save_representative_fonts_with_kind(expected, fonts, kinds)
     }
 
+    /// Moves a representative font file that no version can read aside to
+    /// `representative-fonts.json.damaged-<sha256 prefix>`, keeping its
+    /// bytes, so a new choice can be saved. A readable file and one of a newer
+    /// schema stay in place. Returns where the damaged file went.
+    pub fn set_aside_damaged_representative_fonts(&self) -> Result<Option<PathBuf>, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let _directory = checked_directory(&self.directory)?;
+        let _lock = lock_writers(&self.directory.join("representative-fonts.lock"))?;
+        let target = self.directory.join(FILE);
+        // Files above this bound are left for the user rather than judged.
+        let Some(bytes) = snapshot_bytes(&target, 1024 * 1024)? else { return Ok(None) };
+        if bytes.len() as u64 <= MAX_BYTES && matches!(decode(&bytes), Ok(_) | Err(ViewPreferencesError::UnsupportedSchema(_))) {
+            return Ok(None);
+        }
+        let digest = Sha256::digest(&bytes);
+        let tag: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        let aside = self.directory.join(format!("{FILE}.damaged-{tag}"));
+        if aside.exists() {
+            // The same damaged bytes are already kept.
+            std::fs::remove_file(&target)?;
+        } else {
+            std::fs::rename(&target, &aside)?;
+        }
+        Ok(Some(aside))
+    }
+
     fn save_representative_fonts_with_kind(
         &self, expected: Option<&RepresentativeFontSnapshot>, fonts: RepresentativeFonts,
         confirmed_ttf: Option<[bool; 7]>,
@@ -319,3 +347,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), committed);
     }
 }
+
+#[cfg(test)]
+#[path = "view_preferences_representative_fonts_g116_tests.rs"]
+mod g116_tests;

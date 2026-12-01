@@ -34,6 +34,9 @@ use zeroize::Zeroizing;
 #[path = "chat_model_win32_test.rs"]
 pub(crate) mod chat_model_win32_test;
 
+#[path = "model_dialog_change_outline.rs"]
+mod change_outline;
+
 const MODEL: u16 = 100;
 pub(crate) const KEY: u16 = 101;
 const PROMPT: u16 = 102;
@@ -45,6 +48,7 @@ const REVIEW_DESTINATION: u16 = 107;
 const EDIT_BEFORE: u16 = 108;
 const EDIT_AFTER: u16 = 109;
 const COMPARISON_TARGET: u16 = 110;
+const RESTORE_COMPARED_VERSION: u16 = 1605;
 const LOCAL_PORT: u16 = 111;
 pub(crate) const PASSWORD_CONFIRMATION: u16 = 112;
 pub(crate) const COPY_PASSWORD: u16 = 113;
@@ -185,6 +189,14 @@ pub(crate) fn collect_updated_password(
     collect_password_pair(owner, "보호 원본 새 암호", &UPDATED_PASSWORD_CONTROLS)
 }
 
+/// R05: the password for saving the open plain original as a protected original in place. It is
+/// the password pair dialog of the protected copy, with the original's labels.
+pub(crate) fn collect_original_password(
+    owner: HWND,
+) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
+    collect_password_pair(owner, "원본에 암호 걸기", &ORIGINAL_PASSWORD_CONTROLS)
+}
+
 fn collect_password_pair(
     owner: HWND, title: &str, controls: &[Control],
 ) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
@@ -284,8 +296,20 @@ pub(crate) fn confirm_scoped_model_request(
 pub(crate) fn confirm_agent_edit(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    let state = text_change_review(before, after, true)?;
-    run_dialog(owner, &state, "AI 본문 변경 확인", 272, &DOCUMENT_CHANGE_CONTROLS)
+    confirm_structured_agent_edit(owner, crate::review_structure::StructureSource::Derived(None), before, after)
+}
+
+/// The same approval for a caller that knows the changed structure: its kind or its typed units.
+pub(crate) fn confirm_structured_agent_edit(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 본문 변경 확인", before, after, &DOCUMENT_CHANGE_CONTROLS, source)
+}
+
+pub(crate) fn confirm_next_style(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "다음 문단 스타일 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
 pub(crate) fn confirm_style_alignment(
@@ -294,52 +318,84 @@ pub(crate) fn confirm_style_alignment(
     confirm_text_change(owner, "문단 스타일 정의 정렬 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_portable_style_import(
+    owner: HWND, summary: &str, definitions: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "JSON 스타일 가져오기 확인", summary, definitions, &AGENT_EDIT_CONTROLS)
+}
+
+pub(crate) fn confirm_gallery_style_import(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "기관 스타일 가져오기 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_style_rename(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "문단 스타일 이름 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
-pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 행 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_simple_row(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str, local: bool,
+) -> Result<bool, ModelDialogError> {
+    let title = if local { "표에 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion) -> Result<bool, ModelDialogError> {
+pub(crate) fn confirm_agent_empty_row_delete(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+    kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool,
+) -> Result<bool, ModelDialogError> {
     use crate::agent_review::agent_empty_row_delete::RowDeletion;
     let title = match kind {
         RowDeletion::Empty => "AI 빈 행 삭제 확인",
         RowDeletion::RepeatedBody => "AI 반복 제목 표 첫 본문 행 삭제 확인",
+        RowDeletion::VerticalMerge if local => "세로 병합 표 가운데 빈 행 삭제 확인",
         RowDeletion::VerticalMerge => "AI 세로 병합 표 가운데 빈 행 삭제 확인",
         RowDeletion::FirstTitle => "AI 반복 제목 표 첫 빈 제목 행 삭제 확인",
+        RowDeletion::LastTitle if local => "마지막 빈 반복 제목 행 삭제 확인",
         RowDeletion::LastTitle => "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인",
     };
-    confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_empty_column_delete(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_simple_column(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_cell_width(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_row_height(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_row_height(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_cell_padding(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn inspect_agent_candidate(
-    owner: HWND, index: usize, total: usize, before: &str, after: &str,
+    owner: HWND, index: usize, total: usize, source: impl Into<crate::review_structure::StructureSource>,
+    before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, &format!("AI 본문 후보 검토 {index}/{total}"), before, after, &AGENT_CANDIDATE_CONTROLS)
+    change_outline::confirm(owner, &format!("AI 본문 후보 검토 {index}/{total}"), before, after,
+        &AGENT_CANDIDATE_CONTROLS, source)
 }
 
 pub(crate) fn confirm_macro_edit(
@@ -359,6 +415,19 @@ pub(crate) fn confirm_cell_macro_edit(
 pub(crate) fn confirm_section_line_numbers_macro(
     owner: HWND, section: usize, before: jueony_editor_native::SectionLineNumbers, after: jueony_editor_native::SectionLineNumbers,
 ) -> Result<bool, ModelDialogError> {
+    confirm_section_line_numbers_target(owner, section, section, before, after)
+}
+
+pub(crate) fn confirm_manual_section_line_numbers(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "본문 줄 번호 변경 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
+pub(crate) fn confirm_section_line_numbers_target(
+    owner: HWND, recorded: usize, section: usize, before: jueony_editor_native::SectionLineNumbers,
+    after: jueony_editor_native::SectionLineNumbers,
+) -> Result<bool, ModelDialogError> {
     let describe = |settings: jueony_editor_native::SectionLineNumbers| {
         let visible = if settings.enabled { "표시" } else { "숨김" };
         let restart = match settings.restart {
@@ -368,7 +437,13 @@ pub(crate) fn confirm_section_line_numbers_macro(
         format!("구역 {} · 줄 번호 {visible}\n{restart}마다 다시 시작 · 시작 {} · 주기 {} · 거리 {} HWPUNIT",
             section + 1, settings.start, settings.interval, settings.distance)
     };
-    confirm_text_change(owner, "구역 줄 번호 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+    let before = describe(before);
+    let after = describe(after);
+    if recorded == section {
+        return confirm_text_change(owner, "구역 줄 번호 기록 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n선택한 {before}", recorded.saturating_add(1));
+    confirm_text_change(owner, "다른 구역에 줄 번호 기록 적용 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_fixed_columns_macro(
@@ -411,6 +486,12 @@ pub(crate) fn confirm_section_tabs_remap(
 pub(crate) fn confirm_section_macro_edit(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange,
 ) -> Result<bool, ModelDialogError> {
+    confirm_section_macro_target(owner, review, review.section)
+}
+
+pub(crate) fn confirm_section_macro_target(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange, recorded: usize,
+) -> Result<bool, ModelDialogError> {
     let describe = |setup: jueony_editor_native::SectionPageSetup| {
         let direction = match setup.orientation {
             jueony_editor_native::PageOrientation::Portrait => "세로",
@@ -424,11 +505,78 @@ pub(crate) fn confirm_section_macro_edit(
             margins.header.0, margins.footer.0, margins.gutter.0,
         )
     };
-    confirm_text_change(owner, "구역 용지 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+    let before = describe(review.before);
+    let after = describe(review.after);
+    if recorded == review.section {
+        return confirm_text_change(owner, "구역 용지 기록 확인", &before, &after, &MACRO_EDIT_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n적용할 {before}", recorded.saturating_add(1));
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "기록한 구역과 현재 선택 구역의 용지";
+    controls[3].text = "현재 선택 구역에 적용할 용지";
+    controls[5].text = "선택 구역에 적용";
+    confirm_text_change(owner, "다른 구역에 용지 기록 적용 확인", &before, &after, &controls)
 }
 
 pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub(crate) enum RegisteredFormAction {
+    SaveCopy = 1601,
+    OpenTab = 1602,
+    Relink = 1603,
+    Detach = 1604,
+    ViewOriginal = 1606,
+}
+
+pub(crate) fn choose_registered_form_action(owner: HWND) -> Result<Option<RegisteredFormAction>, ModelDialogError> {
+    use RegisteredFormAction::*;
+    let controls = [
+        control(CANCEL, BUTTON, [286, 49, 80, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+        control(ViewOriginal as u16, BUTTON, [12, 49, 130, 17], WS_TABSTOP.0, "등록 원본 읽기 전용으로 열기"),
+        control(SaveCopy as u16, BUTTON, [12, 19, 80, 17], WS_TABSTOP.0, "사본 저장"),
+        control(OpenTab as u16, BUTTON, [98, 19, 86, 17], WS_TABSTOP.0, "새 탭에서 열기"),
+        control(Relink as u16, BUTTON, [190, 19, 86, 17], WS_TABSTOP.0, "양식 변경"),
+        control(Detach as u16, BUTTON, [282, 19, 84, 17], WS_TABSTOP.0, "연결 해제"),
+    ];
+    let template = native_template("등록 양식 관리", 76, &controls);
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(native_error)?;
+    let result = unsafe { DialogBoxIndirectParamW(
+        Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+        Some(registered_form_action_proc), LPARAM(0),
+    ) };
+    match result {
+        -1 => Err(native_error(Error::from_thread())),
+        id if id == CANCEL as isize => Ok(None),
+        id if id == SaveCopy as isize => Ok(Some(SaveCopy)),
+        id if id == OpenTab as isize => Ok(Some(OpenTab)),
+        id if id == Relink as isize => Ok(Some(Relink)),
+        id if id == Detach as isize => Ok(Some(Detach)),
+        id if id == ViewOriginal as isize => Ok(Some(ViewOriginal)),
+        _ => Err(ModelDialogError::TextUnavailable),
+    }
+}
+
+unsafe extern "system" fn registered_form_action_proc(window: HWND, message: u32, word: WPARAM, _: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        return 1;
+    }
+    if message == WM_CLOSE {
+        finish_dialog(window, CANCEL as isize);
+        return 1;
+    }
+    let id = word.0 as u16;
+    if message == WM_COMMAND && word.0 >> 16 == 0
+        && (id == CANCEL || id == RegisteredFormAction::ViewOriginal as u16
+            || (RegisteredFormAction::SaveCopy as u16..=RegisteredFormAction::Detach as u16).contains(&id))
+    {
+        finish_dialog(window, id as isize);
+        return 1;
+    }
+    0
 }
 
 pub(crate) fn confirm_local_template_binding(
@@ -454,10 +602,13 @@ pub(crate) fn confirm_common_snippet_import(owner: HWND, before: &str, after: &s
 }
 
 pub(crate) fn confirm_template_copy(
-    owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str,
+    owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str, open_tab: bool,
 ) -> Result<bool, ModelDialogError> {
     let mut controls = MACRO_EDIT_CONTROLS;
     controls[1].text = "업무 정의, 원본 파일 및 찾을 문구";
+    if open_tab {
+        controls[5].text = "새 탭에서 열기";
+    }
     let before = template_copy_heading(definition, &source.to_string_lossy(), before);
     confirm_text_change(owner, "업무 양식 사본 확인", &before, after, &controls)
 }
@@ -469,6 +620,19 @@ pub(crate) fn confirm_body_form_copy(
     controls[1].text = "양식 파일 및 입력 전 본문";
     let before = format!("원본 파일: {}\r\n\r\n{before}", display_single_line(&source.to_string_lossy()));
     confirm_text_change(owner, "기관 양식 항목 확인", &before, after, &controls)
+}
+
+pub(crate) const BUSINESS_TEMPLATE_REVIEW_TITLE: &str = "기관 양식 업무 템플릿 검토";
+
+/// Shows a template's value table and form checks beside the text the copy will contain.
+pub(crate) fn confirm_business_template_copy(
+    owner: HWND, summary: &str, filled: &str, open_tab: bool,
+) -> Result<bool, ModelDialogError> {
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "템플릿 · 입력 항목 · 양식 검사 · 입력 전 양식";
+    controls[3].text = "사본에 저장될 본문";
+    controls[5].text = if open_tab { "새 탭에서 열기" } else { "사본 저장" };
+    confirm_text_change(owner, BUSINESS_TEMPLATE_REVIEW_TITLE, summary, filled, &controls)
 }
 
 fn template_copy_heading(definition: &str, source: &str, before: &str) -> String {
@@ -530,12 +694,24 @@ pub(crate) fn confirm_legacy_new_document(
 pub(crate) fn confirm_background_macro(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange,
 ) -> Result<bool, ModelDialogError> {
+    confirm_background_macro_target(owner, review, review.section)
+}
+
+pub(crate) fn confirm_background_macro_target(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange, recorded: usize,
+) -> Result<bool, ModelDialogError> {
     let describe = |color: Option<[u8; 3]>| {
         let color = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
             .unwrap_or_else(|| "배경 없음".into());
         format!("구역 {} · 모든 쪽\n{color}", review.section.saturating_add(1))
     };
-    confirm_text_change(owner, "구역 단색 배경 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+    let before = describe(review.before);
+    let after = describe(review.after);
+    if recorded == review.section {
+        return confirm_text_change(owner, "구역 단색 배경 기록 확인", &before, &after, &MACRO_EDIT_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n선택한 {before}", recorded.saturating_add(1));
+    confirm_text_change(owner, "다른 구역에 단색 배경 기록 적용 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bool, ModelDialogError> {
@@ -546,6 +722,10 @@ pub(crate) fn confirm_manual_macro_model(owner: HWND, before: &str, after: &str)
     confirm_text_change(owner, "AI 응답 기록 재생 승인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_recipe_extension_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "구역·쪽·표·개체 반복 작업 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "문단 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
@@ -553,8 +733,9 @@ pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -
 #[allow(dead_code)] // Used by the internal Agent review until its caller is registered.
 pub(crate) fn confirm_agent_master_line(owner: HWND, comparison: (Option<&str>, Option<&str>)) -> Result<bool, ModelDialogError> {
     let title = if comparison.1.is_none() { "바탕쪽 텍스트 삭제 확인" } else { "바탕쪽 텍스트 변경 확인" };
-    confirm_text_change(owner, title, comparison.0.unwrap_or("바탕쪽 없음"),
-        comparison.1.unwrap_or("바탕쪽 없음"), &POSITION_AND_ROW_BREAK_CONTROLS)
+    change_outline::confirm(owner, title, comparison.0.unwrap_or("바탕쪽 없음"),
+        comparison.1.unwrap_or("바탕쪽 없음"), &POSITION_AND_ROW_BREAK_CONTROLS,
+        Some(crate::review_structure::StructureKind::MasterPage))
 }
 
 pub(crate) fn confirm_master_position_macro(
@@ -631,7 +812,7 @@ pub(crate) fn choose_review_bundle_attachment(
     let body = review_bundle_filename(bundle.document_name());
     let labels: Vec<_> = attachments.iter().map(|(_, name)| review_bundle_filename(name)).collect();
     let targets: Vec<_> = labels.iter().map(String::as_str).collect();
-    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets });
+    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets, saved: false, restorable: false });
     if !run_dialog(owner, &state, "검토 묶음 붙임 선택", 222, &REVIEW_BUNDLE_ATTACHMENT_CONTROLS)? {
         return Ok(None);
     }
@@ -823,6 +1004,13 @@ pub(crate) fn confirm_local_form_suggestions(
         "선택한 빈 서술형 항목 이름과 작성 메모만 보냅니다. 양식 원문과 수동 입력값은 전송하지 않습니다.")
 }
 
+pub(crate) fn confirm_local_body_read(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    confirm_local_observation(owner, selection, prompt, "선택 본문 로컬 전송 확인", "전송할 선택 본문",
+        "승인한 선택 본문만 보냅니다. 요약은 문서를 바꾸지 않습니다.")
+}
+
 fn confirm_local_observation(
     owner: HWND, selection: &ModelSelection, prompt: &str, title: &str,
     prompt_label: &'static str, scope: &str,
@@ -849,6 +1037,10 @@ pub(crate) fn confirm_synthetic_connection(owner: HWND) -> Result<bool, ModelDia
         "Allow one browser stub invocation?", &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_local_merged_field_text(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "병합 셀의 누름틀 밖 문구 교체 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {
@@ -868,15 +1060,19 @@ fn text_change_review<'a>(
 }
 
 pub(crate) fn show_document_comparison(
-    owner: HWND, before: &str, after: &str, targets: &[&str],
-) -> Result<Option<usize>, ModelDialogError> {
-    show_comparison(owner, before, after, targets, false)
+    owner: HWND, before: &str, after: &str, targets: &[&str], restorable: bool,
+) -> Result<(Option<usize>, SavedComparisonAction), ModelDialogError> {
+    show_comparison(owner, before, after, targets, false, restorable)
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SavedComparisonAction { Close, Swap, RestoreCompared }
 
 pub(crate) fn show_saved_document_comparison(
     owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
-) -> Result<(), ModelDialogError> {
-    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true).map(|_| ())
+) -> Result<SavedComparisonAction, ModelDialogError> {
+    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true, true)
+        .map(|(_, action)| action)
 }
 
 pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
@@ -884,7 +1080,7 @@ pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
     format!("{name}\r\n\r\n{text}")
 }
 
-fn display_single_line(text: &str) -> String {
+pub(crate) fn display_single_line(text: &str) -> String {
     text.chars().map(|ch| {
         if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
             '\u{fffd}'
@@ -895,18 +1091,19 @@ fn display_single_line(text: &str) -> String {
 }
 
 fn show_comparison(
-    owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool,
-) -> Result<Option<usize>, ModelDialogError> {
+    owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool, restorable: bool,
+) -> Result<(Option<usize>, SavedComparisonAction), ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let state = DialogState::new(Stage::Comparison { before, after, targets });
+    let state = DialogState::new(Stage::Comparison { before, after, targets, saved, restorable });
     let mut controls = COMPARISON_CONTROLS.to_vec();
     let title = if saved {
         controls[1].id = 111;
         controls[1].text = "기준 저장본 · 이 저장본의 위치";
         controls[3].id = 112;
         controls[3].text = "비교 저장본 · 이 저장본의 위치";
+        controls.push(control(ACTION, BUTTON, [187, 248, 105, 15], WS_TABSTOP.0, "기준·비교 바꾸기"));
         "두 저장본 비교"
     } else {
         "문서 본문·일반 표 비교"
@@ -915,8 +1112,19 @@ fn show_comparison(
         controls[0].geometry[1] = 330;
         controls.extend(COMPARISON_TARGET_CONTROLS);
     }
-    run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
-    Ok(state.comparison_target.get())
+    if restorable {
+        let y = if targets.is_empty() { 248 } else { 330 };
+        controls.push(control(RESTORE_COMPARED_VERSION, BUTTON, [67, y, 114, 15], WS_TABSTOP.0, "비교 저장본 복원…"));
+    }
+    let accepted = run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
+    let action = if state.restore_compared.get() {
+        SavedComparisonAction::RestoreCompared
+    } else if saved && accepted {
+        SavedComparisonAction::Swap
+    } else {
+        SavedComparisonAction::Close
+    };
+    Ok((state.comparison_target.get(), action))
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -967,7 +1175,7 @@ enum Stage<'a> {
     },
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
     AgentEdit { before: &'a str, after: &'a str, fit_work_area: bool },
-    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
+    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str], saved: bool, restorable: bool },
     Response { model: &'a str, text: &'a str },
     CopyPassword,
     OpenPassword,
@@ -981,6 +1189,9 @@ struct DialogState<'a> {
     request: RefCell<Option<Draft>>,
     local_selection: RefCell<Option<ModelSelection>>,
     comparison_target: Cell<Option<usize>>,
+    /// Document structures listed above the two panes of a change approval.
+    outline: Option<&'a crate::review_structure::ReviewStructure>,
+    restore_compared: Cell<bool>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
@@ -999,7 +1210,7 @@ struct PromptKeys {
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
+        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None), outline: None, restore_compared: Cell::new(false),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
             open_password: RefCell::new(None), protected_open_command: RefCell::new(None),
             protected_replacement: RefCell::new(None),
@@ -1136,6 +1347,7 @@ unsafe extern "system" fn dialog_proc(
                 }
                 Ok(())
             })
+            .and_then(|()| change_outline::initialize(window, state))
             .and_then(|()| install_prompt_keys(window, state))
             .and_then(|()| install_protected_page_paint(window, state)) {
             Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
@@ -1153,13 +1365,24 @@ unsafe extern "system" fn dialog_proc(
         clear_key(window);
         return 0;
     }
+    if message == WM_COMMAND && change_outline::select(window, word) {
+        return 1;
+    }
     if message != WM_COMMAND || word.0 >> 16 != 0
-        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY)
+        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY | RESTORE_COMPARED_VERSION)
     {
         return 0;
     }
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    if word.0 as u16 == RESTORE_COMPARED_VERSION {
+        if !matches!(state.stage, Stage::Comparison { restorable: true, .. }) {
+            return 0;
+        }
+        state.restore_compared.set(true);
+        finish_dialog(window, ACTION as isize);
+        return 1;
+    }
     if word.0 as u16 != ACTION {
         if !matches!(state.stage, Stage::OpenPassword) {
             return 0;
@@ -1205,6 +1428,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
+        Stage::Comparison { saved: true, .. } => {}
         Stage::Comparison { targets, .. } => {
             let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(COMPARISON_TARGET)) }) else { return 1 };
             let index = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0;
@@ -1792,6 +2016,13 @@ const UPDATED_PASSWORD_CONTROLS: [Control; 7] = {
     controls[1].text = "새 암호";
     controls[3].text = "새 암호 확인";
     controls[6].text = "변경";
+    controls
+};
+
+const ORIGINAL_PASSWORD_CONTROLS: [Control; 7] = {
+    let mut controls = COPY_PASSWORD_CONTROLS;
+    controls[1].text = "원본 암호";
+    controls[6].text = "암호 걸기";
     controls
 };
 

@@ -24,6 +24,13 @@ mod body_paste;
 pub(crate) mod cell_find;
 #[path = "nested_cell_find.rs"]
 pub(crate) mod nested_cell_find;
+#[path = "recipe_extension_edits.rs"]
+mod recipe_extension_edits;
+// N012: undoable character style definition edits.
+#[path = "character_style_definition.rs"]
+mod character_style_definition;
+#[path = "gallery_before_save.rs"]
+mod gallery_before_save;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -36,15 +43,39 @@ pub(crate) struct OpenDocument<D, C> {
     version: DocumentVersion,
     history: History<C>,
     #[cfg(windows)]
+    content_read_only: bool,
+    #[cfg(windows)]
     pub(crate) edit_policy: Option<(Option<std::path::PathBuf>, std::path::PathBuf)>,
 }
 
 impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
+    pub(crate) fn seal_content(&mut self) {
+        self.content_read_only = true;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn content_read_only(&self) -> bool {
+        self.content_read_only
+    }
+
+    #[cfg(windows)]
     pub(crate) fn hold_edit_policy(&self) -> Result<Option<crate::workspaces::WorkspaceEditHold>, DocumentError> {
+        if self.content_read_only { return Err(DocumentError::ProtectedDocument); }
         let Some((profile, path)) = &self.edit_policy else { return Ok(None) };
         let profile = profile.as_ref().ok_or(DocumentError::ProtectedDocument)?;
         crate::workspaces::hold_document_edit(profile, path).map_err(|_| DocumentError::ProtectedDocument)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn history_availability(&self) -> (bool, bool) {
+        if self.version.next().is_none() {
+            return (false, false);
+        }
+        (
+            self.history.target(Direction::Undo).is_some(),
+            self.history.target(Direction::Redo).is_some(),
+        )
     }
 
     pub(crate) fn document(&self) -> &D { &self.document }
@@ -64,6 +95,11 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    /// The injected engine, for contract queries that need no revision or history.
+    pub(crate) fn engine(&self) -> &E {
+        &self.engine
     }
 
     pub(crate) fn paragraph_tabs(
@@ -107,6 +143,26 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
         self.engine.paragraph_style_declarations(&document.document)
+    }
+
+    pub(crate) fn delete_unused_character_style(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(doc, |engine, doc| engine.delete_unused_character_style(doc, id))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn delete_unused_paragraph_style(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(doc, |engine, doc| engine.delete_unused_paragraph_style(doc, id))
+            .map(|(version, ())| version)
     }
 
     pub(crate) fn move_paragraph_style(
@@ -158,6 +214,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn rename_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.rename_character_style(document, id, name).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -186,6 +253,15 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn create_body_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, doc| engine.create_body_character_style(doc, range, name))
+    }
+
     pub(crate) fn create_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -198,12 +274,12 @@ impl<E: DocumentEngine> Editing<E> {
     #[cfg(windows)]
     pub(crate) fn import_portable_styles(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
-        styles: &rhwp_wrap::PortableStylePackage,
+        styles: &crate::model::PortableStyles, saved_format: Option<DocumentFormat>,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, doc| engine.import_portable_styles(doc, styles))
+        self.record_change(document, |engine, doc| engine.import_portable_styles(doc, styles, saved_format))
     }
 
     pub(crate) fn import_paragraph_style(
@@ -454,6 +530,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// A016: removes the solid background (`border` false) or the border (`border` true).
+    pub(crate) fn clear_paragraph_decoration(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, border: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            let changed = if border {
+                engine.clear_paragraph_solid_border(doc, paragraph)
+            } else {
+                engine.clear_paragraph_solid_background(doc, paragraph)
+            };
+            changed.map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }
@@ -502,6 +595,8 @@ impl<E: DocumentEngine> Editing<E> {
             version: DocumentVersion::initial(id),
             history: History::new(),
             #[cfg(windows)]
+            content_read_only: false,
+            #[cfg(windows)]
             edit_policy: None,
         })
     }
@@ -515,6 +610,8 @@ impl<E: DocumentEngine> Editing<E> {
             document: self.engine.open(bytes)?,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            #[cfg(windows)]
+            content_read_only: false,
             #[cfg(windows)]
             edit_policy: None,
         })
@@ -703,6 +800,42 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         let (version, caret) = self.record_change(document, |engine, document| engine.insert_page_break(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn can_insert_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_column_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_column_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_column_break(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn region_columns_at(
+        &self, document: &EngineDocument<E>, at: Paragraph,
+    ) -> Result<(u8, PageLength), DocumentError> {
+        self.engine.region_columns_at(&document.document, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_multi_column_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.insert_multi_column_break(document, at, count, gap)
+        })?;
         Ok(EditReceipt { version, caret })
     }
 
@@ -1046,6 +1179,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn floating_png_placement(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.engine.floating_png_placement(&document.document, owner)
+    }
+
+    pub(crate) fn edit_floating_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.edit_floating_png(document, owner, edit).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
         publish: impl FnOnce() -> Result<(), P>,
@@ -1152,6 +1303,15 @@ impl<E: DocumentEngine> Editing<E> {
             engine.remove_cut_inline_png(document, owner, png)
         })?;
         Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn insert_clipboard_equation(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        format: crate::DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_change(document, |engine, document| engine.insert_clipboard_equation(document, at, format, script))
+            .map(|(version, ())| version)
     }
 
     pub(crate) fn insert_inline_png(
@@ -1436,6 +1596,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn cell_text_box_text<'a>(
+        &self, document: &'a EngineDocument<E>, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.cell_text_box_text(&document.document, owner, paragraph)
+    }
+
+    /// Replaces text in one cell text box paragraph and records one history entry when it changes.
+    pub(crate) fn replace_cell_text_box_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::CellTextBoxAddress,
+        paragraph: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_cell_text_box_text(document, owner, paragraph, bytes, replacement).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn header_footer_text<'a>(
         &self, document: &'a EngineDocument<E>, address: HeaderFooterAddress,
     ) -> Result<&'a str, DocumentError> {
@@ -1535,6 +1714,16 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.delete_empty_table_column(document, table, column))
+    }
+
+    pub(crate) fn edit_merged_table_grid(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
+        edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_merged_table_grid(document, table, edit))
     }
 
     pub(crate) fn can_join_table_with_next(
@@ -1722,6 +1911,19 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.preview_table_integers(&document.document, first, through)
     }
 
+    pub(crate) fn preview_table_copies(
+        &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_copies(&document.document, first, through)
+    }
+
+    pub(crate) fn preview_nested_table_fill(
+        &self, document: &EngineDocument<E>, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_nested_table_fill(&document.document, first, through, fill)
+    }
+
     pub(crate) fn fill_table_integers(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         first: CellParagraph, through: (u16, u16),
@@ -1904,6 +2106,17 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             engine.set_cell_paragraph_margins(document, cell, left, right).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_cell_paragraph_indent(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, indent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_cell_paragraph_indent(document, cell, indent).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 
@@ -2443,6 +2656,56 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// G068: sets the section's default tab spacing and projects the changed document (the page
+    /// an approved agent edit shows) before the change is recorded. See `record_projected_change`.
+    pub(crate) fn set_section_default_tab_spacing_projected<T>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
+        self.record_projected_change(document, version, |engine, document| {
+            engine.set_section_default_tab_spacing(document, section, spacing)
+        }, project)
+    }
+
+    /// G068: one change whose result must be projected before it is recorded. Like a manual edit,
+    /// it holds the document's edit policy and records one Undo step. When the change or the
+    /// projection fails, the checkpoint is restored: no new revision, no history entry, and both
+    /// history stacks stay as they were, so the view shown before is never checked against the
+    /// refused change. An unchanged document returns its version and no projection.
+    pub(crate) fn record_projected_change<T>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        change: impl FnOnce(&E, &mut E::Document) -> Result<bool, DocumentError>,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        let changed = match change(&self.engine, &mut document.document) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
+        if !changed {
+            return Ok((version, None));
+        }
+        let projection = match project(&document.document) {
+            Ok(projection) => projection,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok((next, Some(projection)))
+    }
+
     pub(crate) fn project_table_cells(
         &self, document: &EngineDocument<E>, pages: Range<u32>,
     ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {
@@ -2889,6 +3152,24 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_body_script(document, range, script)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_plain_body_character_shape(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_plain_body_character_shape(document, range)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -3464,6 +3745,52 @@ mod tests {
 }
 
 impl Editing<crate::adapters::RhwpWrap> {
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_inline_equation_script(engine, document, format, page, owner, original, script)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+        point: (f64, f64), hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_group_text_line(engine, document, format, point, hit, original, replacement)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_nested_group_text_line(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+        point: (f64, f64), hit: &crate::NestedGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_nested_group_text_line(
+                engine, document, format, point, hit, original, replacement,
+            ).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn replace_deep_group_text_line(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+        point: (f64, f64), hit: &crate::DeepGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_deep_group_text_line(
+                engine, document, format, point, hit, original, replacement,
+            ).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn apply_stored_sum_refresh(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, source: CellParagraph,
         approved: &crate::adapters::StoredSumPlan,
@@ -3473,54 +3800,34 @@ impl Editing<crate::adapters::RhwpWrap> {
         }).map(|(version, ())| version)
     }
     pub(crate) fn apply_body_page_paper_paste(
-        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>, source: &rhwp_wrap::Document,
-        source_page: u32, approved: &rhwp_wrap::BodyPagePaperPaste,
+        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        source: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
+        source_page: u32, approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(target, |_, document| {
-            document.apply_body_page_paper_paste(source, source_page, approved).map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::StaleVersion,
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                _ => DocumentError::EngineFailure,
-            })
+        let (version, caret) = self.record_change(target, |engine, document| {
+            crate::contracts::DocumentApprovals::apply_body_page_paper_paste(engine, document, source, source_page, approved)
         })?;
-        Ok(EditReceipt {
-            version,
-            caret: TextPosition {
-                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
-                byte: caret.byte,
-            },
-        })
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn append_png_body_page(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
-        source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+        source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        self.append_png_page_with(doc, at, |document, at| document.append_single_png_body_page(source, at))
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_body_page(engine, document, source, at)
+        })?;
+        Ok(EditReceipt { version, caret })
     }
 
-    pub(crate) fn append_png_page_with(
-        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, at: TextPosition,
-        append: impl FnOnce(&mut rhwp_wrap::Document, rhwp_wrap::TextPosition)
-            -> Result<rhwp_wrap::TextPosition, rhwp_wrap::EditDocumentError>,
+    pub(crate) fn append_png_page_transfer(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(doc, |_, document| {
-            let at = rhwp_wrap::TextPosition {
-                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-                byte: at.byte,
-            };
-            append(document, at).map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
-                _ => DocumentError::EngineFailure,
-            })
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_page_transfer(engine, document, evidence, at)
         })?;
-        Ok(EditReceipt {
-            version, caret: TextPosition {
-                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
-                byte: caret.byte,
-            },
-        })
+        Ok(EditReceipt { version, caret })
     }
 }
 

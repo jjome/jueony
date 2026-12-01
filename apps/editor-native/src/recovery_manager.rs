@@ -24,6 +24,7 @@ use crate::recovery_prompt::{RecoveryPromptError, confirm_discard};
 const DRAFTS: u16 = 530;
 const STATUS: u16 = 531;
 const RESTORE: u16 = 532;
+const RESTORE_NEW_TAB: u16 = 535;
 const DISCARD: u16 = 533;
 const REFRESH: u16 = 534;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -57,10 +58,15 @@ impl std::error::Error for RecoveryManagerError {
     }
 }
 
+pub(crate) enum RecoverySelection {
+    Replace(ClaimedRecoveryDraft),
+    NewTab(ClaimedRecoveryDraft),
+}
+
 /// Opens an owner-modal catalog of snapshots from an existing dedicated recovery directory.
 pub(crate) fn show_recovery_manager(
     owner: HWND, directory: &Path,
-) -> Result<Option<ClaimedRecoveryDraft>, RecoveryManagerError> {
+) -> Result<Option<RecoverySelection>, RecoveryManagerError> {
     show_manager(owner, directory, &confirm_discard)
 }
 
@@ -68,7 +74,7 @@ type ConfirmDiscard<'a> = &'a dyn Fn(HWND) -> Result<bool, RecoveryPromptError>;
 
 fn show_manager(
     owner: HWND, directory: &Path, confirm: ConfirmDiscard<'_>,
-) -> Result<Option<ClaimedRecoveryDraft>, RecoveryManagerError> {
+) -> Result<Option<RecoverySelection>, RecoveryManagerError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -93,7 +99,8 @@ fn show_manager(
         return Err(RecoveryManagerError::Windows(error));
     }
     match result {
-        result if result == RESTORE as isize => Ok(state.snapshot.into_inner()),
+        result if result == RESTORE as isize => Ok(state.snapshot.into_inner().map(RecoverySelection::Replace)),
+        result if result == RESTORE_NEW_TAB as isize => Ok(state.snapshot.into_inner().map(RecoverySelection::NewTab)),
         result if result == CANCEL as isize => Ok(None),
         _ => Err(RecoveryManagerError::Windows(Error::from_thread())),
     }
@@ -205,14 +212,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         return 1;
     }
-    if notice != 0 || !matches!(id, RESTORE | DISCARD | REFRESH) {
+    if notice != 0 || !matches!(id, RESTORE | RESTORE_NEW_TAB | DISCARD | REFRESH) {
         return 0;
     }
     if state.scan.borrow().is_some() || state.busy.replace(true) {
         return 1;
     }
     let result = match id {
-        RESTORE => restore_selected(window, state),
+        RESTORE | RESTORE_NEW_TAB => restore_selected(window, state, id),
         DISCARD => discard_selected(window, state),
         _ => start_check(window, state),
     };
@@ -265,7 +272,7 @@ fn finish_check(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     }
 }
 
-fn restore_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
+fn restore_selected(window: HWND, state: &Manager<'_>, command: u16) -> WinResult<()> {
     let Some(row) = selected(window, state)?.filter(|row| row.format.is_some()) else {
         return set_status(window, "열 수 있는 초안을 선택하세요.");
     };
@@ -277,7 +284,7 @@ fn restore_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     match state.store.read(&row.id) {
         Ok(Some(snapshot)) if Some(snapshot.format()) == row.format => {
             *state.snapshot.borrow_mut() = Some(ClaimedRecoveryDraft { snapshot, claim });
-            unsafe { EndDialog(window, RESTORE as isize) }
+            unsafe { EndDialog(window, command as isize) }
         }
         Ok(Some(snapshot)) => {
             change_format(window, state, &row.id, Some(snapshot.format()))?;
@@ -387,8 +394,10 @@ fn render_rows(window: HWND, state: &Manager<'_>, preferred: Option<&DraftId>) -
 fn update_buttons(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     let pending = state.scan.borrow().is_some();
     let selected = selected(window, state)?;
+    let can_restore = !pending && selected.as_ref().is_some_and(|row| row.format.is_some());
     for (id, enabled) in [
-        (RESTORE, !pending && selected.as_ref().is_some_and(|row| row.format.is_some())),
+        (RESTORE, can_restore),
+        (RESTORE_NEW_TAB, can_restore),
         (DISCARD, !pending && selected.as_ref().is_some_and(|row| row.discard.is_some())),
         (REFRESH, !pending),
     ] {
@@ -415,11 +424,12 @@ fn native_template() -> Vec<u32> {
         (STATUS, STATIC, [12, 137, 326, 23], 0, ""),
         (REFRESH, BUTTON, [12, 169, 66, 17], TAB, "새로 고침"),
         (DISCARD, BUTTON, [84, 169, 64, 17], TAB, "선택 폐기"),
-        (RESTORE, BUTTON, [154, 169, 103, 17], TAB, "제목 없는 문서로 열기"),
-        (CANCEL, BUTTON, [266, 169, 72, 17], TAB | BS_DEFPUSHBUTTON as u32, "닫기"),
+        (RESTORE, BUTTON, [154, 169, 88, 17], TAB, "현재 탭에서 복원"),
+        (RESTORE_NEW_TAB, BUTTON, [248, 169, 90, 17], TAB, "새 탭에서 복원"),
+        (CANCEL, BUTTON, [266, 192, 72, 17], TAB | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 350, 197, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 350, 220, 0, 0];
     units.extend("자동 복구 관리".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {
@@ -498,7 +508,9 @@ mod tests {
         };
         let commands = Driver::new(Some(3), 0, exercise_manager);
         let owner = Owner::new(&commands).unwrap();
-        let restored = show_manager(owner.hwnd, scratch.path(), &confirm).unwrap().unwrap();
+        let Some(RecoverySelection::NewTab(restored)) = show_manager(owner.hwnd, scratch.path(), &confirm).unwrap() else {
+            panic!("expected a recovery selection for a new tab");
+        };
         commands.check();
         assert_eq!(attempts.get(), 3);
         assert!(preserved.get(), "cancel and blocked discard must preserve the damaged bytes");
@@ -507,6 +519,9 @@ mod tests {
         let opened = restored.restore(&mut editor).unwrap();
         assert_eq!(editor.paragraph(opened, BODY).unwrap(), PRIVATE_TEXT);
         assert!(matches!(editor.save_document(opened), Err(FileError::NoFileBinding)));
+        drop(owner);
+        let saved = tempfile::tempdir().unwrap();
+        crate::window::verify_recovered_tab_first_save(restored, &saved.path().join("recovered.hwpx"), PRIVATE_TEXT);
         assert!(storage.read(&hwp).unwrap().is_some());
         assert!(storage.read(&hwpx).unwrap().is_some());
         assert!(storage.read(&bad).unwrap().is_none());
@@ -695,7 +710,7 @@ mod tests {
         if !unsafe { IsWindowEnabled(restore) }.as_bool() {
             return Err("restore was disabled for the selected verified entry".to_owned());
         }
-        send(dialog, RESTORE, 0);
+        send(dialog, RESTORE_NEW_TAB, 0);
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 use super::super::super::{Window, window_tabs_test::on_worker_desktop};
 use crate::{profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory},
-    workspace_dialog::document_history::RESTORE_VERSION};
+    workspace_dialog::document_history::{OPEN_VERSION_COPY, RESTORE_VERSION}};
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange, document_history::WorkspaceHistory,
     workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceId, WorkspaceMutations, WorkspaceStore},
@@ -9,14 +9,14 @@ use std::{cell::RefCell, fs, path::{Path, PathBuf}, time::{Duration, Instant}};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetWindow, GetWindowTextW, IDCANCEL, IDOK,
+        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetDlgItemTextW, GetWindow, GetWindowTextW, IDCANCEL, IDOK,
         KillTimer, LB_SETCURSEL, PostQuitMessage, SW_SHOWNOACTIVATE, SendDlgItemMessageW,
         SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
     },
 };
 
 #[derive(Clone, Copy)]
-enum Action { Cancel, Lock, Restore }
+enum Action { OpenCopy, Cancel, Lock, Restore }
 
 struct Driver {
     profile: PathBuf,
@@ -46,8 +46,29 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 // Row 1 is the earlier of the two seeded saves.
                 let row = unsafe { SendDlgItemMessageW(popup, 100, LB_SETCURSEL, WPARAM(1), LPARAM(0)) };
                 if row.0 != 1 { return None; }
+                if matches!(driver.action, Action::OpenCopy) {
+                    driver.stage = 2;
+                    Some(i32::from(OPEN_VERSION_COPY))
+                } else if matches!(driver.action, Action::Lock | Action::Restore) {
+                    driver.stage = 3;
+                    Some(IDOK.0)
+                } else {
+                    driver.stage = 1;
+                    Some(i32::from(RESTORE_VERSION))
+                }
+            }
+            (3, "문서 본문·일반 표 비교") => {
+                let mut after = [0u16; 1024];
+                let size = unsafe { GetDlgItemTextW(popup, 109, &mut after) } as usize;
+                let after = String::from_utf16_lossy(&after[..size]);
+                if !after.starts_with("복원 대상") || !after.contains("과거🙂") {
+                    return None;
+                }
+                if unsafe { GetDlgItem(Some(popup), 1605) }.is_err() {
+                    return None;
+                }
                 driver.stage = 1;
-                Some(i32::from(RESTORE_VERSION))
+                Some(1605)
             }
             (1, "저장본 복원") => {
                 if matches!(driver.action, Action::Lock) {
@@ -115,12 +136,14 @@ fn history_picker_restores_both_formats_and_rechecks_late_protection() {
             let current = fs::read(&path).unwrap();
             let document = seed.workspace_history_document_id(newer, &mut store, workspace).unwrap().unwrap();
             let history = WorkspaceHistory::open_existing(&mut store, workspace).unwrap().unwrap();
+            let versions = history.versions(&document, format).unwrap();
+            history.label_version(&document, format, &versions[1].id, "복원 대상").unwrap();
             assert!(state.create_document_tab(hwnd, Some(path.clone())));
             let tab = state.active_document_tab();
             assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
             let active = state.preview.borrow().document_version();
 
-            for action in [Action::Cancel, Action::Lock, Action::Restore] {
+            for action in [Action::OpenCopy, Action::Cancel, Action::Lock, Action::Restore] {
                 DRIVER.set(Some(Driver { profile: profile.clone(), workspace, relative: relative.clone(),
                     action, stage: 0, deadline: Instant::now() + Duration::from_secs(12) }));
                 let timer = unsafe { SetTimer(Some(hwnd), 771, 30, Some(drive)) };
@@ -128,6 +151,17 @@ fn history_picker_restores_both_formats_and_rechecks_late_protection() {
                 let _ = unsafe { SendMessageW(history_button, BM_CLICK, None, None) };
                 let _ = unsafe { KillTimer(Some(hwnd), timer) };
                 assert_eq!(DRIVER.take().unwrap().stage, 2);
+                if matches!(action, Action::OpenCopy) {
+                    assert_ne!(state.active_document_tab(), tab);
+                    {
+                        let copy = state.preview.borrow();
+                        assert_eq!(copy.text_snapshot().unwrap().text, "과거🙂");
+                        assert_eq!(copy.preferred_format(), format);
+                        assert!(copy.file_path().is_none());
+                        assert!(copy.dirty_version().is_some());
+                    }
+                    state.cycle_document_tab(hwnd, true);
+                }
                 assert_eq!(state.active_document_tab(), tab);
                 if matches!(action, Action::Restore) { break; }
                 assert_eq!(state.preview.borrow().document_version(), active);
@@ -149,7 +183,7 @@ fn history_picker_restores_both_formats_and_rechecks_late_protection() {
             assert_eq!(versions.len(), 3);
             let restored = versions.iter().find(|version| version.name.starts_with("restore-")).unwrap();
             assert_eq!(history.read_version(&document, format, &restored.id).unwrap().unwrap(), original);
-            println!("{format:?}: actual picker, confirmation cancel, late lock, same-tab restore and history");
+            println!("{format:?}: actual picker, confirmation cancel, current comparison, late lock, same-tab restore and history");
         }
         MACRO_TEST_PROFILE.take();
     });

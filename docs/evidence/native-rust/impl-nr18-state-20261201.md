@@ -599,3 +599,40 @@
     - 재열기 후 HWP 재인코딩 바이트
     - 두 빈 문단의 X 원점(나눈 문단의 다음 스타일 들여쓰기)
   - 실패하면 공용 `lifecycle`의 재열기 비교(`observe(...) == live`, "reopened encoding")부터 본다.
+
+## 교차 검토 2(nr21-diff-view 12-02 커밋)
+
+통합 `8d35ffcbf`를 합친 뒤 읽기만으로 검토했다. 빌드·테스트는 실행하지 않았다. 대상은 nr21-diff-view가 12-02 0시 이후 커밋한 7개다.
+
+- 커밋: `6b3e5b124`, `8eda70b7b`, `b72a7208b`, `37c72792a`, `95efc8fab`, `c13044fd9`, `8fbcb4c09`
+- 시험 11개:
+  - 라이브러리 2: `g084_agent_strict_tool_replies_decode_with_every_field_present`, `n033_agent_step_run_holds_the_next_turn_until_the_review_is_decided`
+  - 참고 질문 창 3: G084, N033, G126
+  - N029 2
+  - N024 메뉴 1
+  - N031 창 3
+- **메뉴 2311(참고 파일 질문)**
+  - ID 2311은 `ModelReferenceQuestion` 하나뿐이다. 메뉴 표, ID 표 시험, 디스패치 모두 같은 값이다.
+  - `from_window_message`는 `MENUS`에서 찾으므로 별도 대응표가 없다. 메뉴 항목 수를 고정한 시험도 없다.
+- **`ReferenceRun` 분리.** 이름·서명·파생 트레이트가 맞다.
+  - `ModelFailure`가 `Copy`라 `map_err(|failure| *failure)`가 컴파일된다.
+  - `ReferenceStep`의 `Eq`는 `ReferenceRunOutcome`, `Evidence`, `ModelFailure`가 모두 `Eq`라 성립한다.
+  - 기존 `run_reference_question`은 같은 순서로 위임한다.
+- **창 흐름(`window_reference_question_agent.rs`)**
+  - 발췌 승인 상자와 답 상자를 여는 동안 실행은 슬롯 밖에 있다. 그래서 `agent_loop` 빌림을 들고 있지 않다.
+  - `next_reference_turn`은 `set_notice`와 `end_reference_question` 전에 `slot`을 놓는다.
+  - 쓰는 창·모델 API(`confirm_scoped_model_request` 6인자, `strict_turn_port`, `agent_turn`, `ApprovedModel::request`, `present_model_response`)는 모두 존재하고 보이는 범위도 맞다.
+- **창 시험**
+  - 데스크톱 클로저는 아무것도 붙잡지 않는다(`fn(usize)`). 세 시험 모두 공용 감시를 쓰고, 모달 훅 실패도 보고한다.
+  - 기능 게이트가 맞다: `model-loopback-tests`, 그리고 고르기 훅의 `native-isolated-desktop-tests`.
+  - 다음은 기존 시험·제품과 같다: 정책 업로드 이름(`reference_excerpt`), 답 상자 제목(`OpenAI 응답`), 승인 운전자가 넣는 질문(`합성 질문`), 리터럴·순위 발췌 모양, Word 문단 서수와 Excel 셀 위치.
+  - 실행마다 새 `TemporaryReferences` 색인을 쓰므로, 같은 파일을 두 번 붙여도 충돌하지 않는다.
+- **수정 커밋**
+  - N029: 공용 `turn_data`로 바꿨다. 지운 `observation`을 부르는 곳은 남지 않았다.
+  - N024: 창 소멸이 `PostQuitMessage`를 부르므로 `WM_QUIT` 제거 확인이 성립한다. 감시는 첫 창을 놓기 전에 끝내고 새 창에서 다시 시작한다. 한 스레드에 감시가 둘 겹치지 않는다.
+  - N031: 시험마다 창 하나에 감시 하나다. Undo 뒤 버전은 새로 읽거나(`document_version()`) 적용된 경우를 비교에서 뺀다.
+- **수정한 시험:** 없음.
+- **의심 제품 결함:** 없음.
+- **실행 위험**
+  - G084·N033 창 시험은 승인 운전자가 넣는 질문 `합성 질문`이 시료의 "합성 질문 근거" 줄과 순위로 맞아야 시작한다. 운전자의 기본 질문이 바뀌면 시작 단계에서 근거 없음으로 끝난다.
+  - 세 시험은 `#[ignore]`라 무시 시험 실행에서만 돈다.

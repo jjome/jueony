@@ -514,3 +514,19 @@
   - 실제로 두 쪽에 나뉜 경우가 나올 때만 전체 읽기를 요구하고 앱 시험 원본을 내보낸다.
   - 앱 Win32 시험의 이어지는 각주 절은 그 원본이 있을 때만 돈다.
 - 남은 것(외부 환경): 각주가 실제로 나뉜 원본 한컴 HWP5 파일로 이어지는 각주 읽기를 확인하는 것.
+
+## 13차(R06·G006·G116 검증 시험)
+
+통합 `7b9ea39ba`를 합친 뒤 작성했다. 빌드·테스트는 실행하지 않았다. 새 시험은 모두 공개 저장 포트를 쓰는 라이브러리 시험이며, 새 프로세스 확인은 같은 시험 실행 파일을 자식 프로세스로 다시 띄워 한다(기존 `work_root_isolated_and_reopened_in_another_process`와 같은 방식). Win32 창 시험은 이번에 추가하지 않았다.
+
+- **R06**(`5365c9f0b`, `workspaces/store_state_tests.rs`, 모듈 `workspaces::store::state_tests`)
+  - `r06_another_process_updates_one_workspace_without_overwriting_the_others`: 다른 프로세스가 한 업무의 이름·채팅만 바꾸면 다른 업무는 그대로다. 미리 연 핸들은 `StaleState`로 거절되고 캐시를 유지하며, 다시 읽은 뒤 같아진다. 다른 업무의 채팅에는 닿지 않는다.
+  - `r06_damaged_snapshot_is_refused_and_the_store_recovers_once_the_file_is_restored`: 손상·새 판 파일은 읽기·쓰기 모두 거절되고 캐시·파일이 그대로다. 중단된 저장의 임시 파일은 무시한다. 파일이 복원되면 같은 핸들이 다시 읽고 쓴다.
+- **G006**(`04ca32845`, 같은 파일)
+  - `g006_chats_are_kept_per_workspace_and_reopen_in_a_new_process`: 업무별 채팅 생성·전환·비활성 채팅 이름 변경·채팅별 메시지가 새 프로세스에서 그대로이고, 다시 열기는 읽기만 한다. 다른 업무로 채팅 명령은 거절한다.
+  - `g006_a_stale_chat_rename_is_refused_and_lands_after_refresh_without_losing_messages`
+- **G116**(`37f72d67e`, `view_preferences_representative_fonts_g116_tests.rs`, 모듈 `view_preferences::representative_fonts::g116_tests`)
+  - `g116_representative_fonts_reopen_in_a_new_process_and_stay_out_of_document_stores`: 일곱 언어 선택과 확인된 글꼴 종류가 새 프로세스에서 그대로다. 문서·업무별 보기 저장소는 읽지도 쓰지도 못한다.
+  - `g116_damaged_representative_fonts_are_set_aside_for_a_new_choice_and_a_newer_schema_is_kept`
+  - 제품 보완: 지금까지 대표 글꼴 파일이 손상되면 저장도 영구히 실패했다. `ViewPreferencesStore::set_aside_damaged_representative_fonts`를 더했다. 손상 파일을 `representative-fonts.json.damaged-<16진>`으로 옮기고 바이트를 남기며, 새 판은 그대로 둔다. 글꼴 메뉴의 "대표 글꼴 저장"이 손상 파일일 때만 이를 거쳐 새 선택을 저장한다(`window_body_font.rs`).
+- 기존 시험 이름은 바꾸지 않았다(`reopens_independent_workspaces_threads_and_messages`, `corrupt_or_oversized_snapshots_are_rejected_without_resetting_state`, `representative_fonts_g116_conflicts_retry_and_document_history` 등이 같은 경로를 계속 덮는다).

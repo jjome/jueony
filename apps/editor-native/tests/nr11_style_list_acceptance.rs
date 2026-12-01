@@ -257,3 +257,58 @@ fn a013_basic_numbering_clone_is_a_separate_definition_with_one_undo_in_both_for
         assert_eq!(editor.encode_document(redone, format).unwrap(), cloned_bytes, "{format:?} Redo");
     }
 }
+
+/// A014: a new basic character bullet declared and applied in one edit. Characters outside the
+/// basic set or already declared are refused unchanged, the bullet survives a reopen and stays
+/// declared after it is cleared, and one Undo removes it.
+#[test]
+fn a014_basic_bullet_creation_reopens_undoes_once_and_refuses_invalid_characters_in_both_formats() {
+    let missing = Paragraph { index: 9, ..BODY };
+    for format in FORMATS {
+        let mut editor = open();
+        let text = written(&mut editor, "글머리🙂표");
+        let opened = reopen(&mut editor, text, format);
+        let offered = editor.new_basic_bullet_characters(opened, BODY).unwrap();
+        let character = *offered.first().expect("a basic bullet the document does not declare yet");
+        let declared = editor.paragraph_bullet_declarations(opened).unwrap();
+        let style = editor.paragraph_style(opened, BODY).unwrap();
+        let before = editor.encode_document(opened, format).unwrap();
+
+        assert_eq!(editor.create_basic_bullet(opened, BODY, '가'), Err(DocumentError::InvalidRange),
+            "{format:?}: not a basic bullet character");
+        assert_eq!(editor.create_basic_bullet(opened, missing, character), Err(DocumentError::InvalidRange), "{format:?}");
+        for &(_, existing) in &declared {
+            assert_eq!(editor.create_basic_bullet(opened, BODY, existing), Err(DocumentError::InvalidRange),
+                "{format:?}: {existing} is already declared");
+        }
+        assert_eq!(editor.encode_document(opened, format).unwrap(), before, "{format:?}");
+
+        let (created, id) = editor.create_basic_bullet(opened, BODY, character).unwrap();
+        assert_eq!(editor.create_basic_bullet(opened, BODY, character), Err(DocumentError::StaleVersion), "{format:?}");
+        assert_eq!(editor.paragraph_bullet(created, BODY), Ok(Some(id)), "{format:?}");
+        assert!(editor.paragraph_bullet_declarations(created).unwrap().contains(&(id, character)), "{format:?}");
+        if let Some(&other) = offered.get(1) {
+            assert_eq!(editor.create_basic_bullet(created, BODY, other), Err(DocumentError::Unsupported),
+                "{format:?}: a bulleted paragraph gets no second bullet");
+        }
+        let created_bytes = editor.encode_document(created, format).unwrap();
+
+        let reopened = reopen(&mut editor, created, format);
+        assert_eq!(editor.paragraph_bullet(reopened, BODY), Ok(Some(id)), "{format:?} reopened");
+        assert!(editor.paragraph_bullet_declarations(reopened).unwrap().contains(&(id, character)), "{format:?} reopened");
+        assert_eq!(editor.paragraph_style(reopened, BODY), Ok(style), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("글머리🙂표"), "{format:?} reopened");
+        // Clearing the bullet keeps its definition, so the character is not offered again.
+        let cleared = editor.set_paragraph_bullet(reopened, BODY, None).unwrap();
+        assert_eq!(editor.paragraph_bullet(cleared, BODY), Ok(None), "{format:?}");
+        assert!(editor.paragraph_bullet_declarations(cleared).unwrap().contains(&(id, character)), "{format:?}");
+        assert!(!editor.new_basic_bullet_characters(cleared, BODY).unwrap().contains(&character), "{format:?}");
+
+        let undone = editor.undo(created).unwrap();
+        assert_eq!(editor.paragraph_bullet(undone, BODY), Ok(None), "{format:?} Undo");
+        assert_eq!(editor.paragraph_bullet_declarations(undone), Ok(declared), "{format:?}: Undo removes the definition");
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before, "{format:?}: one Undo");
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), created_bytes, "{format:?} Redo");
+    }
+}

@@ -165,6 +165,12 @@ pub(super) fn saved_difference_is_target_only(
     }
     for (number, (old_paragraph, new_paragraph)) in old_cell.paragraphs.iter_mut().zip(&new_cell.paragraphs).enumerate() {
         old_paragraph.line_segs.clone_from(&new_paragraph.line_segs);
+        // An HWP paragraph header stores three counts (character shapes, range tags, line
+        // records) before its instance ID, and a save rewrites them from the paragraph. The line
+        // records are layout data here, so their count is too; the instance ID is still compared.
+        if old_paragraph.raw_header_extra.len() >= 6 && new_paragraph.raw_header_extra.len() >= 6 {
+            old_paragraph.raw_header_extra[..6].copy_from_slice(&new_paragraph.raw_header_extra[..6]);
+        }
         old_paragraph.source_line_seg_vertical_pos.clone_from(&new_paragraph.source_line_seg_vertical_pos);
         old_paragraph.layout_space_metrics.clone_from(&new_paragraph.layout_space_metrics);
         old_paragraph.layout_only_fill_lines = new_paragraph.layout_only_fill_lines;

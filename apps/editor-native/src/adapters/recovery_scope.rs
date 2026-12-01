@@ -447,8 +447,10 @@ pub struct UnresolvedConversion {
 pub fn resume_protected_conversions(root: &Path) -> Result<Vec<ConversionResume>, RecoveryScopeError> {
     let mut outcomes = Vec::new();
     for mut pin in RecoveryScopePin::pending_conversions(root)? {
-        if pin.hold_conversion()? {
-            outcomes.push(pin.settle());
+        match pin.hold_conversion() {
+            Ok(true) => outcomes.push(pin.settle()),
+            Ok(false) => {}
+            Err(reason) => outcomes.push(ConversionResume::Unresolved { original: pin.record.original.clone(), reason }),
         }
     }
     Ok(outcomes)
@@ -462,10 +464,15 @@ pub fn unresolved_conversions(root: &Path, store: &Path) -> Result<Vec<Unresolve
     let store = store_name(&root_path, store)?;
     let mut unresolved = Vec::new();
     for mut pin in RecoveryScopePin::pending_conversions(root)? {
-        if pin.record.store != store || !pin.hold_conversion()? {
+        if pin.record.store != store {
             continue;
         }
-        if let Err(reason) = pin.identify_original() {
+        let identified = match pin.hold_conversion() {
+            Ok(true) => pin.identify_original().map(|_| ()),
+            Ok(false) => continue,
+            Err(reason) => Err(reason),
+        };
+        if let Err(reason) = identified {
             let drafts = pin.conversion_survey_of_pinned_store().map_or(0, |drafts| drafts.len());
             unresolved.push(UnresolvedConversion { key: pin.key, original: pin.record.original.clone(), reason, drafts });
         }

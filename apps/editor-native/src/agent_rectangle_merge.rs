@@ -124,18 +124,21 @@ impl RectangleMergeTarget {
                 Ok(())
             },
         )?;
-        let location = format!(
-            "1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열",
-            table.anchor.section + 1, table.anchor.index + 1,
-        );
-        Ok((RectangleMergeReview(self), AgentReviewText {
-            before: format!("{location}\n개별 셀 4개\n{}", words.join("\n")),
-            after: format!(
-                "{location}\n병합 셀 1개 · 2행 × 2열을 차지함\n시작 위치 1행 1열 · 네 문단의 순서 유지"
-            ),
-            changed: 1,
-        }))
+        let text = merge_text(table.anchor, &words);
+        Ok((RectangleMergeReview(self), AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
+}
+
+/// Writes the approval text of the four-cell merge and places its unit before the cell words.
+fn merge_text(anchor: jueony_editor_native::Paragraph, words: &[String]) -> crate::review_structure::BuiltReviewText {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let location = format!("1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열", anchor.section + 1, anchor.index + 1);
+    let (separate, merged) = ("개별 셀 4개", "병합 셀 1개 · 2행 × 2열을 차지함");
+    let mut text = ReviewTextBuilder::default();
+    text.unit(StructureUnit::replace(StructureKind::TableCell, &location, separate, merged))
+        .both(&location).both("\n").sides(separate, merged)
+        .sides(&format!("\n{}", words.join("\n")), "\n시작 위치 1행 1열 · 네 문단의 순서 유지");
+    text.finish()
 }
 
 impl RectangleMergeReview {
@@ -143,10 +146,8 @@ impl RectangleMergeReview {
 
     /// The four cells that become one merged cell, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let anchor = self.0.context.owner.table.anchor;
-        let location = format!("1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열", anchor.section + 1, anchor.index + 1);
-        vec![StructureUnit::replace(StructureKind::TableCell, &location, "개별 셀 4개", "병합 셀 1개 · 2행 × 2열")]
+        // The unit precedes the cell words, so they do not move it.
+        merge_text(self.0.context.owner.table.anchor, &[]).units
     }
 }
 

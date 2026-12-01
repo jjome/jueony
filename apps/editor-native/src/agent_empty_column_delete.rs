@@ -41,23 +41,18 @@ impl EmptyColumnDeleteReview {
             Err(AgentEditError::InvalidRange) if span_grid => return Err(AgentEditError::ProtectedRange),
             result => result?,
         }
-        let mut after = format!("선택한 빈 열 삭제 ({}열)", u32::from(column) + 1);
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let deleted = format!("선택한 빈 열 삭제 ({}열)", u32::from(column) + 1);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::delete(StructureKind::Table, &location, &format!("빈 열 ({}열)", u32::from(column) + 1)))
+            .sides(&location, &deleted);
         if span_grid {
-            after.push_str("\r\n병합 셀 구조 유지 · 삭제 열을 지나는 가로 병합은 한 열 좁아짐");
+            text.sides("", "\r\n병합 셀 구조 유지 · 삭제 열을 지나는 가로 병합은 한 열 좁아짐");
         }
-        let review = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after,
-            changed: 1,
-        };
-        let units = {
-            use crate::review_structure::{StructureKind, StructureUnit};
-            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-            let merge = if span_grid { " · 지나는 가로 병합 한 열 축소" } else { "" };
-            vec![StructureUnit::delete(StructureKind::Table, &location,
-                &format!("빈 열 ({}열){merge}", u32::from(column) + 1))]
-        };
-        let token = Self { owner, column, reverse_source, units };
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        let token = Self { owner, column, reverse_source, units: text.units };
         if token.is_reverse() {
             token.verify(editor, selection)?;
         }

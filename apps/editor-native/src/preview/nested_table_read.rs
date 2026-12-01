@@ -74,10 +74,21 @@ impl PositionedNestedCaptionReview {
     pub(crate) fn direction(&self) -> jueony_editor_native::NestedCaptionDirection { self.target.direction }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured(&self.owner());
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The caption of the nested table cell and its text, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured(&self.owner()).units
+    }
+
+    /// The page, body paragraph and owner cell path of the caption.
+    fn owner(&self) -> String {
         let target = &self.target;
         let side = nested_caption_label(target.direction);
         let anchor = target.address.anchor;
-        let owner = match target.address.path.as_slice() {
+        match target.address.path.as_slice() {
             [parent, cell] => format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
                 target.page + 1, anchor.section + 1, anchor.index + 1,
                 u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
@@ -88,22 +99,18 @@ impl PositionedNestedCaptionReview {
                 format!("{}쪽 · 구역 {} · 본문 문단 {} · 중첩 깊이 {} · 부모 셀 경로 {chain} · {side} 캡션",
                     target.page + 1, anchor.section + 1, anchor.index + 1, steps.len().saturating_sub(1))
             }
-        };
-        let describe = |text: &str| {
-            if text.is_empty() { return format!("{owner}\n캡션 없음"); }
-            let lines = text.split('\n').count();
-            let characters = text.chars().filter(|&ch| ch != '\n' && ch != '\r').count();
-            format!("{owner}\n캡션 문구: {lines}줄 · {characters}자\n{text}")
-        };
-        AgentReviewText { before: describe(&target.source), after: describe(&self.replacement), changed: 1 }
+        }
     }
 
-    /// The caption of the nested table cell and its text, for the structure list.
-    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        // The first line of each side of the approval text is the caption's owner.
-        let text = self.comparison();
-        let location = text.before.lines().next().unwrap_or_default();
+    /// Writes the caption text after its owner line and places its unit at the owner.
+    fn structured(&self, owner: &str) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let describe = |text: &str| {
+            if text.is_empty() { return "\n캡션 없음".to_owned(); }
+            let lines = text.split('\n').count();
+            let characters = text.chars().filter(|&ch| ch != '\n' && ch != '\r').count();
+            format!("\n캡션 문구: {lines}줄 · {characters}자\n{text}")
+        };
         let value = |caption: &str| {
             let mut lines = caption.lines();
             let first = lines.next().unwrap_or_default().to_owned();
@@ -112,15 +119,16 @@ impl PositionedNestedCaptionReview {
                 more => format!("{first} 외 {more}줄"),
             }
         };
+        let (source, replacement) = (self.target.source.as_str(), self.replacement.as_str());
         // Adding or deleting a whole caption is an insertion or a deletion, not a replacement.
         let unit = match self.operation {
-            PositionedNestedCaptionOperation::Create =>
-                StructureUnit::insert(StructureKind::Object, location, &value(&self.replacement)),
-            PositionedNestedCaptionOperation::Remove =>
-                StructureUnit::delete(StructureKind::Object, location, &value(&self.target.source)),
-            _ => StructureUnit::replace(StructureKind::Object, location, &value(&self.target.source), &value(&self.replacement)),
+            PositionedNestedCaptionOperation::Create => StructureUnit::insert(StructureKind::Object, owner, &value(replacement)),
+            PositionedNestedCaptionOperation::Remove => StructureUnit::delete(StructureKind::Object, owner, &value(source)),
+            _ => StructureUnit::replace(StructureKind::Object, owner, &value(source), &value(replacement)),
         };
-        vec![unit]
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(owner).sides(&describe(source), &describe(replacement));
+        text.finish()
     }
 
     fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {

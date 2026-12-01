@@ -51,23 +51,28 @@ impl CellPaddingReview {
             }
             Ok(())
         })?;
-        let describe = |mode, [left, right, top, bottom]: [i16; 4]| {
-            format!("{}행 {}열 · {mode}\r\n왼쪽 {left} · 오른쪽 {right} · 위 {top} · 아래 {bottom} (HWPUNIT)",
-                cell.row + 1, cell.column + 1)
-        };
-        let before = if current.custom { describe("셀 지정", current.stored) } else { describe("표 기본값 상속", current.table_default) };
-        let structure = {
-            use crate::review_structure::{StructureKind, StructureUnit};
-            let location = format!("{}행 {}열", cell.row + 1, cell.column + 1);
-            let effective = if current.custom { current.stored } else { current.table_default };
-            let mode = (!current.custom).then(|| StructureUnit::replace(StructureKind::TableCell, &location, "표 기본값 상속", "셀 지정"));
-            mode.into_iter().chain(["왼쪽", "오른쪽", "위", "아래"].into_iter().zip(effective).zip(units)
-                .filter(|((_, old), new)| old != new)
-                .map(|((side, old), new)| StructureUnit::replace(StructureKind::TableCell, &location,
-                    &format!("{side} {old}"), &format!("{side} {new} HWPUNIT"))))
-                .collect()
-        };
-        Ok((Self { owner, units, structure }, AgentReviewText { before, after: describe("셀 지정", units), changed: 1 }))
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}행 {}열", cell.row + 1, cell.column + 1);
+        let (old_mode, effective) = if current.custom { ("셀 지정", current.stored) } else { ("표 기본값 상속", current.table_default) };
+        let mut text = ReviewTextBuilder::default();
+        text.both(&location).both(" · ");
+        if old_mode != "셀 지정" {
+            text.unit(StructureUnit::replace(StructureKind::TableCell, &location, old_mode, "셀 지정"));
+        }
+        text.sides(old_mode, "셀 지정").both("\r\n");
+        for (index, ((side, old), new)) in ["왼쪽", "오른쪽", "위", "아래"].into_iter().zip(effective).zip(units).enumerate() {
+            if index > 0 {
+                text.both(" · ");
+            }
+            let (old, new) = (format!("{side} {old}"), format!("{side} {new}"));
+            if old != new {
+                text.unit(StructureUnit::replace(StructureKind::TableCell, &format!("{location} · 안 여백"), &old, &new));
+            }
+            text.sides(&old, &new);
+        }
+        text.both(" (HWPUNIT)");
+        let text = text.finish();
+        Ok((Self { owner, units, structure: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
 
     /// The padding mode and each side that changes in the selected cell, for the structure list.

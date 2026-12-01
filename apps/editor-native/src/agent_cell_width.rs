@@ -77,16 +77,14 @@ impl CellWidthReview {
             }
             Ok(())
         })?;
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let location = format!("{}행 {}열에서 선택한 열 전체", cell.row + 1, cell.column + 1);
-        let review = AgentReviewText {
-            before: format!("{location} · 너비 {:.3} mm", f64::from(original.0) * 25.4 / 7200.0),
-            after: format!("{location} · 너비 {:.3} mm", f64::from(width.0) * 25.4 / 7200.0),
-            changed: 2,
-        };
         let millimetres = |length: PageLength| format!("너비 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
-        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::Table,
-            &location, &millimetres(original), &millimetres(width))];
-        Ok((Self { owner, height, width, units }, review))
+        let (old, new) = (millimetres(original), millimetres(width));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::Table, &location, &old, &new),
+            &location, " · ", &old, &new);
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 2 };
+        Ok((Self { owner, height, width, units: text.units }, review))
     }
 
     pub(crate) fn approve(self) -> ApprovedCellWidth { ApprovedCellWidth(self) }

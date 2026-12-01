@@ -73,14 +73,21 @@ impl SubdivisionTarget {
             return Err(AgentEditError::InvalidBatch);
         }
         self.verify(editor, target, page)?;
-        let cell = self.selection.caret.paragraph;
         self.check_supported(editor, target.0)?;
-        let description = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열의 비병합 셀", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after: format!("{}행 × {}열로 나눕니다. 원래 내용은 왼쪽 위에 유지합니다.", self.rows, self.columns),
-            changed: 1,
-        };
+        let written = self.written(page);
+        let description = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SubdivisionReview(self), description))
+    }
+
+    /// Writes the approval text and places its unit from the same cell and grid.
+    fn written(&self, page: u32) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let cell = self.selection.caret.paragraph;
+        let location = format!("{}쪽 · {}행 {}열의 비병합 셀", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let grid = format!("{}행 × {}열로 나눕니다. 원래 내용은 왼쪽 위에 유지합니다.", self.rows, self.columns);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::TableCell, &location, "셀 1개", &grid)).sides(&location, &grid);
+        text.finish()
     }
 
     pub(crate) fn check_supported(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
@@ -158,12 +165,7 @@ impl SubdivisionReview {
 
     /// The unmerged cell that splits into a grid, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let target = &self.0;
-        let cell = target.selection.caret.paragraph;
-        let location = format!("{}행 {}열의 비병합 셀", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-        vec![StructureUnit::replace(StructureKind::TableCell, &location, "셀 1개",
-            &format!("{}행 × {}열 셀 · 내용은 왼쪽 위", target.rows, target.columns))]
+        self.0.written(self.0.selection.owner.page()).units
     }
 }
 

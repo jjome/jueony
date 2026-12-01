@@ -48,17 +48,30 @@ impl JoinTablesTarget {
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             verify_copy,
         )?;
-        let rear = context.next.anchor.index + 1;
-        let front_paragraph = front.anchor.index + 1;
-        let location = format!("{}쪽 · 구역 {}", u64::from(context.page) + 1, front.anchor.section + 1);
         // The join port accepts two 1×2 tables and verifies one 2×2 result.
-        let text = AgentReviewText {
-            before: format!("{location}\n문단 {front_paragraph}과 문단 {rear}: 1행 × 2열 표 2개"),
-            after: format!("{location}\n문단 {front_paragraph}: 2행 × 2열 표 1개\n다음 표의 1행을 앞 표의 2행으로 옮기고 빈 구분 문단 {}을 제거합니다.", rear - 1),
-            changed: 1,
-        };
-        Ok((JoinTablesReview(self), text))
+        let written = join_text(&context);
+        Ok((JoinTablesReview(self), AgentReviewText { before: written.before, after: written.after, changed: 1 }))
     }
+}
+
+/// Writes the approval text of joining the next table into the current one and places a unit
+/// at the tables and at the removed separator paragraph.
+fn join_text(context: &JoinTablesContext) -> crate::review_structure::BuiltReviewText {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let front = context.cell.table.anchor;
+    let (front_paragraph, rear) = (front.index + 1, context.next.anchor.index + 1);
+    let location = format!("{}쪽 · 구역 {}", u64::from(context.page) + 1, front.section + 1);
+    let (separate, joined) = (format!("문단 {front_paragraph}과 문단 {rear}: 1행 × 2열 표 2개"),
+        format!("문단 {front_paragraph}: 2행 × 2열 표 1개"));
+    let separator = format!("빈 구분 문단 {}", rear - 1);
+    let mut text = ReviewTextBuilder::default();
+    text.both(&location).both("\n")
+        .unit(StructureUnit::replace(StructureKind::Table, &location, &separate, &joined))
+        .sides(&separate, &joined)
+        .sides("", "\n")
+        .unit(StructureUnit::delete(StructureKind::Paragraph, &separator, "빈 문단"))
+        .sides("", &format!("다음 표의 1행을 앞 표의 2행으로 옮기고 {separator}을 제거합니다."));
+    text.finish()
 }
 
 impl JoinTablesReview {
@@ -66,17 +79,7 @@ impl JoinTablesReview {
 
     /// The two tables that join and the empty separator paragraph removed, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let context = &self.0.context;
-        let front = context.cell.table.anchor;
-        let rear = context.next.anchor.index + 1;
-        let location = format!("{}쪽 · 구역 {}", u64::from(context.page) + 1, front.section + 1);
-        vec![
-            StructureUnit::replace(StructureKind::Table, &location,
-                &format!("문단 {}과 문단 {rear}: 1행 × 2열 표 2개", front.index + 1),
-                &format!("문단 {}: 2행 × 2열 표 1개", front.index + 1)),
-            StructureUnit::delete(StructureKind::Paragraph, &format!("빈 구분 문단 {}", rear - 1), "빈 문단"),
-        ]
+        join_text(&self.0.context).units
     }
 }
 

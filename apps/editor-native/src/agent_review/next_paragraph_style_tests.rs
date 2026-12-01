@@ -42,6 +42,18 @@ fn synthetic_next_style_review_uses_app_revision_and_copy_readback() {
         assert!(NextStyleReview::prepare(&editor, opened, at, source, source, format, stamp).is_err());
         let prepare = |editor: &Jueony| NextStyleReview::prepare(editor, opened, at, source, next, format, stamp).unwrap();
         drop(prepare(&editor)); // Dismissal never reaches the approval port.
+        // N029: the structure unit shows the current next style before and the proposed one after.
+        let reviewed = prepare(&editor);
+        let shown = reviewed.comparison(&editor).unwrap();
+        let units = reviewed.structure_units();
+        let [unit] = units.as_slice() else { panic!("{units:?}") };
+        assert_eq!(unit.operation, crate::review_structure::StructureOperation::Replace);
+        assert_eq!((unit.before.clone(), unit.after.clone()),
+            (format!("다음 스타일: 합성 제목 (#{source})"), format!("다음 스타일: 합성 본문 (#{next})")));
+        assert!(shown.before.ends_with(&unit.before), "{}", shown.before);
+        assert!(shown.after.ends_with(&unit.after), "{}", shown.after);
+        assert_eq!(reviewed.comparison(&editor).unwrap().before, shown.before);
+        drop(reviewed);
         let stale = prepare(&editor).approve();
         let mut other = open();
         let other_version = other.open_document(&original).unwrap();

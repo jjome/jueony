@@ -84,6 +84,15 @@ pub(crate) fn exercise_style_rename(owner: Option<windows::Win32::Foundation::HW
         let capture = || RenameReview::capture(&editor, opened, tab, body, "검토 이후", format).unwrap();
         let (review, shown) = capture();
         assert_eq!(shown.changed, 1);
+        // N029: the structure unit shows the old and new name and starts at the name line it was written with.
+        let units = review.structure_units();
+        let [unit] = units.as_slice() else { panic!("{units:?}") };
+        assert_eq!(unit.operation, crate::review_structure::StructureOperation::Replace);
+        assert_eq!((unit.location.clone(), unit.before.as_str(), unit.after.as_str()),
+            (format!("스타일 ID {id}"), "이름: 검토 이전", "이름: 검토 이후"));
+        let utf16_at = |text: &str, needle: &str| text[..text.find(needle).unwrap()].encode_utf16().count();
+        assert_eq!((unit.before_at.start, unit.after_at.start),
+            (utf16_at(&shown.before, "이름: 검토 이전"), utf16_at(&shown.after, "이름: 검토 이후")));
         assert!(shown.before.contains("검토 이전"));
         assert!(shown.after.contains("검토 이후"));
         assert!(shown.after.contains(&format!("스타일 ID {id}")));

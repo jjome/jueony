@@ -374,6 +374,8 @@ fn run() {
 
     let window = open_window(&profile);
     let (hwnd, state) = (window.hwnd, &window.state);
+    // A box the script does not answer is cancelled after 20 s instead of hanging the child process.
+    let watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "N024 Google account steps".to_owned());
 
     // 1. Declining the address review opens no browser and no receiver.
     answer(hwnd, &[(CONNECT, Reply::No)]);
@@ -469,9 +471,11 @@ fn run() {
     // the queue, it would end the next message box's modal loop before the driver answers it.
     let mut quit = MSG::default();
     assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+    drop(watchdog);
     drop(window);
     let window = open_window(&profile);
     let (hwnd, state) = (window.hwnd, &window.state);
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "N024 Google account steps after the restart".to_owned());
     assert!(load_saved_key(gemini).unwrap().is_some_and(|key| key.is_account_access()));
     assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
 

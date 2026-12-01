@@ -226,3 +226,11 @@
 - **적용 범위**: 거절은 의도한 동작이다. 이 표시가 있는 HWPX를 저장할 때 엔진은 문단 축 표시값을 쓰고, 빠진 줄 기록을 채우고, 표지를 낮추는 별도 경로를 탄다. 패치의 `serialize_hwpx_with_bound_table_cell_ids`는 그 경로를 거치지 않으므로 순수 XML HWPX만 맡는다. 한글에서 만든 HWPX가 여기에 해당한다.
 - **수정**: 래퍼 시험은 `::rhwp::serializer::hwpx::serialize_hwpx`로 시험 표를 순수 XML HWPX로 만들어 연다. 같은 방식을 `n021_native_blank_hwpx_page_number_roundtrip`도 쓴다. 거절 시험은 알 수 없는 패키지 부분이 있는 순수 HWPX와 HWP5 변환 HWPX를 각각 거절하고 바이트를 유지하는지 확인한다. 편집기 시험은 빈 문서에서 만든 HWPX가 늘 변환본이라 HWPX 열 삽입 성공을 만들 수 없다. 그래서 `n007_column_insert_extends_title_merge_and_reverses_hwp_and_refuses_converted_hwpx`로 이름을 바꿨다. HWP는 기존 왕복을 그대로 확인하고, 변환 HWPX는 `Unsupported`와 바이트 유지를 확인한다. 순수 HWPX의 성공 경로는 래퍼 시험이 맡는다.
 - **남은 것**: 편집기에서 새로 만들어 HWPX로 저장한 문서(HWP5 변환본)의 병합 표 열 편집은 지금 거절된다. 지원하려면 변환본 저장 경로에 ID 보존을 더하는 엔진 패치가 따로 필요하다. 이 경로의 실제 실행 확인은 통합 담당 시험이 처음이다(이 세션은 시험을 돌리지 않았다).
+
+## 6차 수정: 채우기 메뉴 활성화 시험 두 건
+
+통합 `cb8644793`의 편집기 시험에서 `preview::tests::integer_fill_menu_flow_refuses_rectangles_and_numeric_overflow`(8793행)와 `date_fill_menu_flow_rejects_dates_outside_the_calendar`(8851행)가 실패했다. 두 시험 모두 사각 블록에서 `can_fill_table`이 거짓이어야 한다.
+
+- **원인**: 이 세션의 N010 변경 때문이 아니다. 중첩 표 채우기 선택은 중첩 경로에서만 값을 돌려주므로 최상위 표에는 영향이 없다. 사각 격자 채우기를 연 `d58cbe4cd`(11-29)가 `can_fill_table`에 격자 선택을 모양만으로 더했다. 그래서 11-24의 "사각 블록은 메뉴를 열지 않는다" 계약과 충돌했다. 기준 커밋 `e9481b385`의 `can_fill_table`·`table_fill_grid_selection`·`active_cell_view`·`CellViewResolver::block`과 두 시험 본문은 지금과 같다. 이 세션이 바꾼 것은 중첩 선택 한 줄뿐이다. 따라서 코드 읽기로는 기준에서도 실패했어야 한다. 실행으로는 확인하지 않았다.
+- **수정**: 한 줄·한 열 블록은 그대로 모양만 보고 메뉴를 열고, 시작값 오류는 검토 단계에서 알린다. 사각 블록은 행마다 자기 시작값으로 이어 가므로, 사각 전체의 채우기 계획(`preview_manual_table_fill`)이 성공할 때만 메뉴를 연다. 빈 행, 넘치는 수, 달력 밖 날짜가 있는 사각 블록은 메뉴가 꺼진다. 실창 시험의 3×3 격자(행마다 시작값이 있음)는 계속 켜진다. 다른 메뉴 시험은 모두 한 줄 블록이다.
+- **영향**: 메뉴를 새로 그릴 때 사각 선택이면 종류별로 엔진 계획을 한 번 읽는다(최대 200칸).

@@ -209,6 +209,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+Num+ / Ctrl+Num- / Ctrl+-", "화면 확대·축소", Some(M::ZoomIn), JueonyOnly, [R, R, R, R, X, R, X],
         "본문의 Ctrl+=는 이전 커서 위치다."),
     row("Ctrl+G,P / Ctrl+G,W", "쪽 맞춤·폭 맞춤", Some(M::FitPage), Same, [R, R, R, R, X, R, X], ""),
+    row("Ctrl+G,N", "표 셀 다음 각주 보기", Some(M::NextCellFootnote), JueonyOnly, [R, R, X, X, X, X, X],
+        "같은 셀의 다음 각주를 읽기 전용으로 열고, 마지막 다음에는 그 셀의 첫 각주로 돌아간다."),
     row("Ctrl+Tab / Ctrl+Shift+Tab", "다음·이전 문서 탭", Some(M::NextDocumentTab), Same, [R, R, R, R, X, R, X], ""),
     row("Ctrl+Shift+F6", "문서 집중 보기", Some(M::DocumentFocusView), JueonyOnly, [R, R, R, R, X, R, X], ""),
     row("F6", "채팅 구분선으로 포커스", None, Differs, [R, R, R, R, X, R, X], "한글의 F6은 스타일 창이다."),

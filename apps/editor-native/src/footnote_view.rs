@@ -1149,6 +1149,23 @@ mod tests {
     }
 
     #[test]
+    fn g099_next_cell_footnote_steps_through_one_cell_and_wraps() {
+        use crate::note_editing::CellFootnoteView;
+        let first = cell_footnote(0, 0, " 첫");
+        let second = CellFootnoteView { control: 1, number: 2, ..cell_footnote(0, 0, " 둘") };
+        let lower = CellFootnoteView { cell: crate::CellParagraph { paragraph: 2, ..first.cell }, number: 3, ..cell_footnote(0, 0, " 셋") };
+        let other = cell_footnote(1, 0, " 옆 셀");
+        let page = || vec![first.clone(), second.clone(), other.clone(), lower.clone()];
+        let at = |view: &CellFootnoteView| (view.cell, view.control);
+        assert_eq!(CellFootnoteView::next_after(page(), at(&first)), Some(second.clone()));
+        assert_eq!(CellFootnoteView::next_after(page(), at(&second)), Some(lower.clone()), "another paragraph of the same cell");
+        assert_eq!(CellFootnoteView::next_after(page(), at(&lower)), Some(first.clone()), "wraps within the cell");
+        assert_eq!(CellFootnoteView::next_after(page(), at(&other)), Some(other.clone()), "the only note of its cell");
+        let gone = (first.cell, 9);
+        assert_eq!(CellFootnoteView::next_after(page(), gone), None);
+    }
+
+    #[test]
     fn g099_cell_footnote_records_are_kept_per_cell_owner_and_scope() {
         let root = tempfile::tempdir().unwrap();
         let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();

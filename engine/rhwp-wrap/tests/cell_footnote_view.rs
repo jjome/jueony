@@ -233,3 +233,45 @@ fn g099_cell_footnotes_beside_plain_cell_paragraphs_in_both_formats() {
         export_fixture(&format!("cell-pair-notes-with-text.{extension}"), &before);
     }
 }
+
+/// A one-cell table whose first cell paragraph owns two copies of `note`,
+/// numbered 1 and 2, followed by the plain paragraph `CELL_TEXT` for a caret.
+fn cell_with_two_notes(format_seed: &[u8], note: &Control) -> (rhwp::model::document::Document, rhwp_wrap::TableAddress) {
+    let (mut model, table) = table_with_cell_notes_and_text(format_seed, note, 1);
+    let Control::Table(table_control) = &mut model.sections[0].paragraphs[table.anchor.paragraph].controls[table.control]
+    else { panic!("table fixture") };
+    let mut second = note.clone();
+    let Control::Footnote(footnote) = &mut second else { panic!("footnote fixture") };
+    footnote.number = 2;
+    let host = &mut table_control.cells[0].paragraphs[0];
+    host.controls.push(second);
+    host.ctrl_data_records.push(None);
+    host.char_count += 8;
+    host.control_mask |= 1 << 0x11;
+    host.has_para_text = true;
+    (model, table)
+}
+
+/// Two footnotes owned by one cell paragraph are both read, in control order,
+/// so a next-note command can reach the second.
+#[test]
+fn g099_two_footnotes_in_one_cell_paragraph_are_read_in_order_in_both_formats() {
+    let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
+    let note = two_paragraph_footnote(&format_seed);
+    let text = [NOTE_FIRST, SECOND].join("\r\n");
+    let (model, table) = cell_with_two_notes(&format_seed, &note);
+    let owner = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let document = open_document(&saved(&model, format)).unwrap();
+        let before = document.encode(format).unwrap();
+        let views = document.page_cell_footnote_views(0).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        assert_eq!(views.iter().map(|view| (view.cell, view.control, view.number)).collect::<Vec<_>>(),
+            vec![(owner, 0, 1), (owner, 1, 2)]);
+        assert!(views.iter().all(|view| view.text == text));
+        assert_eq!(document.cell_paragraph_text(CellParagraph { paragraph: 1, ..owner }).ok(), Some(CELL_TEXT));
+        assert_eq!(document.page_cell_footnote_view(0), Err(BodyNoteError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), before);
+        export_fixture(&format!("cell-two-notes-one-paragraph.{extension}"), &before);
+    }
+}

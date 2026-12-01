@@ -193,6 +193,7 @@ impl WindowState {
             MenuCommand::ViewBodyEndnote => self.view_body_endnote(hwnd),
             MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
             MenuCommand::ViewCellFootnote => self.view_cell_footnote(hwnd),
+            MenuCommand::NextCellFootnote => self.view_next_cell_footnote(hwnd),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
             MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),

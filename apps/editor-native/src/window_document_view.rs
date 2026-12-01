@@ -32,6 +32,23 @@ thread_local! {
     pub(super) static PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The cell footnote a window last opened, so the next-note command steps
+/// through one cell's notes. It counts only for the same window, tab,
+/// document version and page.
+#[derive(Clone, Copy, PartialEq)]
+struct CellFootnoteCursor {
+    owner: isize,
+    tab: Option<crate::document_tabs::DocumentTabId>,
+    version: DocumentVersion,
+    page: u32,
+    cell: jueony_editor_native::CellParagraph,
+    control: usize,
+}
+
+thread_local! {
+    static CELL_FOOTNOTE_CURSOR: Cell<Option<CellFootnoteCursor>> = const { Cell::new(None) };
+}
+
 fn restore_story_owner_focus(owner: HWND) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, IsWindowEnabled};
     // The modal loop normally restores focus. Fill an empty focus only while
@@ -1252,20 +1269,42 @@ impl WindowState {
     /// keeps the confirmed selection for that cell owner, page, drawn number,
     /// text and paragraph formats.
     pub(super) fn view_cell_footnote(&self, hwnd: HWND) {
+        self.open_cell_footnote(hwnd, false);
+    }
+
+    /// Opens the cell footnote after the one this window last opened in the
+    /// same cell, wrapping to the cell's first; without one, as `view_cell_footnote`.
+    pub(super) fn view_next_cell_footnote(&self, hwnd: HWND) {
+        self.open_cell_footnote(hwnd, true);
+    }
+
+    fn open_cell_footnote(&self, hwnd: HWND, next: bool) {
         use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let tab = self.active_document_tab();
+        let owner = hwnd.0 as isize;
+        let current = CELL_FOOTNOTE_CURSOR.get().filter(|cursor| next && cursor.owner == owner && cursor.tab == tab);
+        let project = |preview: &Preview| {
+            let current = current
+                .filter(|cursor| preview.page().is_some_and(|page| page.index == cursor.page)
+                    && preview.is_current_version(cursor.version))
+                .map(|cursor| (cursor.cell, cursor.control));
+            if next { preview.next_cell_footnote_view(current) } else { preview.cell_footnote_view() }
+        };
         let (capture, preview_owner) = {
             let preview = self.preview.borrow();
-            (preview.cell_footnote_view(), preview.story_view_owner())
+            (project(&preview), preview.story_view_owner())
         };
         let Some(capture) = capture else {
             return self.set_notice(hwnd, "각주가 모두 온전히 그려진 쪽에서 볼 수 있습니다. 표 셀 각주가 여럿이면 그 셀에 캐럿을 두세요.");
         };
-        let (_, page, view) = &capture;
-        let tab = self.active_document_tab();
+        let (version, page, view) = &capture;
+        CELL_FOOTNOTE_CURSOR.set(Some(CellFootnoteCursor {
+            owner, tab, version: *version, page: *page, cell: view.cell, control: view.control,
+        }));
         let source_scope = || self.verified_story_view_source();
         let opened = source_scope().and_then(|scope| {
             let binding = self.document_view.borrow();
@@ -1293,7 +1332,7 @@ impl WindowState {
         let Some((opened_scope, snapshot)) = opened else { return };
         let same_projection = {
             let preview = self.preview.borrow();
-            same_owner(&preview) && preview.cell_footnote_view().as_ref() == Some(&capture)
+            same_owner(&preview) && project(&preview).as_ref() == Some(&capture)
         };
         if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
             return;

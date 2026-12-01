@@ -1558,6 +1558,23 @@ pub struct CellFootnoteView {
     pub style_fingerprints: Vec<[u8; 32]>,
 }
 
+/// The only footnote of a body text box, read whole from the page it is drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextBoxFootnoteView {
+    /// The text box's shape control in its body paragraph.
+    pub owner: BodyObjectAddress,
+    /// Paragraph of the text box that owns the footnote.
+    pub paragraph: usize,
+    /// Control index of the footnote in that paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
 /// Exact paragraph of a cell endnote, independent of the rendered virtual paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectCellEndnoteAddress {
@@ -2089,6 +2106,14 @@ impl Document {
     /// to sixteen plain notes drawn whole and in order with their own numbers.
     pub fn page_cell_footnote_views(&self, page: u32) -> Result<Vec<CellFootnoteView>, BodyNoteError> {
         self.inner.page_cell_footnote_views(page)
+    }
+
+    /// Read every footnote of a body text box drawn whole on `page`, in page
+    /// order, under the same page proof as cell footnotes. A text box that
+    /// holds more than one footnote is refused, since the page names the text
+    /// box but not the paragraph that owns the note.
+    pub fn page_text_box_footnote_views(&self, page: u32) -> Result<Vec<TextBoxFootnoteView>, BodyNoteError> {
+        self.inner.page_text_box_footnote_views(page)
     }
 
     pub fn four_paragraph_footnote_view(

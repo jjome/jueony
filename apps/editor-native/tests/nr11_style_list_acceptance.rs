@@ -5,7 +5,8 @@
 //! external check.
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextPosition, TextRange, open,
+    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, ParagraphNumbering, ReplaceText, TextPosition,
+    TextRange, open,
 };
 
 const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
@@ -82,5 +83,66 @@ fn a008_next_paragraph_style_continues_on_enter_after_reopen_and_undoes_once_in_
         assert_eq!(editor.encode_document(unlinked, format).unwrap(), before, "{format:?}: one Undo removes the link");
         let relinked = editor.redo(unlinked).unwrap();
         assert_eq!(editor.next_paragraph_style(relinked, front), Ok(Some(back)), "{format:?} Redo");
+    }
+}
+
+/// A011: a level of the section's stored outline applied to and cleared from a paragraph. The
+/// paragraph keeps the section's definition after a reopen, a numbered neighbour is untouched, and
+/// one Undo removes the level.
+#[test]
+fn a011_section_outline_level_applies_and_clears_after_reopen_and_undoes_once_in_both_formats() {
+    let neighbor = Paragraph { index: 1, ..BODY };
+    let missing = Paragraph { index: 9, ..BODY };
+    let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+    for format in FORMATS {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: BODY, byte: 0 };
+        let text = editor.paste_body(blank, at, at, "개요🙂수준\n번호 이웃").unwrap().version;
+        let text = editor.set_paragraph_numbering(text, neighbor, numbering).unwrap();
+        let opened = reopen(&mut editor, text, format);
+        let original = editor.paragraph_outline(opened, BODY).unwrap();
+        assert_eq!(original.level, None, "{format:?}");
+        assert!(original.supports_level(1), "{format:?}: the section outline offers the second level");
+        let style = editor.paragraph_style(opened, BODY).unwrap();
+        let count = editor.paragraph_numbering_definition_count(opened).unwrap();
+        let before = editor.encode_document(opened, format).unwrap();
+
+        // A numbered paragraph, a missing paragraph and an undefined level are refused unchanged.
+        assert_eq!(editor.paragraph_outline(opened, neighbor), Err(DocumentError::Unsupported), "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(opened, neighbor, Some(1)), Err(DocumentError::Unsupported), "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(opened, missing, Some(1)), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(opened, BODY, Some(7)), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.encode_document(opened, format).unwrap(), before, "{format:?}");
+
+        let applied = editor.set_paragraph_outline(opened, BODY, Some(1)).unwrap();
+        assert_ne!(applied, opened, "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(opened, BODY, None), Err(DocumentError::StaleVersion), "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(applied, BODY, Some(1)), Ok(applied), "{format:?}: the same level is not an edit");
+        let outline = editor.paragraph_outline(applied, BODY).unwrap();
+        assert_eq!((outline.definition_id, outline.level), (original.definition_id, Some(1)), "{format:?}");
+        let applied_bytes = editor.encode_document(applied, format).unwrap();
+
+        let reopened = reopen(&mut editor, applied, format);
+        let saved = editor.paragraph_outline(reopened, BODY).unwrap();
+        assert_eq!((saved.definition_id, saved.level), (original.definition_id, Some(1)), "{format:?} reopened");
+        assert_eq!(editor.paragraph_style(reopened, BODY), Ok(style), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("개요🙂수준"), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, neighbor), Ok("번호 이웃"), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering(reopened, neighbor), Ok(numbering), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(count), "{format:?}: no definition is added");
+
+        // Clearing the level in the saved copy leaves the numbered neighbour as it is.
+        let cleared = editor.set_paragraph_outline(reopened, BODY, None).unwrap();
+        assert_eq!(editor.paragraph_outline(cleared, BODY).map(|outline| outline.level), Ok(None), "{format:?}");
+        let cleared = reopen(&mut editor, cleared, format);
+        assert_eq!(editor.paragraph_outline(cleared, BODY).map(|outline| outline.level), Ok(None), "{format:?} cleared");
+        assert_eq!(editor.paragraph_numbering(cleared, neighbor), Ok(numbering), "{format:?} cleared");
+
+        let undone = editor.undo(applied).unwrap();
+        assert_eq!(editor.paragraph_outline(undone, BODY).map(|outline| outline.level), Ok(None), "{format:?} Undo");
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before, "{format:?}: one Undo removes the level");
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), applied_bytes, "{format:?} Redo");
     }
 }

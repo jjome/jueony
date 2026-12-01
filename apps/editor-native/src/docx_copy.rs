@@ -113,7 +113,14 @@ impl Reviewed {
             let blank = scratch.create_document().ok()?;
             let margins = scratch.section_page_setup(blank, 0).ok()?.margins;
             let setup = crate::SectionPageSetup { paper_width, paper_height, orientation, margins };
-            scratch.create_document_with_defaults(Some(setup), None).ok().map(|_| setup)
+            let version = scratch.create_document_with_defaults(Some(setup), None).ok()?;
+            // The save fits the table to this paper's body; the review keeps the paper only if
+            // the engine accepts that table, so it never promises a paper the save cannot use.
+            if let Some(table) = table {
+                let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+                scratch.insert_table_with_width(version, at, table.rows, table.columns, table_width(Some(setup))).ok()?;
+            }
+            Some(setup)
         });
         if let Some(NumberingPlan::Nested(labels)) = &numbering {
             let output_bytes = paragraphs.iter().map(String::len).sum::<usize>()
@@ -406,6 +413,20 @@ fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str
     rest.is_empty().then_some(ranges)
 }
 
+/// The width of the copied table: the usual 32,000 HWPUNIT, narrowed to the body width (page
+/// width less the left, right and gutter margins) of a carried paper that is narrower.
+fn table_width(paper: Option<crate::SectionPageSetup>) -> PageLength {
+    const USUAL: u32 = 32_000;
+    let Some(setup) = paper else { return PageLength(USUAL) };
+    let page = match setup.orientation {
+        crate::PageOrientation::Portrait => setup.paper_width.0,
+        crate::PageOrientation::Landscape => setup.paper_height.0,
+    };
+    let margins = setup.margins;
+    let body = page.saturating_sub(margins.left.0).saturating_sub(margins.right.0).saturating_sub(margins.gutter.0);
+    PageLength(USUAL.min(body))
+}
+
 /// G129: the paper of the body's final section (`w:sectPr/w:pgSz`) in 1/7200 inch (twips × 5),
 /// as stock width and height before orientation. A page wider than tall is landscape. Missing,
 /// zero or implausible sizes keep the default paper.
@@ -602,7 +623,7 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
             position = anchor.caret;
             version = anchor.version;
         }
-        let created = editor.insert_table_with_width(version, position, table.rows, table.columns, PageLength(32_000))
+        let created = editor.insert_table_with_width(version, position, table.rows, table.columns, table_width(reviewed.paper))
             .map_err(DocxCopyError::Edit)?;
         version = created.version;
         if let Some(after_text) = reviewed.paragraphs.get(end_cell) {

@@ -103,6 +103,47 @@ fn g129_docx_copy_keeps_source_paper_orientation_and_reading_order() {
     }
 }
 
+/// A 2×2 plain table with cells 가, 나, 다, 라 between two body paragraphs.
+fn table_body() -> String {
+    let cell = |text: &str| format!("<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>");
+    let table = format!(
+        "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>",
+        cell("가"), cell("나"), cell("다"), cell("라"),
+    );
+    format!("{}{table}{}", paragraphs(&["표 앞 문단"]), paragraphs(&["표 뒤 문단"]))
+}
+
+/// On A5 portrait the body is narrower than the usual table width: the table is fitted to the
+/// body, so the paper the review promises is the paper the saved copy has.
+#[test]
+fn g129_docx_table_copy_fits_the_table_to_an_a5_portrait_body() {
+    let folder = tempfile::tempdir().unwrap();
+    let defaults = default_paper();
+    let a5 = SectionPageSetup { paper_width: PageLength(8_391 * 5), paper_height: PageLength(11_906 * 5), ..defaults };
+    let body_width = a5.paper_width.0 - a5.margins.left.0 - a5.margins.right.0 - a5.margins.gutter.0;
+    assert!(body_width < 32_000, "A5 portrait body ({body_width}) is narrower than the usual table width");
+    let xml = document(&table_body(), r#"<w:pgSz w:w="8391" w:h="11906"/>"#);
+    let (source, target, bytes, review) = copy(folder.path(), "a5-table", &xml);
+    assert_eq!(review.paper(), Some(a5));
+    assert_eq!(review.report()["preserved_paper"], true);
+    docx_copy::save(&source, &target, review.source_hash()).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+
+    let mut editor = open();
+    let version = editor.open_file(target).unwrap();
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }), Ok("표 앞 문단"));
+    let tables = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap();
+    assert_eq!(tables.len(), 1);
+    for (index, text) in ["가", "나", "다", "라"].into_iter().enumerate() {
+        let cell = jueony_editor_native::CellParagraph {
+            table: tables[0], row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0,
+        };
+        assert_eq!(editor.cell_paragraph(version, cell), Ok(text), "cell {index}");
+    }
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 2 }), Ok("표 뒤 문단"));
+    assert_paper(&editor, version, a5, "a5-table");
+}
+
 #[test]
 fn g129_docx_table_copy_keeps_paragraph_table_paragraph_order_on_landscape_letter() {
     let folder = tempfile::tempdir().unwrap();

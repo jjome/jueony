@@ -392,3 +392,14 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 시료: 기존 '정확한 7수준 개요 가져오기' 시험과 같은 순서로 만든다. 기본 번호를 만들어 구역 개요로 연결하고, 본문을 6수준 개요로 둔 뒤 그 모양으로 '합성 개요' 스타일을 만든다. 머리 글자 모양은 없애고(`u32::MAX`) 원시 기록은 비운다. 바탕은 HWPX를 한 번 거친 빈 문서다.
   - 두 형식 각각: 같은 형식 대상에서 가운데 정렬로 바꾼 패키지가 새 모양을 만들어 개요(`Outline`, 번호 0, 6수준)에 연결하는지 확인한다. 저장 후 다시 내보낸 값이 요청과 같아야 하고, 되돌리면 저장 결과가 같아야 한다. 다른 시작값 정의는 바뀐 내용 없이 거절해야 한다.
   - 형식 간: 10수준 HWPX 패키지를 7수준 HWP 대상(`certified_portable_section_outline` 수준 수 7 확인)에 가져오면 바뀐 내용 없이 거절해야 한다.
+
+### 중첩 셀 글자 스타일 회귀 수정(`cb8644793` 편집기 통합 시험)
+
+- **증상.** `native_character_format.rs`의 `declared_character_style_applies_to_one_verified_nested_cell_and_round_trips` 198행: 중첩 표를 담은 바깥 셀 문단(컨테이너) 주소에 글자 스타일을 적용하면 `InvalidRange`가 와야 하는데 `Unsupported`가 왔다.
+- **원인.** N011·N012 변경이 아니다. `554d46296`(11-29, 직속 표 셀 선택에 글자 스타일 적용)이 `character_style.rs`에서 "경로 길이 2 미만이면 `InvalidRange`" 검사를 지웠다.
+  - 그 뒤로 길이 1인 컨테이너 주소가 `resolve_leaf_model`까지 내려간다.
+  - 컨테이너 문단은 표 개체를 담고 있어 `supports_cell_paragraph_source` 검사에서 `UnsupportedContent`로 거절된다.
+  - 이 커밋은 통합 기준선에 오래 들어 있었다. 이번 통합 시험에서 처음 드러났다.
+- **수정.** `apply_character_style`의 중첩 셀 분기에서, 주소가 가리키는 셀 문단이 다른 표를 담고 있으면 먼저 `InvalidRange`를 돌려준다(`names_table_container`).
+  - 직속 셀 문단(경로 1단계)과 중첩 잎 문단은 지금처럼 적용된다.
+  - 보호 셀, 잘못된 경로 같은 나머지 판정은 `resolve_leaf_model`이 그대로 맡는다.

@@ -384,3 +384,62 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     assert_eq!(preview.version, changed);
     assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
 }
+
+#[test]
+fn n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_and_applied_once_in_both_formats() {
+    check_slot_tool(OpenAiResponses::COPY_FILL_PROMPT, "fill_table_copies",
+        |provider, request, key, cancellation, timeout| provider.generate_copy_fill(request, key, cancellation, timeout));
+    check_slot_tool(OpenAiResponses::MONTH_FILL_PROMPT, "fill_month_dates",
+        |provider, request, key, cancellation, timeout| provider.generate_month_fill(request, key, cancellation, timeout));
+    // Row 0 is one title cell across the three columns; rows 1 and 2 start with their seeds.
+    let texts = [(0, 0, "일정표"), (1, 0, "보류"), (2, 0, "2024.01.31")];
+    let (author, seed, table) = authored_table((3, 3), PageLength(27_000), &texts, Some(((0, 0), (0, 2))));
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        // Selects one body row from its seed to its last cell, as F5 and the arrow keys do.
+        let select_row = |preview: &mut Preview, row: u16| {
+            click(preview, table, row, 0);
+            assert!(preview.toggle_cell_block(), "{format:?}: block at row {row}");
+            preview.move_cell_view(2, 0);
+        };
+
+        // The same value along row 1.
+        select_row(&mut preview, 1);
+        let target = preview.capture_agent_copy_fill(Some(TAB), RepeatedRowWorkspace::unbound())
+            .unwrap_or_else(|error| panic!("{format:?} copy capture: {error}"));
+        assert!(!target.structure_units().is_empty(), "{format:?}: copy structure units");
+        preview.check_agent_month_fill(Some(TAB), &target).unwrap();
+        assert_eq!(preview.version, original, "{format:?}: the capture keeps the document");
+        assert_eq!(preview.apply_agent_month_fill(Some(TAB), target), Ok(true), "{format:?}: copy fill");
+        assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
+        for column in 1..3 {
+            assert_eq!(text(&preview, table, 1, column), "보류", "{format:?} column {column}");
+        }
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}: the title stays merged");
+        let copied = preview.version;
+
+        // One month apart along row 2, from its own seed.
+        select_row(&mut preview, 2);
+        let target = preview.capture_agent_month_fill(Some(TAB), RepeatedRowWorkspace::unbound(), TableDateStep::Months(1), false)
+            .unwrap_or_else(|error| panic!("{format:?} month capture: {error}"));
+        assert!(!target.structure_units().is_empty(), "{format:?}: month structure units");
+        assert_eq!(preview.apply_agent_month_fill(Some(TAB), target), Ok(true), "{format:?}: month fill");
+        assert_eq!(preview.version.revision, copied.revision + 1, "{format:?}");
+        assert_eq!(text(&preview, table, 2, 1), "2024.02.29", "{format:?}");
+        assert_eq!(text(&preview, table, 2, 2), "2024.03.31", "{format:?}");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
+        preview.restore_history(false);
+        assert_eq!(preview.version, copied, "{format:?}: one undo");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}: one undo");
+
+        // A change after the capture is refused and kept.
+        select_row(&mut preview, 1);
+        let target = preview.capture_agent_copy_fill(Some(TAB), RepeatedRowWorkspace::unbound()).unwrap();
+        let changed = change_document(&mut preview, CellParagraph { table, row: 2, column: 2, paragraph: 0 });
+        assert_eq!(preview.apply_agent_month_fill(Some(TAB), target), Err(AgentEditError::StaleRevision), "{format:?}: stale fill");
+        assert_eq!(preview.version, changed, "{format:?}");
+        assert_eq!(text(&preview, table, 1, 1), "", "{format:?}");
+    }
+}

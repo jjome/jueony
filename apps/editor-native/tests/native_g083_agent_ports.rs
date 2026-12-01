@@ -320,3 +320,75 @@ fn g083_structured_edit_contracts_run_over_an_injected_strict_tool_port() {
         Err(ModelFailure::HttpStatus(503)));
     println!("structured contracts over an injected port: schema and checks kept, unapproved requests never reach the port");
 }
+
+/// The edit facade writes a range that mixes stored character shapes run by run, as the window's
+/// review does, so every new character keeps the shape of the run it replaces; proposals that
+/// cannot keep them are refused before the reviewer is asked.
+#[test]
+fn g083_agent_edit_facade_writes_mixed_format_ranges_run_by_run_in_both_formats() {
+    use jueony_editor_native::{CharacterFormat, FontWeight::{self, Bold, Regular}, FormatBodyText};
+    const TEXT: &str = "가나다라마바";
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    let typed = seed.paste_body(blank, at, at, TEXT).unwrap().version;
+    // "다라" is bold; the rest is regular.
+    let styled = seed.set_body_character_format(FormatBodyText {
+        version: typed, range: TextRange { paragraph: FIRST, bytes: "가나".len().."가나다라".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+    }).unwrap();
+    let range = |start: &str, end: &str| TextRange { paragraph: FIRST, bytes: start.len()..end.len() };
+    let weights = |editor: &Jueony, version, text: &str| text.char_indices()
+        .map(|(byte, _)| editor.body_character_format_at(version, TextPosition { paragraph: FIRST, byte }).unwrap().weight)
+        .collect::<Vec<_>>();
+    for format in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join(match format { DocumentFormat::Hwp => "shaped.hwp", DocumentFormat::Hwpx => "shaped.hwpx" });
+        let original = seed.encode_document(styled, format).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        // (range, replacement, expected paragraph, expected weights); `None` is refused.
+        let cases: [(TextRange, &str, Option<(&str, [FontWeight; 8])>); 4] = [
+            // Across the runs with the same character count: each new character keeps its old run.
+            (range("가", "가나다라마"), "누XY무", Some(("가누XY무바", [Regular, Regular, Bold, Bold, Regular, Regular, Regular, Regular]))),
+            // A longer replacement of the bold run alone stays bold, though it starts after regular text.
+            (range("가나", "가나다라"), "굵은글자", Some(("가나굵은글자마바", [Regular, Regular, Bold, Bold, Bold, Bold, Regular, Regular]))),
+            // New text where the bold run begins has no shape of its own; a cross-run change of another length.
+            (range("가", "가나다라마"), "나Q다라마", None),
+            (range("가", "가나다라마"), "누X마", None),
+        ];
+        for (index, (scope, replacement, expected)) in cases.into_iter().enumerate() {
+            let mut editor = open();
+            let version = editor.open_file(file.clone()).unwrap();
+            let asked = Cell::new(0);
+            let edit = ProposedEdit { range: scope.clone(), replacement: replacement.into() };
+            let resolution = ApprovedBodyEditFacade::new(&mut editor, version, vec![scope], |_| {
+                asked.set(asked.get() + 1);
+                true
+            }).resolve(&edit);
+            let Some((paragraph, expected_weights)) = expected else {
+                assert_eq!((resolution, asked.get()), (EditResolution::Rejected, 0), "{format:?} case {index}");
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                continue;
+            };
+            let EditResolution::Applied(applied) = resolution else { panic!("{format:?} case {index}: {resolution:?}") };
+            assert!(applied.verified(), "{format:?} case {index}");
+            assert_eq!(asked.get(), 1);
+            let expected_weights = &expected_weights[..paragraph.chars().count()];
+            assert_eq!(editor.paragraph(applied.applied, FIRST), Ok(paragraph));
+            assert_eq!(weights(&editor, applied.applied, paragraph), expected_weights, "{format:?} case {index}");
+
+            // The same-format copy keeps them after a save and reopen; one undo restores the source.
+            let saved = scratch.path().join(format!("saved-{index}.{}", match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" }));
+            editor.save_new_file(applied.applied, saved.clone()).unwrap();
+            let mut reopened = open();
+            let reopened_version = reopened.open_file(saved).unwrap();
+            assert_eq!(weights(&reopened, reopened_version, paragraph), expected_weights, "{format:?} case {index} reopened");
+            let undone = editor.undo(applied.applied).unwrap();
+            assert_eq!(editor.paragraph(undone, FIRST), Ok(TEXT));
+            assert_eq!(weights(&editor, undone, TEXT), [Regular, Regular, Bold, Bold, Regular, Regular]);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        println!("{format:?}: mixed-format ranges written run by run, refusals unasked, one undo each");
+    }
+}

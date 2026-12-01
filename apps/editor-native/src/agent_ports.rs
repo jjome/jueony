@@ -184,7 +184,12 @@ impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedBodyEditFacade<'a, F> {
         Self { editor, identity, version, scope, approve, committed: false }
     }
 
-    fn capture(&self, edit: &ProposedEdit) -> Result<(String, [u8; 32]), DocumentError> {
+    /// The original text, the paragraph digest and the engine replacements of one proposal.
+    /// A range may mix stored character shapes: the replacement is written run by run so every
+    /// new character keeps the shape of the run it replaces, exactly as the window's review does
+    /// (`agent_scope::ShapeRuns::split`). A proposal that cannot keep them is refused before the
+    /// reviewer is asked.
+    fn capture(&self, edit: &ProposedEdit) -> Result<(String, [u8; 32], Vec<(TextRange, String)>), DocumentError> {
         if !self.scope.contains(&edit.range) {
             return Err(DocumentError::InvalidRange);
         }
@@ -197,12 +202,15 @@ impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedBodyEditFacade<'a, F> {
         if before.chars().any(char::is_control) || edit.replacement.chars().any(char::is_control) {
             return Err(DocumentError::Unsupported);
         }
-        if !edit.range.bytes.is_empty()
-            && !self.editor.body_range_has_single_character_shape(self.version, edit.range.clone())?
-        {
-            return Err(DocumentError::Unsupported);
-        }
-        Ok((before.to_owned(), Sha256::digest(paragraph.as_bytes()).into()))
+        let runs = crate::agent_scope::ShapeRuns::capture(&*self.editor, self.version, &edit.range)
+            .map_err(|_| DocumentError::Unsupported)?;
+        let start = edit.range.bytes.start;
+        let pieces = runs.split(before, &edit.replacement).map_err(|_| DocumentError::Unsupported)?
+            .into_iter().map(|piece| (
+                TextRange { paragraph: edit.range.paragraph, bytes: start + piece.bytes.start..start + piece.bytes.end },
+                piece.replacement,
+            )).collect();
+        Ok((before.to_owned(), Sha256::digest(paragraph.as_bytes()).into(), pieces))
     }
 }
 
@@ -212,7 +220,7 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
         if self.committed || !Arc::ptr_eq(&self.identity, &self.editor.review_identity()) {
             return EditResolution::Rejected;
         }
-        let Ok((before, digest)) = self.capture(edit) else { return EditResolution::Rejected };
+        let Ok((before, digest, pieces)) = self.capture(edit) else { return EditResolution::Rejected };
         let preview = EditPreview { version: self.version, range: &edit.range, before: &before, after: &edit.replacement };
         if !(self.approve)(preview) {
             return EditResolution::Declined;
@@ -228,9 +236,11 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
         if before == edit.replacement {
             return EditResolution::Unchanged;
         }
-        let applied = match self.editor.replace_text(ReplaceText {
-            version: self.version, range: edit.range.clone(), replacement: &edit.replacement,
-        }) {
+        // The pieces are one batch: one revision and one undo unit.
+        let requests = pieces.iter().map(|(range, replacement)| ReplaceText {
+            version: self.version, range: range.clone(), replacement,
+        }).collect();
+        let applied = match self.editor.replace_text_batch(self.version, requests) {
             Ok(applied) if applied != self.version => applied,
             Ok(_) => return EditResolution::Unchanged,
             Err(_) => return EditResolution::Rejected,
@@ -268,13 +278,13 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
             captured.push(capture);
         }
         // The reviewer sees every range. Declining any one declines the batch.
-        for (edit, (before, _)) in edits.iter().zip(&captured) {
+        for (edit, (before, ..)) in edits.iter().zip(&captured) {
             let preview = EditPreview { version: self.version, range: &edit.range, before, after: &edit.replacement };
             if !(self.approve)(preview) {
                 return EditResolution::Declined;
             }
         }
-        for (edit, (before, digest)) in edits.iter().zip(&captured) {
+        for (edit, (before, digest, _)) in edits.iter().zip(&captured) {
             let unchanged = self.editor.paragraph(self.version, edit.range.paragraph).is_ok_and(|paragraph| {
                 <[u8; 32]>::from(Sha256::digest(paragraph.as_bytes())) == *digest
                     && paragraph.get(edit.range.bytes.clone()) == Some(before.as_str())
@@ -283,8 +293,10 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
                 return EditResolution::Rejected;
             }
         }
-        let requests: Vec<_> = edits.iter().zip(&captured).filter(|(edit, (before, _))| *before != edit.replacement)
-            .map(|(edit, _)| ReplaceText { version: self.version, range: edit.range.clone(), replacement: &edit.replacement })
+        let requests: Vec<_> = edits.iter().zip(&captured).filter(|(edit, (before, ..))| *before != edit.replacement)
+            .flat_map(|(_, (_, _, pieces))| pieces.iter().map(|(range, replacement)| ReplaceText {
+                version: self.version, range: range.clone(), replacement,
+            }))
             .collect();
         if requests.is_empty() {
             return EditResolution::Unchanged;
@@ -295,11 +307,11 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
             Err(_) => return EditResolution::Rejected,
         };
         self.committed = true;
-        let receipts = edits.iter().zip(&captured).map(|(edit, (before, _))| {
+        let receipts = edits.iter().zip(&captured).map(|(edit, (before, ..))| {
             // Earlier ranges of the same paragraph shift this one by their change in length.
             let shift = edits.iter().zip(&captured)
                 .filter(|(other, _)| other.range.paragraph == edit.range.paragraph && other.range.bytes.start < edit.range.bytes.start)
-                .map(|(other, (other_before, _))| other.replacement.len() as isize - other_before.len() as isize)
+                .map(|(other, (other_before, ..))| other.replacement.len() as isize - other_before.len() as isize)
                 .sum::<isize>();
             let approved = TextStamp::of(&edit.replacement);
             let read_back = edit.range.bytes.start.checked_add_signed(shift).and_then(|start| {

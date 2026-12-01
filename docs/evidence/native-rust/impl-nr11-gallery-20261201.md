@@ -572,3 +572,17 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 
 - 다른 시험 중 새 문서를 바로 HWP로 저장한 시료가 스타일 포트에서 거절되기를 기대한 것이 있으면 이제 진행된다. 주석을 찾아본 범위에서는 위 G038 단언만 그랬다. nr11-style-defs의 `character_style_link.rs`, `owned_character_style.rs`, `portable_construction.rs` 시료 주석('바로 HWP로 저장하면 거절')은 이제 사실이 아니지만, 시료가 HWPX를 거치므로 시험에는 영향이 없다.
 - 저장 전 문서의 `doc_info_can_rebuild` 통과는 코드를 읽어 판단했다(서식에서 온 문서의 캐럿 예외가 이 경우를 위한 것). 새 래퍼 시험이 처음 확인한다. 시험은 실행하지 않았다.
+
+### G038 · 편집기 통합 시험 실패 3건 정리 (통합 `cb8644793`)
+
+세 건 모두 HWP에서 `Unsupported`였다. 시작 전에 `claude/native-integration-20261201`(`4be9eee13`)을 합쳤다.
+
+**앱 계층 사전 검사는 없다.** `Jueony::move_paragraph_style` → `Host` → `Editing`은 버전과 원본 파일 고정만 확인하고 래퍼 `move_paragraph_style`을 그대로 부른다. 실패 행을 대조하니 두 건은 이동 성공 뒤의 읽기 단언이었고, 이동 자체가 거절된 것은 메모 한 건뿐이다.
+
+- **`g038_hwp_master_page_reference_moves_into_the_saved_file`(96행).** 이동은 성공했다. 바로 앞 행에서 저장한 HWP의 바탕쪽 스타일이 바뀐 것까지 통과했다. 96행의 `section_master_line`은 엔진의 '편집 가능한 바탕쪽'만 읽는다(`get_master_pages_native`의 `master_plain`). 그 조건에는 바탕쪽 문단 스타일이 0이어야 한다는 것이 있는데, 이 시험은 바탕쪽 문단에 사용자 스타일을 붙이므로 읽기가 거절됐다. 시험을 고쳤다. 바탕쪽 글은 HWPX 투영에서 (스타일, 원문)으로 읽어 `[(앞 스타일, "바탕쪽 글")]`을 단언한다.
+- **`g038_style_order_renumbers_hidden_comment_and_ruby_references_in_both_formats`(123행).** 이동, 참조 교환, 재열기 대조(121행)까지 통과했다. 123행의 `paragraph_style`(래퍼 `body_paragraph_style`)은 구조 편집이 가능한 본문 문단만 읽는데, 이 본문 문단은 숨은 설명과 덧말 컨트롤을 가진다. 시험을 고쳤다. 본문 문단의 스타일은 이미 대조한 참조 목록의 `paragraph` 항목으로 확인한다. HWP가 먼저 돌아 실패해서 HWPX는 이번 실행에서 확인되지 않았다.
+- **`g038_style_order_renumbers_field_memo_references_in_both_formats`(117행).** HWP 이동 자체가 래퍼에서 `UnsupportedContent`로 거절됐다. HWP의 메모 글은 구역 끝 `MEMO_LIST`에 저장된다. 판독기(`parser/body_text/memo_tail.rs`)는 운반 문단과 목록 번호가 엄격한 조건을 모두 맞출 때만 그 글을 필드에 붙이고, 아니면 원시 레코드로 남긴다. 이런 문서에서는 전체 순회 이동의 증명(원시 구역 재생성 또는 저장·재열기 대조)이 성립하지 않아 이동 전에 거절된 것으로 본다. 정확히 어느 대조인지는 실행으로만 알 수 있다. 거절은 문서를 바꾸지 않는 안전한 결과다. 시험은 HWP에서 거절과 바이트 불변을 단언하도록 바꾸고, HWPX는 메모 참조 교환을 그대로 단언한다.
+
+**커밋** `f8f961f9e`: 두 시험 파일. 코드는 바꾸지 않았다.
+
+**남은 것.** HWP 메모 필드가 있는 문서의 스타일 순서 이동은 거절된다. 이 이동을 열려면 엔진의 HWP 메모 목록 왕복(쓰기와 다시 읽기가 같은 모델과 바이트를 내는지)부터 실행으로 확인해야 한다.

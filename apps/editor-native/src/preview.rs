@@ -1451,6 +1451,38 @@ impl Preview {
         Some((self.version, page, CellFootnoteView::choose(views, caret)?))
     }
 
+    /// Reads the footnote of the body text box selected on the displayed page,
+    /// by click or for its caret, when it is the box's only footnote and the
+    /// page's footnotes pass the page proof.
+    pub(crate) fn text_box_footnote_view(
+        &self,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::TextBoxFootnoteView)> {
+        let (version, selected_page, owner) = self.text_box_focus?;
+        let page = self.page()?.index;
+        if version != self.version || page != selected_page {
+            return None;
+        }
+        let views = self.editor.page_text_box_footnote_views(self.version, page).ok()?;
+        let view = views.into_iter().find(|view| view.owner == owner)?;
+        Some((self.version, page, view))
+    }
+
+    /// Selects a body text box drawn on the displayed page the way a click on
+    /// it does. Isolated desktop tests only.
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn select_text_box_for_test(&mut self, owner: BodyObjectAddress) -> bool {
+        let Some(page) = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner)).map(|page| page.index)
+        else {
+            return false;
+        };
+        let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+        if self.set_pointer_selection(caret, caret).is_none() {
+            return false;
+        }
+        self.text_box_focus = Some((self.version, page, owner));
+        true
+    }
+
     /// The cell footnote after `current` (cell paragraph and control) in the
     /// same cell on the displayed page, wrapping to the cell's first one; the
     /// one `cell_footnote_view` chooses when `current` is absent or gone.

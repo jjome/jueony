@@ -3525,6 +3525,17 @@ impl RhwpWrap {
         }).collect())
     }
 
+    pub(crate) fn page_text_box_footnote_views(
+        document: &Document, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        let views = document.page_text_box_footnote_views(page).map_err(note_error)?;
+        Ok(views.into_iter().map(|view| crate::note_editing::TextBoxFootnoteView {
+            owner: crate::BodyObjectAddress { anchor: app_paragraph(view.owner.anchor), control: view.owner.control },
+            paragraph: view.paragraph, control: view.control, number: view.number,
+            text: view.text, style_fingerprints: view.style_fingerprints,
+        }).collect())
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         document: &Document, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {

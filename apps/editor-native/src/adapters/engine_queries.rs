@@ -83,6 +83,12 @@ impl DocumentReads for RhwpWrap {
         RhwpWrap::page_cell_footnote_views(document, page)
     }
 
+    fn page_text_box_footnote_views(
+        &self, document: &Document, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        RhwpWrap::page_text_box_footnote_views(document, page)
+    }
+
     fn two_paragraph_header_footer(
         &self, document: &Document, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {

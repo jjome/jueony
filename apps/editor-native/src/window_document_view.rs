@@ -1278,6 +1278,74 @@ impl WindowState {
         self.open_cell_footnote(hwnd, true);
     }
 
+    /// Menu entry for the footnote of the selected body text box.
+    pub(super) fn view_text_box_footnote(&self, hwnd: HWND) {
+        if !self.begin_file_prompt(hwnd) {
+            return;
+        }
+        let shown = self.show_text_box_footnote(hwnd);
+        self.end_file_prompt(hwnd);
+        if !shown {
+            self.set_notice(hwnd, "각주가 하나 있는 글상자를 고르세요. 그 쪽의 각주는 모두 온전히 그려져야 합니다.");
+        }
+    }
+
+    /// Opens the only footnote of the selected body text box read-only and
+    /// keeps the confirmed selection for that text box owner, page, drawn
+    /// number, text and paragraph formats. Opens nothing and returns false
+    /// when no such footnote is selected. The caller owns the file prompt guard.
+    pub(super) fn show_text_box_footnote(&self, hwnd: HWND) -> bool {
+        use jueony_editor_native::view_preferences::footnote_view::TextBoxFootnoteSelection;
+
+        let (capture, preview_owner) = {
+            let preview = self.preview.borrow();
+            (preview.text_box_footnote_view(), preview.story_view_owner())
+        };
+        let Some(capture) = capture else { return false };
+        let (_, page, view) = &capture;
+        let tab = self.active_document_tab();
+        let source_scope = || self.verified_story_view_source();
+        let opened = source_scope().and_then(|scope| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_text_box_footnote(view).ok()?;
+            Some((scope, snapshot))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
+            snapshot.value()?.restore(*fingerprint, source.generation, *page, view)
+        });
+        let result = crate::story_dialog::view_text_box_footnote(hwnd, &view.text, view.style_fingerprints.len(), initial);
+        let same_owner = |preview: &Preview| {
+            tab == self.active_document_tab() && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+        };
+        if !same_owner(&self.preview.borrow()) {
+            return true;
+        }
+        restore_story_owner_focus(hwnd);
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return true,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return true;
+            }
+        };
+        let Some((opened_scope, snapshot)) = opened else { return true };
+        let same_projection = {
+            let preview = self.preview.borrow();
+            same_owner(&preview) && preview.text_box_footnote_view().as_ref() == Some(&capture)
+        };
+        if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
+            return true;
+        }
+        let (_, source, fingerprint) = opened_scope;
+        if let Some(selection) = TextBoxFootnoteSelection::capture(fingerprint, source.generation, *page, view, range) {
+            if let Some(binding) = self.document_view.borrow().as_ref() {
+                let _ = binding.store.save_text_box_footnote(&snapshot, selection);
+            }
+        }
+        true
+    }
+
     fn open_cell_footnote(&self, hwnd: HWND, next: bool) {
         use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
 

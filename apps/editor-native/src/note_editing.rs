@@ -54,6 +54,23 @@ pub struct CellFootnoteView {
     pub style_fingerprints: Vec<[u8; 32]>,
 }
 
+/// The only footnote of a body text box, read whole from the page it is drawn on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextBoxFootnoteView {
+    /// The text box's shape control in its body paragraph.
+    pub owner: crate::BodyObjectAddress,
+    /// Paragraph of the text box that owns the footnote.
+    pub paragraph: usize,
+    /// Control index of the footnote in that paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
 impl CellFootnoteView {
     /// Chooses the cell footnote a page view opens: the first one owned by the
     /// caret's cell paragraph, then the first one in the caret's cell,

@@ -1474,6 +1474,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.engine().page_cell_footnote_views(self.current_document(version)?.document(), page)
     }
 
+    pub(crate) fn page_text_box_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        self.engine().page_text_box_footnote_views(self.current_document(version)?.document(), page)
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {

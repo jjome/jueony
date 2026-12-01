@@ -1611,6 +1611,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.page_cell_footnote_views(version, page)
     }
 
+    /// Reads every footnote drawn whole on `page` that a body text box owns
+    /// as its only footnote, in page order, when the page's footnotes pass
+    /// the same page proof as cell footnotes.
+    pub fn page_text_box_footnote_views(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
+        self.host.page_text_box_footnote_views(version, page)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<String, DocumentError> {

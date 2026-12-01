@@ -266,17 +266,30 @@ pub(crate) fn view_paragraph_header_footer(
 pub(crate) fn view_cell_footnote(
     owner: HWND, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    view_page_footnote(owner, "표 셀 각주 보기", text, paragraphs, initial)
+}
+
+/// Read-only view of the only footnote of a body text box, of one to sixteen paragraphs.
+pub(crate) fn view_text_box_footnote(
+    owner: HWND, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    view_page_footnote(owner, "글상자 각주 보기", text, paragraphs, initial)
+}
+
+fn view_page_footnote(
+    owner: HWND, title: &str, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
     use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
     let valid = |range| CellFootnoteSelection::range_is_valid(text, range);
     if paragraphs != text.split("\r\n").count() || !valid((0, 0)) {
         return Err(StoryDialogError::InvalidText);
     }
     if paragraphs == 1 {
-        return Ok(confirm_read_only_selection(owner, "표 셀 각주 보기", text, initial)?.filter(|&range| valid(range)));
+        return Ok(confirm_read_only_selection(owner, title, text, initial)?.filter(|&range| valid(range)));
     }
     let lines = u8::try_from(paragraphs).map_err(|_| StoryDialogError::InvalidText)?;
     let (confirmed, units) = show_native_text(
-        owner, "표 셀 각주 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
         SelectionCapture::Paragraphs(lines), None, true,
     )?;

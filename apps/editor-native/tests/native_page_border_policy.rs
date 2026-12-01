@@ -55,20 +55,32 @@ fn page_border_policy_round_trips_without_changing_background_or_line_numbers() 
 }
 
 /// G053: a border scope and its inclusions, saved to disk, read back from the file unchanged,
-/// leave the neighbour and the page geometry alone, and survive a later paste of text into the
-/// section and of a PNG asset into the next one, with the PNG drawn the same after reopening.
+/// leave the neighbour and the page geometry alone, and survive a later text paste and save.
+/// A scope set on a second, tab-free file also survives a PNG asset pasted into the next
+/// section, with the PNG drawn the same after reopening.
 #[cfg(windows)]
 #[test]
 fn g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_formats() {
-    use jueony_editor_native::{PageLength, Paragraph, TextPosition};
+    use jueony_editor_native::{PageLength, Paragraph, SectionPageBorderPolicy, TextPosition};
 
     let mut editor = open();
     let fixture = editor.open_document(include_bytes!("fixtures/section-default-tabs.hwpx")).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-    let asset_at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    // Every paragraph of the fixture above holds a tab, and a PNG can only go into a paragraph
+    // without control characters, so the asset goes into this two-section file instead.
+    let mut plain = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+    let first = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+    plain.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+        range: rhwp_wrap::TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞 구역뒤 구역",
+    }).unwrap();
+    plain.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: "앞 구역".len() }).unwrap();
+    let asset_at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: "뒤 구역".len() };
     let png = pasted_png();
-    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
         let input = scratch.path().join(format!("g053-input.{extension}"));
         let input_bytes = editor.encode_document(fixture, format).unwrap();
         std::fs::write(&input, &input_bytes).unwrap();
@@ -94,15 +106,33 @@ fn g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_format
         assert_eq!(editor.page_layout(reopened, 0..2).unwrap(), geometry, "{format:?}");
 
         let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
-        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g053-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
         assert!(editor.paragraph(again, at.paragraph).unwrap().starts_with("붙임"), "{format:?}");
         assert_eq!(editor.section_page_border_policy(again, 0), Ok(policy), "{format:?}");
-        assert_eq!(editor.page_layout(again, 0..2).unwrap().total_pages, 2, "{format:?}");
-        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
+        assert_eq!(editor.section_page_border_policy(again, 1), Ok(neighbor), "{format:?}");
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+
+        let plain_input = scratch.path().join(format!("g053-plain.{extension}"));
+        std::fs::write(&plain_input, plain.encode(wire).unwrap()).unwrap();
+        let opened = editor.open_file(plain_input).unwrap();
+        let scope = SectionPageBorderPolicy {
+            pages: PageBorderPages::FirstOnly, ..editor.section_page_border_policy(opened, 0).unwrap()
+        };
+        let scoped = editor.set_section_page_border_policy(opened, 0, scope)
+            .unwrap_or_else(|error| panic!("{format:?} plain: {error:?}"));
+        let output = scratch.path().join(format!("g053-scoped.{extension}"));
+        editor.save_new_file(scoped, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_page_border_policy(reopened, 0), Ok(scope), "{format:?} plain");
+        let with_asset = editor.insert_inline_png(reopened, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
+        let output = scratch.path().join(format!("g053-asset.{extension}"));
+        editor.save_new_file(with_asset, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_page_border_policy(again, 0), Ok(scope), "{format:?} plain after the PNG");
+        assert_eq!(editor.page_layout(again, 0..2).unwrap().total_pages, 2, "{format:?} plain");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?} plain"));
     }
 }
 

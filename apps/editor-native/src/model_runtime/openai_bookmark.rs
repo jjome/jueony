@@ -251,6 +251,7 @@ impl OpenAiResponses {
             "Propose the locally verified equal column widths of the selected full-height band at slot 0.")
     }
 
+    /// G049: the fixed request for a locally checked equal row height change.
     pub const EQUAL_ROWS_PROMPT: &'static str = "로컬에서 확인한 표 행 높이 같게 변경을 제안하세요.";
 
     pub fn generate_equal_rows(

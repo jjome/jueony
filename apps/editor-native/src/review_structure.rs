@@ -1063,4 +1063,58 @@ mod tests {
         ]);
         assert_eq!(structure.row_target(1), Some((0, 0)));
     }
+
+    #[test]
+    fn written_units_start_where_their_own_text_is_written() {
+        let mut text = ReviewTextBuilder::default();
+        text.both("요약 🙂\r\n\r\n")
+            .unit(StructureUnit::replace(StructureKind::HeaderFooter, "1구역 · 머리말", "왼쪽 정렬", "가운데 정렬"))
+            .both("1구역 · 머리말\r\n").sides("왼쪽 정렬", "가운데 정렬").both("\r\n\r\n")
+            .unit(StructureUnit::insert(StructureKind::Note, "각주 2", "새 각주"))
+            .both("각주 2\r\n").sides("", "새 각주");
+        let text = text.finish();
+        assert_eq!(text.before, "요약 🙂\r\n\r\n1구역 · 머리말\r\n왼쪽 정렬\r\n\r\n각주 2\r\n");
+        assert_eq!(text.after, "요약 🙂\r\n\r\n1구역 · 머리말\r\n가운데 정렬\r\n\r\n각주 2\r\n새 각주");
+        let [first, second] = text.units.as_slice() else { panic!("{:?}", text.units) };
+        assert!(first.placed && second.placed);
+        // Positions are UTF-16 units, so the emoji in the summary counts twice.
+        assert_eq!(first.before_at, utf16(&text.before, "1구역")..utf16(&text.before, "1구역"));
+        assert_eq!(first.after_at.start, utf16(&text.after, "1구역"));
+        assert_eq!((second.before_at.start, second.after_at.start), (utf16(&text.before, "각주 2"), utf16(&text.after, "각주 2")));
+        let structure = StructureSource::from(text.units.clone()).resolve(&text.before, &text.after);
+        assert_eq!(structure.row_target(0), Some((first.before_at.start, first.after_at.start)));
+        assert_eq!(structure.row_target(1), Some((second.before_at.start, second.after_at.start)));
+        assert_eq!(structure.summary(), "2개 · 머리말·꼬리말 1 · 각주·미주 1");
+    }
+
+    #[test]
+    fn a_written_unit_keeps_its_position_when_the_text_format_differs_from_its_location() {
+        // The second line is written in a form that holds neither the unit's location nor its
+        // values, as after a change of the text format alone. A searched unit falls back to the
+        // previous unit's position; a written unit stays at its own text.
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::TableCell, "1쪽 · 1행 1열", "합계", "총계"))
+            .both("1쪽 · 1행 1열 · ").sides("합계", "총계").both("\r\n")
+            .unit(StructureUnit::replace(StructureKind::TableCell, "1쪽 · 2행 1열", "열 넓이 10", "열 넓이 20"))
+            .both("1쪽 | 2행 1열 | 너비 ").sides("10", "20");
+        let text = text.finish();
+        let written = StructureSource::from(text.units.clone()).resolve(&text.before, &text.after);
+        assert_eq!(written.row_target(0), Some((0, 0)));
+        assert_eq!(written.row_target(1), Some((utf16(&text.before, "1쪽 | 2행"), utf16(&text.after, "1쪽 | 2행"))));
+
+        let searched: Vec<_> = text.units.iter().cloned()
+            .map(|unit| StructureUnit { placed: false, before_at: 0..0, after_at: 0..0, ..unit }).collect();
+        let searched = ReviewStructure::anchored(searched, &text.before, &text.after);
+        assert_eq!(searched.row_target(1), searched.row_target(0), "the failure the written position prevents");
+    }
+
+    #[test]
+    fn one_line_text_places_the_unit_at_the_start_of_both_panes() {
+        let unit = StructureUnit::replace(StructureKind::TableCell, "2행 3열", "굵게", "보통");
+        let text = BuiltReviewText::one_line(unit.clone(), "2행 3열", " · 셀 문단 전체 · ", "굵게", "보통");
+        assert_eq!((text.before.as_str(), text.after.as_str()), ("2행 3열 · 셀 문단 전체 · 굵게", "2행 3열 · 셀 문단 전체 · 보통"));
+        let [placed] = text.units.as_slice() else { panic!("{:?}", text.units) };
+        assert_eq!(*placed, StructureUnit { placed: true, ..unit });
+        assert_eq!((placed.before_at.clone(), placed.after_at.clone()), (0..0, 0..0));
+    }
 }

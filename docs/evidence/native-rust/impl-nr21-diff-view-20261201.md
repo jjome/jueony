@@ -149,3 +149,31 @@
 통합 `cb8644793` 기본 기능 시험에서 `agent_review::body_paragraph_insert::tests::a002_approved_insert_round_trips_both_formats_in_one_edit`가 실패했다. 원인은 N029 구조 단위가 아니다. 이 파일에서 N029는 `comparison()` 옆에 `structure_units`만 추가했다. 승인 문자열은 이 세션의 기준 `e9481b385`에 이미 들어 있던 `bf14fdecf`(삽입 검토에 문단 수와 위치 표시)가 바꿨다. 바뀐 형식은 `대상 문단 수: N`과 문단마다 `문단 N: 문구`이고, 시험만 예전처럼 문구를 줄바꿈으로 잇는 끝을 기대해 기준 커밋에서도 실패했을 것이다.
 
 형식 변경은 의도된 것이라 제품 문자열은 그대로 두고 시험을 맞췄다. 변경 전은 `대상 문단 수: 1\n문단 2: 앞🧩뒤`, 변경 후는 `대상 문단 수: N`과 `문단 2:`부터 번호가 붙은 새 문단들로 끝나는지 확인한다. 나뉜 문단 하나가 변경이고 나머지가 추가인 구조 단위 수도 함께 확인한다. 빌드는 실행하지 않았다.
+
+## 4차 — 단위를 승인 문자열을 쓰는 자리에 놓기
+
+2026-12-01 · 통합 브랜치 `29d344a0d`를 합친 뒤 `6194d7369`·`73fba1f9b`·`9f37eecd1`과 이 노트의 커밋으로 했다. 빌드·시험은 실행하지 않았다. 3차 "남은 것" 두 가지를 다뤘다.
+
+### 구현한 것
+
+- `review_structure.rs`에 `ReviewTextBuilder`를 추가했다. 생산자가 승인 문자열을 이 빌더로 쓰면 `unit()`을 부른 자리의 UTF-16 길이가 그 단위의 시작 위치가 된다. 단위의 위치 문구와 값도 승인 문자열에 쓰는 같은 문자열·클로저로 만든다. `BuiltReviewText::one_line`은 "위치 · 값" 한 줄짜리 생산자용이다.
+- `StructureUnit`에 `placed`를 추가했다. `anchored()`는 놓이지 않은 단위만 찾는다. 그래서 문자열 형식이 바뀌어도 놓인 단위는 직전 단위 위치로 물러나지 않는다.
+- `structure_units`를 주는 생산자를 모두 빌더로 옮겼다. 본문·스타일 생산자는 `6194d7369`, 쪽·구역·머리말·바탕쪽·책갈피는 `73fba1f9b`, 표·셀·채우기·계산·중첩 표·창 검토 미리보기는 `9f37eecd1`에서 옮겼다. `agent_edit_controller.rs`의 머리말·바탕쪽 준비도 대상의 `review_text()`로 같은 빌더를 쓴다. 단위를 빌더 밖에서 만드는 곳은 grep으로 확인했을 때 남아 있지 않다.
+- 편집기에서 다시 읽는 문구(스타일 적용의 스타일 이름, 다음 스타일의 사용 문단 수, 직사각형 병합의 단어)가 있으면 단위를 그 문구 앞인 0 위치에 둔다. 편집기 없이 단위만 만들어도 위치가 같다.
+- 스타일 이름 변경: 캡처 때 옛 이름으로 단위를 만들어 보관한다. 목록에는 `이름: 옛 이름 → 이름: 새 이름`이 나온다.
+- 다음 스타일: 준비 때 원본·현재 다음·제안 다음 스타일의 이름표(`이름 (#번호)`)를 보관하고, 승인 문자열과 단위를 둘 다 이 이름표로 만든다. 현재 다음 스타일이 없으면 추가, 있으면 변경이다. 검토 시점에 이름표가 달라졌으면 `ChangedContext`다.
+
+### 추가한 시험(실행 안 함)
+
+- `review_structure::tests::written_units_start_where_their_own_text_is_written`
+- `review_structure::tests::a_written_unit_keeps_its_position_when_the_text_format_differs_from_its_location`: 찾아서 놓으면 직전 단위 위치로 물러나는 경우를 함께 확인한다.
+- `review_structure::tests::one_line_text_places_the_unit_at_the_start_of_both_panes`
+- 기존 `a009_synthetic_style_rename_approval_readback`(`exercise_style_rename`)과 `synthetic_next_style_review_uses_app_revision_and_copy_readback`에 이전 값과 위치 단언을 더했다.
+
+`review_structure` 단위 시험은 14개가 되었고, R10 대상에서도 컴파일된다.
+
+### 주의
+
+- 승인 문자열이 예전과 바이트 단위로 같도록 옮겼지만 빌드·시험으로 확인하지 않았다. 합본 빌드에서 문자열 단언이 있는 기존 시험이 깨지면 해당 생산자의 빌더 호출 순서를 먼저 본다.
+- 스타일 적용 단위를 편집기 없이 만들면 스타일을 이름 대신 `#번호`로 가리킨다. 승인 문자열은 이름을 쓴다.
+- 단위 위치는 길이 0인 시작점이다. 목록 행을 고르면 시작점으로만 이동하므로 동작은 이전과 같다.

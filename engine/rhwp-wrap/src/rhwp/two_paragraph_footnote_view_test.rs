@@ -838,3 +838,125 @@ fn invalid_paired_note_paints(
         invalid
     }).collect()
 }
+
+/// A root footnote too long for its page goes on to the next one. It is read
+/// on its marker page when the next page starts with exactly the rest of it,
+/// and refused on the next page, which lacks its marker. Note sizes are
+/// searched so the proof does not depend on one page metric; at least one
+/// size must split across exactly two pages in each format.
+#[test]
+fn g099_root_footnote_continued_on_the_next_page_in_both_formats() {
+    let unsupported: Result<String, BodyNoteError> = Err(BodyNoteError::UnsupportedContent);
+    // Rows without spaces draw every character, so line breaks leave no gaps.
+    let rows = [6, 12, 20].map(|repeat| "가나다라마바사아자차카타파하".repeat(repeat));
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut split = 0;
+        for row in &rows {
+            for paragraphs in 2..=16usize {
+                let mut texts = vec![FIRST];
+                texts.extend(std::iter::repeat(row.as_str()).take(paragraphs - 1));
+                let units = NOTE_FIRST.encode_utf16().count() + row.encode_utf16().count() * (paragraphs - 1);
+                if units + (paragraphs - 1) * 2 > FOOTNOTE_VIEW_MAX_UTF16 {
+                    continue;
+                }
+                let mut seed = body_seed();
+                add_root_note(&mut seed, 2, &texts);
+                let document = open_document(&seed.encode(format).unwrap()).unwrap();
+                let core = &document.inner.core;
+                let [owner] = root_footnotes(&document).try_into().unwrap();
+                let on = |page: u32, slot: usize| page_root_footnote_owner(core, page, slot).ok() == Some(owner);
+                let last_on_first = (0..16).take_while(|slot| core.get_page_footnote_info_native(0, *slot).is_ok()).last();
+                let continues = last_on_first.is_some_and(|slot| on(0, slot)) && on(1, 0)
+                    && !(0..16).any(|slot| on(2, slot));
+                if !continues {
+                    continue;
+                }
+                split += 1;
+                let before = document.encode(format).unwrap();
+                let expected = [NOTE_FIRST].into_iter().chain(texts[1..].iter().copied()).collect::<Vec<_>>().join("\r\n");
+                let read = match paragraphs {
+                    2 => document.two_paragraph_footnote_view(0, owner).map(Option::unwrap),
+                    3 => document.three_paragraph_footnote_view(0, owner),
+                    4 => document.four_paragraph_footnote_view(0, owner),
+                    _ => document.extended_root_footnote_view(0, owner),
+                };
+                assert_eq!(read, Ok(expected), "{format:?}: {paragraphs} paragraphs of {} characters", row.chars().count());
+                let on_next_page = match paragraphs {
+                    2 => document.two_paragraph_footnote_view(1, owner).map(Option::unwrap),
+                    3 => document.three_paragraph_footnote_view(1, owner),
+                    4 => document.four_paragraph_footnote_view(1, owner),
+                    _ => document.extended_root_footnote_view(1, owner),
+                };
+                assert_eq!(on_next_page, unsupported, "{format:?}: the next page has no marker");
+                assert_eq!(document.encode(format).unwrap(), before);
+            }
+        }
+        assert!(split > 0, "{format:?}: no searched note size went on to exactly one next page");
+    }
+}
+
+/// A two-paragraph footnote control numbered `number`, built by the engine
+/// for a body paragraph.
+fn root_note_control(number: u16) -> Control {
+    let mut seed = body_seed();
+    add_root_note(&mut seed, 2, &[FIRST, SECOND]);
+    let [note] = root_footnotes(&seed).try_into().unwrap();
+    let mut control = seed.inner.core.document().sections[0].paragraphs[0].controls[note.control].clone();
+    let Control::Footnote(footnote) = &mut control else { panic!("root footnote") };
+    footnote.number = number;
+    control
+}
+
+/// A body text box whose first paragraph owns `notes` two-paragraph
+/// footnotes numbered from 1, saved in `format`, with the shape's control index.
+fn text_box_with_notes(format: DocumentFormat, notes: u16) -> (usize, Vec<u8>) {
+    use ::rhwp::model::shape::ShapeObject;
+    let mut seed = body_seed();
+    seed.inner.core.create_shape_control_native(
+        0, 0, 0, 30_000, 12_000, 2_000, 2_000, false, "Square", "textbox", false, false, &[],
+    ).unwrap();
+    let mut model = ::rhwp::DocumentCore::from_bytes(&seed.encode(DocumentFormat::Hwp).unwrap()).unwrap().document().clone();
+    let control = model.sections[0].paragraphs[0].controls.iter()
+        .position(|item| matches!(item, Control::Shape(_))).unwrap();
+    let Control::Shape(shape) = &mut model.sections[0].paragraphs[0].controls[control] else { panic!("text box shape") };
+    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { panic!("text box rectangle") };
+    let host = &mut rectangle.drawing.text_box.as_mut().unwrap().paragraphs[0];
+    for number in 1..=notes {
+        host.controls.push(root_note_control(number));
+        host.ctrl_data_records.push(None);
+        host.char_count += 8;
+        host.control_mask |= 1 << 0x11;
+        host.has_para_text = true;
+    }
+    let bytes = match format {
+        DocumentFormat::Hwp => ::rhwp::serializer::serialize_hwp(&model).unwrap(),
+        DocumentFormat::Hwpx => ::rhwp::serializer::serialize_hwpx(&model).unwrap(),
+    };
+    (control, bytes)
+}
+
+/// The only footnote of a body text box is read on its page with the text
+/// box as owner; a text box with two footnotes is refused, since the page
+/// names the text box but not which of its notes it draws.
+#[test]
+fn g099_text_box_footnote_is_read_with_its_text_box_in_both_formats() {
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let (control, bytes) = text_box_with_notes(format, 1);
+        let document = open_document(&bytes).unwrap();
+        let before = document.encode(format).unwrap();
+        let views = document.page_text_box_footnote_views(0).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        let [view] = views.as_slice() else { panic!("{format:?}: one text box footnote") };
+        assert_eq!(view.owner, crate::BodyObjectAddress { anchor: BODY, control });
+        assert_eq!((view.paragraph, view.control, view.number), (0, 0, 1));
+        assert_eq!(view.text, [NOTE_FIRST, SECOND].join("\r\n"));
+        assert_eq!(view.style_fingerprints.len(), 2);
+        assert_eq!(document.page_cell_footnote_views(0), Ok(Vec::new()));
+        assert_eq!(document.page_text_box_footnote_views(1), Err(BodyNoteError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), before);
+
+        let (_, two) = text_box_with_notes(format, 2);
+        let two = open_document(&two).unwrap();
+        assert!(two.inner.core.get_page_footnote_info_native(0, 1).is_ok(), "{format:?}: two text box notes on the page");
+        assert_eq!(two.page_text_box_footnote_views(0), Err(BodyNoteError::UnsupportedContent));
+    }
+}

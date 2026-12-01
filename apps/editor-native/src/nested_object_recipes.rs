@@ -4,7 +4,7 @@
 //! 셀 원문 전체와 바꿀 범위를 저장한다. 수식 명령은 쪽, 개체 주소, 앵커 문단과 원래 스크립트를 저장한다.
 //! 재생은 같은 값과 지문을 다시 읽고, 검토는 같은 형식 사본에 저장·재열기해 결과를 확인한다.
 use super::section_structure_recipes::RecordedTarget;
-use super::{BTreeMap, Command, DocumentMacro, ReplayError, cell_geometry, check_approval, document_error};
+use super::{BTreeMap, Command, DocumentMacro, ReplayError, check_approval, document_error};
 use crate::{
     BodyObjectAddress, CellParagraph, CellPathStep, DocumentError, DocumentFormat, DocumentVersion, Jueony,
     NestedCellAddress, Paragraph, TableAddress,
@@ -251,6 +251,39 @@ fn nested_grid(_: &Jueony, _: DocumentVersion, _: &crate::view_preferences::Cell
     Err(ReplayError::ChangedTableSpan)
 }
 
+/// The cell regions of one table on its start cell's page, merged cells included. The plain
+/// cell fingerprint (`cell_geometry`) reads only unmerged cells, so it cannot see the start
+/// cell after a merge or before a split; this one marks which regions are merged.
+fn span_geometry(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<[u8; 32], ReplayError> {
+    use sha2::{Digest, Sha256};
+    let caret = editor.cell_caret_rect(version, crate::CellTextPosition { paragraph: target, byte: 0 })
+        .map_err(recipe_error)?;
+    let index = caret.page_index;
+    let layout = editor.page_layout(version, index..index + 1).map_err(recipe_error)?;
+    let page = layout.pages.first().ok_or(ReplayError::MissingCellGeometry)?;
+    let mut regions: Vec<_> = page.table_cells.iter().map(|cell| (cell, false))
+        .chain(page.merged_cells.iter().map(|cell| (cell, true)))
+        .filter(|(cell, _)| cell.table == target.table)
+        .map(|(cell, merged)| (cell.row, cell.column, merged,
+            [cell.bounds.x, cell.bounds.y, cell.bounds.width, cell.bounds.height].map(f64::to_bits)))
+        .collect();
+    if !regions.iter().any(|(row, column, ..)| (*row, *column) == (target.row, target.column)) {
+        return Err(ReplayError::MissingCellGeometry);
+    }
+    regions.sort_unstable();
+    let mut digest = Sha256::new();
+    digest.update(index.to_le_bytes());
+    for (row, column, merged, bounds) in regions {
+        digest.update(row.to_le_bytes());
+        digest.update(column.to_le_bytes());
+        digest.update([u8::from(merged)]);
+        for value in bounds {
+            digest.update(value.to_le_bytes());
+        }
+    }
+    Ok(digest.finalize().into())
+}
+
 impl TableSpanChange {
     fn edit(&self) -> crate::TableSpanEdit {
         if self.merge {
@@ -465,7 +498,7 @@ impl NestedObjectChange {
                     table,
                     anchor_text: editor.paragraph(version, table.anchor).map_err(recipe_error)?.to_owned(),
                     start_text: editor.cell_paragraph(version, cell).map_err(recipe_error)?.to_owned(),
-                    geometry: cell_geometry(editor, version, cell)?,
+                    geometry: span_geometry(editor, version, cell)?,
                     merge,
                     start,
                     end,
@@ -591,7 +624,7 @@ impl NestedObjectChange {
 
     fn readback(&self, editor: &Jueony, version: DocumentVersion) -> Result<String, ReplayError> {
         Ok(match self {
-            Self::Span(change) => format!("{:?}", cell_geometry(editor, version, change.start_cell())?),
+            Self::Span(change) => format!("{:?}", span_geometry(editor, version, change.start_cell())?),
             Self::Nested(change) => editor.nested_cell_text(version, &change.address()).map_err(recipe_error)?.to_owned(),
             Self::Equation(change) => equation_script(editor, version, change.page, change.owner())?,
             Self::NestedSpan(change) => format!("{:?}", nested_grid(editor, version, &change.path()?)?),
@@ -863,6 +896,15 @@ mod tests {
     use super::*;
     use crate::{CellTextRange, PageLength, ReplaceCellText, TextPosition, open};
 
+    thread_local! {
+        /// Why each refused preview in this test was refused, for the "at least one format" message.
+        static REFUSALS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn refusals() -> String {
+        REFUSALS.with(|list| list.borrow().join("; "))
+    }
+
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
 
     /// Records the request, checks the rollback of a failed publication, one undo step, the stored
@@ -872,10 +914,15 @@ mod tests {
         let mut editor = open();
         let version = editor.open_document(bytes).unwrap();
         let pristine = editor.encode_document(version, format).unwrap();
-        let Ok(proposal) = NestedObjectProposal::preview(&editor, version, format, request) else {
-            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
-            assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
-            return None;
+        let proposal = match NestedObjectProposal::preview(&editor, version, format, request) {
+            Ok(proposal) => proposal,
+            Err(error) => {
+                REFUSALS.with(|list| list.borrow_mut().push(format!("{format:?} {request:?}: {error:?}")));
+                eprintln!("{format:?}: preview refused: {error:?}");
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
+                assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
+                return None;
+            }
         };
         let (before, after) = proposal.review_text();
         assert_ne!(before, after, "{format:?}");
@@ -959,8 +1006,8 @@ mod tests {
             assert!(NestedObjectProposal::preview(&probe, version, format, NestedObjectRequest::TableSpan { table, edit: reversed })
                 .is_err(), "{format:?}: a reversed range is refused");
         }
-        assert!(merges > 0, "a table merge must be recordable in at least one file format");
-        assert!(splits > 0, "a table split must be recordable in at least one file format");
+        assert!(merges > 0, "a table merge must be recordable in at least one file format; refused: {}", refusals());
+        assert!(splits > 0, "a table split must be recordable in at least one file format; refused: {}", refusals());
     }
 
     #[test]
@@ -986,7 +1033,7 @@ mod tests {
             let empty = NestedObjectRequest::NestedCellText { address: &address, bytes: (range.start, range.start), replacement: "x" };
             assert!(NestedObjectProposal::preview(&seed, version, format, empty).is_err(), "{format:?}: an empty range is refused");
         }
-        assert!(recorded > 0, "nested cell text must be recordable in at least one file format");
+        assert!(recorded > 0, "nested cell text must be recordable in at least one file format; refused: {}", refusals());
     }
 
     /// Builds the path of the nested table that holds the first nested match of `needle`, and that match's cell.
@@ -1055,8 +1102,8 @@ mod tests {
                 }
             }
         }
-        assert!(merges > 0, "a nested-table merge must be recordable in at least one fixture and file format");
-        assert!(splits > 0, "a nested-table split must be recordable in at least one fixture and file format");
+        assert!(merges > 0, "a nested-table merge must be recordable in at least one fixture and file format; refused: {}", refusals());
+        assert!(splits > 0, "a nested-table split must be recordable in at least one fixture and file format; refused: {}", refusals());
     }
 
     #[test]
@@ -1070,7 +1117,15 @@ mod tests {
             let version = seed.open_document(&bytes).unwrap();
             let page = seed.page_layout(version, 0..1).unwrap().pages.remove(0);
             let Some(equation) = page.equations.first() else { panic!("{format:?}: fixture has an equation") };
-            let script = format!("{} + 1", equation.script);
+            // The wrapper keeps the equation box, so the new script must not be wider or taller:
+            // swap one digit for another of the same advance instead of appending terms.
+            let script = if equation.script.contains('3') {
+                equation.script.replacen('3', "2", 1)
+            } else if equation.script.contains('2') {
+                equation.script.replacen('2', "3", 1)
+            } else {
+                panic!("{format:?}: the fixture equation has a digit to swap: {:?}", equation.script)
+            };
             let request = NestedObjectRequest::Equation { page: 0, owner: equation.owner, script: &script };
             let Some(recipe) = record_and_replay(format, &bytes, request) else { continue };
             recorded += 1;
@@ -1082,7 +1137,7 @@ mod tests {
             assert!(NestedObjectProposal::preview(&seed, version, format, blank).is_err(), "{format:?}: a blank script is refused");
         }
         if cfg!(windows) {
-            assert!(recorded > 0, "an equation script must be recordable in at least one file format");
+            assert!(recorded > 0, "an equation script must be recordable in at least one file format; refused: {}", refusals());
         }
     }
 
@@ -1101,7 +1156,8 @@ mod tests {
             assert_eq!(before, shape.fill, "{format:?}: the model fill is the painted fill");
             let fill = Some(if before == Some([0xFF, 0xF2, 0xCC]) { [0xDD, 0xEB, 0xF7] } else { [0xFF, 0xF2, 0xCC] });
             let request = NestedObjectRequest::RectangleFill { page: 0, owner: shape.owner, fill };
-            let recipe = record_and_replay(format, &bytes, request).expect("a plain rectangle fill is recordable");
+            let recipe = record_and_replay(format, &bytes, request)
+                .unwrap_or_else(|| panic!("{format:?}: a plain rectangle fill is recordable; refused: {}", refusals()));
             assert_eq!(recipe.nested_object_recording_label(), Some("사각형 채우기"));
             let other = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
             assert!(matches!(recipe.preview_recorded_nested_object(&seed, version, other), Err(ReplayError::ChangedRectangle)),
@@ -1166,7 +1222,8 @@ mod tests {
 
                 let size = (PageLength(2_250), PageLength(1_500));
                 let request = NestedObjectRequest::InlinePicture { owner, size };
-                let recipe = record_and_replay(format, &bytes, request).expect("an inline picture resize is recordable");
+                let recipe = record_and_replay(format, &bytes, request)
+                    .unwrap_or_else(|| panic!("{extension} {format:?}: an inline picture resize is recordable; refused: {}", refusals()));
                 assert_eq!(recipe.nested_object_recording_label(), Some("인라인 그림 크기"));
                 let zero = NestedObjectRequest::InlinePicture { owner, size: (PageLength(0), PageLength(1_500)) };
                 assert!(NestedObjectProposal::preview(&editor, version, format, zero).is_err(), "{format:?}: a zero width is refused");

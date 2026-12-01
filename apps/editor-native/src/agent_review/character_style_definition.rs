@@ -5,37 +5,19 @@
 //! runs the edit on a same-format copy, saves and reopens it, and applies to
 //! the live document only after approval and only if nothing changed since.
 //!
-//! The model runtime tool registration, model job and approval dialog wiring
-//! belong to the Agent loop owner; until then only tests construct reviews.
+//! The window menu (`window_character_style_agent`) sends one strict
+//! `set_character_style_definition` call through the model port router, parses
+//! the reply with [`CharacterStyleDefinitionCall::parse`], and stages this
+//! review. Like the other NR-11 reviews, it pins the document tab and the
+//! workspace and rechecks both, with the revision, before the single apply.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::*;
-use crate::document_tabs::DocumentTabId;
+use crate::agent_review::next_paragraph_style::NextStyleScope;
 use jueony_editor_native::{
     CharacterStyleDefinitionChange, CharacterStyleLink, CharacterStyleOwnership, CharacterStyleStory, FontSlant,
     FontWeight,
 };
-
-/// Tool schema for the model runtime. The runtime owner registers it.
-#[allow(dead_code)]
-pub(crate) const CHARACTER_STYLE_DEFINITION_TOOL: &str = r##"{
-  "name": "set_character_style_definition",
-  "description": "Change the definition of one named character style in the current document. Every text range that uses the style, in the body, tables, headers, footers, notes, text boxes, captions and master pages, follows the new definition. Direct formatting is not changed.",
-  "input_schema": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": ["style"],
-    "properties": {
-      "style": { "type": "string", "description": "Exact name of an existing character style." },
-      "bold": { "type": "boolean" },
-      "italic": { "type": "boolean" },
-      "underline": { "type": "boolean" },
-      "strikethrough": { "type": "boolean" },
-      "size_pt": { "type": "number", "minimum": 1, "maximum": 200, "multipleOf": 0.5 },
-      "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
-    }
-  }
-}"##;
 
 /// A parsed tool call. Nothing is resolved against a document yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +84,8 @@ impl CharacterStyleDefinitionCall {
 pub(crate) struct CharacterStyleDefinitionReview {
     editor: Arc<()>,
     version: DocumentVersion,
-    tab: DocumentTabId,
+    /// The document tab and workspace the request was made in.
+    scope: NextStyleScope,
     format: DocumentFormat,
     style: u8,
     name: String,
@@ -114,9 +97,12 @@ pub(crate) struct ApprovedCharacterStyleDefinition(CharacterStyleDefinitionRevie
 
 impl CharacterStyleDefinitionReview {
     pub(crate) fn capture(
-        editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, format: DocumentFormat,
+        editor: &Jueony, version: DocumentVersion, scope: NextStyleScope, format: DocumentFormat,
         call: &CharacterStyleDefinitionCall,
     ) -> Result<(Self, AgentReviewText), AgentEditError> {
+        if scope.0.is_none() {
+            return Err(AgentEditError::ChangedContext);
+        }
         let styles = editor.character_style_declarations(version).map_err(document_error)?;
         let mut named = styles.iter().filter(|(_, label)| *label == call.style);
         let (style, name) = named.next().ok_or(AgentEditError::OutsideScope)?;
@@ -131,14 +117,14 @@ impl CharacterStyleDefinitionReview {
         let text = structured(*style, name, &link, &call.change);
         let comparison = AgentReviewText { before: text.before, after: text.after, changed: link.linked.len().max(1) };
         let review = Self {
-            editor: editor.review_identity(), version, tab, format, style: *style, name: name.clone(),
+            editor: editor.review_identity(), version, scope, format, style: *style, name: name.clone(),
             link, change: call.change,
         };
         review.preflight(editor, version)?;
         Ok((review, comparison))
     }
 
-    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, tab: DocumentTabId)
+    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, scope: NextStyleScope)
         -> Result<(), AgentEditError>
     {
         if !Arc::ptr_eq(&self.editor, &editor.review_identity()) || self.version.document != version.document {
@@ -149,7 +135,7 @@ impl CharacterStyleDefinitionReview {
         }
         let named = editor.character_style_declarations(version).map_err(document_error)?
             .into_iter().any(|(id, label)| id == self.style && label == self.name);
-        if self.tab != tab || !named || editor.character_style_link(version, self.style).map_err(document_error)? != self.link {
+        if self.scope != scope || !named || editor.character_style_link(version, self.style).map_err(document_error)? != self.link {
             return Err(AgentEditError::ChangedContext);
         }
         verify_bound_source(editor, version)
@@ -205,11 +191,11 @@ impl CharacterStyleDefinitionReview {
 }
 
 impl ApprovedCharacterStyleDefinition {
-    pub(crate) fn apply(self, editor: &mut Jueony, version: DocumentVersion, tab: DocumentTabId)
+    pub(crate) fn apply(self, editor: &mut Jueony, version: DocumentVersion, scope: NextStyleScope)
         -> Result<DocumentVersion, AgentEditError>
     {
         let review = self.0;
-        review.check(editor, version, tab)?;
+        review.check(editor, version, scope)?;
         editor.set_character_style_definition(version, review.style, review.link.definition, review.change)
             .map(|(version, _)| version).map_err(document_error)
     }
@@ -315,7 +301,7 @@ mod tests {
     #[test]
     fn n012_agent_definition_edit_is_reviewed_preflighted_and_applied_once_in_both_formats() {
         let paragraph = Paragraph { section: 0, index: 0 };
-        let tab = DocumentTabId::new(1).unwrap();
+        let scope = (crate::document_tabs::DocumentTabId::new(1), None);
         let call = CharacterStyleDefinitionCall::parse(&serde_json::json!({"style": "N012 업무 강조", "bold": true})).unwrap();
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut seed = open();
@@ -338,36 +324,43 @@ mod tests {
             let before = editor.encode_document(opened, format).unwrap();
             let shared = CharacterStyleDefinitionCall::parse(&serde_json::json!({"style": "N012 공유 정의", "italic": true})).unwrap();
             assert!(matches!(
-                CharacterStyleDefinitionReview::capture(&editor, opened, tab, format, &shared),
+                CharacterStyleDefinitionReview::capture(&editor, opened, scope, format, &shared),
                 Err(AgentEditError::ProtectedRange)
             ));
             let missing = CharacterStyleDefinitionCall::parse(&serde_json::json!({"style": "없는 스타일", "bold": true})).unwrap();
             assert!(matches!(
-                CharacterStyleDefinitionReview::capture(&editor, opened, tab, format, &missing),
+                CharacterStyleDefinitionReview::capture(&editor, opened, scope, format, &missing),
                 Err(AgentEditError::OutsideScope)
             ));
 
-            let (review, shown) = CharacterStyleDefinitionReview::capture(&editor, opened, tab, format, &call)
+            let (review, shown) = CharacterStyleDefinitionReview::capture(&editor, opened, scope, format, &call)
                 .unwrap_or_else(|error| panic!("{format:?}: {error}"));
             assert!(shown.before.contains("본문 · 구역 1 문단 1: 나다"), "{}", shown.before);
             assert!(shown.after.ends_with("정의 변경: 굵게"));
             // Capturing changes nothing in the live document.
             assert!(editor.encode_document(opened, format).unwrap() == before);
 
-            let wrong_tab = CharacterStyleDefinitionReview::capture(&editor, opened, tab, format, &call).unwrap().0.approve();
-            assert_eq!(wrong_tab.apply(&mut editor, opened, DocumentTabId::new(2).unwrap()), Err(AgentEditError::ChangedContext));
+            // Another tab or another workspace at apply time refuses the approval.
+            for other in [(crate::document_tabs::DocumentTabId::new(2), None), (scope.0, Some((None, 1)))] {
+                let moved = CharacterStyleDefinitionReview::capture(&editor, opened, scope, format, &call).unwrap().0.approve();
+                assert_eq!(moved.apply(&mut editor, opened, other), Err(AgentEditError::ChangedContext));
+            }
+            assert!(matches!(
+                CharacterStyleDefinitionReview::capture(&editor, opened, (None, None), format, &call),
+                Err(AgentEditError::ChangedContext)
+            ));
 
-            let applied = review.approve().apply(&mut editor, opened, tab).unwrap();
+            let applied = review.approve().apply(&mut editor, opened, scope).unwrap();
             assert_eq!(applied.revision, opened.revision + 1);
             // The same request again changes nothing and is refused in preflight.
             assert!(matches!(
-                CharacterStyleDefinitionReview::capture(&editor, applied, tab, format, &call),
+                CharacterStyleDefinitionReview::capture(&editor, applied, scope, format, &call),
                 Err(AgentEditError::InvalidReplacement)
             ));
             let italic = CharacterStyleDefinitionCall::parse(&serde_json::json!({"style": "N012 업무 강조", "italic": true})).unwrap();
-            let late = CharacterStyleDefinitionReview::capture(&editor, applied, tab, format, &italic).unwrap().0.approve();
+            let late = CharacterStyleDefinitionReview::capture(&editor, applied, scope, format, &italic).unwrap().0.approve();
             let undone = editor.undo(applied).unwrap();
-            assert_eq!(late.apply(&mut editor, undone, tab), Err(AgentEditError::StaleRevision));
+            assert_eq!(late.apply(&mut editor, undone, scope), Err(AgentEditError::StaleRevision));
             assert!(editor.encode_document(undone, format).unwrap() == before);
         }
     }

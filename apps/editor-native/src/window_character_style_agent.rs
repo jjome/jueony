@@ -30,6 +30,8 @@ Every range that uses the style follows it after the local user approves. Leave 
 pub(super) struct PendingStyleRequest {
     pub(super) turn: usize,
     tab: u64,
+    /// The tab and workspace at request time; the reply and the apply must still match it.
+    scope: crate::agent_review::next_paragraph_style::NextStyleScope,
     version: DocumentVersion,
     style: String,
 }
@@ -94,6 +96,11 @@ impl WindowState {
         let Some(tab) = self.active_document_tab().map(|tab| tab.get()) else {
             return self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다.");
         };
+        let scope = match self.next_style_scope() {
+            Ok(scope) if scope.0.map(|current| current.get()) == Some(tab) => scope,
+            Ok(_) => return self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다."),
+            Err(message) => return self.set_notice(hwnd, message),
+        };
         let (version, names) = {
             let preview = self.preview.borrow();
             (preview.document_version(), preview.owned_character_style_names())
@@ -141,6 +148,7 @@ impl WindowState {
             return self.set_notice(hwnd, "OpenAI API 키를 입력하세요.");
         };
         if self.active_document_tab().map(|current| current.get()) != Some(tab)
+            || self.next_style_scope().ok() != Some(scope)
             || !self.preview.borrow().is_current_version(version)
         {
             return self.set_notice(hwnd, "확인한 문서나 탭이 바뀌어 전송하지 않았습니다.");
@@ -179,7 +187,7 @@ impl WindowState {
         match started {
             Ok(()) => {
                 self.agent_loop.borrow_mut().style_request = turn.map(|turn| PendingStyleRequest {
-                    turn, tab, version, style: chosen,
+                    turn, tab, scope, version, style: chosen,
                 });
                 self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             }
@@ -202,6 +210,7 @@ impl WindowState {
             return self.set_notice(hwnd, "AI 요청을 취소했습니다.");
         }
         if invalidated || self.active_document_tab().map(|tab| tab.get()) != Some(pending.tab)
+            || self.next_style_scope().ok() != Some(pending.scope)
             || !self.preview.borrow().is_current_version(pending.version)
         {
             return self.set_notice(hwnd, "응답을 기다리는 동안 문서나 탭이 바뀌어 제안을 버렸습니다.");
@@ -215,8 +224,7 @@ impl WindowState {
             Ok(call) => call,
             Err(message) => return self.set_notice(hwnd, message),
         };
-        let tab = crate::document_tabs::DocumentTabId::new(pending.tab);
-        let staged = self.model_session.prepare_character_style_definition(&self.preview.borrow(), tab, &call);
+        let staged = self.model_session.prepare_character_style_definition(&self.preview.borrow(), pending.scope, &call);
         self.confirm_staged_agent_review(hwnd, staged);
     }
 }
@@ -249,6 +257,105 @@ mod tests {
             ("굵게 바꿨습니다.".to_owned(), "업무 강조"),
         ] {
             assert!(parse_strict_call(&refused, style).is_err(), "{refused}");
+        }
+    }
+
+    /// N012 without a desktop: the strict tool turn over an injected port, the reply bound to
+    /// the chosen style, then review, approval under the same tab and workspace, one apply,
+    /// save and one Undo, in both formats.
+    #[test]
+    fn n012_agent_definition_change_over_an_injected_strict_turn_port() {
+        use crate::agent_edit_controller::{
+            ReviewApplication, ReviewDecision,
+            strict_port_tests::{ScriptedStrictPort, SharedScriptedPort},
+        };
+        use crate::agent_review::AgentEditError;
+        use crate::{document_tabs::DocumentTabId, model_session::ModelSession, preview::Preview};
+        use jueony_editor_native::{
+            DocumentFormat, FontWeight, Paragraph, ReplaceText, TextPosition, TextRange, open,
+            agent_ports::{AgentModelPort, StrictTurnPort},
+            model_runtime::{ApiKey, Cancellation, ModelSelection, NetworkConsent},
+        };
+        use std::{cell::RefCell, time::Duration};
+
+        const STYLE: &str = "N012 업무 강조";
+        let port = Arc::new(ScriptedStrictPort::default());
+        let reply = json!({
+            "style": STYLE, "bold": true, "italic": null, "underline": null, "strikethrough": null,
+            "size_pt": null, "color": null,
+        });
+        port.replies.lock().unwrap().push_back(Ok(reply.to_string()));
+        let selection = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&selection);
+        let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+        let model = Arc::new(ApprovedModel::new(selection, consent, Some(key)).unwrap());
+        let tool = OwnedStrictTool {
+            name: CHARACTER_STYLE_TOOL.to_owned(), description: CHARACTER_STYLE_TOOL_DESCRIPTION.to_owned(),
+            parameters: strict_parameters(),
+        };
+        let turn = StrictTurnPort::new(SharedScriptedPort(Arc::clone(&port)), model, tool);
+        let prompt = format!("글자 스타일 「{STYLE}」의 정의를 굵게 바꿔 주세요.");
+        let answer = turn.turn(&prompt, &Cancellation::default(), Duration::from_secs(7)).unwrap();
+        {
+            let calls = port.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), (prompt.as_str(), CHARACTER_STYLE_TOOL));
+            assert_eq!(calls[0].2, strict_parameters());
+        }
+        let call = parse_strict_call(&answer, STYLE).unwrap();
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let text = "가나다라마";
+        let styled = TextRange { paragraph, bytes: "가".len().."가나다".len() };
+        let scope = (DocumentTabId::new(1), None);
+        let other_workspace = (scope.0, Some((None, 1)));
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let typed = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+            let (version, _) = seed.create_owned_body_character_style(typed, styled.clone(), STYLE, true).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            std::fs::write(&source, seed.encode_document(version, format).unwrap()).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source).unwrap();
+            let live = RefCell::new(preview);
+            let session = ModelSession::default();
+            let apply = |id, active| session.apply_document_review(id, &live, Some(1), || false, || Ok(active), || Ok(None));
+            // Saves the live document and reads the weight inside and outside the linked range.
+            let weights = |label: &str| {
+                let output = scratch.path().join(format!("{label}.{extension}"));
+                live.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut copy = open();
+                let saved = copy.open_file(output).unwrap();
+                assert_eq!(copy.paragraph(saved, paragraph), Ok(text));
+                let at = |byte| copy.body_character_format_at(saved, TextPosition { paragraph, byte }).unwrap().weight;
+                (at(styled.bytes.start), at(0))
+            };
+            assert_eq!(weights("initial"), (FontWeight::Regular, FontWeight::Regular));
+
+            // Approval after the workspace changed is refused without an edit.
+            let before = live.borrow().document_version();
+            let (id, comparison) = session.prepare_character_style_definition(&live.borrow(), scope, &call).unwrap();
+            assert!(comparison.after.ends_with("정의 변경: 굵게"), "{extension}: {}", comparison.after);
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, other_workspace), ReviewApplication::Notice(_)));
+            assert_eq!(live.borrow().document_version(), before);
+
+            let stale = live.borrow().review_character_style_definition(scope, &call).unwrap().0;
+            let (id, _) = session.prepare_character_style_definition(&live.borrow(), scope, &call).unwrap();
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, scope), ReviewApplication::Changed));
+            assert!(matches!(apply(id, scope), ReviewApplication::Ignored));
+            assert_eq!(live.borrow().document_version().revision, before.revision + 1, "{extension}");
+            assert_eq!(live.borrow().check_character_style_definition(scope, &stale), Err(AgentEditError::StaleRevision));
+            assert_eq!(weights("applied"), (FontWeight::Bold, FontWeight::Regular), "{extension}");
+
+            live.borrow_mut().restore_history(false);
+            assert_eq!(weights("undone"), (FontWeight::Regular, FontWeight::Regular), "{extension}");
+            println!("{extension}: N012 strict turn, scoped approval, one apply and one Undo");
         }
     }
 }

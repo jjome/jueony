@@ -697,8 +697,11 @@ fn different_paper_body_page_approval_binds_independent_editing_hosts() {
         let source = origin.open_file(source_path.clone()).unwrap();
         let unrelated = foreign.open_document(&source_bytes).unwrap();
         let target = destination.open_document(&target_bytes).unwrap();
-        assert_eq!(source, unrelated);
-        assert_eq!(source, target);
+        // Document IDs come from one process-wide counter (`host::allocate_document_id`), so the
+        // three hosts never share a version; the approval must still bind to its source host.
+        assert_ne!(source, unrelated);
+        assert_ne!(source, target);
+        assert_eq!((source.revision, unrelated.revision, target.revision), (0, 0, 0));
 
         let approval = destination.preview_body_page_paper_paste_from(&origin, source, 1, target, 1).unwrap();
         assert_eq!(

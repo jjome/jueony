@@ -249,3 +249,69 @@ fn exercise_paragraph(desktop: usize, cases: &[ParagraphCase]) {
     }
     teardown();
 }
+
+const CHARACTER_STYLE: &str = "합성 업무 강조";
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn n012_agent_window_changes_a_character_style_definition_in_both_formats() {
+    on_test_desktop("N012AgentWindow", exercise_character_style);
+}
+
+/// N012 through menu 2133: the style is chosen locally, one strict
+/// `set_character_style_definition` turn returns the change over the loopback, and the
+/// review lists the linked range before the definition changes once.
+fn exercise_character_style(desktop: usize) {
+    use jueony_editor_native::{FontWeight, TextRange};
+
+    let (scratch, _profile, window, _watchdog) =
+        setup(desktop, || "N012 agent window: menu, style name, consent, review and apply steps".to_owned());
+    let state = &window.state;
+    let at = |byte| TextPosition { paragraph: BODY, byte };
+    let linked = TextRange { paragraph: BODY, bytes: "가".len().."가".len() + TARGET.len() };
+    let mut seed = jueony_editor_native::open();
+    let blank = seed.create_document().unwrap();
+    let plain = seed.paste_body(blank, at(0), at(0), &format!("{TEXT}\n{NEIGHBOR_TEXT}")).unwrap().version;
+    let plain = seed.open_document(&seed.encode_document(plain, DocumentFormat::Hwpx).unwrap()).unwrap();
+    let (styled, _) = seed.create_owned_body_character_style(plain, linked.clone(), CHARACTER_STYLE, true).unwrap();
+    let arguments = json!({
+        "style": CHARACTER_STYLE, "bold": true, "italic": null, "underline": null, "strikethrough": null,
+        "size_pt": null, "color": null,
+    }).to_string();
+    let home = state.active_document_tab().expect("initial tab");
+
+    for (format, ext) in FORMATS {
+        let bytes = seed.encode_document(styled, format).unwrap();
+        for approve in [false, true] {
+            let label = format!("N012-{approve}-{ext}");
+            let path = scratch.path().join(format!("{label}.{ext}"));
+            let before = open_case(&window, &path, &bytes);
+            let invoke = || super::super::super::window_tabs_test::answer_single_line_dialog(
+                &window, MenuCommand::ModelCharacterStyleDefinition, "글자 스타일 정의 변경", Some(CHARACTER_STYLE));
+            let (payload, [_, old, new], queued) =
+                review(&window, invoke, "set_character_style_definition", &arguments, approve);
+            assert_eq!(payload["tools"][0]["name"], "set_character_style_definition");
+            assert_eq!(payload["tools"][0]["strict"], true);
+            let sent = payload.to_string();
+            assert!(sent.contains(CHARACTER_STYLE), "{label}: the chosen style name was not sent");
+            for local in [TARGET, NEIGHBOR_TEXT] {
+                assert!(!sent.contains(local), "{label}: body text {local} reached the model");
+            }
+            assert!(old.contains(&format!("본문 · 구역 1 문단 1: {TARGET}")), "{label}: {old}");
+            assert!(new.ends_with("정의 변경: 굵게"), "{label}: {new}");
+            apply_queued(&window, queued, before, &label);
+            save_reopen_and_undo(&window, scratch.path(), &label, ext, approve, |opened, saved, changed| {
+                let weight = |byte| opened.body_character_format_at(saved, at(byte)).unwrap().weight;
+                let linked_weight = if changed { FontWeight::Bold } else { FontWeight::Regular };
+                assert_eq!(weight(linked.bytes.start), linked_weight, "{label}");
+                assert_eq!(weight(0), FontWeight::Regular, "{label}: text outside the linked range");
+                let styles = opened.character_style_declarations(saved).unwrap();
+                assert!(styles.iter().any(|(_, name)| name == CHARACTER_STYLE), "{label}");
+            });
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{label}: the source file changed");
+            close_case(&window, home);
+            println!("{label}: verified");
+        }
+    }
+    teardown();
+}

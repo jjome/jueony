@@ -83,6 +83,7 @@ impl WindowState {
             Ok(FileSaveOutcome::Written) => {
                 let history_warning = self.preview.borrow().notice() == Some(Preview::HISTORY_SAVE_WARNING);
                 self.refresh_file_view(hwnd);
+                self.persist_session_user_style_shortcuts(hwnd);
                 self.record_recent_document(hwnd);
                 if history_warning {
                     self.set_notice(hwnd, Preview::HISTORY_SAVE_WARNING);

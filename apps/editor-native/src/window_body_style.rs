@@ -182,6 +182,44 @@ impl WindowState {
         Ok(Some(SavedStyleScope { store, workspace: id, path, content, snapshot }))
     }
 
+    /// N013: after a save leaves the document clean, the number keys bound in this
+    /// session (for example the declarations of an imported gallery profile, which
+    /// always follow an edit) are stored with the saved content, as an assignment
+    /// made on a clean saved document is, so a restart restores them. Only keys of
+    /// this document whose numbers still name the same stored styles are stored; a
+    /// session without numbers leaves the saved record as it is.
+    pub(super) fn persist_session_user_style_shortcuts(&self, hwnd: HWND) {
+        let slots = {
+            let keys = self.user_style_shortcuts.borrow();
+            let Some(keys) = keys.as_ref() else { return };
+            let preview = self.preview.borrow();
+            if !(0..10).any(|digit| preview.user_style_claims(keys, digit)) {
+                return;
+            }
+            keys.saved_slots()
+        };
+        let Some(mut store) = self.user_style_workspace() else { return };
+        let restored = {
+            let preview = self.preview.borrow();
+            let Ok(Some(saved)) = self.saved_user_style_scope(&preview, &mut store, true) else { return };
+            let Some(content) = saved.content else { return };
+            if saved.snapshot.as_ref().and_then(|snapshot| snapshot.slots(&content)) == Some(&slots) {
+                return;
+            }
+            let Ok(restored) = preview.restore_user_style_shortcuts(&mut store, &slots) else { return };
+            if saved.store.save_style_shortcuts(saved.snapshot.as_ref(), content, slots).is_err() {
+                None
+            } else {
+                Some(restored)
+            }
+        };
+        match restored {
+            // The restored keys belong to the saved revision, so the numbers keep working.
+            Some(keys) => { self.user_style_shortcuts.replace(Some(keys)); }
+            None => self.set_notice(hwnd, "번호 배정을 저장본에 기록하지 못했습니다. 다시 배정하세요."),
+        }
+    }
+
     fn user_style_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
         crate::workspace_session::WorkspaceSession::existing_store(profile.as_ref()?)
@@ -298,6 +336,14 @@ impl WindowState {
                 };
                 comparison.push_str(&format!("\n{title}\n정의 SHA-256: {}", style.definition_sha256));
             }
+            // N013: the profile's number declarations are bound after the import under
+            // this same approval, all or none.
+            if !review.declared_shortcuts.is_empty() {
+                comparison.push_str("\n\n번호 선언 · 가져온 뒤 모든 선언이 문서의 스타일과 정의에 맞을 때만 한 번에 배정");
+                for binding in &review.declared_shortcuts {
+                    comparison.push_str(&format!("\nCtrl+{}: {}", binding.slot, binding.style_name));
+                }
+            }
             if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
             let before = if before_first_save {
                 GALLERY_BEFORE_FIRST_SAVE
@@ -329,6 +375,7 @@ impl WindowState {
                 });
                 if let Some(ids) = imported {
                     self.offer_imported_gallery_style(hwnd, &ids);
+                    self.bind_declared_after_gallery_import(hwnd, &mut store, &review, &path);
                 }
             },
             Ok(None) => {}
@@ -1298,7 +1345,7 @@ fn style_gallery_text(
             };
             let _ = write!(text, "{message}\r\n");
         }
-        text.push_str("번호 선언은 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다.\r\n");
+        text.push_str("번호 선언은 기관 스타일 가져오기 검토 또는 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다.\r\n");
     }
     text
 }
@@ -1771,7 +1818,7 @@ mod tests {
                 let summary = super::style_gallery_text("합성 기관 업무", &review, Some(&basics), Some(&catalog), None,
                     |style, families| editor.match_paragraph_style_basics(version, style, families.each_ref().map(String::as_str)).is_ok());
                 assert!(summary.contains("기본 서식·글꼴 확인 · 전체 정의 미확인"), "{format:?} {field}");
-                assert!(summary.contains("번호 선언은 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다."), "{format:?} {field}");
+                assert!(summary.contains("번호 선언은 기관 스타일 가져오기 검토 또는 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다."), "{format:?} {field}");
                 let marker = "다음 스타일 참조 차이";
                 assert!(!summary.contains(marker), "{format:?} {field}: unknown next");
                 let next_is_self = editor.next_paragraph_style(version, style).unwrap().map(|id| id == style);

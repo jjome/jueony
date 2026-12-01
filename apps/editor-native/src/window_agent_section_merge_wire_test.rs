@@ -142,10 +142,10 @@ fn exercise(wire: Wire) {
                 let arguments = if case == "inject" { json!({"slot":0,"right":2}) } else { json!({"slot":0}) };
                 let response = json!({"status":"completed","output":[{"type":"function_call","status":"completed",
                     "call_id":"call_merge","name":tool,"arguments":arguments.to_string()}]}).to_string().into_bytes();
-                let (port, wire, server) = openai_server(response, false);
+                let (port, received, server) = openai_server(response, false);
                 OPENAI_WIRE.set(Some(port));
                 with_review_driver(owner, provider, Some(MODEL), None, None, invoke);
-                let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                let sent: Value = serde_json::from_slice(&received.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 server.join().unwrap();
                 assert_eq!(sent["input"], prompt);
                 assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));

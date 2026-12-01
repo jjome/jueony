@@ -24,6 +24,8 @@ pub mod agent_run_record;
 #[cfg(windows)]
 pub mod agent_loop;
 #[cfg(windows)]
+pub mod agent_recipe;
+#[cfg(windows)]
 pub mod agent_scope;
 #[cfg(windows)]
 pub mod agent_story;
@@ -68,6 +70,9 @@ pub mod pdf_reference;
 pub mod reference_transfer;
 #[cfg(windows)]
 pub mod temporary_references;
+// N033·G084·G126: the model asks attached references for evidence through a local tool port.
+#[cfg(windows)]
+pub mod reference_agent;
 #[cfg(windows)]
 pub mod docx_copy;
 #[cfg(windows)]

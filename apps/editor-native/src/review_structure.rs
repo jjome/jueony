@@ -427,9 +427,11 @@ impl crate::model_session::PendingDocumentEdit {
             Self::StyleRename(review) => review.structure_units(),
             Self::CharacterStyleDefinition(review) => review.structure_units(),
             Self::StyleImport(review) => review.structure_units(),
+            Self::GalleryImport(review) => review.structure_units(),
             Self::PageHide(target) => target.structure_units(),
             Self::LineNumbers(target) => target.structure_units(),
             Self::SectionPaper(target) => target.review.structure_units(),
+            Self::SectionLayout(target) => target.review.structure_units(),
             Self::SectionTabs(target) => target.review.structure_units(),
             Self::BlankTable(_, review) => review.structure_units(),
             Self::Bookmark(review) => review.structure_units(),
@@ -472,7 +474,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::Outline(..) | Self::NumberingClear(..) | Self::BasicListCreate(..)
             | Self::NumberingClone(..) => StructureKind::List,
             Self::StyleRename(..) | Self::StyleCreate(..) | Self::NextStyle(..) | Self::ApplyStyle(..)
-            | Self::CharacterStyleDefinition(..) | Self::StyleImport(..) => StructureKind::Style,
+            | Self::CharacterStyleDefinition(..) | Self::StyleImport(..) | Self::GalleryImport(..) => StructureKind::Style,
             Self::Bookmark(..) | Self::DeleteBookmark(..) => StructureKind::Bookmark,
             Self::SplitPrimary(..) | Self::SimpleCellText(..) | Self::ReplacePrimary(..) | Self::RectangleMerge(..)
             | Self::Subdivision(..) | Self::FormulaFill(..) | Self::StoredSum(..) | Self::MonthFill(..) => StructureKind::TableCell,
@@ -482,6 +484,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SectionTabs(..) | Self::SectionPaper(..) | Self::SectionMerge(..) | Self::SectionColumns(..)
             | Self::SectionBreak(..) | Self::LineNumbers(..) | Self::SolidBackground(..) => StructureKind::Section,
             Self::PageHide(..) => StructureKind::Page,
+            Self::SectionLayout(target) => target.review.structure_kind(),
             Self::MasterLine(..) => StructureKind::MasterPage,
             Self::HeaderFooterAlignment(..) | Self::HeaderFooterBold(..) | Self::HeaderFooterCreation(..)
             | Self::HeaderFooterDeletion(..) | Self::HeaderFooterText(..) => StructureKind::HeaderFooter,

@@ -286,6 +286,17 @@ impl ModelSession {
         })
     }
 
+    /// NR-13: stages a section layout change the model proposed for the regular review and single apply.
+    pub(crate) fn prepare_section_layout(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::section_layout::SectionLayoutTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_layout(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.review.comparison();
+            Ok((PendingDocumentEdit::SectionLayout(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_section_break(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -344,12 +355,14 @@ impl ModelSession {
     /// N012: pins the named style, its link and every linked range, preflights the change on a
     /// same-format copy and stages it for the regular review and single apply.
     pub(crate) fn prepare_character_style_definition(
-        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         call: &crate::agent_review::character_style_definition::CharacterStyleDefinitionCall,
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
-            let tab = tab.ok_or("현재 문서 탭이 없습니다.")?;
-            let (review, comparison) = preview.review_character_style_definition(tab, call).map_err(|error| error.to_string())?;
+            if scope.0.is_none() {
+                return Err("현재 문서 탭이 없습니다.".to_owned());
+            }
+            let (review, comparison) = preview.review_character_style_definition(scope, call).map_err(|error| error.to_string())?;
             Ok((PendingDocumentEdit::CharacterStyleDefinition(review), comparison))
         })
     }
@@ -365,6 +378,20 @@ impl ModelSession {
         self.stage_internal_review(|| {
             let (review, comparison) = preview.review_style_import(scope, source, call).map_err(|error| error.to_string())?;
             Ok((PendingDocumentEdit::StyleImport(review), comparison))
+        })
+    }
+
+    /// N013: pins the chosen gallery entry, the workspace, this document's style lists and the tab
+    /// and workspace scope, preflights the import on a same-format copy and stages it for the
+    /// regular review and single apply.
+    pub(crate) fn prepare_gallery_import(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        source: crate::agent_review::gallery_import::GalleryImportSource,
+        call: &crate::agent_review::gallery_import::GalleryImportCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_gallery_import(scope, source, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::GalleryImport(review), comparison))
         })
     }
 
@@ -824,6 +851,8 @@ impl ModelSession {
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionPaper(target) => preview.apply_agent_section_paper(tab, target)
                 .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SectionLayout(target) => preview.apply_agent_section_layout(tab, target)
+                .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionBreak(target) => preview.apply_agent_section_break(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::PageHide(target) => preview.apply_agent_page_hide(tab, target)
@@ -882,12 +911,15 @@ impl ModelSession {
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_reviewed_style_rename(tab, target.approve_fixed()).map_err(|error| error.to_string()))
                 .map(|()| true),
-            PendingDocumentEdit::CharacterStyleDefinition(review) => tab.and_then(crate::document_tabs::DocumentTabId::new)
-                .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
-                .and_then(|tab| preview.apply_character_style_definition(tab, review.approve()).map_err(|error| error.to_string()))
+            // N012 rechecks the tab and workspace like the other NR-11 reviews.
+            PendingDocumentEdit::CharacterStyleDefinition(review) => next_style_scope()
+                .and_then(|scope| preview.apply_character_style_definition(scope, review.approve()).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::StyleImport(review) => next_style_scope()
                 .and_then(|scope| preview.apply_style_import(review.approve(), scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::GalleryImport(review) => next_style_scope()
+                .and_then(|scope| preview.apply_gallery_import(review.approve(), scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

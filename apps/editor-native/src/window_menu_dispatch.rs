@@ -374,6 +374,8 @@ impl WindowState {
             MenuCommand::ModelCharacterStyleDefinition => self.run_character_style_agent_command(hwnd),
             MenuCommand::ModelStyleImport => self.run_style_import_agent_command(hwnd),
             MenuCommand::ModelBasicDraftAgent => self.run_basic_draft_agent_command(hwnd),
+            MenuCommand::ModelGalleryImport => self.run_gallery_import_agent_command(hwnd),
+            MenuCommand::ModelAgentRecipe => self.run_agent_recipe_command(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {
@@ -432,6 +434,14 @@ impl WindowState {
             MenuCommand::ModelTableRowSplit => self.run_model_command(hwnd, ModelCommand::TableRowSplit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),
+            MenuCommand::ModelSectionPageBorder => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::PageBorder), None),
+            MenuCommand::ModelSectionGradient => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::Gradient), None),
+            MenuCommand::ModelSectionPaperRange => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::PaperRange), None),
+            MenuCommand::ModelMasterPosition => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::MasterPosition), None),
             MenuCommand::ModelSectionBreak => self.run_model_command(hwnd, ModelCommand::SectionBreak, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionMerge => self.run_model_command(hwnd, ModelCommand::SectionMerge, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),

@@ -22,6 +22,12 @@ pub(crate) struct RepeatedRowWorkspace(Option<(
 )>);
 
 impl RepeatedRowWorkspace {
+    /// A document outside every workspace, for review tests that run without a window.
+    #[cfg(test)]
+    pub(crate) fn unbound() -> Self {
+        Self(None)
+    }
+
     fn from_store(store: Option<&jueony_editor_native::workspaces::WorkspaceStore>) -> Self {
         Self(store.map(|store| {
             (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())
@@ -342,15 +348,20 @@ impl WindowState {
             return Err("HWPX 일반 본문 표의 셀 하나를 선택하세요.".into());
         }
         let (target, _) = self.preview.borrow().table_cell_padding_target().ok_or("HWPX 일반 본문 표의 셀 하나를 선택하세요.")?;
-        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안", "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm).", "");
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안",
+            "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm). 비워 두면 표 기본값으로 되돌립니다.", "");
         let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
-        let units = super::window_table_cell_padding::parse_padding(&value).flatten().ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
+        // An empty value returns the cell to the table default, as in the manual dialog (G045).
+        let units = super::window_table_cell_padding::parse_padding(&value).ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
         if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
         let preview = self.preview.borrow();
         preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
-        preview.prepare_agent_cell_padding(units).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
+        match units {
+            Some(units) => preview.prepare_agent_cell_padding(units),
+            None => preview.prepare_agent_cell_padding_reset(),
+        }.map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
     }
 
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
@@ -1349,7 +1360,7 @@ impl WindowState {
         use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
+        let label = "1~9 서식 · 10 배경색/없음 · 11 왼쪽 탭 mm · 12 실선색/없음 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
@@ -1397,11 +1408,16 @@ impl WindowState {
             _ => None,
         };
         if let Some(kind) = decoration {
-            let color = fields.next().and_then(|color| super::parse_solid_background(color).ok().flatten())
-                .filter(|_| fields.next().is_none())
-                .ok_or("배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB로 입력하세요.")?;
-            return preview.prepare_paragraph_decoration_review(scope, kind, color)
-                .map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
+            const DECORATION_INPUT: &str = "배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB, 지우기는 10 없음 또는 12 없음으로 입력하세요.";
+            let value = fields.next().filter(|_| fields.next().is_none()).ok_or(DECORATION_INPUT)?;
+            // A016: "없음" proposes removing the background or the border.
+            let review = if value == "없음" {
+                preview.prepare_paragraph_decoration_clear_review(scope, kind)
+            } else {
+                let color = super::parse_solid_background(value).ok().flatten().ok_or(DECORATION_INPUT)?;
+                preview.prepare_paragraph_decoration_review(scope, kind, color)
+            };
+            return review.map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
         }
         let choice = ParagraphFormatChoice::from_input(&input)
             .ok_or("1/2/3 정렬, 4 뒤6pt, 5/6/7 앞/뒤/첫줄 pt, 8 좌우 pt, 9 줄 간격 100~300%를 입력하세요.")?;

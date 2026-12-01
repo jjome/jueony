@@ -1,12 +1,14 @@
-//! N011 Agent menu: the model picks one paragraph style of a source document the user chose, and
-//! the name it takes in this document. The source file and its style list are read locally, the
-//! regular review shows the import, it is preflighted on a same-format copy, and one approval
+//! N011 and N013 Agent menus. N011: the model picks one paragraph style of a source document the
+//! user chose, and the name it takes in this document. N013: the model picks one entry of an
+//! institution style gallery profile the user chose. The source file or profile is read locally,
+//! the regular review shows the import, it is preflighted on a same-format copy, and one approval
 //! imports it once as one undo step.
 //!
-//! Only the source's paragraph style names and the user's reviewed request are sent. The turn runs
-//! as one strict tool call through the port router, on the existing model worker slot. The tab,
-//! revision, workspace scope and institutional policy are checked again when the reply arrives,
-//! and the tab, revision and scope once more when the approved import is applied.
+//! Only the source's paragraph style names, or the profile's importable entry IDs and labels, and
+//! the user's reviewed request are sent. The turn runs as one strict tool call through the port
+//! router, on the existing model worker slot. The tab, revision, workspace scope and institutional
+//! policy are checked again when the reply arrives, and the tab, revision and scope once more when
+//! the approved import is applied.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,19 +24,28 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::super::{WindowState, load_window_model_key, read_range_policy_snapshot};
 use super::PolicySnapshot;
+use crate::agent_review::gallery_import::{GalleryImportCall, GalleryImportSource};
 use crate::agent_review::next_paragraph_style::NextStyleScope;
 use crate::agent_review::style_import::{StyleImportCall, StyleImportSource};
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request};
 use crate::model_job::ModelOutput;
+use crate::profile_directory::ProfileArea;
+use crate::workspace_session::WorkspaceSession;
 
 /// The model runtime's registration of the N011 tool: one strict call per request.
 pub(super) const STYLE_IMPORT_TOOL: &str = "import_paragraph_style";
 const STYLE_IMPORT_TOOL_DESCRIPTION: &str = "Pick the one paragraph style of the user's source document that fits \
 the request, and the name it takes in the current document. The style is imported after the local user approves.";
 
+/// The model runtime's registration of the N013 tool: one strict call per request.
+pub(super) const GALLERY_IMPORT_TOOL: &str = "import_style_gallery_entry";
+const GALLERY_IMPORT_TOOL_DESCRIPTION: &str = "Pick the one entry of the user's institution style gallery profile \
+that fits the request. Its styles are imported after the local user approves.";
+
 /// What a request in flight was sent for, with what was read locally to send it.
 pub(super) enum TransferRequest {
     Import(StyleImportSource),
+    Gallery(GalleryImportSource),
 }
 
 /// The request in flight for the style transfer menus.
@@ -74,9 +85,52 @@ pub(super) fn parse_import_call(reply: &str, names: &[String]) -> Result<StyleIm
     Ok(call)
 }
 
+/// The N013 tool in the form strict function calling accepts: the entry is one of the profile's
+/// importable entry IDs.
+pub(super) fn gallery_parameters(ids: &[String]) -> Value {
+    json!({
+        "type": "object",
+        "properties": { "entry": { "type": "string", "enum": ids } },
+        "required": ["entry"],
+        "additionalProperties": false
+    })
+}
+
+/// Reads the strict tool arguments. An entry outside the list read locally is refused, and the
+/// remaining checks are the shared N013 call parser's.
+pub(super) fn parse_gallery_call(reply: &str, ids: &[String]) -> Result<GalleryImportCall, &'static str> {
+    let Ok(value) = serde_json::from_str::<Value>(reply) else {
+        return Err("모델 응답을 해석할 수 없습니다.");
+    };
+    let call = GalleryImportCall::parse(&value).map_err(|_| "모델이 제안한 기관 스타일 항목을 확인할 수 없습니다.")?;
+    if !ids.iter().any(|id| id == call.entry()) {
+        return Err("모델이 고른 항목이 기관 프로필 목록에 없어 제안을 버렸습니다.");
+    }
+    Ok(call)
+}
+
+/// What one menu sends: its consent text, its tool and what it read locally.
+struct TransferSend {
+    label: &'static str,
+    purpose: &'static str,
+    initial: String,
+    disclosure: String,
+    tool: OwnedStrictTool,
+    request: TransferRequest,
+}
+
 impl WindowState {
     /// Menu entry for N011.
     pub(in crate::window) fn run_style_import_agent_command(&self, hwnd: HWND) {
+        self.run_transfer_command(hwnd, Self::start_style_import_request);
+    }
+
+    /// Menu entry for N013.
+    pub(in crate::window) fn run_gallery_import_agent_command(&self, hwnd: HWND) {
+        self.run_transfer_command(hwnd, Self::start_gallery_import_request);
+    }
+
+    fn run_transfer_command(&self, hwnd: HWND, start: fn(&Self, HWND)) {
         if self.file_prompt.get() {
             return;
         }
@@ -90,22 +144,31 @@ impl WindowState {
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() {
-            self.start_style_import_request(hwnd);
+            start(self, hwnd);
         } else {
             self.set_notice(hwnd, "열린 대화상자를 닫은 뒤 AI 요청을 여세요.");
         }
         self.end_file_prompt(hwnd);
     }
 
-    fn start_style_import_request(&self, hwnd: HWND) {
+    /// The tab, revision and workspace scope a request is sent for.
+    fn transfer_target(&self, hwnd: HWND) -> Option<(u64, DocumentVersion, NextStyleScope)> {
         let Some(tab) = self.active_document_tab().map(|tab| tab.get()) else {
-            return self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다.");
+            self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다.");
+            return None;
         };
         let scope = match self.next_style_scope() {
             Ok(scope) => scope,
-            Err(message) => return self.set_notice(hwnd, message),
+            Err(message) => {
+                self.set_notice(hwnd, message);
+                return None;
+            }
         };
-        let version = self.preview.borrow().document_version();
+        Some((tab, self.preview.borrow().document_version(), scope))
+    }
+
+    fn start_style_import_request(&self, hwnd: HWND) {
+        let Some((tab, version, scope)) = self.transfer_target(hwnd) else { return };
         // 1. The source file and its style list are read here, not by the model.
         let path = match crate::story_dialog::edit_single_line(
             hwnd, "AI 스타일 가져오기 원본", "HWP 또는 HWPX 원본 파일의 전체 경로", "",
@@ -122,32 +185,103 @@ impl WindowState {
         if names.is_empty() {
             return self.set_notice(hwnd, "원본에 가져올 수 있는 문단 스타일이 없습니다.");
         }
+        let send = TransferSend {
+            label: "문단 스타일 가져오기 제안",
+            purpose: "N011",
+            initial: format!(
+                "원본 문서의 문단 스타일 중 요청에 맞는 하나를 골라, 이 문서에서 쓸 이름과 함께 제안해 주세요.\r\n원본 문단 스타일: {}",
+                names.join(", "),
+            ),
+            disclosure: format!(
+                "원본 「{}」의 문단 스타일 이름과 요청 문구만 전송합니다. 두 문서의 본문과 파일 경로는 보내지 않습니다.\r\n\
+                 모델은 가져올 스타일 하나와 이 문서에서 쓸 이름만 제안합니다. 적용 전에 같은 형식의 임시 사본에서 가져오기를 확인하고 따로 승인받습니다.",
+                source.file_name(),
+            ),
+            tool: OwnedStrictTool {
+                name: STYLE_IMPORT_TOOL.to_owned(), description: STYLE_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: import_parameters(&names),
+            },
+            request: TransferRequest::Import(source),
+        };
+        self.send_transfer_request(hwnd, tab, version, scope, send);
+    }
 
-        // 2. One transmission consent for the source style names and the reviewed request.
+    fn start_gallery_import_request(&self, hwnd: HWND) {
+        let Some((tab, version, scope)) = self.transfer_target(hwnd) else { return };
+        // As for the gallery import menu: a saved document unchanged since its save, or a
+        // never-saved one, with the caret in a plain body paragraph.
+        let ready = {
+            let preview = self.preview.borrow();
+            (preview.gallery_import_before_first_save() || !preview.has_unsaved_changes())
+                && preview.gallery_paragraph_style().is_ok()
+        };
+        if !ready {
+            return self.set_notice(hwnd, "변경 사항을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요.");
+        }
+        let workspace = self.view_profile.borrow().as_ref().and_then(|profile| {
+            let directory = profile.with_area(ProfileArea::Workspaces).existing().ok().flatten()?;
+            Some((directory, WorkspaceSession::existing_active_workspace(profile)?))
+        });
+        let Some((directory, active)) = workspace else {
+            return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
+        };
+        // 1. The profile is chosen and previewed here, not by the model.
+        let path = match crate::file_dialog::open_style_gallery(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "기관 스타일 JSON 선택 창을 열 수 없습니다."),
+        };
+        let source = match GalleryImportSource::read(&directory, active.get(), &path) {
+            Ok(source) => source,
+            Err(_) => return self.set_notice(hwnd, "기관 스타일 JSON 또는 업무 범위를 확인할 수 없습니다."),
+        };
+        let entries = source.entries();
+        if entries.is_empty() {
+            return self.set_notice(hwnd, "가져올 수 있는 스타일 항목이 기관 프로필에 없습니다.");
+        }
+        let ids: Vec<_> = entries.iter().map(|(id, _)| id.clone()).collect();
+        let listed: Vec<_> = entries.iter().map(|(id, label)| format!("{id} ({label})")).collect();
+        let send = TransferSend {
+            label: "기관 스타일마당 가져오기 제안",
+            purpose: "N013",
+            initial: format!(
+                "기관 프로필의 스타일 항목 중 요청에 맞는 하나를 골라 주세요.\r\n항목: {}", listed.join(", "),
+            ),
+            disclosure: format!(
+                "기관 프로필 「{}」에서 가져올 수 있는 항목의 ID와 이름, 요청 문구만 전송합니다. 문서 본문과 파일 경로는 보내지 않습니다.\r\n\
+                 모델은 가져올 항목 하나만 제안합니다. 적용 전에 같은 형식의 임시 사본에서 가져오기를 확인하고 따로 승인받습니다. 번호 선언은 이 제안에서 배정하지 않습니다.",
+                source.profile_label(),
+            ),
+            tool: OwnedStrictTool {
+                name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: gallery_parameters(&ids),
+            },
+            request: TransferRequest::Gallery(source),
+        };
+        self.send_transfer_request(hwnd, tab, version, scope, send);
+    }
+
+    /// 2. One transmission consent, the rechecks, and 3. one strict tool call on the existing
+    /// model worker slot.
+    fn send_transfer_request(
+        &self, hwnd: HWND, tab: u64, version: DocumentVersion, scope: NextStyleScope, send: TransferSend,
+    ) {
+        let TransferSend { label, purpose, initial, disclosure, tool, request } = send;
         let provider = ProviderId::OpenAiResponses;
         let existing_key = self.model_preferences.borrow().iter().find(|saved| saved.provider == provider)
             .map(|saved| Arc::clone(&saved.key))
             .filter(|key| !key.is_account_access())
             .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new));
-        let initial = format!(
-            "원본 문서의 문단 스타일 중 요청에 맞는 하나를 골라, 이 문서에서 쓸 이름과 함께 제안해 주세요.\r\n원본 문단 스타일: {}",
-            names.join(", "),
-        );
-        let disclosure = format!(
-            "원본 「{}」의 문단 스타일 이름과 요청 문구만 전송합니다. 두 문서의 본문과 파일 경로는 보내지 않습니다.\r\n\
-             모델은 가져올 스타일 하나와 이 문서에서 쓸 이름만 제안합니다. 적용 전에 같은 형식의 임시 사본에서 가져오기를 확인하고 따로 승인받습니다.",
-            source.file_name(),
-        );
         let approved = confirm_scoped_model_request(
             hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&initial), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,
-            Ok(None) => return self.set_notice(hwnd, "문단 스타일 가져오기 제안 요청을 취소했습니다."),
+            Ok(None) => return self.set_notice(hwnd, format!("{label} 요청을 취소했습니다.")),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL {
-            return self.set_notice(hwnd, "문단 스타일 가져오기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+            return self.set_notice(hwnd, format!("{label}에는 OpenAI gpt-4.1-mini 설정이 필요합니다."));
         }
         let Some(key) = replacement_key.map(Arc::new).or(existing_key) else {
             return self.set_notice(hwnd, "OpenAI API 키를 입력하세요.");
@@ -169,15 +303,10 @@ impl WindowState {
         if let Err(error) = check_configured_request(policy_path, &model.request(&prompt), false, false) {
             return self.set_notice(hwnd, error.to_string());
         }
-        let tool = OwnedStrictTool {
-            name: STYLE_IMPORT_TOOL.to_owned(), description: STYLE_IMPORT_TOOL_DESCRIPTION.to_owned(),
-            parameters: import_parameters(&names),
-        };
-        let Ok(turn_port) = crate::model_launch::strict_turn_port("N011", model, tool) else {
+        let Ok(turn_port) = crate::model_launch::strict_turn_port(purpose, model, tool) else {
             return self.set_notice(hwnd, "OpenAI 연결을 준비할 수 없습니다.");
         };
 
-        // 3. One strict tool call on the existing model worker slot.
         let mut turn = None;
         let started = self.model_session.start(None, None, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
@@ -186,13 +315,13 @@ impl WindowState {
             turn = Some(id);
             crate::model_launch::agent_turn(turn_port, prompt, Some(tab)).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
-                "문단 스타일 가져오기 제안을 시작할 수 없습니다."
+                "AI 제안을 시작할 수 없습니다."
             })
         });
         match started {
             Ok(()) => {
                 self.agent_loop.borrow_mut().transfer_request = turn.map(|turn| PendingTransferRequest {
-                    turn, tab, version, scope, policy, request: TransferRequest::Import(source),
+                    turn, tab, version, scope, policy, request,
                 });
                 self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             }
@@ -237,6 +366,14 @@ impl WindowState {
                     Err(message) => return self.set_notice(hwnd, message),
                 };
                 self.model_session.prepare_style_import(&self.preview.borrow(), scope, source, &call)
+            }
+            TransferRequest::Gallery(source) => {
+                let ids: Vec<_> = source.entries().into_iter().map(|(id, _)| id).collect();
+                let call = match parse_gallery_call(&reply, &ids) {
+                    Ok(call) => call,
+                    Err(message) => return self.set_notice(hwnd, message),
+                };
+                self.model_session.prepare_gallery_import(&self.preview.borrow(), scope, source, &call)
             }
         };
         self.confirm_staged_agent_review(hwnd, staged);
@@ -330,6 +467,60 @@ mod tests {
             assert_eq!(applied.revision, opened.revision + 1, "{format:?}: one edit");
             let names = editor.paragraph_style_declarations(applied).unwrap();
             assert_eq!(names.last().map(|(_, name)| name.as_str()), Some("N011 포트 제목"), "{format:?}");
+            let undone = editor.undo(applied).unwrap();
+            assert!(editor.encode_document(undone, format).unwrap() == before, "{format:?}: one Undo");
+        }
+    }
+
+    #[test]
+    fn n013_agent_strict_reply_is_bound_to_the_profile_entry_list() {
+        let ids = vec!["report".to_owned(), "memo".to_owned()];
+        let schema = gallery_parameters(&ids);
+        assert_eq!(schema["required"].as_array().unwrap().len(), schema["properties"].as_object().unwrap().len());
+        assert_eq!(schema["additionalProperties"], json!(false));
+        assert_eq!(schema["properties"]["entry"]["enum"], json!(ids));
+
+        assert_eq!(parse_gallery_call(&json!({"entry": "memo"}).to_string(), &ids).unwrap().entry(), "memo");
+        for refused in [
+            json!({"entry": "unknown"}).to_string(),
+            json!({"entry": "memo", "bind": true}).to_string(),
+            json!({"entry": null}).to_string(),
+            json!(["memo"]).to_string(),
+            "메모 항목을 가져왔습니다.".to_owned(),
+        ] {
+            assert!(parse_gallery_call(&refused, &ids).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn n013_agent_strict_turn_through_an_injected_port_imports_the_chosen_entry_once_in_both_formats() {
+        use crate::agent_review::gallery_import::{GalleryImportReview, tests::{ENTRIES, gallery_fixture, gallery_target}};
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let (workspace, active, profile) = gallery_fixture(scratch.path(), format);
+            let source = GalleryImportSource::read(&workspace, active, &profile).unwrap();
+            let ids: Vec<_> = source.entries().into_iter().map(|(id, _)| id).collect();
+            let calls: Calls = Arc::default();
+            let tool = OwnedStrictTool {
+                name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: gallery_parameters(&ids),
+            };
+            let reply = json!({"entry": ENTRIES[1].0}).to_string();
+            let port = StrictTurnPort::new(ScriptedStrictPort { calls: Arc::clone(&calls), reply }, approved_model(), tool.clone());
+            let answer = port.turn("승인한 요청 문구", &Cancellation::default(), Duration::from_secs(5)).unwrap();
+            // Only the reviewed request and the tool with the local entry list reach the port.
+            assert_eq!(*calls.lock().unwrap(), [("승인한 요청 문구".to_owned(), tool.name.clone(), tool.parameters.clone())]);
+
+            let call = parse_gallery_call(&answer, &ids).unwrap();
+            let (mut editor, opened) = gallery_target(scratch.path(), Some(format));
+            let before = editor.encode_document(opened, format).unwrap();
+            let (review, _) = GalleryImportReview::capture(&editor, opened, scope(1), format, true, source, &call)
+                .unwrap_or_else(|error| panic!("{format:?}: {error}"));
+            let applied = review.approve().apply(&mut editor, opened, scope(1)).unwrap();
+            assert_eq!(applied.revision, opened.revision + 1, "{format:?}: one edit");
+            let names = editor.paragraph_style_declarations(applied).unwrap();
+            assert!(names.iter().any(|(_, name)| name == ENTRIES[1].1), "{format:?}: {names:?}");
+            assert!(!names.iter().any(|(_, name)| name == ENTRIES[0].1), "{format:?}: only the chosen entry");
             let undone = editor.undo(applied).unwrap();
             assert!(editor.encode_document(undone, format).unwrap() == before, "{format:?}: one Undo");
         }

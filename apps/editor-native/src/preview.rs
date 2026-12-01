@@ -35,6 +35,18 @@ mod text_box_story_draft;
 mod picture_pair_view;
 #[path = "preview/protected_conversion.rs"]
 mod protected_conversion;
+#[cfg(test)]
+#[path = "preview/agent_port_harness_test.rs"]
+mod agent_port_harness_test;
+#[cfg(test)]
+#[path = "preview/g068_agent_render_test.rs"]
+mod g068_agent_render_test;
+#[cfg(test)]
+#[path = "preview/g069_agent_section_tabs_test.rs"]
+mod g069_agent_section_tabs_test;
+#[cfg(test)]
+#[path = "preview/g070_agent_terminal_owner_test.rs"]
+mod g070_agent_terminal_owner_test;
 pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
@@ -66,6 +78,9 @@ mod format_copy;
 #[cfg(test)]
 #[path = "preview/g021_paragraph_measure_test.rs"]
 mod g021_paragraph_measure_test;
+#[cfg(test)]
+#[path = "preview/nr12_agent_tests.rs"]
+mod nr12_agent_tests;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};
@@ -194,6 +209,9 @@ struct TextCut {
 #[path = "preview_agent_section_columns.rs"]
 mod agent_section_columns;
 pub(crate) use agent_section_columns::SectionColumnsReview;
+
+#[path = "preview_agent_section_layout.rs"]
+mod agent_section_layout;
 
 pub(crate) struct AuditSource {
     editor: Arc<()>,
@@ -1117,11 +1135,26 @@ impl Preview {
     pub(crate) fn apply_agent_section_tabs(
         &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
     ) -> Result<bool, crate::agent_review::AgentEditError> {
+        self.apply_agent_section_tabs_with(tab, target, validate_page)
+    }
+
+    /// G068: the approved spacing is recorded only together with the page it shows. When that
+    /// page cannot be rendered, the document, the page, caret, selection, dirty state and both
+    /// history stacks stay as they were; the page kept on screen is the one rendered before the
+    /// change and is not checked against the refused spacing.
+    fn apply_agent_section_tabs_with(
+        &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
+        validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
+    ) -> Result<bool, crate::agent_review::AgentEditError> {
         self.check_agent_section_tabs(tab, &target)?;
         let section = self.caret.paragraph.section;
         let approved = target.review.authorize(true).ok_or(crate::agent_review::AgentEditError::ChangedContext)?;
-        let version = approved.apply(&mut self.editor, self.version, section)?;
-        self.refresh_formatted_body(version);
+        let displayed = self.page().map_or(0, |page| page.index);
+        let (version, page) = approved.apply_for_preview(&mut self.editor, self.version, section, self.caret, displayed, validate)?;
+        let Some(page) = page else { return Ok(false) };
+        self.version = version;
+        self.page = Some(page);
+        self.notice = None;
         Ok(true)
     }
 

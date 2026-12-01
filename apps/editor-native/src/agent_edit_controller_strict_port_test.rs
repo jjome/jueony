@@ -34,6 +34,18 @@ impl StrictToolPort for ScriptedStrictPort {
     }
 }
 
+/// Shares one scripted port with a turn port that owns its provider.
+pub(crate) struct SharedScriptedPort(pub(crate) Arc<ScriptedStrictPort>);
+
+impl StrictToolPort for SharedScriptedPort {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.0.call_strict_tool(request, references, tool, key, cancellation, timeout)
+    }
+}
+
 type SingleSlotContract =
     fn(&OpenAiResponses, GenerationRequest<'_>, &ApiKey, &Cancellation, Duration) -> Result<(), ModelFailure>;
 

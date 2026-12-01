@@ -1269,6 +1269,14 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn clear_paragraph_solid_background(&self, doc: &mut Document, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        doc.clear_body_paragraph_solid_background(body_paragraph(paragraph)).map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn clear_paragraph_solid_border(&self, doc: &mut Document, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        doc.clear_body_paragraph_solid_border(body_paragraph(paragraph)).map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
         document.paragraph_bullet_declarations()
     }

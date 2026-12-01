@@ -76,6 +76,19 @@ impl BodyReplacementRecipe {
         Ok((needle, replacement))
     }
 
+    /// G087: each `${name}` placeholder of both templates once, in order of first use.
+    pub fn variable_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for part in self.needle.0.iter().chain(&self.replacement.0) {
+            if let TemplatePart::Variable(name) = part {
+                if !names.contains(&name.as_str()) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
     #[cfg(windows)]
     pub(crate) fn variables_declared_in<T>(&self, variables: &BTreeMap<String, T>) -> bool {
         self.needle.0.iter().chain(&self.replacement.0).all(|part| match part {

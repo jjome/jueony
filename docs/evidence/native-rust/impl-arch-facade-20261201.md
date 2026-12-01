@@ -528,6 +528,37 @@ cargo test --manifest-path apps/editor-native/Cargo.toml -- g035_ n044_ g090_ g0
 - N044: 거절된 저장과 갱신이 임시·stage 파일을 남기지 않는지, 최신 먼저 순서가 수정 시각(50ms 간격)에 기대는 점, 다른 형식의 같은 개정이 `VersionConflict`인지.
 - N046: HWPX `textDir` 패치를 모든 문단 모양에 넣는 방식은 `native_r10_context_boundary`와 같다. HWP 쪽 방향은 HWPX로 인코딩해 읽는다(래퍼 시험이 그 왕복을 보장).
 
+## 10차: G068·G069·G070의 AI Agent 연결
+
+통합 브랜치(`963dd78f1`)를 합친 뒤 했다. 빌드·시험은 실행하지 않았다. 연결은 기존 연결 항목과 같은 순서를 따른다. 모델 제안은 포트 라우터가 고른 포트로 가고, 로컬 검토와 승인 뒤 다시 확인하고, Undo 한 번으로 적용한다. 시험은 모델 단계를 주입한 포트로 돌린다. 구역 기본 탭은 `ModelJob::spawn_openai_edit_with`에 기록용 strict tool 포트를 넣고, 본문 교체는 `generate_body_tools_with`에 응답 전송 함수를 넣는다. 그 뒤 `ModelSession`의 단계 → 승인 → 적용을 창과 같은 순서로 부른다. 공용 시험 도구는 `src/preview/agent_port_harness_test.rs`다.
+
+| 커밋 | ID | 내용 |
+| --- | --- | --- |
+| `05ecc120b`, `319d18ef9` | G068 | 빈 곳: 구조 편집 Agent(구역 기본 탭 등)는 적용을 먼저 기록하고 나서 쪽을 그렸다. 그리기에 실패하면 새 개정은 남고 쪽은 비었다. 본문 교체(G067)만 바뀐 문서로 쪽을 먼저 그리고 실패하면 되돌렸다. 편집 서비스에 `record_projected_change`를 추가했다. 수동 편집과 같이 편집 정책을 잡고, 바뀐 문서로 쪽을 그린 뒤에만 이력 한 건과 개정을 기록한다. 실패하면 체크포인트로 되돌려 두 이력 더미와 화면의 이전 쪽을 그대로 둔다. 구역 기본 탭 승인 적용(`apply_for_preview`, `Preview::apply_agent_section_tabs`)이 이것을 쓴다 |
+| `961dc419e` | G069 | 시험만. 승인한 구역 기본 탭 변경이 보호된 업무 원본에서 수동 편집과 같이 거절되고, 복구 초안에 들어가고, 저장할 때 HWPX의 보정된 값(`tabStopVal`은 HWPUNIT, `tabStop`은 그 두 배, 미정 탭 문단에는 줄 캐시 없음)으로 쓰이는지 본다 |
+| `94c4ab0dd` | G070 | 시험만. 긴 표 앞 본문을 바꾸는 승인한 Agent 편집 뒤에도 숨김 끝 문단이 표 마지막 조각의 쪽에 남는지 본다. 쪽마다 결과를 다시 조회하고, Undo·Redo·복구 초안·저장 뒤에도 같은지 확인한다 |
+
+| ID | 새 시험 | 확인 내용 |
+| --- | --- | --- |
+| G068 | `g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_both_formats` | 실패한 모델 호출은 아무것도 검토에 올리지 않는다. 승인된 탭 간격의 쪽 검증(캐럿 쪽과 첫 쪽 대체 두 번)을 거절하면 오류만 남는다. 개정, 쪽, 캐럿, 선택, dirty, 인코딩, 원본 파일, 두 이력 더미가 그대로다. 새 제안은 검토·승인·적용 한 번으로 개정이 하나 오르고, Undo가 이전 쪽, Redo가 새 쪽을 보인다. 사본 재열기는 새 간격 |
+| | `g068_agent_approval_from_before_a_recovery_restore_is_stale_and_a_draft_needs_a_saved_source` | 원래 문서의 승인은 복구 초안을 연 뒤 `StaleDocument`다. 쪽·간격·이력은 그대로다. 저장하지 않은 초안은 다시 확인할 원본이 없어 제안을 만들지 않는다(`SourceUnavailable`). 새 이름으로 저장한 뒤에는 전체 단계로 적용된다. 복구 초안 파일은 바뀌지 않는다 |
+| G069 | `g069_agent_section_tabs_save_corrected_values_through_a_protected_workspace_source_in_both_formats` | 보호된 업무 원본은 수동 변경(`ProtectedDocument`)과 승인한 변경(안내)을 모두 거절하고, 파일·이력이 그대로다. 해제 뒤 적용하면 이전 초안은 옛 간격, 새 초안은 새 간격으로 복원된다. 저장한 HWPX의 구역별 값·두 배 값·미정 탭 줄 캐시 없음, 새 편집기 재열기 간격·배치 동일, 다시 저장한 구역 XML 동일 |
+| | `g069_agent_section_tabs_undo_restores_the_saved_old_values_in_both_formats` | 적용 저장 뒤 Undo 한 번으로 옛 간격과 원래 배치. 다시 저장한 HWPX의 옛 값과 재열기 |
+| G070 | `g070_agent_body_edit_keeps_the_hidden_end_paragraph_on_the_table_page_in_both_formats` | 첫 구역(2쪽)과 뒤 구역(3쪽) 시료, 양형식. 보호 원본은 수동·승인 편집 모두 거절한다. 승인 적용 뒤 끝 문단은 비어 있고, 마지막 쪽(표 마지막 조각)과 모든 쪽의 표 틀이 그대로다. 보이는 쪽은 캐럿 쪽이다. Undo·Redo, 복구 초안 복원, 사본 재열기 모두 같은 배치 |
+| | `g070_agent_approval_does_not_survive_a_recovery_restore_of_the_long_table_document` | 승인한 뒤 적용하기 전에 복구 초안을 열면 적용이 거절되고, 복원한 문서의 쪽·배치·이력이 그대로다 |
+
+실행 명령(실행 안 함):
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native -- g068_agent_ g069_agent_ g070_agent_
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native agent_review::section_tabs::tests
+```
+
+남은 것:
+- 쪽과 함께 기록하는 적용은 구역 기본 탭에만 넣었다. 다른 구조 편집 Agent(구역 용지·단·줄 번호·쪽 감추기·배경·바탕쪽 선 등)는 여전히 적용을 기록한 뒤 `refresh_formatted_body`로 그린다. 그리기에 실패하면 새 개정은 남고 쪽 표시 실패 안내가 뜬다. 같은 방식으로 옮기려면 각 서비스 함수에 `record_projected_change` 판을 하나씩 더하면 된다.
+- G070의 끝 문단에 캐럿을 두는 조회(`caret_rect`)는 엔진이 숨김 문단의 커서 사각형을 주는지 확인하지 못해 단언하지 않았다. 쪽별 배치로만 소유 쪽을 확인한다.
+- 실제 Win32 메뉴·승인 창 흐름과 실제 모델 호출은 이번 범위 밖이다. 기존 창 시험(`native_openai_a042_section_tabs_menu`)이 메뉴 흐름을 맡는다.
+
 ## 못 끝낸 것
 
 R04:
@@ -572,5 +603,6 @@ R05:
   - `activate_document`에 새 초기화 줄을 넣는 브랜치는 이제 `show_document`에 넣어야 한다. 그래야 전환 뒤 빈 문서에도 적용된다. 병합하면 두 함수의 경계에서 충돌이 날 수 있다.
 - 5차 뒤 수정: `Host::restore_bound_history`를 지우고 `prepare_bound_history_restore`와 `commit_bound_history_restore`(`host_save.rs`)로 나눴다. 옛 함수를 부르는 브랜치는 준비 → 복원 전 버전 기록 → 게시 순서로 바꿔야 한다.
 - 9차 공유 파일: `auto_recovery.rs` 끝에 시험 모듈 선언 4줄, `adapters/recovery_scope.rs`(고정 기록 스키마 3, `expect_published`, 원본 판정), `host_protected_conversion.rs`(인코딩을 저장 유스케이스 앞으로). 스키마 3 기록은 전환이 진행 중인 동안에만 생기고, 이전 바이너리는 이를 `Corrupt`로 읽어 작성기를 계속 거절한다. 새 시험 파일 4개(`tests/n046_…`, `tests/r05_…`, `tests/nr17_recovery_lifecycle.rs`, `tests/nr17_overlap_lifecycle.rs`)와 `src/auto_recovery_g035_test.rs`는 새 파일이라 충돌하지 않는다. 자식 프로세스를 쓰는 시험은 같은 시험 바이너리를 `--exact`로 다시 실행한다.
+- 10차 공유 파일: `domain/services/editing.rs`(함수 2개 추가), `host.rs`·`jueony.rs`(함수 1개씩 추가), `agent_section_tabs.rs`(`apply`를 확인 단계 `checked`와 나누고 `apply_for_preview` 추가), `preview.rs`(`apply_agent_section_tabs` 본문 교체, 시험 모듈 선언 4개). `ApprovedSectionTabs::apply`의 서명과 동작은 그대로다.
 - 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

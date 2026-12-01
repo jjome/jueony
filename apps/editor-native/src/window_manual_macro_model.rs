@@ -182,7 +182,7 @@ impl WindowState {
     }
 }
 
-fn spawn_manual_macro_job(
+pub(super) fn spawn_manual_macro_job(
     selection: ModelSelection, prompt: String,
     consent: jueony_editor_native::model_runtime::NetworkConsent, key: Arc<ApiKey>,
 ) -> std::io::Result<ModelJob> {

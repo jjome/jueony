@@ -74,7 +74,7 @@ pub(super) struct AgentLoopSlot {
     last_story: Option<(u64, story::StoryReceipt)>,
     /// The N012 character style definition request in flight.
     style_request: Option<character_style::PendingStyleRequest>,
-    /// The N011 style import request in flight.
+    /// The N011 style import or N013 style gallery request in flight.
     transfer_request: Option<style_transfer::PendingTransferRequest>,
     /// The G089 basic draft request in flight.
     draft_request: Option<basic_draft::PendingDraftRequest>,
@@ -378,7 +378,7 @@ impl WindowState {
             || self.is_character_style_turn(id) || self.is_style_transfer_turn(id) || self.is_basic_draft_turn(id)
     }
 
-    fn agent_loop_busy(&self) -> bool {
+    pub(super) fn agent_loop_busy(&self) -> bool {
         self.agent_loop.try_borrow().map_or(true, |slot| {
             slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some() || slot.draft_request.is_some()
         })

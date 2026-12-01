@@ -42,6 +42,8 @@ pub(crate) use agent_line_numbers::LineNumberTarget;
 pub(crate) mod section_tabs;
 #[path = "agent_section_paper.rs"]
 pub(crate) mod section_paper;
+#[path = "agent_section_layout.rs"]
+pub(crate) mod section_layout;
 
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_row_height.rs"]
@@ -195,6 +197,10 @@ pub(crate) mod style_rename;
 #[cfg(windows)]
 #[path = "agent_review/style_import.rs"]
 pub(crate) mod style_import;
+// N013: Agent review of an institution style gallery entry import.
+#[cfg(windows)]
+#[path = "agent_review/gallery_import.rs"]
+pub(crate) mod gallery_import;
 // N012: Agent review of a character style definition edit.
 #[cfg(windows)]
 #[path = "agent_review/character_style_definition.rs"]

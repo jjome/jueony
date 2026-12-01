@@ -130,6 +130,37 @@ impl EngineDocument {
         self.apply_paragraph_border_fill(target, source, desired, request)
     }
 
+    /// A016: removes a body paragraph's solid background and keeps its border.
+    pub(crate) fn clear_body_paragraph_solid_background(
+        &mut self, target: BodyParagraph,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if self.body_paragraph_solid_background(target)?.is_none() {
+            return Ok(applied(target, false));
+        }
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        // The native request builds "none" as the default fill.
+        desired.fill = Fill::default();
+        let request = serde_json::json!({"borderFillId": source, "fillType": "none"});
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
+    /// A016: removes a body paragraph's border on all four sides and keeps its background.
+    pub(crate) fn clear_body_paragraph_solid_border(
+        &mut self, target: BodyParagraph,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        let none = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+        if desired.borders == [none; 4] {
+            return Ok(applied(target, false));
+        }
+        desired.borders = [none; 4];
+        let mut request = serde_json::json!({"borderFillId": source});
+        for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
+            request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
+        }
+        self.apply_paragraph_border_fill(target, source, desired, request)
+    }
+
     fn apply_paragraph_border_fill(
         &mut self, target: BodyParagraph, source: u16, desired: BorderFill, request: serde_json::Value,
     ) -> Result<AppliedEdit, EditDocumentError> {

@@ -2,7 +2,8 @@
 //!
 //! The editor starts at a DPI-scaled size inside the monitor work area and keeps a usable minimum.
 //! A Jueony dialog larger than the work area becomes a scrolling viewport that keeps the focused
-//! control in view. A dialog that fits is only moved back inside the work area.
+//! control in view. A dialog that fits is left exactly as the dialog manager made it: it is not
+//! subclassed, moved or given a timer.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -198,8 +199,21 @@ struct DialogFit {
     focus: Cell<isize>,
 }
 
+/// True when the dialog's frame is larger than the work area of its owner's monitor.
+fn oversized(dialog: HWND) -> bool {
+    let mut frame = RECT::default();
+    if unsafe { GetWindowRect(dialog, &mut frame) }.is_err() {
+        return false;
+    }
+    work_area(frame_owner(dialog)).and_then(|area| fit_frame(frame, area))
+        .is_some_and(|fit| fit.scroll_x || fit.scroll_y)
+}
+
+/// Fits an owned dialog that is larger than the work area. A dialog that fits is left exactly as
+/// it is: no subclass, no move and no timer, so its hierarchy, position and messages stay the
+/// dialog manager's alone.
 fn adopt(dialog: HWND) {
-    if ADOPTED.with_borrow(|adopted| adopted.contains(&address(dialog))) || !own_dialog(dialog) {
+    if ADOPTED.with_borrow(|adopted| adopted.contains(&address(dialog))) || !own_dialog(dialog) || !oversized(dialog) {
         return;
     }
     let state = Box::into_raw(Box::new(DialogFit::default()));
@@ -252,7 +266,8 @@ struct Viewport {
 }
 
 impl Viewport {
-    /// Returns a viewport only when the dialog cannot keep its natural size.
+    /// Returns a viewport only when the dialog cannot keep its natural size. A dialog that fits is
+    /// not touched.
     fn fit(window: HWND) -> Option<Self> {
         let area = work_area(frame_owner(window))?;
         let mut frame = RECT::default();
@@ -260,9 +275,6 @@ impl Viewport {
         let fit = fit_frame(frame, area)?;
         let flags = SWP_NOACTIVATE | SWP_NOZORDER;
         if !fit.scroll_x && !fit.scroll_y {
-            if (fit.left, fit.top) != (frame.left, frame.top) {
-                let _ = unsafe { SetWindowPos(window, None, fit.left, fit.top, 0, 0, flags | SWP_NOSIZE) };
-            }
             return None;
         }
         let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;

@@ -274,3 +274,7 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 - `n021_inline_png_is_not_a_floating_object`: **시험 잘못.** 엔진 `insert_picture_native`는 본문 그림을 떠 있는 개체(글자처럼 취급 끔, 쪽 기준, 어울림)로 넣는다(엔진 주석: 한글 기본값). 시험 원본이 `treatAsChar`를 켜지 않아 인라인 그림이 아니었다. 인라인 원본은 이제 `{"treatAsChar":true}`를 주고, 시험 머리에서 인라인인지 먼저 확인한다. `b7fd8e951`.
 - `n021_floating_png_moves_reorders_and_changes_text_side_in_both_formats`: **래퍼 결함.** 엔진 `apply_picture_props_inner`는 변환 지문(`shape_transform_fingerprint`: 너비·높이·**가로·세로 위치**·현재 크기·회전·대칭)이 바뀌면 `shape_attr.raw_rendering`을 비우고 렌더링 행렬을 `offset_x/offset_y` 평행 이동으로 되돌린다. 예상 모델이 이를 몰라 다이제스트가 어긋났고 `UpdateFailed`가 났다. 예상 클로저가 그림 전체(`&mut Picture`)를 받게 하고 이동 때 같은 초기화를 더했다(`reset_render_matrix`). 글 앞뒤 배치(`textWrap`)는 지문에 없어 그대로다. `21eb6b3fe`.
 - 위 결함으로 이동 뒤 단계(글 앞뒤·순서)는 아직 실제로 실행된 적이 없다. 다시 돌렸을 때 그 단계에서 실패하면 그것이 다음 원인이다.
+
+### 편집 메뉴 위치 고침 (통합 `08d01b63b` Win32 시험)
+
+`window_section_merge_test`는 편집 메뉴에서 쪽 나누기·구역 나누기·이전 구역과 합치기가 이 순서로 붙어 있기를 기대한다. 2·3차에서 단 나누기·다단 설정 나누기를 쪽 나누기 바로 뒤에 넣어 이 순서가 끊겼다. 기존 순서를 지키도록 두 항목을 이전 구역과 합치기 바로 뒤(현재 빈 구역 삭제 앞)로 옮겼다. 다른 시험 중 편집 메뉴에서 이 근처 항목의 이웃을 확인하는 것은 없다(`window_section_columns_test`는 파일 메뉴, `window_remove_empty_section`은 존재만 본다).

@@ -121,6 +121,20 @@ fn native_find_chords_repeat_the_last_search_in_either_direction() {
     });
 }
 
+/// G109: body, direct-cell and nested-cell find with next and previous, a single replacement,
+/// replace-all, the protected cell refusal and Undo/Redo, through the native find dialog in
+/// both formats, with the source file unchanged.
+#[test]
+#[ignore = "opens an owned find/replace dialog on a private Windows desktop"]
+fn g109_scoped_find_and_replace_in_body_and_cells_with_undo_redo_in_both_formats() {
+    window_tabs_test::on_test_desktop("G109ScopedFind", g109_scoped_find);
+}
+
+fn g109_scoped_find(_: usize) {
+    exercise_scoped_find(DocumentFormat::Hwp, "hwp");
+    exercise_scoped_find(DocumentFormat::Hwpx, "hwpx");
+}
+
 fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let file = scratch.path().join("scoped-search").with_extension(extension);
@@ -138,6 +152,7 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     std::fs::write(&file, &original).unwrap();
 
     let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G109 scoped find steps".to_owned());
     window.state.enable_document_tabs(window.hwnd).unwrap();
     let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
     window.draw_initial_frame().unwrap();

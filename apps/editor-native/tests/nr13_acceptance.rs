@@ -116,3 +116,63 @@ fn a026_section_merge_reopens_keeps_the_neighbor_png_and_undoes_in_both_formats(
         println!("{format:?}: A026 merge refused the first, missing and multi-column sections and kept the PNG");
     }
 }
+
+#[test]
+fn a027_empty_section_removal_reopens_keeps_the_previous_png_and_undoes_in_both_formats() {
+    use jueony_editor_native::{ReplaceText, TextRange};
+
+    let png = png();
+    for format in FORMATS {
+        let mut editor = open();
+        // 세 구역: "앞"+PNG | 빈 구역 | "뒤". 가운데 빈 구역을 지운다.
+        let seed = editor.create_document().unwrap();
+        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), "앞임뒤").unwrap().version;
+        let seed = editor.insert_section_break(seed, at(0, 0, "앞".len())).unwrap().version;
+        let seed = editor.insert_section_break(seed, at(1, 0, "임".len())).unwrap().version;
+        let seed = editor.replace_text(ReplaceText {
+            version: seed, range: TextRange { paragraph: Paragraph { section: 1, index: 0 }, bytes: 0.."임".len() },
+            replacement: "",
+        }).unwrap();
+        let seed = paste_png(&mut editor, seed, at(0, 0, "앞".len()), &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let empty = at(1, 0, 0);
+        let before = editor.page_layout(source, 0..3).unwrap();
+        assert_eq!(before.total_pages, 3, "{format:?}");
+        assert!(keeps_png(&editor, source, &png), "{format:?}");
+        let previous = editor.section_page_setup(source, 0).unwrap();
+        let next = editor.section_page_setup(source, 2).unwrap();
+
+        // 거절: 빈 구역이 아닌 구역의 머리, 빈 구역 안의 다른 자리.
+        for section in [0, 2] {
+            let boundary = at(section, 0, 0);
+            assert!(!editor.can_remove_empty_section(source, boundary), "{format:?}: section {section}");
+            assert_eq!(editor.remove_empty_section(source, boundary), Err(DocumentError::Unsupported), "{format:?}");
+        }
+        assert!(!editor.can_remove_empty_section(source, at(1, 0, 1)), "{format:?}");
+        unchanged(&editor, source, format, &baseline);
+        // 거절: 다단 설정이 있는 빈 구역(이웃과 구역 정의가 다르다).
+        let multi = editor.open_document(&baseline).unwrap();
+        let multi = editor.set_section_columns(multi, 1, 2, PageLength(1200)).unwrap();
+        let multi_bytes = editor.encode_document(multi, format).unwrap();
+        assert_eq!(editor.remove_empty_section(multi, empty), Err(DocumentError::Unsupported), "{format:?}");
+        assert_eq!(editor.encode_document(multi, format).unwrap(), multi_bytes);
+
+        assert!(editor.can_remove_empty_section(source, empty), "{format:?}: the PNG in the previous section does not block removal");
+        let removed = editor.remove_empty_section(source, empty).unwrap();
+        assert_eq!(removed.version.revision, source.revision + 1, "{format:?}: one edit");
+        assert_eq!(removed.caret, empty, "{format:?}: the caret moves to the following section's start");
+        let (reopened, saved) = save_and_reopen(&mut editor, removed.version, format);
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}: the empty section's page is gone");
+        assert_eq!(after.pages[0].text, before.pages[0].text, "{format:?}");
+        assert_eq!(after.pages[1].text, before.pages[2].text, "{format:?}: the following section moves up unchanged");
+        assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "뒤");
+        assert_eq!(editor.section_page_setup(reopened, 0).unwrap(), previous);
+        assert_eq!(editor.section_page_setup(reopened, 1).unwrap(), next);
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives removal and reopen");
+
+        let undone = undo_redo_round_trip(&mut editor, removed.version, format, &baseline, &saved);
+        assert_eq!(editor.page_layout(undone, 0..3).unwrap().total_pages, 3);
+        println!("{format:?}: A027 removed only the compatible empty section and kept the PNG");
+    }
+}

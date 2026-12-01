@@ -135,7 +135,9 @@ impl WindowState {
         let Some(policy) = read_range_policy_snapshot() else {
             return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
         };
-        let model = match ApprovedModel::new(selection, consent, Some(key)) {
+        let model = match ApprovedModel::new(selection, consent, Some(key))
+            .map(|model| model.with_transmission_policy(policy.clone(), false))
+        {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -265,5 +267,43 @@ mod tests {
             assert_eq!(editor.paragraph(blank, at.paragraph), Ok(""));
             assert!(editor.undo(blank).is_err());
         }
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+mod g131_tests {
+    use super::*;
+    use jueony_editor_native::{
+        agent_ports::{AgentModelPort, StrictTurnPort},
+        model_runtime::{ApiKey, Cancellation, ModelSelection, NetworkConsent, OpenAiResponses},
+    };
+    use std::{net::{Ipv4Addr, TcpListener}, time::Duration};
+
+    /// Menu 2310 (G089): the basic draft agent's own tool and payload, sent for models that have
+    /// no strict tool support. Neither the launch boundary nor a strict turn lets a request out.
+    #[test]
+    #[ignore = "requires Windows loopback access"]
+    fn g131_agent_basic_draft_refuses_a_model_without_tool_support_before_any_send() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let brief = DraftBrief::new("합성 계획 초안을 작성하세요.").unwrap();
+        let payload = draft_agent::payload(BasicDraft::Plan, &brief);
+        for selection in [
+            ModelSelection::openai("gpt-synthetic-text".to_owned()).unwrap(),
+            ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+            ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+            ModelSelection::hyperclova("HCX-005".to_owned()).unwrap(),
+        ] {
+            let consent = NetworkConsent::from_user_approval(&selection);
+            let key = Arc::new(ApiKey::new("synthetic-g131-draft-key".to_owned()).unwrap());
+            let model = Arc::new(ApprovedModel::new(selection.clone(), consent, Some(key)).unwrap());
+            let launched = crate::model_launch::strict_turn_port("G089", Arc::clone(&model), draft_agent::draft_tool(BasicDraft::Plan));
+            assert_eq!(launched.err().map(|error| error.kind()), Some(std::io::ErrorKind::InvalidInput), "{selection:?}");
+            let turn = StrictTurnPort::new(OpenAiResponses::loopback(port), model, draft_agent::draft_tool(BasicDraft::Plan));
+            assert_eq!(turn.turn(&payload, &Cancellation::default(), Duration::from_secs(5)),
+                Err(ModelFailure::InvalidModel), "{selection:?}");
+        }
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
     }
 }

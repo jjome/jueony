@@ -213,3 +213,16 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 - 시험: 기본 `model_runtime::provider_boundary_tests::g131_agent_tool_support_is_decided_per_provider_and_model`, bin `model_launch::g131_tests::g131_agent_launch_gives_strict_tool_ports_only_to_tool_capable_models`, 루프백 `model_runtime::tests::agent_tool_wire_tests::{g131_agent_strict_turn_refuses_models_without_tool_support_before_connecting, g131_agent_turns_reach_only_the_approved_route, g131_agent_turns_recheck_the_transmission_policy_before_every_send, g131_agent_local_turns_stay_on_the_approved_loopback_port}`.
 - 바꾼 공유 파일: `agent_ports.rs`, `model_launch.rs`, `model_runtime/mod.rs`, `model_runtime/openai_bookmark.rs`(재정의 4줄), `window_agent_loop.rs`·`window_character_style_agent.rs`(각 2줄), `model_runtime/tests.rs`(모듈 선언 2줄).
 - 남은 것: 실제 공급자 계정에서 도구 호출 응답과 기관망 정책 아래 실제 전송은 실계정·기관망 검증 범위다.
+
+## 5차: 합본 뒤 새 에이전트 경로의 G131 확인
+
+통합 브랜치 `222229d42`를 합친 뒤 새 메뉴의 요청 경로를 대조했다. 빌드·시험은 실행하지 않았고 구문 검사만 통과했다.
+
+| 메뉴 | 경로 | 도구 지원 확인 | 전송 정책 재확인 |
+| --- | --- | --- | --- |
+| 1864·1865·1866, 1967·1968·1969·1980, 1976·1977·1978 | `run_model_command`의 구조화 편집(엄격 도구 한 번) | 인라인 모델 이름 비교 → `tool_support::supports_tool`로 교체(`window_model_requests.rs`) | 보내기 직전 `check_configured_request` 한 번(단일 요청) |
+| 2310 기본 초안 | `strict_turn_port` | 기존 거절 적용 | **누락** → `with_transmission_policy` 추가(`window_basic_draft_agent.rs`) |
+| 2141 스타일 가져오기, 2142 갤러리 가져오기 | `strict_turn_port` | 기존 거절 적용 | **누락** → `with_transmission_policy` 추가(`window_style_transfer_agent.rs`) |
+| 2134 반복 명령 고르기 | `chat_or_rewrite`의 텍스트 요청 | 도구를 보내지 않음 | 보내기 직전 확인 한 번(단일 요청) |
+
+1970·1979는 메뉴가 없고 1971~1975는 모델 요청이 아니다. 새 시험 `window::window_basic_draft_agent::g131_tests::g131_agent_basic_draft_refuses_a_model_without_tool_support_before_any_send`, `window::window_style_transfer_agent::g131_tests::g131_agent_style_and_gallery_import_refuse_a_model_without_tool_support_before_any_send`(bin, `native-isolated-desktop-tests`와 `model-loopback-tests`, `--ignored`). 각 경로의 실제 도구로 엄격 도구 미지원 모델(OpenAI 다른 모델, Claude, Gemini, HCX-005)이 launch에서 포트를 받지 못하고, 루프백 OpenAI 어댑터 위 엄격 턴도 연결 없이 거절됨을 본다.

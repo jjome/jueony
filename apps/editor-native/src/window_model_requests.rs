@@ -1234,7 +1234,10 @@ impl WindowState {
         if replace_primary && !replace_char && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "바꿀 문구 또는 작성 조건을 입력하세요.");
         }
-        if openai_edit.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {
+        // G131: a structured edit is a strict tool request, decided by the per-model tool table.
+        if openai_edit.is_some() && !jueony_editor_native::model_runtime::tool_support::supports_tool(
+            &selection, jueony_editor_native::model_runtime::tool_support::AgentTool::StrictFunction,
+        ) {
             return self.set_notice(hwnd, unsupported_openai_model);
         }
         use jueony_editor_native::model_runtime::{

@@ -15,6 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, WM_APP};
 
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
+/// G048: the notice when the column width Agent is asked on an HWP document.
+pub(super) const AGENT_COLUMN_WIDTH_HWPX_ONLY: &str = "열 너비(mm) 제안은 HWPX 문서의 표에서만 사용할 수 있습니다.";
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedRowWorkspace(Option<(
@@ -306,6 +308,10 @@ impl WindowState {
         let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
         if !self.active_document_allows_cell_edit() {
             return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        // The Agent changes HWPX column widths only, so an HWP document is refused before the entry.
+        if self.preview.borrow().preferred_format() != jueony_editor_native::DocumentFormat::Hwpx {
+            return Err(AGENT_COLUMN_WIDTH_HWPX_ONLY.into());
         }
         let (target, _) = self.preview.borrow().table_cell_size_target().ok_or("본문 표 셀 하나를 선택하세요.")?;
         let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 열 너비(mm) 제안", "선택한 열의 새 너비(mm)를 입력하세요.", "");

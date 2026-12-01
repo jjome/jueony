@@ -19,6 +19,9 @@ mod story_creation;
 #[path = "window_agent_g035_restore_test.rs"]
 mod g035_restore;
 #[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_table_geometry_test.rs"]
+mod table_geometry_window;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "n032_model_replan_test.rs"]
 mod n032_model_replan_test;
 #[cfg(feature = "model-loopback-tests")]

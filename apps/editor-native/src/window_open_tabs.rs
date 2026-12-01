@@ -199,9 +199,10 @@ mod win32_tests {
 
     #[test]
     fn r14_open_tabs_restart_probe() {
-        let Some(root) = std::env::var_os(ROOT) else { return };
+        if std::env::var_os(ROOT).is_none() { return }
+        // The worker desktop takes a plain function, so the closure reads the root itself.
         on_worker_desktop(PROBE, || {
-            let root = PathBuf::from(root).canonicalize().unwrap();
+            let root = PathBuf::from(std::env::var_os(ROOT).unwrap()).canonicalize().unwrap();
             assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
             assert!(root.file_name().unwrap().to_string_lossy().starts_with(PREFIX));
             let (first, other) = workspaces(&root);

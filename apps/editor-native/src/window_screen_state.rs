@@ -143,8 +143,10 @@ mod win32_tests {
 
     #[test]
     fn n017_screen_state_restart_probe() {
-        let Some(root) = std::env::var_os(ROOT) else { return };
+        if std::env::var_os(ROOT).is_none() { return }
+        // The worker desktop takes a plain function, so the closure reads the root itself.
         on_worker_desktop(PROBE, || {
+            let root = std::env::var_os(ROOT).unwrap();
             let profile = ProfileDirectory::from_local_app_data(&PathBuf::from(&root), ProfileArea::ViewPreferences).unwrap();
             let saved = ScreenStateStore::open(&profile.existing().unwrap().unwrap()).unwrap()
                 .load_window_placement().unwrap().unwrap();

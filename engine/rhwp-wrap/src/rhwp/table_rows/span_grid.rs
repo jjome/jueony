@@ -323,11 +323,12 @@ fn matches_deleted_span_row(before: &Table, after: &Table, index: u16, removed: 
     after.cells.len() == survivors
 }
 
-/// A new document has never been saved, so its model is not the one a save reads back, and a
-/// model comparison with the reopened save cannot prove an edit. Its HWP save must instead keep
-/// the edited grid, every cell's span and text, and the drawn table frame. Returns the reopened save.
-pub(in crate::rhwp) fn verify_new_document_save(
-    core: &DocumentCore, address: TableAddress, tracks: &GridTracks, frame: Rect,
+/// Some models are not the one a save reads back: a new document that was never saved, or a
+/// converted HWPX package whose paragraphs every save numbers again. A model comparison with
+/// the reopened save cannot prove their edits. The save in `format` must instead keep the
+/// edited grid, every cell's span and text, and the drawn table frame. Returns the reopened save.
+pub(in crate::rhwp) fn verify_grid_save(
+    core: &DocumentCore, address: TableAddress, format: DocumentFormat, tracks: &GridTracks, frame: Rect,
 ) -> Result<EngineDocument, EditDocumentError> {
     use EditDocumentError::{EditFailed, UnsupportedContent};
     fn cells(table: &Table) -> Vec<((u16, u16, u16, u16), Vec<&str>)> {
@@ -336,7 +337,10 @@ pub(in crate::rhwp) fn verify_new_document_save(
         }).collect()
     }
     let live = body_table(core, address).ok_or(EditFailed)?;
-    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+    let output = match format {
+        DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+        DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+    }.map_err(|_| EditFailed)?;
     if !output.content_loss().is_empty() {
         return Err(UnsupportedContent);
     }
@@ -362,7 +366,7 @@ fn verify_row_edit(
         return Err(UnsupportedContent);
     }
     let Some(format) = format else {
-        return verify_new_document_save(core, address, tracks, frame).map(|_| ());
+        return verify_grid_save(core, address, DocumentFormat::Hwp, tracks, frame).map(|_| ());
     };
     match format {
         DocumentFormat::Hwp => {
@@ -378,12 +382,6 @@ fn verify_row_edit(
 }
 
 impl EngineDocument {
-    /// The format whose same-format save proves a merged-grid edit. A new document is made from
-    /// the blank HWP template, so HWP proves its edits until it is opened from a saved file.
-    pub(in crate::rhwp) fn span_grid_format(&self) -> DocumentFormat {
-        self.opened_format.unwrap_or(DocumentFormat::Hwp)
-    }
-
     fn span_grid_table(&self, address: TableAddress) -> Result<(&Table, GridTracks), EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;

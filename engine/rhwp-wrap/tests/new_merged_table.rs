@@ -107,17 +107,15 @@ fn n007_saved_new_table_takes_merged_row_edits_after_reopening_in_both_formats()
         assert_eq!(merged_owners(&saved, table), [(0, 0)], "{format:?}");
         assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::DeleteRow { row: 1, empty_only: true }), Ok((3, 3)), "{format:?}");
         assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, page.pages, "{format:?}");
-        // A converted HWPX made from the blank HWP template keeps refusing column edits, because
-        // only a pure XML package keeps its paragraph IDs through the column writer.
-        if format == DocumentFormat::Hwpx {
-            let unchanged = reopened.encode(format).unwrap();
-            assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::InsertColumn { index: 1 }),
-                Err(EditDocumentError::UnsupportedContent));
-            assert_eq!(reopened.encode(format).unwrap(), unchanged);
-        } else {
-            assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::InsertColumn { index: 1 })
-                .unwrap_or_else(|error| panic!("{format:?} insert column 1: {error:?}")), (3, 4));
-        }
+        // The HWPX save of a new document is a converted package. Its column edit is proved by
+        // its own HWPX save, like the HWP one.
+        assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::InsertColumn { index: 1 })
+            .unwrap_or_else(|error| panic!("{format:?} insert column 1: {error:?}")), (3, 4));
+        let widened = open_document(&reopened.encode(format).unwrap()).unwrap();
+        assert_texts(&widened, table, &[(0, 0, "일정표🙂"), (1, 0, "가"), (1, 1, ""), (2, 2, "나")], &format!("{format:?} widened"));
+        assert_eq!(merged_owners(&widened, table), [(0, 0)], "{format:?}");
+        assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::DeleteColumn { column: 1, empty_only: true }), Ok((3, 3)), "{format:?}");
+        assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, page.pages, "{format:?}");
     }
 }
 

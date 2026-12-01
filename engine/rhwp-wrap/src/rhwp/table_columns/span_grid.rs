@@ -17,13 +17,13 @@ use super::super::preservation::{
     copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
 use super::super::table_rows::span_grid::{
-    grid_tracks, rendered_grid_frame, verify_new_document_save, GridTracks, MAX_COLUMNS,
+    grid_tracks, rendered_grid_frame, verify_grid_save, GridTracks, MAX_COLUMNS,
 };
 use super::super::table_rows::{simple_table_anchor, take_table};
 use super::super::{body_table, EngineDocument};
 use super::{
     hwpx_paragraph_id, layout_state_for_owners, reseal_hwp_width, same_rect, supports_bound_hwpx_aux,
-    table_metadata, HwpxColumnIds, LayoutState,
+    supports_converted_hwpx_aux, table_metadata, HwpxColumnIds, LayoutState,
 };
 use crate::{DocumentFormat, EditDocumentError, Rect, TableAddress};
 
@@ -208,25 +208,48 @@ fn verify_column_layout(
     Ok(())
 }
 
+/// How a column edit outside the ID-preserving HWPX writer is proved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnProof {
+    /// An opened HWP file: its raw header is resealed and the reopened table must match the model.
+    OpenedHwp,
+    /// An unsaved new document, by its HWP save keeping the grid, cells and frame.
+    NewDocument,
+    /// A converted HWPX file, by its HWPX save keeping the grid, cells and frame. Every save of
+    /// such a package numbers its paragraphs again, so there is no paragraph ID to keep.
+    ConvertedHwpx,
+}
+
 impl EngineDocument {
+    /// `None` for a pure HWPX file, which keeps its paragraph IDs through the bound writer.
+    fn column_proof(&self) -> Option<ColumnProof> {
+        match self.opened_format {
+            None => Some(ColumnProof::NewDocument),
+            Some(DocumentFormat::Hwp) => Some(ColumnProof::OpenedHwp),
+            Some(DocumentFormat::Hwpx) => (supports_converted_hwpx_aux(&self.core)
+                && self.bound_hwpx_body_ids.is_none() && self.bound_hwpx_column_ids.is_none())
+                .then_some(ColumnProof::ConvertedHwpx),
+        }
+    }
+
     /// Inserts a blank column that becomes column `index`. The column count appends a column.
     pub(in crate::rhwp) fn insert_span_grid_column(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
-        if self.span_grid_format() == DocumentFormat::Hwpx {
-            return self.edit_span_grid_hwpx_column(address, index, true, false);
+        match self.column_proof() {
+            Some(proof) => self.edit_span_grid_saved_column(address, index, true, false, proof),
+            None => self.edit_span_grid_hwpx_column(address, index, true, false),
         }
-        self.edit_span_grid_hwp_column(address, index, true, false)
     }
 
     /// Deletes column `column`. With `empty_only`, every removed cell must be blank and the last column is kept.
     pub(in crate::rhwp) fn delete_span_grid_column(
         &mut self, address: TableAddress, column: u16, empty_only: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
-        if self.span_grid_format() == DocumentFormat::Hwpx {
-            return self.edit_span_grid_hwpx_column(address, column, false, empty_only);
+        match self.column_proof() {
+            Some(proof) => self.edit_span_grid_saved_column(address, column, false, empty_only, proof),
+            None => self.edit_span_grid_hwpx_column(address, column, false, empty_only),
         }
-        self.edit_span_grid_hwp_column(address, column, false, empty_only)
     }
 
     fn span_column_plan(
@@ -287,13 +310,11 @@ impl EngineDocument {
         Ok((layout, frame))
     }
 
-    fn edit_span_grid_hwp_column(
-        &mut self, address: TableAddress, index: u16, insert: bool, empty_only: bool,
+    /// A column edit proved by a save and reopen in the document's own format.
+    fn edit_span_grid_saved_column(
+        &mut self, address: TableAddress, index: u16, insert: bool, empty_only: bool, proof: ColumnProof,
     ) -> Result<(u16, u16), EditDocumentError> {
-        use EditDocumentError::{EditFailed, UnsupportedContent};
-        if self.span_grid_format() != DocumentFormat::Hwp {
-            return Err(UnsupportedContent);
-        }
+        use EditDocumentError::EditFailed;
         let plan = self.span_column_plan(address, index, insert, empty_only)?;
         let anchor = address.anchor;
         let (old_layout, old_frame) = self.old_column_layout(address, &plan)?;
@@ -311,7 +332,6 @@ impl EngineDocument {
         let (rows, columns) = (expected.row_count, expected.col_count);
         let new_width = expected.common.width;
         let widened = widened_owners(&before, index, insert);
-        let new_document = self.opened_format.is_none();
         self.atomic_edit(|core| {
             if insert {
                 core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, selected, right)
@@ -322,7 +342,8 @@ impl EngineDocument {
             let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control] else {
                 return Err(EditFailed);
             };
-            if !reseal_hwp_width(table, &before, new_width) {
+            // An HWPX table has no raw HWP header to follow the new width.
+            if proof != ColumnProof::ConvertedHwpx && !reseal_hwp_width(table, &before, new_width) {
                 return Err(EditFailed);
             }
             copy_reflowed_lines(&mut expected, table, &widened)?;
@@ -331,12 +352,18 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             verify_column_layout(core, address, &wanted, &old_layout, old_frame)?;
-            if new_document {
-                // An unsaved model is not the one its save reads back. The save must keep the
-                // grid and draw the page as the editor does.
+            let saved_format = match proof {
+                ColumnProof::OpenedHwp => None,
+                ColumnProof::NewDocument => Some(DocumentFormat::Hwp),
+                ColumnProof::ConvertedHwpx => Some(DocumentFormat::Hwpx),
+            };
+            if let Some(format) = saved_format {
+                // The model is not the one a save reads back: an unsaved model, or a converted
+                // package whose paragraphs are numbered again. The save must keep the grid,
+                // every cell and the drawn frame, and the column layout.
                 let table = body_table(core, address).ok_or(EditFailed)?;
                 let frame = rendered_grid_frame(core, address, table, &wanted)?;
-                let saved = verify_new_document_save(core, address, &wanted, frame)?;
+                let saved = verify_grid_save(core, address, format, &wanted, frame)?;
                 return verify_column_layout(&saved.core, address, &wanted, &old_layout, old_frame);
             }
             let encoded = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
@@ -584,9 +611,10 @@ mod tests {
         let format = DocumentFormat::Hwpx;
         let mut unknown = EngineDocument::open(&pure_hwpx()).unwrap();
         unknown.core.document_mut().hwpx_aux_entries.push(("META-INF/unknown.xml".into(), b"<x/>".to_vec()));
-        // A document made from the blank HWP template and saved as HWPX carries the HWP5 origin marker.
-        let converted = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
+        // A converted package is refused as well when another part could refer to a paragraph.
+        let mut converted = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
         assert!(converted.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_some());
+        converted.core.document_mut().hwpx_aux_entries.push(("Scripts/references.xml".into(), b"<x/>".to_vec()));
         for mut document in [unknown, converted] {
             let address = document.tables_in_paragraph(FIRST).unwrap()[0];
             let before = document.encode(format).unwrap();
@@ -595,5 +623,36 @@ mod tests {
             }
             assert_eq!(document.encode(format).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn n007_span_grid_converted_hwpx_column_is_proved_by_its_own_save() {
+        let format = DocumentFormat::Hwpx;
+        // A document made from the blank HWP template and saved as HWPX carries the HWP5 origin marker.
+        let mut document = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
+        assert!(document.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_some());
+        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+        let original = document.encode(format).unwrap();
+        let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        let undo = document.checkpoint().unwrap();
+        assert_eq!(document.edit_span_grid(address, SpanGridEdit::InsertColumn { index: 2 }), Ok((3, 4)));
+        // Its paragraphs are numbered again by every save, so no ID binding is kept.
+        assert!(document.bound_hwpx_column_ids.is_none());
+        let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+        assert!(reopened.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_some());
+        let title = body_table(&reopened.core, address).unwrap();
+        let title = &title.cells[title.cell_index_at(0, 0).unwrap()];
+        assert_eq!((title.col_span, title.paragraphs[0].text.as_str()), (4, "제목🙂"));
+        for (row, column, expected) in [(1, 1, "가"), (1, 2, ""), (1, 3, "나"), (2, 1, "다"), (2, 2, ""), (2, 3, "라")] {
+            assert_eq!(text(&reopened, address, row, column), expected, "{row},{column}");
+        }
+        let shown = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages[0].table_cells, shown.table_cells);
+        assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteColumn { column: 1, empty_only: true }),
+            Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteColumn { column: 2, empty_only: true }), Ok((3, 3)));
+        assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0), before_page);
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
     }
 }

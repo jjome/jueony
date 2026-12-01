@@ -197,23 +197,12 @@ fn n007_vertical_merge_grows_and_shrinks_with_a_crossing_row_in_both_formats() {
 }
 
 #[test]
-fn n007_column_insert_extends_title_merge_and_reverses_hwp_and_refuses_converted_hwpx() {
+fn n007_column_insert_extends_title_merge_and_reverses_in_both_formats() {
     let mut editor = open();
-    let [hwp, hwpx] = title_fixture(&mut editor);
-    // A document made from the blank template and saved as HWPX carries the HWP5 origin marker.
-    // The ID-preserving HWPX writer covers pure XML packages only, so this one is refused unchanged.
-    // The wrapper test `n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses`
-    // covers a pure XML package.
-    let converted = editor.open_document(&hwpx).expect("open converted HWPX input");
-    let converted_table = editor.tables(converted, HOST).unwrap()[0];
-    let unchanged = encodings(&editor, converted);
-    assert!(matches!(
-        editor.edit_merged_table_grid(converted, converted_table, MergedTableEdit::InsertColumn { index: 1 }),
-        Err(DocumentError::Unsupported),
-    ));
-    assert_eq!(encodings(&editor, converted), unchanged);
-
-    for (format, input) in [(DocumentFormat::Hwp, hwp)] {
+    // The HWPX input is made from the blank template, so it is a converted package with the HWP5
+    // origin marker. Its column edit is proved by its own HWPX save. The wrapper test
+    // `n007_span_grid_hwpx_column_keeps_surviving_paragraph_ids_and_reverses` covers a pure package.
+    for (format, input) in FORMATS.into_iter().zip(title_fixture(&mut editor)) {
         let original = editor.open_document(&input).unwrap_or_else(|error| panic!("{format:?} open input: {error:?}"));
         let table = editor.tables(original, HOST).unwrap()[0];
         let before = encodings(&editor, original);
@@ -226,7 +215,7 @@ fn n007_column_insert_extends_title_merge_and_reverses_hwp_and_refuses_converted
             (1, 0, "가"), (1, 1, ""), (1, 2, "나"), (1, 3, "다"), (2, 0, "라"), (2, 1, ""), (2, 2, "마"), (2, 3, "바"),
         ];
         assert_cells(&editor, inserted, table, &after_insert);
-        // HWPX saves the surviving paragraph IDs, so a second save is byte-identical.
+        // A second save of the same version is byte-identical.
         let saved = editor.encode_document(inserted, format).unwrap();
         assert_eq!(editor.encode_document(inserted, format).unwrap(), saved, "{format:?}");
         let reopened = editor.open_document(&saved).unwrap();

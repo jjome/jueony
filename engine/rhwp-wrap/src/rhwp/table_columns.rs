@@ -59,7 +59,21 @@ impl HwpxColumnIds {
 }
 
 fn supports_bound_hwpx_aux(core: &DocumentCore) -> bool {
-    core.document().hwpx_aux_entries.iter().all(|(path, bytes)| match path.as_str() {
+    core.document().hwpx_aux_entries.iter().all(|(path, bytes)| bound_hwpx_aux_entry(path, bytes))
+}
+
+/// A converted HWPX package written from an HWP5 document keeps its origin marker, and every
+/// save numbers its paragraphs again, so no paragraph ID survives a save to be protected. Any
+/// other package part could refer to a paragraph and is refused, as for a pure package.
+fn supports_converted_hwpx_aux(core: &DocumentCore) -> bool {
+    use ::rhwp::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH;
+    let entries = &core.document().hwpx_aux_entries;
+    entries.iter().any(|(path, _)| path == HWP5_ORIGIN_HWPX_MARKER_PATH)
+        && entries.iter().all(|(path, bytes)| path == HWP5_ORIGIN_HWPX_MARKER_PATH || bound_hwpx_aux_entry(path, bytes))
+}
+
+fn bound_hwpx_aux_entry(path: &str, bytes: &[u8]) -> bool {
+    match path {
         "version.xml" | "Preview/PrvText.txt" | "Preview/PrvImage.png" => true,
         "settings.xml" => std::str::from_utf8(bytes).ok().is_some_and(|xml| {
             let Some((_, tail)) = xml.split_once("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"") else { return false; };
@@ -72,7 +86,7 @@ fn supports_bound_hwpx_aux(core: &DocumentCore) -> bool {
             !lower.contains("paraid") && !lower.contains("paragraphid") && !lower.contains("javascript")
         }),
         _ => false,
-    })
+    }
 }
 
 fn hwpx_paragraph_id(p: &::rhwp::model::paragraph::Paragraph) -> Option<u32> {

@@ -147,3 +147,44 @@ fn n010_new_document_merged_table_fills_dates_and_integers_as_single_edits() {
     let undone = editor.undo(integers.version).unwrap();
     assert_eq!(encodings(&editor, undone), before);
 }
+
+#[test]
+fn n007_saved_new_document_merged_table_takes_column_edits_after_reopening_in_both_formats() {
+    let mut editor = open();
+    let (made, _) = new_titled_table(&mut editor, &[(1, 0, "가"), (2, 1, "나")]);
+    // The HWPX save of a new document is a converted package with the HWP5 origin marker.
+    for (format, bytes) in FORMATS.into_iter().zip(encodings(&editor, made)) {
+        let original = editor.open_document(&bytes).unwrap_or_else(|error| panic!("{format:?} reopen: {error:?}"));
+        let table = editor.tables(original, HOST).unwrap()[0];
+        let before = encodings(&editor, original);
+        let before_layout = editor.page_layout(original, 0..1).unwrap();
+        let (_, top_left, _) = shown_grid(&editor, original, table);
+        let index = top_left.1 + 1;
+
+        let (widened, size) = editor.edit_merged_table_grid(original, table, MergedTableEdit::InsertColumn { index })
+            .unwrap_or_else(|error| panic!("{format:?} saved new document: insert column under the title: {error:?}"));
+        assert_eq!(size, TableDimensions { rows: 3, columns: 4 });
+        assert_eq!(widened.revision, original.revision + 1);
+        let edited = [(0, 0, "일정표🙂"), (1, 0, "가"), (1, 1, ""), (2, 1, ""), (2, 2, "나")];
+        assert_cells(&editor, widened, table, &edited, &format!("{format:?} widened"));
+        assert_eq!(shown_grid(&editor, widened, table).0, (0, 0));
+        // The same-format save reopens with the widened title and every cell.
+        let saved = editor.encode_document(widened, format).unwrap();
+        let reopened = editor.open_document(&saved).unwrap_or_else(|error| panic!("{format:?} reopen widened: {error:?}"));
+        let reopened_table = editor.tables(reopened, HOST).unwrap()[0];
+        assert_cells(&editor, reopened, reopened_table, &edited, &format!("{format:?} widened and reopened"));
+        assert_eq!(shown_grid(&editor, reopened, reopened_table).0, (0, 0), "{format:?}");
+        // One undo restores the reopened file.
+        let undone = editor.undo(widened).unwrap();
+        assert_eq!(encodings(&editor, undone), before, "{format:?}");
+        let redone = editor.redo(undone).unwrap();
+
+        // An occupied column stays. The blank one comes out and the table is drawn as it was.
+        let occupied = editor.edit_merged_table_grid(redone, table, MergedTableEdit::DeleteColumn { column: index + 1, empty_only: true });
+        assert!(occupied.is_err(), "{format:?}: {occupied:?}");
+        let (narrowed, size) = editor.edit_merged_table_grid(redone, table, MergedTableEdit::DeleteColumn { column: index, empty_only: true })
+            .unwrap_or_else(|error| panic!("{format:?} saved new document: delete the blank column: {error:?}"));
+        assert_eq!(size, TableDimensions { rows: 3, columns: 3 });
+        assert_eq!(editor.page_layout(narrowed, 0..1).unwrap(), before_layout, "{format:?}");
+    }
+}

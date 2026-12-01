@@ -35,6 +35,13 @@ fn a027_agent_remove_empty_middle_section_over_the_loopback_model_port() {
     );
 }
 
+#[test]
+fn g064_agent_remove_final_empty_section_over_the_loopback_model_port() {
+    window_tabs_test::on_worker_desktop(
+        "g064_agent_remove_final_empty_section_over_the_loopback_model_port", || exercise(Wire::RemoveFinal),
+    );
+}
+
 fn exercise(wire: Wire) {
         let remove = wire != Wire::Merge;
         let scratch = tempfile::tempdir().unwrap();

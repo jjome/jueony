@@ -21,6 +21,10 @@ mod paragraph_tabs_tests;
 #[path = "agent_edit_controller_paragraph_decoration_test.rs"]
 mod paragraph_decoration_tests;
 
+#[cfg(test)]
+#[path = "agent_edit_controller_strict_port_test.rs"]
+pub(crate) mod strict_port_tests;
+
 pub(crate) enum ReviewDecision {
     Ignored,
     Queue,

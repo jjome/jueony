@@ -9,7 +9,7 @@ use crate::profile_directory::MACRO_TEST_PROFILE;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use jueony_editor_native::{
     CellParagraph, CellTextRange, DocumentPage, DocumentVersion, Jueony, PageLength, PageRect, Paragraph, ReplaceCellText,
-    TableAddress, TableFormulaFill, TablePrecision, TableSpanEdit, TextPosition,
+    TableAddress, TableFormulaFill, TablePageBreak, TablePagination, TablePrecision, TableSpanEdit, TextPosition,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -323,6 +323,72 @@ fn exercise_n010() {
                 assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}: the title stays one cell");
             });
         assert_eq!((words(1, 1), words(2, 1)), (String::new(), String::new()), "{ext}: both undone");
+    }
+    FIXTURE.take();
+}
+
+thread_local! {
+    /// The title row count the local title row dialog is answered with.
+    static TITLE_ROWS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Answers the local title row dialog with `TITLE_ROWS` rows and turns repeating on.
+unsafe extern "system" fn choose_title_rows(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, GetDlgItem, SetDlgItemInt};
+    let Some(dialog) = owned_popup(owner) else { return };
+    let Ok(repeat) = (unsafe { GetDlgItem(Some(dialog), 641) }) else { return };
+    let Some(rows) = TITLE_ROWS.take() else { return };
+    unsafe {
+        let _ = SetDlgItemInt(dialog, 640, rows, false);
+        let _ = SendMessageW(repeat, BM_CLICK, None, None);
+        let _ = KillTimer(Some(owner), timer);
+        let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+    }
+}
+
+#[test]
+fn g043_agent_window_consecutive_title_rows_with_repeat_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g043_agent_window_consecutive_title_rows_with_repeat_in_both_formats", exercise_g043);
+}
+
+fn exercise_g043() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G043 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    let texts = [(0, 0, "제목 하나"), (1, 0, "제목 둘"), (2, 0, "본문"), (3, 0, "본문 둘")];
+    let (mut author, seed, table) = authored_table((4, 2), PageLength(27_000), &texts, None);
+    // Row page breaks without title rows, as the title row assignment window test starts.
+    let untitled = TablePagination { page_break: TablePageBreak::Row, header_rows: 0, repeat_header: false };
+    let titled = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    let owner = window.hwnd;
+    for (format, ext) in FORMATS {
+        let reopened = author.open_document(&author.encode_document(seed, format).unwrap()).unwrap();
+        let version = author.set_table_pagination(reopened, table, untitled)
+            .unwrap_or_else(|error| panic!("{format:?} fixture pagination: {error:?}"));
+        let path = scratch.path().join(format!("g043.{ext}"));
+        let original = open_tab(&window, &author, version, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        let select = || window_tabs_test::click_table_cell(&window, 0, 0, false);
+        let pagination = || {
+            select();
+            window.state.preview.borrow().table_pagination_target().map(|(_, options)| options)
+        };
+        assert!(pagination() == Some(untitled), "{ext}");
+        let invoke = || {
+            TITLE_ROWS.set(Some(2));
+            assert_ne!(unsafe { SetTimer(Some(owner), 793, 20, Some(choose_title_rows)) }, 0);
+            menu(owner, MenuCommand::ModelAssignTitles);
+            let _ = unsafe { KillTimer(Some(owner), 793) };
+            assert!(TITLE_ROWS.take().is_none(), "{ext}: the local title row dialog opened");
+        };
+        step(&window, &policy, source, "set_table_header", OpenAiResponses::ASSIGN_TITLES_PROMPT, json!({"slot":0}),
+            select, invoke, |observed| {
+                let [_, _, after] = observed.expect("the title row review");
+                assert!(after.contains("연속 제목행 2개"), "{after}");
+                assert!(pagination() == Some(titled), "{ext}: two repeated title rows");
+            });
+        assert!(pagination() == Some(untitled), "{ext}: undone");
     }
     FIXTURE.take();
 }

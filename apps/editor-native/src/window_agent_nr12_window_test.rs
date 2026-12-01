@@ -113,14 +113,18 @@ fn ask(window: &Window, policy: &Path, tool: &str, prompt: &str, arguments: &Val
     let call = json!({"type":"function_call","status":"completed","call_id":"call_nr12","name":tool,"arguments":arguments.to_string()});
     let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
     let (release, gate) = mpsc::channel();
-    let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
-    OPENAI_WIRE.set(Some(port));
+    // The menu dry-runs the edit on a saved and reopened copy before anything is sent. The
+    // listener is bound first so the request waits in its queue, and the loopback starts
+    // accepting after the menu, so its accept window does not include that local check.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
     set_institutional_policy_fixture(Some(policy.to_owned().into_os_string()));
     with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
     set_institutional_policy_fixture(None);
     window_tabs_test::fail_on_modal_hook_failure();
     assert!(state.model_session.has_request(), "{tool}: no request was sent: {:?}", state.preview.borrow().notice());
-    let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+    let (_, wire, server) = synthetic_model_server_on(listener, vec![("200 OK", payload)], false, Some(gate), false, String::new());
+    let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
     release.send(()).unwrap();
     server.join().unwrap();
     wait_for_worker(state);

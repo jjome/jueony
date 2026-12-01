@@ -195,13 +195,20 @@ fn exercise_titles(assign: bool) {
                     let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
                     let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
                     let (release, gate) = mpsc::channel();
-                    let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
-                    OPENAI_WIRE.set(Some(port));
+                    // A title assignment is dry-run on a saved and reopened copy of this two-page
+                    // document before anything is sent, inside the menu. The listener is bound first
+                    // so the request waits in its queue, and the loopback starts accepting only after
+                    // the menu, so its five-second accept window does not include that local check.
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
                     set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
                     with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
                     set_institutional_policy_fixture(None);
-                    assert!(state.model_session.has_request());
-                    let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                    assert!(state.model_session.has_request(), "{ext}/{case}: {:?}", state.preview.borrow().notice());
+                    let (_, wire, server) = synthetic_model_server_on(
+                        listener, vec![("200 OK", payload)], false, Some(gate), false, String::new(),
+                    );
+                    let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
                     if case == "stale" {
                         window_tabs_test::click_table_cell(&window, 0, 1, false);
                     }

@@ -167,14 +167,69 @@ fn run_empty_column_delete_menu(reverse: bool) {
             }
             assert!(state.create_document_tab(owner, Some(xml_source.clone())));
             window_tabs_test::click_table_cell(&window, 0, 1, false);
-            let before = state.preview.borrow().page_with_version().unwrap().0;
-            assert!(matches!(state.preview.borrow().prepare_agent_empty_column_delete(state.active_document_tab()),
-                Err(crate::agent_review::AgentEditError::ProtectedRange)));
-            menu(owner, MenuCommand::ModelDeleteEmptyColumn);
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = stamp();
+            // N007: the converted HWPX has no recorded insert to reverse. Its blank middle column
+            // beside the vertical merge comes out through the merged grid edit, which a same-format
+            // save proves before the review: consent, apply, a replayed worker timer and one undo.
+            let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":"{\"slot\":0}"});
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
+            let (release, gate) = mpsc::channel();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                || menu(owner, MenuCommand::ModelDeleteEmptyColumn));
+            set_institutional_policy_fixture(None);
+            assert!(state.model_session.has_request(), "converted HWPX: {:?}", state.preview.borrow().notice());
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], PROMPT);
+            assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
+            release.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+            assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(owner), 127); }
+            assert!(REVIEW_ACTION.take().is_none(), "converted HWPX: the review opened and was approved");
+            let [title, old, proposed] = OBSERVED.take().unwrap();
+            assert_eq!(title, "AI 빈 열 삭제 확인");
+            assert!(old.contains("merged-central-empty.hwpx"), "{old}");
+            assert!(proposed.contains("선택한 빈 열 삭제 (2열)") && proposed.contains("병합 셀 구조 유지"), "{proposed}");
+            let mut queued = MSG::default();
+            if unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&queued); }
+            }
+            let applied = stamp();
+            assert_eq!(applied.revision, before.revision + 1, "converted HWPX: one applied revision");
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            assert_eq!(stamp(), applied, "converted HWPX: the replayed worker timer changes nothing");
             assert!(!state.model_session.has_request() && !state.model_session.has_review());
+            {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                assert_eq!(page.merged_cells.iter().map(|region| (region.table, region.row, region.column))
+                    .collect::<Vec<_>>(), [(xml_table, 0, 0)], "converted HWPX: the vertical merge stays");
+                assert!(page.table_cells.iter().all(|region| region.table == xml_table));
+                let mut cells: Vec<_> = page.table_cells.iter().map(|region| (region.row, region.column)).collect();
+                cells.sort();
+                assert_eq!(cells, [(0, 1), (1, 1)], "converted HWPX: the blank column is gone");
+                let words = |row: u16| -> String {
+                    let bounds = page.table_cells.iter().find(|region| (region.row, region.column) == (row, 1)).unwrap().bounds;
+                    page.text.iter().filter(|run| {
+                        let (x, y) = (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0);
+                        x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+                    }).map(|run| run.text.as_str()).collect()
+                };
+                assert_eq!((words(0), words(1)), ("위".to_owned(), "아래".to_owned()), "converted HWPX: the last column moved left");
+            }
             menu(owner, MenuCommand::Undo);
-            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+            assert_eq!(stamp(), before, "converted HWPX: one undo");
             assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before, "converted HWPX: the delete was the only history entry");
             assert_eq!(std::fs::read(xml_source).unwrap(), xml);
             Some((editor.encode_document(added.version, DocumentFormat::Hwp).unwrap(), baseline_layout))
         } else {

@@ -523,3 +523,191 @@ fn n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in
         }
     });
 }
+
+/// One `agent_step` answer as plain Responses text, for a model without strict tool support.
+fn text_step(arguments: Value) -> (&'static str, Vec<u8>) {
+    ("200 OK", json!({"status":"completed","output":[{
+        "type":"message","role":"assistant","status":"completed",
+        "content":[{"type":"output_text","text":arguments.to_string()}],
+    }]}).to_string().into_bytes())
+}
+
+/// A menu run's case: the model, the body, the selection and the scripted turns.
+struct WindowRunCase {
+    label: &'static str,
+    model: &'static str,
+    /// Paragraphs of the body, and of the body after the approved edit.
+    original: &'static [&'static str],
+    edited: &'static [&'static str],
+    select: fn(&mut crate::preview::Preview),
+    /// The read turns and the proposal; the approved run adds a closing turn.
+    turns: fn() -> Vec<(&'static str, Vec<u8>)>,
+    complete: fn() -> (&'static str, Vec<u8>),
+    /// Whether each request must carry the strict `agent_step` tool.
+    strict: bool,
+}
+
+/// Drives the agent menu twice on one document: the reviewer declines the first proposal, then
+/// approves the same proposal once. One Undo restores the body; the source file never changes.
+fn decline_once_then_apply_once(case: &WindowRunCase) {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    let scratch = tempfile::tempdir().unwrap();
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+    let profile = crate::profile_directory::ProfileDirectory::for_current_user(
+        crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+        WorkspaceCommand::CreateWorkspace { name: "합성 AI 실행 창 시험 업무" }).unwrap() else { panic!("workspace") };
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let owner = window.hwnd;
+    state.enable_document_tabs(owner).unwrap();
+    unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    window.draw_initial_frame().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "agent window decline and apply steps".to_owned());
+    let provider = ProviderId::OpenAiResponses;
+    let selection = ModelSelection::openai(case.model.into()).unwrap();
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    store.set_chat_model(workspace, thread, store.state().revision(), Some(selection.clone())).unwrap();
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider, model: case.model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let policy = scratch.path().join("allow.json");
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":case.model,"destination":selection.destination(),"uploads":["prompt","selected_body"]
+    }]}).to_string()).unwrap();
+    let mut seed = jueony_editor_native::open();
+    let blank = seed.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let filled = seed.paste_body(blank, at, at, &case.original.join("\n")).unwrap().version;
+    let body = |state: &WindowState| {
+        let preview = state.preview.borrow();
+        let version = preview.document_version();
+        (0..case.original.len()).map(|index| preview.reference_editor()
+            .paragraph(version, Paragraph { section: 0, index }).unwrap().to_owned()).collect::<Vec<_>>()
+    };
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let original = seed.encode_document(filled, format).unwrap();
+        let file = scratch.path().join(format!("agent-window-{}.{ext}", case.label));
+        std::fs::write(&file, &original).unwrap();
+        assert!(state.create_document_tab(owner, Some(file.clone())));
+        (case.select)(&mut state.preview.borrow_mut());
+        let opened = state.preview.borrow().document_version();
+        for approve in [false, true] {
+            let mut responses = (case.turns)();
+            if approve {
+                responses.push((case.complete)());
+            }
+            let rounds = responses.len();
+            let edit_round = rounds - usize::from(approve) - 1;
+            LOOP_DIALOGS.set([0; 5]);
+            DECLINE_EDIT.set(!approve);
+            KEEP_RECORD.set(false);
+            let timer = unsafe { SetTimer(Some(owner), 777, 20, Some(answer_agent_loop_dialog)) };
+            assert_ne!(timer, 0);
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            let (port, wire, server) = openai_server_with_statuses(responses, false, None);
+            OPENAI_WIRE.set(Some(port));
+            with_review_driver(owner, provider, Some(case.model), None, None, || menu(owner, MenuCommand::ModelAgentLoop));
+            assert!(state.has_active_agent_run(), "{ext}/{}: {:?}", case.label, state.preview.borrow().notice());
+            let mut requests = Vec::new();
+            for round in 0..rounds {
+                requests.push(String::from_utf8(wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap());
+                wait_for_worker(state);
+                let id = state.model_session.test_worker().unwrap().id;
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                if round == edit_round {
+                    let mut msg = MSG::default();
+                    let queued = unsafe {
+                        PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                    }.as_bool();
+                    assert_eq!(queued, approve, "{ext}/{}: apply queued only after approval", case.label);
+                    if queued { unsafe { DispatchMessageW(&msg); } }
+                }
+            }
+            server.join().unwrap();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            set_institutional_policy_fixture(None);
+
+            // The router picked the port this model needs; nothing outside the selection was sent.
+            for request in &requests {
+                assert_eq!(request.contains(r#""tool_choice""#), case.strict, "{ext}/{}", case.label);
+                assert!(!request.contains('뷁') && !request.contains('꿻') && !request.contains("agent-window-"), "{request}");
+            }
+            let record = state.last_agent_run_record().unwrap();
+            assert!(record.is_consistent(), "{record:?}");
+            assert!(!state.has_active_agent_run() && !state.model_session.has_request() && !state.model_session.has_review());
+            if approve {
+                assert_eq!((record.end, record.edit), (RunEnd::Completed, RunEdit::AppliedVerified));
+                assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 1, 1]);
+                assert_eq!(body(state), case.edited);
+                assert!(state.last_agent_run_receipt().unwrap().contains("승인한 문구 그대로 확인됨"));
+            } else {
+                assert_eq!((record.end, record.edit), (RunEnd::EditDeclined, RunEdit::Declined));
+                assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 0, 1]);
+                assert_eq!(body(state), case.original);
+                assert!(state.preview.borrow().is_current_version(opened), "a declined proposal adds no revision");
+            }
+        }
+        // One Undo takes back the one approved edit; the declined one left nothing to undo.
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(body(state), case.original);
+        let version = state.preview.borrow().document_version();
+        assert_eq!(state.preview.borrow().reference_editor().history_availability(version), (false, true));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        println!("{ext}/{}: declined once, applied once, undone once", case.label);
+    }
+}
+
+fn select_inside_first_paragraph(preview: &mut crate::preview::Preview) {
+    use crate::selection::Direction::{Left, Right};
+    for _ in 0..8 { preview.move_horizontal(Left, false); }
+    preview.move_horizontal(Right, false);
+    for _ in 0..4 { preview.move_horizontal(Right, true); }
+}
+
+fn select_across_two_paragraphs(preview: &mut crate::preview::Preview) {
+    use crate::selection::Direction::{Left, Right};
+    for _ in 0..12 { preview.move_horizontal(Left, false); }
+    preview.move_horizontal(Right, false);
+    for _ in 0..9 { preview.move_horizontal(Right, true); }
+}
+
+/// G083: on a model without strict tool support, the window's agent run takes the router's
+/// OpenAI text port and reads through the approved read facade; the edit goes through review.
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn g083_agent_window_text_port_run_declines_once_then_applies_once_and_undoes_in_both_formats() {
+    on_test_desktop("G083AgentWindow", |_| decline_once_then_apply_once(&WindowRunCase {
+        label: "g083-text", model: "gpt-4o", strict: false,
+        original: &[BODY], edited: &[EDITED],
+        select: select_inside_first_paragraph,
+        turns: || vec![
+            text_step(json!({"action":"read","paragraph":{"section":0,"index":0},"start":1,"count":4})),
+            text_step(json!({"action":"propose_edit","replacement":"WXYZ"})),
+        ],
+        complete: || text_step(json!({"action":"complete","answer":"선택 범위를 고쳤습니다."})),
+    }));
+}
+
+/// N031: a strict-tool run over a selection across two paragraphs reads both ranges, proposes
+/// one batch, is declined once, then approved once as one commit and one Undo.
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n031_agent_window_span_run_declines_once_then_applies_once_and_undoes_in_both_formats() {
+    on_test_desktop("N031AgentWindow", |_| decline_once_then_apply_once(&WindowRunCase {
+        label: "n031-span", model: jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL, strict: true,
+        original: &[SPAN_FIRST, SPAN_SECOND], edited: &["뷁WXYZ", "QRST꿻"],
+        select: select_across_two_paragraphs,
+        turns: || vec![
+            step("window-read-0", json!({"action":"read","paragraph":{"section":0,"index":0},"start":1,"count":4})),
+            step("window-read-1", json!({"action":"read","paragraph":{"section":0,"index":1},"start":0,"count":4})),
+            step("window-edit", json!({"action":"propose_edit","edits":[
+                {"slot":0,"replacement":"WXYZ"}, {"slot":1,"replacement":"QRST"},
+            ]})),
+        ],
+        complete: || step("window-done", json!({"action":"complete","answer":"두 문단을 고쳤습니다."})),
+    }));
+}

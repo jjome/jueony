@@ -435,9 +435,7 @@ impl WindowState {
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),
             MenuCommand::AgentCreateHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, false),
             MenuCommand::AgentCreateFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, false),
-            #[cfg(test)]
             MenuCommand::ModelCreateHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
-            #[cfg(test)]
             MenuCommand::ModelCreateFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),

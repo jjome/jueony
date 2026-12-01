@@ -10,6 +10,9 @@
 //! and opened from a file in a preview as a user opens them.
 
 use super::*;
+use crate::agent_review::agent_empty_row_delete::RowDeletion;
+use crate::agent_review::agent_simple_row::RowInsertion;
+use crate::document_tabs::DocumentTabId;
 use jueony_editor_native::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
     OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictTool, StrictToolPort,
@@ -132,6 +135,17 @@ fn click(preview: &mut Preview, table: TableAddress, row: u16, column: u16) {
         "click {row},{column}");
 }
 
+fn text(preview: &Preview, table: TableAddress, row: u16, column: u16) -> String {
+    preview.editor.cell_paragraph(preview.version, CellParagraph { table, row, column, paragraph: 0 })
+        .unwrap_or_else(|error| panic!("cell {row},{column}: {error:?}")).to_owned()
+}
+
+/// The origins of the merged cells of `table` on the first page.
+fn merged_origins(preview: &Preview, table: TableAddress) -> Vec<(u16, u16)> {
+    let page = document_page(&preview.editor, preview.version, 0).unwrap();
+    page.merged_cells.iter().filter(|cell| cell.table == table).map(|cell| (cell.row, cell.column)).collect()
+}
+
 /// Writes into `cell` through the editor, as a user edit does, so the document moves to a later revision.
 fn change_document(preview: &mut Preview, cell: CellParagraph) -> DocumentVersion {
     let receipt = preview.editor.replace_cell_text(ReplaceCellText {
@@ -201,5 +215,92 @@ fn g045_agent_cell_padding_sets_four_sides_and_returns_to_the_table_default() {
         assert_eq!(preview.apply_agent_cell_padding(target, review.approve()), Err(DocumentError::StaleVersion));
         assert_eq!(preview.version, changed);
         assert!(preview.editor.table_cell_padding(changed, cell).unwrap().custom);
+    }
+}
+
+#[test]
+fn n007_agent_rows_and_columns_beside_a_merged_title_are_reviewed_on_a_copy_and_applied_once_in_both_formats() {
+    check_slot_tool(OpenAiResponses::SIMPLE_ROW_PROMPT, "insert_simple_table_row",
+        |provider, request, key, cancellation, timeout| provider.generate_simple_row(request, key, cancellation, timeout));
+    check_slot_tool(OpenAiResponses::SIMPLE_COLUMN_PROMPT, "insert_simple_table_column",
+        |provider, request, key, cancellation, timeout| provider.generate_simple_column(request, key, cancellation, timeout));
+    check_slot_tool(OpenAiResponses::EMPTY_ROW_DELETE_PROMPT, "delete_empty_table_row",
+        |provider, request, key, cancellation, timeout| provider.generate_empty_row_delete(request, key, cancellation, timeout));
+    check_slot_tool(OpenAiResponses::EMPTY_COLUMN_DELETE_PROMPT, "delete_empty_table_column",
+        |provider, request, key, cancellation, timeout| provider.generate_empty_column_delete(request, key, cancellation, timeout));
+
+    let tab = DocumentTabId::new(TAB);
+    // Row 0 is one title cell across the three columns of a new document's table.
+    let texts = [(0, 0, "일정표"), (1, 0, "가"), (1, 1, "나"), (2, 0, "다"), (2, 1, "라")];
+    let (author, seed, table) = authored_table((3, 3), PageLength(27_000), &texts, Some(((0, 0), (0, 2))));
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        let at = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
+
+        // A row below the selected body cell, captured and dry-run on a copy, then a change
+        // after the capture: the approval is refused and the change stays.
+        click(&mut preview, table, 1, 1);
+        let prepared = preview.prepare_agent_simple_row(tab, RowInsertion::BelowSelection)
+            .unwrap_or_else(|error| panic!("{format:?} row capture: {error}"));
+        assert!(!prepared.review.structure_units().is_empty(), "{format:?}: row structure units");
+        assert_eq!(preview.version, original, "{format:?}: the dry run is on a copy");
+        let changed = change_document(&mut preview, at(2, 2));
+        assert_eq!(preview.apply_agent_simple_row(prepared), Err(DocumentError::StaleVersion), "{format:?}: stale row");
+        assert_eq!(preview.version, changed, "{format:?}");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}");
+
+        click(&mut preview, table, 1, 1);
+        let prepared = preview.prepare_agent_simple_row(tab, RowInsertion::BelowSelection)
+            .unwrap_or_else(|error| panic!("{format:?} row capture: {error}"));
+        preview.verify_agent_simple_row_target(&prepared).unwrap();
+        let before = preview.version;
+        assert_eq!(preview.apply_agent_simple_row(prepared), Ok(true), "{format:?}: row");
+        assert_eq!(preview.version.revision, before.revision + 1, "{format:?}: one revision");
+        assert_eq!(text(&preview, table, 2, 1), "", "{format:?}");
+        assert_eq!(text(&preview, table, 3, 1), "라", "{format:?}");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}: the title stays merged");
+
+        // The blank row comes out again through the empty-row proposal.
+        click(&mut preview, table, 2, 1);
+        let prepared = preview.prepare_agent_empty_row_delete(tab, None, RowDeletion::Empty)
+            .unwrap_or_else(|error| panic!("{format:?} empty row capture: {error}"));
+        assert!(!prepared.review.structure_units().is_empty(), "{format:?}: empty row structure units");
+        let before = preview.version;
+        assert_eq!(preview.apply_agent_empty_row_delete(prepared), Ok(true), "{format:?}: empty row");
+        assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
+        assert_eq!(text(&preview, table, 2, 1), "라", "{format:?}");
+
+        // A column right of the selected body cell widens the title over it.
+        click(&mut preview, table, 1, 1);
+        let prepared = preview.prepare_agent_simple_column(tab)
+            .unwrap_or_else(|error| panic!("{format:?} column capture: {error}"));
+        assert!(!prepared.review.structure_units().is_empty(), "{format:?}: column structure units");
+        preview.verify_agent_simple_column(&prepared).unwrap();
+        let before = preview.version;
+        assert_eq!(preview.apply_agent_simple_column(prepared), Ok(true), "{format:?}: column");
+        assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
+        assert_eq!(text(&preview, table, 1, 1), "나", "{format:?}");
+        assert_eq!(text(&preview, table, 1, 2), "", "{format:?}");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}: the title stays merged");
+
+        // The blank column comes out again through the empty-column proposal.
+        click(&mut preview, table, 1, 2);
+        let prepared = preview.prepare_agent_empty_column_delete(tab)
+            .unwrap_or_else(|error| panic!("{format:?} empty column capture: {error}"));
+        assert!(!prepared.review.structure_units().is_empty(), "{format:?}: empty column structure units");
+        preview.verify_agent_empty_column_delete(&prepared).unwrap();
+        let before = preview.version;
+        assert_eq!(preview.apply_agent_empty_column_delete(prepared), Ok(true), "{format:?}: empty column");
+        assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
+
+        // Each apply was one history entry: four undos return to the opened file.
+        for _ in 0..4 {
+            preview.restore_history(false);
+        }
+        assert_eq!(preview.version, original, "{format:?}: four undos");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
     }
 }

@@ -280,3 +280,111 @@ fn n033_agent_question_search_cites_the_current_edition_and_refuses_uncited_answ
         }
     }
 }
+
+#[test]
+fn g126_agent_word_and_excel_evidence_is_cited_by_paragraph_and_cell() {
+    const BUDGET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>2026 시설 예산</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>항목</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>합계 12,480원</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>"#;
+    let mut chat = chat();
+    let docx = chat.directory.join("예산.docx");
+    let xlsx = chat.directory.join("단가.xlsx");
+    std::fs::write(&docx, word_fixture::package(BUDGET)).unwrap();
+    std::fs::write(&xlsx, excel_fixture::fixture("worksheets/current.xml", "이전", "12480")).unwrap();
+    let word = WordReference::attach(&mut chat.store, &docx).unwrap();
+    let book = ExcelReference::attach(&mut chat.store, &xlsx).unwrap();
+    let model = ScriptedModel::new([
+        search("question", None, "합계 금액"),
+        search("literal", Some("예산.docx"), "12,480"),
+        search("literal", Some("단가.xlsx"), "12480"),
+        answer("두 자료 모두 12,480원입니다.", &[1, 2]),
+    ]);
+    let shown = RefCell::new(Vec::new());
+    let outcome = {
+        let mut port = AttachedReferences::new(&mut chat.store, None);
+        port.attach("예산.docx", AttachedSource::Word(&word)).unwrap();
+        port.attach("단가.xlsx", AttachedSource::Excel(&book)).unwrap();
+        run(&mut port, &model, "합계 금액은 얼마인가요?", true, &shown)
+    };
+    let word_evidence = Evidence {
+        source: 0, location: EvidenceLocation::WordParagraph { paragraph: 3 },
+        bytes: "합계 ".len().."합계 ".len() + "12,480".len(), excerpt: "12,480".into(),
+    };
+    let excel_evidence = Evidence {
+        source: 1, location: EvidenceLocation::ExcelCell { sheet: "현행".into(), cell: "B1".into() },
+        bytes: 0..5, excerpt: "12480".into(),
+    };
+    assert_eq!(outcome.end, ReferenceRunEnd::Answered {
+        answer: "두 자료 모두 12,480원입니다.".into(), citations: vec![word_evidence.clone(), excel_evidence.clone()],
+    });
+    assert_eq!(*shown.borrow(), [vec![word_evidence], vec![excel_evidence]]);
+    assert_eq!(model.data(1)["observation"], json!({ "kind": "refused", "reason": "question_unsupported" }));
+    assert_eq!(model.data(3)["evidence"], json!([
+        { "id": 1, "source": "예산.docx", "location": { "kind": "word_paragraph", "paragraph": 3 }, "excerpt": "12,480" },
+        { "id": 2, "source": "단가.xlsx", "location": { "kind": "excel_cell", "sheet": "현행", "cell": "B1" }, "excerpt": "12480" },
+    ]));
+
+    // The user may decline: the run ends and the excerpt is never sent.
+    let model = ScriptedModel::new([search("literal", Some("예산.docx"), "12,480"), answer("12,480원", &[1])]);
+    let shown = RefCell::new(Vec::new());
+    let mut port = AttachedReferences::new(&mut chat.store, None);
+    port.attach("예산.docx", AttachedSource::Word(&word)).unwrap();
+    let outcome = run(&mut port, &model, "합계 금액은 얼마인가요?", false, &shown);
+    assert_eq!((outcome.end, outcome.model_turns, outcome.sent.len(), shown.borrow().len()), (ReferenceRunEnd::Declined, 1, 0, 1));
+    assert!(model.payloads.borrow().iter().all(|payload| !payload.contains("12,480")));
+}
+
+
+/// A PDF source behind an injected port: page 3 of one report. The test may change the page.
+struct PdfPort {
+    page: Rc<RefCell<String>>,
+}
+
+impl ReferenceSearchPort for PdfPort {
+    type Citation = usize;
+
+    fn sources(&self) -> Vec<String> {
+        vec!["보고서.pdf".into()]
+    }
+
+    fn find(&mut self, source: usize, query: &str) -> Result<Vec<usize>, ReferenceToolError> {
+        assert_eq!(source, 0);
+        Ok(self.page.borrow().match_indices(query).map(|(start, _)| start).collect())
+    }
+
+    fn ask(&mut self, _: &[usize], _: &str) -> Result<Option<Vec<usize>>, ReferenceToolError> {
+        Ok(None)
+    }
+
+    fn read(&mut self, start: &usize) -> Result<Evidence, ReferenceToolError> {
+        let page = self.page.borrow();
+        let bytes = *start..*start + "2026-12-18".len();
+        let excerpt = page.get(bytes.clone()).ok_or(ReferenceToolError::SourceChanged)?.to_owned();
+        Ok(Evidence { source: 0, location: EvidenceLocation::PdfPage { page: 3 }, bytes, excerpt })
+    }
+}
+
+#[test]
+fn g126_agent_pdf_page_evidence_is_cited_by_page_and_rechecked_through_an_injected_port() {
+    let script = || ScriptedModel::new([search("literal", Some("보고서.pdf"), "2026-12-18"), answer("12월 18일입니다.", &[1])]);
+    let page = Rc::new(RefCell::new("Completion 2026-12-18".to_owned()));
+    let mut port = PdfPort { page: page.clone() };
+    let model = script();
+    let shown = RefCell::new(Vec::new());
+    let outcome = run(&mut port, &model, "완료일", true, &shown);
+    let evidence = Evidence {
+        source: 0, location: EvidenceLocation::PdfPage { page: 3 }, bytes: 11..21, excerpt: "2026-12-18".into(),
+    };
+    assert_eq!(outcome.end, ReferenceRunEnd::Answered { answer: "12월 18일입니다.".into(), citations: vec![evidence] });
+    assert_eq!(model.data(1)["evidence"][0]["location"], json!({ "kind": "pdf_page", "page": 3 }));
+
+    // The page changes after the user approved the excerpt: the answer is not cited.
+    let model = script();
+    let outcome = run_reference_question(&mut port, &model, "완료일", ReferenceRunLimits::DEFAULT, |_| {
+        page.replace("Completion 2026-12-19".to_owned());
+        true
+    }, &Cancellation::default(), TIMEOUT);
+    assert_eq!((outcome.end, outcome.model_turns), (ReferenceRunEnd::SourceChanged, 2));
+}

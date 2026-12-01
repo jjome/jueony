@@ -13,9 +13,25 @@ pub(crate) struct NextStyleReview {
     next: u8,
     format: DocumentFormat,
     scope: NextStyleScope,
+    /// `style_label` of the source style, its current next style (or `없음`) and the proposed
+    /// next style, read at the reviewed version that `check` keeps.
+    labels: [String; 3],
 }
 
 pub(crate) struct ApprovedNextStyle(NextStyleReview);
+
+/// How the approval text and the structure list name a paragraph style.
+fn style_label((id, name, _): &(u8, String, Option<u8>)) -> String {
+    format!("{name} (#{id})")
+}
+
+/// The source, current next and proposed next style labels.
+fn next_style_labels(links: &[(u8, String, Option<u8>)], source: u8, next: u8) -> Result<[String; 3], AgentEditError> {
+    let source = unique_style_link(links, source)?;
+    let next = unique_style_link(links, next)?;
+    let previous = source.2.and_then(|id| links.iter().find(|row| row.0 == id));
+    Ok([style_label(source), previous.map_or_else(|| "없음".into(), style_label), style_label(next)])
+}
 
 pub(super) fn style_links(editor: &Jueony, version: DocumentVersion) -> Result<Vec<(u8, String, Option<u8>)>, AgentEditError> {
     editor.paragraph_style_declarations(version).map_err(document_error)?
@@ -49,11 +65,12 @@ impl NextStyleReview {
         if current.2 == Some(next) {
             return Err(AgentEditError::OutsideScope);
         }
+        let labels = next_style_labels(&links, source, next)?;
         let text_len = editor.paragraph(version, at.paragraph).map_err(document_error)?.len();
         let capture = AgentEditCapture::capture(editor, version, TextRange {
             paragraph: at.paragraph, bytes: 0..text_len,
         })?;
-        let review = Self { editor: editor.review_identity(), version, at, capture, source, next, format, scope };
+        let review = Self { editor: editor.review_identity(), version, at, capture, source, next, format, scope, labels };
         verify_bound_source(editor, version)?;
         Ok(review)
     }
@@ -82,28 +99,39 @@ impl NextStyleReview {
     }
 
     pub(crate) fn comparison(&self, editor: &Jueony) -> Result<AgentReviewText, AgentEditError> {
-        let links = style_links(editor, self.version)?;
-        let source = unique_style_link(&links, self.source)?;
-        let next = unique_style_link(&links, self.next)?;
-        let previous = source.2.and_then(|id| links.iter().find(|row| row.0 == id));
-        let prefix = format!("문단 스타일 {} (#{}) · 이 정의를 쓰는 문단의 다음 Enter", source.1, source.0);
+        // The styles must still be uniquely named at the reviewed version.
+        if next_style_labels(&style_links(editor, self.version)?, self.source, self.next)? != self.labels {
+            return Err(AgentEditError::ChangedContext);
+        }
         let usage = editor.paragraph_style_owners(self.version, self.source).map_or_else(
             |_| "현재 이 스타일을 사용하는 본문 문단 수를 확인할 수 없습니다.".to_owned(),
             |owners| format!("현재 이 스타일을 사용하는 본문 문단: {}개", owners.body.len()),
         );
-        Ok(AgentReviewText {
-            before: format!("{prefix}\n{usage}\n다음 스타일: {}", previous.map_or_else(|| "없음".into(), |row| format!("{} (#{})", row.1, row.0))),
-            after: format!("{prefix}\n{usage}\n다음 스타일: {} (#{})", next.1, next.0),
-            changed: 1,
-        })
+        let text = self.structured(&usage);
+        Ok(AgentReviewText { before: text.before, after: text.after, changed: 1 })
     }
 
-    /// The next-Enter style of one paragraph style definition, by style number, for the structure list.
+    /// The previous and proposed next-Enter style of the source style, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        // The pane names the styles. The list keeps their numbers, which the pane shows as `(#n)`.
-        let location = format!("(#{}) · 이 정의를 쓰는 문단의 다음 Enter", self.source);
-        vec![StructureUnit::replace(StructureKind::Style, &location, "", &format!("다음 스타일 #{}", self.next))]
+        // The unit starts the text, so the usage line read from the editor does not move it.
+        self.structured("").units
+    }
+
+    /// Writes the approval text and places its unit from the stored style labels.
+    fn structured(&self, usage: &str) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let [source, previous, next] = &self.labels;
+        let (before, after) = (format!("다음 스타일: {previous}"), format!("다음 스타일: {next}"));
+        let unit = if previous == "없음" {
+            StructureUnit::insert(StructureKind::Style, &format!("문단 스타일 {source} · 다음 Enter"), &after)
+        } else {
+            StructureUnit::replace(StructureKind::Style, &format!("문단 스타일 {source} · 다음 Enter"), &before, &after)
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit)
+            .both(&format!("문단 스타일 {source} · 이 정의를 쓰는 문단의 다음 Enter\n{usage}\n"))
+            .sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn preflight(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {

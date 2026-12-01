@@ -86,6 +86,9 @@ pub(crate) struct StructureUnit {
     /// UTF-16 ranges of this unit in the before and after pane text.
     pub(crate) before_at: Range<usize>,
     pub(crate) after_at: Range<usize>,
+    /// Whether the positions were taken where the unit's own text was written. Only units that
+    /// were not placed are searched for in the panes.
+    pub(crate) placed: bool,
 }
 
 impl StructureUnit {
@@ -113,7 +116,7 @@ impl StructureUnit {
             location: single_line(location, MAX_LOCATION_CHARS),
             before: single_line(before, MAX_VALUE_CHARS),
             after: single_line(after, MAX_VALUE_CHARS),
-            before_at: 0..0, after_at: 0..0,
+            before_at: 0..0, after_at: 0..0, placed: false,
         }
     }
 
@@ -204,7 +207,8 @@ impl ReviewStructure {
         let (mut left, mut right) = (Anchor::new(before), Anchor::new(after));
         let mut structure = Self::default();
         for mut unit in units {
-            if structure.units.len() < MAX_LISTED_UNITS {
+            // A placed unit already points at its own text. Searching could only move it.
+            if !unit.placed && structure.units.len() < MAX_LISTED_UNITS {
                 unit.before_at = left.find(&[unit.location.as_str(), unit.before.as_str()]);
                 unit.after_at = right.find(&[unit.location.as_str(), unit.after.as_str()]);
             }
@@ -307,6 +311,57 @@ impl StructureSource {
             Self::Typed(units) if units.is_empty() => ReviewStructure::derive(None, before, after),
             Self::Typed(units) => ReviewStructure::anchored(units, before, after),
         }
+    }
+}
+
+/// Writes the approval text of both panes and places each structure unit where its own text
+/// starts.
+///
+/// A producer that writes its text here cannot move a unit away from that text when the text
+/// format changes: positions are taken while the text is written, and the unit's location and
+/// values are the same strings the producer writes.
+#[derive(Default)]
+pub(crate) struct ReviewTextBuilder {
+    before: String,
+    after: String,
+    before_units: usize,
+    after_units: usize,
+    units: Vec<StructureUnit>,
+}
+
+/// The text of both panes and the units placed in it.
+pub(crate) struct BuiltReviewText {
+    pub(crate) before: String,
+    pub(crate) after: String,
+    pub(crate) units: Vec<StructureUnit>,
+}
+
+impl ReviewTextBuilder {
+    /// Appends the same text to both panes.
+    pub(crate) fn both(&mut self, text: &str) -> &mut Self {
+        self.sides(text, text)
+    }
+
+    /// Appends one text to each pane.
+    pub(crate) fn sides(&mut self, before: &str, after: &str) -> &mut Self {
+        self.before.push_str(before);
+        self.before_units += before.encode_utf16().count();
+        self.after.push_str(after);
+        self.after_units += after.encode_utf16().count();
+        self
+    }
+
+    /// Starts a unit at the current end of each pane. The text written next is the unit's own.
+    pub(crate) fn unit(&mut self, mut unit: StructureUnit) -> &mut Self {
+        unit.before_at = self.before_units..self.before_units;
+        unit.after_at = self.after_units..self.after_units;
+        unit.placed = true;
+        self.units.push(unit);
+        self
+    }
+
+    pub(crate) fn finish(self) -> BuiltReviewText {
+        BuiltReviewText { before: self.before, after: self.after, units: self.units }
     }
 }
 
@@ -507,7 +562,7 @@ fn unit(hint: Option<StructureKind>, old: &[Line<'_>], new: &[Line<'_>], same: b
         location: single_line(&location, MAX_LOCATION_CHARS),
         before: preview(&before, old_values.len()),
         after: preview(&after, new_values.len()),
-        before_at: at(old), after_at: at(new),
+        before_at: at(old), after_at: at(new), placed: true,
     }
 }
 
@@ -568,6 +623,7 @@ fn cell_rows(hint: Option<StructureKind>, old: &[Line<'_>], new: &[Line<'_>]) ->
             after: single_line(&after, MAX_VALUE_CHARS),
             before_at: left.map_or_else(|| block_start(old), |row| row.line.at.clone()),
             after_at: right.map_or_else(|| block_start(new), |row| row.line.at.clone()),
+            placed: true,
         });
     }
     // A block whose only differences are outside keyed rows keeps the whole-block unit.

@@ -37,44 +37,49 @@ impl ParagraphTabsReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |tabs: &ParagraphTabs| {
-            let mut summary = format!("구역 {} · 문단 {} · 리비전 {}\n자동 왼쪽 {} · 자동 오른쪽 {}",
-                self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision,
-                u8::from(tabs.auto_left), u8::from(tabs.auto_right));
-            if self.before.stops == self.after.stops {
-                return summary;
-            }
-            let stops = tabs.stops.iter()
-                .map(|stop| format!("{} HWPUNIT · 정렬 {} · 채움 {}", stop.position, stop.alignment, stop.leader))
-                .collect::<Vec<_>>().join("\n");
-            summary.push('\n');
-            summary.push_str(if stops.is_empty() { "사용자 탭 없음" } else { &stops });
-            summary
-        };
-        AgentReviewText { before: describe(&self.before), after: describe(&self.after), changed: 1 }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// Each tab setting of one body paragraph that changes, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
-        let flag = |name: &str, enabled: bool| format!("{name} {}", if enabled { "켬" } else { "끔" });
-        let stops = |tabs: &ParagraphTabs| match tabs.stops.len() {
-            0 => "사용자 탭 없음".to_owned(),
-            count => format!("사용자 탭 {count}개 · {}", tabs.stops.iter()
-                .map(|stop| stop.position.to_string()).collect::<Vec<_>>().join(", ")),
-        };
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the line of each changed setting.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let paragraph = self.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
         let (old, new) = (&self.before, &self.after);
-        let mut units = Vec::new();
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("{location} · 리비전 {}\n", self.version.revision));
+        let flag = |name: &str, enabled: bool| format!("{name} {}", if enabled { "켬" } else { "끔" });
         for (name, before, after) in [("자동 왼쪽 탭", old.auto_left, new.auto_left), ("자동 오른쪽 탭", old.auto_right, new.auto_right)] {
             if before != after {
-                units.push(StructureUnit::replace(StructureKind::Paragraph, &location, &flag(name, before), &flag(name, after)));
+                text.unit(StructureUnit::replace(StructureKind::Paragraph, &location, &flag(name, before), &flag(name, after)));
             }
         }
+        let automatic = |tabs: &ParagraphTabs| format!("자동 왼쪽 {} · 자동 오른쪽 {}",
+            u8::from(tabs.auto_left), u8::from(tabs.auto_right));
+        text.sides(&automatic(old), &automatic(new));
         if old.stops != new.stops {
-            units.push(StructureUnit::replace(StructureKind::Paragraph, &location, &stops(old), &stops(new)));
+            let listed = |tabs: &ParagraphTabs| match tabs.stops.len() {
+                0 => "사용자 탭 없음".to_owned(),
+                _ => tabs.stops.iter()
+                    .map(|stop| format!("{} HWPUNIT · 정렬 {} · 채움 {}", stop.position, stop.alignment, stop.leader))
+                    .collect::<Vec<_>>().join("\n"),
+            };
+            let summary = |tabs: &ParagraphTabs| match tabs.stops.len() {
+                0 => "사용자 탭 없음".to_owned(),
+                count => format!("사용자 탭 {count}개 · {}", tabs.stops.iter()
+                    .map(|stop| stop.position.to_string()).collect::<Vec<_>>().join(", ")),
+            };
+            text.both("\n")
+                .unit(StructureUnit::replace(StructureKind::Paragraph, &location, &summary(old), &summary(new)))
+                .sides(&listed(old), &listed(new));
         }
-        units
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedParagraphTabs {

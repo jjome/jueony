@@ -128,12 +128,8 @@ impl CharacterStyleDefinitionReview {
         if link.ownership != CharacterStyleOwnership::Owned {
             return Err(AgentEditError::ProtectedRange);
         }
-        let scope = scope_text(*style, name, &link);
-        let comparison = AgentReviewText {
-            before: format!("{scope}\n정의: 글자 모양 레코드 {}", link.shape),
-            after: format!("{scope}\n정의 변경: {}", change_text(&call.change)),
-            changed: link.linked.len().max(1),
-        };
+        let text = structured(*style, name, &link, &call.change);
+        let comparison = AgentReviewText { before: text.before, after: text.after, changed: link.linked.len().max(1) };
         let review = Self {
             editor: editor.review_identity(), version, tab, format, style: *style, name: name.clone(),
             link, change: call.change,
@@ -163,11 +159,9 @@ impl CharacterStyleDefinitionReview {
         ApprovedCharacterStyleDefinition(self)
     }
 
-    /// The edited style, for the structure list.
+    /// The edited style with its current record and the change, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let location = format!("글자 스타일 ID {}", self.style);
-        vec![StructureUnit::replace(StructureKind::Style, &location, "", &change_text(&self.change))]
+        structured(self.style, &self.name, &self.link, &self.change).units
     }
 
     fn preflight(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
@@ -236,6 +230,18 @@ fn story_name(story: CharacterStyleStory) -> &'static str {
 }
 
 /// The style and every range that will follow the new definition.
+/// Writes the approval text of a definition edit and places its unit from the same values.
+fn structured(
+    style: u8, name: &str, link: &CharacterStyleLink, change: &CharacterStyleDefinitionChange,
+) -> crate::review_structure::BuiltReviewText {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let (before, after) = (format!("정의: 글자 모양 레코드 {}", link.shape), format!("정의 변경: {}", change_text(change)));
+    let mut text = ReviewTextBuilder::default();
+    text.unit(StructureUnit::replace(StructureKind::Style, &format!("글자 스타일 ID {style}: {name}"), &before, &after))
+        .both(&scope_text(style, name, link)).both("\n").sides(&before, &after);
+    text.finish()
+}
+
 fn scope_text(style: u8, name: &str, link: &CharacterStyleLink) -> String {
     let mut lines = vec![format!("글자 스타일 ID {style}: {name}")];
     if link.linked.is_empty() {

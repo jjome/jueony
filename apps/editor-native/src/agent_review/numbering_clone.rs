@@ -33,22 +33,26 @@ impl NumberingCloneReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = format!("업무 {:?} · 문서 {:?} · 리비전 {} · 구역 {} 문단 {}",
-            self.scope.1.and_then(|(id, _)| id).map(|id| id.get()), self.version.document,
-            self.version.revision, self.paragraph.section + 1, self.paragraph.index + 1);
-        AgentReviewText {
-            before: format!("{target}\n목록 없음"),
-            after: format!("{target}\n번호 정의 {}를 복제해 {} 수준으로 적용", self.source, self.level + 1),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The paragraph number added to one body paragraph, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let location = format!("구역 {} 문단 {}", self.paragraph.section + 1, self.paragraph.index + 1);
-        let numbering = format!("번호 정의 {} 복제 · {} 수준", self.source, self.level + 1);
-        vec![StructureUnit::insert(StructureKind::List, &location, &numbering)]
+        let numbering = format!("번호 정의 {}를 복제해 {} 수준으로 적용", self.source, self.level + 1);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::insert(StructureKind::List, &location, &numbering))
+            .both(&format!("업무 {:?} · 문서 {:?} · 리비전 {} · {location}\n",
+                self.scope.1.and_then(|(id, _)| id).map(|id| id.get()), self.version.document, self.version.revision))
+            .sides("목록 없음", &numbering);
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedNumberingClone { ApprovedNumberingClone(self) }

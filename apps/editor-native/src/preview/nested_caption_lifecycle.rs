@@ -74,6 +74,30 @@ impl Preview {
         }
     }
 
+    /// Test-only: the page point one DIP inside the start of the single cell two tables deep
+    /// whose text is `text`, through the resolver's painted caret, as the deep target tests click.
+    #[cfg(test)]
+    pub(crate) fn deep_cell_start_point(&self, text: &str) -> Option<(f64, f64)> {
+        use jueony_editor_native::{TableAddress, view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner}};
+        let found = self.editor.find_nested_cell_text(self.version, text).ok()?.matches;
+        let mut deep = found.iter().filter(|item| item.address().path.len() == 3);
+        let address = deep.next()?.address().clone();
+        if deep.next().is_some() {
+            return None;
+        }
+        let owners = address.path.windows(2).map(|pair| Some(NestedTableOwner {
+            cell: CellCoordinate { row: pair[0].row, column: pair[0].column },
+            paragraph: u32::try_from(pair[0].paragraph).ok()?, control: u32::try_from(pair[1].control).ok()?,
+        })).collect::<Option<Vec<_>>>()?;
+        let table = CellTablePath::new(TableAddress { anchor: address.anchor, control: address.path[0].control }, &owners).ok()?;
+        let leaf = address.path.last()?;
+        let location = CellViewLocation::Caret {
+            cell: CellCoordinate { row: leaf.row, column: leaf.column }, paragraph: u32::try_from(leaf.paragraph).ok()?, byte: 0,
+        };
+        let caret = self.editor.cell_view_resolver(self.version).ok()?.caret(&table, location)?;
+        Some((caret.x + 1.0, caret.y + caret.height / 2.0))
+    }
+
     /// A manual caption creation or removal handle for the selected nested cell at any depth.
     /// Reading and word replacement keep the depth-one `capture_nested_table_read`.
     pub(crate) fn capture_nested_caption_target(
@@ -443,15 +467,15 @@ mod tests {
         }
     }
 
-    /// Selects the painted "왼쪽" furthest to the right: the cell of the copy two tables deep.
+    /// Selects the start of the "왼쪽" cell of the copy two tables deep.
     fn open_deep_selected(path: std::path::PathBuf) -> Preview {
         let mut preview = Preview::new().unwrap();
         preview.open_file(path).unwrap();
-        let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
-            .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
-        assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
+        // Clicks the start of the cell through the resolver's painted caret, as the deep target tests do.
+        let (x, y) = preview.deep_cell_start_point("왼쪽").expect("the copy two tables deep must be painted");
+        assert!(preview.begin_text_drag(x, y).is_some());
         // Tells a click that missed the deep cell apart from a refused deep proof.
-        assert!(preview.has_deep_nested_selection(), "the rightmost painted 왼쪽 at {rect:?} is not two tables deep");
+        assert!(preview.has_deep_nested_selection(), "the click at ({x}, {y}) is not two tables deep");
         preview
     }
 

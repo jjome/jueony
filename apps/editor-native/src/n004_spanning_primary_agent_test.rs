@@ -195,13 +195,14 @@ fn n004_agent_vertical_primary_in_a_two_page_document_keeps_the_next_page_in_bot
     }
 }
 
-/// The 3×2 merged table of `paged_fixture`, breaking by cell, with every row 40000 HWPUNIT tall
-/// and the primary's text at the top. The two merged rows (80000) cross the page body.
+/// The 3×2 merged table of `paged_fixture`, breaking by cell, with the primary's text at the top.
+/// The two merged rows are 40000 HWPUNIT each, so together (80000) they cross the page body;
+/// the last row is 2000, so it fits on the second page even when a whole row moves there.
 /// A new table must fit in one page body, and the page-break setter changes only flat tables,
 /// so the rows and the cell page break of this merged table are set in the saved HWPX.
 fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, CellParagraph) {
     use std::io::{Cursor, Read, Write};
-    const ROW: u32 = 40000;
+    const ROWS: [u32; 3] = [40000, 40000, 2000];
     fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> roxmltree::Node<'a, 'input> {
         node.children().find(|child| child.tag_name().name() == name).unwrap()
     }
@@ -222,15 +223,17 @@ fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, Ce
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
         let mut edits = vec![
-            (child(table, "sz").attribute_node("height").unwrap().range_value(), (3 * ROW).to_string()),
+            (child(table, "sz").attribute_node("height").unwrap().range_value(), ROWS.iter().sum::<u32>().to_string()),
             (table.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()),
         ];
         for cell in table.children().filter(|node| node.tag_name().name() == "tr")
             .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc"))
         {
-            let rows: u32 = child(cell, "cellSpan").attribute("rowSpan").unwrap().parse().unwrap();
-            edits.push((child(cell, "cellSz").attribute_node("height").unwrap().range_value(), (rows * ROW).to_string()));
             let address = child(cell, "cellAddr");
+            let first: usize = address.attribute("rowAddr").unwrap().parse().unwrap();
+            let span: usize = child(cell, "cellSpan").attribute("rowSpan").unwrap().parse().unwrap();
+            let height: u32 = ROWS[first..first + span].iter().sum();
+            edits.push((child(cell, "cellSz").attribute_node("height").unwrap().range_value(), height.to_string()));
             let align = child(cell, "subList").attribute_node("vertAlign");
             if let (Some("0"), Some("0"), Some(align)) = (address.attribute("rowAddr"), address.attribute("colAddr"), align) {
                 edits.push((align.range_value(), "TOP".into()));
@@ -258,9 +261,14 @@ fn n004_agent_vertical_primary_across_a_page_break_in_both_formats() {
         let (mut editor, version, owner) = page_crossing_fixture(format);
         let layout = editor.page_layout(version, 0..2).unwrap();
         assert!(layout.total_pages >= 2, "{format:?}: the table must break across pages");
-        let pieces = layout.pages.iter().filter(|page| page.merged_cells.iter()
+        // A merged cell is listed only where it is not a continuation fragment, so once. The two
+        // merged rows are taller than a page body, so the primary crosses the break, and the last
+        // row continues on the second page.
+        let listed = layout.pages.iter().filter(|page| page.merged_cells.iter()
             .any(|cell| cell.table == owner.table && (cell.row, cell.column) == (0, 0))).count();
-        assert_eq!(pieces, 2, "{format:?}: the merged primary must be painted on both pages");
+        assert_eq!(listed, 1, "{format:?}: the merged primary is listed on one page");
+        assert!(layout.pages[1].table_cells.iter().any(|cell| cell.table == owner.table && cell.row == 2),
+            "{format:?}: the last row continues on the second page");
         let (reopened, _) = approve_and_reopen(&mut editor, version, owner, format, "앞 칸");
         assert_eq!(editor.page_layout(reopened, 0..1).unwrap().total_pages, layout.total_pages, "{format:?}");
         assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 2, column: 1, ..owner }), Ok("끝"), "{format:?}");

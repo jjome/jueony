@@ -133,27 +133,35 @@ pub(super) fn same_pages(live: &DocumentCore, reopened: &DocumentCore) -> Result
 pub(super) fn saved_difference_is_target_only(
     before: &EngineDocument, after: &EngineDocument, target: CellParagraph,
 ) -> Result<bool, EditDocumentError> {
+    // Names the first differing group, so a refused run shows what the save changed.
+    fn differs(detail: impl std::fmt::Display) -> Result<bool, EditDocumentError> {
+        eprintln!("[rhwp-wrap N004] merged primary saved records: {detail}");
+        Ok(false)
+    }
     let (old, new) = (before.core.document(), after.core.document());
     let section = target.table.anchor.section;
     if old.sections.len() != new.sections.len() || section >= old.sections.len()
         || other_section_state(old, section) != other_section_state(new, section)
         || document_resource_state(old) != document_resource_state(new)
     {
-        return Ok(false);
+        return differs("another section or a shared resource");
     }
     let mut old_section = copy_section_model(&old.sections[section]);
     let mut new_section = copy_section_model(&new.sections[section]);
     let (Some(mut old_table), Some(new_table)) =
-        (take_table(&mut old_section, target.table), take_table(&mut new_section, target.table)) else { return Ok(false) };
-    if section_model_digest(&old_section) != section_model_digest(&new_section)
-        || old_table.cells.len() != new_table.cells.len()
-    {
-        return Ok(false);
+        (take_table(&mut old_section, target.table), take_table(&mut new_section, target.table)) else {
+        return differs("the table is missing");
+    };
+    if section_model_digest(&old_section) != section_model_digest(&new_section) {
+        return differs("the section outside the table");
     }
-    let Some(index) = old_table.cell_index_at(target.row, target.column) else { return Ok(false) };
+    if old_table.cells.len() != new_table.cells.len() {
+        return differs("the cell count");
+    }
+    let Some(index) = old_table.cell_index_at(target.row, target.column) else { return differs("the target cell") };
     let (old_cell, new_cell) = (&mut old_table.cells[index], &new_table.cells[index]);
     if old_cell.paragraphs.len() != new_cell.paragraphs.len() || target.paragraph >= old_cell.paragraphs.len() {
-        return Ok(false);
+        return differs("the target cell's paragraph count");
     }
     for (number, (old_paragraph, new_paragraph)) in old_cell.paragraphs.iter_mut().zip(&new_cell.paragraphs).enumerate() {
         old_paragraph.line_segs.clone_from(&new_paragraph.line_segs);
@@ -169,5 +177,30 @@ pub(super) fn saved_difference_is_target_only(
             old_paragraph.has_para_text = new_paragraph.has_para_text;
         }
     }
-    Ok(record_digest(&*old_table) == record_digest(&*new_table))
+    if record_digest(&*old_table) == record_digest(&*new_table) {
+        return Ok(true);
+    }
+    for (number, (old_cell, new_cell)) in old_table.cells.iter().zip(&new_table.cells).enumerate() {
+        if record_digest(old_cell) == record_digest(new_cell) {
+            continue;
+        }
+        for (paragraph, (left, right)) in old_cell.paragraphs.iter().zip(&new_cell.paragraphs).enumerate() {
+            if record_digest(left) == record_digest(right) {
+                continue;
+            }
+            let groups = [
+                ("text", record_digest(&left.text) != record_digest(&right.text)),
+                ("controls", record_digest(&left.controls) != record_digest(&right.controls)),
+                ("field ranges", record_digest(&left.field_ranges) != record_digest(&right.field_ranges)),
+                ("character shapes", record_digest(&left.char_shapes) != record_digest(&right.char_shapes)),
+                ("line records", record_digest(&left.line_segs) != record_digest(&right.line_segs)),
+                ("header extra", left.raw_header_extra != right.raw_header_extra),
+            ];
+            let named: Vec<&str> = groups.iter().filter(|(_, changed)| *changed).map(|(name, _)| *name).collect();
+            return differs(format!("cell {number} ({}, {}) paragraph {paragraph}: {}",
+                old_cell.row, old_cell.col, if named.is_empty() { "other paragraph fields".into() } else { named.join(", ") }));
+        }
+        return differs(format!("cell {number} ({}, {}) outside its paragraphs", old_cell.row, old_cell.col));
+    }
+    differs("table attributes outside its cells")
 }

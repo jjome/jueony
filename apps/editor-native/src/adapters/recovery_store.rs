@@ -430,6 +430,12 @@ impl RecoveryStore {
         Ok(drafts)
     }
 
+    /// The drafts that verifiably record `key` as their original. A draft that cannot be verified
+    /// or records no original is not one of them.
+    pub(crate) fn drafts_with_scope(&self, key: RecoveryScopeKey) -> Result<Vec<RecoveryId>, RecoveryError> {
+        Ok(self.draft_scopes()?.into_iter().filter(|(_, scope)| *scope == Ok(Some(key))).map(|(id, _)| id).collect())
+    }
+
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
     pub(crate) fn discard(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
         let _gate = self.lock_writers()?;
@@ -1678,8 +1684,34 @@ mod tests {
             tampered[scope_offset] ^= 1;
             fs::write(&path, &tampered).unwrap();
             assert!(store.draft_scopes().unwrap().contains(&(bound_id.clone(), Err(RecoveryErrorKind::Corrupt))));
+            assert!(store.drafts_with_scope(scope).unwrap().is_empty(), "an unverified draft is never attributed");
             fs::write(&path, &raw).unwrap();
             assert_eq!(store.read(&bound_id).unwrap().unwrap().scope, Some(scope));
         }
+    }
+
+    #[test]
+    fn drafts_are_attributed_to_an_original_only_by_their_verified_identity() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let mine = RecoveryScopeKey([41; SCOPE_LENGTH]);
+        let other = RecoveryScopeKey([42; SCOPE_LENGTH]);
+        let bound = |revision, scope| RecoverySnapshot {
+            origin: Some(DraftSourceOrigin([43; ORIGIN_LENGTH])), scope: Some(scope),
+            ..snapshot(23, revision, DocumentFormat::Hwpx, "범위 초안")
+        };
+        let first = store.create(&bound(1, mine)).unwrap();
+        let second = store.create(&bound(2, mine)).unwrap();
+        store.create(&bound(3, other)).unwrap();
+        store.create(&snapshot(24, 1, DocumentFormat::Hwpx, "제목 없음")).unwrap();
+        let mut attributed = store.drafts_with_scope(mine).unwrap();
+        attributed.sort();
+        let mut expected = vec![first.clone(), second];
+        expected.sort();
+        assert_eq!(attributed, expected);
+        assert_eq!(store.drafts_with_scope(other).unwrap().len(), 1);
+        assert!(store.drafts_with_scope(RecoveryScopeKey([44; SCOPE_LENGTH])).unwrap().is_empty());
+        assert!(store.discard(&first).unwrap());
+        assert_eq!(store.drafts_with_scope(mine).unwrap().len(), 1);
     }
 }

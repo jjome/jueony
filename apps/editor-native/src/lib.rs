@@ -83,7 +83,9 @@ pub use protected_page::ProtectedFirstPage;
 mod recovery_scope;
 pub use recovery_scope::{RecoveryScopeError, RecoveryScopeKey, RecoveryScopePhase, RecoveryScopePin};
 #[cfg(windows)]
-pub use recovery_scope::{ConversionResume, resume_protected_conversions};
+pub use recovery_scope::{
+    ConversionResume, UnresolvedConversion, discard_unresolved_conversion, resume_protected_conversions, unresolved_conversions,
+};
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[cfg(windows)]

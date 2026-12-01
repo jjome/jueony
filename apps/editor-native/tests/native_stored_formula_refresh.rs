@@ -36,7 +36,8 @@ fn n009_direct_average_refresh_matches_a_disposable_copy_and_reopens() {
         loaded, formula, "=AVERAGE(A1:A2)", TablePrecision::OneDecimal, false,
     ).unwrap();
     assert_eq!((edit.expression(), edit.stored(), edit.calculated()), ("=AVERAGE(A1:A2)", "6.00", "3.0"));
-    let averaged = editor.apply_stored_sum_refresh(loaded, edit).unwrap();
+    let averaged = editor.apply_stored_sum_refresh(loaded, edit)
+        .unwrap_or_else(|error| panic!("SUM to AVERAGE edit: {error:?}"));
     let average_path = scratch.path().join("average.hwpx");
     editor.save_new_file(averaged, average_path.clone()).unwrap();
 
@@ -59,7 +60,8 @@ fn n009_direct_average_refresh_matches_a_disposable_copy_and_reopens() {
         (copy_plan.field_id(), copy_plan.expression(), copy_plan.stored(), copy_plan.calculated()),
         (plan.field_id(), plan.expression(), plan.stored(), plan.calculated()),
     );
-    let updated = copy.apply_stored_sum_refresh(copied, copy_plan).unwrap();
+    let updated = copy.apply_stored_sum_refresh(copied, copy_plan)
+        .unwrap_or_else(|error| panic!("AVERAGE refresh on the disposable copy: {error:?}"));
     assert_ne!(updated, copied);
     assert_eq!(copy.stored_formula_parts(updated, formula), Some(("=AVERAGE(A1:A2)", "%.1f", "21.0")));
     let review_path = scratch.path().join("review.hwpx");
@@ -75,7 +77,8 @@ fn n009_direct_average_refresh_matches_a_disposable_copy_and_reopens() {
 
     // The reviewed document changes only when its own approved plan is applied, as one undoable edit.
     assert_eq!(editor.stored_formula_parts(changed, formula), Some(("=AVERAGE(A1:A2)", "%.1f", "3.0")));
-    let refreshed = editor.apply_stored_sum_refresh(changed, plan).unwrap();
+    let refreshed = editor.apply_stored_sum_refresh(changed, plan)
+        .unwrap_or_else(|error| panic!("AVERAGE refresh on the reviewed document: {error:?}"));
     assert_eq!(refreshed.revision, changed.revision + 1);
     assert_eq!(editor.stored_formula_parts(refreshed, formula), Some(("=AVERAGE(A1:A2)", "%.1f", "21.0")));
     let undone = editor.undo(refreshed).unwrap();

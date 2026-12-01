@@ -277,3 +277,8 @@
 - **변환 HWPX의 병합 열 편집**: 새 문서를 HWPX로 저장해 다시 연 파일은 HWP5 출처 표시가 있다. 이 파일의 병합 열 편집은 지금도 거절된다. 저장하지 않은 새 문서에서는 열 편집이 되고, 그 결과를 HWPX로 저장할 수 있다. 행 편집과 채우기는 다시 연 HWPX에서도 된다. 변환 HWPX의 열 편집을 열려면 변환본 저장 경로에 ID 보존을 더하는 엔진 패치가 필요하다.
 - **실행 확인**: 이 세션은 빌드·시험을 돌리지 않았다. 저장하지 않은 새 문서를 HWP로 증명하는 경로(HWP 저장·재열기 비교)와 행 확정의 배치 동일성 판정은 통합 담당 실행이 처음이다.
 - 한글 2024 대조: **외부 환경 필요**.
+
+### 6차 추가 수정: 편집기 시험 두 건
+
+- **`native_stored_formula_refresh.rs::n009_direct_average_refresh_matches_a_disposable_copy_and_reopens`의 `EngineFailure`** (`cc144ad47`): 고정 엔진의 `commit_formula_plan`은 계산식을 고칠 때뿐 아니라 결과만 갱신할 때도 필드의 매개변수 XML 캐시를 지우고(`raw_parameters_xml = None`) 결과를 다시 조판한다. 래퍼의 `apply_stored_sum_refresh`는 계산식 편집과 AVERAGE 갱신을 같은 형식 HWPX 저장·재열기로 증명한다. 그런데 기대 모델 보정(재열기에서 다시 생기는 캐시, 행 캐시가 없던 셀의 생성된 줄이 HWPX 저장에서 빠지는 것)은 편집에만 적용했다. 그래서 AVERAGE 갱신은 늘 구역 다이제스트 불일치(`EditFailed` → `EngineFailure`)로 끝났다. 이 경로를 실제로 지나는 시험은 이것 하나뿐이었다. 두 보정을 편집과 AVERAGE 갱신 모두에 적용했다. 생성된 줄을 빼는 보정은 기존처럼 두 쪽의 SVG가 같을 때만 받는다. 적용 단계마다 `unwrap`에 단계 이름을 남겼다.
+- **`native_table_copies.rs::n010_fixed_value_copy_beside_a_merged_title_refuses_the_title_in_both_formats`의 `Unsupported`**: 시료 단계가 아니라 사각 채우기 자체가 거절됐다. 원인은 7차와 같다. 행 크기를 바꾼 새 표는 표 높이 여분을 지니고, 그리는 쪽은 그 여분을 마지막 행에 더한다. 격자 판정이 이를 거절했다. 6차 작업의 `875ba9c3e`(채우기를 그려진 행으로 읽음)가 이 경로를 고친다. 이 시험은 새 표 경로를 그대로 덮도록 시료를 바꾸지 않았고, 형식과 단계 이름만 남겼다(`a79a3273d`).

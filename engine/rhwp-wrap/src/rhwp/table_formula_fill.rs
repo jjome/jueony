@@ -758,36 +758,36 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             if edit.is_some() || current.expression.starts_with("=AVERAGE(") {
+                // An edit and an AVERAGE refresh are proved by a same-format HWPX save.
                 let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
                 if !output.content_loss().is_empty() { return Err(EditFailed); }
                 let saved = Self::open(&output.into_bytes()).map_err(|_| EditFailed)?;
                 let saved_model = saved.core.document();
                 let mut expected_saved = copy_section_model(&core.document().sections[anchor.section]);
-                if edit.is_some() {
-                    // The field edit invalidates its XML cache. The HWPX writer
-                    // emits the typed parameters, which reopening caches again.
-                    let Control::Table(table) = &mut expected_saved.paragraphs[anchor.paragraph].controls[source.table.control]
-                        else { return Err(EditFailed); };
-                    let paragraph = &mut table.cells[index].paragraphs[0];
-                    let [Control::Field(field)] = paragraph.controls.as_mut_slice()
-                        else { return Err(EditFailed); };
-                    if field.raw_parameters_xml.is_some() || field.parameters.is_empty() { return Err(EditFailed); }
-                    field.raw_parameters_xml = Some(field.parameters.render_xml("parameters"));
-                    // Editing the field reflows the result. HWPX omits its generated row
-                    // when the source cell carried no row cache. Require identical paint
-                    // before accepting this difference in the saved target paragraph.
-                    if originally_without_rows && matches!(paragraph.line_segs.as_slice(), [row]
-                        if row.tag & ::rhwp::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
-                        && body_table(&saved.core, source.table).and_then(|table| table.cells.get(index))
-                            .and_then(|cell| cell.paragraphs.first()).is_some_and(|p| p.line_segs.is_empty())
+                // Every field update invalidates its XML cache, an edited formula as well as a
+                // refreshed AVERAGE result. The HWPX writer emits the typed parameters, which
+                // reopening caches again.
+                let Control::Table(table) = &mut expected_saved.paragraphs[anchor.paragraph].controls[source.table.control]
+                    else { return Err(EditFailed); };
+                let paragraph = &mut table.cells[index].paragraphs[0];
+                let [Control::Field(field)] = paragraph.controls.as_mut_slice()
+                    else { return Err(EditFailed); };
+                if field.raw_parameters_xml.is_some() || field.parameters.is_empty() { return Err(EditFailed); }
+                field.raw_parameters_xml = Some(field.parameters.render_xml("parameters"));
+                // Updating the field reflows the result. HWPX omits its generated row
+                // when the source cell carried no row cache. Require identical paint
+                // before accepting this difference in the saved target paragraph.
+                if originally_without_rows && matches!(paragraph.line_segs.as_slice(), [row]
+                    if row.tag & ::rhwp::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
+                    && body_table(&saved.core, source.table).and_then(|table| table.cells.get(index))
+                        .and_then(|cell| cell.paragraphs.first()).is_some_and(|p| p.line_segs.is_empty())
+                {
+                    if core.render_page_svg_native(0).map_err(|_| EditFailed)?
+                        != saved.core.render_page_svg_native(0).map_err(|_| EditFailed)?
                     {
-                        if core.render_page_svg_native(0).map_err(|_| EditFailed)?
-                            != saved.core.render_page_svg_native(0).map_err(|_| EditFailed)?
-                        {
-                            return Err(EditFailed);
-                        }
-                        paragraph.line_segs.clear();
+                        return Err(EditFailed);
                     }
+                    paragraph.line_segs.clear();
                 }
                 if saved.stored_formula_parts_with_id(source)
                     != Some((current.field_id, current.expression.as_str(), format, current.calculated.as_str()))

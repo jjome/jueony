@@ -159,8 +159,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "선택이 없으면 복사하고, 선택이 있으면 적용 확인을 연다."),
     row("Ctrl+1~0", "문단 스타일 적용", Some(M::ParagraphStyle), Same, [R, X, X, X, X, X, X],
         "읽기 선택에서는 Ctrl+0과 Ctrl+1이 쪽 맞춤과 실제 크기다."),
-    row("Ctrl+Shift+L / Ctrl+Shift+C / Ctrl+Shift+T", "왼쪽·가운데·배분 정렬", Some(M::ParagraphLeft), Same, [R, X, X, X, X, X, X],
-        "한글의 Ctrl+Shift+R(오른쪽)과 Ctrl+Shift+M(양쪽)은 AI 수정 제안과 AI 요청에 쓴다."),
+    row("Ctrl+Shift+L / Ctrl+Shift+C / Ctrl+Shift+T", "왼쪽·가운데·배분 정렬", Some(M::ParagraphLeft), Same, [R, R, X, X, X, X, X],
+        "한글의 Ctrl+Shift+R(오른쪽)과 Ctrl+Shift+M(양쪽)은 AI 수정 제안과 AI 요청에 쓴다. 표 셀은 캐럿이 있는 셀의 첫 문단에 왼쪽·가운데만 적용하고 배분은 알림만 낸다."),
     row("Ctrl+F5~F8 / Ctrl+Alt+F5~F8 / Ctrl+Shift+G·D·F·I", "문단 여백·첫 줄", None, Same, [R, R, X, X, X, X, X], ""),
     row("Ctrl+K,N", "문단 번호 설정", Some(M::ParagraphNumbering), Same, [R, X, X, X, X, X, X], ""),
     // 입력

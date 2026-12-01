@@ -69,6 +69,10 @@ const CELL_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::Copy, w!("복사\tCtrl+C"))),
     Some((MenuCommand::Paste, w!("붙여넣기\tCtrl+V"))),
     None,
+    Some((MenuCommand::ParagraphLeft, w!("왼쪽 정렬\tCtrl+Shift+L"))),
+    Some((MenuCommand::ParagraphCenter, w!("가운데 정렬\tCtrl+Shift+C"))),
+    Some((MenuCommand::ParagraphRight, w!("오른쪽 정렬"))),
+    None,
     Some((MenuCommand::TableCellSize, w!("표·셀 크기…"))),
     Some((MenuCommand::TableCellPadding, w!("셀 안 여백…"))),
     Some((MenuCommand::TableOuterMargin, w!("표 바깥 여백…"))),
@@ -176,7 +180,8 @@ impl QuickPopup {
 
     /// 시험은 모달 메뉴 대신 미리 고른 항목을 쓴다. 꺼진 항목은 고를 수 없다.
     #[cfg(test)]
-    fn track(&self, _owner: HWND, _point: POINT, items: &[QuickItem]) -> Option<MenuCommand> {
+    fn track(&self, owner: HWND, point: POINT, items: &[QuickItem]) -> Option<MenuCommand> {
+        TEST_QUICK_ANCHOR.set(Some((owner, point)));
         let choice = TEST_QUICK_CHOICE.take()?;
         items.iter().flatten().map(|(command, _)| *command).find(|command| *command == choice && self.enabled(*command))
     }
@@ -186,6 +191,8 @@ impl QuickPopup {
 thread_local! {
     static TEST_QUICK_CHOICE: Cell<Option<MenuCommand>> = const { Cell::new(None) };
     static TEST_QUICK_STATES: RefCell<Vec<(MenuCommand, bool)>> = const { RefCell::new(Vec::new()) };
+    /// 빠른 메뉴를 띄울 소유 창과 화면 좌표(N023 배율 시험).
+    static TEST_QUICK_ANCHOR: Cell<Option<(HWND, POINT)>> = const { Cell::new(None) };
 }
 
 impl WindowState {
@@ -203,6 +210,7 @@ impl WindowState {
             body_text: !table_cell && !object_selected,
             body_selection: preview.has_ctrl_t_body_selection(),
             table_cell,
+            cell_caret: preview.cell_has_focus(),
             cell_block: preview.direct_cell_block_for_size_shortcut(),
             object_selected,
         }
@@ -394,6 +402,11 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 다단 설정을 나눌 수 없습니다.");
         }
+        // N020: 입력 창을 열기 전에 남은 한글 입력을 반영하고, 이미 다른 입력 창이 열려 있으면
+        // 두 번째 창을 띄우지 않는다. 창이 열린 동안에는 같은 표시로 다른 명령·입력을 막는다.
+        if self.file_prompt.get() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
+            return;
+        }
         self.cancel_text_drag(hwnd);
         let captured = self.preview.borrow().multi_column_break_target();
         let Ok((target, (count, gap))) = captured else {
@@ -404,10 +417,13 @@ impl WindowState {
         } else {
             (2, if gap.0 == 0 { jueony_editor_native::PageLength(1200) } else { gap })
         };
+        self.file_prompt.set(true);
         let value = crate::story_dialog::edit_single_line(
             hwnd, "다단 설정 나누기", "새 단 영역의 단 수(1–255), 간격(HWPUNIT, 1단이면 0)",
             &format!("{}, {}", proposal.0, proposal.1.0),
         );
+        // 적용 경로는 열린 입력 창이 없을 때만 돈다. 창을 닫은 뒤 바로 표시를 내린다.
+        self.end_file_prompt(hwnd);
         let value = match value {
             Ok(Some(value)) => value,
             Ok(None) => return,
@@ -519,6 +535,18 @@ impl WindowState {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
         }
+        if preview.cell_has_focus() {
+            // 셀 캐럿의 정렬은 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(N021).
+            let target = preview.editable_cell_margin_target().is_some();
+            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
+                if !target {
+                    command.set_available(popup.0, false);
+                }
+            }
+            for command in [MenuCommand::ParagraphJustify, MenuCommand::ParagraphDistribute, MenuCommand::ParagraphSplit] {
+                command.set_available(popup.0, false);
+            }
+        }
         for (command, available) in self.hangul_edit_item_states(Some(&*preview)) {
             if !available {
                 command.set_available(popup.0, false);
@@ -551,6 +579,11 @@ pub(super) fn choose_quick_item_in_test(command: MenuCommand) {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(super) fn quick_states_in_test() -> Vec<(MenuCommand, bool)> {
     TEST_QUICK_STATES.take()
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(super) fn quick_anchor_in_test() -> Option<(HWND, POINT)> {
+    TEST_QUICK_ANCHOR.take()
 }
 
 #[cfg(test)]

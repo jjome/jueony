@@ -94,6 +94,8 @@ pub(crate) enum Activation {
     BodyRead,
     /// 편집 가능한 본문 캐럿이나 선택에서 실행한다.
     BodyText,
+    /// 편집 가능한 본문이나 글자를 받는 표 셀 캐럿에서 실행한다(셀 블록 제외).
+    BodyTextOrCellCaret,
     /// 편집 가능한 본문 선택 범위가 있어야 한다.
     BodySelection,
     /// 표 셀 안에서 실행한다.
@@ -113,6 +115,7 @@ impl Activation {
             Self::Editable => "편집 가능한 문서",
             Self::BodyRead => "본문 포커스",
             Self::BodyText => "편집 가능한 본문",
+            Self::BodyTextOrCellCaret => "편집 가능한 본문·셀 캐럿",
             Self::BodySelection => "본문 선택 범위",
             Self::TableCell => "표 셀",
             Self::CellBlock => "셀 블록",
@@ -133,6 +136,10 @@ impl Activation {
             Self::ObjectSelected => facts.object_selected && !facts.composing,
             Self::Editable => facts.editable && !facts.read_only_view && !facts.composing,
             Self::BodyText => facts.body_text && facts.editable && !facts.read_only_view && !facts.composing,
+            Self::BodyTextOrCellCaret => {
+                (facts.body_text || (facts.cell_caret && !facts.cell_block))
+                    && facts.editable && !facts.read_only_view && !facts.composing
+            }
             Self::BodySelection => {
                 facts.body_selection && facts.body_text && facts.editable && !facts.read_only_view && !facts.composing
             }
@@ -159,6 +166,8 @@ pub(crate) struct CommandFacts {
     pub(crate) body_selection: bool,
     /// 표 셀에 캐럿이나 선택이 있다.
     pub(crate) table_cell: bool,
+    /// 글자를 받는 표 셀 캐럿이 있다(셀 보기·셀 블록·병합 셀 선택이 아니다).
+    pub(crate) cell_caret: bool,
     /// 최상위 표의 F5 셀 블록이다.
     pub(crate) cell_block: bool,
     /// 그림, 수식, 글상자나 사각형을 선택했다.
@@ -387,7 +396,8 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "글자 크기와 글꼴 순환(Alt+Shift+F/G)만 있고 자간·장평은 없다."),
     mapped(107, A::Format, "문단 정렬", "", X::Document,
         &[M::ParagraphLeft, M::ParagraphCenter, M::ParagraphRight, M::ParagraphJustify, M::ParagraphDistribute, M::ParagraphSplit],
-        "편집 > 문단 정렬", C::BodyText, V::Full, ""),
+        "편집 > 문단 정렬", C::BodyTextOrCellCaret, V::Full,
+        "표 셀 캐럿에서는 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(양쪽·배분·나눔은 셀에서 알림)."),
     mapped(108, A::Format, "빠른 내어쓰기", "Shift+Tab", X::Document, &[M::QuickHangingIndent], "Shift+Tab",
         C::BodyText, V::Partial, "문단 첫 줄의 캐럿 위치에서만 둘째 줄부터 맞춘다."),
     mapped(109, A::Format, "문단 여백·첫줄 빠른키", "", X::Document, &[M::ParagraphFirstLineIndent],
@@ -631,8 +641,8 @@ mod tests {
     fn n019_activation_follows_the_same_document_state() {
         let body = CommandFacts { editable: true, body_text: true, ..CommandFacts::default() };
         let selection = CommandFacts { body_selection: true, ..body };
-        let cell = CommandFacts { editable: true, table_cell: true, ..CommandFacts::default() };
-        let block = CommandFacts { cell_block: true, ..cell };
+        let cell = CommandFacts { editable: true, table_cell: true, cell_caret: true, ..CommandFacts::default() };
+        let block = CommandFacts { cell_block: true, cell_caret: false, ..cell };
         let object = CommandFacts { editable: true, object_selected: true, ..CommandFacts::default() };
         let protected = CommandFacts { editable: false, ..selection };
         let read_only = CommandFacts { read_only_view: true, ..selection };
@@ -644,6 +654,7 @@ mod tests {
             (Activation::Editable, [true, true, true, true, true, false, false, false, false]),
             (Activation::BodyRead, [true, true, false, false, false, true, true, true, false]),
             (Activation::BodyText, [true, true, false, false, false, false, false, false, false]),
+            (Activation::BodyTextOrCellCaret, [true, true, true, false, false, false, false, false, false]),
             (Activation::BodySelection, [false, true, false, false, false, false, false, false, false]),
             (Activation::TableCell, [false, false, true, true, false, false, false, false, false]),
             (Activation::CellBlock, [false, false, false, true, false, false, false, false, false]),

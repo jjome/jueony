@@ -925,6 +925,17 @@ impl Preview {
         })
     }
 
+    /// 셀 캐럿이 있는 셀 문단의 정렬(N021 표 셀의 Ctrl+Shift+L·C, 편집 › 문단 정렬).
+    /// 셀 블록 두 칸 대상은 받지 않는다. 래퍼는 왼쪽·가운데·오른쪽만 셀에 적용한다.
+    pub(crate) fn align_cell_paragraph(
+        &mut self, target: CellMarginTarget, alignment: jueony_editor_native::ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        if target.adjacent.is_some() || self.cell_focus.is_none() {
+            return Err(DocumentError::Unsupported);
+        }
+        self.apply_to_table_cell(target.primary, |editor, version, cell| editor.set_cell_alignment(version, cell, alignment))
+    }
+
     #[cfg(all(test, feature = "model-loopback-tests"))]
     pub(crate) fn test_single_table_cell_owner(&self) -> Option<(u32, CellParagraph)> {
         self.single_table_cell_target().map(|target| (target.page, target.cell))

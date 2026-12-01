@@ -1,4 +1,5 @@
 use super::{FindDialog, HWND, WPARAM, WindowState, WM_KEYDOWN, invalidate, pressed};
+use jueony_editor_native::ParagraphAlignment;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_F, VK_F5, VK_F6, VK_F7, VK_F8, VK_G, VK_I, VK_MENU, VK_SHIFT},
     WindowsAndMessaging::WM_SYSKEYDOWN,
@@ -114,6 +115,33 @@ impl WindowState {
             Ok(false) => preview.show_notice("선택한 셀 문단의 여백이 조절 한계에 있습니다."),
             Err(_) if indent != 0 => preview.show_notice("선택한 셀 문단의 첫 줄 위치를 바꿀 수 없습니다."),
             Err(_) => preview.show_notice("선택한 셀 문단의 여백을 바꿀 수 없습니다."),
+        }
+        invalidate(hwnd);
+    }
+
+    /// 표 셀 캐럿의 문단 정렬. 셀 여백 키와 같은 입력·문서 확인을 거친다.
+    pub(super) fn apply_cell_alignment_shortcut(&self, hwnd: HWND, alignment: ParagraphAlignment) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        if !self.format_shortcut_available() || unsafe { GetFocus() } != hwnd
+            || !self.active_document_allows_cell_edit()
+        {
+            return;
+        }
+        let Some(target) = self.preview.try_borrow().ok().and_then(|preview| preview.editable_cell_margin_target()) else {
+            return self.set_notice(hwnd, "정렬할 셀의 첫 문단에 캐럿을 놓으세요.");
+        };
+        let tab = self.active_document_tab();
+        if !self.drain_tsf(hwnd, false) || self.active_document_tab() != tab
+            || !self.format_shortcut_available() || !self.format_shortcut_tsf_ready()
+            || unsafe { GetFocus() } != hwnd || !self.active_document_allows_cell_edit()
+        {
+            return;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        match preview.align_cell_paragraph(target, alignment) {
+            Ok(true) => self.sync_active_tsf(&mut preview),
+            Ok(false) => preview.show_notice("현재 셀 문단에 같은 정렬이 적용되어 있습니다."),
+            Err(_) => preview.show_notice("현재 셀 문단에는 왼쪽·가운데·오른쪽 정렬만 바꿀 수 있습니다."),
         }
         invalidate(hwnd);
     }

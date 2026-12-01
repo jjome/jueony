@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
-const EDIT: u16 = 610;
+pub(crate) const EDIT: u16 = 610;
 const RESTORE_SELECTION: u32 = WM_APP + 41;
 const MESSAGE: u16 = 611;
 const APPLY: u16 = IDOK.0 as u16;

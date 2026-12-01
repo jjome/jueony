@@ -6,7 +6,7 @@ use super::super::{
     window_quick_menu::{choose_quick_item_in_test, quick_states_in_test},
     window_tabs_test::click_table_cell,
 };
-use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, open};
+use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, open};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_F5, VK_OEM_PLUS};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
@@ -80,6 +80,261 @@ fn edit_menu_enabled(window: &Window, command: MenuCommand) -> bool {
     let state = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
     assert_ne!(state, u32::MAX, "{command:?} is on the edit menu");
     state & MF_GRAYED.0 == 0
+}
+
+thread_local! {
+    /// 입력 창에 넣을 답. `None`이면 취소한다.
+    static PROMPT_ANSWER: std::cell::Cell<Option<PCWSTR>> = const { std::cell::Cell::new(None) };
+    /// [창의 소유자가 편집 창, 편집 창이 꺼짐, 포커스가 입력 창 안, 입력 창 표시가 켜짐]
+    static PROMPT_SEEN: std::cell::Cell<Option<[bool; 4]>> = const { std::cell::Cell::new(None) };
+    static PROMPT_ATTEMPTS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
+}
+
+/// 다단 설정 나누기 입력 창이 떠 있는 동안 소유·포커스·입력 막음을 기록하고 정한 답으로 닫는다.
+unsafe extern "system" fn answer_multi_column_prompt(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BM_CLICK, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItem, GetWindow, GetWindowLongPtrW, IDCANCEL, IDOK,
+        IsChild, KillTimer, PostQuitMessage, SetWindowTextW,
+    };
+    let Some(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|dialog| *dialog != owner) else {
+        if PROMPT_ATTEMPTS.replace(PROMPT_ATTEMPTS.get() + 1) >= 200 {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                PostQuitMessage(1);
+            }
+        }
+        return;
+    };
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+    let focus = unsafe { GetFocus() };
+    PROMPT_SEEN.set(Some([
+        unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner),
+        !unsafe { IsWindowEnabled(owner) }.as_bool(),
+        focus == dialog || unsafe { IsChild(dialog, focus) }.as_bool(),
+        state.is_some_and(|state| state.file_prompt.get()),
+    ]));
+    let button = match PROMPT_ANSWER.get() {
+        Some(text) => {
+            if let Ok(edit) = unsafe { GetDlgItem(Some(dialog), crate::story_dialog::EDIT.into()) } {
+                unsafe { let _ = SetWindowTextW(edit, text); }
+            }
+            IDOK
+        }
+        None => IDCANCEL,
+    };
+    if let Ok(button) = unsafe { GetDlgItem(Some(dialog), button.0) } {
+        unsafe { SendMessageW(button, BM_CLICK, None, None) };
+    }
+}
+
+/// `trigger`로 다단 설정 나누기를 부르고 입력 창을 `answer`로 닫는다. 창이 떠 있던 동안 본 값을
+/// 돌려준다. 창이 뜨지 않았으면 `None`이다.
+fn run_multi_column_prompt(window: &Window, answer: Option<PCWSTR>, trigger: impl FnOnce()) -> Option<[bool; 4]> {
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    const TIMER: usize = 20_185;
+    PROMPT_ANSWER.set(answer);
+    PROMPT_SEEN.set(None);
+    PROMPT_ATTEMPTS.set(0);
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), TIMER, 20, Some(answer_multi_column_prompt)) }, 0);
+    trigger();
+    unsafe { let _ = KillTimer(Some(window.hwnd), TIMER); }
+    PROMPT_SEEN.take()
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n020_multi_column_prompt_is_owned_modal_and_returns_focus_in_both_formats() {
+    on_test_desktop("N020MultiColumnPrompt", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("prompt.{ext}"));
+            std::fs::write(&path, paragraphs_source(format)).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나다라".len() });
+            let before = revision();
+
+            let ctrl_alt_enter = || press(&window, VK_RETURN.0, (true, true, false));
+            // 취소: 창은 편집 창이 소유한 모달이고, 닫히면 문서는 그대로이며 포커스와 입력이 돌아온다.
+            let seen = run_multi_column_prompt(&window, None, ctrl_alt_enter);
+            assert_eq!(seen, Some([true; 4]), "{ext}: owner, disabled owner, focus inside, prompt guard");
+            assert_eq!(revision(), before, "{ext}: cancel keeps the document");
+            assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns to the editor");
+            assert!(!state.file_prompt.get(), "{ext}: the prompt guard is released");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: Ctrl+Alt+Enter types nothing");
+
+            // 다른 입력 창이 열린 것으로 표시된 동안에는 명령이 와도 두 번째 창을 띄우지 않는다.
+            state.file_prompt.set(true);
+            let nested = run_multi_column_prompt(&window, None, || {
+                state.run_hangul_menu_command(hwnd, MenuCommand::InsertMultiColumnBreak);
+            });
+            state.file_prompt.set(false);
+            assert_eq!(nested, None, "{ext}: no nested prompt");
+            assert_eq!(revision(), before);
+
+            // 확인: 입력한 단 수·간격으로 한 번 나누고 포커스가 돌아온다.
+            let seen = run_multi_column_prompt(&window, Some(w!("2, 1200")), ctrl_alt_enter);
+            assert_eq!(seen, Some([true; 4]), "{ext}");
+            assert_eq!(revision(), before + 1, "{ext}: one multi-column break");
+            assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns after applying");
+            assert!(!state.file_prompt.get(), "{ext}");
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.region_columns_at(saved, BODY), Ok((1, PageLength(0))), "{ext}");
+            assert_eq!(reader.region_columns_at(saved, Paragraph { index: 1, ..BODY }), Ok((2, PageLength(1200))), "{ext}");
+            println!("{ext}: the multi-column prompt was an owned modal, refused nesting and returned focus");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n023_keyboard_quick_menu_anchors_at_the_caret_with_one_device_scale_in_a_narrow_hwnd() {
+    use super::super::{TEST_WINDOW_DPI, window_quick_menu::quick_anchor_in_test};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED};
+
+    on_test_desktop("N023QuickMenuAnchor", |_| {
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("anchor.{ext}"));
+            let bytes = body_source(format);
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            if state.tsf.borrow().is_none() {
+                state.attach_tsf(hwnd);
+            }
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나".len() });
+            state.view.set(crate::page::View::fit());
+            let before = state.preview.borrow().document_version();
+            for (dpi, width) in [(96, 1100), (144, 690), (192, 600), (96, 1100)] {
+                let frame = RECT { left: 24, top: 36, right: 24 + width, bottom: 836 };
+                TEST_WINDOW_DPI.set(Some((hwnd, dpi)));
+                unsafe {
+                    SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dpi | dpi << 16) as usize)),
+                        Some(LPARAM(&frame as *const RECT as isize)));
+                }
+                let mut measured = RECT::default();
+                unsafe { GetWindowRect(hwnd, &mut measured).unwrap() };
+                assert_eq!(measured.right - measured.left, width, "{ext} {dpi} DPI");
+                window.draw_initial_frame().unwrap();
+                let (viewport, carets) = state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+                let viewport = viewport.expect("the TSF viewport is published");
+                let [caret] = carets.as_slice() else { panic!("{ext}: expected one caret at {dpi} DPI, got {}", carets.len()) };
+                assert!(!caret.clipped, "{ext} {dpi} DPI {width}px");
+
+                // Shift+F10·메뉴 키와 같은 키보드 문맥 메뉴. 시험 빌드는 메뉴를 띄우지 않고 기준점만 남긴다.
+                assert!(state.quick_context_menu(hwnd, WPARAM(hwnd.0 as usize), LPARAM(-1)), "{ext} {dpi} DPI");
+                let (owner, anchor) = quick_anchor_in_test().expect("the keyboard quick menu was not anchored");
+                assert_eq!(owner, hwnd);
+                // 메뉴는 캐럿 아래 끝에 붙는다. 배율을 두 번 곱하면 좁은 창에서 크게 어긋난다.
+                assert!((anchor.x - caret.screen.left).abs() <= 1 && (anchor.y - caret.screen.bottom).abs() <= 2,
+                    "{ext} {dpi} DPI {width}px: anchor {anchor:?}, caret {:?}", caret.screen);
+                assert!(anchor.x >= viewport.left && anchor.x < viewport.right
+                    && anchor.y >= viewport.top && anchor.y <= viewport.bottom,
+                    "{ext} {dpi} DPI: anchor {anchor:?} outside the document viewport {viewport:?}");
+                println!("{ext}: DPI {dpi}, width {width}px, quick menu anchor {anchor:?}, caret {:?}", caret.screen);
+            }
+            TEST_WINDOW_DPI.take();
+            assert_eq!(state.preview.borrow().document_version(), before, "{ext}: opening the menu changes nothing");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    });
+}
+
+/// 2×2 표의 첫 칸에 글자가 있는 문서. 정렬 대상 셀 문단을 함께 돌려준다.
+fn cell_alignment_source(format: DocumentFormat) -> (Vec<u8>, CellParagraph) {
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let created = seed.insert_table_with_width(
+        blank, TextPosition { paragraph: BODY, byte: 0 }, 2, 2, PageLength(24003),
+    ).unwrap();
+    let cell = CellParagraph { table: created.table, row: 0, column: 0, paragraph: 0 };
+    let version = seed.replace_cell_text(ReplaceCellText {
+        version: created.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: CELL_TEXT,
+    }).unwrap().version;
+    (seed.encode_document(version, format).unwrap(), cell)
+}
+
+const CELL_TEXT: &str = "셀🙂글";
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_alignment_keys_align_the_focused_cell_paragraph_in_both_formats() {
+    on_test_desktop("N021CellAlign", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in FORMATS {
+            let (bytes, cell) = cell_alignment_source(format);
+            let neighbor = CellParagraph { column: 1, ..cell };
+            let path = scratch.path().join(format!("cell-align.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            let (reader, original) = reopen(&path);
+            let initial = reader.cell_alignment(original, cell).unwrap();
+            let neighbor_initial = reader.cell_alignment(original, neighbor).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            click_table_cell(&window, 0, 0, false);
+            assert!(state.preview.borrow().cell_has_focus(), "{ext}: the caret is in the first cell");
+            let version = || state.preview.borrow().document_version();
+            let start = version();
+
+            // N019: 같은 셀 상태에서 빠른 메뉴와 도구 상자는 셀에서 되는 정렬만 켠다.
+            let sender = WPARAM(hwnd.0 as usize);
+            assert!(state.quick_context_menu(hwnd, sender, LPARAM(-1)), "{ext}");
+            let quick = quick_states_in_test();
+            let enabled = |command| quick.iter().find(|(item, _)| *item == command).map(|(_, enabled)| *enabled);
+            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
+                assert_eq!(enabled(command), Some(true), "{ext}: {command:?} in the cell quick menu");
+            }
+            assert_eq!(enabled(MenuCommand::ParagraphJustify), None, "{ext}: the cell quick menu has no justify item");
+            assert_eq!(
+                state.command_states(&[MenuCommand::ParagraphCenter, MenuCommand::ParagraphJustify]),
+                Some(vec![true, false]), "{ext}: toolbar buttons follow the same cell state",
+            );
+            assert_eq!(version(), start, "{ext}: reading the states changes nothing");
+
+            // 가운데 정렬은 셀 편집 한 번이다. 이미 가운데면 바꾸지 않는다.
+            let center = u64::from(initial != ParagraphAlignment::Center);
+            press(&window, VK_C.0, (true, false, true));
+            assert_eq!(version().revision, start.revision + center, "{ext}: Ctrl+Shift+C");
+            press(&window, VK_C.0, (true, false, true));
+            assert_eq!(version().revision, start.revision + center, "{ext}: the same alignment is unchanged");
+            press(&window, VK_L.0, (true, false, true));
+            let left = version();
+            assert_eq!(left.revision, start.revision + center + 1, "{ext}: Ctrl+Shift+L");
+            // 셀에서는 배분 정렬을 받지 않는다.
+            press(&window, VK_T.0, (true, false, true));
+            assert_eq!(version(), left, "{ext}: distributed alignment is refused in a cell");
+            assert!(state.preview.borrow().cell_has_focus(), "{ext}: the caret stays in the cell");
+            // 빠른 메뉴로 고른 오른쪽 정렬도 같은 처리기로 한 번 적용한다.
+            choose_quick_item_in_test(MenuCommand::ParagraphRight);
+            assert!(state.quick_context_menu(hwnd, sender, LPARAM(-1)), "{ext}");
+            assert_eq!(version().revision, left.revision + 1, "{ext}: quick menu right alignment");
+
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.cell_alignment(saved, cell), Ok(ParagraphAlignment::Right), "{ext}");
+            assert_eq!(reader.cell_alignment(saved, neighbor), Ok(neighbor_initial), "{ext}: the neighbor keeps its alignment");
+            assert_eq!(reader.cell_paragraph(saved, cell), Ok(CELL_TEXT), "{ext}");
+
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            save(&window);
+            let (reader, undone) = reopen(&path);
+            assert_eq!(reader.cell_alignment(undone, cell), Ok(ParagraphAlignment::Left), "{ext}: one Undo per edit");
+            println!("{ext}: Ctrl+Shift+C/L and the quick menu aligned the focused cell paragraph once each; Ctrl+Shift+T was refused");
+        }
+    });
 }
 
 fn body_source(format: DocumentFormat) -> Vec<u8> {

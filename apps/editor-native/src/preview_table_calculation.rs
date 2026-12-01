@@ -80,25 +80,37 @@ fn number_format_label(format: &str) -> &'static str {
 
 impl StoredSumReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// Writes the approval text and places a unit at the formula when it changes, at the
+    /// stored value and at the HWP copy it is saved to.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let (formula, stored, calculated) = match &self.plan {
             StoredSumPlan::UpdateHwpx(approval) => (approval.expression(), approval.stored(), approval.calculated()),
             StoredSumPlan::SaveHwpCopy { approval, .. } => ("=SUM(A1:A2)", approval.stored(), approval.calculated()),
         };
         let location = format!("{}행 {}열", u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
+        let mut text = ReviewTextBuilder::default();
         if let Some(edit) = &self.formula_edit {
             let new_format = edit.proposal.as_ref().map_or("", |(_, format)| format.as_str());
-            return AgentReviewText {
-                before: format!("{location} · {} · {}\n{stored}", edit.expression, number_format_label(&edit.format)),
-                after: format!("{location} · {formula} · {}\n{calculated}", number_format_label(new_format)),
-                changed: 1,
-            };
+            let (old_formula, new_formula) = (format!("{} · {}", edit.expression, number_format_label(&edit.format)),
+                format!("{formula} · {}", number_format_label(new_format)));
+            text.both(&location).both(" · ")
+                .unit(StructureUnit::replace(StructureKind::TableCell, &format!("{location} · 저장 수식"), &old_formula, &new_formula))
+                .sides(&old_formula, &new_formula).both("\n");
+        } else {
+            text.both(&format!("{location} · {formula}\n"));
         }
-        let describe = |value| format!("{location} · {formula}\n{value}");
-        let mut after = describe(calculated);
-        if self.saves_hwp_copy() {
-            after.push_str("\n새 HWP 갱신 사본으로 저장합니다.");
+        text.unit(StructureUnit::replace(StructureKind::TableCell, &format!("{location} · 저장 계산값"), stored, calculated))
+            .sides(stored, calculated);
+        if self.formula_edit.is_none() && self.saves_hwp_copy() {
+            let copy = "새 HWP 갱신 사본으로 저장합니다.";
+            text.sides("", "\n").unit(StructureUnit::insert(StructureKind::Other, "", copy)).sides("", copy);
         }
-        AgentReviewText { before: describe(stored), after, changed: 1 }
+        text.finish()
     }
 
     pub(crate) fn saves_hwp_copy(&self) -> bool {
@@ -120,18 +132,7 @@ impl StoredSumReview {
 
     /// The stored SUM value of the cell, and the HWP copy it is saved to, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        // Each side of the approval text is the cell and formula, then the stored value.
-        let text = self.comparison();
-        let mut before = text.before.lines();
-        let mut after = text.after.lines().skip(1);
-        let location = before.next().unwrap_or_default().to_owned();
-        let mut units = vec![StructureUnit::replace(StructureKind::TableCell, &location,
-            before.next().unwrap_or_default(), after.next().unwrap_or_default())];
-        if self.saves_hwp_copy() {
-            units.push(StructureUnit::insert(StructureKind::Other, "", "새 HWP 갱신 사본으로 저장"));
-        }
-        units
+        self.structured().units
     }
 }
 

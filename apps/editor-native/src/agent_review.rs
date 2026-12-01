@@ -127,20 +127,36 @@ impl WindowAgentReview {
     /// Each target range of the body tool batch, for the structure list. `None` once the round
     /// is no longer under review.
     pub(crate) fn structure_units(&self) -> Option<Vec<crate::review_structure::StructureUnit>> {
-        use crate::review_structure::{StructureKind, StructureOperation, StructureUnit};
-        let previews = self.port.previews(&self.round).ok()?;
-        Some(previews.map(|edit| {
-            let range = edit.range;
-            let location = format!("본문 · 구역 {} · 문단 {} · 원본 UTF-8 {}–{}",
-                range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
-            let operation = match (edit.before, edit.after) {
-                (before, after) if before == after => StructureOperation::Unchanged,
-                ("", _) => StructureOperation::Insert,
-                (_, "") => StructureOperation::Delete,
-                _ => StructureOperation::Replace,
+        self.written_preview().ok().map(|(text, _)| text.units)
+    }
+
+    /// Writes the batch summary and one block per target range, placing a unit at each block.
+    /// Returns the text and the number of ranges whose text changes.
+    fn written_preview(&self) -> Result<(crate::review_structure::BuiltReviewText, usize), AgentToolPortError> {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureOperation, StructureUnit};
+        let previews: Vec<_> = self.port.previews(&self.round)?.collect();
+        let total = previews.len();
+        let changed = previews.iter().filter(|edit| edit.before != edit.after).count();
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("검토 대상 {total}개 · 변경 {changed}개 · 미변경 {}개\r\n\r\n", total - changed));
+        for (index, edit) in previews.iter().enumerate() {
+            if index > 0 {
+                text.both("\r\n\r\n");
+            }
+            let (operation, label) = match (edit.before, edit.after) {
+                (before, after) if before == after => (StructureOperation::Unchanged, "미변경"),
+                ("", _) => (StructureOperation::Insert, "삽입"),
+                (_, "") => (StructureOperation::Delete, "삭제"),
+                _ => (StructureOperation::Replace, "교체"),
             };
-            StructureUnit::new(StructureKind::Paragraph, operation, &location, edit.before, edit.after)
-        }).collect())
+            let range = edit.range;
+            let address = format!("본문 · 구역 {} · 문단 {} · 원본 UTF-8 {}–{}",
+                range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
+            text.unit(StructureUnit::new(StructureKind::Paragraph, operation, &address, edit.before, edit.after))
+                .both(&format!("{address} · {label} ({} → {}자)\r\n", edit.before.chars().count(), edit.after.chars().count()))
+                .sides(edit.before, edit.after);
+        }
+        Ok((text.finish(), changed))
     }
 }
 
@@ -944,37 +960,16 @@ impl WindowAgentReview {
     }
 
     fn preview_text(&mut self) -> Result<AgentReviewText, AgentToolPortError> {
-        let mut before = Vec::new();
-        let mut after = Vec::new();
         let previews = self.port.previews(&self.round)?;
-        let total = previews.len();
-        let mut changed = 0;
         let single = previews.len() == 1;
         for edit in previews {
             // A span review moves the caret only for the edit in its last paragraph.
             if single || (self.span && edit.range.paragraph == self.caret.paragraph) {
                 self.caret = TextPosition { paragraph: edit.range.paragraph, byte: edit.range.bytes.start + edit.after.len() };
             }
-            let operation = match (edit.before, edit.after) {
-                (before, after) if before == after => "미변경",
-                ("", _) => "삽입",
-                (_, "") => "삭제",
-                _ => "교체",
-            };
-            changed += usize::from(edit.before != edit.after);
-            let location = format!("본문 · 구역 {} · 문단 {} · 원본 UTF-8 {}–{} · {operation} ({} → {}자)",
-                edit.range.paragraph.section + 1, edit.range.paragraph.index + 1,
-                edit.range.bytes.start, edit.range.bytes.end,
-                edit.before.chars().count(), edit.after.chars().count());
-            before.push(format!("{location}\r\n{}", edit.before));
-            after.push(format!("{location}\r\n{}", edit.after));
         }
-        let summary = format!("검토 대상 {total}개 · 변경 {changed}개 · 미변경 {}개", total - changed);
-        Ok(AgentReviewText {
-            before: format!("{summary}\r\n\r\n{}", before.join("\r\n\r\n")),
-            after: format!("{summary}\r\n\r\n{}", after.join("\r\n\r\n")),
-            changed,
-        })
+        let (text, changed) = self.written_preview()?;
+        Ok(AgentReviewText { before: text.before, after: text.after, changed })
     }
 
     pub(crate) fn confirm(&mut self) -> Result<(), AgentToolPortError> {

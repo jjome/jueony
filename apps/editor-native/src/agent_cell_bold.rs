@@ -54,12 +54,12 @@ impl CellBoldReview {
             CellCharacterFormat::FontSize(size) => format!("글자 크기 {:.2} pt", f64::from(size) / 100.0),
             CellCharacterFormat::TextColor([red, green, blue]) => format!("글자색 #{red:02X}{green:02X}{blue:02X}"),
         };
-        let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, state(value));
-        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::TableCell,
-            &format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1), &state(original), &state(value))];
-        Ok((Self { owner, value, units }, AgentReviewText {
-            before: describe(original), after: describe(value), changed: 1,
-        }))
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
+        let location = format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1);
+        let (old, new) = (state(original), state(value));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::TableCell, &location, &old, &new),
+            &location, " · ", &old, &new);
+        Ok((Self { owner, value, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
 
     /// The cell character format the approval changes, for the structure list.

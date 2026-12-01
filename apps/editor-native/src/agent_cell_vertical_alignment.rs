@@ -38,17 +38,17 @@ impl CellVerticalAlignmentReview {
             }
             Ok(())
         })?;
-        let describe = |value| format!("{}행 {}열 · 셀 세로 정렬 · {}", cell.row + 1, cell.column + 1, value);
         let label = |value| match value {
             CellVerticalAlignment::Top => "위",
             CellVerticalAlignment::Center => "가운데",
             CellVerticalAlignment::Bottom => "아래",
         };
-        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::TableCell,
-            &format!("{}행 {}열 · 셀 세로 정렬", cell.row + 1, cell.column + 1), label(original), label(alignment))];
-        Ok((Self { owner, alignment, units }, AgentReviewText {
-            before: describe(label(original)), after: describe(label(alignment)), changed: 1,
-        }))
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
+        let location = format!("{}행 {}열 · 셀 세로 정렬", cell.row + 1, cell.column + 1);
+        let (old, new) = (label(original), label(alignment));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::TableCell, &location, old, new),
+            &location, " · ", old, new);
+        Ok((Self { owner, alignment, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
 
     /// The cell vertical alignment the approval changes, for the structure list.

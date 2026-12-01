@@ -38,23 +38,20 @@ impl CellFillReview {
             }
             Ok(())
         })?;
-        let describe = |value| format!("{}행 {}열 · 셀 배경 · {}", cell.row + 1, cell.column + 1, value);
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let label = |value: Option<[u8; 3]>| match value {
             None => "채우기 없음".to_string(),
             Some([r, g, b]) => format!("#{r:02X}{g:02X}{b:02X}"),
         };
-        let units = {
-            use crate::review_structure::{StructureKind, StructureUnit};
-            let location = format!("{}행 {}열 · 셀 배경", cell.row + 1, cell.column + 1);
-            vec![match (original, color) {
-                (None, Some(_)) => StructureUnit::insert(StructureKind::TableCell, &location, &label(color)),
-                (Some(_), None) => StructureUnit::delete(StructureKind::TableCell, &location, &label(original)),
-                _ => StructureUnit::replace(StructureKind::TableCell, &location, &label(original), &label(color)),
-            }]
+        let location = format!("{}행 {}열 · 셀 배경", cell.row + 1, cell.column + 1);
+        let (old, new) = (label(original), label(color));
+        let unit = match (original, color) {
+            (None, Some(_)) => StructureUnit::insert(StructureKind::TableCell, &location, &new),
+            (Some(_), None) => StructureUnit::delete(StructureKind::TableCell, &location, &old),
+            _ => StructureUnit::replace(StructureKind::TableCell, &location, &old, &new),
         };
-        Ok((Self { owner, color, units }, AgentReviewText {
-            before: describe(label(original)), after: describe(label(color)), changed: 1,
-        }))
+        let text = BuiltReviewText::one_line(unit, &location, " · ", &old, &new);
+        Ok((Self { owner, color, units: text.units }, AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
 
     /// The cell background the approval adds, changes or removes, for the structure list.

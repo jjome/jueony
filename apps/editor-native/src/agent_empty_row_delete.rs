@@ -98,33 +98,30 @@ impl EmptyRowDeleteReview {
         } else {
             format!("선택한 빈 행 삭제 ({}행)", u32::from(row) + 1)
         };
-        let units = {
-            use crate::review_structure::{StructureKind, StructureUnit};
-            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(row) + 1, u32::from(cell.column) + 1);
-            let label = match kind {
-                RowDeletion::FirstTitle => "첫 빈 제목 행",
-                RowDeletion::LastTitle => "마지막 빈 제목 행",
-                RowDeletion::RepeatedBody => "첫 본문 행",
-                RowDeletion::VerticalMerge => "가운데 빈 행",
-                RowDeletion::Empty => "빈 행",
-            };
-            let mut units = vec![StructureUnit::delete(StructureKind::Table, &location,
-                &format!("{label} ({}행)", u32::from(row) + 1))];
-            if let Some(options) = title_options {
-                units.push(StructureUnit::replace(StructureKind::Table, &location,
-                    &format!("반복 제목 {}행", options.header_rows), &format!("반복 제목 {}행", options.header_rows - 1)));
-            }
-            if let (Some((merged, _)), Some((remaining, _))) = (original_heights, proposed_heights) {
-                units.push(StructureUnit::replace(StructureKind::Table, "왼쪽 병합",
-                    &format!("1–3행 {merged} HWPUNIT"), &format!("1–2행 {remaining} HWPUNIT")));
-            }
-            units
+        // The text describes one deleted row with its title count or merge, so its units start it.
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(row) + 1, u32::from(cell.column) + 1);
+        let label = match kind {
+            RowDeletion::FirstTitle => "첫 빈 제목 행",
+            RowDeletion::LastTitle => "마지막 빈 제목 행",
+            RowDeletion::RepeatedBody => "첫 본문 행",
+            RowDeletion::VerticalMerge => "가운데 빈 행",
+            RowDeletion::Empty => "빈 행",
         };
-        let review = AgentReviewText {
-            before, after,
-            changed: 1,
-        };
-        Ok((Self { owner, cell, kind, units }, review))
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::delete(StructureKind::Table, &location, &format!("{label} ({}행)", u32::from(row) + 1)));
+        if let Some(options) = title_options {
+            text.unit(StructureUnit::replace(StructureKind::Table, &location,
+                &format!("반복 제목 {}행", options.header_rows), &format!("반복 제목 {}행", options.header_rows - 1)));
+        }
+        if let (Some((merged, _)), Some((remaining, _))) = (original_heights, proposed_heights) {
+            text.unit(StructureUnit::replace(StructureKind::Table, &format!("{location} · 왼쪽 병합"),
+                &format!("1–3행 {merged} HWPUNIT"), &format!("1–2행 {remaining} HWPUNIT")));
+        }
+        text.sides(&before, &after);
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        Ok((Self { owner, cell, kind, units: text.units }, review))
     }
 
     /// The deleted row and the title count or merge it shortens, for the structure list.

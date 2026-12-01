@@ -64,23 +64,17 @@ impl SimpleColumnReview {
             },
         };
         preflight_column(editor, selection, span_grid, verify_copy)?;
-        let mut after = format!("선택 열 바로 오른쪽에 빈 열 하나 삽입 ({}열)", u32::from(column) + 2);
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let inserted = format!("선택 열 바로 오른쪽에 빈 열 하나 삽입 ({}열)", u32::from(column) + 2);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::insert(StructureKind::Table, &location, &inserted)).sides(&location, &inserted);
         if span_grid {
-            after.push_str("\r\n병합 셀 구조 유지 · 삽입 위치를 지나는 가로 병합은 한 열 넓어짐");
+            text.sides("", "\r\n병합 셀 구조 유지 · 삽입 위치를 지나는 가로 병합은 한 열 넓어짐");
         }
-        let review = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after,
-            changed: 1,
-        };
-        let units = {
-            use crate::review_structure::{StructureKind, StructureUnit};
-            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-            let merge = if span_grid { " · 지나는 가로 병합 한 열 확장" } else { "" };
-            vec![StructureUnit::insert(StructureKind::Table, &location,
-                &format!("오른쪽에 빈 열 ({}열){merge}", u32::from(column) + 2))]
-        };
-        let review_token = Self { owner, column, merged_source, span_grid, units };
+        let text = text.finish();
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        let review_token = Self { owner, column, merged_source, span_grid, units: text.units };
         if review_token.merged_source.is_some() {
             review_token.verify(editor, selection)?;
         }

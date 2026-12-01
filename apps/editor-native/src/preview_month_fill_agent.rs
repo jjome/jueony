@@ -29,48 +29,54 @@ impl MonthFillTarget {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |values: Vec<&str>| {
-            let interval = match self.proposal.kind {
-                TableFillKind::Copies => "같은 값 복사".to_owned(),
-                TableFillKind::Dates(TableDateStep::Days(1)) => "하루".to_owned(),
-                TableFillKind::Dates(TableDateStep::Days(7)) => "한 주".to_owned(),
-                TableFillKind::Dates(TableDateStep::Years(1)) => "1년".to_owned(),
-                TableFillKind::Dates(TableDateStep::Months(1)) => "한 달".to_owned(),
-                TableFillKind::Dates(TableDateStep::Days(count)) => format!("{count:+}일"),
-                TableFillKind::Dates(TableDateStep::Months(count)) => format!("{count:+}개월"),
-                TableFillKind::Dates(TableDateStep::Years(count)) => format!("{count:+}년"),
-                _ => unreachable!("date review captures a date fill"),
-            };
-            let mut lines = vec![format!("간격 · {interval}")];
-            for (seed, value) in &self.seeds {
-                lines.push(format!("기준 셀 · {}행 {}열 · {value}",
-                    u32::from(seed.row) + 1, u32::from(seed.column) + 1));
-            }
-            for ((cell, _), value) in self.targets.iter().zip(values) {
-                lines.push(format!("{}행 {}열 · {}", u32::from(cell.row) + 1, u32::from(cell.column) + 1,
-                    if value.is_empty() { "(빈 셀)" } else { value }));
-            }
-            lines.join("\n")
-        };
-        AgentReviewText {
-            before: describe(self.targets.iter().map(|(_, before)| before.as_str()).collect()),
-            after: describe(self.proposal.values.iter().map(String::as_str).collect()),
-            changed: self.changed,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: self.changed }
     }
 
     /// Each filled cell whose value changes, for the structure list. Seed cells are context.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        self.targets.iter().zip(&self.proposal.values).filter(|((_, before), after)| before != *after)
-            .map(|((cell, before), after)| {
-                let location = format!("{}행 {}열", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-                if before.is_empty() {
-                    StructureUnit::insert(StructureKind::TableCell, &location, after)
+        self.structured().units
+    }
+
+    /// Writes the interval, the seed cells and one line per filled cell, and places a unit at
+    /// each filled cell whose value changes.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let interval = match self.proposal.kind {
+            TableFillKind::Copies => "같은 값 복사".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(1)) => "하루".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(7)) => "한 주".to_owned(),
+            TableFillKind::Dates(TableDateStep::Years(1)) => "1년".to_owned(),
+            TableFillKind::Dates(TableDateStep::Months(1)) => "한 달".to_owned(),
+            TableFillKind::Dates(TableDateStep::Days(count)) => format!("{count:+}일"),
+            TableFillKind::Dates(TableDateStep::Months(count)) => format!("{count:+}개월"),
+            TableFillKind::Dates(TableDateStep::Years(count)) => format!("{count:+}년"),
+            _ => unreachable!("date review captures a date fill"),
+        };
+        let shown = |value: &str| if value.is_empty() { "(빈 셀)".to_owned() } else { value.to_owned() };
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("간격 · {interval}"));
+        for (seed, value) in &self.seeds {
+            text.both(&format!("\n기준 셀 · {}행 {}열 · {value}", u32::from(seed.row) + 1, u32::from(seed.column) + 1));
+        }
+        for (index, (cell, before)) in self.targets.iter().enumerate() {
+            let location = format!("{}행 {}열", u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            let Some(after) = self.proposal.values.get(index) else {
+                // A target without a proposed value is shown on the before side only.
+                text.sides(&format!("\n{location} · {}", shown(before)), "");
+                continue;
+            };
+            text.both("\n");
+            if before != after {
+                text.unit(if before.is_empty() {
+                    StructureUnit::insert(StructureKind::TableCell, &location, &shown(after))
                 } else {
-                    StructureUnit::replace(StructureKind::TableCell, &location, before, after)
-                }
-            }).collect()
+                    StructureUnit::replace(StructureKind::TableCell, &location, &shown(before), &shown(after))
+                });
+            }
+            text.sides(&format!("{location} · {}", shown(before)), &format!("{location} · {}", shown(after)));
+        }
+        text.finish()
     }
 }
 

@@ -11,30 +11,33 @@ pub(crate) struct TableRowSplitReview {
 
 impl TableRowSplitReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = &self.target;
-        let place = format!("{}쪽 · {}구역 · 본문 {}문단의 표", target.page + 1,
-            target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
-        AgentReviewText {
-            before: format!("{place}\n2행 × 2열 표 1개"),
-            after: format!("{place}\n원래 {}행을 본문 {}문단의 뒤 표 1행으로 옮김\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개{}",
-                target.cell.row + 1, self.rear_anchor.index + 1, target.cell.row + 1,
-                if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" }),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The table that splits into two and the row the new rear table takes, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the moved row and at the split result.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let target = &self.target;
         let place = format!("{}쪽 · {}구역 · 본문 {}문단의 표", target.page + 1,
             target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
-        let merge = if self.upper_span.is_some() { " · 앞 표 가로 병합 유지" } else { "" };
-        vec![
-            StructureUnit::replace(StructureKind::Table, &place, "2행 × 2열 표 1개", &format!("1행 × 2열 표 2개{merge}")),
-            StructureUnit::insert(StructureKind::Table, &format!("본문 {}문단의 뒤 표", self.rear_anchor.index + 1),
-                &format!("원래 {}행 이동", target.cell.row + 1)),
-        ]
+        let row = target.cell.row + 1;
+        let rear = format!("본문 {}문단의 뒤 표", self.rear_anchor.index + 1);
+        let moved = format!("원래 {row}행을 {rear} 1행으로 옮김");
+        let split = format!("선택한 {row}행 위에서 나누어 1행 × 2열 표 2개{}",
+            if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" });
+        let mut text = ReviewTextBuilder::default();
+        text.both(&place).both("\n")
+            .unit(StructureUnit::insert(StructureKind::Table, &rear, &moved))
+            .sides("", &format!("{moved}\n"))
+            .unit(StructureUnit::replace(StructureKind::Table, &place, "2행 × 2열 표 1개", &split))
+            .sides("2행 × 2열 표 1개", &split);
+        text.finish()
     }
 }
 

@@ -336,6 +336,15 @@ pub(crate) struct BuiltReviewText {
     pub(crate) units: Vec<StructureUnit>,
 }
 
+impl BuiltReviewText {
+    /// `{location}{separator}{value}` on each side, with `unit` placed where the text starts.
+    pub(crate) fn one_line(unit: StructureUnit, location: &str, separator: &str, before: &str, after: &str) -> Self {
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(location).both(separator).sides(before, after);
+        text.finish()
+    }
+}
+
 impl ReviewTextBuilder {
     /// Appends the same text to both panes.
     pub(crate) fn both(&mut self, text: &str) -> &mut Self {

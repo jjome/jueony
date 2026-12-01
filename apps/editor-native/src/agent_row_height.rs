@@ -46,16 +46,14 @@ impl RowHeightReview {
             }
             Ok(())
         })?;
+        use crate::review_structure::{BuiltReviewText, StructureKind, StructureUnit};
         let location = format!("{}행 {}열에서 선택한 행 전체", cell.row + 1, cell.column + 1);
-        let review = AgentReviewText {
-            before: format!("{location} · 높이 {:.3} mm", f64::from(original.0) * 25.4 / 7200.0),
-            after: format!("{location} · 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0),
-            changed: 2,
-        };
         let millimetres = |length: PageLength| format!("높이 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
-        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::Table,
-            &location, &millimetres(original), &millimetres(height))];
-        Ok((Self { owner, height, width, units }, review))
+        let (old, new) = (millimetres(original), millimetres(height));
+        let text = BuiltReviewText::one_line(StructureUnit::replace(StructureKind::Table, &location, &old, &new),
+            &location, " · ", &old, &new);
+        let review = AgentReviewText { before: text.before, after: text.after, changed: 2 };
+        Ok((Self { owner, height, width, units: text.units }, review))
     }
 
     /// The height of the selected row, for the structure list.

@@ -143,14 +143,9 @@ impl SimpleCellTextTarget {
         if remaining + replacement.chars().count() > 4000 || selected == replacement {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let context = format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단",
-            u64::from(self.context.page) + 1, u32::from(self.range.paragraph.row) + 1,
-            u32::from(self.range.paragraph.column) + 1, self.range.paragraph.paragraph + 1);
-        let text = AgentReviewText {
-            before: format!("{context}\r\n{}", comparison_fragment(selected)),
-            after: format!("{context}\r\n{}", comparison_fragment(replacement)),
-            changed: 1,
-        };
+        let location = structure_units::plain_location(self.context.page, self.range.paragraph);
+        let written = structure_units::cell_text(&location, selected, replacement);
+        let text = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SimpleCellTextReview(self, replacement.clone()), text))
     }
 }
@@ -210,6 +205,11 @@ impl SimpleCellTextReview {
 }
 
 impl SplitPrimaryTarget {
+    /// The displayed page the target was sealed on. `verify` keeps it current.
+    pub(super) fn page(&self) -> u32 {
+        self.page
+    }
+
     pub(super) fn verify_writable_source(&self) -> Result<(), AgentEditError> {
         if let Some((path, _)) = &self.source {
             let metadata = std::fs::metadata(path).map_err(|_| AgentEditError::SourceUnavailable)?;
@@ -277,13 +277,8 @@ impl SplitPrimaryTarget {
             return Err(AgentEditError::InvalidRange);
         }
         self.verify(editor, version, page, cell, format)?;
-        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1,
-            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
-        let comparison = AgentReviewText {
-            before: format!("{location}\r\n{} 병합 셀", if self.vertical { "세로" } else { "가로" }),
-            after: format!("{location}\r\n기존 격자로 분할 · 주 셀에 문단 유지"),
-            changed: 1,
-        };
+        let written = structure_units::split_text(page, self.cell, self.vertical);
+        let comparison = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SplitPrimaryReview(self), comparison))
     }
 }
@@ -344,15 +339,10 @@ impl ReplacePrimaryTarget {
         if (self.original.is_empty() && updated.is_empty()) || updated.chars().count() > 4000 {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
-            u64::from(page) + 1, u32::from(self.paragraph.row) + 1, u32::from(self.paragraph.column) + 1,
-            self.paragraph.paragraph + 1, self.range.start, self.range.end);
+        let location = structure_units::primary_location(page, self.paragraph, &self.range);
         let changed = updated != self.original;
-        let comparison = AgentReviewText {
-            before: format!("{location}\r\n{}", comparison_fragment(selected)),
-            after: format!("{location}\r\n{}", comparison_fragment(replacement)),
-            changed: usize::from(changed),
-        };
+        let written = structure_units::cell_text(&location, selected, replacement);
+        let comparison = AgentReviewText { before: written.before, after: written.after, changed: usize::from(changed) };
         let review = ReplacePrimaryReview(self, updated);
         if changed {
             // Try the edit on a disposable copy, so a proposal that the existing merge cannot keep
@@ -489,37 +479,64 @@ impl SplitPrimaryReview {
 
     /// The merged cell that splits back into its grid, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
         let target = &self.0;
-        let location = format!("{}쪽 · {}행 {}열", u64::from(target.page) + 1,
-            u32::from(target.cell.row) + 1, u32::from(target.cell.column) + 1);
-        let merged = format!("{} 병합 셀", if target.vertical { "세로" } else { "가로" });
-        vec![StructureUnit::replace(StructureKind::TableCell, &location, &merged, "기존 격자로 분할")]
+        structure_units::split_text(target.page, target.cell, target.vertical).units
     }
 }
 
-/// Typed units of the merged primary and plain cell text approvals, for the structure list.
+/// Approval text of the merged primary and plain cell edits, written with its structure units.
 mod structure_units {
     use super::*;
-    use crate::review_structure::{StructureKind, StructureUnit};
+    use crate::review_structure::{BuiltReviewText, ReviewTextBuilder, StructureKind, StructureUnit};
 
-    fn text_unit(location: &str, before: &str, after: &str) -> StructureUnit {
-        match (before.is_empty(), after.is_empty()) {
-            (true, false) => StructureUnit::insert(StructureKind::TableCell, location, after),
-            (false, true) => StructureUnit::delete(StructureKind::TableCell, location, before),
-            _ => StructureUnit::replace(StructureKind::TableCell, location, before, after),
-        }
+    /// The split of a merged cell back into its grid.
+    pub(super) fn split_text(page: u32, cell: CellParagraph, vertical: bool) -> BuiltReviewText {
+        let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+        let merged = format!("{} 병합 셀", if vertical { "세로" } else { "가로" });
+        let split = "기존 격자로 분할 · 주 셀에 문단 유지";
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::TableCell, &location, &merged, split))
+            .both(&location).both("\r\n").sides(&merged, split);
+        text.finish()
+    }
+
+    /// A selected cell paragraph range and its replacement, each shown as a comparison fragment.
+    pub(super) fn cell_text(location: &str, selected: &str, replacement: &str) -> BuiltReviewText {
+        let (before, after) = (comparison_fragment(selected), comparison_fragment(replacement));
+        let unit = match (selected.is_empty(), replacement.is_empty()) {
+            (true, false) => StructureUnit::insert(StructureKind::TableCell, location, &after),
+            (false, true) => StructureUnit::delete(StructureKind::TableCell, location, &before),
+            _ => StructureUnit::replace(StructureKind::TableCell, location, &before, &after),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(location).both("\r\n").sides(&before, &after);
+        text.finish()
+    }
+
+    pub(super) fn primary_location(page: u32, paragraph: CellParagraph, range: &Range<usize>) -> String {
+        format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
+            u64::from(page) + 1, u32::from(paragraph.row) + 1, u32::from(paragraph.column) + 1,
+            paragraph.paragraph + 1, range.start, range.end)
+    }
+
+    pub(super) fn plain_location(page: u32, paragraph: CellParagraph) -> String {
+        format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단",
+            u64::from(page) + 1, u32::from(paragraph.row) + 1, u32::from(paragraph.column) + 1, paragraph.paragraph + 1)
     }
 
     impl ReplacePrimaryReview {
-        /// The merged primary cell paragraph before and after the replacement.
+        /// The replaced range of the merged primary cell paragraph.
         pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
             let target = &self.0;
-            let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
-                u64::from(target.context.page) + 1, u32::from(target.paragraph.row) + 1,
-                u32::from(target.paragraph.column) + 1, target.paragraph.paragraph + 1,
-                target.range.start, target.range.end);
-            vec![text_unit(&location, &target.original, &self.1)]
+            // The stored paragraph keeps the text outside the range, so the replacement is the rest.
+            let (selected, replacement) = if target.field_tail {
+                (target.original.as_str(), self.1.as_str())
+            } else {
+                let tail = target.original.len() - target.range.end;
+                (&target.original[target.range.clone()], &self.1[target.range.start..self.1.len() - tail])
+            };
+            let location = primary_location(target.context.page, target.paragraph, &target.range);
+            cell_text(&location, selected, replacement).units
         }
     }
 
@@ -527,11 +544,8 @@ mod structure_units {
         /// The selected text of a plain cell paragraph and its replacement.
         pub(crate) fn structure_units(&self) -> Vec<StructureUnit> {
             let target = &self.0;
-            let at = target.range.paragraph;
-            let location = format!("{}쪽 · {}행 {}열 · 일반 셀 {}번째 문단", u64::from(target.context.page) + 1,
-                u32::from(at.row) + 1, u32::from(at.column) + 1, at.paragraph + 1);
             let selected = target.original.get(target.range.bytes.clone()).unwrap_or_default();
-            vec![text_unit(&location, selected, &self.1)]
+            cell_text(&plain_location(target.context.page, target.range.paragraph), selected, &self.1).units
         }
     }
 }

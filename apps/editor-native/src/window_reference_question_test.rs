@@ -5,6 +5,7 @@
 use super::*;
 use super::window_institution_policy_test::set_institutional_policy_fixture;
 use crate::file_dialog::TEMPORARY_REFERENCE_REQUEST;
+use crate::window::window_tabs_test::fail_on_modal_hook_failure;
 use jueony_editor_native::{
     TextPosition,
     model_runtime::{ApiKey, ModelSelection, OPENAI_BOOKMARK_MODEL, ProviderId},
@@ -126,6 +127,7 @@ fn ask(window: &Window, source: &Path, responses: Vec<(&'static str, Vec<u8>)>, 
     with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || {
         menu(owner, MenuCommand::ModelReferenceQuestion);
     });
+    fail_on_modal_hook_failure();
     let mut inputs = Vec::new();
     if let Some((wire, server)) = server {
         for round in 0..rounds {
@@ -140,6 +142,7 @@ fn ask(window: &Window, source: &Path, responses: Vec<(&'static str, Vec<u8>)>, 
         server.join().unwrap();
     }
     unsafe { let _ = KillTimer(Some(owner), timer); }
+    fail_on_modal_hook_failure();
     OPENAI_WIRE.take();
     assert!(TEMPORARY_REFERENCE_REQUEST.take().is_none(), "the picker took the reference file");
     assert!(!state.model_session.has_request(), "{}", notice(window));

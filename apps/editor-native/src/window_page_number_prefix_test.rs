@@ -294,7 +294,10 @@ fn n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners() 
                 for (message, key, modifiers, flags) in [
                     (WM_KEYDOWN, VK_ESCAPE.0, 0, 0),
                     (WM_KEYDOWN, VK_P.0, SHIFT, 0),
-                    (WM_SYSKEYDOWN, VK_P.0, ALT, 0),
+                    // Alt+P has opened native printing since 64b6563e7, and the prefix lets a
+                    // system key through after cancelling itself. Like Ctrl+P below, a repeated
+                    // Alt+P still cancels the prefix but never opens the modal print dialog.
+                    (WM_SYSKEYDOWN, VK_P.0, ALT, REPEAT),
                     // A repeated Print shortcut exercises prefix routing without opening a printer.
                     (WM_KEYDOWN, VK_P.0, CTRL, REPEAT),
                 ] {

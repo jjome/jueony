@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn n036_bm25_ranks_rarer_and_repeated_words_first_and_drops_unrelated_passages() {
+    fn n036_bm25_ranks_more_and_repeated_query_words_first_and_drops_unrelated_passages() {
         let passages = ["승강기 점검 주기는 6개월이다.", "보일러 점검 주기는 1년이다.", "보일러 보일러 교체 예산", "예비 필터 보관 온도"];
         let ranked = bm25(&passages, "보일러 점검");
         let order: Vec<usize> = ranked.iter().map(|(id, _)| *id).collect();

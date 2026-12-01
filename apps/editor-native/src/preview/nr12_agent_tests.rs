@@ -207,8 +207,12 @@ fn g045_agent_cell_padding_sets_four_sides_and_returns_to_the_table_default() {
         let saved = reader.open_document(&preview.editor.encode_document(preview.version, DocumentFormat::Hwpx).unwrap()).unwrap();
         let saved_table = reader.tables(saved, table.anchor).unwrap()[0];
         assert!(!reader.table_cell_padding(saved, CellParagraph { table: saved_table, ..cell }).unwrap().custom);
+        // Undo restores the four sides as a new revision of the same document.
+        let reset_version = preview.version;
         preview.restore_history(false);
-        assert_eq!(preview.version, explicit, "one undo");
+        assert_eq!(preview.version.revision, reset_version.revision + 1, "one undo");
+        let restored = preview.editor.table_cell_padding(preview.version, cell).unwrap();
+        assert!(restored.custom && restored.stored == units, "one undo returns the four sides");
 
         // A change after the capture is refused and the document keeps it.
         click(&mut preview, table, 0, 1);
@@ -251,8 +255,10 @@ fn n007_agent_rows_and_columns_beside_a_merged_title_are_reviewed_on_a_copy_and_
         let changed = change_document(&mut preview, at(2, 2));
         assert_eq!(preview.apply_agent_simple_row(prepared), Err(DocumentError::StaleVersion), "{format:?}: stale row");
         assert_eq!(preview.version, changed, "{format:?}");
+        // Undo takes the change back as a new revision.
         preview.restore_history(false);
-        assert_eq!(preview.version, original, "{format:?}");
+        assert_eq!(preview.version.revision, changed.revision + 1, "{format:?}");
+        assert_eq!(text(&preview, table, 2, 2), "", "{format:?}");
 
         click(&mut preview, table, 1, 1);
         let prepared = preview.prepare_agent_simple_row(tab, RowInsertion::BelowSelection)
@@ -298,11 +304,16 @@ fn n007_agent_rows_and_columns_beside_a_merged_title_are_reviewed_on_a_copy_and_
         assert_eq!(preview.apply_agent_empty_column_delete(prepared), Ok(true), "{format:?}: empty column");
         assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
 
-        // Each apply was one history entry: four undos return to the opened file.
+        // Each apply was one history entry: four undos return to the opened content, each as a
+        // new revision.
+        let applied = preview.version;
         for _ in 0..4 {
             preview.restore_history(false);
         }
-        assert_eq!(preview.version, original, "{format:?}: four undos");
+        assert_eq!(preview.version.revision, applied.revision + 4, "{format:?}: four undos");
+        assert_eq!(text(&preview, table, 1, 1), "나", "{format:?}");
+        assert_eq!(text(&preview, table, 2, 1), "라", "{format:?}");
+        assert_eq!(text(&preview, table, 2, 2), "", "{format:?}");
         assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
     }
 }
@@ -349,8 +360,12 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "refresh");
     assert_eq!(preview.version.revision, original.revision + 1);
     assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "42.00"));
+    // Undo restores the stored value as a new revision; the edit below starts from there.
+    let refreshed = preview.version;
     preview.restore_history(false);
-    assert_eq!(preview.version, original, "one undo");
+    assert_eq!(preview.version.revision, refreshed.revision + 1, "one undo");
+    assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
+    let original = preview.version;
 
     // The model proposes a new expression and number format for the same stored formula.
     click(&mut preview, table, 0, 1);
@@ -373,8 +388,9 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "edit");
     assert_eq!(preview.version.revision, original.revision + 1);
     assert_eq!(parts(&preview), expect("=AVERAGE(A1:A2)", "%.1f", "21.0"));
+    let edited = preview.version;
     preview.restore_history(false);
-    assert_eq!(preview.version, original, "one undo");
+    assert_eq!(preview.version.revision, edited.revision + 1, "one undo");
     assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
 
     // A change after the capture refuses the approval and keeps the document.
@@ -430,10 +446,15 @@ fn n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_
         assert_eq!(text(&preview, table, 2, 1), "2024.02.29", "{format:?}");
         assert_eq!(text(&preview, table, 2, 2), "2024.03.31", "{format:?}");
         assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
+        // Each undo restores the content before one fill, as a new revision.
+        let dated = preview.version;
         preview.restore_history(false);
-        assert_eq!(preview.version, copied, "{format:?}: one undo");
+        assert_eq!(preview.version.revision, dated.revision + 1, "{format:?}: one undo");
+        assert_eq!(text(&preview, table, 2, 1), "", "{format:?}: the month fill is undone");
+        assert_eq!(text(&preview, table, 1, 1), "보류", "{format:?}: the copy fill stays");
         preview.restore_history(false);
-        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert_eq!(preview.version.revision, dated.revision + 2, "{format:?}: one undo");
+        assert_eq!(text(&preview, table, 1, 1), "", "{format:?}: the copy fill is undone");
 
         // A change after the capture is refused and kept.
         select_row(&mut preview, 1);
@@ -472,9 +493,11 @@ fn g043_agent_consecutive_title_rows_are_assigned_with_repeat_on_a_copy_and_appl
             .unwrap_or_else(|error| panic!("{format:?} title apply: {error}"));
         assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
         assert!(preview.editor.table_pagination(preview.version, table).unwrap() == titles, "{format:?}");
+        // Undo restores the untitled table as a new revision; the old version is no longer readable.
+        let titled = preview.version;
         preview.restore_history(false);
-        assert_eq!(preview.version, original, "{format:?}: one undo");
-        assert!(preview.editor.table_pagination(original, table).unwrap() == untitled, "{format:?}");
+        assert_eq!(preview.version.revision, titled.revision + 1, "{format:?}: one undo");
+        assert!(preview.editor.table_pagination(preview.version, table).unwrap() == untitled, "{format:?}");
 
         // A change after the capture is refused before anything is written.
         click(&mut preview, table, 0, 0);
@@ -536,8 +559,9 @@ fn g051_agent_rectangle_merge_is_reviewed_on_a_copy_and_applied_once_in_both_for
         assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
         assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}: one merged cell");
         assert!(preview.page().unwrap().text.iter().any(|run| run.text == "후속 본문"), "{format:?}: the body stays");
+        let merged = preview.version;
         preview.restore_history(false);
-        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert_eq!(preview.version.revision, merged.revision + 1, "{format:?}: one undo");
         assert!(merged_origins(&preview, table).is_empty(), "{format:?}");
 
         // A change after the capture is refused.
@@ -594,8 +618,10 @@ fn g052_agent_merge_keeps_another_table_with_words_of_the_same_length_in_both_fo
         assert_eq!(other_cells(&preview), cells, "{format:?}: the other table keeps its words");
         assert_eq!(other_regions(&preview), regions, "{format:?}: the other table keeps its cells");
         assert!(merged_origins(&preview, other).is_empty(), "{format:?}: the other table stays unmerged");
+        let merged = preview.version;
         preview.restore_history(false);
-        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert_eq!(preview.version.revision, merged.revision + 1, "{format:?}: one undo");
+        assert!(merged_origins(&preview, table).is_empty(), "{format:?}: one undo unmerges");
 
         // The other table takes a word of the same length after the capture: refused.
         select_rectangle(&mut preview, table);

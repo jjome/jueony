@@ -71,6 +71,7 @@ pub(crate) enum ModelOutput {
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiPositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
     OpenAiNestedCellText(crate::preview::nested_table_read::NestedCellTextReview),
+    OpenAiNestedSpan(crate::preview::nested_table_read::NestedSpanReview),
     OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
     OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
@@ -167,6 +168,8 @@ pub(crate) enum OpenAiEditRequest {
     PositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
     /// N006: a one-line nested cell replacement typed locally and proven on a copy; the model confirms slot 0.
     NestedCellText(crate::preview::nested_table_read::NestedCellTextReview),
+    /// G132: a nested merge or split sealed and proven on a copy; the model confirms slot 0.
+    NestedSpan(crate::preview::nested_table_read::NestedSpanReview),
     TableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
@@ -244,6 +247,7 @@ impl OpenAiEditRequest {
                 jueony_editor_native::NestedCaptionDirection::Right => OpenAiResponses::NESTED_RIGHT_CAPTION_PROMPT,
             },
             Self::NestedCellText(_) => OpenAiResponses::NESTED_CELL_TEXT_PROMPT,
+            Self::NestedSpan(review) => OpenAiResponses::nested_span_wire(review.splits()).0,
             Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
             Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
@@ -510,6 +514,11 @@ impl ModelJob {
                 },
                 OpenAiEditRequest::NestedCellText(review) => provider.generate_nested_cell_text(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiNestedCellText(review)),
+                OpenAiEditRequest::NestedSpan(review) => {
+                    let split = review.splits();
+                    provider.generate_nested_span(request, &key, cancellation, REQUEST_TIMEOUT, split)
+                        .map(|()| ModelOutput::OpenAiNestedSpan(review))
+                }
                 OpenAiEditRequest::TableRowSplit(review) => provider.generate_table_row_split(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiTableRowSplit(review)),
                 OpenAiEditRequest::SectionColumns(target) => provider.generate_section_columns(request, &key, cancellation, REQUEST_TIMEOUT)

@@ -254,6 +254,18 @@ impl ModelSession {
         })
     }
 
+    /// G132: stages the confirmed nested merge or split after rechecking it.
+    pub(crate) fn prepare_nested_span(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        review: crate::preview::nested_table_read::NestedSpanReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_nested_span(scope, &review).map_err(|error| error.to_string())?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::NestedSpan(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_table_row_split(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         review: crate::preview::table_cell_size::TableRowSplitReview,
@@ -796,6 +808,9 @@ impl ModelSession {
             }),
             PendingDocumentEdit::NestedCellText(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_nested_cell_text(scope, review).map_err(|error| error.to_string())
+            }),
+            PendingDocumentEdit::NestedSpan(review) => next_style_scope().and_then(|scope| {
+                preview.apply_agent_nested_span(scope, review).map_err(|error| error.to_string())
             }),
             PendingDocumentEdit::TableRowSplit(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_table_row_split(scope, review).map_err(|error| error.to_string())

@@ -198,7 +198,8 @@ fn empty_final_section_returns_to_the_previous_last_paragraph() {
 
 /// G064: with an empty middle section removed, the saved file reads back with two sections that
 /// keep their papers and pages, the joined boundary is ordinary body text again, and a later
-/// paste there and another save keep the surviving sections intact.
+/// paste of text and a PNG asset there and another save keep the surviving sections intact.
+#[cfg(windows)]
 #[test]
 fn g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_boundary_in_both_formats() {
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
@@ -216,6 +217,7 @@ fn g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_bo
     }).unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
     let scratch = tempfile::tempdir().unwrap();
+    let png = pasted_png();
     let mut editor = open();
     for (wire, format, extension) in [
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
@@ -249,6 +251,8 @@ fn g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_bo
         assert!(!editor.can_remove_empty_section(reopened, at), "{format:?}: the joined section holds text");
 
         let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let asset_at = TextPosition { byte: "붙임뒤".len(), ..at };
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g064-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
@@ -260,12 +264,15 @@ fn g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_bo
         let after = editor.page_layout(again, 0..2).unwrap();
         assert_eq!(after.total_pages, 2, "{format:?}");
         assert_eq!(after.pages[0], before.pages[0], "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
 }
 
 /// G064: with an empty final section removed, the saved file reads back with one section whose
-/// last paragraph takes the caret, and a paste there and another save leave no second section.
+/// last paragraph takes the caret, and a paste of text and a PNG asset there and another save
+/// leave no second section.
+#[cfg(windows)]
 #[test]
 fn g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in_both_formats() {
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
@@ -283,6 +290,7 @@ fn g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in
     let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
     let end = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: "끝🙂".len() };
     let scratch = tempfile::tempdir().unwrap();
+    let png = pasted_png();
     let mut editor = open();
     for (wire, format, extension) in [
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
@@ -309,6 +317,8 @@ fn g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in
         assert_eq!(pages.pages, layout.pages[..2], "{format:?}");
 
         let pasted = editor.paste_body(reopened, end, end, "추가").unwrap().version;
+        let asset_at = TextPosition { byte: "끝🙂추가".len(), ..end };
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g064-final-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
@@ -318,6 +328,31 @@ fn g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in
         let after = editor.page_layout(again, 0..2).unwrap();
         assert_eq!(after.total_pages, 2, "{format:?}");
         assert_eq!(after.pages[0], layout.pages[0], "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
+}
+
+/// A 2×1 RGB PNG pasted into the body as an embedded asset.
+#[cfg(windows)]
+fn pasted_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Asserts that `page` draws the pasted PNG with its bytes and its 1800×1200 size.
+#[cfg(windows)]
+fn assert_pasted_png(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, page: u32, png: &[u8], label: &str,
+) {
+    let layout = editor.page_layout(version, page..page + 1).unwrap();
+    let picture = layout.pages[0].pictures.iter().find(|picture| picture.png == png)
+        .unwrap_or_else(|| panic!("{label}: page {page} draws the pasted PNG"));
+    let owner = picture.owner.unwrap_or_else(|| panic!("{label}: the pasted PNG has a body owner"));
+    assert_eq!(editor.inline_png_size(version, owner), Ok((PageLength(1800), PageLength(1200))), "{label}");
 }

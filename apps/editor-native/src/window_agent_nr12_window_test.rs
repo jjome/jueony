@@ -281,3 +281,48 @@ fn exercise_n009() {
     }
     FIXTURE.take();
 }
+
+#[test]
+fn n010_agent_window_copy_and_month_fills_beside_a_merged_title_in_both_formats() {
+    window_tabs_test::on_worker_desktop("n010_agent_window_copy_and_month_fills_beside_a_merged_title_in_both_formats", exercise_n010);
+}
+
+fn exercise_n010() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F5, VK_RIGHT};
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N010 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    // Row 0 is one title over three columns; rows 1 and 2 start with their seeds.
+    let texts = [(0, 0, "일정표"), (1, 0, "보류"), (2, 0, "2024.01.31")];
+    let (author, seed, table) = authored_table((3, 3), PageLength(27_000), &texts, Some(((0, 0), (0, 2))));
+    let owner = window.hwnd;
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("n010.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        // A body row from its seed to its last cell, chosen with F5 and the arrow keys.
+        let select_row = |row| {
+            window_tabs_test::click_table_cell(&window, row, 0, false);
+            for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+                window_tabs_test::shortcut(&window.state, owner, key.0, false, false);
+            }
+        };
+        let words = |row, column| cell_words(&window, table, row, column);
+
+        step(&window, &policy, source, "fill_table_copies", OpenAiResponses::COPY_FILL_PROMPT, json!({"slot":0}),
+            || select_row(1), || menu(owner, MenuCommand::ModelCopyFill), |_| {
+                assert_eq!((words(1, 1), words(1, 2)), ("보류".to_owned(), "보류".to_owned()), "{ext}: the same value");
+                assert_eq!(words(2, 1), "", "{ext}: the next row stays");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}: the title stays one cell");
+            });
+        step(&window, &policy, source, "fill_month_dates", OpenAiResponses::MONTH_FILL_PROMPT, json!({"slot":0}),
+            || select_row(2), || menu(owner, MenuCommand::ModelMonthFill), |_| {
+                assert_eq!((words(2, 1), words(2, 2)), ("2024.02.29".to_owned(), "2024.03.31".to_owned()), "{ext}: one month apart");
+                assert_eq!(words(1, 1), "", "{ext}: the row above stays");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}: the title stays one cell");
+            });
+        assert_eq!((words(1, 1), words(2, 1)), (String::new(), String::new()), "{ext}: both undone");
+    }
+    FIXTURE.take();
+}

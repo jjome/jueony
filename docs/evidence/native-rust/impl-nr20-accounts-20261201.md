@@ -291,3 +291,7 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 
 - 승인 한 번이 리비전 하나인지(`before.revision + 1`), 엄격 도구 `enum` 순서가 프로필 항목 순서와 같은지는 엔진과 어댑터 결과에 달려 있다.
 - 실행: `cargo test -p jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored style_transfer_agent_test`와 `n011_n013_agent_transfer_replies_route_without_the_agent_loop_slot`.
+
+## 7차: N036 Agent 연결 (통합 `61036948c` 합친 뒤)
+
+BM25·hybrid 순위를 참고 자료 Agent의 `search` 모드(`bm25`, `hybrid`)로 연결했다. 내용과 시험 이름, 실제 임베딩 모델·실계정이 필요한 후속은 [nr-22-n036-agent-ranking-tool.md](nr-22-n036-agent-ranking-tool.md)에 적었다. 커밋 `b31b7d036`(제품·단위 시험), `a13d3beb9`(통합 시험·영향 지도), `227d71872`(OpenAI 루프백). 빌드·시험은 실행하지 않았다.

@@ -73,6 +73,9 @@ pub mod temporary_references;
 // N033·G084·G126: the model asks attached references for evidence through a local tool port.
 #[cfg(windows)]
 pub mod reference_agent;
+// N036: BM25 and hybrid passage ranking that the reference tool offers the model.
+#[cfg(windows)]
+pub mod reference_ranking;
 #[cfg(windows)]
 pub mod docx_copy;
 #[cfg(windows)]

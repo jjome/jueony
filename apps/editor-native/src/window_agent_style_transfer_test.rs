@@ -173,3 +173,89 @@ fn n011_agent_window_style_import_declines_once_applies_once_and_undoes_in_both_
         close_transfer_window();
     });
 }
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn n013_agent_window_gallery_import_declines_once_applies_once_and_undoes_in_both_formats() {
+    use crate::agent_review::gallery_import::tests::{ENTRIES, write_gallery_profile};
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+    on_test_desktop("N013AgentWindow", |_| {
+        let (window, scratch) = transfer_window();
+        let owner = window.hwnd;
+        let state = &window.state;
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, String::new);
+        // The window's profile holds the active workspace the gallery profile is previewed against.
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        state.load_view_profile(profile);
+        let styles = || state.preview.borrow().stored_body_styles().unwrap().1;
+        let version = || state.preview.borrow().document_version();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let folder = scratch.path().join(ext);
+            std::fs::create_dir(&folder).unwrap();
+            let gallery = write_gallery_profile(&folder, format);
+            let gallery_bytes = std::fs::read(&gallery).unwrap();
+            let mut seed = jueony_editor_native::open();
+            let blank = seed.create_document().unwrap();
+            let typed = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: "기관 양식 대상🙂",
+            }).unwrap();
+            let bytes = seed.encode_document(typed, format).unwrap();
+            let target = folder.join(format!("target.{ext}"));
+            std::fs::write(&target, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(target.clone())));
+            let before = version();
+            let catalog = styles();
+
+            for (approve, (entry, style), (_, other)) in [(false, ENTRIES[0], ENTRIES[1]), (true, ENTRIES[1], ENTRIES[0])] {
+                let label = format!("{ext}/{}", if approve { "approve" } else { "decline" });
+                let reply = tool_reply("n013-window", "import_style_gallery_entry", json!({"entry": entry}));
+                let (port, wire, server) = openai_server(reply, false);
+                OPENAI_WIRE.set(Some(port));
+                crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((gallery.clone(), false)));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                    || menu(owner, MenuCommand::ModelGalleryImport));
+                assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_none(), "{label}: the profile picker was not opened");
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                server.join().unwrap();
+                // One strict call whose entries are the profile's; no document text or file name.
+                assert_eq!(payload["tool_choice"], json!({"type":"function","name":"import_style_gallery_entry"}), "{label}");
+                assert_eq!(payload["tools"][0]["strict"], json!(true), "{label}");
+                assert_eq!(payload["tools"][0]["parameters"]["properties"]["entry"]["enum"],
+                    json!(ENTRIES.map(|(id, _)| id)), "{label}");
+                let sent = payload.to_string();
+                assert!(!sent.contains("기관 양식 대상") && !sent.contains("target.") && !sent.contains("gallery.json"), "{label}: {sent}");
+
+                let [title, old, new] = review_turn(owner, state, approve, &label);
+                assert_eq!(title, "AI 본문 변경 확인", "{label}");
+                assert!(old.contains("합성 기관 · 합성 기관 보고서"), "{label}: {old}");
+                assert!(new.contains(&format!("새 문단 스타일 {style}")) && !new.contains(other), "{label}: {new}");
+                if !approve {
+                    assert_eq!(version(), before, "{label}: declined");
+                    assert_eq!(styles(), catalog, "{label}");
+                    continue;
+                }
+                assert_eq!(version().revision, before.revision + 1, "{label}: one edit");
+                let added = styles();
+                assert!(added.starts_with(&catalog), "{label}: {added:?}");
+                assert!(added.iter().any(|(_, name)| name == style), "{label}: {added:?}");
+                assert!(!added.iter().any(|(_, name)| name == other), "{label}: only the chosen entry");
+                let output = folder.join(format!("approved.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let saved = reader.open_file(output).unwrap();
+                assert!(reader.paragraph_style_declarations(saved).unwrap().iter().any(|(_, name)| name == style), "{label} saved");
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(styles(), catalog, "{label}: one Undo");
+            }
+            assert_eq!(std::fs::read(&target).unwrap(), bytes, "{ext}: the opened file is not rewritten");
+            assert_eq!(std::fs::read(&gallery).unwrap(), gallery_bytes, "{ext}: the profile is not rewritten");
+            println!("N013 {ext}: menu, profile picker, consent, strict call, review declined and approved, save, Undo");
+        }
+        close_transfer_window();
+    });
+}

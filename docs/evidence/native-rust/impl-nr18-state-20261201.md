@@ -569,3 +569,33 @@
 - 통합 `3093763fc`에서 감시가 미응답 상자 "이전 모델 키 가져오기"를 20초 뒤 닫았다(제목·클래스·스레드는 감시가 본 그대로라 운전자 검색 조건과 같다).
 - 원인으로 본 것: 운전자가 메뉴 명령 시작 시점부터 6초 기한을 세고 기한이 지나면 스스로 멈췄다. 메시지 상자는 모달 루프가 처음 한가해질 때에야 보이므로, 보호 파일 읽기(DPAPI)가 느리면 첫 타이머 틱이 아직 보이지 않는 상자를 지나 기한을 넘겨 멈출 수 있다. 상자 보유자는 창 자신이고(TaskDialog 아님), 제목도 정확히 같다.
 - 수정(`edc096f22`): 다른 자격증명 시험(`window_provider_credential_test.rs`의 저장 확인 운전자)처럼 기한 없이 상자가 생길 때까지 찾는다. 보이기 전 상자도 답한다. 기다림의 상한은 공용 감시(20초)가 맡는다.
+
+## 교차 검토(arch-facade 12-01 시험)
+
+통합 `0d1c87e2d`를 합친 뒤 읽기만으로 검토했다. 빌드·테스트는 실행하지 않았다. 대상은 arch-facade가 12-01에 추가한 시험 30개다.
+
+- **검토한 시험**
+  - R05 5개: `recovery_scope.rs` 2, `host_protected_conversion.rs` 1, `tests/r05_save_stages.rs` 2
+  - G035 3개, N044 4개: `tests/nr17_recovery_lifecycle.rs`, `src/auto_recovery_g035_test.rs`
+  - G090·G096·G105 각 1개, G097 2개: `tests/nr17_overlap_lifecycle.rs`
+  - N046 4개: `tests/n046_paragraph_direction_files.rs`
+  - G068–G070 Agent 시험 6개: `src/preview/g06x·g070_*_test.rs`, 공용 `agent_port_harness_test.rs`
+  - G068–G070 창 시험 3개: `window_agent_nr17_section_tabs_test.rs`, `window_agent_g070_rewrite_test.rs`
+- **확인한 항목**
+  - 메서드 이름·서명, 오류 변형, 고정 시료 구조, 호스트 간 `DocumentVersion` 비교, 데스크톱 도우미 클로저, 감시, 기능 게이트를 확인했다.
+  - 호스트나 재열기를 넘는 버전 비교는 없다. 창 시험의 데스크톱 클로저는 아무것도 붙잡지 않고, 세 시험 모두 공용 감시를 쓴다.
+  - 기능 게이트도 맞다. 창 시험은 `native-isolated-desktop-tests`와 `model-loopback-tests` 아래에 있다. 실패 렌더 주입(`FAIL_NEXT_SECTION_TABS_RENDER`)은 `all(test, native-isolated-desktop-tests)` 아래에 있다.
+- **고친 시험 1개(`f1d8505fe`)**
+  - 대상: `g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_both_formats`
+  - 원인: 승인 적용 전에 실행 취소·다시 실행 4회가 있다. 이 4회도 각각 새 리비전을 만든다(`Editing::restore`가 `version.next()`). 그래서 적용 리비전은 `version.revision + 1`이 아니라 `+5`이고, 단언이 실패한다.
+  - 수정: 제안 직전 버전과 비교하게 바꿨다.
+- **의심 제품 결함:** 없음.
+- **환경·실행 위험(시험 오류 아님)**
+  - 저장 거절 시험(r05 검증 저장, n044 공유 거부)은 임시 볼륨의 Transactional NTFS가 필요하다. 없으면 `AtomicSaveUnavailable`이 난다.
+  - n044 최신 초안 순서는 50 ms보다 세밀한 수정 시각이 필요하다(NTFS 충족).
+  - 자식 프로세스 시험은 표지 파일을 각 60초까지 기다린다.
+  - `g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_saves`는 읽기만으로 결론을 낼 수 없다. 비우기·나누기로 생긴 빈 문단 두 개를 포함한 문서에서 다음 세 가지가 실행 중 문서와 같은지는 기존 시험이 증명하지 않는다.
+    - 재열기·복구·새 프로세스의 쪽과 캐럿
+    - 재열기 후 HWP 재인코딩 바이트
+    - 두 빈 문단의 X 원점(나눈 문단의 다음 스타일 들여쓰기)
+  - 실패하면 공용 `lifecycle`의 재열기 비교(`observe(...) == live`, "reopened encoding")부터 본다.

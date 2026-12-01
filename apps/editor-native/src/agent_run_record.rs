@@ -67,6 +67,9 @@ pub enum RunEnd {
     EditRejected,
     /// The edit was committed but could not be confirmed by reading it back.
     Unverified,
+    /// G018: the model asked for a step the run does not support, or said the request needs one.
+    /// Nothing was proposed or changed.
+    Unsupported,
 }
 
 impl RunEnd {
@@ -92,6 +95,7 @@ impl RunEnd {
             Self::EditDeclined => "편집 제안을 승인하지 않아 AI 실행을 마쳤습니다.",
             Self::EditRejected => "편집 제안을 적용할 수 없어 AI 실행을 중단했습니다.",
             Self::Unverified => "편집을 적용했지만 결과를 확인하지 못해 AI 실행을 중단했습니다.",
+            Self::Unsupported => "AI 실행이 지원하지 않는 작업이어서 문서를 바꾸지 않고 중단했습니다.",
         }
     }
 }
@@ -126,6 +130,7 @@ impl AgentRunRecord {
             && (self.end == RunEnd::EditDeclined) == (self.edit == RunEdit::Declined)
             && (self.end == RunEnd::EditRejected) == (self.edit == RunEdit::Rejected)
             && (self.end == RunEnd::Unverified) == (self.edit == RunEdit::AppliedUnverified)
+            && (self.end != RunEnd::Unsupported || (self.edit == RunEdit::None && proposals == 0))
     }
 
     /// One line for the status bar or a chat activity entry.

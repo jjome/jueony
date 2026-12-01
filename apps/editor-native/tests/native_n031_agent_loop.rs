@@ -206,8 +206,9 @@ fn n031_agent_loop_closes_without_change_on_refusals_and_limits_in_both_formats(
             (vec![read(first, 1), read(first + 1, 1)], turns(2), true, RunEnd::TurnLimit, 0, 2),
             (vec![], RunLimits { input_characters: 10, ..RunLimits::DEFAULT }, true, RunEnd::InputLimit, 0, 0),
             (vec![Ok("가운데를 다듬었습니다.".into())], RunLimits::DEFAULT, true, RunEnd::InvalidResponse, 0, 1),
+            // G018: an action outside the protocol is a command the run cannot carry out.
             (vec![Ok(json!({ "action": "replace_body_text", "slot": 0, "replacement": "가" }).to_string())],
-                RunLimits::DEFAULT, true, RunEnd::InvalidResponse, 0, 1),
+                RunLimits::DEFAULT, true, RunEnd::Unsupported, 0, 1),
             (vec![Err(ModelFailure::Refused)], RunLimits::DEFAULT, true, RunEnd::Refused, 0, 1),
             (vec![Err(ModelFailure::TimedOut)], RunLimits::DEFAULT, true, RunEnd::RequestFailed, 0, 1),
             (vec![Err(ModelFailure::Cancelled)], RunLimits::DEFAULT, true, RunEnd::Cancelled, 0, 1),

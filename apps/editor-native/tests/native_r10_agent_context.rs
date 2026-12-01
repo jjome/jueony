@@ -145,7 +145,7 @@ fn r10_wire_accepts_one_exact_action_and_refuses_everything_else() {
     }).to_string()), Ok(AgentAction::Read { paragraph: SCOPE, start: 10, count: 4 }));
     let schema = step_tool_parameters();
     assert_eq!(schema["required"].as_array().unwrap().len(), schema["properties"].as_object().unwrap().len());
-    assert_eq!(schema["properties"]["action"]["enum"], json!(["list", "read", "propose_edit", "complete"]));
+    assert_eq!(schema["properties"]["action"]["enum"], json!(["list", "read", "propose_edit", "complete", "unsupported"]));
     assert_eq!(schema["additionalProperties"], json!(false));
     assert_eq!(AGENT_STEP_TOOL, "agent_step");
 
@@ -181,7 +181,7 @@ fn r10_wire_accepts_one_exact_action_and_refuses_everything_else() {
     assert_eq!(decode_action(&padded), Ok(AgentAction::Complete { answer: None }));
     padded.push(' ');
     assert_eq!(decode_action(&padded), Err(WireError::TooLarge));
-    println!("wire: four exact actions and the strict-tool null form; prose, fences, extra fields, foreign tools and unsafe text refused");
+    println!("wire: five exact actions and the strict-tool null form; prose, fences, extra fields, foreign tools and unsafe text refused");
 }
 
 #[test]

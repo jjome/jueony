@@ -837,3 +837,48 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 
 - 수용 기준 중 제품에서 빠진 부분은 찾지 못해 제품 코드는 바꾸지 않았다.
 - 한글 2024의 단축키·서식 결과와의 대조는 외부 환경 확인으로 남긴다.
+
+## N011·N013 · AI Agent 연결 (통합 `963dd78f1` 뒤)
+
+`docs/native-rust-migration.csv`에서 `native_agent`가 PLANNED이던 두 항목을 CONNECTED 항목과 같은 방식으로 연결했다. 모델은 N012와 같다(`window_character_style_agent.rs`, `agent_review/character_style_definition.rs`). 빌드·시험은 실행하지 않았다. CSV는 바꾸지 않았다.
+
+| ID | 메뉴 | 커밋 | 시험 |
+|---|---|---|---|
+| N011 스타일 가져오기 | 2141 `ModelStyleImport` "OpenAI 다른 문서의 문단 스타일 가져오기 제안…" | `72821ff75` | `n011_agent_call_parsing_refuses_unknown_missing_or_padded_fields`, `n011_agent_style_import_is_reviewed_preflighted_and_applied_once_in_both_formats`, `n011_agent_strict_reply_is_bound_to_the_source_style_list`, `n011_agent_strict_turn_through_an_injected_port_imports_once_in_both_formats` |
+| N013 스타일마당 | 2142 `ModelGalleryImport` "OpenAI 기관 스타일마당 항목 가져오기 제안…" | `4590d33f6` | `n013_agent_call_parsing_refuses_unknown_or_padded_entries`, `n013_agent_gallery_import_is_reviewed_preflighted_and_applied_once_in_both_formats`, `n013_agent_gallery_import_into_a_never_saved_document_checks_both_formats`, `n013_agent_strict_reply_is_bound_to_the_profile_entry_list`, `n013_agent_strict_turn_through_an_injected_port_imports_the_chosen_entry_once_in_both_formats` |
+
+**단계**
+
+1. 엄격 도구 요청
+   - 원본 파일이나 기관 프로필은 사용자가 로컬에서 고르고 로컬에서 읽는다.
+   - N011은 원본의 문단 스타일 이름만, N013은 가져올 수 있는 항목의 ID와 이름만 요청 문구와 함께 보낸다.
+   - 전송 동의 한 번 뒤 `model_launch::strict_turn_port`로 엄격 도구 호출 한 번을 보낸다. 도구 스키마의 `enum`이 그 목록이다.
+   - 응답이 목록 밖을 가리키면 버린다.
+2. 로컬 포착과 확인
+   - 응답이 오면 탭, 리비전, 업무 범위(`NextStyleScope`), 기관 전송 정책 스냅샷을 다시 대조한다.
+   - 검토 모듈(`agent_review/style_import.rs`, `agent_review/gallery_import.rs`)은 같은 형식의 임시 사본에서 가져오고, 저장하고, 다시 연다.
+     - N013에서 라이브 문서가 파일에 묶여 있으면 사본도 같은 형식 파일에 묶어 같은 경로로 가져온다. 저장한 적 없는 문서는 두 형식 검증 경로를 쓴다.
+   - 표준 검토 대기열에 구조 단위로 올린다: 새 스타일마다 `StructureKind::Style` 삽입 단위 하나.
+3. 승인 시 재확인
+   - 적용할 때 탭과 업무 범위를 다시 받아 대조한다.
+   - 검토 때 고정한 리비전, 문단·글자 스타일 목록, 원본 파일 지문(N011) 또는 프로필·업무 식별(N013)을 다시 확인한다.
+   - N013은 저장한 문서에 변경이 없는지와 캐럿이 일반 본문 문단에 있는지도 다시 본다.
+4. 단일 적용
+   - 라이브 문서를 한 번 편집해 실행 취소 한 단계가 된다.
+   - 이전 리비전, 다른 탭·범위, 바뀐 스타일 목록, 바뀐 원본이나 프로필은 거절한다.
+
+**공유 코드에 더한 부분**
+
+- `PendingDocumentEdit::{StyleImport, GalleryImport}`와 그 확인·구조 단위·종류의 각 갈래.
+- `ModelSession::{prepare_style_import, prepare_gallery_import}`와 적용 갈래.
+- 메뉴 두 개와 디스패치.
+- `AgentLoopSlot::transfer_request`, 그리고 `window_agent_loop.rs`에서 응답 차례 판정·작업 중 판정·응답 처리에 각각 갈래 하나.
+
+**시험과 남은 일**
+
+- 시험은 실제 계정 없이 돈다.
+  - 검토 모듈 시험은 원본·대상 형식 네 조합(N011)과 두 형식 및 저장한 적 없는 문서(N013)를 다룬다.
+  - 창 모듈 시험은 `StrictTurnPort`에 대본 공급자를 주입해 요청 문구와 도구 목록만 포트에 닿는지 확인한다. 응답을 해석해 한 번 적용하고 한 번 취소한다.
+- N013에서 기관 프로필의 번호 선언은 이 제안으로 배정하지 않는다. 번호 배정은 기존 메뉴 1705와 1899가 맡는다.
+- 메뉴 ID는 다른 세션과 겹치지 않도록 2141·2142를 골랐다.
+- 실제 공급자, 정규 설치, 한글 2024 대조는 외부 확인으로 남는다.

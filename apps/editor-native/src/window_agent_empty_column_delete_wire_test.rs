@@ -225,11 +225,13 @@ fn run_empty_column_delete_menu(reverse: bool) {
                 };
                 assert_eq!((words(0), words(1)), ("위".to_owned(), "아래".to_owned()), "converted HWPX: the last column moved left");
             }
+            // Undo moves forward to a new revision of the same document; a second Undo finds no history.
             menu(owner, MenuCommand::Undo);
-            assert_eq!(stamp(), before, "converted HWPX: one undo");
+            let undone = stamp();
+            assert_eq!((undone.document, undone.revision), (before.document, applied.revision + 1), "converted HWPX: one undo");
             assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
             menu(owner, MenuCommand::Undo);
-            assert_eq!(stamp(), before, "converted HWPX: the delete was the only history entry");
+            assert_eq!(stamp(), undone, "converted HWPX: the delete was the only history entry");
             assert_eq!(std::fs::read(xml_source).unwrap(), xml);
             Some((editor.encode_document(added.version, DocumentFormat::Hwp).unwrap(), baseline_layout))
         } else {

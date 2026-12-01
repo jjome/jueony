@@ -267,3 +267,60 @@ fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section
         println!("{format:?}: A040 set two columns only on the plain section, showed the second column and kept the PNG");
     }
 }
+
+#[test]
+fn a041_page_hide_flags_reopen_keep_layout_and_undo_in_hwpx_and_refuse_hwp_and_pictured_pages() {
+    use jueony_editor_native::{PageHideFlags, ReplaceText, TextRange};
+
+    let png = png();
+    let flags = PageHideFlags { header: true, footer: true, master_page: true, border: true, fill: true, page_number: true };
+    for format in FORMATS {
+        let mut editor = open();
+        // 한 구역 세 쪽: "one" | "two" | "three". 가운데 쪽의 감추기 플래그를 바꾼다.
+        let seed = editor.create_document().unwrap();
+        let seed = editor.replace_text(ReplaceText {
+            version: seed, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "onetwothree",
+        }).unwrap();
+        let seed = editor.insert_page_break(seed, at(0, 0, 3)).unwrap().version;
+        let seed = editor.insert_page_break(seed, at(0, 1, 3)).unwrap().version;
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let layout = editor.page_layout(source, 0..3).unwrap();
+        assert_eq!(layout.total_pages, 3, "{format:?}");
+
+        if format == DocumentFormat::Hwp {
+            // HWP 원본은 HWPX 재열기 증명이 없어 쪽 감추기를 받지 않는다.
+            assert!(editor.preview_page_hide(source, 1).is_err(), "HWP page hide is refused");
+            unchanged(&editor, source, format, &baseline);
+            println!("Hwp: A041 page hide was refused without changing the document");
+            continue;
+        }
+
+        // 거절: 첫 쪽, 없는 쪽, 다른 쪽에 쓴 승인, 다른 쪽에 그림이 있는 문서.
+        assert!(editor.preview_page_hide(source, 0).is_err());
+        assert!(editor.preview_page_hide(source, 5).is_err());
+        let preview = editor.preview_page_hide(source, 1).unwrap();
+        assert_eq!(preview.flags(), PageHideFlags::default());
+        assert_eq!(preview.paragraph(), Paragraph { section: 0, index: 1 });
+        assert_eq!(editor.set_page_hide_flags(source, 2, preview, flags), Err(DocumentError::InvalidRange));
+        unchanged(&editor, source, format, &baseline);
+        let pictured = editor.open_document(&baseline).unwrap();
+        let pictured = paste_png(&mut editor, pictured, at(0, 2, "three".len()), &png);
+        let pictured_bytes = editor.encode_document(pictured, format).unwrap();
+        assert!(editor.preview_page_hide(pictured, 1).is_err(), "a pasted PNG on another page blocks the plain-page proof");
+        assert_eq!(editor.encode_document(pictured, format).unwrap(), pictured_bytes);
+        assert!(keeps_png(&editor, pictured, &png));
+
+        let preview = editor.preview_page_hide(source, 1).unwrap();
+        let edited = editor.set_page_hide_flags(source, 1, preview, flags).unwrap();
+        assert_eq!(edited.revision, source.revision + 1, "one edit");
+        assert_eq!(editor.page_layout(edited, 0..3).unwrap(), layout, "hiding page parts keeps the body layout");
+        let (reopened, saved) = save_and_reopen(&mut editor, edited, format);
+        assert_eq!(editor.preview_page_hide(reopened, 1).unwrap().flags(), flags, "the flags reopen");
+        assert_eq!(editor.page_layout(reopened, 0..3).unwrap(), layout, "the reopened pages keep their layout");
+
+        let undone = undo_redo_round_trip(&mut editor, edited, format, &baseline, &saved);
+        assert_eq!(editor.preview_page_hide(undone, 1).unwrap().flags(), PageHideFlags::default());
+        println!("Hwpx: A041 page hide flags reopened, kept the layout and were undone once");
+    }
+}

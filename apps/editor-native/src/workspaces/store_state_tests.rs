@@ -126,3 +126,85 @@ fn r06_damaged_snapshot_is_refused_and_the_store_recovers_once_the_file_is_resto
     assert_eq!(WorkspaceStore::open(trial.path()).unwrap().state().workspace(workspace).unwrap().name(), "복구 뒤 이름");
     assert_eq!(fs::read(&interrupted).unwrap(), b"{\"schema\":");
 }
+
+const G006_CHILD: &str = "JUEONY_G006_SECOND_PROCESS";
+
+/// G006: each workspace creates, switches and renames its own chats. An
+/// inactive chat's new name, each chat's messages and the active chats
+/// reopen in a new process, which only reads, and no command reaches a chat
+/// through another workspace.
+#[test]
+fn g006_chats_are_kept_per_workspace_and_reopen_in_a_new_process() {
+    if let Some(profile) = std::env::var_os(G006_CHILD) {
+        let store = WorkspaceStore::open(Path::new(&profile)).unwrap();
+        let [first, second] = store.state().workspaces() else { panic!("two workspaces expected") };
+        let titles = |workspace: &Workspace| {
+            workspace.threads().iter().map(|thread| thread.title().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(titles(first), ["첫 채팅", "이름 바꾼 채팅"]);
+        assert_eq!(titles(second), ["첫 채팅"]);
+        assert_eq!(texts(first, 0), ["첫 업무 첫 채팅"]);
+        assert_eq!(texts(first, 1), ["바꾼 채팅의 기록"]);
+        assert_eq!(texts(second, 0), ["둘째 업무 기록"]);
+        assert_eq!(first.active_thread(), first.threads()[0].id(), "renaming an inactive chat does not switch to it");
+        assert_eq!(store.state().active_workspace(), Some(second.id()));
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path();
+    let mut store = WorkspaceStore::open(profile).unwrap();
+    let first = create_workspace(&mut store, "첫 업무");
+    let first_chat = store.state().workspace(first).unwrap().active_thread();
+    let other_chat = create_thread(&mut store, first, "새 채팅");
+    for (thread, text) in [(first_chat, "첫 업무 첫 채팅"), (other_chat, "바꾼 채팅의 기록")] {
+        store.apply(WorkspaceCommand::AppendMessage { workspace: first, thread, role: MessageRole::User, text }).unwrap();
+    }
+    store.apply(WorkspaceCommand::SwitchThread { workspace: first, thread: first_chat }).unwrap();
+    store.apply(WorkspaceCommand::RenameThread { workspace: first, thread: other_chat, title: "이름 바꾼 채팅" }).unwrap();
+    assert_eq!(store.state().workspace(first).unwrap().active_thread(), first_chat);
+    let second = create_workspace(&mut store, "둘째 업무");
+    let second_chat = store.state().workspace(second).unwrap().active_thread();
+    store.apply(WorkspaceCommand::AppendMessage {
+        workspace: second, thread: second_chat, role: MessageRole::Assistant, text: "둘째 업무 기록",
+    }).unwrap();
+    let expected = store.state().clone();
+    for command in [
+        WorkspaceCommand::SwitchThread { workspace: second, thread: other_chat },
+        WorkspaceCommand::RenameThread { workspace: second, thread: other_chat, title: "다른 업무에서" },
+        WorkspaceCommand::AppendMessage { workspace: second, thread: other_chat, role: MessageRole::User, text: "격리" },
+    ] {
+        assert!(matches!(store.apply(command), Err(WorkspaceStoreError::Command(WorkspaceError::ThreadNotInWorkspace))));
+    }
+    assert_eq!(store.state(), &expected);
+    let published = fs::read(profile.join(SNAPSHOT_FILE)).unwrap();
+
+    run_child("g006_chats_are_kept_per_workspace_and_reopen_in_a_new_process", G006_CHILD, profile);
+    assert_eq!(fs::read(profile.join(SNAPSHOT_FILE)).unwrap(), published, "reopening only reads");
+}
+
+/// G006: renaming a chat from a handle that missed another window's message
+/// is refused and keeps that message; after reading again the rename lands
+/// and both survive a reopen.
+#[test]
+fn g006_a_stale_chat_rename_is_refused_and_lands_after_refresh_without_losing_messages() {
+    let trial = tempfile::tempdir().unwrap();
+    let mut window = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut window, "채팅 업무");
+    let chat = window.state().workspace(workspace).unwrap().active_thread();
+    let side = create_thread(&mut window, workspace, "옆 채팅");
+    let mut other = WorkspaceStore::open(trial.path()).unwrap();
+    other.apply(WorkspaceCommand::AppendMessage {
+        workspace, thread: chat, role: MessageRole::User, text: "다른 창의 질문",
+    }).unwrap();
+
+    let rename = WorkspaceCommand::RenameThread { workspace, thread: side, title: "늦은 이름" };
+    assert!(matches!(window.apply(rename), Err(WorkspaceStoreError::StaleState)));
+    assert_eq!(window.state().thread(workspace, side).unwrap().title(), "옆 채팅");
+    window.refresh().unwrap();
+    assert_eq!(window.apply(rename).unwrap(), WorkspaceChange::Updated);
+
+    let reopened = WorkspaceStore::open(trial.path()).unwrap();
+    assert_eq!(reopened.state().thread(workspace, side).unwrap().title(), "늦은 이름");
+    assert_eq!(reopened.state().thread(workspace, chat).unwrap().messages()[0].text(), "다른 창의 질문");
+}

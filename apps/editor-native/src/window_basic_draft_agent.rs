@@ -66,18 +66,20 @@ impl WindowState {
             return self.set_notice(hwnd, "AI를 실행할 문서 탭이 없습니다.");
         };
         // 1. The target is the empty body paragraph at the caret, checked before anything is sent.
-        let captured = match self.preview.borrow().agent_body_insert_position() {
-            Ok(captured) => captured,
-            Err(_) => return self.set_notice(hwnd, "초안을 넣을 빈 본문 문단의 처음에 캐럿을 놓으세요."),
+        // Each check ends its preview borrow first: `set_notice` shows nothing while one is held.
+        let position = self.preview.borrow().agent_body_insert_position();
+        let Ok(captured) = position else {
+            return self.set_notice(hwnd, "초안을 넣을 빈 본문 문단의 처음에 캐럿을 놓으세요.");
         };
-        {
+        let writable_empty = {
             let preview = self.preview.borrow();
             let editor = preview.reference_editor();
-            let empty = captured.1.byte == 0 && editor.paragraph(captured.0, captured.1.paragraph) == Ok("")
-                && editor.tables(captured.0, captured.1.paragraph).is_ok_and(|tables| tables.is_empty());
-            if !empty || editor.check_document_edit_policy(captured.0).is_err() {
-                return self.set_notice(hwnd, "표가 없는 빈 본문 문단의 처음에 캐럿을 놓고, 편집 잠금을 확인하세요.");
-            }
+            captured.1.byte == 0 && editor.paragraph(captured.0, captured.1.paragraph) == Ok("")
+                && editor.tables(captured.0, captured.1.paragraph).is_ok_and(|tables| tables.is_empty())
+                && editor.check_document_edit_policy(captured.0).is_ok()
+        };
+        if !writable_empty {
+            return self.set_notice(hwnd, "표가 없는 빈 본문 문단의 처음에 캐럿을 놓고, 편집 잠금을 확인하세요.");
         }
 
         // 2. The draft kind is chosen here, not by the model.
@@ -199,7 +201,8 @@ impl WindowState {
             Ok(draft) => draft,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let review = match self.preview.borrow().prepare_agent_basic_draft(pending.captured, &draft) {
+        let prepared = self.preview.borrow().prepare_agent_basic_draft(pending.captured, &draft);
+        let review = match prepared {
             Ok(review) => review,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };

@@ -7,6 +7,8 @@
 
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::model::{PageRect, PageTextRun, Paragraph, TextRange};
+// One encode translation for plain and protected bytes.
+use super::encode_error;
 
 fn engine_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {
@@ -145,13 +147,6 @@ impl ProtectedBody {
     /// Cipher bytes of the current body in its original format. Publication belongs to the caller.
     pub(crate) fn encode_encrypted(&self, password: &[u8]) -> Result<Vec<u8>, DocumentError> {
         self.0.encode_encrypted(password).map_err(encode_error)
-    }
-}
-
-fn encode_error(error: rhwp_wrap::EncodeDocumentError) -> DocumentError {
-    match error {
-        rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-        rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
     }
 }
 

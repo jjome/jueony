@@ -494,4 +494,22 @@ mod tests {
         let document = BlankTemplate::with_defaults(None, None).unwrap().into_document();
         assert_eq!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "");
     }
+
+    /// R04: the narrower translations of PNG page transfers and section boundaries keep a missing
+    /// target and unsupported content apart from every other wrapper failure.
+    #[test]
+    fn page_transfer_and_section_boundary_errors_translate_to_jueony_errors() {
+        use EditDocumentError::*;
+        for (error, png, boundary) in [
+            (ParagraphNotFound, DocumentError::EngineFailure, DocumentError::InvalidRange),
+            (InvalidRange, DocumentError::InvalidRange, DocumentError::InvalidRange),
+            (InvalidTableSize, DocumentError::EngineFailure, DocumentError::EngineFailure),
+            (UnsupportedContent, DocumentError::Unsupported, DocumentError::Unsupported),
+            (EditFailed, DocumentError::EngineFailure, DocumentError::EngineFailure),
+            (RecoveryFailed, DocumentError::EngineFailure, DocumentError::EngineFailure),
+        ] {
+            assert_eq!(png_page_error(error), png, "{error:?}");
+            assert_eq!(section_boundary_error(error), boundary, "{error:?}");
+        }
+    }
 }

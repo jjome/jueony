@@ -197,12 +197,7 @@ impl Jueony {
 
     /// The pixel size of a PNG, JPEG, BMP or TIFF file, checked as an inline picture insertion checks it.
     pub fn inline_picture_pixels(bytes: &[u8]) -> Result<(u32, u32), DocumentError> {
-        use rhwp_wrap::PictureError::*;
-        rhwp_wrap::PictureImageFormat::measure(bytes).map(|(_, width, height)| (width, height)).map_err(|error| match error {
-            ImageLimit => DocumentError::ImageLimit,
-            InvalidPng | ImageLoadFailed => DocumentError::InvalidImage,
-            _ => DocumentError::Unsupported,
-        })
+        crate::adapters::RhwpWrap::inline_picture_pixels(bytes)
     }
 
     /// Resizes one inline picture of any supported format only after its recording is published.

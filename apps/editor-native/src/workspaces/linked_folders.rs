@@ -18,6 +18,11 @@ const FILE_SHARE_READ: u32 = 0x0001;
 const FILE_SHARE_WRITE: u32 = 0x0002;
 const FILE_SHARE_DELETE: u32 = 0x0004;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+/// Held directories deny only delete sharing, which is what keeps them from being renamed or
+/// removed. Write sharing stays granted: replacing a file by rename opens its parent directory
+/// for writing, so a held folder without it refuses every rename into it with a sharing
+/// violation, including the workspace store replacing its snapshot in that folder.
+const HELD_DIRECTORY_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 const MAX_PATH_COMPONENTS: usize = 128;
 const MAX_PATH_UNITS: usize = 32_766;
@@ -128,7 +133,8 @@ impl LinkedFolder {
             return Err(LinkedFolderError::InvalidRoot);
         }
         let directory = CheckedDirectory::open(&self.directory.join(parent))?;
-        // Keep the ancestor locks through the read and share neither writes nor deletion.
+        // Keep the ancestors held through the read. The document shares neither writes nor
+        // deletion; the ancestors refuse deletion and renaming but let other files be saved.
         let (mut file, metadata) = directory.open_regular_readonly(name)?;
         if metadata.len() == 0 {
             return Err(LinkedFolderError::UnsupportedDocument);
@@ -159,7 +165,9 @@ fn document_read_limit(len: u64, budget: Option<&mut u64>) -> Result<u64, Linked
     Ok(MAX_LINKED_DOCUMENT_BYTES + 1)
 }
 
-/// Keeps the verified document and its ancestors open without write or delete sharing.
+/// Keeps the verified document open without write or delete sharing, and its ancestors open
+/// without delete sharing, so neither can be changed, renamed or replaced. Other files may still
+/// be saved into those folders, including by replacement.
 pub struct LinkedDocumentHold {
     _file: File,
     _directory: CheckedDirectory,
@@ -298,11 +306,11 @@ impl CheckedDirectory {
     }
 
     pub(crate) fn open(path: &Path) -> Result<Self, LinkedFolderError> {
-        Self::open_shared(path, FILE_SHARE_READ)
+        Self::open_shared(path, HELD_DIRECTORY_SHARE)
     }
 
     pub(crate) fn open_for_store(path: &Path) -> Result<Self, LinkedFolderError> {
-        Self::open_shared(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
+        Self::open_shared(path, HELD_DIRECTORY_SHARE)
     }
 
     pub(crate) fn open_local_for_preview(path: &Path) -> Result<Self, LinkedFolderError> {

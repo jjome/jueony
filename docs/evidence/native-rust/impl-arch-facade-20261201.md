@@ -394,6 +394,36 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
   - 버린 원본이 나중에 평문으로 돌아와도 자동 복구는 계속 거절된다. 그 원본에 다시 암호를 걸었다가 되돌리기 전까지 그렇다. 기록을 `Open`으로 되돌리는 명령은 없다.
   - 창 단위 데스크톱 시험은 없다.
 
+## 7차: 참고 대화상자 시험의 업무 저장소 공유 위반(32)
+
+통합 시험 15·16회차에서 `reference_selection_dialog::original_preview_tests::linked_two_file_dialog_does_not_publish_after_query_change_or_destroy`가 같은 방식으로 실패했다. 2198행의 `SwitchWorkspace`가 `Io(Os { code: 32 })`를 돌려줬다. 시작 전에 통합 브랜치를 합쳤다(`ae83b3e6a`). 빌드·시험은 실행하지 않았다.
+
+원인은 우리 코드의 핸들이다.
+- 연결 폴더 문서 읽기(`LinkedFolder::read_document_held_with_budget`)와 `LinkedDocumentHold`는 폴더와 모든 상위 디렉터리를 `CheckedDirectory::open`으로 연다.
+- 이 함수는 디렉터리를 읽기 공유(`FILE_SHARE_READ`)로만 열었다.
+- 파일을 이름 변경으로 교체하면 Windows가 대상 폴더를 쓰기로 연다. 그래서 쓰기 공유가 없는 핸들이 살아 있는 동안에는 그 폴더로의 모든 교체가 공유 위반(32)으로 실패한다.
+- 시험은 업무 저장소 폴더 자체를 연결 폴더로 쓴다. 자동 새로 고침 탐침이 백그라운드에서 문서를 읽는 동안, 저장소의 스냅숏 교체(`NamedTempFile::persist`)가 이 핸들에 막혔다.
+- 같은 이유로 제품에서도, 연결 폴더를 읽는 동안 다른 프로그램이 그 폴더에 임시 파일 교체 방식으로 저장하는 것이 막혔다.
+
+수정(`linked_folders.rs`):
+- `CheckedDirectory::open`이 `open_for_store`와 같은 읽기·쓰기 공유(`HELD_DIRECTORY_SHARE`)로 디렉터리를 연다.
+- 디렉터리의 이름 변경과 제거는 삭제 공유를 주지 않아 계속 막힌다. 보유한 문서는 여전히 쓰기·삭제를 공유하지 않는다.
+- 탐침과 대화상자 쪽 호출자와 서명은 바꾸지 않았다.
+- 우리 핸들이 원인이므로 저장소 게시의 재시도는 넣지 않았다. 원인이 다른 프로세스(백신, 색인기)라면 따로 다뤄야 한다.
+
+시험(실행 안 함):
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib workspaces::linked_folders::tests::a_held_linked_document_lets_the_store_in_its_folder_replace_its_snapshot
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native reference_selection_dialog::original_preview_tests::linked_two_file_dialog_does_not_publish_after_query_change_or_destroy
+```
+
+새 시험은 업무 저장소 폴더 자체를 연결한다. 그 안의 문서를 보유한 채 업무 이름을 바꿔 스냅숏 교체가 되는지, 이웃 파일을 임시 파일 교체로 저장할 수 있는지 본다. 보유한 문서의 쓰기·이름 변경과 폴더 이름 변경이 계속 실패하는지도 함께 본다.
+
+다시 볼 기존 표적은 보유 중 이름 변경 실패를 확인하는 시험들이다. 모두 보유한 파일이나 보유한 디렉터리 자체를 옮기므로 계속 실패해야 한다.
+- `checked_path_pins_ancestors_against_rename_during_listing`
+- `reference_approval.rs`, `reference_native_worker.rs`, `reference_office_selection_tests.rs`, `file_dialog/workspace_save.rs`의 해당 단언
+
 ## 못 끝낸 것
 
 R04:

@@ -43,6 +43,9 @@ pub(crate) mod save;
 #[cfg(windows)]
 #[path = "host_protected_conversion.rs"]
 pub(crate) mod protected_conversion;
+#[cfg(test)]
+#[path = "host_a001_test.rs"]
+mod a001_tests;
 
 #[cfg(windows)]
 pub enum PreparedFileOpen {

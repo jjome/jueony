@@ -528,3 +528,42 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 - A026·A044·A045·A046: PNG가 든 문서에서 합치기·단색 배경·바탕쪽 편집이 래퍼의 문서 정보 재구성 검사(`doc_info_can_rebuild`)를 통과한다고 가정한다. 코드상 막을 까닭은 없지만 실행으로 확인된 적이 없다.
 - `a027_agent_window_menu_1864_…`은 기존 `native_openai_r04_remove_empty_middle_section`과 같은 `exercise(Wire::RemoveMiddle)`를 돈다. 창 흐름이 두 번 돌지만 실패는 아니다. 기존 시험 이름을 바꾸거나 지우지 않는다는 규칙 때문에 그대로 두었다.
 - G058 비GUI 시험은 이름과 달리 Agent 재확인 함수(`check_agent_line_numbers`·`apply_agent_line_numbers`)를 거치지 않고 코어 호출로 거절과 적용을 본다. Agent 재확인은 창 시험이 맡는다.
+
+## 교차 검토 2 (arch-facade의 12-02 0시 이후 커밋)
+
+통합 `8d35ffcbf`를 합친 뒤 진행했다. 빌드·시험은 돌리지 않았다.
+
+**대상 (6건).** `claude/arch-facade-ad73ad`에서 12-02 0시 이후 그 세션이 직접 만든 커밋이다.
+
+- 시험 3개
+  - `91f5b2d21`: `g068_agent_window_section_tabs_failed_render_keeps_the_page_then_applies_and_undoes_in_both_formats`
+  - `53be8baae`: `g069_agent_window_section_tabs_save_corrected_tab_values_and_undo_in_both_formats`
+  - `33102d9e0`: `g070_agent_window_rewrite_before_a_long_table_keeps_the_end_paragraph_page_in_both_formats`
+- `91f5b2d21`의 시험 전용 그리기 실패 주입 `preview::FAIL_NEXT_SECTION_TABS_RENDER`
+- G099 각주 재시작 시험 두 개에 붙인 공용 감시(`a666091ee`, `778ee1b61`)
+
+**확인한 것.**
+
+- 이름과 서명, 오류 갈래, 안내 문구
+- 모달·`set_notice` 동안 남은 `RefCell` 빌림
+- 값을 잡는 데스크톱 닫힘, 공용 감시
+- 다른 창을 여는 키
+  - G070은 키를 보내지 않고 `ModelRewrite` 명령을 보낸다.
+  - 그 앞에 열리는 "OpenAI 요청"과 네트워크 검토는 `with_review_driver`가 답한다.
+- 되돌리기 뒤 판 비교. 성공한 되돌리기 뒤에 판이 같다고 단정하는 곳은 없다.
+  - G068은 빈 이력의 되돌리기 뒤 `is_current_version(before)`를 본다. `HistoryUnavailable`이 판을 바꾸기 전에 돌아오므로 맞다.
+- 메뉴 ID. 1659는 여전히 "OpenAI 현재 구역 기본 탭 간격 제안…"이다.
+- 기능 게이트와 `#[path]` 포함
+- 실패 주입: 캐럿 쪽·첫 쪽 두 시도가 모두 실패하고, `record_projected_change`가 체크포인트로 되돌린 뒤 판·쪽을 그대로 둔다.
+- 감시 두 곳: `hwnd`가 범위 안에 있고, 창보다 먼저 정리된다.
+
+**결과.**
+
+- 고친 것: 없음
+- 제품 결함 의심: 없음
+
+**참고.**
+
+- G068의 실패 안내 단언은 성공 문구가 아닌지만 본다. `AgentEditError::Engine(_)`의 문구 "선택한 본문 변경을 적용할 수 없습니다."로 좁히면 더 강해진다. 틀린 것은 아니라 그대로 두었다.
+- G069·G070 창 시험의 단언은 같은 엔진 동작을 보는 `preview/g069_agent_section_tabs_test.rs`·`g070_agent_terminal_owner_test.rs`와 같다. 이 시험들이 실행된 기록은 찾지 못했다. 그쪽이 실패하면 창 시험도 같은 단언에서 실패한다.
+- 무시 표시가 없는 `on_worker_desktop` 시험은 부모가 자식 종료 코드만 본다. 넘긴 이름이 함수 이름과 다르면 아무것도 돌지 않고 통과한다. 세 시험 모두 이름이 같다.

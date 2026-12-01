@@ -278,3 +278,23 @@
 시험 16개를 읽었고 고친 시험은 없다. 제품 결함으로 의심되는 것이 하나 있다(제품 코드는 고치지 않았다).
 
 - `window_basic_draft_agent.rs` 69·74·202행: 거절 경로 세 곳이 `self.preview.borrow()`를 쥔 채 `set_notice`를 부른다. 69행과 202행은 `match` 조건식의 임시값이 갈래 끝까지 살아 있고, 74행은 같은 블록의 `preview` 바인딩이 살아 있다. `set_notice`는 `try_borrow_mut`이 실패하면 아무것도 하지 않는다(`window.rs` 1273행). 그래서 "빈 본문 문단의 처음에 캐럿을 놓으세요" 같은 거절 안내가 조용히 사라지고, 사용자는 아무 표시도 보지 못한다. 고치는 방법은 결과를 먼저 변수에 묶은 뒤 `match`하고, 블록을 닫은 다음 안내하는 것이다. 이 경로를 지나는 시험은 아직 없다.
+
+## 교차 검토 2 (2026-12-02, nr11-style-defs)
+
+`8d35ffcbf` 통합본을 합친 뒤, nr11-style-defs가 12-02 0시 뒤에 낸 커밋(통합 병합 `194b98e31`·`f94d182f3`·`1f0bcb45f`로 들어온 것)과 G120 감시기 커밋 `848ecea27`을 합친 코드와 대조해 읽었다. 빌드와 실행은 하지 않았다.
+
+| 대상 | 판정 |
+| --- | --- |
+| A008 `57920ec5a`, 엔진 시험 `a008_resending_the_current_next_style_is_no_change_on_locked_or_raw_styles` | 맞다. 지금 연결과 같은 다음 스타일은 잠금·원본 레코드 검사 전에 `Ok(false)`로 돌아가고, 기본 스타일(0)은 여전히 거절된다. 시험이 쓰는 이름(`EngineDocument::create`·`open`, `core.document_mut`, `record_digest`, `serialize_style`)은 모두 있고, let chain은 없다. |
+| A012·A014·A015 `9c0911755`, `tests/nr11_list_id_validation.rs`의 a012·a014·a015 | 맞다. 번호·글머리 ID를 문단 목록보다 먼저 검사하므로 잘못된 ID는 `InvalidRange`, 다른 종류의 유효한 ID는 `Unsupported`다. 같은 목록을 다시 보내면 `record_optional_change`가 같은 버전을 돌려주므로 `Ok(opened)`가 맞다. |
+| A011 `aab7c095a`, 같은 파일의 a011과 바뀐 두 시험(`window_tabs_test`의 개요 시험, `nr11_style_list_acceptance`) | 맞다. 목록 문단은 구역 개요 정의를 수준 없음으로 읽는다. 정의 ID는 엔진 패치의 `agent_outline_token`과 같은 `outline_numbering_id`에서 오므로 `definition_id` 비교가 성립한다. 수준을 설정하거나 지우는 요청은 `paragraph_outline_state`가 계속 거절한다. 개요 검토는 목록 문단을 `OutsideScope`로 거절한다. |
+| 갤러리 `1d81561ee` | 맞다. 원래 튜플은 `review`를 옮긴 뒤 `review.added.len()`을 읽어 E0382였다. `BuiltReviewText`는 문자열을 소유하므로 개수를 먼저 묶으면 된다. |
+| G120 `848ecea27` | 맞다. 시험 모듈이 `native-isolated-desktop-tests`로 묶여 있어 `ModalWatchdog`이 있고, `String::new`는 `fn() -> String`이다. |
+| `window_agent_nr11_window_test.rs`의 A016·A017·N012 창 시험 | 통과 예상. 메뉴 1686(항목 10·12·14)과 2133이 설치되어 분기까지 이어진다. 맞춰 보는 문구는 제품과 바이트까지 같다. 데스크톱 클로저는 아무 값도 붙잡지 않고 창마다 감시기를 켠다. 실행 취소 뒤의 버전은 단언하지 않는다. |
+
+시험 11개와 변경 5개(제품 수정 4개, 감시기 1개)를 읽었다. 고친 시험은 없고, 제품 결함으로 의심되는 것도 없다.
+
+실행해 봐야 알 수 있는 위험이 셋 있다.
+- A017: HWP에서 탭 적용이 실제로 받아들여지는지. NR-26 batch 84에서는 섞인 고정 데이터로 거절됐다.
+- A016: 배경과 테두리를 지운 뒤 다른 장식이 HWP·HWPX를 저장하고 다시 열어도 남는지.
+- N012: 소유 글자 스타일이 저장하고 다시 연 뒤에도 소유로 남는지. 남지 않으면 한 줄 대화상자가 열리지 않아, 시험은 답을 받지 못했다는 메시지로 실패한다.

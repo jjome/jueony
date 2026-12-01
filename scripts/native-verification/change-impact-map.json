@@ -272,10 +272,10 @@
     "app-it-agent-context": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts", "g089_agent_basic_draft", "native_g018_agent_refusal", "native_reference_agent", "n036_reference_agent_ranking"],
+      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts", "g089_agent_basic_draft", "n040_agent_form_fill", "native_g018_agent_refusal", "native_reference_agent", "n036_reference_agent_ranking"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor document context, read loop, agent ports and loop, agent drafts, refusals and references, provider accounts and reference transfer integration tests."
+      "description": "Editor document context, read loop, agent ports and loop, agent drafts and form fills, refusals and references, provider accounts and reference transfer integration tests."
     },
     "app-it-macros": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",

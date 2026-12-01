@@ -317,3 +317,258 @@ fn g035_both_formats_restore_draft_bytes_and_dirty_state_after_a_store_restart()
         assert!(restarted_store.read(&id).unwrap().is_none());
     }
 }
+
+const N044_CRASH: &str = "n044_sharing_denied_save_then_killed_writer_and_restorer_keep_the_draft_in_both_formats";
+const LOCKED_EDIT: &str = "잠긴 원본의 미저장 편집";
+
+#[cfg(windows)]
+#[test]
+fn n044_sharing_denied_save_then_killed_writer_and_restorer_keep_the_draft_in_both_formats() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    if let Some(role) = child_role() {
+        let source = role.directory.join(format!("원본.{}", extension(role.format)));
+        let recovery = role.directory.join("recovery");
+        match role.phase.as_str() {
+            "writer" => {
+                let mut editor = open();
+                let opened = editor.open_file(source).unwrap();
+                signal(&role.directory.join("opened.ok"));
+                wait_for_parent(&role.directory.join("locked.ok"));
+                let edited = editor.replace_text(ReplaceText {
+                    version: opened,
+                    range: TextRange { paragraph: BODY, bytes: 0..0 },
+                    replacement: LOCKED_EDIT,
+                }).unwrap();
+                let names = directory_names(&role.directory);
+                assert!(matches!(editor.save_document(edited), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+                assert_eq!(directory_names(&role.directory), names, "a refused save left a file behind");
+                assert_eq!(editor.paragraph(edited, BODY).unwrap(), LOCKED_EDIT);
+                assert!(editor.history_availability(edited).0);
+                DraftRecovery::open(&recovery).unwrap().publish(None, &capture(&editor, edited, role.format)).unwrap();
+                signal(&role.directory.join("published.ok"));
+                park_until_killed();
+            }
+            "restorer" => {
+                let store = DraftRecovery::open(&recovery).unwrap();
+                let [id]: [DraftId; 1] = store.drafts().unwrap().try_into().expect("one draft");
+                let _claim = store.try_claim_restore(&id).unwrap().expect("the first restorer owns the draft");
+                let mut editor = open();
+                let restored = store.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+                assert_eq!(editor.paragraph(restored, BODY).unwrap(), LOCKED_EDIT);
+                signal(&role.directory.join("restored.ok"));
+                park_until_killed();
+            }
+            phase => panic!("unexpected child phase {phase}"),
+        }
+    }
+
+    for format in FORMATS {
+        let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+        let directory = scratch.path();
+        let source = directory.join(format!("원본.{}", extension(format)));
+        let recovery = directory.join("recovery");
+        fs::create_dir(&recovery).unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let original = seed.encode_document(blank, format).unwrap();
+        fs::write(&source, &original).unwrap();
+
+        // Another process keeps the original readable but refuses its replacement or removal
+        // until the writer was killed after its refused save.
+        let mut writer = spawn_role(N044_CRASH, "writer", directory, format);
+        wait_for_child(&mut writer, &directory.join("opened.ok"));
+        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+        signal(&directory.join("locked.ok"));
+        wait_for_child(&mut writer, &directory.join("published.ok"));
+        kill(writer);
+        drop(lock);
+        assert_eq!(fingerprint(&fs::read(&source).unwrap()), fingerprint(&original));
+
+        let store = DraftRecovery::open(&recovery).unwrap();
+        let [id]: [DraftId; 1] = store.drafts().unwrap().try_into().expect("the killed writer's draft");
+        let [record]: [PathBuf; 1] = snapshot_records(&recovery).try_into().expect("one checkpoint file");
+        let checkpoint = fs::read(&record).unwrap();
+
+        // A restoring editor owns the draft until it is killed too.
+        let mut restorer = spawn_role(N044_CRASH, "restorer", directory, format);
+        wait_for_child(&mut restorer, &directory.join("restored.ok"));
+        assert!(store.try_claim_restore(&id).unwrap().is_none(), "a running restorer owns the draft");
+        assert!(store.read(&id).unwrap().is_some());
+        kill(restorer);
+
+        let claim = claim_after_exit(&store, &recovery, &id);
+        let draft = store.read(&id).unwrap().unwrap();
+        assert_eq!(draft.format(), format);
+        assert_eq!(draft.metadata(), Some(&metadata(format, None)));
+        assert!(draft.has_verified_integrity_envelope());
+        let mut restarted = open();
+        let restored = draft.restore(&mut restarted).unwrap();
+        assert_eq!(restarted.paragraph(restored, BODY).unwrap(), LOCKED_EDIT);
+        assert_eq!(restarted.history_availability(restored), (false, false));
+        assert_eq!(restarted.save_document(restored), Err(FileError::NoFileBinding));
+        let copy = directory.join(format!("복구 사본.{}", extension(format)));
+        assert_eq!(restarted.save_new_file(restored, copy.clone()).unwrap().format, format);
+        let mut reader = open();
+        let reopened = reader.open_file(copy).unwrap();
+        assert_eq!(reader.paragraph(reopened, BODY).unwrap(), LOCKED_EDIT);
+        drop(claim);
+        assert!(restore_claim_files(&recovery).is_empty());
+        assert_eq!(fs::read(&record).unwrap(), checkpoint, "restoring never rewrites the checkpoint");
+        assert_eq!(fingerprint(&fs::read(&source).unwrap()), fingerprint(&original));
+        eprintln!("{format:?}: sharing denial, killed writer and restorer; source {}, checkpoint {}",
+            fingerprint(&original), fingerprint(&checkpoint));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn n044_newest_draft_is_offered_first_and_a_locked_checkpoint_survives_a_refused_update() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scratch = tempfile::tempdir().unwrap();
+    for format in FORMATS {
+        let directory = scratch.path().join(extension(format));
+        fs::create_dir(&directory).unwrap();
+        let store = DraftRecovery::open(&directory).unwrap();
+        let mut editor = open();
+        let neighbor_document = editor.create_document().unwrap();
+        let neighbor = append(&mut editor, neighbor_document, "이웃 초안");
+        let neighbor_id = store.publish(None, &capture(&editor, neighbor, format)).unwrap();
+        // Candidates are ordered by the time their checkpoint was published.
+        thread::sleep(Duration::from_millis(50));
+        let before = snapshot_records(&directory);
+        let latest_document = editor.create_document().unwrap();
+        let blank_snapshot = capture(&editor, latest_document, format);
+        let latest = append(&mut editor, latest_document, "최신 초안");
+        let latest_id = store.publish(None, &capture(&editor, latest, format)).unwrap();
+        let [record]: [PathBuf; 1] = snapshot_records(&directory).into_iter()
+            .filter(|path| !before.contains(path)).collect::<Vec<_>>().try_into().expect("the latest checkpoint file");
+        assert_eq!(store.drafts().unwrap(), vec![latest_id.clone(), neighbor_id.clone()]);
+
+        // A newer checkpoint cannot replace the latest one while another handle denies deletion.
+        let updated = append(&mut editor, latest, " 갱신");
+        let updated_snapshot = capture(&editor, updated, format);
+        let checkpoint = fs::read(&record).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&record).unwrap();
+        assert!(store.publish(Some(&latest_id), &updated_snapshot).is_err());
+        assert_eq!(fs::read(&record).unwrap(), checkpoint);
+        assert!(directory_names(&directory).iter().all(|name| !name.starts_with(".stage-")), "a refused update left its stage");
+
+        // A restart still offers the newest verified checkpoint first, unbound.
+        let restarted = DraftRecovery::open(&directory).unwrap();
+        assert_eq!(restarted.drafts().unwrap(), vec![latest_id.clone(), neighbor_id.clone()]);
+        let mut reader = open();
+        let offered = restarted.read(&latest_id).unwrap().unwrap().restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(offered, BODY).unwrap(), "최신 초안");
+        assert_eq!(reader.save_document(offered), Err(FileError::NoFileBinding));
+        drop(lock);
+
+        // After the lock is gone an older checkpoint of the same draft is still refused and the
+        // newer one replaces it under the same ID.
+        let stale = restarted.publish(Some(&latest_id), &blank_snapshot).unwrap_err();
+        assert!(stale.diagnostic().contains("recovery_kind=StaleRevision"), "{}", stale.diagnostic());
+        assert_eq!(fs::read(&record).unwrap(), checkpoint);
+        assert_eq!(restarted.publish(Some(&latest_id), &updated_snapshot).unwrap(), latest_id);
+        assert_ne!(fs::read(&record).unwrap(), checkpoint);
+        assert_eq!(restarted.drafts().unwrap(), vec![latest_id.clone(), neighbor_id.clone()]);
+        let advanced = restarted.read(&latest_id).unwrap().unwrap().restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(advanced, BODY).unwrap(), "최신 초안 갱신");
+        let kept = restarted.read(&neighbor_id).unwrap().unwrap().restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(kept, BODY).unwrap(), "이웃 초안");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn n044_stale_discard_approval_keeps_the_newer_checkpoint_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
+    for format in FORMATS {
+        let directory = scratch.path().join(extension(format));
+        fs::create_dir(&directory).unwrap();
+        let store = DraftRecovery::open(&directory).unwrap();
+        let mut editor = open();
+        let neighbor_document = editor.create_document().unwrap();
+        let neighbor = append(&mut editor, neighbor_document, "이웃 초안");
+        let neighbor_id = store.publish(None, &capture(&editor, neighbor, format)).unwrap();
+        let target_document = editor.create_document().unwrap();
+        let shown = append(&mut editor, target_document, "폐기 대상");
+        let target_id = store.publish(None, &capture(&editor, shown, format)).unwrap();
+
+        // The user chooses to discard the checkpoint the list showed.
+        let (listed, approval) = store.inspect_for_discard(&target_id).unwrap().expect("listed draft");
+        assert_eq!(listed, Some(format));
+        assert!(store.check_discard(&approval).unwrap());
+
+        // Before the user confirms, another writer of the same store advances that draft.
+        let newer = append(&mut editor, shown, " 갱신");
+        let writer = DraftRecovery::open(&directory).unwrap();
+        assert_eq!(writer.publish(Some(&target_id), &capture(&editor, newer, format)).unwrap(), target_id);
+        assert!(store.check_discard(&approval).unwrap_err().is_discard_changed());
+        assert!(store.discard_approved(approval.clone()).unwrap_err().is_discard_changed());
+        let mut reader = open();
+        let kept = store.read(&target_id).unwrap().expect("the newer checkpoint stays").restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(kept, BODY).unwrap(), "폐기 대상 갱신");
+        let neighbor_kept = store.read(&neighbor_id).unwrap().unwrap().restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(neighbor_kept, BODY).unwrap(), "이웃 초안");
+
+        // A fresh approval of the newer checkpoint discards exactly that draft, and the expired
+        // approval cannot remove anything afterwards.
+        let (_, fresh) = store.inspect_for_discard(&target_id).unwrap().expect("still listed");
+        assert!(store.discard_approved(fresh).unwrap());
+        assert!(store.read(&target_id).unwrap().is_none());
+        assert!(!store.discard_approved(approval).unwrap());
+        assert_eq!(store.drafts().unwrap(), vec![neighbor_id]);
+    }
+}
+
+#[test]
+fn n044_writer_stopped_before_replacing_keeps_the_checkpoint_and_the_same_id_retries() {
+    let scratch = tempfile::tempdir().unwrap();
+    for format in FORMATS {
+        let directory = scratch.path().join(extension(format));
+        fs::create_dir(&directory).unwrap();
+        let store = DraftRecovery::open(&directory).unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let first = append(&mut editor, blank, "이전 초안");
+        let first_snapshot = capture(&editor, first, format);
+        let second = append(&mut editor, first, " 재시도");
+        let second_snapshot = capture(&editor, second, format);
+        let other = match format {
+            DocumentFormat::Hwp => DocumentFormat::Hwpx,
+            DocumentFormat::Hwpx => DocumentFormat::Hwp,
+        };
+        let conflicting = DraftSnapshot::capture(&editor, second, other).unwrap().with_metadata(metadata(format, None));
+        let id = store.publish(None, &first_snapshot).unwrap();
+        let [record]: [PathBuf; 1] = snapshot_records(&directory).try_into().expect("one checkpoint file");
+        let checkpoint = fs::read(&record).unwrap();
+
+        // A writer stopped between staging and replacing leaves only its partial stage file.
+        fs::write(directory.join(".stage-n044InterruptedWriter000"), &checkpoint[..checkpoint.len() / 2]).unwrap();
+        let restarted = DraftRecovery::open(&directory).unwrap();
+        assert_eq!(restarted.drafts().unwrap(), vec![id.clone()]);
+        let mut reader = open();
+        let kept = restarted.read(&id).unwrap().unwrap().restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(kept, BODY).unwrap(), "이전 초안");
+        assert_eq!(fs::read(&record).unwrap(), checkpoint);
+
+        // The restarted writer retries under the same ID. Repeating the same checkpoint is harmless.
+        assert_eq!(restarted.publish(Some(&id), &second_snapshot).unwrap(), id);
+        assert_eq!(restarted.publish(Some(&id), &second_snapshot).unwrap(), id);
+        let advanced = fs::read(&record).unwrap();
+        assert_ne!(advanced, checkpoint);
+
+        // An older checkpoint, or other bytes for the same revision, never replace it.
+        let stale = restarted.publish(Some(&id), &first_snapshot).unwrap_err();
+        assert!(stale.diagnostic().contains("recovery_kind=StaleRevision"), "{}", stale.diagnostic());
+        let conflict = restarted.publish(Some(&id), &conflicting).unwrap_err();
+        assert!(conflict.diagnostic().contains("recovery_kind=VersionConflict"), "{}", conflict.diagnostic());
+        assert_eq!(fs::read(&record).unwrap(), advanced);
+        let retried = restarted.read(&id).unwrap().unwrap();
+        assert_eq!(retried.format(), format);
+        let retried = retried.restore(&mut reader).unwrap();
+        assert_eq!(reader.paragraph(retried, BODY).unwrap(), "이전 초안 재시도");
+        assert_eq!(restarted.drafts().unwrap(), vec![id]);
+    }
+}

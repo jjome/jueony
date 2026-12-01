@@ -251,37 +251,43 @@ fn nested_grid(_: &Jueony, _: DocumentVersion, _: &crate::view_preferences::Cell
     Err(ReplayError::ChangedTableSpan)
 }
 
-/// The cell regions of one table on its start cell's page, merged cells included. The plain
-/// cell fingerprint (`cell_geometry`) reads only unmerged cells, so it cannot see the start
-/// cell after a merge or before a split; this one marks which regions are merged.
+/// Pages searched for the start cell of a table merge or split.
+const MAX_SPAN_PAGES: u32 = 64;
+
+/// The cell regions of one table on the first page that shows its start cell, merged cells
+/// included. The plain cell fingerprint (`cell_geometry`) finds the page through the cell
+/// caret, which only ordinary cells have, and reads only unmerged regions, so it cannot see
+/// the start cell after a merge or before a split. This one scans the page layouts instead
+/// and marks which regions are merged.
 fn span_geometry(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<[u8; 32], ReplayError> {
     use sha2::{Digest, Sha256};
-    let caret = editor.cell_caret_rect(version, crate::CellTextPosition { paragraph: target, byte: 0 })
-        .map_err(recipe_error)?;
-    let index = caret.page_index;
-    let layout = editor.page_layout(version, index..index + 1).map_err(recipe_error)?;
-    let page = layout.pages.first().ok_or(ReplayError::MissingCellGeometry)?;
-    let mut regions: Vec<_> = page.table_cells.iter().map(|cell| (cell, false))
-        .chain(page.merged_cells.iter().map(|cell| (cell, true)))
-        .filter(|(cell, _)| cell.table == target.table)
-        .map(|(cell, merged)| (cell.row, cell.column, merged,
-            [cell.bounds.x, cell.bounds.y, cell.bounds.width, cell.bounds.height].map(f64::to_bits)))
-        .collect();
-    if !regions.iter().any(|(row, column, ..)| (*row, *column) == (target.row, target.column)) {
-        return Err(ReplayError::MissingCellGeometry);
-    }
-    regions.sort_unstable();
-    let mut digest = Sha256::new();
-    digest.update(index.to_le_bytes());
-    for (row, column, merged, bounds) in regions {
-        digest.update(row.to_le_bytes());
-        digest.update(column.to_le_bytes());
-        digest.update([u8::from(merged)]);
-        for value in bounds {
-            digest.update(value.to_le_bytes());
+    let total = editor.page_layout(version, 0..1).map_err(recipe_error)?.total_pages;
+    for index in 0..total.min(MAX_SPAN_PAGES) {
+        let layout = editor.page_layout(version, index..index + 1).map_err(recipe_error)?;
+        let Some(page) = layout.pages.first() else { continue };
+        let mut regions: Vec<_> = page.table_cells.iter().map(|cell| (cell, false))
+            .chain(page.merged_cells.iter().map(|cell| (cell, true)))
+            .filter(|(cell, _)| cell.table == target.table)
+            .map(|(cell, merged)| (cell.row, cell.column, merged,
+                [cell.bounds.x, cell.bounds.y, cell.bounds.width, cell.bounds.height].map(f64::to_bits)))
+            .collect();
+        if !regions.iter().any(|(row, column, ..)| (*row, *column) == (target.row, target.column)) {
+            continue;
         }
+        regions.sort_unstable();
+        let mut digest = Sha256::new();
+        digest.update(index.to_le_bytes());
+        for (row, column, merged, bounds) in regions {
+            digest.update(row.to_le_bytes());
+            digest.update(column.to_le_bytes());
+            digest.update([u8::from(merged)]);
+            for value in bounds {
+                digest.update(value.to_le_bytes());
+            }
+        }
+        return Ok(digest.finalize().into());
     }
-    Ok(digest.finalize().into())
+    Err(ReplayError::MissingCellGeometry)
 }
 
 impl TableSpanChange {

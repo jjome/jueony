@@ -4,12 +4,13 @@
 use super::*;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IDOK, SetDlgItemTextW};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IDOK, SetDlgItemTextW, WM_CLOSE};
 use windows::core::PCWSTR;
 
 thread_local! {
-    /// The path the N011 source dialog is answered with, taken when it is answered.
-    static SOURCE_PATH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The answer of the N011 source dialog, taken when it is answered: a path, or `None` to
+    /// cancel the dialog.
+    static SOURCE_PATH: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 const SOURCE_DIALOG: &str = "AI 스타일 가져오기 원본";
@@ -22,13 +23,25 @@ unsafe extern "system" fn answer_source_path(owner: HWND, _: u32, timer: usize, 
     if String::from_utf16_lossy(&title[..length]) != SOURCE_DIALOG {
         return;
     }
-    let Some(path) = SOURCE_PATH.take() else { return };
-    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let Some(answer) = SOURCE_PATH.take() else { return };
     unsafe {
         let _ = KillTimer(Some(owner), timer);
+        let Some(path) = answer else {
+            SendMessageW(dialog, WM_CLOSE, None, None);
+            return;
+        };
+        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
         let _ = SetDlgItemTextW(dialog, 610, PCWSTR(wide.as_ptr()));
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
     }
+}
+
+/// A local choice the user cancelled: the request ends with its notice, nothing is sent or
+/// staged and the document is unchanged.
+fn assert_cancelled(state: &WindowState, notice: &str, before: jueony_editor_native::DocumentVersion, label: &str) {
+    assert_eq!(state.preview.borrow().notice(), Some(notice), "{label}");
+    assert!(!state.model_session.has_request() && !state.model_session.has_review(), "{label}");
+    assert_eq!(state.preview.borrow().document_version(), before, "{label}");
 }
 
 /// One strict function call in the Responses wire shape.
@@ -75,6 +88,11 @@ fn close_transfer_window() {
 fn review_turn(owner: HWND, state: &WindowState, approve: bool, label: &str) -> [String; 3] {
     wait_for_worker(state);
     let worker = state.model_session.test_worker().unwrap().id;
+    // The reply finds its request even while something holds the window's agent loop slot.
+    {
+        let _held = state.agent_loop.borrow_mut();
+        assert!(state.is_agent_loop_turn(worker), "{label}: the reply lost its request");
+    }
     REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
     let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
     assert_ne!(review_timer, 0);
@@ -123,13 +141,22 @@ fn n011_agent_window_style_import_declines_once_applies_once_and_undoes_in_both_
             let before = version();
             let catalog = styles();
 
+            // Cancelling the source dialog ends the request with a notice before anything is sent.
+            SOURCE_PATH.set(Some(None));
+            let timer = unsafe { SetTimer(Some(owner), 151, 25, Some(answer_source_path)) };
+            assert_ne!(timer, 0);
+            menu(owner, MenuCommand::ModelStyleImport);
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            assert!(SOURCE_PATH.take().is_none(), "{ext}: the source dialog was not cancelled");
+            assert_cancelled(state, "문단 스타일 가져오기 제안 요청을 취소했습니다.", before, &format!("{ext}/cancel"));
+
             for approve in [false, true] {
                 let label = format!("{ext}/{}", if approve { "approve" } else { "decline" });
                 let name = format!("N011 창 제목 {}", u8::from(approve));
                 let reply = tool_reply("n011-window", "import_paragraph_style", json!({"style": SOURCE_STYLE, "name": name}));
                 let (port, wire, server) = openai_server(reply, false);
                 OPENAI_WIRE.set(Some(port));
-                SOURCE_PATH.set(Some(source.display().to_string()));
+                SOURCE_PATH.set(Some(Some(source.display().to_string())));
                 let timer = unsafe { SetTimer(Some(owner), 151, 25, Some(answer_source_path)) };
                 assert_ne!(timer, 0);
                 with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None,
@@ -210,6 +237,12 @@ fn n013_agent_window_gallery_import_declines_once_applies_once_and_undoes_in_bot
             assert!(state.create_document_tab(owner, Some(target.clone())));
             let before = version();
             let catalog = styles();
+
+            // Cancelling the profile choice ends the request with a notice before anything is sent.
+            crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((gallery.clone(), true)));
+            menu(owner, MenuCommand::ModelGalleryImport);
+            assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_none(), "{ext}: the profile picker was not opened");
+            assert_cancelled(state, "기관 스타일마당 가져오기 제안 요청을 취소했습니다.", before, &format!("{ext}/cancel"));
 
             for (approve, (entry, style), (_, other)) in [(false, ENTRIES[0], ENTRIES[1]), (true, ENTRIES[1], ENTRIES[0])] {
                 let label = format!("{ext}/{}", if approve { "approve" } else { "decline" });

@@ -74,8 +74,6 @@ pub(super) struct AgentLoopSlot {
     last_story: Option<(u64, story::StoryReceipt)>,
     /// The N012 character style definition request in flight.
     style_request: Option<character_style::PendingStyleRequest>,
-    /// The N011 style import or N013 style gallery request in flight.
-    transfer_request: Option<style_transfer::PendingTransferRequest>,
     /// The G089 basic draft request in flight.
     draft_request: Option<basic_draft::PendingDraftRequest>,
     /// The N033·G084·G126 reference question in flight.
@@ -385,7 +383,9 @@ impl WindowState {
 
     pub(super) fn agent_loop_busy(&self) -> bool {
         self.agent_loop.try_borrow().map_or(true, |slot| {
-            slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some() || slot.draft_request.is_some()
+            // An N011/N013 style transfer in flight is a model session request, which every AI
+            // menu already refuses to overlap; its record lives in `style_transfer`, not here.
+            slot.active.is_some() || slot.style_request.is_some() || slot.draft_request.is_some()
                 || slot.reference_question.is_some()
         })
     }

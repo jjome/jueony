@@ -983,3 +983,73 @@ fn g061_original_paper_page_keeps_every_page_size_through_reopen_and_a_later_pas
         assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
     }
 }
+
+/// G062: bold and regular runs pasted from a page keep the source's weight definitions and the
+/// destination paragraph style through a save, a reopen, and a second save and reopen, while
+/// the source paragraph keeps its own bold run.
+#[test]
+fn g062_pasted_weights_and_paragraph_style_survive_two_file_reopens_in_both_formats() {
+    use jueony_editor_native::{CharacterFormat, DocumentSourceLocation, FontSlant, FontWeight, FormatBodyText, TextRange};
+
+    let source_text = "제외보통굵게끝";
+    let page_fixture = fixture(&format!("이전{source_text}왼쪽오른쪽"), &["이전".len(), source_text.len()]);
+    let source = Paragraph { section: 0, index: 1 };
+    let target = Paragraph { section: 0, index: 2 };
+    let at = TextPosition { paragraph: target, byte: "왼쪽".len() };
+    let selection = "제외".len().."제외보통굵게".len();
+    let source_bold = "제외보통".len().."제외보통굵게".len();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let plain = editor.open_document(&page_fixture.encode(wire).unwrap()).unwrap();
+        let bold = editor.set_body_character_format(FormatBodyText {
+            version: plain,
+            range: TextRange { paragraph: source, bytes: source_bold.clone() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let input = scratch.path().join(format!("g062-input.{extension}"));
+        editor.save_new_file(bold, input.clone()).unwrap();
+        let input_bytes = std::fs::read(&input).unwrap();
+        let version = editor.open_file(input.clone()).unwrap();
+        let style = editor.paragraph_style(version, target).unwrap();
+        let paper = editor.section_page_setup(version, 0).unwrap();
+
+        let approved = editor.preview_body_page_weight_copy(version, 1, selection.clone(), at).unwrap();
+        assert_eq!(approved.text(), "보통굵게", "{format:?}");
+        let pasted = editor.paste_body_page_weight(approved).unwrap();
+        assert_eq!(pasted.version.revision, version.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g062-pasted.{extension}"));
+        editor.save_new_file(pasted.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let output = scratch.path().join(format!("g062-resaved.{extension}"));
+        editor.save_new_file(reopened, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        for (current, label) in [(reopened, "reopened"), (again, "saved again")] {
+            assert_eq!(editor.paragraph(current, target), Ok("왼쪽보통굵게오른쪽"), "{format:?} {label}");
+            assert_eq!(editor.paragraph(current, source), Ok(source_text), "{format:?} {label}");
+            for (prefix, weight) in [
+                ("", FontWeight::Regular), ("왼쪽", FontWeight::Regular),
+                ("왼쪽보통", FontWeight::Bold), ("왼쪽보통굵게", FontWeight::Regular),
+            ] {
+                let format_at = editor.body_character_format_at(current, TextPosition { byte: prefix.len(), ..at }).unwrap();
+                assert_eq!(format_at.weight, weight, "{format:?} {label} after {prefix:?}");
+                assert_eq!(format_at.slant, FontSlant::Upright, "{format:?} {label} after {prefix:?}");
+            }
+            assert_eq!(
+                editor.text_cut_bold_runs(current, DocumentSourceLocation::Body(target), 0.."왼쪽보통굵게오른쪽".len()).unwrap(),
+                vec!["왼쪽보통".len().."왼쪽보통굵게".len()], "{format:?} {label}",
+            );
+            assert_eq!(
+                editor.text_cut_bold_runs(current, DocumentSourceLocation::Body(source), 0..source_text.len()).unwrap(),
+                vec![source_bold.clone()], "{format:?} {label}",
+            );
+            assert_eq!(editor.paragraph_style(current, target), Ok(style), "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(current, 0), Ok(paper), "{format:?} {label}");
+            assert_eq!(editor.page_layout(current, 0..3).unwrap().total_pages, 3, "{format:?} {label}");
+        }
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}

@@ -329,3 +329,13 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 
 - HWP에서 두 색 배경(G054)이나 서식 있는 바탕쪽(G057)이 있는 문서에 PNG를 넣을 때 `doc_info_can_rebuild`가 받는지. nr16-shell 노트에도 적혀 있다.
 - `section-default-tabs.hwpx`에 두 색 그러데이션을 적용하는 것(G054 창·실행 경로)은 이번이 처음이다.
+
+## 쪽 번호 연속키 창 시험 멈춤 (21차, 통합 `3093763fc`)
+
+`window::window_page_number_position::prefix_tests::n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners`가 13분 동안 멈췄다.
+
+- 원인: 시험은 연속키를 건 뒤 `WM_SYSKEYDOWN` Alt+P를 반복 표시 없이 보낸다. 쪽 번호 연속키는 시스템 키를 받으면 자기를 취소하고 키를 넘긴다. 그 키가 `route_canvas_file_shortcut`에 닿는다. 이 경로는 11-29 `64b6563e7`("Route Alt+P from the active canvas to native printing")부터 Alt+P로 `MenuCommand::Print`를 실행한다. 그래서 인쇄 대화상자가 떴는데, 시험은 "쪽 번호 위치" 창만 닫아서 아무도 답하지 않았다.
+- 무관함을 확인한 것: 내 `39443d6a0`의 입력 창 표시는 다단 설정 나누기에만 있다. 한글 키 라우터는 Esc, Shift+P, Alt+P, Ctrl+P 반복, →를 메뉴 명령으로 바꾸지 않는다.
+- 고침 `c7c12ca0a`: 같은 파일의 Ctrl+P처럼 Alt+P도 반복으로 보낸다. 연속키 취소는 그대로 확인하고, 파일 단축키 경로는 반복을 받아 넘기지 않는다.
+- `9dd1f9c7b`: 이 파일의 시험 4개(제외 표시된 1개 포함)에 공용 `ModalWatchdog`를 넣었다. 답 없는 창은 20초 뒤 닫히고 시험이 실패한다.
+- 빌드·시험은 돌리지 않았다.

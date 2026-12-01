@@ -193,4 +193,68 @@ impl WorkspaceSession {
     ) -> Result<jueony_editor_native::macro_store::MacroDefinitionImport, MacroStoreError> {
         MacroStore::preview_definition_export(source, workspace)
     }
+
+    /// Reads an earlier launcher profile before the user approves importing it.
+    pub(crate) fn preview_legacy_profile(
+        source: &std::path::Path,
+    ) -> Result<jueony_editor_native::workspaces::LegacyProfilePreview, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_profile(source)
+    }
+
+    /// Counts the documents an earlier launcher profile would reopen as tabs.
+    pub(crate) fn preview_legacy_documents(source: &std::path::Path) -> Result<usize, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_documents(source)
+    }
+}
+
+/// Rechecks that the workspace a macro flow captured is still active at the same revision.
+pub(crate) fn current_macro_workspace(
+    store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    store.refresh()?;
+    if store.state().active_workspace() == Some(workspace) && store.state().revision() == revision {
+        Ok(())
+    } else {
+        Err("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    #[test]
+    fn r12_macro_workspace_check_rejects_a_workspace_changed_by_another_handle() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceSession::store_at(scratch.path()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        let revision = store.state().revision();
+        assert!(current_macro_workspace(&mut store, workspace, revision).is_ok());
+
+        // Another window creates and activates a workspace. The first handle sees it on refresh.
+        let mut other = WorkspaceSession::store_at(scratch.path()).unwrap();
+        other.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        assert!(current_macro_workspace(&mut store, workspace, revision).is_err());
+    }
+
+    #[test]
+    fn r12_workspace_reads_leave_a_missing_folder_alone_until_asked_to_create_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        assert!(WorkspaceSession::existing_store(&profile).is_none());
+        assert_eq!(WorkspaceSession::existing_active_workspace(&profile), None);
+        assert!(profile.with_area(ProfileArea::Workspaces).existing().unwrap().is_none());
+
+        assert!(WorkspaceSession::ensured_active_workspace(&profile).is_some(), "the folder and store open");
+        let directory = profile.with_area(ProfileArea::Workspaces).existing().unwrap().unwrap();
+        let mut store = WorkspaceSession::store_at(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "업무" }).unwrap();
+        let active = store.state().active_workspace();
+        assert!(active.is_some());
+        assert!(WorkspaceSession::existing_store(&profile).is_some());
+        assert_eq!(WorkspaceSession::existing_active_workspace(&profile), active);
+        assert_eq!(WorkspaceSession::ensured_active_workspace(&profile), Some(active));
+    }
 }

@@ -38,6 +38,21 @@ mod file_dialog {
     }
 }
 
+// `reference_selection_dialog.rs` reopens the workspace store through the editor's workspace
+// session. That module needs the editor's profile layer, so this mirrors `store_at` exactly.
+mod workspace_session {
+    #[allow(dead_code)]
+    pub(crate) struct WorkspaceSession;
+
+    impl WorkspaceSession {
+        pub(crate) fn store_at(
+            directory: &std::path::Path,
+        ) -> Result<jueony_editor_native::workspaces::WorkspaceStore, jueony_editor_native::workspaces::WorkspaceStoreError> {
+            jueony_editor_native::workspaces::WorkspaceStore::open(directory)
+        }
+    }
+}
+
 // `story_dialog.rs` runs its owned-focus tests on an isolated desktop through `crate::window`.
 // This is the same desktop setup as `window_tabs_test::on_test_desktop`, without the window shell.
 #[cfg(feature = "native-isolated-desktop-tests")]

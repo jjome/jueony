@@ -163,3 +163,41 @@ pub(crate) fn common_snippets(profile: &ProfileDirectory) -> Option<(
     let expected = store.load_common_snippets().ok()?;
     Some((directory, store, expected))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile_directory::ProfileArea;
+    use jueony_editor_native::view_preferences::CalendarStampFormat;
+
+    #[test]
+    fn r12_preference_reads_use_defaults_without_creating_the_profile_folder() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        assert_eq!(startup_view(&profile), None);
+        assert!(new_document_defaults(None).is_ok());
+        assert!(new_document_defaults(Some(&profile)).is_ok());
+        assert!(chat_pane_width_snapshot(None).is_some());
+        assert!(chat_pane_width_snapshot(Some(&profile)).is_some());
+        assert!(chat_pane_view(&profile).is_ok());
+        assert!(recent_fonts(Some(&profile)).is_ok());
+        assert!(matches!(representative_fonts(Some(&profile)), Ok(None)));
+        assert!(calendar_format(&profile) == Some(CalendarStampFormat::default()));
+        assert!(auto_recovery_schedule(&profile).is_ok());
+        assert!(profile.existing().unwrap().is_none(), "a read must not create the profile folder");
+    }
+
+    #[test]
+    fn r12_preference_saves_round_trip_through_the_session() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        save_startup_view(&profile, ViewPreferences::ActualSize).unwrap();
+        assert_eq!(startup_view(&profile), Some(ViewPreferences::ActualSize));
+        assert!(save_calendar_format(&profile, CalendarStampFormat::DateIso));
+        assert!(calendar_format(&profile) == Some(CalendarStampFormat::DateIso));
+        // The opened store for dialog flows is the same store the session reads.
+        let directory = profile.existing().unwrap().unwrap();
+        assert!(at(&directory).unwrap().load().unwrap().value() == Some(ViewPreferences::ActualSize));
+        assert!(ensure(&profile).is_ok());
+    }
+}

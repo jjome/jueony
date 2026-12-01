@@ -316,3 +316,31 @@
 - `reference_selection_dialog.rs`의 업무 저장소 열기 1곳(3차 남은 것 그대로)
 - 창 코드가 기능별로 공급자를 확인하는 곳(예: 특정 기능은 OpenAI 선택일 때만 연다)은 기능 안내라 그대로 두었다. 작업과 포트를 고르는 일은 이제 창에 없다.
 - 합본 빌드와 업무 전환·닫기·복구·포커스 흐름 회귀 확인
+
+### 5차: 남은 UI 직접 호출 정리와 경계 시험
+
+통합 `09f0e76b7`을 합친 뒤 진행했다. 빌드·시험은 하지 않았다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `825aae046` | 참고 자료 대화상자의 업무 저장소 열기를 `WorkspaceSession::store_at`로 옮겼다. 이 파일을 포함하는 시험 크레이트 `win32_pdf_reference_dialog`에는 기존 `file_dialog` 대역처럼 `store_at`과 똑같은 `workspace_session` 대역을 두었다. |
+| `cb3757271` | 셸의 `current_macro_workspace`를 본문 그대로 `workspace_session.rs`로 옮겼다. 셸은 `use`로 다시 가져와 매크로 쪽 호출 50여 곳을 그대로 둔다. 시험 2건을 더했다. |
+| `27e9e8ccd` | 보기 설정 세션 시험 2건: 프로필 폴더가 없을 때 기본값을 돌려주고 폴더를 만들지 않는지, 저장 뒤 다시 읽히는지 |
+| `c14cbd1ce`, `b5df28f95` | 업무 관리 대화상자의 이전 프로필 미리 보기 2곳(`WorkspaceStore::preview_legacy_*`)을 업무 세션으로 옮겼다. **두 커밋은 함께 가져가야 한다.** 첫 커밋만으로는 아직 없는 세션 함수를 부른다. |
+| `179e73065` | R12 경계 시험 `r12_boundary_test.rs`. 창(`window*.rs`)·대화상자(`*_dialog.rs`) 제품 코드를 대상으로, 주석·리터럴을 지우고 시험 `cfg` 아래 항목·문장은 빼고 읽는다. 금지하는 직접 호출은 저장소 열기(`…Store::open`·`open_*`·`preview_*`·`with_protected_original_policy`), `ModelJob::spawn*`, `ports::`, 공급자 어댑터 생성, `rhwp_wrap::`·`RhwpWrap::`다. 파서 자체 시험도 함께 넣었다. |
+| `eb980ea7c` | 셸의 단축키 판정 함수 11개를 본문 그대로 `window_shortcut_keys.rs`로 옮겼다. 셸은 같은 이름으로 다시 가져오고, 판정 시험 1건을 더했다. `window.rs`는 2,486줄이다. |
+| `f7b0cd308` | 포트 라우터 `hosted_text` 시험 1건 |
+
+**R12가 이제 덮는 것.**
+
+- 셸(`window.rs`)에는 창 등록·생성, `window_proc`, `WindowState` 조립, 화면 좌표·포커스 도우미만 남았다.
+- 창·대화상자 모듈은 저장소를 직접 열지 않는다. 모델 작업 시작, 공급자 포트 선택, 공급자 어댑터 생성, 엔진 래퍼 호출도 직접 하지 않는다. 이를 소스 검사 시험이 지킨다.
+- 이 일들은 `preference_session`, `workspace_session`, `credential_session`, `model_launch`, `model_port_router`, `ModelSession`이 맡는다.
+
+**남은 것.**
+
+- 외부 환경이 필요 없는 것:
+  - 합본 빌드에서 이번 시험들을 실행하는 일. 경계 시험, 세션 시험, 단축키, 라우터 시험이다.
+  - 업무 전환·닫기·복구·포커스 흐름의 기존 격리 시험을 다시 실행하는 일.
+- `preview.rs`의 업무 파일 저장과 `reference_citation_edit.rs`의 인용 보류는 업무 저장소를 직접 연다. 둘 다 창이 아닌 문서 세션·인용 컨트롤러 쪽이라 경계 시험 대상에서 뺐다. `reference_citation_edit.rs`는 `native_r10_context_boundary` 시험 크레이트에도 포함된다.
+- 외부 환경이 필요한 것: 실제 Windows 키보드·고DPI·스크린리더와 한글 동작 비교(R12 행의 native_acceptance)

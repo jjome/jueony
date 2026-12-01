@@ -125,6 +125,8 @@ mod workspace_dialog;
 mod work_document_tree;
 #[cfg(windows)]
 mod workspace_session;
+#[cfg(all(windows, test))]
+mod r12_boundary_test;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

@@ -38,13 +38,14 @@ fn a027_agent_window_menu_1864_removes_the_middle_empty_section_with_decline_app
     );
 }
 
+/// G064: 같은 메뉴 1864의 흐름으로 마지막 빈 구역을 지우고 캐럿이 앞 구역 끝에 오는지 확인한다.
 #[test]
-fn g064_agent_remove_final_empty_section_over_the_loopback_model_port() {
+fn g064_agent_window_menu_1864_removes_the_final_empty_section_with_decline_approve_and_undo() {
     window_tabs_test::on_worker_desktop(
-        "g064_agent_remove_final_empty_section_over_the_loopback_model_port", || exercise(Wire::RemoveFinal),
+        "g064_agent_window_menu_1864_removes_the_final_empty_section_with_decline_approve_and_undo",
+        || exercise(Wire::RemoveFinal),
     );
 }
-
 
 fn exercise(wire: Wire) {
         let remove = wire != Wire::Merge;

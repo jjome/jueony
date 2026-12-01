@@ -401,3 +401,58 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
   - `native_empty_section_menu_*`
 - 제품 쪽 변경은 없다. 외부 환경 없이 할 수 있는데 빠진 완료 조건은 찾지 못했다.
 - 남는 것(외부 환경 필요): 한글 2024와의 쪽·단 조판 대조(12-01 결정으로 보류)
+
+## NR-13 AI Agent 연결 (G053·G054·G056·G057)
+
+native_agent가 PLANNED인 네 항목을 CONNECTED 항목(A034 구역 용지, A040 단, A041 쪽 감추기)과 같은 길로 연결했다. 통합 `963dd78f1`을 합친 뒤 시작했고, 첫 커밋 전에 `4076a411d`을 합쳤다(`model_session.rs` 충돌은 양쪽을 살려 풀었다). 빌드·시험은 돌리지 않았다.
+
+| ID | 커밋 | 메뉴 | 엄격 도구 | 로컬 변경 |
+| --- | --- | --- | --- | --- |
+| G053 | `5aa9148f9` | 1694 OpenAI 현재 구역 쪽 테두리 범위 제안 | `set_section_page_border` | 표시 범위와 양쪽·홀수·짝수의 머리말·꼬리말 포함 |
+| G054 | `ed8d17e7c` | 1695 OpenAI 구역 두 색 그러데이션 제안 | `set_section_page_gradient` | 양쪽·홀수·짝수 범위, 두 색, 각도 |
+| G056 | `8382a300a` | 1696 OpenAI 구역 범위 용지 설정 제안 | `set_section_paper_range` | 구역 범위(현재·선택·전체)와 용지·방향·여백 |
+| G057 | `a3c96d94c` | 1697 OpenAI 한 줄 바탕쪽 위치 제안 | `set_section_master_position` | 바탕쪽 가로 위치 |
+
+**흐름.** 네 항목은 공통 모듈 `agent_section_layout.rs`(`SectionLayoutReview`)를 쓴다.
+
+1. 사용자가 대화상자에서 값을 고른다. 입력 형식은 기존 수동 메뉴의 해석기를 그대로 쓴다.
+2. `Preview::capture_agent_section_layout`이 현재 구역·버전·원본 파일·형식을 붙잡는다. 같은 형식 사본에 적용해 저장하고 다시 열어 값과 모든 쪽 배치를 비교한다. G056은 범위 밖 구역의 용지가 그대로인지도 본다. 현재 값과 같은 변경은 거절한다.
+3. `ModelJob::spawn_openai_edit`이 포트 라우터(`ports::openai_strict`)로 고정 문구와 슬롯 0 하나뿐인 엄격 도구를 보낸다. 고른 값, 구역 번호, 본문은 보내지 않는다. 다른 슬롯이나 덧붙인 필드가 있는 응답은 거절한다.
+4. 응답이 오면 `prepare_section_layout`이 검토 대기열에 올린다. 바뀌는 값마다 구조 단위가 붙는다. 바탕쪽은 `MasterPage`, 나머지는 `Section`이다.
+5. 승인하면 다시 확인한 뒤 한 번의 되돌릴 수 있는 편집으로 적용한다.
+   - 확인: 편집기·문서·버전·탭·구역·현재 값·원본 파일 지문을 다시 보고 사본 적용도 다시 돌린다.
+   - 이미 적용한 승인이나 지난 버전은 거절한다.
+
+**G057 범위.** 바탕쪽 문구는 이미 연결된 한 줄 바탕쪽 메뉴(1643/1644)가 맡는다. 공개 API에는 문구와 위치를 한 번에 바꾸는 호출이 없다. 둘을 묶으면 되돌리기가 두 번 필요해지므로, 이 메뉴는 위치만 바꾼다.
+
+**새 시험.**
+
+| ID | 실행 경로 시험 (`src/agent_section_layout.rs`) | 계약 시험 (`tests/nr13_section_layout_agent.rs`) |
+| --- | --- | --- |
+| G053 | `g053_agent_page_border_runs_through_an_injected_port_and_applies_once_in_both_formats` | `g053_agent_page_border_contract_sends_only_the_fixed_prompt_and_slot` |
+| G054 | `g054_agent_gradient_runs_through_an_injected_port_and_applies_once_in_both_formats` | `g054_agent_gradient_contract_sends_only_the_fixed_prompt_and_slot` |
+| G056 | `g056_agent_section_range_paper_runs_through_an_injected_port_and_applies_once_in_both_formats` | `g056_agent_section_range_paper_contract_sends_only_the_fixed_prompt_and_slot` |
+| G057 | `g057_agent_master_position_runs_through_an_injected_port_and_applies_once_in_both_formats` | `g057_agent_master_position_contract_sends_only_the_fixed_prompt_and_slot` |
+
+- 실행 경로 시험: HWP·HWPX 파일을 디스크에서 연 뒤, 주입한 포트로 `ModelJob::spawn_openai_edit_with`를 실제로 돌린다.
+  - 사본 적용은 문서·이력·파일을 바꾸지 않고, 구조 단위가 생기는지 본다.
+  - 포트에는 고정 문구와 도구 이름, 슬롯 0 스키마만 가는지 본다. 위조 응답은 거절된다.
+  - 다른 구역에서는 승인이 거절되고, 한 번 적용하면 버전이 하나 오른다. 같은 승인을 다시 쓰거나 지난 버전에 쓰면 거절된다.
+  - 저장한 파일을 다시 열어 값과 이웃 구역을 보고, 되돌리기 한 번으로 원래 값이 돌아오는지 본다.
+  - 원본 파일을 바꾸면 `SourceChanged`가 되는지 본다.
+- 계약 시험(Windows 전용): 슬롯 0만 받는 스키마, 다른 슬롯·덧붙인 필드·빈 응답 거절, 다른 문구와 모델은 포트에 닿지 않는지, 포트 오류가 그대로 전달되는지 본다.
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native section_layout
+```
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test nr13_section_layout_agent
+```
+
+**남은 것.**
+
+- 외부 환경이 필요 없는 것:
+  - 위 시험의 실제 실행
+  - 네 메뉴의 Win32 대화상자·검토 창 경로를 격리 데스크톱과 로컬 WinHTTP로 돌리는 시험. A034의 `native_openai_a034_section_paper_menu` 같은 시험이 아직 없다.
+- 외부 환경이 필요한 것: 정식 OpenAI 공급자, 한글 2024와의 조판 대조

@@ -291,6 +291,9 @@ fn n013_gallery_declared_digits_apply_in_one_approval_in_both_formats() {
 
             // Without the institution style the declaration is listed and nothing is assigned.
             state.open_document_path(hwnd, plain.clone());
+            // The HWP pass ends by restoring Ctrl+2 from the saved record, which leaves those keys
+            // (of another document) in this window session; each format starts from an empty one.
+            state.user_style_shortcuts.replace(None);
             let unbound = version();
             run(hwnd, command, &json, &[Step::Inspect]);
             let listed = SHOWN.take();
@@ -376,7 +379,7 @@ fn n013_gallery_declared_digits_apply_in_one_approval_in_both_formats() {
 
 #[test]
 fn n013_gallery_import_before_first_save_applies_and_saves_in_both_formats() {
-    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+    use crate::file_dialog::modal_test::{DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
     on_test_desktop("N013GalleryBeforeFirstSave", |_| {
         crate::window::window_body_style::set_test_style_menu_position(POINT { x: 64, y: 64 });
         let window = Window::create().unwrap();
@@ -409,12 +412,23 @@ fn n013_gallery_import_before_first_save_applies_and_saves_in_both_formats() {
         assert_eq!(state.preview.borrow().current_body_style_id(), Some(style));
         assert!(state.preview.borrow().file_path().is_none(), "importing does not save");
 
-        // The first save may choose either format.
-        for ext in ["hwp", "hwpx"] {
+        // The first save may choose either format. The dialog's file type decides the format and the
+        // extension (a name typed under the HWPX type gains ".hwpx"), so this picks the type the way a
+        // user does. A never-saved document offers HWPX first; once it is saved as HWP, Save As offers HWP.
+        for (ext, initial, target) in [
+            ("hwp", DocumentFormat::Hwpx, DocumentFormat::Hwp),
+            ("hwpx", DocumentFormat::Hwp, DocumentFormat::Hwpx),
+        ] {
             let path = scratch.path().join(format!("first-save.{ext}"));
+            DOCUMENT_SAVE_FORMAT_REQUEST.set(Some((initial, target)));
             FORM_SAVE_REQUEST.set(Some((path.clone(), false)));
             send_command(hwnd, MenuCommand::SaveAs);
             assert!(FORM_SAVE_REQUEST.take().is_none(), "{ext}: save dialog");
+            assert!(DOCUMENT_SAVE_FORMAT_REQUEST.take().is_none(), "{ext}: save dialog file type");
+            crate::window::window_tabs_test::fail_on_modal_hook_failure();
+            // The Shell may return another spelling of the scratch folder, so compare the name only.
+            assert_eq!(state.preview.borrow().file_path().and_then(Path::file_name), path.file_name(),
+                "{ext}: saved under the typed name");
             let mut reader = jueony_editor_native::open();
             let saved = reader.open_file(path).unwrap();
             assert_eq!(reader.paragraph_style(saved, paragraph), Ok(style), "{ext}");

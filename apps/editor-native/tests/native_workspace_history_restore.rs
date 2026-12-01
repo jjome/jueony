@@ -43,6 +43,9 @@ fn workspace_history_restores_exact_bytes_after_explicit_approval() {
             DocumentFormat::Hwpx => (jueony_document_history_gix::Format::Hwpx, DocumentFormat::Hwp),
         };
         let wrong = editor.encode_document(current, other_format).unwrap();
+        // Version times have millisecond resolution. The injected version is strictly the newest, so
+        // the current file is not the latest version and a restore must first keep it as a checkpoint.
+        std::thread::sleep(std::time::Duration::from_millis(2));
         repository.record(&document, stored_format, "wrong-format", &wrong).unwrap();
         repository.record("another-document", stored_format, "other", &old_bytes).unwrap();
         let foreign = repository.versions("another-document", stored_format).unwrap().remove(0);
@@ -54,6 +57,8 @@ fn workspace_history_restores_exact_bytes_after_explicit_approval() {
         let approved = editor.review_workspace_restore(current, &mut store, workspace, wrong).unwrap().respond(true).unwrap();
         assert!(matches!(editor.apply_workspace_restore(&mut store, approved), Err(RestoreError::File(FileError::FormatMismatch))));
         assert_eq!(fs::read(&path).unwrap(), current_bytes);
+        // A restore refused before the file is written records no before-restore checkpoint.
+        assert_eq!(history.versions(&document, format).unwrap(), versions);
         assert!(editor.review_workspace_restore(current, &mut store, workspace, selected).unwrap().respond(false).is_none());
 
         let file = FolderRelativePath::parse(Path::new("nested").join(format!("source.{extension}")).as_path()).unwrap();
@@ -83,7 +88,13 @@ fn workspace_history_restores_exact_bytes_after_explicit_approval() {
         let new_event = outcome.history.unwrap();
         assert!(new_event.starts_with("restore-"));
         assert_eq!(history.read(&document, format, &new_event).unwrap().unwrap(), old_bytes);
-        assert_eq!(history.versions(&document, format).unwrap().len(), versions.len() + 1);
+        // The current file was kept exactly once, as a before-restore checkpoint, before it was replaced.
+        let restored_versions = history.versions(&document, format).unwrap();
+        assert_eq!(restored_versions.len(), versions.len() + 2);
+        let checkpoints: Vec<_> = restored_versions.iter()
+            .filter(|version| version.name.starts_with("before-restore-")).collect();
+        assert_eq!(checkpoints.len(), 1);
+        assert_eq!(history.read(&document, format, &checkpoints[0].name).unwrap().unwrap(), current_bytes);
         assert!(editor.apply_workspace_restore(&mut store, stale).is_err());
 
         let reopened = editor.open_file(path.clone()).unwrap();

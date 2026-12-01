@@ -154,6 +154,58 @@ impl Host {
     }
 }
 
+/// A workspace history restore whose target and selected bytes were checked and opened before
+/// anything was written. Dropping it changes nothing.
+#[cfg(windows)]
+pub(crate) struct PreparedHistoryRestore {
+    version: DocumentVersion,
+    id: crate::model::DocumentId,
+    restored: super::EngineDocument,
+    bytes: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl Host {
+    /// Checks that `bytes` may replace the bound original of `version` and opens them, without
+    /// touching the file or the history. The caller records its checkpoint only after this, so a
+    /// restore refused here (another profile's edit policy, the wrong format, bytes that do not
+    /// open) leaves the history as it was.
+    pub(crate) fn prepare_bound_history_restore(
+        &self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
+    ) -> Result<PreparedHistoryRestore, FileError> {
+        let policy = self.current_document(version).map_err(FileError::Document)?.edit_policy.clone();
+        if let Some((bound_profile, path)) = &policy {
+            let matches_profile = bound_profile.as_ref().and_then(|directory| directory.canonicalize().ok())
+                .is_some_and(|directory| directory == profile);
+            if !matches_profile || path.as_path() != self.bound_save_path(version)? {
+                return Err(FileError::Document(DocumentError::ProtectedDocument));
+            }
+        }
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.validate_format(bytes)?;
+        let id = super::allocate_document_id().map_err(FileError::Document)?;
+        // The selected snapshot's bytes stand in for encoding: they must open as a document first.
+        let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
+        restored.edit_policy = policy;
+        Ok(PreparedHistoryRestore { version, id, restored, bytes: bytes.to_vec() })
+    }
+
+    /// Publishes a prepared restore through `save_to_binding`, then rebinds the file to the
+    /// restored session. A refused publication leaves the current session and its file as they were.
+    pub(crate) fn commit_bound_history_restore(
+        &mut self, prepared: PreparedHistoryRestore,
+    ) -> Result<(SaveReceipt, Option<[u8; 32]>), FileError> {
+        let PreparedHistoryRestore { version, id, restored, bytes } = prepared;
+        self.current_document(version).map_err(FileError::Document)?;
+        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
+        let (receipt, stamp) = save_to_binding(file, restored.version(), |_| Ok(bytes), |_, _, _, after| after)?;
+        let file = self.files.remove(&version.document).expect("verified binding");
+        self.documents.remove(&version.document);
+        self.documents.insert(id, restored);
+        self.files.insert(id, file);
+        Ok((receipt, stamp))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

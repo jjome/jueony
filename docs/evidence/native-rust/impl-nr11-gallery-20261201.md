@@ -586,3 +586,36 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 **커밋** `f8f961f9e`: 두 시험 파일. 코드는 바꾸지 않았다.
 
 **남은 것.** HWP 메모 필드가 있는 문서의 스타일 순서 이동은 거절된다. 이 이동을 열려면 엔진의 HWP 메모 목록 왕복(쓰기와 다시 읽기가 같은 모델과 바이트를 내는지)부터 실행으로 확인해야 한다.
+
+### N013 · 저장 전 가져오기의 `EngineFailure` (통합 `08d01b63b`)
+
+`6d9ae1965` 뒤로 두 시험(`jueony_gallery_before_save.rs` 63행·138행)의 오류가 `Unsupported`에서 `EngineFailure`로 바뀌었다. 변경 추적 레코드 거절은 풀렸고, 그다음 단계에서 막힌 것이다. 시작 전에 `claude/native-integration-20261201`(`08d01b63b`)을 합쳤다.
+
+**원인(코드 읽기).** `EngineFailure`는 래퍼의 `EditFailed`를 앱이 옮긴 값이다(`adapters::rhwp_wrap::edit_error`). 2차의 저장 전 경로는 세 번 가져왔다: HWP 사본, HWPX 사본, 그리고 실제 문서(`import_portable_styles`, 검증 형식 HWPX). 앞의 두 사본은 각 형식으로 저장·재열기한 문서라 통과할 수 있다. 마지막 실제 문서가 문제였다.
+
+래퍼의 가져오기 설치(`paragraph_alignment.rs`의 `install_portable_styles`)는 계획 문서를 검증 형식으로 저장·재열기한 뒤 다음을 계획과 비교한다.
+
+- DocInfo 모델 다이제스트(원시 레코드 캐시, 모델 밖 레코드, 문서 속성 포함)
+- HWP 추가 스트림과 HWPX 보조 항목
+- 구역 다이제스트
+
+저장한 적 없는 문서의 모델은 HWP 서식(`blank2010.hwp`)과 메모리 편집으로 이루어져 있다. 이를 HWPX로 저장·재열기하면 원시 캐시, HWP 스트림, 서식 레코드가 사라지고 HWPX 항목이 생긴다. 그래서 이 비교는 구조적으로 같을 수 없고 `EditFailed`로 끝났다. 검증 형식을 HWP로 바꿔도 메모리 편집으로 생긴 문단·캐럿 상태가 재열기 사본과 같다는 보장이 없다.
+
+**수정**
+
+- `78af86070` 래퍼
+  - 새 파일 `rhwp/memory_style_import.rs`(`rhwp.rs` 한 줄)와 공개 API `Document::import_portable_styles_before_first_save`를 추가했다. 메모리에서 만든 문서(`opened_format == None`)만 받는다.
+  - 현재 리비전을 HWP와 HWPX로 저장해 다시 연 사본마다, 그 형식의 기존 증명을 그대로 거쳐 가져온다. 두 사본은 스타일 레코드만 덧붙여야 하고(다른 DocInfo 목록 수 불변), 새 스타일 ID와 서명이 같아야 한다. 서명은 이름, 영문 이름, 종류, 다음 스타일, 언어(0은 1042로 맞춤), 문단·글자 모양 ID, 양식 잠금이다.
+  - 실제 문서는 그 레코드를 덧붙이는 한 편집이다. 편집 안에서 구역이 그대로인지 확인하고, HWP와 HWPX로 저장·재열기해 같은 스타일이 읽히는지 확인한다. 하나라도 어긋나면 되돌린다.
+- `47defb830` 앱: `Host::import_reviewed_gallery_styles_before_first_save`는 이 래퍼 경로 하나만 부른다(`Editing::import_portable_styles_before_first_save`, `RhwpWrap::import_portable_styles_before_first_save`). 사본 두 번 가져오기는 래퍼로 옮겼다.
+- `218ede77e` 래퍼 시험 `rhwp::memory_style_import::tests::n013_in_memory_import_holds_for_both_first_saves`
+  - 새 문서에 글을 넣고 가져온 뒤 HWP·HWPX 첫 저장본에서 선언과 원문을 확인한다.
+  - 체크포인트 복원으로 한 편집임을 확인한다.
+  - 파일에서 연 문서는 거절한다.
+
+**엔진 오류를 보이게 한 것.** `DocumentError`·`EditDocumentError`는 값이 없는 열거형이라 문자열을 실을 수 없다. 그래서 거절 지점에서 표준 오류로 단계와 원래 오류를 출력한다. 실패한 시험의 출력에 그대로 나온다.
+
+- 새 경로는 `[rhwp-wrap N013] import into a document created in memory: <단계>: <오류>` 형식으로 출력한다. 단계는 사본 저장·열기·가져오기, 덧붙인 레코드 불일치, 실제 문서 저장·재열기다. 저장 실패는 엔진의 `HwpError`를, 사본 가져오기 실패는 래퍼 오류를 그대로 찍는다.
+- 공용 `install_portable_styles`의 두 `EditFailed` 지점도 출력한다. 하나는 저장·재열기 비교에서 DocInfo·스트림과 구역 중 무엇이 달랐는지, 다른 하나는 설치 뒤 사후 확인이다. 동작은 바꾸지 않았다.
+
+시험은 실행하지 않았다. 두 N013 시험은 바꾸지 않았다. 다음 실행에서 실패하면 위 출력이 원인 단계를 알려 준다.

@@ -829,6 +829,22 @@ fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
 
+fn open_error(error: OpenDocumentError) -> DocumentError {
+    match error {
+        OpenDocumentError::UnsupportedFormat => DocumentError::Unsupported,
+        OpenDocumentError::ProtectedDocument => DocumentError::ProtectedDocument,
+        OpenDocumentError::InvalidDocument => DocumentError::InvalidDocument,
+        OpenDocumentError::OpenFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn encode_error(error: EncodeDocumentError) -> DocumentError {
+    match error {
+        EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+        EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+    }
+}
+
 pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
@@ -2149,12 +2165,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn open(&self, bytes: &[u8]) -> Result<Document, DocumentError> {
-        rhwp_wrap::open_document(bytes).map_err(|error| match error {
-            OpenDocumentError::UnsupportedFormat => DocumentError::Unsupported,
-            OpenDocumentError::ProtectedDocument => DocumentError::ProtectedDocument,
-            OpenDocumentError::InvalidDocument => DocumentError::InvalidDocument,
-            OpenDocumentError::OpenFailed => DocumentError::EngineFailure,
-        })
+        rhwp_wrap::open_document(bytes).map_err(open_error)
     }
 
     fn checkpoint(&self, document: &mut Document) -> Result<DocumentCheckpoint, DocumentError> {
@@ -3133,10 +3144,7 @@ impl DocumentEngine for RhwpWrap {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        document.encode(format).map_err(|error| match error {
-            EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-            EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-        })
+        document.encode(format).map_err(encode_error)
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
@@ -3612,5 +3620,140 @@ mod tests {
     #[test]
     fn layout_failure_maps_to_engine_failure() {
         assert_eq!(layout_error(LayoutDocumentError::LayoutFailed), DocumentError::EngineFailure);
+    }
+
+    /// R04: every wrapper error the adapter receives becomes one Jueony error. A missing target is
+    /// an invalid range or page, content the build cannot handle is unsupported, and a failed
+    /// update or recovery is an engine failure. A change to one mapping fails here first.
+    #[test]
+    fn every_wrapper_error_translates_to_its_jueony_error() {
+        use DocumentError as D;
+        for (error, expected) in [
+            (OpenDocumentError::UnsupportedFormat, D::Unsupported), (OpenDocumentError::ProtectedDocument, D::ProtectedDocument),
+            (OpenDocumentError::InvalidDocument, D::InvalidDocument), (OpenDocumentError::OpenFailed, D::EngineFailure),
+        ] { assert_eq!(open_error(error), expected); }
+        for (error, expected) in [
+            (EncodeDocumentError::ContentLoss, D::ContentLoss), (EncodeDocumentError::SerializationFailed, D::EngineFailure),
+        ] { assert_eq!(encode_error(error), expected); }
+        for (error, expected) in [
+            (LayoutDocumentError::InvalidPageRange, D::InvalidPageRange), (LayoutDocumentError::LayoutFailed, D::EngineFailure),
+        ] { assert_eq!(layout_error(error), expected); }
+        for error in [ReadDocumentError::ParagraphNotFound, ReadDocumentError::InvalidRange] {
+            assert_eq!(read_error(error), D::InvalidRange);
+        }
+        {
+            use EditDocumentError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidRange, D::InvalidRange), (InvalidTableSize, D::InvalidRange),
+                (UnsupportedContent, D::Unsupported), (EditFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(edit_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::PictureError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (PictureNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange),
+                (InvalidPng, D::InvalidImage), (ImageLoadFailed, D::InvalidImage), (ImageLimit, D::ImageLimit),
+                (InvalidSize, D::InvalidPageGeometry), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(picture_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyNoteError::*;
+            for (error, expected) in [
+                (BodyNotFound, D::InvalidRange), (NoteNotFound, D::InvalidRange), (InvalidRange, D::InvalidRange),
+                (UnsupportedContent, D::Unsupported), (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(note_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyFieldError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidText, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(body_field_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyBookmarkError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidName, D::InvalidRange), (InvalidPosition, D::InvalidRange),
+                (DuplicateName, D::Unsupported), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(bookmark_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::BodyMemoError::*;
+            for (error, expected) in [
+                (NotFound, D::InvalidRange), (InvalidText, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(memo_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::HeaderFooterError::*;
+            for (error, expected) in [
+                (PageNotFound, D::InvalidPageRange), (SectionNotFound, D::InvalidRange), (StoryNotFound, D::InvalidRange),
+                (InvalidRange, D::InvalidRange), (AlreadyDeclared, D::HeaderFooterAlreadyDeclared),
+                (AmbiguousDeclaration, D::Unsupported), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(footer_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::CellGeometryError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange), (InvalidPoint, D::InvalidPoint),
+                (PageOutOfRange, D::InvalidPageRange), (UnsupportedContent, D::Unsupported),
+                (GeometryUnavailable, D::EngineFailure),
+            ] { assert_eq!(cell_geometry_error(error), expected); }
+        }
+        for (error, expected) in [
+            (rhwp_wrap::TableDateFillError::InvalidRange, D::InvalidRange),
+            (rhwp_wrap::TableDateFillError::InvalidDate, D::InvalidTableDate),
+            (rhwp_wrap::TableDateFillError::Edit(EditDocumentError::EditFailed), D::EngineFailure),
+            (rhwp_wrap::TableDateFillError::Edit(EditDocumentError::UnsupportedContent), D::Unsupported),
+        ] { assert_eq!(table_date_error(error), expected); }
+        for (error, expected) in [
+            (rhwp_wrap::TableCalculationError::InvalidTarget, D::InvalidRange),
+            (rhwp_wrap::TableCalculationError::InvalidFormula, D::InvalidTableFormula),
+            (rhwp_wrap::TableCalculationError::Edit(EditDocumentError::RecoveryFailed), D::EngineFailure),
+            (rhwp_wrap::TableCalculationError::Edit(EditDocumentError::ParagraphNotFound), D::InvalidRange),
+        ] { assert_eq!(table_calculation_error(error), expected); }
+        {
+            use rhwp_wrap::CharacterFormatQueryError::*;
+            for (error, expected) in [
+                (ParagraphNotFound, D::InvalidRange), (InvalidPosition, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+            ] { assert_eq!(character_query_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::PageSetupError::*;
+            for (error, expected) in [
+                (SectionNotFound, D::InvalidRange), (InvalidGeometry, D::InvalidPageGeometry), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(page_setup_error(error), expected); }
+        }
+        {
+            use rhwp_wrap::TableStructureError::*;
+            for (error, expected) in [
+                (TableNotFound, D::InvalidRange), (InvalidRowIndex, D::InvalidRange), (UnsupportedContent, D::Unsupported),
+                (UpdateFailed, D::EngineFailure), (RecoveryFailed, D::EngineFailure),
+            ] { assert_eq!(table_structure_error(error), expected); }
+        }
+        for (error, expected) in [
+            (rhwp_wrap::PdfExportError::InvalidPageRange, D::InvalidPageRange),
+            (rhwp_wrap::PdfExportError::RenderFailed, D::EngineFailure),
+        ] { assert_eq!(pdf_export_error(error), expected); }
+    }
+
+    /// R04: normal and invalid input through the engine contract, with Jueony errors only.
+    #[test]
+    fn the_engine_contract_opens_its_own_bytes_and_translates_invalid_input() {
+        let engine = RhwpWrap;
+        let document = engine.create().unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = engine.encode(&document, format).unwrap();
+            assert!(engine.open(&bytes).is_ok(), "{format:?}");
+        }
+        assert_eq!(engine.open(&[]).err(), Some(DocumentError::InvalidDocument));
+        assert_eq!(engine.open(b"plain text, not a document").err(), Some(DocumentError::Unsupported));
+        // A compound-file header with nothing behind it is a corrupt HWP, not an unknown format.
+        assert_eq!(engine.open(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).err(), Some(DocumentError::InvalidDocument));
+        assert_eq!(engine.layout(&document, 5..6).err(), Some(DocumentError::InvalidPageRange));
     }
 }

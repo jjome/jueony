@@ -114,3 +114,120 @@ impl WindowState {
         });
     }
 }
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod win32_tests {
+    use super::*;
+    use crate::document_menu::MenuCommand;
+    use crate::profile_directory::ProfileDirectory;
+    use crate::window::{Window, window_tabs_test::on_worker_desktop};
+    use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+    use std::path::PathBuf;
+    use windows::Win32::{
+        Foundation::WPARAM,
+        UI::WindowsAndMessaging::{IsWindow, SW_SHOW, SendMessageW, ShowWindow, WM_CLOSE, WM_COMMAND},
+    };
+
+    const ROOT: &str = "JUEONY_R14_OPEN_TABS_ROOT";
+    const PREFIX: &str = "r14-open-tabs-";
+    const PROBE: &str = "window::window_open_tabs::win32_tests::r14_open_tabs_restart_probe";
+
+    fn workspace_directory(root: &Path) -> PathBuf {
+        ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap()
+            .with_area(ProfileArea::Workspaces).ensure().unwrap()
+    }
+
+    fn workspaces(root: &Path) -> (WorkspaceId, WorkspaceId) {
+        let store = WorkspaceStore::open(&workspace_directory(root)).unwrap();
+        let mut ids = store.state().workspaces().iter().map(|workspace| workspace.id());
+        (ids.next().unwrap(), ids.next().unwrap())
+    }
+
+    fn documents(root: &Path) -> [PathBuf; 2] {
+        [root.join("첫 문서.hwp"), root.join("둘째 문서.hwpx")]
+    }
+
+    /// The saved documents of one workspace's tabs are recorded as tabs
+    /// change, reopen in a new process with the same active tab, and stay out
+    /// of another workspace, which has nothing to reopen.
+    #[test]
+    fn r14_open_tabs_are_recorded_per_workspace_and_reopen_in_a_new_process() {
+        on_worker_desktop("r14_open_tabs_are_recorded_per_workspace_and_reopen_in_a_new_process", || {
+            let root = tempfile::Builder::new().prefix(PREFIX).tempdir().unwrap();
+            let directory = workspace_directory(root.path());
+            let mut store = WorkspaceStore::open(&directory).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "탭 기록 업무" }).unwrap();
+            let first = store.state().active_workspace().unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+            let other = store.state().active_workspace().unwrap();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            drop(store);
+            assert_eq!(workspaces(root.path()), (first, other));
+            let [one, two] = documents(root.path());
+            std::fs::write(&one, include_bytes!("../tests/fixtures/win32-body-footnote.hwp")).unwrap();
+            std::fs::write(&two, include_bytes!("../tests/fixtures/win32-body-footnote.hwpx")).unwrap();
+
+            let window = Window::create().unwrap();
+            let (state, hwnd) = (&window.state, window.hwnd);
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap());
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+            state.open_document_path(hwnd, one.clone());
+            assert!(state.create_document_tab(hwnd, Some(two.clone())));
+            let tab = state.tab_for_document(first, &one).unwrap();
+            assert!(state.activate_document_tab(hwnd, tab).is_ok());
+            let expected = OpenTabList { documents: vec![one.clone(), two.clone()], active: Some(0) };
+            assert_eq!(state.open_tab_list(first), Some(expected.clone()));
+            let record = OpenTabStore::open(&directory, first).unwrap();
+            assert_eq!(record.load().unwrap(), Some(expected.clone()), "tab changes are recorded");
+            assert_eq!(OpenTabStore::open(&directory, other).unwrap().load().unwrap(), None);
+            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+            assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+            drop(window);
+
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", PROBE, "--nocapture"]).env(ROOT, root.path()).output().unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success() && stdout.contains("1 passed")
+                && stderr.contains("reopened 2 documents; the other workspace had none"), "{stdout} {stderr}");
+            assert_eq!(record.load().unwrap(), Some(expected));
+            assert_eq!(OpenTabStore::open(&directory, other).unwrap().load().unwrap(), None);
+            assert_eq!(std::fs::read(&one).unwrap(), include_bytes!("../tests/fixtures/win32-body-footnote.hwp"));
+        });
+    }
+
+    #[test]
+    fn r14_open_tabs_restart_probe() {
+        let Some(root) = std::env::var_os(ROOT) else { return };
+        on_worker_desktop(PROBE, || {
+            let root = PathBuf::from(root).canonicalize().unwrap();
+            assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with(PREFIX));
+            let (first, other) = workspaces(&root);
+            let window = Window::create().unwrap();
+            let (state, hwnd) = (&window.state, window.hwnd);
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap());
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+            let reopen = || unsafe {
+                SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ReopenPreviousTabs as usize)), None);
+            };
+            assert_eq!(state.open_tab_list(first).map(|list| list.documents.len()), Some(0));
+            reopen();
+            let saved = OpenTabStore::open(&workspace_directory(&root), first).unwrap().load().unwrap().unwrap();
+            assert_eq!(state.open_tab_list(first), Some(saved.clone()), "the same documents and active tab");
+            assert_eq!(saved.documents.len(), 2);
+
+            // Another workspace keeps its own, empty record: nothing more opens.
+            WorkspaceStore::open(&workspace_directory(&root)).unwrap()
+                .apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            reopen();
+            assert_eq!(state.open_tab_list(first), Some(saved));
+            assert_eq!(state.open_tab_list(other).map(|list| list.documents.len()), Some(0));
+            eprintln!("reopened 2 documents; the other workspace had none");
+            unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+            assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        });
+    }
+}

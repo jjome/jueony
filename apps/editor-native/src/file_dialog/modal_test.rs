@@ -97,6 +97,129 @@ pub(crate) fn take_hook_failure() -> Option<String> {
     HOOK_FAILURE.take()
 }
 
+/// Timer id of [`ModalWatchdog`] on a test window.
+#[cfg(feature = "native-isolated-desktop-tests")]
+const WATCHDOG_TIMER: usize = 0xD06;
+/// How long a dialog or menu may wait unanswered before [`ModalWatchdog`] closes it.
+#[cfg(feature = "native-isolated-desktop-tests")]
+const WATCHDOG_LIMIT: Duration = Duration::from_secs(20);
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+thread_local! {
+    /// The topmost unanswered dialog or menu the watchdog saw, since when, and its last tick.
+    static WATCHDOG_STUCK: Cell<Option<(HWND, Instant, Instant)>> = const { Cell::new(None) };
+    /// Describes, and gives up, the steps the test still expected when the watchdog fires.
+    static WATCHDOG_CONTEXT: Cell<Option<fn() -> String>> = const { Cell::new(None) };
+}
+
+/// Closes whatever dialog or menu of a test window's thread nothing answers, so a failed step or
+/// an unexpected message box (such as a file error after `open_document_path`) fails the test
+/// with a reason instead of leaving its modal loop, and the rest of the binary, waiting forever.
+///
+/// A 250 ms timer on the window looks at the visible dialogs (`#32770`) and menus (`#32768`) of
+/// its thread. When the topmost one stays for [`WATCHDOG_LIMIT`] it ends the menu, cancels every
+/// dialog (through its Cancel button, or ends a yes/no question as cancelled) and records why in
+/// [`HOOK_FAILURE`], which `run()`-style helpers and `on_test_desktop` report. The timer only
+/// fires while the thread pumps messages, which in a window test means inside a modal loop.
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(crate) struct ModalWatchdog(HWND);
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+impl ModalWatchdog {
+    /// Watches the thread of `window`; `context` runs when the watchdog fires.
+    pub(crate) fn start(window: HWND, context: fn() -> String) -> Self {
+        WATCHDOG_STUCK.set(None);
+        WATCHDOG_CONTEXT.set(Some(context));
+        let timer = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(window), WATCHDOG_TIMER, 250, Some(watch_modals))
+        };
+        assert_ne!(timer, 0, "the modal watchdog timer");
+        Self(window)
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+impl Drop for ModalWatchdog {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(self.0), WATCHDOG_TIMER) };
+        WATCHDOG_STUCK.set(None);
+        WATCHDOG_CONTEXT.set(None);
+    }
+}
+
+/// A visible dialog or menu owned by the thread of a test window.
+#[cfg(feature = "native-isolated-desktop-tests")]
+struct OpenModal {
+    window: HWND,
+    menu: bool,
+    title: String,
+}
+
+/// The open dialogs and menus of `owner`'s thread, menus first, each class topmost first.
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn open_modals(owner: HWND) -> Vec<OpenModal> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible};
+    let thread = unsafe { GetWindowThreadProcessId(owner, None) };
+    let mut open = Vec::new();
+    for (class, menu) in [(windows::core::w!("#32768"), true), (windows::core::w!("#32770"), false)] {
+        let mut after = None;
+        while let Ok(window) = unsafe { FindWindowExW(None, after, class, PCWSTR::null()) } {
+            after = Some(window);
+            if unsafe { GetWindowThreadProcessId(window, None) } != thread || !unsafe { IsWindowVisible(window) }.as_bool() {
+                continue;
+            }
+            let mut units = [0u16; 256];
+            let count = unsafe { GetWindowTextW(window, &mut units) }.max(0) as usize;
+            open.push(OpenModal { window, menu, title: String::from_utf16_lossy(&units[..count]) });
+        }
+    }
+    open
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn dismiss_modals(open: &[OpenModal]) {
+    use windows::Win32::UI::WindowsAndMessaging::{EndDialog, EndMenu, IDCANCEL};
+    let _ = unsafe { EndMenu() };
+    for modal in open.iter().filter(|modal| !modal.menu) {
+        unsafe {
+            if GetDlgItem(Some(modal.window), IDCANCEL.0).is_ok() {
+                let _ = PostMessageW(Some(modal.window), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0));
+            } else {
+                let _ = EndDialog(modal.window, IDCANCEL.0 as isize);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+unsafe extern "system" fn watch_modals(owner: HWND, _: u32, _: usize, _: u32) {
+    contained("modal watchdog", (), || {
+        let open = open_modals(owner);
+        let Some(top) = open.first().map(|modal| modal.window) else {
+            WATCHDOG_STUCK.set(None);
+            return;
+        };
+        // The clock runs while one modal loop waits: a new topmost window, or a gap in the ticks
+        // (the test ran outside any modal loop), starts it again.
+        let now = Instant::now();
+        let since = match WATCHDOG_STUCK.get() {
+            Some((window, since, last)) if window == top && now - last < Duration::from_secs(2) => since,
+            _ => now,
+        };
+        if now - since < WATCHDOG_LIMIT {
+            WATCHDOG_STUCK.set(Some((top, since, now)));
+            return;
+        }
+        WATCHDOG_STUCK.set(None);
+        let context = WATCHDOG_CONTEXT.get().map(|context| context()).unwrap_or_default();
+        let titles: Vec<_> = open.iter().map(|modal| modal.title.as_str()).collect();
+        record_hook_failure(format!(
+            "nothing answered {titles:?} for {} s; cancelled them. {context}", WATCHDOG_LIMIT.as_secs(),
+        ));
+        dismiss_modals(&open);
+    });
+}
+
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn assert_password_save_filter(
     dialog: &IFileSaveDialog, filters: &[COMDLG_FILTERSPEC], extension: PCWSTR,

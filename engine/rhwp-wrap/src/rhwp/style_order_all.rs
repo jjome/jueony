@@ -633,6 +633,29 @@ mod tests {
         }
     }
 
+    /// N013: the engine's blank template carries a track-change record whose payload
+    /// is not zeroed. A never-saved document and one saved straight to HWP carry the
+    /// same bytes, and the style ports accept them; any other payload stays opaque.
+    #[test]
+    fn n013_new_documents_keep_a_known_track_change_record() {
+        use crate::{new_document, open_document, NewDocument};
+        use ::rhwp::parser::tags::HWPTAG_TRACKCHANGE;
+        let template_record = |document: &crate::Document| document.inner.core.document().doc_info.extra_records.iter()
+            .any(|record| record.tag_id == HWPTAG_TRACKCHANGE && record.data.iter().skip(4).any(|&byte| byte != 0));
+        let mut created = new_document(NewDocument::default()).unwrap();
+        assert!(template_record(&created), "the blank template payload is not zeroed");
+        assert_eq!(created.inner.check_style_reference_resources(), Ok(()), "a never-saved document");
+        created.create_paragraph_style(0, "N013 새 문서").unwrap();
+        let mut saved = open_document(&created.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert!(template_record(&saved), "the HWP writer keeps the record");
+        assert_eq!(saved.inner.check_style_reference_resources(), Ok(()), "saved straight to HWP");
+
+        let records = &mut saved.inner.core.document_mut().doc_info.extra_records;
+        let track = records.iter_mut().find(|record| record.tag_id == HWPTAG_TRACKCHANGE).unwrap();
+        track.data[8] ^= 0xff;
+        assert_eq!(saved.inner.check_style_reference_resources(), Err(EditDocumentError::UnsupportedContent));
+    }
+
     /// A master page read from an HWP file is a raw list in its section definition.
     /// With the engine patch `g038-hwp-master` the renumbered reference reaches the
     /// file, a second move works on the rewritten list, and moving back gives the

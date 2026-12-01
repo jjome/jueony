@@ -535,3 +535,40 @@ HWP에서 연 바탕쪽은 `SectionDef.extra_child_records`에 원시 목록(최
 - 다른 시험이 `move_paragraph_style`의 `EditFailed`를 기대하는 곳은 없음을 확인했다.
 
 4차 6번의 '전체 순회 경로로 넘어간다'는 설명은 이 절로 바로잡는다. 거절 유지라는 결정은 같다. 시험은 실행하지 않았다(통합 담당이 다시 실행).
+
+### N013 · 편집기 시험 실패 3건 정리 (통합 `cb8644793`)
+
+통합 담당의 기본 기능 실행에서 다음 세 시험이 문서 계층의 `Unsupported`로 실패했다. 시작 전에 `claude/native-integration-20261201`(`1b3da888a`)을 합쳤다.
+
+- `jueony::gallery_before_save::tests::n013_gallery_import_before_first_save_holds_for_both_formats`(63행)
+- `jueony::gallery_before_save::tests::n013_declared_numbers_resolve_before_first_save_in_both_save_formats`(138행)
+- `jueony::user_style_shortcuts::tests::n013_profile_declarations_resolve_against_stored_definitions_in_both_formats`(504행)
+
+**거절한 검사.** 래퍼의 `check_style_reference_resources`(`paragraph_alignment.rs`)다. 휴대용 스타일 내보내기·가져오기를 포함한 스타일 포트가 모두 먼저 이 검사를 부른다. 이 검사는 DocInfo의 모델 밖 레코드가 알려진 기본값일 때만 통과시킨다. 변경 추적 레코드(`HWPTAG_TRACKCHANGE`, 0x20)는 `56,0,0,0` 뒤 1028바이트가 모두 0이어야 한다.
+
+엔진의 새 문서 서식(`saved/blank2010.hwp`)의 DocInfo를 스크래치의 PowerShell 스크립트(CFB 읽기와 deflate 해제, 읽기 전용)로 풀어 확인했다. 모델 밖 레코드는 넷이다.
+
+- `0x5E`(16바이트 0), `0x1E`(4바이트 0), `0x1F`(20바이트 0): 알려진 기본값과 같다.
+- `0x20`(1032바이트): `38 00 00 00` 뒤에 0이 아닌 바이트가 983개다. 한글이 저장할 때 남긴 메모리 값으로 보인다.
+- 스타일 레코드 22개는 모두 `serialize_style`이 같은 길이·끝 `00 00`·언어 1042로 다시 쓴다. 그러므로 스타일 조건은 통과한다.
+
+새 문서는 이 서식을 파싱해 만들어지므로 저장 전 문서의 DocInfo에 이 레코드가 있다. HWP 기록기는 모델 밖 레코드를 그대로 쓰므로(`serializer/doc_info.rs`), 새 문서를 바로 HWP로 저장한 문서에도 같은 바이트가 남는다. 그래서 다음이 모두 거절됐다.
+
+- 1·2번: 저장 전 문서의 HWP 사본과 실제 문서 가져오기
+- 3번: 새 문서를 바로 HWP로 저장한 시료의 휴대용 내보내기
+
+HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다. nr11-style-defs가 자기 시험 시료를 HWPX로 거쳐 만든 이유가 이것이다.
+
+**수정** (`6d9ae1965`)
+
+- `check_style_reference_resources`는 엔진 자신의 빈 서식이 가진 변경 추적 레코드와 바이트까지 같은 레코드를 알려진 값으로 받는다(`blank_template_track_change`, 첫 호출 때 새 문서 하나로 읽어 `OnceLock`에 둔다). 그 밖의 0이 아닌 내용은 종전대로 불투명으로 거절한다. 이 바이트는 엔진이 만든 모든 문서에 같고, 스타일 편집이 건드리지 않는다.
+- G038 시험 `g038_refuses_opaque_style_records_and_special_stories`의 첫 단언(새 문서를 바로 HWP로 저장한 문서의 이동 거절)은 이 서식 레코드를 불투명 레코드의 예로 쓰고 있었다. 이제 그 레코드는 알려진 값이므로, 시험이 레코드 한 바이트를 바꿔 불투명하게 만든 뒤 거절을 단언한다. 불투명 DocInfo 레코드 거절이라는 단언의 뜻은 같다.
+- 새 래퍼 시험 `rhwp::style_order_all::tests::n013_new_documents_keep_a_known_track_change_record`
+  - 저장 전 새 문서와 바로 HWP로 저장한 문서가 이 레코드를 가지고 검사를 통과한다.
+  - 한 바이트를 바꾸면 거절한다.
+- N013 시험 세 개는 바꾸지 않았다. 이 검사가 원인이었다면 그대로 통과해야 한다.
+
+**확인이 필요한 것**
+
+- 다른 시험 중 새 문서를 바로 HWP로 저장한 시료가 스타일 포트에서 거절되기를 기대한 것이 있으면 이제 진행된다. 주석을 찾아본 범위에서는 위 G038 단언만 그랬다. nr11-style-defs의 `character_style_link.rs`, `owned_character_style.rs`, `portable_construction.rs` 시료 주석('바로 HWP로 저장하면 거절')은 이제 사실이 아니지만, 시료가 HWPX를 거치므로 시험에는 영향이 없다.
+- 저장 전 문서의 `doc_info_can_rebuild` 통과는 코드를 읽어 판단했다(서식에서 온 문서의 캐럿 예외가 이 경우를 위한 것). 새 래퍼 시험이 처음 확인한다. 시험은 실행하지 않았다.

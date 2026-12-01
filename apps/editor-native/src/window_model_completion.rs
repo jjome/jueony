@@ -54,6 +54,7 @@ impl WindowState {
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         let manual = self.manual_model.borrow_mut().take();
+        let agent_recipe = self.agent_recipe.borrow_mut().take();
         let form_suggestions = self.pending_form_suggestions.borrow_mut().take();
         match result {
             // N031 turns close their own run, including on cancellation and invalidation.
@@ -372,6 +373,9 @@ impl WindowState {
             },
             Ok(Ok(ModelOutput::Text(result))) if manual.is_some() => {
                 self.finish_manual_macro_model(hwnd, manual.unwrap(), &result.text);
+            }
+            Ok(Ok(ModelOutput::Text(result))) if agent_recipe.is_some() => {
+                self.finish_agent_recipe(hwnd, agent_recipe.unwrap(), &result.text);
             }
             Ok(Ok(ModelOutput::Text(result))) => match edit {
                 Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {

@@ -51,6 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_manual_macro_model.rs"]
 mod window_manual_macro_model;
+#[path = "window_agent_recipe.rs"]
+mod window_agent_recipe;
 #[path = "window_recipe_extension.rs"]
 mod window_recipe_extension;
 #[path = "window_tabs.rs"]
@@ -692,6 +694,8 @@ struct WindowState {
     read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
     approved_local_summary: RefCell<Option<(LocalSelectionSummaryScope, jueony_editor_native::model_runtime::GenerationOutcome)>>,
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
+    /// G087: an approved request for the agent to choose one saved recipe.
+    agent_recipe: RefCell<Option<window_agent_recipe::PendingAgentRecipe>>,
     pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
     agent_loop: RefCell<window_agent_loop::AgentLoopSlot>,
@@ -953,6 +957,7 @@ impl Window {
             read_paragraph_proof: RefCell::new(None),
             approved_local_summary: RefCell::new(None),
             manual_model: RefCell::new(None),
+            agent_recipe: RefCell::new(None),
             pending_form_suggestions: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
             agent_loop: RefCell::default(),

@@ -125,15 +125,9 @@ impl BookmarkTarget {
         if existing.iter().any(|bookmark| bookmark.name == name) {
             return Err("이미 같은 이름의 책갈피가 있습니다.".into());
         }
-        let at = self.at;
-        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
-            at.paragraph.index + 1, at.byte);
-        let (before, after) = match &previous {
-            Some(bookmark) => (format!("{location}\r\n기존 점 책갈피: {}", bookmark.name),
-                format!("{location}\r\n점 책갈피 이름 변경: {name}")),
-            None => (location.clone(), format!("{location}\r\n점 책갈피 추가: {name}")),
-        };
-        Ok((BookmarkReview { target: self, name: name.to_owned(), previous }, AgentReviewText { before, after, changed: 1 }))
+        let text = bookmark_text(self.at, BookmarkChange::Set(previous.as_ref().map(|bookmark| bookmark.name.as_str())), name);
+        let comparison = AgentReviewText { before: text.before, after: text.after, changed: 1 };
+        Ok((BookmarkReview { target: self, name: name.to_owned(), previous }, comparison))
     }
 }
 
@@ -171,14 +165,8 @@ impl BookmarkReview {
 
     /// The added or renamed point bookmark, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let at = self.target.at;
-        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
-            at.paragraph.index + 1, at.byte);
-        vec![match &self.previous {
-            Some(bookmark) => StructureUnit::replace(StructureKind::Bookmark, &location, &bookmark.name, &self.name),
-            None => StructureUnit::insert(StructureKind::Bookmark, &location, &self.name),
-        }]
+        let previous = self.previous.as_ref().map(|bookmark| bookmark.name.as_str());
+        bookmark_text(self.target.at, BookmarkChange::Set(previous), &self.name).units
     }
 
     fn edit(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
@@ -259,12 +247,34 @@ impl DeleteBookmarkTarget {
         let [DeleteBookmarkCall { slot: 0 }] = calls.as_slice() else {
             return Err("현재 본문의 점 책갈피 슬롯 0 하나만 삭제할 수 있습니다.".into());
         };
-        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
-            at.paragraph.index + 1, at.byte);
-        let before = format!("{location}\r\n기존 점 책갈피: {}", self.bookmark.name);
-        let after = format!("{location}\r\n점 책갈피 삭제: {}", self.bookmark.name);
-        Ok((DeleteBookmarkReview(self), AgentReviewText { before, after, changed: 1 }))
+        let text = bookmark_text(at, BookmarkChange::Delete, &self.bookmark.name);
+        Ok((DeleteBookmarkReview(self), AgentReviewText { before: text.before, after: text.after, changed: 1 }))
     }
+}
+
+/// What happens to the point bookmark at one caret.
+enum BookmarkChange<'a> {
+    /// Adds a bookmark, or renames the one with this previous name.
+    Set(Option<&'a str>),
+    Delete,
+}
+
+/// Writes the approval text of one point bookmark change and places its unit from the same names.
+fn bookmark_text(at: TextPosition, change: BookmarkChange<'_>, name: &str) -> crate::review_structure::BuiltReviewText {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
+        at.paragraph.index + 1, at.byte);
+    let (unit, before, after) = match change {
+        BookmarkChange::Set(Some(previous)) => (StructureUnit::replace(StructureKind::Bookmark, &location, previous, name),
+            format!("\r\n기존 점 책갈피: {previous}"), format!("\r\n점 책갈피 이름 변경: {name}")),
+        BookmarkChange::Set(None) => (StructureUnit::insert(StructureKind::Bookmark, &location, name),
+            String::new(), format!("\r\n점 책갈피 추가: {name}")),
+        BookmarkChange::Delete => (StructureUnit::delete(StructureKind::Bookmark, &location, name),
+            format!("\r\n기존 점 책갈피: {name}"), format!("\r\n점 책갈피 삭제: {name}")),
+    };
+    let mut text = ReviewTextBuilder::default();
+    text.unit(unit).both(&location).sides(&before, &after);
+    text.finish()
 }
 
 impl DeleteBookmarkReview {
@@ -274,11 +284,7 @@ impl DeleteBookmarkReview {
 
     /// The deleted point bookmark, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let at = self.0.point.at;
-        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
-            at.paragraph.index + 1, at.byte);
-        vec![StructureUnit::delete(StructureKind::Bookmark, &location, &self.0.bookmark.name)]
+        bookmark_text(self.0.point.at, BookmarkChange::Delete, &self.0.bookmark.name).units
     }
 }
 

@@ -78,27 +78,32 @@ impl ParagraphDecorationReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = format!("구역 {} · 문단 {} · 리비전 {}",
-            self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision);
-        let before = self.before.map_or_else(|| "없음".to_owned(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"));
-        let label = self.kind.label();
-        let [r, g, b] = self.after;
-        AgentReviewText {
-            before: format!("{target}\n문단 {label} {before}"),
-            after: format!("{target}\n문단 {label} #{r:02X}{g:02X}{b:02X}"),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The background or border colour of one body paragraph, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
-        let color = |[r, g, b]: [u8; 3]| format!("문단 {} #{r:02X}{g:02X}{b:02X}", self.kind.label());
-        vec![match self.before {
-            Some(before) => StructureUnit::replace(StructureKind::Paragraph, &location, &color(before), &color(self.after)),
-            None => StructureUnit::insert(StructureKind::Paragraph, &location, &color(self.after)),
-        }]
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let paragraph = self.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+        let label = self.kind.label();
+        let before = format!("문단 {label} {}",
+            self.before.map_or_else(|| "없음".to_owned(), |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")));
+        let [r, g, b] = self.after;
+        let after = format!("문단 {label} #{r:02X}{g:02X}{b:02X}");
+        let unit = match self.before {
+            Some(_) => StructureUnit::replace(StructureKind::Paragraph, &location, &before, &after),
+            None => StructureUnit::insert(StructureKind::Paragraph, &location, &after),
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(unit).both(&format!("{location} · 리비전 {}\n", self.version.revision)).sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedParagraphDecoration {

@@ -33,22 +33,26 @@ impl NumberingClearReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let target = format!("구역 {} · 문단 {} · 리비전 {}",
-            self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision);
-        AgentReviewText {
-            before: format!("{target}\n문단 번호 · 정의 ID {} · 수준 {}",
-                self.numbering.definition_id, self.numbering.level + 1),
-            after: format!("{target}\n이 문단의 번호만 해제"),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The paragraph number removed from one body paragraph, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
-        let numbering = format!("번호 정의 ID {} · 수준 {}", self.numbering.definition_id, self.numbering.level + 1);
-        vec![StructureUnit::delete(StructureKind::List, &location, &numbering)]
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let paragraph = self.caret.paragraph;
+        let location = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+        let numbering = format!("문단 번호 · 정의 ID {} · 수준 {}", self.numbering.definition_id, self.numbering.level + 1);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::delete(StructureKind::List, &location, &numbering))
+            .both(&format!("{location} · 리비전 {}\n", self.version.revision))
+            .sides(&numbering, "이 문단의 번호만 해제");
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedNumberingClear {

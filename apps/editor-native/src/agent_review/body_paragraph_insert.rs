@@ -72,32 +72,38 @@ impl BodyParagraphInsertReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let heading = format!("구역 {} · 문단 {} · 글자 뒤 {} · 리비전 {}",
-            self.at.paragraph.section + 1, self.at.paragraph.index + 1,
-            self.capture.selected_text()[..self.at.byte].chars().count(), self.version.revision);
-        let paragraphs = self.expected.iter().enumerate().map(|(offset, text)| {
-            format!("문단 {}: {text}", self.paragraph_at(offset).index + 1)
-        }).collect::<Vec<_>>().join("\n");
-        AgentReviewText {
-            before: format!("{heading}\n대상 문단 수: 1\n문단 {}: {}",
-                self.at.paragraph.index + 1, self.capture.selected_text()),
-            after: format!("{heading}\n대상 문단 수: {}\n{paragraphs}", self.expected.len()),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The split body paragraph and each paragraph it inserts after it, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
+        self.structured().units
+    }
+
+    /// Writes the approval text and places a unit at the line of each changed or added paragraph.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let original = self.capture.selected_text();
-        self.expected.iter().enumerate().filter_map(|(offset, text)| {
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("구역 {} · 문단 {} · 글자 뒤 {} · 리비전 {}\n",
+            self.at.paragraph.section + 1, self.at.paragraph.index + 1,
+            original[..self.at.byte].chars().count(), self.version.revision));
+        text.sides("대상 문단 수: 1\n", &format!("대상 문단 수: {}\n", self.expected.len()));
+        for (offset, paragraph) in self.expected.iter().enumerate() {
             let location = format!("문단 {}", self.paragraph_at(offset).index + 1);
-            match offset {
-                0 if text == original => None,
-                0 => Some(StructureUnit::replace(StructureKind::Paragraph, &location, original, text)),
-                _ => Some(StructureUnit::insert(StructureKind::Paragraph, &location, text)),
+            if offset == 0 {
+                if paragraph != original {
+                    text.unit(StructureUnit::replace(StructureKind::Paragraph, &location, original, paragraph));
+                }
+                text.sides(&format!("{location}: {original}"), &format!("{location}: {paragraph}"));
+            } else {
+                text.sides("", "\n")
+                    .unit(StructureUnit::insert(StructureKind::Paragraph, &location, paragraph))
+                    .sides("", &format!("{location}: {paragraph}"));
             }
-        }).collect()
+        }
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedBodyParagraphInsert {

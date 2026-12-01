@@ -44,16 +44,24 @@ impl SectionTabsReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |spacing: PageLength| format!("{}구역 · {} HWPUNIT", self.section + 1, spacing.0);
-        AgentReviewText { before: describe(self.before), after: describe(self.after), changed: 1 }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The default tab spacing of the section, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let spacing = |value: PageLength| format!("기본 탭 간격 {} HWPUNIT", value.0);
-        vec![StructureUnit::replace(StructureKind::Section, &format!("{}구역", self.section + 1),
-            &spacing(self.before), &spacing(self.after))]
+        self.structured().units
+    }
+
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+        let section = format!("{}구역", self.section + 1);
+        let spacing = |value: PageLength| format!("{} HWPUNIT", value.0);
+        let (before, after) = (spacing(self.before), spacing(self.after));
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::replace(StructureKind::Section, &format!("{section} · 기본 탭 간격"), &before, &after))
+            .both(&section).both(" · ").sides(&before, &after);
+        text.finish()
     }
 
     pub(crate) fn authorize(self, confirmed: bool) -> Option<ApprovedSectionTabs> {

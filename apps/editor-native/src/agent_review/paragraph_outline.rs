@@ -45,26 +45,34 @@ impl OutlineReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// The outline level of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    /// Writes the approval text and places its unit from the same values.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureOperation, StructureUnit};
         let heading = format!("업무 {:?} · 문서 {:?} · 구역 {} 문단 {} · 스타일 [{}] {} · 개요 정의 {} · 리비전 {}",
             self.scope.1.and_then(|(id, _)| id).map(|id| id.get()), self.version.document,
             self.at.paragraph.section + 1, self.at.paragraph.index + 1, self.style, self.name,
             self.outline.definition_id, self.version.revision);
         let label = |level: Option<u8>| level.map_or_else(|| "해제".into(), |level| format!("{} 수준", level + 1));
-        AgentReviewText { before: format!("{heading}\n{}", label(self.outline.level)),
-            after: format!("{heading}\n{}", label(self.level)), changed: 1 }
-    }
-
-    /// The outline level of one body paragraph, for the structure list.
-    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureOperation, StructureUnit};
-        let location = format!("구역 {} 문단 {}", self.at.paragraph.section + 1, self.at.paragraph.index + 1);
-        let label = |level: Option<u8>| level.map_or_else(String::new, |level| format!("개요 {} 수준", level + 1));
+        let (old, new) = (label(self.outline.level), label(self.level));
         let operation = match (self.outline.level, self.level) {
             (None, Some(_)) => StructureOperation::Insert,
             (Some(_), None) => StructureOperation::Delete,
             _ => StructureOperation::Replace,
         };
-        vec![StructureUnit::new(StructureKind::List, operation, &location, &label(self.outline.level), &label(self.level))]
+        let location = format!("구역 {} 문단 {} · 개요", self.at.paragraph.section + 1, self.at.paragraph.index + 1);
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::new(StructureKind::List, operation, &location, &old, &new))
+            .both(&heading).both("\n").sides(&old, &new);
+        text.finish()
     }
 
     pub(crate) fn approve(self) -> ApprovedOutline { ApprovedOutline(self) }

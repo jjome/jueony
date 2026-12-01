@@ -68,32 +68,28 @@ impl SectionMergeReview {
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let right = self.context.caret.paragraph.section;
-        if self.removes_empty_section() {
-            return AgentReviewText {
-                before: format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1),
-                after: "이 구역과 빈 쪽을 삭제하고 앞뒤 구역을 보존합니다.".into(),
-                changed: 1,
-            };
-        }
-        AgentReviewText {
-            before: format!("{right}구역과 {}구역 사이 경계", right + 1),
-            after: format!("{right}구역에 이어 붙이고 기존 쪽 나누기를 보존합니다."),
-            changed: 1,
-        }
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
     }
 
     /// The removed empty section, or the section boundary removed by merging, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
+        self.structured().units
+    }
+
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let right = self.context.caret.paragraph.section;
-        vec![if self.removes_empty_section() {
-            StructureUnit::delete(StructureKind::Section,
-                &format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1), "빈 구역과 빈 쪽")
+        let (removed, result) = if self.removes_empty_section() {
+            (format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1),
+                "이 구역과 빈 쪽을 삭제하고 앞뒤 구역을 보존합니다.".to_owned())
         } else {
-            StructureUnit::delete(StructureKind::Section,
-                &format!("{right}구역과 {}구역 사이 경계", right + 1), "구역 경계 · 쪽 나누기 보존")
-        }]
+            (format!("{right}구역과 {}구역 사이 경계", right + 1),
+                format!("{right}구역에 이어 붙이고 기존 쪽 나누기를 보존합니다."))
+        };
+        let mut text = ReviewTextBuilder::default();
+        text.unit(StructureUnit::delete(StructureKind::Section, &removed, &result)).sides(&removed, &result);
+        text.finish()
     }
 
     pub(crate) fn check(&self, editor: &Jueony, live: SectionMergeContext) -> Result<(), AgentEditError> {

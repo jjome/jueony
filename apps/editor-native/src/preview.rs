@@ -2962,15 +2962,12 @@ impl Preview {
         if body.encode_utf16().count() > 512 || body.contains('\0') {
             return Err(AgentEditError::ProtectedRange);
         }
-        let (left, right) = body.split_at_checked(at.byte).ok_or(AgentEditError::InvalidRange)?;
+        let text = crate::agent_review::section_break_text(page, at, &body).ok_or(AgentEditError::InvalidRange)?;
         let approval = self.editor.preview_section_break(version, at).map_err(document_error)?;
         Ok(SectionBreakTarget {
             owner: self.story_view_owner(), tab, version, at, page, approval,
-            text: crate::agent_review::AgentReviewText {
-                before: format!("{}쪽 · {}구역\n{body}", page + 1, at.paragraph.section + 1),
-                after: format!("{left}\n[새 구역]\n{right}"),
-                changed: 1,
-            },
+            text: crate::agent_review::AgentReviewText { before: text.before, after: text.after, changed: 1 },
+            units: text.units,
         })
     }
 

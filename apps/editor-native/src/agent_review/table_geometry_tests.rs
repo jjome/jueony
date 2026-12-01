@@ -259,10 +259,18 @@ fn g048_agent_column_width_tool_is_one_strict_slot() {
         |contracts, request, key, cancel, timeout| contracts.generate_cell_width(request, key, cancel, timeout));
 }
 
+/// A length in thousandths of a millimetre, rounded to HWPUNIT as the size dialog rounds its entry
+/// (`page_setup_dialog::parse_mm`). That module is not part of the R10 context boundary target,
+/// which includes these tests, so the rounding is repeated here.
+fn hwpunit_from_mm(thousandths: u32) -> PageLength {
+    PageLength((thousandths * 36 + 63) / 127)
+}
+
 #[test]
 fn g048_agent_column_width_from_router_to_one_undoable_apply() {
-    // The local entry is parsed as the size dialog parses it: 40.125 mm is 11374 HWPUNIT.
-    let width = crate::page_setup_dialog::parse_mm("40.125").unwrap();
+    // The local entry is rounded as the size dialog rounds it: 40.125 mm is 11374 HWPUNIT. The
+    // G048 window test enters "40.125" through the dialog itself.
+    let width = hwpunit_from_mm(40_125);
     assert_eq!(width, PageLength(11374));
     let scratch = tempfile::tempdir().unwrap();
     let bytes = unequal_columns();
@@ -286,7 +294,7 @@ fn g048_agent_column_width_from_router_to_one_undoable_apply() {
     // The current width changes nothing; a width past the body fails the dry run before any review.
     let current = TableGeometryChange::ColumnWidth { width: before[1][2].0 };
     assert_eq!(TableGeometryTarget::capture(&editor, context, current).err(), Some(AgentEditError::InvalidRange));
-    let too_wide = TableGeometryChange::ColumnWidth { width: crate::page_setup_dialog::parse_mm("200").unwrap() };
+    let too_wide = TableGeometryChange::ColumnWidth { width: hwpunit_from_mm(200_000) };
     let target = TableGeometryTarget::capture(&editor, context, too_wide).unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(target.propose(&editor, context).err(), Some(AgentEditError::InvalidRange));
     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));

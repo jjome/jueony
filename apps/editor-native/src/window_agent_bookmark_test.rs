@@ -8,6 +8,9 @@ use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 mod body_weight_test;
 #[path = "window_agent_body_paragraph_format_test.rs"]
 mod body_paragraph_format_test;
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_nr11_window_test.rs"]
+mod nr11_agent_window_test;
 #[path = "window_agent_bookmark_rename_test.rs"]
 mod rename_test;
 #[path = "window_agent_subdivision_test.rs"]

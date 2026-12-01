@@ -177,3 +177,49 @@
 - 승인 문자열이 예전과 바이트 단위로 같도록 옮겼지만 빌드·시험으로 확인하지 않았다. 합본 빌드에서 문자열 단언이 있는 기존 시험이 깨지면 해당 생산자의 빌더 호출 순서를 먼저 본다.
 - 스타일 적용 단위를 편집기 없이 만들면 스타일을 이름 대신 `#번호`로 가리킨다. 승인 문자열은 이름을 쓴다.
 - 단위 위치는 길이 0인 시작점이다. 목록 행을 고르면 시작점으로만 이동하므로 동작은 이전과 같다.
+
+## 교차 검토 (2026-12-02)
+
+통합 브랜치 `0d1c87e2d`를 합친 뒤, nr21-agent-loop와 nr20-accounts가 오늘 추가한 시험을 현재 제품 코드·픽스처와 대조해 읽었다. 빌드·시험은 실행하지 않았다. 제품 코드는 바꾸지 않았다.
+
+### 읽은 시험
+
+모두 40개이다. 37개는 전부 읽었고, 3개는 감시기 규칙만 봤다.
+
+nr21-agent-loop:
+
+- `native_n031_agent_loop`: `g080_*` 2개, `n032_*` 2개, `n031_agent_lists_reads_edits_and_verifies_with_only_approved_addresses_in_both_formats`, `n031_agent_story_run_lists_only_its_approved_story_paragraph`
+- `native_g083_agent_ports::g083_agent_edit_facade_writes_mixed_format_ranges_run_by_run_in_both_formats`
+- `g129_word_pdf_hwpx_copy` 2개와 `pdf_copy::g129_pdf_copy_keeps_page_order_on_disclosed_default_paper`
+- `window_agent_loop_test`: `g083_agent_window_text_port_run_declines_once_then_applies_once_and_undoes_in_both_formats`, `n031_agent_window_span_run_declines_once_then_applies_once_and_undoes_in_both_formats`, 그리고 같은 파일의 `n031_agent_loop_menu_*` 창 시험 3개(감시기만 확인)
+
+nr20-accounts:
+
+- `provider_boundary_tests`: `r09_*` 3개, `g131_*` 3개
+- `provider_boundary_wire_tests`: `r09_*` 2개, `g131_*` 2개
+- `agent_tool_wire_tests`: `g131_agent_*` 4개
+- `model_launch::g131_tests::g131_agent_launch_gives_strict_tool_ports_only_to_tool_capable_models`
+- `live_harness_wire_tests`: `n025`~`n028` 4개, `n028_hyperclova_refusals_inside_a_successful_reply_keep_their_own_class`, `n028_managed_route_answers_only_inside_the_policy_and_cancels_while_waiting`
+- `n024_window_renewal_runs_once_off_thread_and_reports_a_failure_once`
+- `n024_google_account_menu_connects_cancels_restarts_and_disconnects`
+- 창 G131 시험 2개(기본 초안, 스타일·스타일마당 가져오기)
+
+없는 항목·시그니처·공개 범위, 오류 변형, 공급자 검증이 거절하는 모델 이름, 프로토콜·대화상자 문구, 값을 붙잡는 Win32 클로저, 기능 게이트는 문제가 없었다. 엄격 도구 지원 모델은 `gpt-4.1-mini`뿐이고 텍스트 포트 시험의 `gpt-4o`는 검증을 통과한다. 데스크톱 클로저는 모두 일반 함수로 바뀐다.
+
+### 고친 시험 (커밋 3개, 시험 4개)
+
+- `95efc8fab`, `n024_google_account_menu_*`: 7단계에서 첫 창을 `WM_CLOSE`로 닫는다. 그때 `WM_DESTROY`가 `PostQuitMessage(0)`를 보내고(`window.rs`, 버리는 창이 아닐 때), 남은 `WM_QUIT`가 8단계 연결 해제 질문 상자의 모달 루프를 드라이버보다 먼저 끝낸다. 닫은 직후 `WM_QUIT`를 꺼내고, 그 메시지가 있었는지도 단언한다.
+- `c13044fd9`, 같은 시험: 감시기가 없어서 스크립트가 답하지 못한 상자가 자식 프로세스를 시간 제한 없이 멈출 수 있었다. 두 창 모두에 `ModalWatchdog`를 걸었다.
+- `8fbcb4c09`, `n031_agent_loop_menu_*` 창 시험 3개: 같은 이유로 `ModalWatchdog`를 걸었다.
+
+### 제품 문제로 의심하는 것 (고치지 않음)
+
+1. **기관 정책 파일을 두 번 읽음** (`agent_ports.rs` `ApprovedModel::authorized_request`): 지문을 비교할 때 한 번 읽고, `check_configured_request`가 다시 열어 판정한다. 두 읽기 사이에 파일이 바뀌면 검토하지 않은 내용으로 턴이 허용될 수 있다. 한 번 읽은 버퍼로 지문과 판정을 함께 해야 한다.
+2. **좁은 원본 용지의 DOCX 표 사본** (G129, `docx_copy.rs` `save`): 원본 용지로 문서를 만들면서 표 너비는 32,000 HWPUNIT로 고정되어 있다. 본문 폭이 그보다 좁은 용지(A5 세로 등)는 검토에서 `preserved_paper: true`로 보이지만, 저장할 때 표 너비 오류로 실패할 수 있다. 엔진 한도 수치는 직접 확인하지 않았다.
+3. **거절된 Google 갱신의 반복** (N024, `model_job_google_account.rs` `access_for`): 실패를 한 번 보고한 뒤에도 기록이 그대로면, 다음 Gemini 요청이 또 갱신을 시작한다. 그래서 요청마다 보고와 거절될 갱신이 번갈아 일어날 수 있다. `invalid_grant` 뒤 기록이 남는지는 확인하지 않았다.
+
+참고로 남긴다:
+
+- `StrictToolPort::supports_strict_tool`의 기본값이 `true`라 새 실제 포트가 재정의를 빠뜨리면 G131 확인을 건너뛴다.
+- `RENEWAL_FAILURE`·`RENEWING`가 등록과 묶이지 않은 프로세스 전역 값이다.
+- 여러 구역 DOCX에는 마지막 구역의 용지 하나만 쓰는데, 안내 문구는 손실을 밝히지 않는다.

@@ -273,7 +273,13 @@ mod tests {
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
 
         let setting = profile.load_new_document_defaults_setting().unwrap();
-        let fonts = Some([1, 2, 3, 4, 5, 6, 7]);
+        // Saving checks each language slot against the blank template's faces,
+        // so take declared faces, another one than the template's where it exists.
+        let choices = crate::view_preferences::new_document_font_choices().unwrap();
+        let fonts = Some(std::array::from_fn(|language| {
+            let template = choices.template[language];
+            choices.by_language[language].iter().map(|(id, _)| *id).find(|id| *id != template).unwrap_or(template)
+        }));
         profile.save_new_document_defaults_if_current(&setting, NewDocumentDefaults { paper: None, font_ids: fonts }).unwrap();
         let file = scratch.path().join(setting_file("new-document.fonts"));
         let saved = std::fs::read(&file).unwrap();

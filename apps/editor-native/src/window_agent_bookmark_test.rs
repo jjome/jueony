@@ -212,6 +212,11 @@ mod next_style_winhttp_test;
 #[path = "window_agent_apply_style_winhttp_test.rs"]
 mod apply_style_winhttp_test;
 
+// N011 and N013 Agent menus through their window path.
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_style_transfer_test.rs"]
+mod style_transfer_agent_test;
+
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_basic_list_winhttp_test.rs"]
 mod basic_list_winhttp_test;

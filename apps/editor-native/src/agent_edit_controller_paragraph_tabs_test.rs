@@ -122,3 +122,90 @@ fn a017_paragraph_tabs_require_one_review_and_round_trip() {
         println!("{extension}: local review, stale guards, exact tab readback, and one Undo");
     }
 }
+
+/// A017 through the model path: the strict `set_body_paragraph_format` request, then a
+/// local tab list with several aligned and filled stops, and a cleared list, each
+/// staged, approved under the same tab and workspace, applied once and undone once.
+#[test]
+fn a017_agent_tab_lists_and_clearing_over_an_injected_strict_port() {
+    use crate::agent_edit_controller::{ReviewApplication, ReviewDecision, strict_port_tests::single_slot_contract};
+    use crate::{document_tabs::DocumentTabId, model_session::ModelSession, preview::Preview};
+    use jueony_editor_native::{Paragraph, ParagraphTabStop, model_runtime::OpenAiResponses, open};
+    use std::{cell::RefCell, fs};
+
+    let (tool, _) = single_slot_contract(
+        OpenAiResponses::generate_body_paragraph_format, OpenAiResponses::BODY_PARAGRAPH_FORMAT_PROMPT,
+    );
+    assert_eq!(tool, "set_body_paragraph_format");
+
+    let first = Paragraph { section: 0, index: 0 };
+    let neighbor = Paragraph { index: 1, ..first };
+    let caret = TextPosition { paragraph: first, byte: 0 };
+    let scope = (DocumentTabId::new(1), None);
+    let other_tab = (DocumentTabId::new(2), None);
+    let listed = ParagraphTabs {
+        stops: vec![
+            ParagraphTabStop { position: 7200, alignment: 0, leader: 0 },
+            ParagraphTabStop { position: 14400, alignment: 1, leader: 1 },
+            ParagraphTabStop { position: 21600, alignment: 2, leader: 0 },
+        ],
+        auto_left: false,
+        auto_right: true,
+    };
+    let cleared = ParagraphTabs::default();
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let fixture = seed.paste_body(blank, caret, caret, "첫 문단🙂\n이웃 문단").unwrap().version;
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join(format!("original.{extension}"));
+        let source_bytes = seed.encode_document(fixture, format).unwrap();
+        fs::write(&source, &source_bytes).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source.clone()).unwrap();
+        let live = RefCell::new(preview);
+        let original = live.borrow().current_paragraph_tabs().unwrap().2;
+        let session = ModelSession::default();
+        let apply = |id, active| session.apply_document_review(id, &live, Some(1), || false, || Ok(active), || Ok(None));
+
+        for (step, wanted) in [listed.clone(), cleared.clone()].into_iter().enumerate() {
+            let before = live.borrow().document_version();
+            let review = live.borrow().prepare_paragraph_tabs_review(scope, wanted.clone()).unwrap();
+            let stale = live.borrow().prepare_paragraph_tabs_review(scope, wanted.clone()).unwrap();
+            let (id, comparison) = session.prepare_model_paragraph_tabs(&live.borrow(), scope, review).unwrap();
+            assert!(comparison.before.contains(&format!("리비전 {}", before.revision)), "{extension}: {}", comparison.before);
+            // Approval under another tab is refused and leaves the document unchanged.
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, other_tab), ReviewApplication::Notice(_)));
+            assert_eq!(live.borrow().document_version(), before);
+
+            let (id, _) = session.prepare_model_paragraph_tabs(
+                &live.borrow(), scope, live.borrow().prepare_paragraph_tabs_review(scope, wanted.clone()).unwrap(),
+            ).unwrap();
+            assert!(matches!(session.resolve_document_review(id, Ok(true)), ReviewDecision::Queue));
+            assert!(matches!(apply(id, scope), ReviewApplication::Changed));
+            assert!(matches!(apply(id, scope), ReviewApplication::Ignored));
+            let after = live.borrow().document_version();
+            assert_eq!(after.revision, before.revision + 1, "{extension} step {step}");
+            assert_eq!(live.borrow().current_paragraph_tabs().unwrap().2, wanted);
+            // A review captured before the edit is stale now.
+            assert!(session.prepare_model_paragraph_tabs(&live.borrow(), scope, stale).is_err());
+
+            let output = scratch.path().join(format!("step-{step}.{extension}"));
+            live.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut copy = open();
+            let readback = copy.open_file(output).unwrap();
+            assert_eq!(copy.paragraph_tabs(readback, first), Ok(wanted.clone()), "{extension} step {step}");
+            assert_eq!(copy.paragraph(readback, first), Ok("첫 문단🙂"));
+            assert_eq!(copy.paragraph(readback, neighbor), Ok("이웃 문단"));
+        }
+
+        // Each approved proposal is one Undo step.
+        live.borrow_mut().restore_history(false);
+        assert_eq!(live.borrow().current_paragraph_tabs().unwrap().2, listed);
+        live.borrow_mut().restore_history(false);
+        assert_eq!(live.borrow().current_paragraph_tabs().unwrap().2, original);
+        assert_eq!(fs::read(source).unwrap(), source_bytes);
+        println!("{extension}: model-path tab list and clearing, approved once, saved and undone");
+    }
+}

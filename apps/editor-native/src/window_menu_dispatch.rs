@@ -373,6 +373,7 @@ impl WindowState {
             MenuCommand::ModelAgentRunRecord => self.show_last_agent_run(hwnd),
             MenuCommand::ModelCharacterStyleDefinition => self.run_character_style_agent_command(hwnd),
             MenuCommand::ModelStyleImport => self.run_style_import_agent_command(hwnd),
+            MenuCommand::ModelBasicDraftAgent => self.run_basic_draft_agent_command(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {

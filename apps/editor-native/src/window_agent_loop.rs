@@ -76,6 +76,8 @@ pub(super) struct AgentLoopSlot {
     style_request: Option<character_style::PendingStyleRequest>,
     /// The N011 style import request in flight.
     transfer_request: Option<style_transfer::PendingTransferRequest>,
+    /// The G089 basic draft request in flight.
+    draft_request: Option<basic_draft::PendingDraftRequest>,
 }
 
 #[path = "window_style_transfer_agent.rs"]
@@ -83,6 +85,8 @@ mod style_transfer;
 
 #[path = "window_character_style_agent.rs"]
 mod character_style;
+#[path = "window_basic_draft_agent.rs"]
+mod basic_draft;
 
 struct ActiveAgentRun {
     run: AgentLoop,
@@ -371,12 +375,12 @@ impl WindowState {
     /// Whether `id` is the model request carrying the open run's turn or the N012 request.
     pub(super) fn is_agent_loop_turn(&self, id: usize) -> bool {
         self.agent_loop.try_borrow().is_ok_and(|slot| slot.active.as_ref().is_some_and(|active| active.turn == Some(id)))
-            || self.is_character_style_turn(id) || self.is_style_transfer_turn(id)
+            || self.is_character_style_turn(id) || self.is_style_transfer_turn(id) || self.is_basic_draft_turn(id)
     }
 
     fn agent_loop_busy(&self) -> bool {
         self.agent_loop.try_borrow().map_or(true, |slot| {
-            slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some()
+            slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some() || slot.draft_request.is_some()
         })
     }
 
@@ -463,6 +467,9 @@ impl WindowState {
         }
         if self.is_style_transfer_turn(id) {
             return self.finish_style_transfer_request(hwnd, id, result, cancelled, invalidated);
+        }
+        if self.is_basic_draft_turn(id) {
+            return self.finish_basic_draft_request(hwnd, id, result, cancelled, invalidated);
         }
         let reply = match result {
             Ok(Ok(ModelOutput::AgentTurn(reply))) => reply,

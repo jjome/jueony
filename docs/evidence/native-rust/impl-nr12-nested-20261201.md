@@ -604,3 +604,9 @@ rhwp-wrap `rhwp::table_spans::tests`:
 
 - 네 항목 모두 빌드·시험을 실행하지 않았다. 새 Win32 메뉴(1967·1968·1969·1980)를 누르는 창 시험은 없고, 창 쪽 함수는 코드 읽기로만 확인했다.
 - 실제 OpenAI·로컬 모델 호출과 한글 2024 대조는 외부 환경 필요(12-01 결정대로 뒤로 미룸).
+
+## Agent 창 시험: 1967·1968·1969·1980 (통합 `222229d42` 위)
+
+통합 병합은 빨리 감기였고, 통합이 정리한 `model_session.rs`·`window_model_requests.rs`의 배치(변형 나열 위치, `ChosenSubdivision` 재확인 블록이 고정 문구 `if` 앞)를 다시 읽어 그대로 맞음을 확인했다. 그 밖에 이 세션 코드가 부르는 서명은 바뀌지 않았다. 창 시험은 격리 데스크톱(`on_worker_desktop`, 캡처 없는 함수 클로저)과 공용 `ModalWatchdog`를 쓰고, OpenAI 루프백 응답 → 검토 창 → 한 번 거절·한 번 승인 → 결과 확인 → 되돌리기 1회를 HWP·HWPX에서 한다. 빌드·실행은 하지 않았다.
+
+- N005 `window_n005_agent_window_test.rs`: `n005_agent_window_chosen_grid_menu_reviews_declines_applies_and_undoes_in_both_formats` — 1967 지시 입력 창, 전송 문구(고정 문구+지시)·도구 스키마·셀 문구·파일명 미전송, 검토 요약의 "2행 × 3열", 적용 뒤 조각 9개(병합 이웃 포함)·첫 조각 문구·빈 조각·1쪽 유지, 되돌리기 바이트, 원본 파일.

@@ -1,9 +1,7 @@
 //! N013 real-window checks: menu 1899 (import only versus import and apply) and
 //! menu 1705 (every number declaration of the profile in one approval).
 
-use std::{
-    cell::{Cell, RefCell}, collections::VecDeque, path::{Path, PathBuf}, time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::VecDeque, path::{Path, PathBuf}};
 
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -15,15 +13,16 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_RETURN, VK_UP},
         WindowsAndMessaging::{
-            EndDialog, EndMenu, FindWindowExW, GWLP_USERDATA, GetDlgItem, GetDlgItemTextW, GetWindowLongPtrW,
-            GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDNO, IDOK, IDYES, IsWindowVisible, KillTimer,
-            PostMessageW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_COMMAND, WM_KEYDOWN,
+            FindWindowExW, GWLP_USERDATA, GetDlgItemTextW, GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDNO, IDOK,
+            IDYES, KillTimer, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
+            WM_KEYDOWN,
         },
     },
 };
 use windows::core::{PCWSTR, w};
 
 use super::{DECLARED_KEYS_CURRENT, DECLARED_KEYS_REJECTED, DECLARED_KEYS_REVIEW_TITLE, DECLARED_KEYS_TITLE};
+use crate::file_dialog::modal_test::ModalWatchdog;
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use crate::window::{
     HWND, MenuCommand, POINT, Window, WindowState, on_test_desktop,
@@ -46,114 +45,35 @@ thread_local! {
     static SCRIPT: RefCell<VecDeque<Step>> = const { RefCell::new(VecDeque::new()) };
     static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
     static SWAP: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
-    /// The topmost unanswered dialog or menu the watchdog saw, since when, and its last tick.
-    static STUCK: Cell<Option<(HWND, Instant, Instant)>> = const { Cell::new(None) };
 }
 
-/// Timers on the test window: the scripted steps, and the watchdog behind them.
+/// Timer of the scripted steps on the test window.
 const DRIVE_TIMER: usize = 877;
-const WATCH_TIMER: usize = 878;
-/// How long a dialog or menu may wait unanswered before the watchdog closes it.
-const STUCK_LIMIT: Duration = Duration::from_secs(20);
 
-/// Closes whatever dialog or menu of the test window's thread nothing answers, so a failed step or
-/// an unexpected message box (such as a file error after `open_document_path`) fails the test
-/// with a reason instead of leaving its modal loop, and the rest of the binary, waiting forever.
-/// Dropping it, also while a failed check unwinds, stops both timers and clears what the steps
-/// left for the product's test hooks.
-struct Watchdog(HWND);
+/// The shared modal watchdog (`ModalWatchdog`) of a gallery test window. When it fires it also
+/// reports and drops the steps left. Dropping this, also while a failed check unwinds, stops the
+/// step timer and clears what the steps left for the product's test hooks.
+struct Watchdog {
+    hwnd: HWND,
+    _modals: ModalWatchdog,
+}
 
 impl Watchdog {
     fn start(hwnd: HWND) -> Self {
-        STUCK.set(None);
-        assert_ne!(unsafe { SetTimer(Some(hwnd), WATCH_TIMER, 250, Some(watch)) }, 0);
-        Self(hwnd)
+        let steps_left = || format!("Steps left: {:?}", SCRIPT.with(|script| script.take()));
+        Self { hwnd, _modals: ModalWatchdog::start(hwnd, steps_left) }
     }
 }
 
 impl Drop for Watchdog {
     fn drop(&mut self) {
-        unsafe {
-            let _ = KillTimer(Some(self.0), DRIVE_TIMER);
-            let _ = KillTimer(Some(self.0), WATCH_TIMER);
-        }
+        let _ = unsafe { KillTimer(Some(self.hwnd), DRIVE_TIMER) };
         SCRIPT.with(|script| script.borrow_mut().clear());
         SWAP.take();
-        STUCK.set(None);
         crate::file_dialog::STYLE_GALLERY_REQUEST.take();
         crate::file_dialog::modal_test::FORM_SAVE_REQUEST.take();
         crate::file_dialog::modal_test::DOCUMENT_SAVE_FORMAT_REQUEST.take();
     }
-}
-
-/// A visible dialog (`#32770`) or menu (`#32768`) owned by the thread of the test window.
-struct Modal {
-    window: HWND,
-    menu: bool,
-    title: String,
-}
-
-/// The open dialogs and menus of `owner`'s thread, menus first, each class topmost first.
-fn open_modals(owner: HWND) -> Vec<Modal> {
-    let thread = unsafe { GetWindowThreadProcessId(owner, None) };
-    let mut open = Vec::new();
-    for (class, menu) in [(w!("#32768"), true), (w!("#32770"), false)] {
-        let mut after = None;
-        while let Ok(window) = unsafe { FindWindowExW(None, after, class, PCWSTR::null()) } {
-            after = Some(window);
-            if unsafe { GetWindowThreadProcessId(window, None) } != thread || !unsafe { IsWindowVisible(window) }.as_bool() {
-                continue;
-            }
-            let mut units = [0u16; 256];
-            let count = unsafe { GetWindowTextW(window, &mut units) }.max(0) as usize;
-            open.push(Modal { window, menu, title: String::from_utf16_lossy(&units[..count]) });
-        }
-    }
-    open
-}
-
-/// Cancels every open dialog and menu: a dialog with a Cancel button is cancelled through it, and
-/// one without (a yes/no question) is ended as cancelled.
-fn dismiss(open: &[Modal]) {
-    let _ = unsafe { EndMenu() };
-    for modal in open.iter().filter(|modal| !modal.menu) {
-        unsafe {
-            if GetDlgItem(Some(modal.window), IDCANCEL.0).is_ok() {
-                let _ = PostMessageW(Some(modal.window), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0));
-            } else {
-                let _ = EndDialog(modal.window, IDCANCEL.0 as isize);
-            }
-        }
-    }
-}
-
-unsafe extern "system" fn watch(owner: HWND, _: u32, _: usize, _: u32) {
-    crate::file_dialog::modal_test::contained("N013 gallery watchdog", (), || {
-        let open = open_modals(owner);
-        let Some(top) = open.first().map(|modal| modal.window) else {
-            STUCK.set(None);
-            return;
-        };
-        // The clock runs while one modal loop waits: a new topmost window, or a gap in the ticks
-        // (the test ran outside any modal loop), starts it again.
-        let now = Instant::now();
-        let since = match STUCK.get() {
-            Some((window, since, last)) if window == top && now - last < Duration::from_secs(2) => since,
-            _ => now,
-        };
-        if now - since < STUCK_LIMIT {
-            STUCK.set(Some((top, since, now)));
-            return;
-        }
-        STUCK.set(None);
-        let unanswered = SCRIPT.with(|script| script.take());
-        let titles: Vec<_> = open.iter().map(|modal| modal.title.as_str()).collect();
-        crate::file_dialog::modal_test::record_hook_failure(format!(
-            "nothing answered {titles:?} for {} s (steps left: {unanswered:?}); cancelled them",
-            STUCK_LIMIT.as_secs(),
-        ));
-        dismiss(&open);
-    });
 }
 
 fn dialog(title: &str) -> Option<HWND> {

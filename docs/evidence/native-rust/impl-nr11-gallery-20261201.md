@@ -747,3 +747,33 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 - 단계 구동 타이머(`drive`)도 `contained` 아래에서 돈다. 단계의 단언이 실패해도 창 프로시저를 넘어 풀리지 않는다. 그때 남은 대화상자는 감시 타이머가 닫는다.
 - `run()`은 명령이 끝나면 남은 실패를 먼저 보고한다. 감시 타이머를 해제하면(실패로 풀릴 때도) 두 타이머를 멈추고 후크 요청을 비운다.
 - 이를 위해 `modal_test`의 `contained`를 크레이트 안에 열었고, 실패 기록은 `record_hook_failure`로 나눴다.
+
+## 19차 문단 스타일 메뉴 시험 멈춤과 G120 (통합 `f45c110a3` 뒤)
+
+통합 `f45c110a3`의 19차에서 N013 시험은 모두 통과했다. 그러나 근처 창 시험 두 건이 앱 시험 실행을 깨뜨렸다. `bbe1b948f`, `04232d5c4`. 빌드·시험은 실행하지 않았다.
+
+**문단 스타일 메뉴 시험 멈춤** (`window::window_body_style::tests::body_style_menu_applies_and_cancels_through_win32`)
+
+- 무엇이 기다리나: `exercise_style_menu`의 첫 `send_command(hwnd, MenuCommand::ParagraphStyle)`이다. 구동 타이머 없이 커서만 둔 채 명령을 보내고 "본문 범위" 안내를 기대했다.
+- 원인: `1d1ce4ad0`(11-29, "Apply a stored paragraph style directly at a plain body caret")부터 `choose_body_style`이 `capture_body_style_application`을 쓴다. 이 함수는 일반 본문 커서도 대상으로 받는다. 그래서 같은 명령이 이제 스타일 팝업 메뉴를 연다. 아무도 닫지 않으므로 `TrackPopupMenu` 루프에서 끝없이 기다린다.
+- 오늘 이 파일을 바꾼 네 커밋(`a674d0bad`, `93cf05848`, `e6661cd38`, `a7fe19563`)은 이 경로를 바꾸지 않았다.
+- 판단: 커서 적용은 의도된 제품 동작이다. 제품은 그대로 두고 시험을 고쳤다.
+- 시험 수정: 첫 명령을 팝업 구동기(`operate_popup`, 키 없음)로 열고 취소한다. 수정본이 변하지 않았는지 확인하고, 감시 타이머가 남긴 실패가 없는지 본다. 범위를 고른 뒤의 나머지 단계는 그대로다.
+
+**감시 타이머 공유** (`file_dialog/modal_test.rs`)
+
+- 갤러리 시험의 감시 타이머를 `ModalWatchdog`로 옮겨 다른 창 시험도 쓰게 했다. 동작은 18차와 같다: 20초 동안 응답 없는 대화상자나 메뉴를 취소하고, 이유를 `HOOK_FAILURE`에 남긴다.
+- 시작할 때 문맥 함수를 받는다. 갤러리 시험은 남은 단계를 보고하고 버린다.
+- 문단 스타일 메뉴 시험(두 형식 회차마다)과 N013 사용자 스타일 번호 시험(`N013UserStyleShortcuts`)도 창을 만든 직후 이 타이머를 시작한다.
+
+**G120** (`window::window_body_font::tests::g120_format_modal_checks_bound_source_and_scope`)
+
+- 단독으로는 통과하고 전체 단일 스레드 실행에서는 실패했다. 실패 문구는 위의 멈춤으로 강제 종료되며 사라졌다.
+- 남은 시험용 정적 값 가설을 확인했다.
+  - `STYLE_TEST_ANCHOR`(`set_test_style_menu_position`), `MACRO_TEST_PROFILE`, `TEST_WINDOW_DPI`, `DECLARATION_POPUP_ANCHOR`, `HOOK_FAILURE`, 파일 대화상자 요청은 모두 `thread_local!`이다.
+  - 이 시험들은 값을 `on_test_desktop`이 시험마다 새로 띄우는 스레드 안에서 정한다. 그 스레드가 끝나면 값도 사라지므로 다음 시험으로 넘어갈 수 없다. 정리 가드를 더해도 하는 일이 없어 넣지 않았다.
+- G120은 스타일 메뉴 위치를 읽지 않는다. 글꼴 팝업은 캐럿 위치(`body_font_popup_anchor`)에, 탭 위치는 대화상자에 기댄다.
+- 프로세스 전역 정적 값도 찾아봤다. 탭 컨트롤 ID 카운터, 모델 요청 표 같은 것뿐이다. 오늘 들어온 환경 설정·업무 세션 계층에도 전역 캐시는 없다.
+- 원인은 아직 모른다. 멈춤을 고쳤으니 다음 전체 실행에서 G120 실패 문구가 남을 것이다. 그 문구로 다시 보아야 한다.
+  - 전역 자원 소진(USER/GDI 핸들, 데스크톱 힙)이 후보다. 단독으로는 통과하고 앞선 시험이 많을 때만 실패하는 양상과 맞는다.
+  - G120은 이 묶음 밖이므로 바꾸지 않았다.

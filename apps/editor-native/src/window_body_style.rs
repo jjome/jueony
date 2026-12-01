@@ -2106,6 +2106,7 @@ mod tests {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
+            let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
             let state = &window.state;
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
             window.draw_initial_frame().unwrap();
@@ -6533,6 +6534,8 @@ mod tests {
     fn exercise_style_menu(format: DocumentFormat, source_extension: &str) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
+        // A popup or message box nothing answers fails this test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
         let state = &window.state;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
@@ -6557,9 +6560,12 @@ mod tests {
         state.open_document_path(hwnd, input.clone());
         let revision = || state.preview.borrow().page_with_version().unwrap().0;
         let before = revision();
-        send_command(hwnd, MenuCommand::ParagraphStyle);
+        // Since 1d1ce4ad0 a plain body caret is a paragraph style target, so the command opens the
+        // style menu here instead of asking for a range. The old undriven command waited in that
+        // menu forever; cancelling it changes nothing.
+        operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
         assert_eq!(revision(), before);
-        assert!(state.preview.borrow().notice().unwrap().contains("본문 범위"));
+        crate::window::window_tabs_test::fail_on_modal_hook_failure();
 
         for _ in 0..3 {
             shortcut(state, hwnd, VK_RIGHT.0, false, false);

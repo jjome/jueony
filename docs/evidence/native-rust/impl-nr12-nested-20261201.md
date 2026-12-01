@@ -622,3 +622,12 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 제품 결함 의심: 없음.
 - 첫 실행에서 확인될 가정(결함 아님): G109 HWP 저장에서 보호 중첩 셀 "보호 한"이 검색에서 계속 빠지는 것, G047–G049 흐름의 세로 병합 준비(행 높이 여유가 있는 G049 표에서 `edit_table_span` 병합 `unwrap`), G022 저장 사본 바이트가 같은 원본을 다시 연 인코딩과 같은 것, G049 안 여백 2300×2 셀이 5000 높이를 넘는 것.
 - 참고: G047–G049 메뉴 1976–1978은 nr18-state가 예약한 1970–1979 대역 안이다. 현재 중복은 없다(1971–1978 각 1회).
+
+## 교차 검토 2: nr16-commands 자정 이후 (통합 `8d35ffcbf` 위)
+
+빌드·실행 없이 병합된 코드에 맞춰 읽었다. 대상 커밋: `c7c12ca0a`(N021 Alt+P 반복 키), `9dd1f9c7b`(N021 감시기 4곳), `67b1b9d04`·`72a63fda5`(A027·G064 창 시험 이름, 감시기, 메뉴 1864 문구), `de5de2ef7`(G058 창 시험 이름, 감시기), 기록 커밋 3개. 시험 10개: N021 `n021_page_number_prefix_native_dispatch_applies_once_in_both_formats`·`…_rejects_stale_and_cancelled_owners`·`…_timeout_and_unsupported_hwpx_retain_new_document_shortcut`·`…_creates_first_number_in_blank_native_hwpx`, 구역 창 실행을 함께 쓰는 `native_openai_a026_section_merge`·`native_openai_r04_remove_empty_middle_section`·`a027_agent_window_menu_1864_…`·`g064_agent_window_menu_1864_…`, 줄 번호 창 실행을 함께 쓰는 `native_openai_a043_release_menu`·`g058_agent_window_menu_1639_…`.
+
+- N021 수정은 맞다: `route_page_number_prefix`는 모든 `WM_SYSKEYDOWN`에서 접두를 취소하고 넘기며, `route_canvas_file_shortcut`는 이전 키 상태 비트(1<<30, 시험의 `REPEAT`와 같음)가 있으면 인쇄 메뉴를 부르지 않고 삼킨다. 같은 파일에 반복이 아닌 Alt+P는 더 없다.
+- 고친 시험: 없음. 확인한 것: 이름·서명(`GetMenu`/`GetMenuStringW`/`MF_BYCOMMAND`, `click_middle`의 `pub(in crate::window)`, `ModalWatchdog::start` 문맥은 캡처 없는 클로저), 메뉴 ID(1864 `ModelRemoveEmptySection` 문구가 표와 같고 정적 문구에 단축키 꼬리가 없다, 1639), 오류·알림 문구, 대화상자 앞 `borrow_mut` 해제(`click_middle`은 클릭 전에 `drop`), 데스크톱 클로저(모두 캡처 없음), 기능 게이트, 되돌리기 뒤 판(되돌린 뒤에는 새 기준을 다시 잡거나 내용만 비교하고, 마지막 `Undo` 비교는 이력이 없는 무변경 경우뿐).
+- 제품 결함 의심: 없음.
+- 참고: 메뉴의 "인쇄\tCtrl+P" 문구에는 64b6563e7부터 생긴 Alt+P가 나오지 않는다(시험 영향 없음).

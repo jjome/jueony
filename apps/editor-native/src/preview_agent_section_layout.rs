@@ -35,7 +35,11 @@ impl Preview {
             return Ok(false);
         }
         self.cancel_pending_input();
-        self.refresh_formatted_body(updated);
+        if target.review.changes_paper() {
+            self.publish_page_setup(updated);
+        } else {
+            self.refresh_formatted_body(updated);
+        }
         Ok(true)
     }
 }

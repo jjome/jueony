@@ -5,11 +5,12 @@
 //! that is saved and reopened, shown with its structure units in the review queue, and applied
 //! once after the approval rechecks the document, its revision, the section and the source file.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use jueony_editor_native::{
     BackgroundParity, DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, PageBorderInclusion,
-    PageBorderPages, PageGradient, SectionPageBorderPolicy, view_preferences::DocumentContentFingerprint,
+    PageBorderPages, PageGradient, PageOrientation, SectionPageBorderPolicy, SectionPageSetup,
+    view_preferences::DocumentContentFingerprint,
 };
 
 use super::{AgentEditError, AgentReviewText, document_error, preflight_document, verify_copy};
@@ -23,6 +24,8 @@ pub(crate) enum SectionLayoutKind {
     PageBorder,
     /// G054: a two-color gradient page background of both, odd or even pages.
     Gradient,
+    /// G056: the paper, orientation and margins of a section range, the current section or all.
+    PaperRange,
 }
 
 /// The exact change the user chose locally. It is never sent to the model.
@@ -31,6 +34,8 @@ pub(crate) enum SectionLayoutChange {
     PageBorder(SectionPageBorderPolicy),
     /// `None` paints both parities.
     Gradient(Option<BackgroundParity>, PageGradient),
+    /// Zero-based sections in document order.
+    PaperRange(Range<usize>, SectionPageSetup),
 }
 
 /// What a change reads back from a document.
@@ -38,6 +43,8 @@ pub(crate) enum SectionLayoutChange {
 enum SectionLayoutState {
     PageBorder(SectionPageBorderPolicy),
     Gradient(Option<PageGradient>),
+    /// One setup per section of the range.
+    PaperRange(Vec<SectionPageSetup>),
 }
 
 impl SectionLayoutChange {
@@ -45,13 +52,18 @@ impl SectionLayoutChange {
         match self {
             Self::PageBorder(_) => SectionLayoutKind::PageBorder,
             Self::Gradient(..) => SectionLayoutKind::Gradient,
+            Self::PaperRange(..) => SectionLayoutKind::PaperRange,
         }
     }
 
+    /// Reads what the change sets. A range change reads its own sections, not `section`.
     fn read(&self, editor: &Jueony, version: DocumentVersion, section: usize) -> Result<SectionLayoutState, DocumentError> {
         Ok(match self {
             Self::PageBorder(_) => SectionLayoutState::PageBorder(editor.section_page_border_policy(version, section)?),
             Self::Gradient(parity, _) => SectionLayoutState::Gradient(editor.section_page_gradient(version, section, *parity)?),
+            Self::PaperRange(range, _) => SectionLayoutState::PaperRange(
+                range.clone().map(|index| editor.section_page_setup(version, index)).collect::<Result<_, _>>()?,
+            ),
         })
     }
 
@@ -59,6 +71,7 @@ impl SectionLayoutChange {
         match self {
             Self::PageBorder(policy) => SectionLayoutState::PageBorder(*policy),
             Self::Gradient(_, gradient) => SectionLayoutState::Gradient(Some(*gradient)),
+            Self::PaperRange(range, setup) => SectionLayoutState::PaperRange(vec![*setup; range.len()]),
         }
     }
 
@@ -67,7 +80,25 @@ impl SectionLayoutChange {
         match self {
             Self::PageBorder(policy) => editor.set_section_page_border_policy(version, section, *policy),
             Self::Gradient(parity, gradient) => editor.set_section_page_gradient(version, section, *parity, *gradient),
+            Self::PaperRange(range, setup) => editor.set_section_range_page_setup(version, range.clone(), *setup),
         }
+    }
+
+    /// The paper of every section a range change must leave alone; empty for the other kinds.
+    fn other_sections(&self, editor: &Jueony, version: DocumentVersion) -> Result<Vec<SectionPageSetup>, DocumentError> {
+        let Self::PaperRange(range, _) = self else { return Ok(Vec::new()) };
+        let mut setups = Vec::new();
+        for index in 0.. {
+            if range.contains(&index) {
+                continue;
+            }
+            match editor.section_page_setup(version, index) {
+                Ok(setup) => setups.push(setup),
+                Err(DocumentError::InvalidRange) => return Ok(setups),
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!()
     }
 
     /// The pages a gradient paints, as written in the approval text.
@@ -124,7 +155,13 @@ impl SectionLayoutReview {
         match self.kind() {
             SectionLayoutKind::PageBorder => OpenAiResponses::SECTION_PAGE_BORDER_PROMPT,
             SectionLayoutKind::Gradient => OpenAiResponses::SECTION_GRADIENT_PROMPT,
+            SectionLayoutKind::PaperRange => OpenAiResponses::SECTION_PAPER_RANGE_PROMPT,
         }
+    }
+
+    /// Whether applying changes page sizes, so the view must lay the pages out again.
+    pub(crate) fn changes_paper(&self) -> bool {
+        self.kind() == SectionLayoutKind::PaperRange
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
@@ -140,24 +177,23 @@ impl SectionLayoutReview {
     pub(crate) fn structure_kind(&self) -> crate::review_structure::StructureKind {
         use crate::review_structure::StructureKind;
         match self.kind() {
-            SectionLayoutKind::PageBorder | SectionLayoutKind::Gradient => StructureKind::Section,
+            SectionLayoutKind::PageBorder | SectionLayoutKind::Gradient | SectionLayoutKind::PaperRange => StructureKind::Section,
         }
     }
 
     /// Writes the approval text field by field and places a unit at each changed field.
     fn structured(&self) -> crate::review_structure::BuiltReviewText {
         use crate::review_structure::{ReviewTextBuilder, StructureUnit};
-        let section = self.section + 1;
         let kind = self.structure_kind();
         let mut text = ReviewTextBuilder::default();
-        text.both(&format!("{section}구역 · "));
-        let (old, new) = (fields(&self.before, &self.change), fields(&self.change.expected(), &self.change));
-        for ((separator, name, old), (_, _, new)) in old.into_iter().zip(new) {
-            text.both(separator);
-            if old != new {
-                text.unit(StructureUnit::replace(kind, &format!("{section}구역 · {name}"), &old, &new));
+        let old = fields(&self.before, &self.change, self.section);
+        let new = fields(&self.change.expected(), &self.change, self.section);
+        for ((separator, name, before), (_, _, after)) in old.into_iter().zip(new) {
+            text.both(&separator);
+            if before != after {
+                text.unit(StructureUnit::replace(kind, &name, &before, &after));
             }
-            text.sides(&old, &new);
+            text.sides(&before, &after);
         }
         text.finish()
     }
@@ -187,8 +223,12 @@ impl SectionLayoutReview {
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let section = self.section;
         preflight_document(editor, self.version, self.format, |copy, before| {
+            let others = self.change.other_sections(copy, before).map_err(document_error)?;
             let edited = self.change.apply(copy, before, section).map_err(document_error)?;
-            if edited == before || self.change.read(copy, edited, section).map_err(document_error)? != self.change.expected() {
+            if edited == before
+                || self.change.read(copy, edited, section).map_err(document_error)? != self.change.expected()
+                || self.change.other_sections(copy, edited).map_err(document_error)? != others
+            {
                 return Err(AgentEditError::PreflightReadback);
             }
             Ok(edited)
@@ -196,7 +236,9 @@ impl SectionLayoutReview {
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |before, old, after, reopened| {
             verify_copy(before, old, after, reopened)?;
-            if self.change.read(before, old, section).ok() != self.change.read(after, reopened, section).ok() {
+            if self.change.read(before, old, section).ok() != self.change.read(after, reopened, section).ok()
+                || self.change.other_sections(before, old).ok() != self.change.other_sections(after, reopened).ok()
+            {
                 return Err(AgentEditError::PreflightReadback);
             }
             Ok(())
@@ -212,14 +254,35 @@ impl SectionLayoutReview {
     }
 }
 
-/// The written fields of a state: the text before each, its name in the structure list, its value.
-fn fields(state: &SectionLayoutState, change: &SectionLayoutChange) -> Vec<(&'static str, &'static str, String)> {
+/// The written fields of a state: the text before each, its name in the structure list and its
+/// value. `active` is the section a single-section change edits.
+fn fields(state: &SectionLayoutState, change: &SectionLayoutChange, active: usize) -> Vec<(String, String, String)> {
     let color = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+    let head = |section: usize| format!("{}구역 · ", section + 1);
+    let named = |section: usize, name: &str| format!("{}구역 · {name}", section + 1);
     match state {
         SectionLayoutState::Gradient(gradient) => {
             let value = gradient.map_or_else(|| "그러데이션 없음".to_owned(),
                 |gradient| format!("{} → {} · {}도", color(gradient.start), color(gradient.end), gradient.angle));
-            vec![("", "두 색 그러데이션", format!("{} {value}", change.scope()))]
+            vec![(head(active), named(active, "두 색 그러데이션"), format!("{} {value}", change.scope()))]
+        }
+        SectionLayoutState::PaperRange(setups) => {
+            let sections = match change {
+                SectionLayoutChange::PaperRange(range, _) => range.clone(),
+                _ => 0..0,
+            };
+            let mut written = Vec::new();
+            for (position, (section, setup)) in sections.zip(setups).enumerate() {
+                for (field, (separator, name, value)) in paper_fields(*setup).into_iter().enumerate() {
+                    let separator = match (position, field) {
+                        (0, 0) => head(section),
+                        (_, 0) => format!("\n{}", head(section)),
+                        _ => separator.to_owned(),
+                    };
+                    written.push((separator, named(section, name), value));
+                }
+            }
+            written
         }
         SectionLayoutState::PageBorder(policy) => {
             let pages = match policy.pages {
@@ -234,13 +297,32 @@ fn fields(state: &SectionLayoutState, change: &SectionLayoutChange) -> Vec<(&'st
                 (true, true) => "머리말·꼬리말 포함",
             };
             vec![
-                ("", "쪽 테두리 표시", format!("쪽 테두리 {pages}")),
-                ("\n", "양쪽 테두리", format!("양쪽 {}", slot(policy.both))),
-                (" · ", "홀수 쪽 테두리", format!("홀수 쪽 {}", slot(policy.odd))),
-                (" · ", "짝수 쪽 테두리", format!("짝수 쪽 {}", slot(policy.even))),
+                (head(active), named(active, "쪽 테두리 표시"), format!("쪽 테두리 {pages}")),
+                ("\n".to_owned(), named(active, "양쪽 테두리"), format!("양쪽 {}", slot(policy.both))),
+                (" · ".to_owned(), named(active, "홀수 쪽 테두리"), format!("홀수 쪽 {}", slot(policy.odd))),
+                (" · ".to_owned(), named(active, "짝수 쪽 테두리"), format!("짝수 쪽 {}", slot(policy.even))),
             ]
         }
     }
+}
+
+/// The paper, orientation and margin fields of one section, as the A034 paper review writes them.
+fn paper_fields(setup: SectionPageSetup) -> [(&'static str, &'static str, String); 9] {
+    let margins = setup.margins;
+    [
+        ("", "용지 크기", format!("{} × {} HWPUNIT", setup.paper_width.0, setup.paper_height.0)),
+        (" · ", "용지 방향", match setup.orientation {
+            PageOrientation::Portrait => "세로",
+            PageOrientation::Landscape => "가로",
+        }.to_owned()),
+        ("\n", "여백", format!("왼쪽 {}", margins.left.0)),
+        (" · ", "여백", format!("오른쪽 {}", margins.right.0)),
+        (" · ", "여백", format!("위 {}", margins.top.0)),
+        (" · ", "여백", format!("아래 {}", margins.bottom.0)),
+        ("\n", "여백", format!("머리말 {}", margins.header.0)),
+        (" · ", "여백", format!("꼬리말 {}", margins.footer.0)),
+        (" · ", "여백", format!("제본 {} HWPUNIT", margins.gutter.0)),
+    ]
 }
 
 fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEditError> {
@@ -257,7 +339,7 @@ mod tests {
         ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
         OPENAI_BOOKMARK_MODEL, StrictTool, StrictToolPort,
     };
-    use jueony_editor_native::open;
+    use jueony_editor_native::{PageLength, Paragraph, TextPosition, open};
     use std::sync::Mutex;
     use std::time::Duration;
 
@@ -425,5 +507,40 @@ mod tests {
                 assert_eq!(paint.stops.last().unwrap(), &(1.0, COMMON.end));
                 assert_eq!(reader.page_layout(reopened, 1..2), source.page_layout(original, 1..2));
             });
+    }
+
+    /// Three one-page sections, "첫째", "둘째" and "셋째", from a new document.
+    fn three_sections(author: &mut Jueony) -> DocumentVersion {
+        let blank = author.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph: first, byte: 0 };
+        let text = author.paste_body(blank, at, at, "첫째둘째셋째").unwrap().version;
+        let split = author.insert_section_break(text, TextPosition { paragraph: first, byte: "첫째".len() }).unwrap().version;
+        let second = Paragraph { section: 1, index: 0 };
+        author.insert_section_break(split, TextPosition { paragraph: second, byte: "둘째".len() }).unwrap().version
+    }
+
+    #[test]
+    fn g056_agent_section_range_paper_runs_through_an_injected_port_and_applies_once_in_both_formats() {
+        exercise("g056", three_sections, "set_section_paper_range", |editor, version| {
+            let mut setup = editor.section_page_setup(version, 0).unwrap();
+            setup.orientation = PageOrientation::Landscape;
+            setup.paper_width = PageLength(56693);
+            setup.margins.left = PageLength(7200);
+            SectionLayoutChange::PaperRange(0..2, setup)
+        }, |reader, reopened, source, original| {
+            let landscape = reader.section_page_setup(reopened, 0).unwrap();
+            assert_eq!(reader.section_page_setup(reopened, 1), Ok(landscape));
+            assert_ne!(Ok(landscape), source.section_page_setup(original, 0));
+            assert_eq!(reader.section_page_setup(reopened, 2), source.section_page_setup(original, 2));
+            for (index, text) in ["첫째", "둘째", "셋째"].into_iter().enumerate() {
+                assert_eq!(reader.paragraph(reopened, Paragraph { section: index, index: 0 }), Ok(text));
+            }
+            let pages = reader.page_layout(reopened, 0..3).unwrap();
+            assert_eq!(pages.total_pages, 3);
+            assert_eq!(pages.pages[0].size, pages.pages[1].size);
+            assert!(pages.pages[0].size.width > pages.pages[0].size.height);
+            assert_eq!(reader.page_layout(reopened, 2..3), source.page_layout(original, 2..3));
+        });
     }
 }

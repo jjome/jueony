@@ -513,6 +513,7 @@ impl ModelJob {
                     let result = match target.review.kind() {
                         SectionLayoutKind::PageBorder => provider.generate_section_page_border(request, &key, cancellation, REQUEST_TIMEOUT),
                         SectionLayoutKind::Gradient => provider.generate_section_gradient(request, &key, cancellation, REQUEST_TIMEOUT),
+                        SectionLayoutKind::PaperRange => provider.generate_section_paper_range(request, &key, cancellation, REQUEST_TIMEOUT),
                     };
                     result.map(|()| ModelOutput::OpenAiSectionLayout(target))
                 }

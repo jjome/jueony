@@ -55,6 +55,20 @@ impl WindowState {
                     .ok_or("범위와 서로 다른 두 #RRGGBB 색, 0–360 각도를 쉼표로 구분해 입력하세요.")?;
                 SectionLayoutChange::Gradient(parity, gradient)
             }
+            SectionLayoutKind::PaperRange => {
+                let Some(value) = crate::story_dialog::edit_single_line(
+                    hwnd, "AI 용지 적용 구역 범위", "첫 구역, 끝 구역 (문서 순서, 1부터 시작 · 전체는 1, 마지막 구역)",
+                    &format!("{section}, {section}"),
+                ).map_err(|error| error.to_string())? else { return Ok(None) };
+                let sections = super::window_page_setup_scope::parse_range(&value)
+                    .ok_or("첫 구역과 끝 구역을 쉼표로 나누어 오름차순으로 입력하세요.")?;
+                let initial = self.preview.borrow().page_setup_for_section_range(version, active, &sections)
+                    .map_err(|_| "현재 문서에 있는 구역 범위를 지정하세요.".to_owned())?;
+                let title = format!("AI {}–{} 구역 용지 설정", sections.start + 1, sections.end);
+                let Some(setup) = crate::page_setup_dialog::edit_page_setup_with_title(hwnd, initial, &title)
+                    .map_err(|error| error.to_string())? else { return Ok(None) };
+                SectionLayoutChange::PaperRange(sections, setup)
+            }
         };
         let preview = self.preview.borrow();
         if self.active_document_tab() != tab

@@ -1000,6 +1000,19 @@ impl OpenAiResponses {
             "Propose applying the locally specified two-color page gradient to slot 0.")
     }
 
+    /// G056: the section range and its paper stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_PAPER_RANGE_PROMPT: &str = "로컬 슬롯의 구역 범위 용지 설정 적용을 제안하세요.";
+
+    pub fn generate_section_paper_range(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_PAPER_RANGE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_paper_range",
+            "Propose applying the locally specified paper setup to the section range at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

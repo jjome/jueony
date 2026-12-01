@@ -87,3 +87,16 @@ pub(crate) fn hosted_text(provider: ProviderId) -> io::Result<TextPort> {
         }
     })
 }
+
+#[cfg(test)]
+mod hosted_text_tests {
+    use super::*;
+
+    #[test]
+    fn r12_hosted_text_gives_ports_only_to_providers_without_their_own() {
+        for provider in [ProviderId::AnthropicMessages, ProviderId::GeminiGenerateContent, ProviderId::HyperClovaChatCompletions] {
+            assert!(hosted_text(provider).is_ok(), "{provider:?}");
+        }
+        assert_eq!(hosted_text(ProviderId::OpenAiResponses).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
+    }
+}

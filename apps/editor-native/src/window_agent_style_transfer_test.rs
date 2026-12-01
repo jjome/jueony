@@ -88,6 +88,11 @@ fn close_transfer_window() {
 fn review_turn(owner: HWND, state: &WindowState, approve: bool, label: &str) -> [String; 3] {
     wait_for_worker(state);
     let worker = state.model_session.test_worker().unwrap().id;
+    // The reply finds its request even while something holds the window's agent loop slot.
+    {
+        let _held = state.agent_loop.borrow_mut();
+        assert!(state.is_agent_loop_turn(worker), "{label}: the reply lost its request");
+    }
     REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
     let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
     assert_ne!(review_timer, 0);

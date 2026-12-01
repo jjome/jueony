@@ -10,6 +10,7 @@
 //! policy are checked again when the reply arrives, and the tab, revision and scope once more when
 //! the approved import is applied.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -59,12 +60,44 @@ pub(super) enum TransferRequest {
 
 /// The request in flight for the style transfer menus.
 pub(super) struct PendingTransferRequest {
-    pub(super) turn: usize,
+    turn: usize,
+    /// The window that sent it (its state's address); a window has one request at a time.
+    owner: usize,
     tab: u64,
     version: DocumentVersion,
     scope: NextStyleScope,
     policy: PolicySnapshot,
     request: TransferRequest,
+}
+
+thread_local! {
+    /// The style transfer requests in flight on this UI thread. Model request IDs are unique in
+    /// the process, so a finished reply finds its request here without borrowing the window's
+    /// agent loop slot: a nested message loop may hold that borrow while the reply arrives, and a
+    /// reply routed past its request would leave the request behind.
+    static IN_FLIGHT: RefCell<Vec<PendingTransferRequest>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records a sent request. An earlier one of the same window can no longer be answered, since a
+/// window runs one model request at a time, so it is dropped.
+fn register_transfer(pending: PendingTransferRequest) {
+    IN_FLIGHT.with_borrow_mut(|requests| {
+        requests.retain(|other| other.owner != pending.owner);
+        requests.push(pending);
+    });
+}
+
+/// Whether model request `turn` is a style transfer request still waiting for its reply.
+fn transfer_in_flight(turn: usize) -> bool {
+    IN_FLIGHT.with_borrow(|requests| requests.iter().any(|pending| pending.turn == turn))
+}
+
+/// Takes the request that model request `turn` carries, once.
+fn take_transfer(turn: usize) -> Option<PendingTransferRequest> {
+    IN_FLIGHT.with_borrow_mut(|requests| {
+        let index = requests.iter().position(|pending| pending.turn == turn)?;
+        Some(requests.swap_remove(index))
+    })
 }
 
 /// The N011 tool in the form strict function calling accepts: the style is one of the source's
@@ -331,18 +364,20 @@ impl WindowState {
         });
         match started {
             Ok(()) => {
-                self.agent_loop.borrow_mut().transfer_request = turn.map(|turn| PendingTransferRequest {
-                    turn, tab, version, scope, policy, request,
-                });
+                if let Some(turn) = turn {
+                    let owner = self as *const Self as usize;
+                    register_transfer(PendingTransferRequest { turn, owner, tab, version, scope, policy, request });
+                }
                 self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             }
             Err(message) => self.set_notice(hwnd, message),
         }
     }
 
+    /// Whether `id` carries a style transfer request. It reads no window state that a nested
+    /// message loop could hold, so the reply always reaches [`Self::finish_style_transfer_request`].
     pub(super) fn is_style_transfer_turn(&self, id: usize) -> bool {
-        self.agent_loop.try_borrow()
-            .is_ok_and(|slot| slot.transfer_request.as_ref().is_some_and(|pending| pending.turn == id))
+        transfer_in_flight(id)
     }
 
     /// Consumes the reply and hands a valid proposal to the regular review and apply path.
@@ -350,8 +385,8 @@ impl WindowState {
         &self, hwnd: HWND, id: usize, result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
         cancelled: bool, invalidated: bool,
     ) {
-        let pending = self.agent_loop.borrow_mut().transfer_request.take();
-        let Some(pending) = pending.filter(|pending| pending.turn == id) else { return };
+        // Taken first, so every path below ends the request.
+        let Some(pending) = take_transfer(id) else { return };
         if cancelled {
             return self.set_notice(hwnd, "AI 요청을 취소했습니다.");
         }
@@ -428,6 +463,33 @@ mod tests {
         let selection = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
         let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
         Arc::new(ApprovedModel::new(selection.clone(), NetworkConsent::from_user_approval(&selection), Some(key)).unwrap())
+    }
+
+    /// The reply of a style transfer request finds its request by its model request ID alone,
+    /// while the window's agent loop slot may be borrowed, and is taken exactly once.
+    #[test]
+    fn n011_n013_agent_transfer_replies_route_without_the_agent_loop_slot() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = write_source(scratch.path(), DocumentFormat::Hwpx);
+        let (_editor, version) = open_target(scratch.path(), DocumentFormat::Hwpx);
+        let pending = |turn, owner| PendingTransferRequest {
+            turn, owner, tab: 1, version, scope: scope(1), policy: None,
+            request: TransferRequest::Import(StyleImportSource::read(&path).unwrap()),
+        };
+        // Two windows each wait for one reply.
+        register_transfer(pending(0x7_0001, 1));
+        register_transfer(pending(0x7_0002, 2));
+        assert!(transfer_in_flight(0x7_0001) && transfer_in_flight(0x7_0002));
+        assert!(!transfer_in_flight(0x7_0003), "another request is not a style transfer");
+        // A window's new request replaces its earlier one, which can no longer be answered.
+        register_transfer(pending(0x7_0004, 1));
+        assert!(!transfer_in_flight(0x7_0001) && transfer_in_flight(0x7_0004));
+        // Each reply takes its request once; nothing is left to keep a menu busy.
+        let taken = take_transfer(0x7_0004).expect("the reply's request");
+        assert_eq!((taken.turn, taken.owner), (0x7_0004, 1));
+        assert!(take_transfer(0x7_0004).is_none() && !transfer_in_flight(0x7_0004));
+        assert!(take_transfer(0x7_0002).is_some());
+        assert!(IN_FLIGHT.with_borrow(Vec::is_empty));
     }
 
     #[test]

@@ -140,6 +140,43 @@ pub fn isolated_captionless_nested_table_with_following_body(paragraphs: usize) 
     output.finish().unwrap().into_inner()
 }
 
+/// The isolated captionless nested table starting on the third page. The section's first
+/// paragraph keeps the section and column definitions with one line of text, the second
+/// paragraph starts page two, and the table's host paragraph starts page three.
+pub fn isolated_captionless_nested_table_after_two_pages() -> Vec<u8> {
+    let seed = isolated_captionless_nested_table();
+    let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let host = tree.root_element().children().find(|node| node.tag_name().name() == "p").unwrap();
+        let definitions = host.children().find(|node| node.tag_name().name() == "run").unwrap();
+        assert!(definitions.descendants().any(|node| node.tag_name().name() == "secPr"));
+        let host_range = host.range();
+        let base = host_range.start;
+        let run = definitions.range();
+        let page_break = host.attribute_node("pageBreak").unwrap().range_value();
+        let mut moved = xml[host_range.clone()].to_owned();
+        // The later offset first: the definitions run, then the start tag's page break.
+        moved.replace_range(run.start - base..run.end - base, "");
+        moved.replace_range(page_break.start - base..page_break.end - base, "1");
+        let first = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">{}<hp:run charPrIDRef="0"><hp:t>첫 쪽 본문</hp:t></hp:run></hp:p>"#, &xml[run.clone()]);
+        let second = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>둘째 쪽 본문</hp:t></hp:run></hp:p>"#;
+        xml.replace_range(host_range, &format!("{first}{second}{moved}"));
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }

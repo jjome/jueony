@@ -295,6 +295,8 @@ mod agent_blank_table;
 
 #[path = "preview_agent_basic_draft.rs"]
 mod agent_basic_draft;
+#[path = "preview_agent_form_fill.rs"]
+mod agent_form_fill;
 
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]

@@ -76,6 +76,8 @@ pub(super) struct AgentLoopSlot {
     style_request: Option<character_style::PendingStyleRequest>,
     /// The G089 basic draft request in flight.
     draft_request: Option<basic_draft::PendingDraftRequest>,
+    /// The N040 form fill request in flight.
+    form_request: Option<form_agent::PendingFormRequest>,
     /// The N033·G084·G126 reference question in flight.
     reference_question: Option<reference_question::ActiveReferenceQuestion>,
 }
@@ -87,6 +89,8 @@ mod style_transfer;
 mod character_style;
 #[path = "window_basic_draft_agent.rs"]
 mod basic_draft;
+#[path = "window_form_agent.rs"]
+mod form_agent;
 #[path = "window_reference_question_agent.rs"]
 mod reference_question;
 
@@ -378,7 +382,7 @@ impl WindowState {
     pub(super) fn is_agent_loop_turn(&self, id: usize) -> bool {
         self.agent_loop.try_borrow().is_ok_and(|slot| slot.active.as_ref().is_some_and(|active| active.turn == Some(id)))
             || self.is_character_style_turn(id) || self.is_style_transfer_turn(id) || self.is_basic_draft_turn(id)
-            || self.is_reference_question_turn(id)
+            || self.is_reference_question_turn(id) || self.is_form_agent_turn(id)
     }
 
     pub(super) fn agent_loop_busy(&self) -> bool {
@@ -386,7 +390,7 @@ impl WindowState {
             // An N011/N013 style transfer in flight is a model session request, which every AI
             // menu already refuses to overlap; its record lives in `style_transfer`, not here.
             slot.active.is_some() || slot.style_request.is_some() || slot.draft_request.is_some()
-                || slot.reference_question.is_some()
+                || slot.reference_question.is_some() || slot.form_request.is_some()
         })
     }
 
@@ -476,6 +480,9 @@ impl WindowState {
         }
         if self.is_basic_draft_turn(id) {
             return self.finish_basic_draft_request(hwnd, id, result, cancelled, invalidated);
+        }
+        if self.is_form_agent_turn(id) {
+            return self.finish_form_agent_request(hwnd, id, result, cancelled, invalidated);
         }
         if self.is_reference_question_turn(id) {
             return self.continue_reference_question(hwnd, id, result, cancelled, invalidated);

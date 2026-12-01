@@ -30,19 +30,19 @@ const BEFORE: &str = "앞 문단 기준";
 
 thread_local! {
     /// The review window's title and change outline rows, read just before the review is answered.
-    static SEEN_REVIEW: RefCell<Option<(String, Vec<String>)>> = const { RefCell::new(None) };
+    pub(super) static SEEN_REVIEW: RefCell<Option<(String, Vec<String>)>> = const { RefCell::new(None) };
     /// Dialogs a refused menu opened, each closed at once.
-    static OPENED: Cell<usize> = const { Cell::new(0) };
+    pub(super) static OPENED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Closes and counts any dialog the menu opens: a refusal before sending opens none.
-unsafe extern "system" fn close_any_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+pub(super) unsafe extern "system" fn close_any_dialog(owner: HWND, _: u32, _: usize, _: u32) {
     let Some(dialog) = owned_popup(owner) else { return };
     OPENED.set(OPENED.get() + 1);
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
 }
 
-unsafe extern "system" fn review_draft(owner: HWND, message: u32, timer: usize, time: u32) {
+pub(super) unsafe extern "system" fn review_draft(owner: HWND, message: u32, timer: usize, time: u32) {
     if REVIEW_ACTION.get().is_some() {
         if let Some(dialog) = owned_popup(owner) {
             let mut title = [0u16; 128];
@@ -67,7 +67,7 @@ fn outline_rows(dialog: HWND) -> Vec<String> {
 }
 
 /// The first body paragraphs of the active tab.
-fn paragraphs(state: &WindowState) -> Vec<String> {
+pub(super) fn paragraphs(state: &WindowState) -> Vec<String> {
     let preview = state.preview.borrow();
     let version = preview.document_version();
     let editor = preview.reference_editor();

@@ -8,6 +8,11 @@ use crate::{
 };
 use crate::file_storage::FileBinding;
 
+// N040 Agent: the model fills the markers of the open document through a reviewed copy.
+#[cfg(windows)]
+#[path = "business_form_agent.rs"]
+pub mod agent;
+
 const MAX_FIELDS: usize = 30;
 const MAX_VALUE_UNITS: usize = 180;
 const MAX_SUGGESTION_FIELDS: usize = 4;
@@ -154,7 +159,24 @@ impl BusinessFormTemplate {
         self.source.validate_format(&self.bytes).map_err(|_| BodyFormError::document())?;
         let mut editor = crate::open();
         let version = editor.open_document(&self.bytes).map_err(|_| BodyFormError::document())?;
-        let (rows, scope) = match plain_rows(&editor, version) {
+        let Discovered { rows, scope, fields, markers } = discover(&editor, version)?;
+        Ok(BodyFormFields { source: self.source, editor, version, rows, scope, fields, markers })
+    }
+}
+
+/// The form rows, their scope and the `{{항목}}` markers of one document revision.
+struct Discovered {
+    rows: Vec<FormParagraph>,
+    scope: FormScope,
+    fields: BTreeMap<String, bool>,
+    markers: Vec<Marker>,
+}
+
+/// Reads the markers of `version`: the plain body, else a direct flat table form, else the
+/// direct header/footer stories. A template file and the N040 Agent's open document share it.
+fn discover(editor: &Jueony, version: DocumentVersion) -> Result<Discovered, BodyFormError> {
+    {
+        let (rows, scope) = match plain_rows(editor, version) {
             Ok(rows) => (rows.into_iter().enumerate().map(|(index, text)| FormParagraph {
                 location: FormLocation::Document(DocumentSourceLocation::Body(Paragraph { section: 0, index })),
                 text, character_shapes: None,
@@ -203,7 +225,7 @@ impl BusinessFormTemplate {
                     };
                     start..end
                 };
-                if !single_character_shape(&editor, version, paragraph, shape_range)? {
+                if !single_character_shape(editor, version, paragraph, shape_range)? {
                     return Err(BodyFormError::new(format!("항목 ‘{field}’과 입력 위치의 글자 모양을 일치시키세요.")));
                 }
                 markers.push(Marker { field: field.into(), row, bytes });
@@ -211,7 +233,7 @@ impl BusinessFormTemplate {
         }
         if fields.is_empty() { return Err(BodyFormError::new("양식에서 {{항목}} 또는 {{본문:항목}}을 찾지 못했습니다.")); }
         if fields.len() > MAX_FIELDS { return Err(BodyFormError::new("양식에 서로 다른 입력 항목을 30개까지 사용할 수 있습니다.")); }
-        Ok(BodyFormFields { source: self.source, editor, version, rows, scope, fields, markers })
+        Ok(Discovered { rows, scope, fields, markers })
     }
 }
 

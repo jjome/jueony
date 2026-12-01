@@ -392,3 +392,60 @@ fn exercise_g043() {
     }
     FIXTURE.take();
 }
+
+#[test]
+fn g045_agent_window_cell_padding_returns_to_the_table_default_in_hwpx_and_refused_in_hwp() {
+    window_tabs_test::on_worker_desktop("g045_agent_window_cell_padding_returns_to_the_table_default_in_hwpx_and_refused_in_hwp", exercise_g045);
+}
+
+fn exercise_g045() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G045 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    let texts = [(0, 0, "가"), (0, 1, "나"), (1, 0, "다"), (1, 1, "라")];
+    let (mut author, seed, table) = authored_table((2, 2), PageLength(24_000), &texts, None);
+    let units = [567, 425, 283, 141];
+    let (owner, state) = (window.hwnd, &window.state);
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("g045.{ext}"));
+        let select = || window_tabs_test::click_table_cell(&window, 0, 0, false);
+        if format == DocumentFormat::Hwp {
+            // HWP cell margins stay outside the Agent: refused before anything is asked or sent.
+            let original = open_tab(&window, &author, seed, format, &path);
+            select();
+            let before = stamp(&window);
+            menu(owner, MenuCommand::ModelCellPadding);
+            assert_eq!(state.preview.borrow().notice(), Some("HWPX 일반 본문 표의 셀 하나를 선택하세요."), "{ext}");
+            assert!(!state.model_session.has_request(), "{ext}");
+            assert_eq!(stamp(&window), before, "{ext}");
+            assert!(std::fs::read(&path).unwrap() == original, "{ext}");
+            continue;
+        }
+        // The first cell has its own margins in the opened HWPX file.
+        let reopened = author.open_document(&author.encode_document(seed, format).unwrap()).unwrap();
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let explicit = author.set_table_cell_padding(reopened, cell, Some(units))
+            .unwrap_or_else(|error| panic!("fixture padding: {error:?}"));
+        let original = open_tab(&window, &author, explicit, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        let padding = || {
+            select();
+            state.preview.borrow().table_cell_padding_target().map(|(_, padding)| padding).unwrap()
+        };
+        let own = padding();
+        assert!(own.custom && own.stored == units, "{ext}: the fixture margins");
+        // An empty value in the padding request returns the cell to the table default.
+        let invoke = || window_tabs_test::drive_single_line_dialog(&window, MenuCommand::ModelCellPadding, "OpenAI 셀 안 여백 제안", Some(""), None);
+        step(&window, &policy, source, "set_table_cell_padding", OpenAiResponses::CELL_PADDING_PROMPT, json!({"slot":0}),
+            select, invoke, |observed| {
+                let [title, before, after] = observed.expect("the padding review");
+                assert_eq!(title, "AI 셀 안 여백 변경 확인");
+                assert!(before.contains("셀 지정") && after.contains("표 기본값 상속"), "{before} → {after}");
+                let reset = padding();
+                assert!(!reset.custom && reset.table_default == own.table_default, "{ext}: the table default again");
+            });
+        assert!(padding() == own, "{ext}: undone");
+    }
+    FIXTURE.take();
+}

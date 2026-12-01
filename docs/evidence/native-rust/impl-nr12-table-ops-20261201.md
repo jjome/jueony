@@ -391,3 +391,20 @@
 ### 11차 추가 수정 3: N007 마지막 제목 뒤 행 추가 창 시험
 
 `native_openai_n007_append_title_xml`의 “agent preflight Hwpx … ProtectedRange” 두 줄도 기대된 기록이다. 이 시험의 `wrong-boundary`(1행 선택)와 `later-body`(4행 선택) 사례가 전송 전에 거절되는지 확인하면서 남긴다. 그 사이의 `revision` 사례는 루프백까지 통과했고, 실패는 그다음 `slot` 사례에서 루프백이 연결을 받지 못한 것이다. A006과 같은 원인이다: 서버가 메뉴보다 먼저 5초 수신 창을 열고, 마지막 제목 뒤 행 추가도 메뉴 안에서 저장·재열기한 사본으로 먼저 확인한 뒤 보낸다. 병합 표 변경과는 관계없고 제품 코드는 그대로다. 공유 루프백 도우미(`window_model_agent_test.rs`)에서 연결 대기를 읽기·쓰기 시간 제한(5초)과 나눠 60초로 늘렸다. 요청이 없어야 하는 시험은 스스로 확인하므로 이 대기에 기대는 시험은 없다. 이로써 같은 순서로 서버를 띄우는 다른 메뉴 시험도 함께 안정된다. 빌드·시험은 돌리지 않았다.
+
+## 12차 작업: 계산 결과의 음의 0 (G122·N009)
+
+nr20-accounts 교차 검토(`impl-nr20-accounts-20261201.md` 249행)가 찾은 제품 버그다. 엔진 평가기의 `SUM`은 `Iterator::sum`을 쓰고, Rust 1.83부터 빈 `f64` 합은 `-0.0`이다(이 PC 1.93.1). 그래서 숫자가 없는 `=SUM(ABOVE)`가 `-0.00`으로 보였다. -0.1 - 0.2 + 0.3처럼 서로 지워지는 값도 아주 작은 음수가 되어 `-0.00`으로 반올림된다.
+
+계산 결과를 글자로 만드는 곳은 두 군데이고 둘 다 고쳤다. 실제 음수(-0.006 → -0.01, -1,234.50)는 부호를 유지한다.
+
+- 래퍼 `format_table_number`(`engine/rhwp-wrap/src/rhwp/table_calculation.rs`): 셀 계산(G122 `TableValueEdit::Calculate`, 미리보기)과 값으로 채우는 수식 채우기. 형식화한 글자가 0뿐이면 앞의 `-`를 뗀다(`unsigned_zero`).
+- 엔진 수식 필드의 `display()`(`src/document_core/queries/table_formula_field.rs`): 저장 수식 필드 만들기(`fill_table_formulas`), 저장 수식 갱신·편집(N009), HWP 합계 사본. 이 값은 엔진이 계산해 필드 글자와 `LastResult`에 바로 쓰므로 래퍼만으로는 고칠 수 없어, 같은 규칙의 엔진 패치를 하나 더했다: `engine/patches/z×235-g122-zero.patch`(이름 251자, 마지막으로 정렬). 통합 담당이 준비된 엔진 원본과 패치 목록 고정값을 다시 만들어야 한다.
+
+| ID | 새 시험 | 확인 |
+|---|---|---|
+| G122 | 래퍼 `rhwp::table_calculation::zero_tests::g122_empty_and_cancelling_sums_format_without_a_minus_sign` | 빈 합, `-0.0`, 지워지는 합, -0.004가 여섯 표시 설정 모두에서 0·0.0·0.00. 실제 음수는 부호 유지. |
+| G122 | 편집기 `tests/native_table_values.rs::g122_empty_and_cancelling_sums_show_an_unsigned_zero_in_both_formats` | 숫자 없는 열의 `=SUM(ABOVE)`, -0.1·-0.2·0.3 열의 `=SUM(ABOVE)`·`=SUM(B1:B3)`·`=B1+B2+B3` 미리보기(여섯 설정), 적용 결과 `0.00`과 두 형식 재열기. |
+| N009 | 편집기 `tests/native_stored_formula_refresh.rs::n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero` | 빈 열의 저장 SUM 필드가 `0.00`·`0`으로 저장되고 두 형식 재열기에서 유지, 값이 -0.1·-0.2·0.3이 된 뒤 저장 SUM 갱신이 `6.30 → 0.00`, 적용·저장·재열기에서 필드 명령의 마지막 결과도 `0.00`. |
+
+빌드·시험은 돌리지 않았다.

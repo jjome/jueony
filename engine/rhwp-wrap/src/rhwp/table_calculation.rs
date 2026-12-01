@@ -116,13 +116,22 @@ fn validate_calculation_references(formula: &str, rows: u16, columns: u16) -> Op
     (depth == 0).then_some(())
 }
 
+/// G122·N009: a SUM of no values is -0.0 (the engine sums with `Iterator::sum`, which starts at
+/// -0.0 since Rust 1.83), and a small negative result rounds to zero. Neither is shown or stored
+/// with a minus sign: "-0.00" becomes "0.00".
+fn unsigned_zero(text: String) -> String {
+    let signed_zero = text.strip_prefix('-')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte == b'0' || byte == b'.'));
+    if signed_zero { text[1..].to_owned() } else { text }
+}
+
 fn format_table_number(value: f64, format: TableNumberFormat) -> String {
     let digits = match format.precision {
         TablePrecision::Integer => 0,
         TablePrecision::OneDecimal => 1,
         TablePrecision::TwoDecimals => 2,
     };
-    let text = format!("{value:.digits$}");
+    let text = unsigned_zero(format!("{value:.digits$}"));
     if !format.group_thousands {
         return text;
     }
@@ -145,4 +154,35 @@ fn format_table_number(value: f64, format: TableNumberFormat) -> String {
         grouped.push_str(fraction);
     }
     grouped
+}
+
+#[cfg(test)]
+mod zero_tests {
+    use super::*;
+
+    const SETTINGS: [(TablePrecision, bool, &str); 6] = [
+        (TablePrecision::Integer, false, "0"), (TablePrecision::Integer, true, "0"),
+        (TablePrecision::OneDecimal, false, "0.0"), (TablePrecision::OneDecimal, true, "0.0"),
+        (TablePrecision::TwoDecimals, false, "0.00"), (TablePrecision::TwoDecimals, true, "0.00"),
+    ];
+
+    #[test]
+    fn g122_empty_and_cancelling_sums_format_without_a_minus_sign() {
+        // An empty f64 sum is -0.0 since Rust 1.83; -0.1 - 0.2 + 0.3 is a small negative number.
+        let empty: f64 = [0.0f64; 0].iter().sum();
+        let cancelling: f64 = [-0.1f64, -0.2, 0.3].iter().sum();
+        assert!(cancelling < 0.0, "the fixture sum is a small negative number: {cancelling}");
+        for value in [empty, -0.0, cancelling, -0.004] {
+            for (precision, group_thousands, expected) in SETTINGS {
+                assert_eq!(format_table_number(value, TableNumberFormat { precision, group_thousands }), expected,
+                    "{value:e} {precision:?} {group_thousands}");
+            }
+        }
+        // Real negative results keep their sign.
+        let two = |group_thousands| TableNumberFormat { precision: TablePrecision::TwoDecimals, group_thousands };
+        assert_eq!(format_table_number(-0.006, two(false)), "-0.01");
+        assert_eq!(format_table_number(-1234.5, two(true)), "-1,234.50");
+        assert_eq!(unsigned_zero("-".to_owned()), "-");
+        assert_eq!(unsigned_zero("-10".to_owned()), "-10");
+    }
 }

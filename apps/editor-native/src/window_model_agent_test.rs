@@ -9,6 +9,10 @@ mod window_a001_model_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_a003_wire_test.rs"]
 mod window_agent_a003_wire_test;
+// NR-17 G070: the AI body rewrite before a long table, one isolated process per test.
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_g070_rewrite_test.rs"]
+mod g070_rewrite_window_test;
 use super::*;
 #[path = "window_agent_story_creation_test.rs"]
 mod story_creation;

@@ -233,6 +233,11 @@ mod page_hide_winhttp_test;
 #[path = "window_agent_section_tabs_winhttp_test.rs"]
 mod section_tabs_winhttp_test;
 
+// NR-17 G068·G069: the section tab command through the window, one isolated process per test.
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_nr17_section_tabs_test.rs"]
+mod nr17_section_tabs_window_test;
+
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_month_fill_winhttp_test.rs"]
 mod month_fill_winhttp_test;

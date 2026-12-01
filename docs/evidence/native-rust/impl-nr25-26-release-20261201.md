@@ -342,3 +342,7 @@ R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남�
 - 정적 자기 검사 `test-native-change-impact.ps1` 예시 2개 추가: R15 공용 파일이 두 기록 표적을 고르는지, 스크립트 실행 호스트가 맞는지
 
 첫 실행에서 볼 가정: 공용 고정 문서 4개가 래퍼와 편집기에서 같은 쪽 수를 낸다. 같은 형식 새 파일 저장이 네 문서 모두 성공한다(기존 시험이 각각 저장·다시 열기를 함). 준비 엔진이 현재 `engine/patches`로 만들어졌다(아니면 `patchSetMatchesCheckout` 단정이 실패하고 엔진을 다시 준비하라는 메시지를 낸다). `Invoke-NativeIntegratedRegression.ps1`과 `-PackageDirectory`는 여전히 PowerShell 7이 필요하다.
+
+## 대응표 누락 보충 (23차 59f256250 실패)
+
+23차에서 `r15_every_test_target_on_disk_is_in_the_change_impact_map`이 NR-11의 새 통합 시험 `nr11_list_id_validation`이 대응표에 없다고 실패했다. 같은 NR-11 목록 시험 `nr11_style_list_acceptance`가 있는 `app-it-body` 묶음에 넣었다. 같은 규칙으로 정적으로 다시 세면 시험 표적 169개 모두 대응표에 있고, 없는 이름·중복은 0이다(실행하지 않음). 시험의 실패 메시지는 그대로 두어, 다른 세션이 시험 파일을 더하면 같은 안내로 대응표를 고치게 한다.

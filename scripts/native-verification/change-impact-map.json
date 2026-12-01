@@ -234,7 +234,7 @@
     "app-it-body": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n012_character_style_separation", "n013_style_gallery_preview", "g113_hwpx_saved_other_font", "n046_paragraph_direction_files", "nr11_style_list_acceptance"],
+      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n012_character_style_separation", "n013_style_gallery_preview", "g113_hwpx_saved_other_font", "n046_paragraph_direction_files", "nr11_style_list_acceptance", "nr11_list_id_validation"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor body text, paragraph, style and font integration tests."

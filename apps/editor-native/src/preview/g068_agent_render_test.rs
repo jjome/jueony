@@ -38,6 +38,7 @@ fn g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_bot
         preview.open_file(source.clone()).unwrap();
         let original = fs::read(&source).unwrap();
         // One step to undo and one to redo, so both history stacks hold something.
+        preview.caret = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "탭 간격 본문".len() };
         assert!(preview.insert_character('!'));
         assert!(preview.insert_character('?'));
         preview.restore_history(false);

@@ -53,7 +53,8 @@ fn save_and_reopen(editor: &mut Jueony, edited: DocumentVersion, format: Documen
     (editor.open_document(&saved).unwrap(), saved)
 }
 
-/// 되돌리면 원래 바이트로, 다시 실행하면 저장 바이트로 돌아가는지 본다.
+/// 되돌리면 원래 바이트로, 다시 실행하면 저장 바이트로 돌아가는지 본다. 돌려주는 판은 다시
+/// 실행한 뒤 한 번 더 되돌린 현재 판이다(다시 실행하면 앞의 되돌린 판은 지난 판이 된다).
 fn undo_redo_round_trip(
     editor: &mut Jueony, edited: DocumentVersion, format: DocumentFormat, baseline: &[u8], saved: &[u8],
 ) -> DocumentVersion {
@@ -62,7 +63,9 @@ fn undo_redo_round_trip(
     assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable), "{format:?}: the edit was one history step");
     let redone = editor.redo(undone).unwrap();
     assert_eq!(editor.encode_document(redone, format).unwrap(), saved, "{format:?}: Redo repeats the edit");
-    undone
+    let restored = editor.undo(redone).unwrap();
+    assert_eq!(editor.encode_document(restored, format).unwrap(), baseline, "{format:?}: Undo after Redo restores the bytes");
+    restored
 }
 
 /// 거절된 시도가 문서 바이트와 이력을 바꾸지 않았는지 본다.

@@ -619,3 +619,33 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 - 공용 `install_portable_styles`의 두 `EditFailed` 지점도 출력한다. 하나는 저장·재열기 비교에서 DocInfo·스트림과 구역 중 무엇이 달랐는지, 다른 하나는 설치 뒤 사후 확인이다. 동작은 바꾸지 않았다.
 
 시험은 실행하지 않았다. 두 N013 시험은 바꾸지 않았다. 다음 실행에서 실패하면 위 출력이 원인 단계를 알려 준다.
+
+### G038 바탕쪽 패치와 셀 나누기 회귀 의심 (통합 `08d01b63b`)
+
+통합 담당은 `tests/native_cell_subdivision.rs`의 `cell_subdivision_same_format_reopen_and_single_undo` 79행 회귀를 보고했다. 내용은 다음과 같고, 원인 후보로 바탕쪽 엔진 패치(`-g038-hwp-master.patch`)를 들었다. 시작 전에 `claude/native-integration-20261201`(`766b7424a`)을 합쳤다.
+
+- 시료: HWPX로 만든 표 문서를 HWP로 변환해 다시 연 것
+- 동작: 1×3 셀 나누기
+- 기대 `Err(Unsupported)`, 실제 `Ok(revision 1)`
+
+**판단: 이 패치는 이 문서에서 작동하지 않는다(코드 읽기).**
+
+- 시료는 새 문서에 표를 넣은 것이다(`tests/support/cell_subdivision_fixture.rs`). 새 문서 서식에는 바탕쪽이 없다(편집기로 만든 HWPX 시료의 `masterPageCnt="0"`). 그래서 HWP로 변환·재열기한 구역 정의에는 바탕쪽 원시 목록(`LIST_HEADER`)이 없다.
+- 패치의 봉인(`seal_raw_master_pages`)은 원시 목록이 있을 때만 값을 둔다. 없으면 `None`이다.
+- 기록기 변경(`without_stale_master_page_lists`)은 봉인이 있고 바탕쪽 모델이 바뀐 경우에만 사본을 바꾼다. 그 밖에는 받은 문단을 그대로 돌려주므로 출력 바이트는 패치 전과 같다.
+- 봉인 필드는 `#[serde(skip)]`라 구역 다이제스트(`section_model_digest`)와 직렬화 판정에 들어가지 않는다.
+- 셀 나누기의 HWP 판정(`raw_section_can_rebuild`, `HwpSubdivisionProof`의 원시 레코드·저장 사본 대조)이 쓰는 기록 경로는 이 문서에서 패치 전과 같다. 그리고 패치가 작동하는 경우에도 원시 목록 대신 모델 기록을 쓰게 될 뿐이어서, 재구성 판정은 더 엄격해지는 쪽이다. 거절이 성공으로 바뀌는 방향이 아니다.
+
+**확인 시험** (`ef24bf3d6`). `rhwp::style_order_all::tests::g038_master_page_seal_is_absent_without_master_pages`는 위 시료와 같은 구성(새 문서 + 2×2 표 → HWPX → HWP)에서 HWPX·HWP 모든 구역 정의가 다음을 만족하는지 확인한다. 이 판단이 틀렸다면 이 시험이 먼저 실패한다.
+
+- 바탕쪽 없음
+- 원시 목록 없음
+- 봉인 없음
+- stale 없음
+
+**참고할 사실**
+
+- 이 단언(HWPX를 HWP로 바꾼 문서의 1×3 거절)은 `5940002ea`(11-25, '1×3 HWPX 셀 나누기 허용')에서 들어갔다. 그 뒤 11-27에 HWP 셀 나누기 증명(`HwpSubdivisionProof`, '네 트랙·여덟 축까지 정확한 셀 나누기 검증')이 추가되어 HWP 1×3도 검증 경로를 가진다.
+- 이 시험이 11-27 뒤에 통과한 기록이 있는지 먼저 확인하면 좋겠다. 통과 기록이 없다면 이 단언은 HWP 확장 전의 기대일 수 있다.
+- 오늘 들어온 엔진 패치 중 HWPX→HWP 변환기, HWP 기록기, 출처 봉인, 셀 나누기 명령을 고친 것은 이 패치뿐이다. 셀 나누기 래퍼와 그 도우미(`table_rows.rs`, `preservation.rs`)도 오늘 동작이 바뀌지 않았다(`8a75fcc21`은 하위 모듈 추가뿐).
+- 셀 나누기는 이 세션의 ID가 아니어서 시험과 코드는 바꾸지 않았다. 패치도 바꾸지 않았다. 확인 방법: 이 패치 파일 하나를 빼고 엔진을 준비해 같은 시험을 한 번 돌리면 패치와의 관계가 바로 갈린다.

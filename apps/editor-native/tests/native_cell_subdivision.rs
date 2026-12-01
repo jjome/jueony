@@ -76,6 +76,12 @@ fn cell_subdivision_same_format_reopen_and_single_undo() {
     let version = editor.open_document(&hwp).unwrap();
     let table = editor.tables(version, BODY).unwrap()[0];
     let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-    assert_eq!(editor.subdivide_body_cell(version, cell, 1, 3), Err(DocumentError::Unsupported));
-    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    // Since the verified HWP subdivision (`d8861f779`), the HWP copy of this table subdivides
+    // too, as one undoable edit that restores the original layout.
+    let original = editor.page_layout(version, 0..1).unwrap();
+    let changed = editor.subdivide_body_cell(version, cell, 1, 3).unwrap();
+    assert_ne!(editor.page_layout(changed, 0..1).unwrap(), original);
+    let undone = editor.undo(changed).unwrap();
+    assert_eq!(editor.page_layout(undone, 0..1).unwrap(), original);
+    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
 }

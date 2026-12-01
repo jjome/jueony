@@ -322,3 +322,27 @@ R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남�
 고친 것 0건. 의심 항목(병합 전부터 있던 것, 고치지 않음):
 
 - `window_model_requests.rs`의 OpenAI가 아닌 모델 안내 두 사슬(`notice`, `unsupported_openai_model`)은 마지막 `else`가 "점 책갈피" 문구다. 그래서 중첩 표 3종, `TableRowSplit`, `SectionPaper`, `SectionColumns`, `ParagraphOutline`, `NumberingClone`, `BlankTable`, `HeaderFooterCreation`·`HeaderFooterDeletion`, `RectangleMerge`, `AssignTitles`를 OpenAI 외 모델로 요청하면 책갈피 안내가 뜬다. 두 병합 부모의 사슬을 비교하면 결과는 합집합(`section_layout`, `table_geometry` 줄 보존)이므로 병합이 만든 문제는 아니다. 문구만 틀리고 전송은 막힌다.
+
+## R15 로컬 가능 부분: 래퍼 단독·앱 실경로를 같은 엔진 지문으로 대조 (통합 eab55fb02 기준)
+
+빌드·시험은 돌리지 않았다. PowerShell 스크립트는 Windows PowerShell 5.1 파서로 문법만, 대응표는 5.1 `ConvertFrom-Json`으로 읽기만 확인했다. 시험 벡터는 Git Bash `sha256sum`으로 계산했다. 한글 2024 비교는 후속으로 남겼다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 공용 엔진 식별 | `engine/rhwp-wrap/tests/r15_support/engine_identity.rs`. 래퍼 시험과 편집기 시험이 `#[path]`로 같이 컴파일한다(에디션 2021·2024 공통 문법, let chain 없음). 기존 지문 식에 더해 `patchSetSha256`(준비 엔진 `patches`의 `name\tsha256\n` 서수 정렬 SHA-256), `checkoutPatchSetSha256`(`engine/patches/*.patch`), `patchSetMatchesCheckout`을 기록한다 |
+| 래퍼 단독 기록 | `engine/rhwp-wrap/tests/r15_wrapper_record.rs`. 래퍼 `Cargo.lock`으로 따로 빌드한 래퍼가 공용 문서(추적 고정 문서 4개 + `JUEONY_R15_CORPUS`)를 열기·쪽 수·같은 형식 인코딩·다시 열기·손상 사본 거절로 기록하고 `JUEONY_R15_WRAPPER_RECORD`에 쓴다 |
+| 앱 실경로 기록과 대조 | `apps/editor-native/tests/r15_regression_record.rs`. 파일 열기 → 같은 형식·다른 형식 새 파일 저장 → 별도 편집기로 다시 열기, 이미 있는 대상 거절(바이트 유지)·닫은 판·손상 파일 거절. 다른 형식이 쓰기 전에 `ContentLoss`로 거절되면 실제 문서에서는 정상으로 본다. 같은 바이너리의 래퍼 층과, 주어지면 단독 래퍼 기록과 지문·패치 집합·준비 매니페스트·잠근 엔진 버전·문서별 통과와 쪽 수를 대조해 `JUEONY_R15_COMPARISON`에 쓴다. 행마다 `hancom: "후속"` |
+| 영향 시험 고르기 | `Get-NativeChangeImpact.ps1`, `test-native-change-impact.ps1`, `Get-NativeEngineFingerprint.ps1`을 PowerShell 5.1로 옮겼다(`-AsHashtable`, `utf8NoBOM`, `[Convert]::ToHexString` 제거). 스크립트 표적 명령은 `#requires -Version`을 읽어 `pwsh`/`powershell`을 고른다. 대응표에 `wrapper-it-r15-record` 표적과 `r15-records` 규칙을 더했다 |
+
+시험(모두 `r15_`):
+
+- 래퍼 `r15_wrapper_record`: `r15_wrapper_record_names_the_pinned_patch_set_and_passes_the_shared_documents`, `r15_patch_set_hash_is_order_free_and_matches_the_shared_vectors`, `r15_wrapper_record_compares_with_itself_and_not_with_another_engine`
+- 편집기 `r15_regression_record` 새 시험: `r15_app_file_path_record_matches_the_wrapper_on_the_same_engine_and_documents`, `r15_layer_comparison_rejects_another_engine_a_stale_patch_set_or_a_disagreeing_document`
+- 편집기 기존 시험 보강: `r15_engine_fingerprint_formula_matches_the_shared_vectors`(패치 집합 일치), `r15_record_ties_wrapper_app_and_engine_to_the_same_documents`(공용 문서 4개 추가), `r15_record_fails_a_document_on_layer_disagreement_or_an_accepted_bad_input`(쓰기 전 거절만 허용)
+- 정적 자기 검사 `test-native-change-impact.ps1` 예시 2개 추가: R15 공용 파일이 두 기록 표적을 고르는지, 스크립트 실행 호스트가 맞는지
+
+첫 실행에서 볼 가정: 공용 고정 문서 4개가 래퍼와 편집기에서 같은 쪽 수를 낸다. 같은 형식 새 파일 저장이 네 문서 모두 성공한다(기존 시험이 각각 저장·다시 열기를 함). 준비 엔진이 현재 `engine/patches`로 만들어졌다(아니면 `patchSetMatchesCheckout` 단정이 실패하고 엔진을 다시 준비하라는 메시지를 낸다). `Invoke-NativeIntegratedRegression.ps1`과 `-PackageDirectory`는 여전히 PowerShell 7이 필요하다.
+
+## 대응표 누락 보충 (23차 59f256250 실패)
+
+23차에서 `r15_every_test_target_on_disk_is_in_the_change_impact_map`이 NR-11의 새 통합 시험 `nr11_list_id_validation`이 대응표에 없다고 실패했다. 같은 NR-11 목록 시험 `nr11_style_list_acceptance`가 있는 `app-it-body` 묶음에 넣었다. 같은 규칙으로 정적으로 다시 세면 시험 표적 169개 모두 대응표에 있고, 없는 이름·중복은 0이다(실행하지 않음). 시험의 실패 메시지는 그대로 두어, 다른 세션이 시험 파일을 더하면 같은 안내로 대응표를 고치게 한다.

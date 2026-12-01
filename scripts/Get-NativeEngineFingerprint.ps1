@@ -1,4 +1,4 @@
-#requires -Version 7.0
+#requires -Version 5.1
 <#
 .SYNOPSIS
 Computes the engine fingerprint that links wrapper tests, the packaged editor and Hangul comparisons.
@@ -8,6 +8,14 @@ engineFingerprintId is the lowercase SHA-256 of the UTF-8 text
 "{commit}`n{sourceId}`n{patchCount}`n{sourceManifestSha256}" with LF separators and no trailing newline.
 The four values come from a prepared engine directory (.jueony-prepared.json) or from the engine object
 of a verified package manifest. The script reads files and Git metadata only.
+
+patchSetSha256 is the lowercase SHA-256 of one "{name}`t{sha256}`n" line per patch of the prepared engine,
+in ordinal name order; checkoutPatchSetSha256 is the same hash of engine/patches/*.patch in this checkout.
+The wrapper-only record (engine/rhwp-wrap/tests/r15_wrapper_record.rs) and the editor record
+(apps/editor-native/tests/r15_regression_record.rs) compute both with the same formulas.
+
+Runs in Windows PowerShell 5.1 and PowerShell 7. -PackageDirectory calls Package-NativeEditor.ps1, which
+needs PowerShell 7.
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +38,13 @@ if (!$RepositoryRoot) { $RepositoryRoot = Split-Path -Parent $PSScriptRoot }
 $repo = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 
 function Get-BytesSha256([byte[]]$Bytes) {
-    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $algorithm.ComputeHash($Bytes) } finally { $algorithm.Dispose() }
+    return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+}
+
+function Get-TextSha256([string]$Text) {
+    return Get-BytesSha256 ((New-Object Text.UTF8Encoding $false).GetBytes($Text))
 }
 
 function Get-FileSha256([string]$Path) {
@@ -40,7 +54,15 @@ function Get-FileSha256([string]$Path) {
 function Get-EngineFingerprintId($Engine) {
     $text = '{0}{4}{1}{4}{2}{4}{3}' -f $Engine.commit, $Engine.sourceId, $Engine.patchCount,
         $Engine.sourceManifestSha256, "`n"
-    return Get-BytesSha256 ([Text.UTF8Encoding]::new($false).GetBytes($text))
+    return Get-TextSha256 $text
+}
+
+function Get-PatchSetSha256($Patches) {
+    # One "name TAB sha256 LF" line per patch in ordinal name order.
+    [string[]]$lines = @($Patches | ForEach-Object { "$($_.name)`t$(([string]$_.sha256).ToLowerInvariant())`n" })
+    # TAB sorts below every file name character, so ordinal line order is ordinal name order.
+    [Array]::Sort($lines, [StringComparer]::Ordinal)
+    return Get-TextSha256 ($lines -join '')
 }
 
 function Assert-EngineFields($Engine, [string]$Origin) {
@@ -59,6 +81,15 @@ function Read-RegularFile([string]$Path, [long]$Limit) {
         throw "Expected a bounded regular file: $Path"
     }
     return [IO.File]::ReadAllBytes($item.FullName)
+}
+
+function ConvertFrom-JsonBytes([byte[]]$Bytes) {
+    $text = (New-Object Text.UTF8Encoding $false, $true).GetString($Bytes).TrimStart([char]0xfeff)
+    return $text | ConvertFrom-Json
+}
+
+function Test-Property($Object, [string]$Name) {
+    return $null -ne $Object -and $null -ne $Object.PSObject.Properties[$Name]
 }
 
 function Read-CargoPackage([string]$ManifestPath) {
@@ -87,6 +118,11 @@ function Get-TreeState([string]$RelativePath) {
     return [ordered]@{ treeId = [string]$tree; dirty = [bool]($status.Count) }
 }
 
+$checkoutPatches = @(Get-ChildItem -LiteralPath (Join-Path $repo 'engine/patches') -File -Filter '*.patch' |
+    Where-Object { $_.Extension -ceq '.patch' } |
+    ForEach-Object { [pscustomobject]@{ name = $_.Name; sha256 = Get-FileSha256 $_.FullName } })
+$checkoutPatchSet = Get-PatchSetSha256 $checkoutPatches
+
 $engineFromDirectory = $null
 if ($EngineDirectory) {
     $directory = Get-Item -LiteralPath $EngineDirectory -Force
@@ -94,16 +130,19 @@ if ($EngineDirectory) {
         throw 'Expected a prepared engine directory.'
     }
     $pinBytes = Read-RegularFile (Join-Path $directory.FullName '.jueony-prepared.json') 1MB
-    $pin = [Text.UTF8Encoding]::new($false, $true).GetString($pinBytes).TrimStart([char]0xfeff) |
-        ConvertFrom-Json -AsHashtable -Depth 12
-    if ($pin -isnot [Collections.IDictionary] -or $pin['patches'] -isnot [Collections.IList]) {
+    $pin = ConvertFrom-JsonBytes $pinBytes
+    if (!(Test-Property $pin 'patches') -or $pin.patches -isnot [Collections.IList]) {
         throw 'The prepared engine manifest has no patch list.'
     }
+    $pinnedPatchSet = Get-PatchSetSha256 @($pin.patches)
     $engineFromDirectory = [ordered]@{
-        commit = $pin['baseCommit']
-        sourceId = $pin['sourceId']
-        patchCount = [int]$pin['patches'].Count
+        commit = $pin.baseCommit
+        sourceId = $pin.sourceId
+        patchCount = [int]@($pin.patches).Count
         sourceManifestSha256 = Get-BytesSha256 $pinBytes
+        patchSetSha256 = $pinnedPatchSet
+        checkoutPatchSetSha256 = $checkoutPatchSet
+        patchSetMatchesCheckout = ($pinnedPatchSet -ceq $checkoutPatchSet)
     }
     Assert-EngineFields $engineFromDirectory 'the prepared engine manifest'
 }
@@ -118,23 +157,25 @@ if ($PackageDirectory) {
     if ((Get-BytesSha256 $manifestBytes) -cne $verified.ManifestSha256) {
         throw 'The package manifest changed after verification.'
     }
-    $manifest = [Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes).TrimStart([char]0xfeff) |
-        ConvertFrom-Json -AsHashtable -Depth 12
+    $manifest = ConvertFrom-JsonBytes $manifestBytes
     $engineFromPackage = [ordered]@{
-        commit = $manifest['engine']['commit']
-        sourceId = $manifest['engine']['sourceId']
-        patchCount = [int]$manifest['engine']['patchCount']
-        sourceManifestSha256 = $manifest['engine']['sourceManifestSha256']
+        commit = $manifest.engine.commit
+        sourceId = $manifest.engine.sourceId
+        patchCount = [int]$manifest.engine.patchCount
+        sourceManifestSha256 = $manifest.engine.sourceManifestSha256
+        patchSetSha256 = $null
+        checkoutPatchSetSha256 = $checkoutPatchSet
+        patchSetMatchesCheckout = $null
     }
     Assert-EngineFields $engineFromPackage 'the package manifest'
     $files = [ordered]@{}
-    foreach ($record in $manifest['files']) { $files[$record['path']] = $record['sha256'] }
+    foreach ($record in @($manifest.files)) { $files[$record.path] = $record.sha256 }
     $packageRecord = [ordered]@{
         manifestSha256 = $verified.ManifestSha256
         version = $verified.Version
         target = $verified.Target
-        cargoLockSha256 = $manifest['engine']['cargoLockSha256']
-        cargoLockMatchesApp = ($manifest['engine']['cargoLockSha256'] -ceq $appLockSha256)
+        cargoLockSha256 = $manifest.engine.cargoLockSha256
+        cargoLockMatchesApp = ($manifest.engine.cargoLockSha256 -ceq $appLockSha256)
         files = $files
     }
 }
@@ -179,7 +220,7 @@ if ($OutputPath) {
     $json = $result | ConvertTo-Json -Depth 8
     $stream = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
     try {
-        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+        $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($json)
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
 }

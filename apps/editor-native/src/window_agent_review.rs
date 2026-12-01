@@ -320,15 +320,20 @@ impl WindowState {
             return Err("HWPX 일반 본문 표의 셀 하나를 선택하세요.".into());
         }
         let (target, _) = self.preview.borrow().table_cell_padding_target().ok_or("HWPX 일반 본문 표의 셀 하나를 선택하세요.")?;
-        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안", "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm).", "");
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 안 여백 제안",
+            "왼쪽, 오른쪽, 위, 아래 값을 쉼표로 구분해 입력하세요 (mm). 비워 두면 표 기본값으로 되돌립니다.", "");
         let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
-        let units = super::window_table_cell_padding::parse_padding(&value).flatten().ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
+        // An empty value returns the cell to the table default, as in the manual dialog (G045).
+        let units = super::window_table_cell_padding::parse_padding(&value).ok_or("0~100 mm의 네 값을 쉼표로 구분해 입력하세요.")?;
         if self.active_document_tab() != Some(tab) || !self.active_document_allows_cell_edit() {
             return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
         }
         let preview = self.preview.borrow();
         preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
-        preview.prepare_agent_cell_padding(units).map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
+        match units {
+            Some(units) => preview.prepare_agent_cell_padding(units),
+            None => preview.prepare_agent_cell_padding_reset(),
+        }.map(|(target, review, comparison)| Some((tab, target, review, comparison))).map_err(|error| error.to_string())
     }
 
     pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {

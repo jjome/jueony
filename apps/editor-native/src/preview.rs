@@ -66,6 +66,9 @@ mod format_copy;
 #[cfg(test)]
 #[path = "preview/g021_paragraph_measure_test.rs"]
 mod g021_paragraph_measure_test;
+#[cfg(test)]
+#[path = "preview/nr12_agent_tests.rs"]
+mod nr12_agent_tests;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};

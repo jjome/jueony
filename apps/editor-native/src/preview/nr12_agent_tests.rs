@@ -1,0 +1,205 @@
+//! NR-12 Agent connections of the table items, driven the way the connected items run:
+//! 1. the strict tool request goes through an injected `StrictToolPort`, the port the model port
+//!    router hands to a model job, and a reply outside the tool contract is refused;
+//! 2. the edit is captured locally and dry-run on a same-format copy while the live document
+//!    stays as it was, and its review carries the structure units the review queue lists;
+//! 3. approval rechecks the capture, so a document changed after it is refused and kept;
+//! 4. the approved edit applies as one revision that one undo removes.
+//!
+//! No window and no network: the documents are made with the product's own commands, saved
+//! and opened from a file in a preview as a user opens them.
+
+use super::*;
+use jueony_editor_native::model_runtime::{
+    ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
+    OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictTool, StrictToolPort,
+};
+use std::sync::Mutex;
+use std::time::Duration;
+
+const HOST: Paragraph = Paragraph { section: 0, index: 0 };
+const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+const TAB: u64 = 1;
+
+/// A strict tool port that answers one fixed argument object and records each request it receives.
+struct InjectedPort {
+    arguments: String,
+    calls: Mutex<Vec<(String, String)>>,
+}
+
+impl StrictToolPort for InjectedPort {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, _references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        _key: &ApiKey, _cancellation: &Cancellation, _timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        self.calls.lock().unwrap().push((tool.name.to_owned(), request.prompt.to_owned()));
+        Ok(self.arguments.clone())
+    }
+}
+
+/// Runs one strict tool request over an injected port, as `ModelJob::spawn_openai_edit_with` does
+/// with the port of the model port router. Returns the generator's result and the tool and prompt
+/// of each request the port received.
+fn strict_request<T>(
+    arguments: &str, prompt: &str,
+    generate: impl FnOnce(&OpenAiResponses, GenerationRequest<'_>, &ApiKey, &Cancellation, Duration) -> Result<T, ModelFailure>,
+) -> (Result<T, ModelFailure>, Vec<(String, String)>) {
+    let port = Arc::new(InjectedPort { arguments: arguments.to_owned(), calls: Mutex::new(Vec::new()) });
+    let provider = OpenAiResponses::over_strict_port(port.clone());
+    let selection = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.to_owned()).unwrap();
+    let consent = NetworkConsent::from_user_approval(&selection);
+    let key = ApiKey::new("synthetic-only".to_owned()).unwrap();
+    let request = GenerationRequest { selection: &selection, prompt, consent: Some(&consent) };
+    let result = generate(&provider, request, &key, &Cancellation::default(), Duration::from_secs(5));
+    let calls = port.calls.lock().unwrap().clone();
+    (result, calls)
+}
+
+/// The slot-0 tool contract of a table menu: slot 0 is accepted, another slot is refused, and a
+/// request with another prompt never reaches the port.
+fn check_slot_tool(
+    prompt: &str, tool: &str,
+    generate: impl Fn(&OpenAiResponses, GenerationRequest<'_>, &ApiKey, &Cancellation, Duration) -> Result<(), ModelFailure>,
+) {
+    let (accepted, calls) = strict_request(r#"{"slot":0}"#, prompt, &generate);
+    assert_eq!(accepted, Ok(()), "{tool}");
+    assert_eq!(calls, [(tool.to_owned(), prompt.to_owned())], "{tool}");
+    let (refused, _) = strict_request(r#"{"slot":1}"#, prompt, &generate);
+    assert_eq!(refused, Err(ModelFailure::InvalidResponse), "{tool}: another slot");
+    let (refused, calls) = strict_request(r#"{"slot":0}"#, "다른 요청", &generate);
+    assert_eq!(refused, Err(ModelFailure::InvalidPrompt), "{tool}: another prompt");
+    assert!(calls.is_empty(), "{tool}: nothing is sent for another prompt");
+}
+
+fn extension(format: DocumentFormat) -> &'static str {
+    match format {
+        DocumentFormat::Hwp => "hwp",
+        DocumentFormat::Hwpx => "hwpx",
+    }
+}
+
+/// Writes `texts` into the first paragraphs of cells of `table`, one recorded edit each.
+fn write_cells(
+    author: &mut Jueony, mut version: DocumentVersion, table: TableAddress, texts: &[(u16, u16, &str)],
+) -> DocumentVersion {
+    for &(row, column, replacement) in texts {
+        version = author.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 },
+            replacement,
+        }).unwrap_or_else(|error| panic!("fixture text at {row},{column}: {error:?}")).version;
+    }
+    version
+}
+
+/// A new document with one table of `width` in its first paragraph, the cell texts and an optional merge.
+fn authored_table(
+    (rows, columns): (u16, u16), width: PageLength, texts: &[(u16, u16, &str)],
+    merge: Option<((u16, u16), (u16, u16))>,
+) -> (Jueony, DocumentVersion, TableAddress) {
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let created = author.insert_table_with_width(blank, TextPosition { paragraph: HOST, byte: 0 }, rows, columns, width)
+        .unwrap_or_else(|error| panic!("fixture table: {error:?}"));
+    let mut version = write_cells(&mut author, created.version, created.table, texts);
+    if let Some((start, end)) = merge {
+        version = author.edit_table_span(version, created.table, TableSpanEdit::Merge { start, end })
+            .unwrap_or_else(|error| panic!("fixture merge: {error:?}"));
+    }
+    (author, version, created.table)
+}
+
+/// Saves `version` in `format`, opens that file in a preview as a user does, and finds the table
+/// of `table`'s paragraph again. The directory holds the file while the preview uses it.
+fn open_saved(
+    author: &Jueony, version: DocumentVersion, format: DocumentFormat, table: TableAddress,
+) -> (Preview, tempfile::TempDir, TableAddress) {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("nr12-agent.{}", extension(format)));
+    let bytes = author.encode_document(version, format).unwrap_or_else(|error| panic!("{format:?} save: {error:?}"));
+    std::fs::write(&path, bytes).unwrap();
+    let mut preview = Preview::new().unwrap();
+    preview.open_file(path).unwrap_or_else(|error| panic!("{format:?} open: {error:?}"));
+    let reopened = preview.editor.tables(preview.version, table.anchor).unwrap()[0];
+    (preview, scratch, reopened)
+}
+
+/// Clicks the middle of an unmerged cell on the shown page, as the window does.
+fn click(preview: &mut Preview, table: TableAddress, row: u16, column: u16) {
+    let bounds = preview.page().and_then(|page| page.table_cells.iter()
+        .find(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).map(|cell| cell.bounds))
+        .unwrap_or_else(|| panic!("no unmerged cell at {row},{column} on the shown page"));
+    assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some(),
+        "click {row},{column}");
+}
+
+/// Writes into `cell` through the editor, as a user edit does, so the document moves to a later revision.
+fn change_document(preview: &mut Preview, cell: CellParagraph) -> DocumentVersion {
+    let receipt = preview.editor.replace_cell_text(ReplaceCellText {
+        version: preview.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "변경",
+    }).unwrap_or_else(|error| panic!("change after the capture: {error:?}"));
+    preview.apply_edit(Ok(EditReceipt { version: receipt.version, caret: TextPosition { paragraph: cell.table.anchor, byte: 0 } }));
+    assert_eq!(preview.version, receipt.version);
+    receipt.version
+}
+
+#[test]
+fn g045_agent_cell_padding_sets_four_sides_and_returns_to_the_table_default() {
+    check_slot_tool(OpenAiResponses::CELL_PADDING_PROMPT, "set_table_cell_padding",
+        |provider, request, key, cancellation, timeout| provider.generate_cell_padding(request, key, cancellation, timeout));
+    let texts = [(0, 0, "가"), (0, 1, "나"), (1, 0, "다"), (1, 1, "라")];
+    let units = [283, 567, 850, 1134];
+    let (author, seed, table) = authored_table((2, 2), PageLength(24_000), &texts, None);
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        click(&mut preview, table, 0, 1);
+        if format == DocumentFormat::Hwp {
+            // HWP cell margins stay outside this connection, and nothing changes.
+            assert!(matches!(preview.prepare_agent_cell_padding(units), Err(AgentEditError::ProtectedRange)));
+            assert!(matches!(preview.prepare_agent_cell_padding_reset(), Err(AgentEditError::ProtectedRange)));
+            assert_eq!(preview.version, original);
+            continue;
+        }
+        // A cell that follows the table already has nothing to return to.
+        assert!(matches!(preview.prepare_agent_cell_padding_reset(), Err(AgentEditError::InvalidRange)));
+
+        // Four explicit sides.
+        let (target, review, _) = preview.prepare_agent_cell_padding(units)
+            .unwrap_or_else(|error| panic!("four sides capture: {error}"));
+        assert!(!review.structure_units().is_empty(), "four sides structure units");
+        assert_eq!(preview.version, original, "the dry run is on a copy");
+        assert_eq!(preview.apply_agent_cell_padding(target, review.approve()), Ok(true), "four sides");
+        let explicit = preview.version;
+        assert_eq!(explicit.revision, original.revision + 1);
+        let padding = preview.editor.table_cell_padding(explicit, cell).unwrap();
+        assert!(padding.custom && padding.stored == units, "four sides applied");
+
+        // Back to the table default.
+        click(&mut preview, table, 0, 1);
+        let (target, review, comparison) = preview.prepare_agent_cell_padding_reset()
+            .unwrap_or_else(|error| panic!("reset capture: {error}"));
+        assert!(!review.structure_units().is_empty(), "reset structure units");
+        assert!(comparison.before.contains("셀 지정") && comparison.after.contains("표 기본값 상속"));
+        assert_eq!(preview.version, explicit, "the dry run is on a copy");
+        assert_eq!(preview.apply_agent_cell_padding(target, review.approve()), Ok(true), "reset");
+        assert_eq!(preview.version.revision, explicit.revision + 1);
+        let reset = preview.editor.table_cell_padding(preview.version, cell).unwrap();
+        assert!(!reset.custom && reset.table_default == padding.table_default, "the table default again");
+        // The saved file keeps the cell on the table default.
+        let mut reader = jueony_editor_native::open();
+        let saved = reader.open_document(&preview.editor.encode_document(preview.version, DocumentFormat::Hwpx).unwrap()).unwrap();
+        let saved_table = reader.tables(saved, table.anchor).unwrap()[0];
+        assert!(!reader.table_cell_padding(saved, CellParagraph { table: saved_table, ..cell }).unwrap().custom);
+        preview.restore_history(false);
+        assert_eq!(preview.version, explicit, "one undo");
+
+        // A change after the capture is refused and the document keeps it.
+        click(&mut preview, table, 0, 1);
+        let (target, review, _) = preview.prepare_agent_cell_padding_reset().unwrap();
+        let changed = change_document(&mut preview, CellParagraph { row: 1, column: 1, ..cell });
+        assert_eq!(preview.apply_agent_cell_padding(target, review.approve()), Err(DocumentError::StaleVersion));
+        assert_eq!(preview.version, changed);
+        assert!(preview.editor.table_cell_padding(changed, cell).unwrap().custom);
+    }
+}

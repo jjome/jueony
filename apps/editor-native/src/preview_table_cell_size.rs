@@ -602,12 +602,30 @@ impl Preview {
         (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
         crate::agent_review::AgentEditError,
     > {
+        self.prepare_agent_cell_padding_change(Some(units))
+    }
+
+    /// G045: an Agent review that returns the selected cell to the table default margins.
+    pub(crate) fn prepare_agent_cell_padding_reset(&self) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
+        self.prepare_agent_cell_padding_change(None)
+    }
+
+    fn prepare_agent_cell_padding_change(&self, units: Option<[i16; 4]>) -> Result<
+        (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
+        crate::agent_review::AgentEditError,
+    > {
         use crate::agent_review::{AgentEditError, agent_cell_padding::CellPaddingReview, agent_cell_width::Selection};
         let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut text) = CellPaddingReview::prepare(&self.editor, selection, units)?;
+        let (review, mut text) = match units {
+            Some(units) => CellPaddingReview::prepare(&self.editor, selection, units)?,
+            None => CellPaddingReview::prepare_reset(&self.editor, selection)?,
+        };
         text.before = format!("{name}\r\n{}", text.before);
         text.after = format!("{name}\r\n{}", text.after);
         Ok((target, review, text))

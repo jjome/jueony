@@ -1525,16 +1525,7 @@ mod window_new_document_defaults;
 #[path = "window_macro_library.rs"]
 mod window_macro_library;
 
-fn current_macro_workspace(
-    store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    store.refresh()?;
-    if store.state().active_workspace() == Some(workspace) && store.state().revision() == revision {
-        Ok(())
-    } else {
-        Err("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요.".into())
-    }
-}
+use crate::workspace_session::current_macro_workspace;
 
 #[path = "window_body_navigation_keys.rs"]
 mod window_body_navigation_keys;

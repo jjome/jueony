@@ -241,3 +241,14 @@
 - 래퍼: `lib.rs`(`PictureImageFormat::Tiff` 한 줄), `rhwp/pictures.rs`(`preview_picture`의 PNG 판정 블록).
 - 앱: `image_file_dialog.rs`(그림 필터·`open_picture`·확장자 검사 분리, 오류 변형 `UnsupportedPictureExtension`), `picture_input.rs`(`pixel_dimensions` 분리, `picture_dimensions` 추가), `window_insert_commands.rs`(선택 창·크기 계산·알림 문구), `preview.rs`(`insert_picture` 한 줄), `adapters/rhwp_wrap.rs`(`inline_png_size`·`resize_inline_png`), `preview_recipe_extension.rs`(이 세션 파일).
 - `window.rs`, `macro_replay.rs`, `macro_store.rs`, `manual_macro_model.rs`는 4차에서 바꾸지 않았다. 기록 스키마는 43 그대로다.
+
+### 4차 추가 — 편집기 시험 실패 5건 (통합 `cb8644793`)
+
+다섯 시험이 모두 "기록할 수 있는 형식이 하나도 없다"로 실패했다. 같은 시험 도우미를 쓰는 다른 명령(셀 배경·크기, 중첩 셀 문구, 그러데이션 등)은 통과했으므로 도우미가 아니라 명령마다 원인이 달랐다. 정적 분석으로 찾은 원인과 고친 것(`c16142aa0`):
+
+- 표 셀 병합(`n038_table_merge_and_split_recipes_record_replay_and_roll_back`): 기록 검토가 병합 결과를 표 격자 지문(`cell_geometry`)으로 다시 읽는데, 래퍼는 병합 셀을 `page.table_cells`가 아니라 `page.merged_cells`에 넣는다. 병합 뒤 시작 셀을 찾지 못해(`MissingCellGeometry`) 두 형식 모두 거절됐다. 나누기는 처음부터 병합 셀이라 같은 이유로 막힌다. 표 병합·나누기 명령은 병합 셀까지 포함하고 병합 여부를 표시하는 지문(`span_geometry`)을 기록·재생·검토에 쓴다. 이 명령의 기록 지문 값이 바뀌지만 스키마 41 기록은 아직 배포되지 않았다.
+- 본문 수식(`n038_equation_script_recipe_records_replays_and_rolls_back`): 시험이 새 스크립트를 `"{원래} + 1"`로 만들었는데, 래퍼의 수식 바꾸기는 기존 상자 크기를 유지하며 새 스크립트의 고유 크기가 상자보다 크면 거절한다(`sqrt {3}` 상자 너비 1750 HU). 시험은 숫자 하나를 같은 너비의 숫자로 바꾼다(`3`↔`2`). 제품 코드의 계약은 그대로다.
+- 쪽 감추기(`g088_page_hide_recipe_records_replays_and_rolls_back`): 래퍼는 HWPX 문서의 안쪽 쪽(첫 쪽·마지막 쪽이 아닌 쪽)만 감출 수 있는데, 시험 시료가 한 쪽짜리였다. 시험은 쪽 나누기 두 번으로 만든 세 쪽 문서의 1쪽(둘째 쪽)을 쓴다. HWP는 여전히 거절된다.
+- 구역 PNG 배경(`g088_png_background_recipe_records_replays_and_rolls_back`): 래퍼는 8비트 RGB(색 형식 2) PNG만 받는데, 시험이 쓴 `picture-caption.hwpx`의 그림은 1×1 회색조(색 형식 0)였다. 시험 fixture `apps/editor-native/tests/fixtures/rgb-4x3.png`(4×3 RGB, Windows `System.Drawing`으로 생성)를 쓴다.
+- 캡션 문단(`n038_object_text_recipes_record_and_replay_on_caption_and_text_box_fixtures`): 코드만으로 원인을 고르지 못했다. 시료에서 캡션 문단을 찾지 못한 경우와 검토가 거절된 경우를 구분해 실패 메시지에 적게 했다. 캡션이 먼저 실패해 글상자 경우는 실행되지 않았으므로 글상자도 다음 실행에서 확인해야 한다.
+- 진단: 세 모듈의 시험 도우미가 검토 거절의 `ReplayError` 값과 요청을 모아 "최소 한 형식" 실패 메시지(`refused: …`)에 붙이고 stderr에도 쓴다.

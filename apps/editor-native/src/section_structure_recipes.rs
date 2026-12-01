@@ -738,6 +738,25 @@ mod tests {
 
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
 
+    thread_local! {
+        /// Why each refused preview in this test was refused, for the "at least one format" message.
+        static REFUSALS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Three body pages, so page 1 is an interior page as page hiding requires.
+    fn three_pages(format: DocumentFormat) -> Vec<u8> {
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let version = seed.paste_body(blank, start, start, "onetwothree").unwrap().version;
+        let first = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 3 };
+        let version = seed.insert_page_break(version, first).unwrap().version;
+        let second = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 3 };
+        let version = seed.insert_page_break(version, second).unwrap().version;
+        assert_eq!(seed.page_layout(version, 0..1).unwrap().total_pages, 3, "{format:?}: three pages");
+        seed.encode_document(version, format).unwrap()
+    }
+
     fn body(format: DocumentFormat, text: &str) -> Vec<u8> {
         let mut seed = open();
         let blank = seed.create_document().unwrap();
@@ -755,10 +774,15 @@ mod tests {
         let mut editor = open();
         let version = editor.open_document(bytes).unwrap();
         let pristine = editor.encode_document(version, format).unwrap();
-        let Ok(proposal) = SectionStructureProposal::preview(&editor, version, format, request) else {
-            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
-            assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
-            return None;
+        let proposal = match SectionStructureProposal::preview(&editor, version, format, request) {
+            Ok(proposal) => proposal,
+            Err(error) => {
+                REFUSALS.with(|list| list.borrow_mut().push(format!("{format:?}: {error:?}")));
+                eprintln!("{format:?}: preview refused: {error:?}");
+                assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
+                assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
+                return None;
+            }
         };
         let (before, after) = proposal.review_text();
         assert_ne!(before, after, "{format:?}");
@@ -807,21 +831,23 @@ mod tests {
     }
 
     fn require_one(recorded: usize, name: &str) {
-        assert!(recorded > 0, "{name} must be recordable in at least one file format");
+        let refused = REFUSALS.with(|list| list.borrow().join("; "));
+        assert!(recorded > 0, "{name} must be recordable in at least one file format; refused: {refused}");
     }
 
     #[test]
     fn g088_page_hide_recipe_records_replays_and_rolls_back() {
         let mut recorded = 0;
         for format in FORMATS {
-            let bytes = body(format, "감출 쪽");
+            // The wrapper hides only an interior page (not the first or last) of an HWPX document.
+            let bytes = three_pages(format);
             let flags = PageHideFlags { header: true, page_number: true, ..PageHideFlags::default() };
             let mut probe = open();
             let version = probe.open_document(&bytes).unwrap();
-            if probe.preview_page_hide(version, 0).is_ok_and(|plan| plan.flags() == flags) {
+            if probe.preview_page_hide(version, 1).is_ok_and(|plan| plan.flags() == flags) {
                 continue;
             }
-            let request = SectionStructureRequest::PageHide { page: 0, flags };
+            let request = SectionStructureRequest::PageHide { page: 1, flags };
             if let Some(recipe) = record_and_replay(format, &bytes, request) {
                 recorded += 1;
                 assert_eq!(recipe.section_structure_recording_label(), Some("현재 쪽 감추기"));
@@ -857,11 +883,8 @@ mod tests {
 
     #[test]
     fn g088_png_background_recipe_records_replays_and_rolls_back() {
-        let png = {
-            let mut editor = open();
-            let fixture = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
-            editor.page_layout(fixture, 0..1).unwrap().pages[0].pictures[0].png.clone()
-        };
+        // The section background takes only an 8-bit RGB PNG; the caption fixture's picture is grayscale.
+        let png = include_bytes!("../tests/fixtures/rgb-4x3.png").to_vec();
         let mut recorded = 0;
         for format in FORMATS {
             let bytes = body(format, "배경 그림");

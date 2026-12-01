@@ -539,6 +539,20 @@ mod tests {
     use super::*;
     use crate::{CellTextRange, ReplaceCellText, TextPosition, open};
 
+    thread_local! {
+        /// Why each refused preview in this test was refused, for the "at least one format" message.
+        static REFUSALS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn refusals() -> String {
+        REFUSALS.with(|list| list.borrow().join("; "))
+    }
+
+    fn refuse(reason: String) {
+        eprintln!("{reason}");
+        REFUSALS.with(|list| list.borrow_mut().push(reason));
+    }
+
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
 
     fn table_fixture(format: DocumentFormat) -> (Vec<u8>, CellParagraph, CellParagraph) {
@@ -568,7 +582,8 @@ mod tests {
         let proposal = match TableObjectProposal::preview(&editor, version, format, request) {
             Ok(proposal) => proposal,
             // A file format whose engine port or saved copy does not keep the value is refused before any edit.
-            Err(_) => {
+            Err(error) => {
+                refuse(format!("{format:?} {request:?}: {error:?}"));
                 assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
                 assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
                 return None;
@@ -647,7 +662,7 @@ mod tests {
             let (staged, staged_version) = recipe.stage(&bytes, &BTreeMap::new()).unwrap();
             assert_eq!(staged.cell_fill(staged_version, cell).unwrap(), Some([0xFF, 0xF2, 0xCC]), "{format:?}: staged copy");
         }
-        assert!(recorded > 0, "cell fill must be recordable in at least one file format");
+        assert!(recorded > 0, "cell fill must be recordable in at least one file format; refused: {}", refusals());
     }
 
     #[test]
@@ -665,7 +680,7 @@ mod tests {
             assert!(matches!(TableObjectProposal::preview(&editor, version, format, negative),
                 Err(ReplayError::ChangedCellPadding)), "{format:?}: negative margins are refused");
         }
-        assert!(recorded > 0, "cell padding must be recordable in at least one file format");
+        assert!(recorded > 0, "cell padding must be recordable in at least one file format; refused: {}", refusals());
     }
 
     #[test]
@@ -685,7 +700,7 @@ mod tests {
             assert!(matches!(TableObjectProposal::preview(&probe, version, format, empty),
                 Err(ReplayError::ChangedCellSize)), "{format:?}: an empty width is refused");
         }
-        assert!(recorded > 0, "cell size must be recordable in at least one file format");
+        assert!(recorded > 0, "cell size must be recordable in at least one file format; refused: {}", refusals());
     }
 
     #[test]
@@ -706,7 +721,7 @@ mod tests {
                         Some(if inner { "표 기본 안 여백" } else { "표 바깥 여백" }));
                 }
             }
-            assert!(recorded > 0, "table margins (inner {inner}) must be recordable in at least one file format");
+            assert!(recorded > 0, "table margins (inner {inner}) must be recordable in at least one file format; refused: {}", refusals());
         }
     }
 
@@ -796,7 +811,10 @@ mod tests {
                 let source = seed.open_document(fixture).unwrap();
                 let bytes = seed.encode_document(source, format).unwrap();
                 let version = seed.open_document(&bytes).unwrap();
-                let Some((owner, paragraph, before)) = object_story(&seed, version, story) else { continue };
+                let Some((owner, paragraph, before)) = object_story(&seed, version, story) else {
+                    refuse(format!("{format:?}: no non-empty {story:?} paragraph found in the leading body paragraphs"));
+                    continue;
+                };
                 let other_story = if story == BodyObjectStory::Caption { BodyObjectStory::TextBox } else { BodyObjectStory::Caption };
                 let other = object_story(&seed, version, other_story);
                 let request = TableObjectRequest::ObjectText { owner, story, paragraph, text: "가한글𐐷다" };
@@ -824,7 +842,7 @@ mod tests {
                 assert!(recipe.preview_recorded_table_object(&changed, altered, format, TableObjectTarget::Object(owner)).is_err(),
                     "{format:?} {story:?}: a different object text is refused");
             }
-            assert!(recorded > 0, "{story:?} text must be recordable in at least one file format");
+            assert!(recorded > 0, "{story:?} text must be recordable in at least one file format; refused: {}", refusals());
         }
     }
 

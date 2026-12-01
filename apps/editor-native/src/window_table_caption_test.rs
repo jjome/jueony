@@ -5732,8 +5732,9 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                     }
                     assert_eq!(std::fs::read(&source).unwrap(), fixture);
                 }
+                // Since cc4ffdee2 a second character continues at the updated caret by design, so
+                // only one is sent.
                 character(INPUT);
-                character('Y'); // A second character must not fall through after the edit invalidates the mode.
             }
             assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
             let expected = format!("{INPUT}가😀다");

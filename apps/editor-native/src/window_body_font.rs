@@ -634,6 +634,8 @@ pub(super) mod tests {
             let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             let window = Window::create().unwrap();
             let (hwnd, state) = (window.hwnd, &window.state);
+            // A popup or dialog nothing answers fails G120 instead of hanging the binary.
+            let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
             state.load_view_profile(profile.clone());
             state.enable_document_tabs(hwnd).unwrap();
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };

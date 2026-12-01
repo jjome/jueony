@@ -193,6 +193,9 @@ struct TextCut {
 mod agent_section_columns;
 pub(crate) use agent_section_columns::SectionColumnsReview;
 
+#[path = "preview_agent_section_layout.rs"]
+mod agent_section_layout;
+
 pub(crate) struct AuditSource {
     editor: Arc<()>,
     file: Option<PathBuf>,

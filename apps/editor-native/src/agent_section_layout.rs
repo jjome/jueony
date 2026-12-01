@@ -1,0 +1,386 @@
+//! NR-13 section layout proposals for the model menus (G053 and the items that follow it).
+//!
+//! The user picks the exact change locally. Only a fixed prompt and a strict one-slot tool call
+//! cross the model port; the change stays on this machine. It is dry-run on a same-format copy
+//! that is saved and reopened, shown with its structure units in the review queue, and applied
+//! once after the approval rechecks the document, its revision, the section and the source file.
+
+use std::{path::PathBuf, sync::Arc};
+
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, PageBorderInclusion, PageBorderPages,
+    SectionPageBorderPolicy, view_preferences::DocumentContentFingerprint,
+};
+
+use super::{AgentEditError, AgentReviewText, document_error, preflight_document, verify_copy};
+
+type Binding = (PathBuf, DocumentContentFingerprint);
+
+/// Which section layout a model menu proposes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SectionLayoutKind {
+    /// G053: the page border scope and header/footer inclusion of the current section.
+    PageBorder,
+}
+
+/// The exact change the user chose locally. It is never sent to the model.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SectionLayoutChange {
+    PageBorder(SectionPageBorderPolicy),
+}
+
+/// What a change reads back from a document.
+#[derive(Clone, Debug, PartialEq)]
+enum SectionLayoutState {
+    PageBorder(SectionPageBorderPolicy),
+}
+
+impl SectionLayoutChange {
+    pub(crate) fn kind(&self) -> SectionLayoutKind {
+        match self {
+            Self::PageBorder(_) => SectionLayoutKind::PageBorder,
+        }
+    }
+
+    fn read(&self, editor: &Jueony, version: DocumentVersion, section: usize) -> Result<SectionLayoutState, DocumentError> {
+        Ok(match self {
+            Self::PageBorder(_) => SectionLayoutState::PageBorder(editor.section_page_border_policy(version, section)?),
+        })
+    }
+
+    fn expected(&self) -> SectionLayoutState {
+        match self {
+            Self::PageBorder(policy) => SectionLayoutState::PageBorder(*policy),
+        }
+    }
+
+    /// Makes the change as one undoable edit.
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion, section: usize) -> Result<DocumentVersion, DocumentError> {
+        match self {
+            Self::PageBorder(policy) => editor.set_section_page_border_policy(version, section, *policy),
+        }
+    }
+}
+
+pub(crate) struct SectionLayoutTarget {
+    pub(crate) tab: Option<u64>,
+    pub(crate) review: SectionLayoutReview,
+}
+
+pub(crate) struct SectionLayoutReview {
+    owner: Arc<()>,
+    binding: Binding,
+    format: DocumentFormat,
+    version: DocumentVersion,
+    section: usize,
+    change: SectionLayoutChange,
+    before: SectionLayoutState,
+}
+
+impl SectionLayoutReview {
+    /// Captures `change` for `section` of a file-bound document. A change that keeps the current
+    /// value is refused.
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, section: usize, change: SectionLayoutChange,
+    ) -> Result<Self, AgentEditError> {
+        let before = change.read(editor, version, section).map_err(document_error)?;
+        if before == change.expected() {
+            return Err(AgentEditError::InvalidRange);
+        }
+        let binding = source(editor, version)?;
+        let format = match binding.0.extension().and_then(|value| value.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("hwp") => DocumentFormat::Hwp,
+            Some(ext) if ext.eq_ignore_ascii_case("hwpx") => DocumentFormat::Hwpx,
+            _ => return Err(AgentEditError::SourceUnavailable),
+        };
+        Ok(Self { owner: editor.review_identity(), binding, format, version, section, change, before })
+    }
+
+    pub(crate) fn kind(&self) -> SectionLayoutKind {
+        self.change.kind()
+    }
+
+    /// The fixed prompt of this kind. It carries none of the chosen values.
+    pub(crate) fn prompt(&self) -> &'static str {
+        use jueony_editor_native::model_runtime::OpenAiResponses;
+        match self.kind() {
+            SectionLayoutKind::PageBorder => OpenAiResponses::SECTION_PAGE_BORDER_PROMPT,
+        }
+    }
+
+    pub(crate) fn comparison(&self) -> AgentReviewText {
+        let text = self.structured();
+        AgentReviewText { before: text.before, after: text.after, changed: 1 }
+    }
+
+    /// Each value of the section that changes, for the structure list of the review queue.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structured().units
+    }
+
+    pub(crate) fn structure_kind(&self) -> crate::review_structure::StructureKind {
+        use crate::review_structure::StructureKind;
+        match self.kind() {
+            SectionLayoutKind::PageBorder => StructureKind::Section,
+        }
+    }
+
+    /// Writes the approval text field by field and places a unit at each changed field.
+    fn structured(&self) -> crate::review_structure::BuiltReviewText {
+        use crate::review_structure::{ReviewTextBuilder, StructureUnit};
+        let section = self.section + 1;
+        let kind = self.structure_kind();
+        let mut text = ReviewTextBuilder::default();
+        text.both(&format!("{section}구역 · "));
+        for ((separator, name, old), (_, _, new)) in fields(&self.before).into_iter().zip(fields(&self.change.expected())) {
+            text.both(separator);
+            if old != new {
+                text.unit(StructureUnit::replace(kind, &format!("{section}구역 · {name}"), &old, &new));
+            }
+            text.sides(&old, &new);
+        }
+        text.finish()
+    }
+
+    /// Refuses another editor, document, revision or section, a changed value and a changed
+    /// source file.
+    pub(crate) fn check(
+        &self, editor: &Jueony, current: DocumentVersion, section: usize,
+    ) -> Result<(), AgentEditError> {
+        if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || self.version.document != current.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if self.version != current {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if self.section != section || self.change.read(editor, current, section).map_err(document_error)? != self.before {
+            return Err(AgentEditError::ChangedContext);
+        }
+        if source(editor, current)? != self.binding {
+            return Err(AgentEditError::SourceChanged);
+        }
+        Ok(())
+    }
+
+    /// Dry-runs the change on a same-format copy, saves it, reopens it and compares the value
+    /// and every page. The document, its history and its file stay as they are.
+    pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
+        let section = self.section;
+        preflight_document(editor, self.version, self.format, |copy, before| {
+            let edited = self.change.apply(copy, before, section).map_err(document_error)?;
+            if edited == before || self.change.read(copy, edited, section).map_err(document_error)? != self.change.expected() {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(edited)
+        }, |copy, version, path| {
+            copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, |before, old, after, reopened| {
+            verify_copy(before, old, after, reopened)?;
+            if self.change.read(before, old, section).ok() != self.change.read(after, reopened, section).ok() {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(())
+        })
+    }
+
+    /// Rechecks the approval and makes the change as one undoable edit of `current`.
+    pub(crate) fn apply(
+        &self, editor: &mut Jueony, current: DocumentVersion, section: usize,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        self.check(editor, current, section)?;
+        self.change.apply(editor, current, section).map_err(document_error)
+    }
+}
+
+/// The written fields of a state: the text before each, its name in the structure list, its value.
+fn fields(state: &SectionLayoutState) -> Vec<(&'static str, &'static str, String)> {
+    match state {
+        SectionLayoutState::PageBorder(policy) => {
+            let pages = match policy.pages {
+                PageBorderPages::All => "모든 쪽",
+                PageBorderPages::FirstOnly => "첫 쪽만",
+                PageBorderPages::ExceptFirst => "첫 쪽 제외",
+            };
+            let slot = |inclusion: PageBorderInclusion| match (inclusion.header, inclusion.footer) {
+                (false, false) => "머리말·꼬리말 제외",
+                (true, false) => "머리말 포함",
+                (false, true) => "꼬리말 포함",
+                (true, true) => "머리말·꼬리말 포함",
+            };
+            vec![
+                ("", "쪽 테두리 표시", format!("쪽 테두리 {pages}")),
+                ("\n", "양쪽 테두리", format!("양쪽 {}", slot(policy.both))),
+                (" · ", "홀수 쪽 테두리", format!("홀수 쪽 {}", slot(policy.odd))),
+                (" · ", "짝수 쪽 테두리", format!("짝수 쪽 {}", slot(policy.even))),
+            ]
+        }
+    }
+}
+
+fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEditError> {
+    editor.view_source(version).map_err(|error| match error {
+        FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
+        _ => AgentEditError::SourceUnavailable,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::model_runtime::{
+        ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
+        OPENAI_BOOKMARK_MODEL, StrictTool, StrictToolPort,
+    };
+    use jueony_editor_native::open;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    type Call = (String, String, serde_json::Value);
+
+    /// A strict tool port that gives one scripted reply and records what reached it.
+    struct ScriptedPort {
+        calls: Mutex<Vec<Call>>,
+        reply: Mutex<Option<String>>,
+    }
+
+    impl StrictToolPort for ScriptedPort {
+        fn call_strict_tool(
+            &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+            _: &ApiKey, _: &Cancellation, _: Duration,
+        ) -> Result<String, ModelFailure> {
+            assert!(references.is_none());
+            assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+            self.calls.lock().unwrap().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
+            self.reply.lock().unwrap().take().ok_or(ModelFailure::InvalidResponse)
+        }
+    }
+
+    /// Sends `target` through the port router's strict edit entry with an injected port.
+    pub(super) fn propose(target: SectionLayoutTarget, reply: &str) -> (Result<SectionLayoutTarget, ModelFailure>, Vec<Call>) {
+        use crate::model_job::{ModelJob, ModelOutput, OpenAiEditRequest};
+        let port = Arc::new(ScriptedPort { calls: Mutex::new(Vec::new()), reply: Mutex::new(Some(reply.to_owned())) });
+        let request = OpenAiEditRequest::SectionLayout(target);
+        let prompt = request.prompt().to_owned();
+        let model = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&model);
+        let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+        let job = ModelJob::spawn_openai_edit_with(port.clone(), request, model, prompt, consent, key, None).unwrap();
+        let output = match job.finish().unwrap() {
+            Ok(ModelOutput::OpenAiSectionLayout(target)) => Ok(target),
+            Ok(_) => panic!("a section layout request returned another output"),
+            Err(error) => Err(error),
+        };
+        let calls = std::mem::take(&mut *port.calls.lock().unwrap());
+        (output, calls)
+    }
+
+    /// A two-section document `seed` builds, written to disk as `format` and opened from the file.
+    pub(super) fn on_disk(
+        format: DocumentFormat, scratch: &std::path::Path, name: &str, seed: fn(&mut Jueony) -> DocumentVersion,
+    ) -> (Jueony, DocumentVersion, PathBuf, Vec<u8>) {
+        let mut author = open();
+        let document = seed(&mut author);
+        let bytes = author.encode_document(document, format).unwrap();
+        let input = scratch.join(match format {
+            DocumentFormat::Hwp => format!("{name}.hwp"),
+            DocumentFormat::Hwpx => format!("{name}.hwpx"),
+        });
+        std::fs::write(&input, &bytes).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(input.clone()).unwrap();
+        (editor, version, input, bytes)
+    }
+
+    /// Runs one kind from local capture to a single undoable apply in both formats:
+    /// - the dry run leaves the document, its history and its file alone and the review queue
+    ///   gets a structure unit;
+    /// - only the fixed prompt and the one-slot `tool` reach the injected port, and a forged
+    ///   reply stops the proposal;
+    /// - the approval rechecks the section, the revision and the source file, applies once and
+    ///   refuses to apply again;
+    /// - the saved file reads back the change, `saved` checks the rest, and one Undo restores it.
+    pub(super) fn exercise(
+        name: &str, seed: fn(&mut Jueony) -> DocumentVersion, tool: &str,
+        change: impl Fn(&Jueony, DocumentVersion) -> SectionLayoutChange,
+        saved: impl Fn(&Jueony, DocumentVersion, &Jueony, DocumentVersion),
+    ) {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let (mut editor, version, input, bytes) = on_disk(format, scratch.path(), name, seed);
+            let chosen = change(&editor, version);
+            let capture = |editor: &Jueony, version| SectionLayoutReview::capture(editor, version, 0, chosen.clone())
+                .unwrap_or_else(|error| panic!("{name} {format:?}: capture: {error:?}"));
+            let review = capture(&editor, version);
+            assert!(!review.structure_units().is_empty(), "{name} {format:?}: the review queue gets a structure unit");
+            let text = review.comparison();
+            assert_ne!(text.before, text.after, "{name} {format:?}");
+            review.preflight(&editor).unwrap_or_else(|error| panic!("{name} {format:?}: dry run: {error:?}"));
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{name} {format:?}");
+            assert_eq!(std::fs::read(&input).unwrap(), bytes, "{name} {format:?}: the dry run leaves the file alone");
+            let prompt = review.prompt();
+
+            let (forged, calls) = propose(SectionLayoutTarget { tab: None, review }, r#"{"slot":0,"section":1}"#);
+            assert!(matches!(forged, Err(ModelFailure::InvalidResponse)), "{name} {format:?}: a forged reply");
+            assert_eq!(calls.len(), 1, "{name} {format:?}");
+            assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), (prompt, tool), "{name} {format:?}");
+            assert_eq!(calls[0].2["properties"], serde_json::json!({"slot":{"type":"integer","enum":[0]}}), "{name} {format:?}");
+            assert_eq!(calls[0].2["additionalProperties"], serde_json::json!(false), "{name} {format:?}");
+
+            let (proposed, calls) = propose(SectionLayoutTarget { tab: Some(7), review: capture(&editor, version) }, r#"{"slot":0}"#);
+            assert_eq!(calls.len(), 1, "{name} {format:?}");
+            let target = proposed.unwrap_or_else(|error| panic!("{name} {format:?}: proposal: {error:?}"));
+            assert_eq!(target.tab, Some(7));
+            let review = target.review;
+            assert_eq!(review.check(&editor, version, 1), Err(AgentEditError::ChangedContext), "{name} {format:?}");
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{name} {format:?}");
+
+            let applied = review.apply(&mut editor, version, 0)
+                .unwrap_or_else(|error| panic!("{name} {format:?}: apply: {error:?}"));
+            assert_eq!(applied.revision, version.revision + 1, "{name} {format:?}: one edit");
+            assert_eq!(review.apply(&mut editor, applied, 0), Err(AgentEditError::StaleRevision), "{name} {format:?}");
+            assert!(review.apply(&mut editor, version, 0).is_err(), "{name} {format:?}: the old revision is stale");
+
+            let output = scratch.path().join(match format {
+                DocumentFormat::Hwp => format!("{name}-applied.hwp"),
+                DocumentFormat::Hwpx => format!("{name}-applied.hwpx"),
+            });
+            // Written beside the input so the editor stays bound to the input file.
+            std::fs::write(&output, editor.encode_document(applied, format).unwrap()).unwrap();
+            let mut reader = open();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(review.change.read(&reader, reopened, 0), Ok(review.change.expected()), "{name} {format:?}");
+            let mut source = open();
+            let original = source.open_file(input.clone()).unwrap();
+            saved(&reader, reopened, &source, original);
+            assert_eq!(SectionLayoutReview::capture(&reader, reopened, 0, chosen.clone()).err(),
+                Some(AgentEditError::InvalidRange), "{name} {format:?}: a change that keeps the value");
+
+            let undone = editor.undo(applied).unwrap();
+            assert_eq!(review.change.read(&editor, undone, 0), Ok(review.before.clone()), "{name} {format:?}: one Undo");
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable), "{name} {format:?}");
+            let again = capture(&editor, undone);
+            std::fs::write(&input, b"synthetic replacement").unwrap();
+            assert_eq!(again.check(&editor, undone, 0), Err(AgentEditError::SourceChanged), "{name} {format:?}");
+            assert!(again.apply(&mut editor, undone, 0).is_err(), "{name} {format:?}");
+            println!("{name} {format:?}: dry run, strict port, rechecks, one apply, reopen and one Undo passed");
+        }
+    }
+
+    #[test]
+    fn g053_agent_page_border_runs_through_an_injected_port_and_applies_once_in_both_formats() {
+        fn fixture(author: &mut Jueony) -> DocumentVersion {
+            author.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap()
+        }
+        exercise("g053", fixture, "set_section_page_border", |editor, version| {
+            let mut policy = editor.section_page_border_policy(version, 0).unwrap();
+            policy.pages = PageBorderPages::FirstOnly;
+            policy.both = PageBorderInclusion { header: true, footer: true };
+            policy.odd = PageBorderInclusion { header: true, footer: false };
+            policy.even = PageBorderInclusion { header: false, footer: true };
+            SectionLayoutChange::PageBorder(policy)
+        }, |reader, reopened, source, original| {
+            assert_eq!(reader.section_page_border_policy(reopened, 1), source.section_page_border_policy(original, 1));
+            assert_eq!(reader.page_layout(reopened, 0..2), source.page_layout(original, 0..2));
+        });
+    }
+}

@@ -974,6 +974,19 @@ impl OpenAiResponses {
             "Propose applying the locally specified paper setup to slot 0.")
     }
 
+    /// G053: the scope and inclusion stay local; only this prompt and slot 0 are sent.
+    pub const SECTION_PAGE_BORDER_PROMPT: &str = "로컬 슬롯의 구역 쪽 테두리 범위 적용을 제안하세요.";
+
+    pub fn generate_section_page_border(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SECTION_PAGE_BORDER_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_page_border",
+            "Propose applying the locally specified page border scope and inclusion to slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

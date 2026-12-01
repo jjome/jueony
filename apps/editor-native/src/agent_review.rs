@@ -42,6 +42,8 @@ pub(crate) use agent_line_numbers::LineNumberTarget;
 pub(crate) mod section_tabs;
 #[path = "agent_section_paper.rs"]
 pub(crate) mod section_paper;
+#[path = "agent_section_layout.rs"]
+pub(crate) mod section_layout;
 
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_row_height.rs"]

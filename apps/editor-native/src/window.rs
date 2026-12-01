@@ -442,6 +442,7 @@ enum ModelCommand {
     DateIntervalFill,
     SectionTabs,
     SectionPaper,
+    SectionLayout(crate::agent_review::section_layout::SectionLayoutKind),
     SectionMerge,
     RemoveEmptySection,
     PageHide,
@@ -2480,6 +2481,8 @@ mod window_remove_empty_section;
 mod window_remove_body_page;
 #[path = "window_section_tabs_agent.rs"]
 mod window_section_tabs_agent;
+#[path = "window_section_layout_agent.rs"]
+mod window_section_layout_agent;
 #[path = "window_page_hide.rs"]
 mod window_page_hide;
 

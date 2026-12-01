@@ -264,6 +264,11 @@ impl WindowState {
                 let staged = self.model_session.prepare_section_paper(&self.preview.borrow(), tab, target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
+            Ok(Ok(ModelOutput::OpenAiSectionLayout(target))) => {
+                let tab = self.active_document_tab().map(|tab| tab.get());
+                let staged = self.model_session.prepare_section_layout(&self.preview.borrow(), tab, target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
             Ok(Ok(ModelOutput::OpenAiSectionBreak(target))) => {
                 let tab = self.active_document_tab().map(|id| id.get());
                 let staged = self.model_session.prepare_section_break(&self.preview.borrow(), tab, target);

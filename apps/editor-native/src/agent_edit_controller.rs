@@ -277,6 +277,17 @@ impl ModelSession {
         })
     }
 
+    /// NR-13: stages a section layout change the model proposed for the regular review and single apply.
+    pub(crate) fn prepare_section_layout(
+        &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::section_layout::SectionLayoutTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_section_layout(tab, &target).map_err(|error| error.to_string())?;
+            let comparison = target.review.comparison();
+            Ok((PendingDocumentEdit::SectionLayout(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_section_break(
         &self, preview: &Preview, tab: Option<u64>, target: crate::agent_review::SectionBreakTarget,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -806,6 +817,8 @@ impl ModelSession {
             PendingDocumentEdit::SectionColumns(review) => preview.apply_agent_section_columns(tab, review)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionPaper(target) => preview.apply_agent_section_paper(tab, target)
+                .map_err(|error| error.to_string()),
+            PendingDocumentEdit::SectionLayout(target) => preview.apply_agent_section_layout(tab, target)
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::SectionBreak(target) => preview.apply_agent_section_break(tab, target)
                 .map_err(|error| error.to_string()),

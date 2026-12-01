@@ -35,6 +35,8 @@ pub(crate) mod engine_calls;
 mod character_style_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
+#[path = "recipe_engine_calls.rs"]
+mod recipe_engine_calls;
 #[path = "engine_queries.rs"]
 mod engine_queries;
 

@@ -218,7 +218,7 @@ impl Editing<crate::adapters::RhwpWrap> {
     pub(crate) fn body_rectangle_fill(
         &self, document: &EngineDocument<crate::adapters::RhwpWrap>, owner: BodyObjectAddress,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
-        document.document().body_rectangle_fill(rectangle_owner(owner)).map_err(rectangle_fill_error)
+        crate::adapters::RhwpWrap::body_rectangle_fill(document.document(), owner)
     }
 
     /// Sets or clears a direct body rectangle's plain fill without rewriting its vertices or transform.
@@ -227,57 +227,27 @@ impl Editing<crate::adapters::RhwpWrap> {
         &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, format: DocumentFormat,
         owner: BodyObjectAddress, expected: Option<[u8; 3]>, fill: Option<[u8; 3]>, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
-        let format = match format {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
         self.publish_recorded_edit(document, version, |_, doc| {
-            doc.set_body_rectangle_fill(format, rectangle_owner(owner), expected, fill).map_err(rectangle_fill_error)
+            crate::adapters::RhwpWrap::set_body_rectangle_fill(doc, format, owner, expected, fill)
         }, publish)
     }
 }
 
-fn rectangle_owner(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
-    rhwp_wrap::BodyObjectAddress {
-        anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
-        control: owner.control,
-    }
-}
-
-fn rectangle_fill_error(error: rhwp_wrap::EditDocumentError) -> DocumentError {
-    use rhwp_wrap::EditDocumentError::*;
-    match error {
-        ParagraphNotFound | InvalidRange | InvalidTableSize => DocumentError::InvalidRange,
-        UnsupportedContent => DocumentError::Unsupported,
-        EditFailed | RecoveryFailed => DocumentError::EngineFailure,
-    }
-}
-
+// R04: the wrapper addresses, picture formats and error translations of these edits live in
+// `adapters/recipe_engine_calls.rs`; this service only orders checks, history and publication.
 impl Editing<crate::adapters::RhwpWrap> {
     /// NR-23 3차: the stored extension, embedded-byte digest and size of one inline PNG, JPEG, BMP or TIFF picture.
     pub(crate) fn inline_picture(
         &self, document: &EngineDocument<crate::adapters::RhwpWrap>, owner: BodyObjectAddress,
     ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
-        let image = document.document().body_picture_image(picture_owner(owner)).map_err(picture_edit_error)?;
-        if !image.inline {
-            return Err(DocumentError::Unsupported);
-        }
-        let extension = match image.format {
-            rhwp_wrap::PictureImageFormat::Png => "png",
-            rhwp_wrap::PictureImageFormat::Jpeg => "jpg",
-            rhwp_wrap::PictureImageFormat::Bmp => "bmp",
-            rhwp_wrap::PictureImageFormat::Tiff => "tif",
-        };
-        Ok((extension, image.digest, (PageLength(image.width.0), PageLength(image.height.0))))
+        crate::adapters::RhwpWrap::inline_picture(document.document(), owner)
     }
 
     /// The direct pictures anchored in one body paragraph, in control order.
     pub(crate) fn body_pictures(
         &self, document: &EngineDocument<crate::adapters::RhwpWrap>, paragraph: Paragraph,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
-        let anchor = rhwp_wrap::BodyParagraph { section: paragraph.section, paragraph: paragraph.index };
-        Ok(document.document().pictures_in_paragraph(anchor).map_err(picture_edit_error)?.into_iter()
-            .map(|address| BodyObjectAddress { anchor: paragraph, control: address.control }).collect())
+        crate::adapters::RhwpWrap::body_pictures(document.document(), paragraph)
     }
 
     /// Resizes one inline picture of any supported format as one undoable edit published with its recording.
@@ -290,8 +260,7 @@ impl Editing<crate::adapters::RhwpWrap> {
             if current == size {
                 return Ok(false);
             }
-            doc.resize_inline_picture(picture_owner(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
-                .map_err(picture_edit_error)?;
+            crate::adapters::RhwpWrap::resize_inline_picture(doc, owner, size)?;
             Ok(true)
         }, publish)
     }
@@ -306,32 +275,8 @@ impl Editing<crate::adapters::RhwpWrap> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let position = rhwp_wrap::TextPosition {
-            paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-            byte: at.byte,
-        };
         self.record_change(document, |_, doc| {
-            doc.insert_inline_picture(position, rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0), bytes)
-                .map(|_| ()).map_err(picture_edit_error)
+            crate::adapters::RhwpWrap::insert_inline_picture(doc, at, size, bytes)
         }).map(|(version, ())| version)
-    }
-}
-
-fn picture_owner(owner: BodyObjectAddress) -> rhwp_wrap::PictureAddress {
-    rhwp_wrap::PictureAddress {
-        anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
-        control: owner.control,
-    }
-}
-
-fn picture_edit_error(error: rhwp_wrap::PictureError) -> DocumentError {
-    use rhwp_wrap::PictureError::*;
-    match error {
-        ParagraphNotFound | PictureNotFound | InvalidPosition => DocumentError::InvalidRange,
-        InvalidPng | ImageLoadFailed => DocumentError::InvalidImage,
-        ImageLimit => DocumentError::ImageLimit,
-        InvalidSize => DocumentError::InvalidPageGeometry,
-        UnsupportedContent => DocumentError::Unsupported,
-        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }

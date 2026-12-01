@@ -2650,6 +2650,16 @@ impl Document {
         self.inner.set_body_paragraph_solid_background(paragraph, color)
     }
 
+    /// Removes a body paragraph's solid background; its border is kept.
+    pub fn clear_body_paragraph_solid_background(&mut self, paragraph: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.clear_body_paragraph_solid_background(paragraph)
+    }
+
+    /// Removes a body paragraph's border on all four sides; its background is kept.
+    pub fn clear_body_paragraph_solid_border(&mut self, paragraph: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.clear_body_paragraph_solid_border(paragraph)
+    }
+
     pub fn create_basic_numbering(
         &mut self, paragraph: BodyParagraph, numbering: BasicNumbering,
     ) -> Result<u16, EditDocumentError> {

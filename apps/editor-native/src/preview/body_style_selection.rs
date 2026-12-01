@@ -538,6 +538,17 @@ impl Preview {
         )
     }
 
+    /// A016: proposes removing the current paragraph's background or border.
+    pub(crate) fn prepare_paragraph_decoration_clear_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        kind: crate::agent_review::paragraph_decoration::ParagraphDecoration,
+    ) -> Result<crate::agent_review::paragraph_decoration::ParagraphDecorationReview, crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        crate::agent_review::paragraph_decoration::ParagraphDecorationReview::prepare_clear(
+            &self.editor, version, caret, scope, self.preferred_format(), kind,
+        )
+    }
+
     pub(crate) fn check_paragraph_decoration_review(
         &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         target: &crate::agent_review::paragraph_decoration::ParagraphDecorationReview,

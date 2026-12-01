@@ -31,6 +31,9 @@ struct Driver {
 thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
     static DELIVERED: Cell<bool> = const { Cell::new(false) };
+    /// Why the driver did not deliver its action: the check that failed inside the dialog, or the
+    /// owned windows it saw when it gave up.
+    static UNDELIVERED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 #[test]
@@ -4238,33 +4241,87 @@ fn properties_key(hwnd: HWND, flags: isize) -> MSG {
 fn drive_object_modal(window: &Window, action: Action, text: Option<&'static str>, open: impl FnOnce()) {
     DRIVER.set(Some(Driver { state: &*window.state, action, text, attempts: 0 }));
     DELIVERED.set(false);
+    UNDELIVERED.set(None);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
     assert_ne!(timer, 0);
     open();
     let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
-    DRIVER.set(None);
-    assert!(DELIVERED.get(), "object modal did not process the driver action");
+    let waiting = DRIVER.take().is_some();
+    if !DELIVERED.get() {
+        // A check that fails inside the dialog is caught there, so say which one it was.
+        let reason = UNDELIVERED.take().unwrap_or_else(|| if waiting {
+            format!("the command returned before any owned dialog with the driver's control appeared; notice {:?}",
+                window.state.preview.borrow().notice())
+        } else {
+            "the driver ran but recorded no reason".to_owned()
+        });
+        panic!("object modal did not process the driver action: {reason}");
+    }
+}
+
+/// The visible, enabled window owned (directly or through owned windows) by `owner` that has
+/// `control`. `GW_ENABLEDPOPUP` names only the first enabled owned popup in z-order, so another
+/// owned popup above the dialog would hide it. On failure, describes the owned windows seen.
+fn owned_dialog_with(owner: HWND, control: i32) -> std::result::Result<HWND, String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetClassNameW, IsWindowVisible};
+    let owned_by = |window: HWND| {
+        let mut next = unsafe { GetWindow(window, GW_OWNER) }.ok();
+        for _ in 0..8 {
+            match next {
+                Some(candidate) if candidate == owner => return true,
+                Some(candidate) => next = unsafe { GetWindow(candidate, GW_OWNER) }.ok(),
+                None => return false,
+            }
+        }
+        false
+    };
+    let mut seen = Vec::new();
+    let mut after = None;
+    while let Ok(window) = unsafe { FindWindowExW(None, after, PCWSTR::null(), PCWSTR::null()) } {
+        after = Some(window);
+        if window == owner || !unsafe { IsWindowVisible(window) }.as_bool() || !owned_by(window) {
+            continue;
+        }
+        let enabled = unsafe { IsWindowEnabled(window) }.as_bool();
+        if enabled && unsafe { GetDlgItem(Some(window), control) }.is_ok() {
+            return Ok(window);
+        }
+        let mut class = [0u16; 64];
+        let class_length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        let mut title = [0u16; 128];
+        let title_length = unsafe { GetWindowTextW(window, &mut title) }.max(0) as usize;
+        seen.push(format!("{} {:?} enabled={enabled}",
+            String::from_utf16_lossy(&class[..class_length]), String::from_utf16_lossy(&title[..title_length])));
+    }
+    Err(if seen.is_empty() {
+        "no visible window owned by the editor".to_owned()
+    } else {
+        format!("owned windows without an enabled control {control}: {seen:?}")
+    })
 }
 
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
-    let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
     let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. } | Action::PictureSize { .. } | Action::InspectEditableText { .. }) {
         CAPTION_EDIT
     } else {
         IDOK.0
     };
-    let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), control) }.is_ok()) else {
-        driver.attempts += 1;
-        if driver.attempts < 120 {
-            DRIVER.set(Some(driver));
-        } else {
-            unsafe {
-                let _ = KillTimer(Some(owner), timer);
-                PostQuitMessage(1);
+    let dialog = match owned_dialog_with(owner, control) {
+        Ok(dialog) => dialog,
+        Err(seen) => {
+            driver.attempts += 1;
+            if driver.attempts < 120 {
+                DRIVER.set(Some(driver));
+            } else {
+                UNDELIVERED.set(Some(format!("no dialog after 3 s: {seen}")));
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    PostQuitMessage(1);
+                }
             }
+            return;
         }
-        return;
     };
     let _ = unsafe { KillTimer(Some(owner), timer) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -4339,7 +4396,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         IDOK
     }));
     DELIVERED.set(result.is_ok());
-    let button = result.unwrap_or(IDCANCEL);
+    let button = result.unwrap_or_else(|panic| {
+        let message = panic.downcast_ref::<String>().map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("non-text panic");
+        UNDELIVERED.set(Some(format!("a check inside the dialog failed: {message}")));
+        IDCANCEL
+    });
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
 }
 

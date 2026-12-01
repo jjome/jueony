@@ -517,7 +517,67 @@ mod loopback {
         let result = access_at(endpoint, &store, &registration, false, &Cancellation::default(), unix_now().unwrap());
         server.join().unwrap();
         assert_eq!(result.err(), Some(GoogleAccountError::ReconsentRequired));
-        assert_eq!(store.fingerprint(registration.slot()).unwrap(), before);
+        // The record stays with its lease and without the refused grant.
+        assert_ne!(store.fingerprint(registration.slot()).unwrap(), before);
+        let kept = store.read(registration.slot()).unwrap().unwrap();
+        assert_eq!(kept.refresh_token(), None);
+        assert_eq!(kept.access_at(1_000), Some(ACCESS));
+    }
+
+    #[test]
+    #[ignore = "requires Windows loopback access"]
+    fn n024_refused_grant_stops_renewal_until_the_user_connects_again() {
+        let registration = registration(None);
+        let scratch = tempfile::tempdir().unwrap();
+        let store = GoogleAccountStore::open(scratch.path()).unwrap();
+        let slot = registration.slot();
+        let cancellation = Cancellation::default();
+        let lapsed = |refresh: &str| GoogleAccountRecord::new(1_000, 60, Zeroizing::new(ACCESS.to_owned()),
+            Some(Zeroizing::new(refresh.to_owned()))).unwrap();
+        assert_eq!(store.write_if_unchanged(slot, None, &lapsed(REFRESH)), Ok(true));
+
+        // One refused renewal drops the grant from the record.
+        let (port, server) = mock(|request| {
+            assert_eq!(request.value("refresh_token"), Some(REFRESH));
+            ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())
+        });
+        let now = unix_now().unwrap();
+        let refused = access_at(OAuthEndpoint::loopback(OAuthEndpoint::TOKEN, port), &store, &registration, false,
+            &cancellation, now);
+        server.join().unwrap();
+        assert_eq!(refused.err(), Some(GoogleAccountError::ReconsentRequired));
+        assert_eq!(store.read(slot).unwrap().unwrap().refresh_token(), None);
+
+        // From then on nothing renews it: the window lease check asks for the browser, the status
+        // says the connection cannot be renewed, and access stops before any request.
+        assert!(matches!(leased_access(&store, &registration, now), Err(GoogleAccountError::ReconsentRequired)));
+        assert_eq!(connection_status(&store, &registration, now), Ok(ConnectionStatus::Expired { renewable: false }));
+        let marked = store.fingerprint(slot).unwrap();
+        let closed = OAuthEndpoint::loopback(OAuthEndpoint::TOKEN, port);
+        assert_eq!(access_at(closed, &store, &registration, false, &cancellation, now).err(),
+            Some(GoogleAccountError::ReconsentRequired));
+        assert_eq!(store.fingerprint(slot).unwrap(), marked);
+
+        // Connecting again stores a new grant, and renewal resumes with it.
+        assert_eq!(store.write_if_unchanged(slot, marked, &lapsed("synthetic-reconnected-refresh")), Ok(true));
+        assert!(matches!(leased_access(&store, &registration, now), Ok(LeasedAccess::RenewalNeeded)));
+
+        // A connection made while a refused renewal was in flight is kept as it is.
+        let directory = scratch.path().to_owned();
+        let (port, server) = mock(move |request| {
+            assert_eq!(request.value("refresh_token"), Some("synthetic-reconnected-refresh"));
+            let store = GoogleAccountStore::open(&directory).unwrap();
+            let seen = store.fingerprint(slot).unwrap();
+            let newest = GoogleAccountRecord::new(1_000, 60, Zeroizing::new(ACCESS.to_owned()),
+                Some(Zeroizing::new("synthetic-newest-refresh".to_owned()))).unwrap();
+            assert_eq!(store.write_if_unchanged(slot, seen, &newest), Ok(true));
+            ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())
+        });
+        let raced = access_at(OAuthEndpoint::loopback(OAuthEndpoint::TOKEN, port), &store, &registration, false,
+            &cancellation, now);
+        server.join().unwrap();
+        assert_eq!(raced.err(), Some(GoogleAccountError::Changed));
+        assert_eq!(store.read(slot).unwrap().unwrap().refresh_token(), Some("synthetic-newest-refresh"));
     }
 
     #[test]

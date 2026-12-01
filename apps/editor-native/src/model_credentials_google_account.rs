@@ -91,6 +91,12 @@ impl GoogleAccountRecord {
         self.expires_at
     }
 
+    /// The same lease without its grant, for a grant Google refused (`invalid_grant`). A record
+    /// without a grant is never renewed: the user connects again in the browser.
+    pub fn without_grant(&self) -> Self {
+        Self { issued_at: self.issued_at, expires_at: self.expires_at, access: self.access.clone(), refresh: None }
+    }
+
     /// The token a revocation request names: the long-lived grant when one is stored.
     pub fn revocable_token(&self) -> &str {
         self.refresh_token().unwrap_or(self.access.as_str())

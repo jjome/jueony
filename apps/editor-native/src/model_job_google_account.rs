@@ -42,7 +42,13 @@ fn access_for(
     directory: &Path, registration: GoogleDesktopRegistration,
 ) -> Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     let store = GoogleAccountStore::open(directory)?;
-    match leased_access(&store, &registration, unix_now()?)? {
+    let leased = leased_access(&store, &registration, unix_now()?);
+    if !matches!(leased, Ok(LeasedAccess::RenewalNeeded)) {
+        // A ready lease, a removed record or a record whose refused grant was dropped answers
+        // for itself, so an earlier renewal failure is no longer news.
+        RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+    match leased? {
         LeasedAccess::NotConnected => Ok(None),
         LeasedAccess::Ready(key) => Ok(Some(key)),
         LeasedAccess::RenewalNeeded => {
@@ -182,7 +188,8 @@ mod n024_window_renewal_tests {
         assert_eq!(record.access_at(record.issued_at()), Some("synthetic-renewed-access"));
         assert_eq!(record.refresh_token(), Some("synthetic-refresh-2"));
 
-        // A refused grant is reported once, and the record is left for the user to reconnect.
+        // A refused grant is dropped from the record, so every later request asks for the browser
+        // and no further renewal starts until the user connects again.
         let current = store.fingerprint(slot).unwrap();
         assert!(store.write_if_unchanged(slot, current, &lapsed("synthetic-refresh-withdrawn")).unwrap());
         let withdrawn = store.fingerprint(slot).unwrap();
@@ -191,9 +198,21 @@ mod n024_window_renewal_tests {
         release.send(("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())).unwrap();
         wait_until(|| !RENEWING.load(Ordering::Acquire), "the failed renewal to finish");
         server.join().unwrap();
-        assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::ReconsentRequired));
+        for _ in 0..2 {
+            assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::ReconsentRequired));
+            assert!(!RENEWING.load(Ordering::Acquire), "no renewal starts for a refused grant");
+        }
         assert!(RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).is_none());
-        assert_eq!(store.fingerprint(slot).unwrap(), withdrawn);
+        assert_ne!(store.fingerprint(slot).unwrap(), withdrawn);
+        let kept = store.read(slot).unwrap().unwrap();
+        assert_eq!(kept.refresh_token(), None);
+        assert_eq!(kept.access_at(1_000), Some("synthetic-lapsed-access"));
+
+        // Connecting again brings the account back without a renewal.
+        let reconnected = GoogleAccountRecord::new(unix_now().unwrap(), 3600,
+            Zeroizing::new("synthetic-reconnected-access".to_owned()), Some(Zeroizing::new("synthetic-refresh-3".to_owned()))).unwrap();
+        assert!(store.write_if_unchanged(slot, store.fingerprint(slot).unwrap(), &reconnected).unwrap());
+        assert!(access_for(scratch.path(), registration()).unwrap().is_some_and(|key| key.is_account_access()));
 
         // Without a record the account is simply not connected.
         assert!(store.delete(slot).unwrap());

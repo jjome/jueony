@@ -585,7 +585,19 @@ fn access_at(
     if institution_policy_configured {
         return Err(GoogleAccountError::PolicyBlocked);
     }
-    let renewed = refresh_at(endpoint, registration, &record, cancellation)?;
+    let renewed = match refresh_at(endpoint, registration, &record, cancellation) {
+        Ok(renewed) => renewed,
+        Err(GoogleAccountError::ReconsentRequired) if record.refresh_token().is_some() => {
+            // Google refused the stored grant. The record keeps its lease without the grant, so
+            // no window renews it again until the user connects in the browser. A record another
+            // window replaced meanwhile, such as a new connection, is left as it is.
+            if !store.write_if_unchanged(slot, seen, &record.without_grant())? {
+                return Err(GoogleAccountError::Changed);
+            }
+            return Err(GoogleAccountError::ReconsentRequired);
+        }
+        Err(failure) => return Err(failure),
+    };
     if !store.write_if_unchanged(slot, seen, &renewed)? {
         return Err(GoogleAccountError::Changed);
     }

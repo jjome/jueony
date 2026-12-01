@@ -5619,7 +5619,8 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                 let preview = state.preview.borrow();
                 assert_eq!(preview.document_version(), current.version);
                 assert_eq!(preview.selected_text_box_for_edit().unwrap().original, "가😀다");
-                assert_eq!(preview.notice(), Some("글상자에 문자를 삽입할 수 없습니다."));
+                // c7a544343 shares one refusal notice between typing and deleting at the caret.
+                assert_eq!(preview.notice(), Some("글상자 문구를 변경할 수 없습니다."));
                 assert!(!preview.has_unsaved_changes());
             }
             assert_eq!(std::fs::read(&source).unwrap(), fixture);

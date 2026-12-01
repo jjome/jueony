@@ -18,6 +18,9 @@ pub struct ResponseObservation {
     pub request_id_header: Option<&'static str>,
     /// The identifier inside a successful reply body, when the provider defines one.
     pub response_id: Option<String>,
+    /// A refusal the provider reported inside a successful HTTP reply, such as a
+    /// HyperCLOVA X status code other than `20000`.
+    pub provider_code: Option<String>,
 }
 
 thread_local! {
@@ -67,11 +70,24 @@ pub(super) fn record_body(provider: ProviderId, body: &[u8]) {
         return;
     }
     let identifier = body_identifier(provider, body);
+    let code = provider_code(provider, body);
     LAST.with_borrow_mut(|last| {
         if let Some(observation) = last.as_mut() {
             observation.response_id = identifier;
+            observation.provider_code = code;
         }
     });
+}
+
+/// HyperCLOVA X answers HTTP 200 with its own status code. Only a refusal is kept.
+fn provider_code(provider: ProviderId, body: &[u8]) -> Option<String> {
+    if provider != ProviderId::HyperClovaChatCompletions {
+        return None;
+    }
+    let reply: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let code = reply["status"]["code"].as_str()?;
+    (code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_digit()) && code != "20000")
+        .then(|| code.to_owned())
 }
 
 fn body_identifier(provider: ProviderId, body: &[u8]) -> Option<String> {
@@ -148,6 +164,22 @@ mod tests {
         assert_eq!((observed.http_status, observed.response_id.as_deref()), (Some(200), Some("resp_synthetic")));
         assert_eq!(take_response_observation(), None);
         observe_responses(false);
+    }
+
+    #[test]
+    fn n028_hyperclova_refusal_codes_are_kept_from_successful_replies() {
+        let clova = ProviderId::HyperClovaChatCompletions;
+        for (body, expected) in [
+            (br#"{"status":{"code":"40300","message":"synthetic"}}"#.as_slice(), Some("40300")),
+            (br#"{"status":{"code":"40084"}}"#.as_slice(), Some("40084")),
+            (br#"{"status":{"code":"20000"},"result":{}}"#.as_slice(), None),
+            (br#"{"status":{"code":"403"}}"#.as_slice(), None),
+            (br#"{"status":{"code":40300}}"#.as_slice(), None),
+            (b"not json".as_slice(), None),
+        ] {
+            assert_eq!(provider_code(clova, body).as_deref(), expected);
+        }
+        assert_eq!(provider_code(ProviderId::OpenAiResponses, br#"{"status":{"code":"40300"}}"#), None);
     }
 
     #[test]

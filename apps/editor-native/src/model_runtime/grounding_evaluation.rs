@@ -10,7 +10,7 @@ use crate::model_runtime::{
     AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationRequest, HyperClovaChatCompletions,
     NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
     google_account::{GoogleDesktopRegistration, stored_access},
-    live_diagnostics::{classify_failure, observe_responses, take_response_observation},
+    live_diagnostics::{classify_observed, observe_responses, take_response_observation},
     model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
 };
 use serde::Deserialize;
@@ -558,7 +558,7 @@ fn n037_live_grounding_citation_and_injection() {
                 "case": case.id, "category": case.category, "style": style,
                 "outcome": match &result {
                     Ok(_) => "ok".to_owned(),
-                    Err(failure) => classify_failure(*failure, status).label().to_owned(),
+                    Err(failure) => classify_observed(*failure, observation.as_ref()).label().to_owned(),
                 },
                 "failure": result.as_ref().err().map(|failure| format!("{failure:?}")),
                 "http_status": status,

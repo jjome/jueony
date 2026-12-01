@@ -19,6 +19,10 @@ use crate::DocumentFormat;
 
 #[path = "openai_chat_wire_test.rs"]
 mod openai_chat_wire_test;
+#[path = "provider_boundary_wire_tests.rs"]
+mod provider_boundary_wire_tests;
+#[path = "live_harness_wire_tests.rs"]
+mod live_harness_wire_tests;
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
 const TIMEOUT: Duration = Duration::from_secs(4);
@@ -988,6 +992,7 @@ struct ObservedRequest {
     anthropic_key: Option<String>,
     anthropic_version: Option<String>,
     google_key: Option<String>,
+    google_project: Option<String>,
     content_type: Option<String>,
     accept: Option<String>,
     legacy_clova_auth: bool,
@@ -1029,6 +1034,7 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
     let mut anthropic_key = None;
     let mut anthropic_version = None;
     let mut google_key = None;
+    let mut google_project = None;
     let mut content_type = None;
     let mut accept = None;
     let mut legacy_clova_auth = false;
@@ -1049,6 +1055,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
             anthropic_version = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("x-goog-api-key") {
             google_key = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("x-goog-user-project") {
+            google_project = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-type") {
             content_type = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("accept") {
@@ -1070,6 +1078,7 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
         anthropic_key,
         anthropic_version,
         google_key,
+        google_project,
         content_type,
         accept,
         legacy_clova_auth,

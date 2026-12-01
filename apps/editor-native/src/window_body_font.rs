@@ -88,7 +88,14 @@ impl WindowState {
                 }
             }),
             Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let committed = representative.ok().is_some_and(|expected| {
+                // A saved choice no version can read is moved aside, bytes kept, so the new one can be saved.
+                let expected = match representative {
+                    Ok(expected) => Some(expected),
+                    Err(_) => self.font_preferences_store().ok()
+                        .and_then(|store| store.set_aside_damaged_representative_fonts().ok().flatten())
+                        .map(|_| None),
+                };
+                let committed = expected.is_some_and(|expected| {
                     let Ok((fonts, confirmed_ttf)) = preview.capture_representative_fonts(&captured) else { return false };
                     self.font_preferences_store()
                         .is_ok_and(|store| store.save_verified_representative_fonts(expected.as_ref(), fonts, confirmed_ttf).is_ok())

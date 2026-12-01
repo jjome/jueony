@@ -223,7 +223,9 @@ fn vertical_margins_keep_equal_columns_and_neighbor_after_round_trip() {
 
 /// G056: paper, orientation and margins set on a selected section range read back from the
 /// saved file for exactly those sections, the two-column section outside the range keeps its
-/// columns, and a later paste into the range and another save change none of it.
+/// columns, and a later paste of text and a PNG asset into the range and another save change
+/// none of it while the PNG is drawn the same.
+#[cfg(windows)]
 #[test]
 fn g056_selected_section_paper_survives_file_reopen_and_a_later_paste_in_both_formats() {
     use jueony_editor_native::{Paragraph, TextPosition};
@@ -244,6 +246,8 @@ fn g056_selected_section_paper_survives_file_reopen_and_a_later_paste_in_both_fo
     let mut editor = open();
     let scratch = tempfile::tempdir().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let asset_at = TextPosition { byte: "붙임 가운데 하나".len(), ..at };
+    let png = pasted_png();
     for (wire, format, extension) in [
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
@@ -283,6 +287,7 @@ fn g056_selected_section_paper_survives_file_reopen_and_a_later_paste_in_both_fo
         }
 
         let pasted = editor.paste_body(reopened, at, at, "붙임 ").unwrap().version;
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g056-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
@@ -297,6 +302,31 @@ fn g056_selected_section_paper_survives_file_reopen_and_a_later_paste_in_both_fo
             assert_eq!(after.pages[index], pages.pages[index], "{format:?} page {index}");
         }
         assert_eq!(after.pages[1].size, pages.pages[1].size, "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
+}
+
+/// A 2×1 RGB PNG pasted into the body as an embedded asset.
+#[cfg(windows)]
+fn pasted_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Asserts that `page` draws the pasted PNG with its bytes and its 1800×1200 size.
+#[cfg(windows)]
+fn assert_pasted_png(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, page: u32, png: &[u8], label: &str,
+) {
+    let layout = editor.page_layout(version, page..page + 1).unwrap();
+    let picture = layout.pages[0].pictures.iter().find(|picture| picture.png == png)
+        .unwrap_or_else(|| panic!("{label}: page {page} draws the pasted PNG"));
+    let owner = picture.owner.unwrap_or_else(|| panic!("{label}: the pasted PNG has a body owner"));
+    assert_eq!(editor.inline_png_size(version, owner), Ok((PageLength(1800), PageLength(1200))), "{label}");
 }

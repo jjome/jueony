@@ -193,6 +193,18 @@ impl WorkspaceSession {
     ) -> Result<jueony_editor_native::macro_store::MacroDefinitionImport, MacroStoreError> {
         MacroStore::preview_definition_export(source, workspace)
     }
+
+    /// Reads an earlier launcher profile before the user approves importing it.
+    pub(crate) fn preview_legacy_profile(
+        source: &std::path::Path,
+    ) -> Result<jueony_editor_native::workspaces::LegacyProfilePreview, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_profile(source)
+    }
+
+    /// Counts the documents an earlier launcher profile would reopen as tabs.
+    pub(crate) fn preview_legacy_documents(source: &std::path::Path) -> Result<usize, WorkspaceStoreError> {
+        WorkspaceStore::preview_legacy_documents(source)
+    }
 }
 
 /// Rechecks that the workspace a macro flow captured is still active at the same revision.

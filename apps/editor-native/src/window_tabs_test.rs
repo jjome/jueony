@@ -2294,24 +2294,32 @@ fn native_startup_view_rejects_source_replacement_during_approval() {
             let observed = result.clone();
             let (source_path, competing_path) = (source.clone(), competing.clone());
             AFTER_VIEW_BACKUP_APPROVAL.replace(Some(Box::new(move || {
+                // Windows PowerShell 5.1 is on every Windows; PowerShell 7 (`pwsh.exe`) is not,
+                // and without it the spawn failed. 5.1 has no overwriting `File.Move`, so the
+                // replacing move calls `MoveFileExW` with MOVEFILE_REPLACE_EXISTING, as that
+                // overload does. The declaration goes through the environment so the command
+                // line holds no double quotes, and 5.1 may wrap a .NET error in another one.
+                const NATIVE: &str = "[DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] \
+                    public static extern bool MoveFileExW(string from, string to, int flags);";
                 let code = r#"
                     $ErrorActionPreference='Stop'
                     try {
                         [IO.File]::WriteAllBytes($env:G034_APPROVED, [IO.File]::ReadAllBytes($env:G034_COMPETING))
                         exit 9
-                    } catch [IO.IOException] {
-                        if (($_.Exception.HResult -band 65535) -ne 32) { throw }
-                    }
-                    try {
-                        [IO.File]::Move($env:G034_COMPETING, $env:G034_APPROVED, $true)
-                        exit 8
                     } catch {
-                        if (($_.Exception.InnerException.HResult -band 65535) -notin @(5, 32)) { throw }
+                        $failure = $_.Exception
+                        if ($failure.InnerException) { $failure = $failure.InnerException }
+                        if (($failure.HResult -band 65535) -ne 32) { throw }
                     }
+                    Add-Type -Namespace G034 -Name Native -MemberDefinition $env:G034_NATIVE
+                    if ([G034.Native]::MoveFileExW($env:G034_COMPETING, $env:G034_APPROVED, 1)) { exit 8 }
+                    $moveError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                    if ($moveError -notin @(5, 32)) { throw ('MoveFileExW failed with ' + $moveError) }
                     exit 0
                 "#;
-                let output = Command::new("pwsh.exe").args(["-NoProfile", "-NonInteractive", "-Command", code])
-                    .env("G034_APPROVED", &source_path).env("G034_COMPETING", &competing_path).output();
+                let output = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", code])
+                    .env("G034_APPROVED", &source_path).env("G034_COMPETING", &competing_path)
+                    .env("G034_NATIVE", NATIVE).output();
                 observed.replace(Some(output));
             })));
             VIEW_BACKUP_REQUEST.set(Some((source.clone(), false)));

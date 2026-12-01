@@ -7,8 +7,10 @@
 //!    original's path, before anything is written.
 //! 2. The survey requires every plain draft of this original to be in the pinned store and no draft
 //!    of unknown origin anywhere. Otherwise the conversion is abandoned with nothing written.
-//! 3. The protected bytes go to the bound original through the save use case: encode, verified
-//!    publication, readback. A refusal before publication abandons the conversion. An unverified
+//! 3. The protected bytes are encoded and their SHA-256 is recorded in the pin, then they go to the
+//!    bound original through the save use case: verified publication, readback. The atomic
+//!    replacement gives the published original a new file identity, so a restart recognises it
+//!    by that digest. A refusal before publication abandons the conversion. An unverified
 //!    publication keeps the record, so a restart decides from the bytes on disk.
 //! 4. The plain document is closed, so it can be neither saved nor recovered again.
 //! 5. The plain drafts are removed, and only then is the original recorded as protected. A draft
@@ -22,6 +24,7 @@ use super::save::{self, SaveStage};
 use crate::contracts::{DocumentApprovals, DocumentError, FileError, SaveReceipt};
 use crate::model::DocumentVersion;
 use crate::recovery_scope::{RecoveryScopeError, RecoveryScopePin};
+use sha2::{Digest, Sha256};
 
 /// Why the original was not converted, or how far a conversion got.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -93,9 +96,19 @@ impl Host {
         let document = self.documents.get(&version.document).expect("checked document");
         let file = self.files.get_mut(&version.document).expect("checked binding");
         let engine = self.editing.engine();
-        let published = save::save_to_binding(file, version, |format| {
-            engine.encode_password_protected_copy(document.engine_document(), format, password)
-        }, |_, _, _, _| ());
+        let bytes = match engine.encode_password_protected_copy(document.engine_document(), file.format(), password) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let _ = scope.abort_conversion();
+                return Err(Refused::File(FileError::Document(error)));
+            }
+        };
+        // A restart finds the published original by these exact bytes, not by its file identity.
+        if let Err(error) = scope.expect_published(Sha256::digest(&bytes).into()) {
+            let _ = scope.abort_conversion();
+            return Err(Refused::Scope(error));
+        }
+        let published = save::save_to_binding(file, version, |_| Ok(bytes), |_, _, _, _| ());
         let receipt = match published {
             Ok((receipt, ())) => receipt,
             Err(error) if error.save_stage() == SaveStage::Readback => return Err(Refused::OutcomeUnknown),
@@ -190,6 +203,62 @@ mod tests {
             // Writers of this original stay refused after the conversion.
             let writer = RecoveryScopePin::pin(&root, &workspace, key).unwrap();
             assert_eq!(writer.publish_if_current(|| ()), Err(RecoveryScopeError::Protected));
+        }
+    }
+
+    /// The readback of the published protected original fails. The conversion keeps its record,
+    /// every plain draft and the writers' refusal; the next start finds the original by the bytes
+    /// it recorded, although the publication gave the file a new identity.
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn r05_an_unverified_conversion_waits_for_a_restart_that_finds_the_published_original() {
+        use std::{cell::RefCell, rc::Rc};
+        let password = [b'p'; 16];
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path().join("NativeRecovery");
+            let workspace = root.join("workspace-3");
+            fs::create_dir_all(&workspace).unwrap();
+            let path = scratch.path().join(format!("원본.{extension}"));
+            let mut editor = crate::open();
+            let blank = editor.create_document().unwrap();
+            editor.save_new_file(blank, path.clone()).unwrap();
+            let edited = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "확인하지 못한 전환",
+            }).unwrap();
+            let saved = fs::read(&path).unwrap();
+            let key = editor.recovery_scope_key(edited).unwrap();
+            let mut scope = RecoveryScopePin::pin(&root, &workspace, key).unwrap();
+            let drafts = DraftRecovery::open(&workspace).unwrap();
+            let plain_id = drafts.publish(None, &DraftSnapshot::capture(&editor, edited, format).unwrap()).unwrap();
+
+            // A writer holds the published original while it is read back, so the readback fails.
+            let held = Rc::new(RefCell::new(None));
+            let retained = Rc::clone(&held);
+            crate::observe_next_save_readback(move |published| {
+                *retained.borrow_mut() = Some(fs::OpenOptions::new().write(true).share_mode(7).open(published).unwrap());
+            });
+            assert_eq!(editor.convert_to_protected_original(edited, &password, &password, &mut scope),
+                Err(ProtectedConversionError::OutcomeUnknown));
+            assert!(held.borrow_mut().take().is_some(), "the readback was never contested");
+            let published = fs::read(&path).unwrap();
+            assert_ne!(published, saved);
+            assert!(matches!(rhwp_wrap::open_document(&published), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+            assert_eq!(scope.phase(), RecoveryScopePhase::Converting);
+            assert_eq!(drafts.drafts().unwrap(), vec![plain_id.clone()]);
+            let writer = RecoveryScopePin::pin(&root, &workspace, key).unwrap();
+            assert_eq!(writer.publish_if_current(|| ()), Err(RecoveryScopeError::Converting));
+            // While this process still runs the conversion, a start elsewhere leaves it alone.
+            assert_eq!(crate::resume_protected_conversions(&root).unwrap(), Vec::new());
+
+            // The process ends; the next start finds the published original by its recorded bytes.
+            drop(scope);
+            assert_eq!(crate::resume_protected_conversions(&root).unwrap(),
+                vec![crate::ConversionResume::Finished { original: path.clone(), discarded: 1 }]);
+            assert!(drafts.drafts().unwrap().is_empty());
+            assert_eq!(RecoveryScopePin::pin(&root, &workspace, key).unwrap().phase(), RecoveryScopePhase::Protected);
+            assert_eq!(fs::read(&path).unwrap(), published);
         }
     }
 }

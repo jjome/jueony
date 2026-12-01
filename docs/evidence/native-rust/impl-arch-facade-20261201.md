@@ -458,6 +458,76 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --lib -- adapters::test
   - "공개 계약"만 쓰려면 래퍼 쪽에서 이 둘을 문서화된 계약으로 올리거나 대체해야 한다. 엔진 소관이라 손대지 않았다.
 - AI 46종 명령 유지, 수동 이력·개정, 대상·충돌·부분 실패 적합성은 Windows 실행 증거로 확인하는 항목이다. 이번에는 다시 돌리지 않았다.
 
+## 9차: R05 남은 것과 NR-17 항목의 ID 이름 시험
+
+통합 브랜치(`7b9ea39ba`)를 합친 뒤 했다. 빌드·시험은 실행하지 않았다. 시험 함수 이름은 모두 항목 ID 소문자와 `_`로 시작한다. 기존 시험 이름은 바꾸지 않았다.
+
+### R05: 게시 뒤 중단된 암호 전환의 재시작 판정
+
+빈 곳: Windows 원자 저장은 준비 파일을 원래 이름으로 옮긴다. 그래서 게시된 원본은 새 파일 ID를 갖고, 볼륨+파일 ID로 만든 복구 범위 키와 달라진다. 암호 전환이 게시 뒤에 끊기면(비정상 종료, 읽기 확인 실패) 재시작 판정은 언제나 `Unresolved(Moved)`였다. 그래서 암호 원본 옆에 평문 초안이 남았다. 4차의 재시작 시험은 암호 바이트를 제자리에 덮어써 같은 ID를 유지했기 때문에 이 경우를 놓쳤다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `badf15c93` | 전환이 암호 바이트를 먼저 인코딩하고, 게시 전에 그 SHA-256을 고정 기록에 남긴다(`expect_published`). 다이제스트가 있으면 고정 기록 스키마 3, 없으면 이전과 같은 스키마 2로 쓴다. 재시작은 원래 경로의 파일이 식별이 달라도 기록한 암호 바이트와 정확히 같으면 이 전환의 원본으로 보고 마무리한다. 되돌림과 새 시작은 다이제스트를 지운다. 문서 2건(`.dosa`) 갱신 |
+| `a4494492f` | 공개 편집기로 저장 단계 시험 2건 추가 |
+
+| 시험 | 위치 | 확인 내용 |
+| --- | --- | --- |
+| `r05_a_restart_finishes_a_conversion_whose_original_was_published_under_a_new_identity` | `recovery_scope` 시험, Windows | 양형식. 준비 파일을 이름 바꾸기로 게시해 새 ID를 만든다. 재시작하면 `Finished`, 평문 초안 삭제, `Protected`, 작성기 거절. 기록하지 않은 다른 암호 바이트는 `Unresolved(Moved)`, 초안 유지, 목록에 나옴. 전환을 실행하지 않는 고정은 다이제스트를 남길 수 없음 |
+| `r05_a_published_digest_round_trips_and_an_aborted_conversion_drops_it` | 같은 곳 | 스키마 3 쓰기·읽기, 다이제스트 바이트 변조는 `Corrupt`, 되돌림 뒤 스키마 2·다이제스트 없음, 새 시작에도 없음 |
+| `r05_an_unverified_conversion_waits_for_a_restart_that_finds_the_published_original` | `host::protected_conversion` 시험, `native-isolated-desktop-tests` | 양형식. 읽기 확인 실패는 `OutcomeUnknown`. 기록은 `Converting`, 초안 유지, 작성기 `Converting` 거절, 실행 중에는 재시작 정리가 건너뜀. 고정이 사라진 뒤(프로세스 종료) `Finished`, 초안 삭제, `Protected` |
+| `r05_only_a_verified_save_reaches_history_and_every_refusal_keeps_file_history_and_draft` | `tests/r05_save_stages.rs`, Windows | 양형식 업무 자동 이력. 낡은 개정(Encode), 삭제 공유를 막는 잠금(Disk), 기존 대상(Disk)에서 각각 파일·이력·초안이 그대로. 검증된 저장만 이력 버전을 하나 더하고 그 바이트가 게시 바이트와 같음 |
+| `r05_an_unverified_save_is_the_readback_stage_records_no_history_and_refuses_a_second_write` | 같은 파일, `native-isolated-desktop-tests` | 읽기 확인 실패는 `Readback`이고 `current_file_unchanged()`가 거짓. 이력 없음, 초안 유지, 같은 바인딩의 두 번째 쓰기 거절(바이트 그대로), 새 파일 저장과 다시 열기는 됨 |
+
+이제 R05가 덮는 것: 저장 실패를 인코딩·디스크·읽기 확인 세 단계로 나누고, 앞의 둘은 현재 파일·바인딩·이력·초안을 그대로 둔다. 읽기 확인 실패는 두 번째 쓰기를 막는다. 후속 이력은 검증된 저장 뒤에만 남는다. 평문 원본의 암호 전환은 게시 뒤에 끊겨도 재시작이 원본을 알아보고 평문 초안을 지운다.
+
+### NR-17 항목별 새 시험
+
+| ID | 파일 | 새 시험 | 덮는 것 |
+| --- | --- | --- | --- |
+| R05 | 위 표 | `r05_…` 5건 | 위 표 |
+| G035 | `tests/nr17_recovery_lifecycle.rs` | `g035_killed_writer_leaves_a_dirty_merged_table_draft_that_restores_without_history` (Windows) | 자식 프로세스가 바인딩된 원본의 표 첫 행을 병합하고 dirty·업무 35 메타데이터로 초안을 게시한 뒤 강제 종료된다. 부모가 점유를 얻어 병합 격자로 복원하고, 개정 0, 이력 없음, Undo 불가, 바인딩 없음을 확인한다. 원본 지문과 체크포인트 바이트는 그대로 |
+| | 같은 파일 | `g035_both_formats_restore_draft_bytes_and_dirty_state_after_a_store_restart` | 저장소·편집기 재시작 뒤 병합 격자, dirty 메타데이터, 이력 없음, 바인딩 없음. 살아 있는 세션은 이력 유지. 복원본 사본이 병합으로 다시 열림 |
+| | `src/auto_recovery_g035_test.rs` (실행 파일) | `g035_unsaved_merged_table_draft_reopens_only_in_its_owner_workspace` | 실제 `AutoRecovery` 작성기가 조용한 시간 뒤 소유 업무 저장소에 게시하고 업무 ID를 메타데이터에 넣는다. 다른 업무가 활성이면 초안이 안 보이고, 소유 업무에서 병합 격자로 바인딩 없이 복원 |
+| N044 | `tests/nr17_recovery_lifecycle.rs` | `n044_sharing_denied_save_then_killed_writer_and_restorer_keep_the_draft_in_both_formats` (Windows) | 부모의 삭제 공유 거부 잠금으로 자식 저장이 거절되고 남는 파일 없음. 자식은 편집·이력을 유지하고 초안을 게시한 뒤 강제 종료. 복원 자식이 점유한 동안 부모는 점유 불가, 종료 뒤 점유 파일 없이 복원. 원본·체크포인트 바이트 그대로 |
+| | 같은 파일 | `n044_newest_draft_is_offered_first_and_a_locked_checkpoint_survives_a_refused_update` (Windows) | 최신 초안 먼저. 체크포인트 잠금 중 갱신 거절, 바이트 유지, stage 파일 없음, 재시작에도 같은 순서. 잠금 해제 뒤 낡은 갱신 `StaleRevision`, 새 갱신은 같은 ID |
+| | 같은 파일 | `n044_stale_discard_approval_keeps_the_newer_checkpoint_in_both_formats` (Windows) | 다른 작성기가 새 체크포인트를 쓰면 폐기 승인이 `DiscardChanged`. 새 체크포인트와 이웃 초안 유지. 새 승인은 대상만 지우고 옛 승인은 `Ok(false)` |
+| | 같은 파일 | `n044_writer_stopped_before_replacing_keeps_the_checkpoint_and_the_same_id_retries` | 교체 전에 멈춘 작성기의 부분 stage 파일이 남아도 재시작 뒤 이전 체크포인트 유지. 같은 ID 재시도 성공·반복 무해, 낡은 개정 `StaleRevision`, 같은 개정의 다른 바이트 `VersionConflict` |
+| G090 | `tests/nr17_overlap_lifecycle.rs` | `g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_saves` | G096 Unicode 시료의 후속 줄을 비우고 나눠 두 개체 전용 표 호스트 뒤에 빈 문단 둘을 만든다. 아래 공통 수명 검사와 빈 문단 두 개의 캐럿 원점 |
+| G096 | 같은 파일 | `g096_single_line_overlap_survives_lock_conflict_recovery_and_restart` | 세 G096 시료에 공통 수명 검사. 후속 본문이 한 줄을 유지하고, 셀 시료의 둘째 표 첫 셀 3번 문단은 본문 3번 문단과 다른 소유자 |
+| G097 | 같은 파일 | `g097_overlap_hwp_refusals_keep_files_draft_and_live_history` | 무시 처리된 Win32 실패 행렬을 저장소 안 캡션 시료로 옮겼다. 잠금, 원본·기존 파일로 다른 이름 저장, 없는 폴더(`NotFound`), 같은 바이트 교체(`ExternalChange`) 뒤 파일·폴더·배치·이력·초안 그대로. Undo·Redo 저장과 새 프로세스 재열기 |
+| | 같은 파일 | `g097_hwpx_overlap_conversion_loss_refuses_before_writing_and_keeps_the_draft` | 쪽 경계 겹침 HWPX의 HWP 변환은 `ContentLoss`(Encode 단계)로 쓰기 전에 거절, 초안·기존 대상·원본 유지. 잠금 거절, HWPX 저장 반복 동일 바이트, 재열기 배치 동일 |
+| G105 | 같은 파일 | `g105_caption_overlap_tail_survives_lock_conflict_recovery_and_restart` | 양·음수 캡션 시료에 공통 수명 검사. 캡션은 둘째 표 소유, 여러 줄 후속 본문, 부호에 따른 둘째 표 위치 |
+| N046 | `tests/n046_paragraph_direction_files.rs` (Windows) | `n046_explicit_directions_survive_verified_saves_and_a_fresh_editor_in_both_formats` | 방향 생략·LTR·RTL이 HWP·HWPX 검증 저장, 새 편집기 재열기, 두 번째 세대에서 그대로이고 첫 쪽 배치 동일 |
+| | 같은 파일 | `n046_auto_and_unknown_directions_refuse_hwp_before_writing_and_keep_hwpx` | AUTO·알 수 없는 값은 HWP 저장이 Encode 단계 `ContentLoss`로 쓰기 전 거절, 기존 대상 `TargetExists`, HWP 초안 캡처 거절, HWPX 사본은 철자 그대로 |
+| | 같은 파일 | `n046_directed_draft_outlives_a_locked_source_and_its_editor` | RTL·LTR 원본을 양형식으로 열어 편집, 초안 게시, 잠금 저장 거절, 새 저장소·편집기에서 방향 유지 복원, 잠금 해제 뒤 저장, Undo 저장은 열 때 바이트 |
+| | 같은 파일 | `n046_directions_reopen_in_a_new_process` | 새 프로세스가 생략·LTR·RTL 여섯 파일을 다시 열어 방향과 본문 확인 |
+
+공통 수명 검사(G090·G096·G105): 삭제 공유 거부 잠금이 저장을 Disk 단계에서 거절하고 파일·폴더·배치·이력을 남긴다 → 원본은 새 대상이 될 수 없다 → 검증 저장은 배치를 바꾸지 않고 반복 저장이 같은 바이트 → 복구 초안이 같은 배치·바이트로 바인딩 없이 복원 → 새 편집기 재열기와 다시 저장이 같은 바이트 → 같은 바이트 교체는 `ExternalChange` → Undo 연쇄는 열 때 인코딩, Redo는 저장 바이트 → 새 프로세스가 저장 파일과 초안을 다시 열어 같은 배치·바이트. 배치는 전체 쪽과 앞 문단·후속 문단의 처음·끝 캐럿으로 비교하고 좌표를 박아 넣지 않았다.
+
+실행 명령(실행 안 함). ID 접두사로 걸러 모든 표적을 돈다:
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml -- r05_
+cargo test --manifest-path apps/editor-native/Cargo.toml --features native-isolated-desktop-tests -- r05_
+cargo test --manifest-path apps/editor-native/Cargo.toml -- g035_ n044_ g090_ g096_ g097_ g105_ n046_
+```
+
+외부 환경 없이도 넣지 않은 것:
+- G090의 오래된 캐시 주입(저장된 vpos 덮어쓰기와 구역 원시 스트림 비우기)은 엔진 모델을 직접 고쳐야 해서 하지 않았다. live·저장·재열기·복구·새 프로세스 배치의 일치로만 본다.
+- 파일 ID(`FileIdInfo`) 대조 대신 바이트와 폴더 목록을 비교했다.
+- HWP 겹침 시료의 HWPX 변환이 성공해야 하는지 거절돼야 하는지 근거를 찾지 못해 넣지 않았다.
+- N044의 교체 직전 작성기 중단은 lib 전용 정지 장치 대신 남은 부분 stage 파일로 흉내 냈다. 복구 관리자 창의 점유 거절과 시작 안내는 Win32 창 흐름이라 기존 창 시험에 맡긴다.
+- 한글 2024 대조(N046 한글 문단 방향 등)는 12-01 결정대로 후속이다.
+
+확신이 낮은 단언(실패하면 시험부터 볼 곳):
+- G090: 겹침 문서에서 후속 줄을 통째로 지우고 나누기가 허용되는지, 세 편집 Undo가 열 때 인코딩으로 돌아가는지, 재열기·복원 인코딩이 저장 바이트와 같은지.
+- G096 셀 시료: `cell_paragraph`가 둘째 표 첫 셀 3번 문단을 읽는지(셀 0이 0행 0열이라는 가정).
+- 3번 이후 문단의 `caret_rect`가 거절되지 않는지.
+- G097 HWPX: 다시 저장한 HWPX도 HWP 캡처에서 `ContentLoss`인지.
+- N044: 거절된 저장과 갱신이 임시·stage 파일을 남기지 않는지, 최신 먼저 순서가 수정 시각(50ms 간격)에 기대는 점, 다른 형식의 같은 개정이 `VersionConflict`인지.
+- N046: HWPX `textDir` 패치를 모든 문단 모양에 넣는 방식은 `native_r10_context_boundary`와 같다. HWP 쪽 방향은 HWPX로 인코딩해 읽는다(래퍼 시험이 그 왕복을 보장).
+
 ## 못 끝낸 것
 
 R04:
@@ -476,6 +546,9 @@ R05:
   - 창 단위 데스크톱 시험. 세 대화상자를 대신 눌러 줄 구동기가 필요하다(5차 절).
   - 다른 프로세스가 복원하려고 점유한 초안도 정리 대상이면 지운다. 점유 확인을 하지 않는다.
   - 재시작 정리가 판정하지 못한 기록(`Unresolved`)은 6차에 파일 메뉴에서 버릴 수 있게 했다. 버린 원본의 자동 복구 게시는 계속 거절되고, 이를 다시 여는 명령은 없다.
+  - 읽기 확인에 실패하면 파일 포트가 원래 원본을 `.jueony-save-*` 백업 폴더에 남긴다. 암호 전환에서는 이 백업이 평문 원본이고, 재시작 정리는 지우지 않는다. 지우면 사용자가 되돌릴 수단도 사라지므로 정책 결정이 필요하다(9차에 발견).
+  - 일반 저장도 파일 ID를 바꾸므로 복구 범위 키가 저장마다 바뀐다. 저장 전에 다른 창이 만든 같은 원본의 평문 초안은 옛 키를 가져, 전환 조사가 다른 원본의 초안으로 보고 남긴다. 같은 파일을 여러 창에서 연 경우다. 고치려면 키를 저장 사이에 이어 가야 한다(9차에 발견).
+  - 게시 뒤 다른 저장이 원본을 다시 바꾸면 기록한 다이제스트와 달라 `Unresolved`로 남는다. 6차의 사용자 정리 대상이다.
 - 웹 편집기와 범위 고정 이전 네이티브 바이너리는 고정 기록을 모르므로 [기존 판정](nr-17-r05-recovery-fence-product-scope.md)의 한계가 그대로다.
 
 ## 통합 때 볼 것
@@ -498,5 +571,6 @@ R05:
   - 메뉴 ID 1854를 다른 명령에 쓰면 ID 시험이 깨진다.
   - `activate_document`에 새 초기화 줄을 넣는 브랜치는 이제 `show_document`에 넣어야 한다. 그래야 전환 뒤 빈 문서에도 적용된다. 병합하면 두 함수의 경계에서 충돌이 날 수 있다.
 - 5차 뒤 수정: `Host::restore_bound_history`를 지우고 `prepare_bound_history_restore`와 `commit_bound_history_restore`(`host_save.rs`)로 나눴다. 옛 함수를 부르는 브랜치는 준비 → 복원 전 버전 기록 → 게시 순서로 바꿔야 한다.
+- 9차 공유 파일: `auto_recovery.rs` 끝에 시험 모듈 선언 4줄, `adapters/recovery_scope.rs`(고정 기록 스키마 3, `expect_published`, 원본 판정), `host_protected_conversion.rs`(인코딩을 저장 유스케이스 앞으로). 스키마 3 기록은 전환이 진행 중인 동안에만 생기고, 이전 바이너리는 이를 `Corrupt`로 읽어 작성기를 계속 거절한다. 새 시험 파일 4개(`tests/n046_…`, `tests/r05_…`, `tests/nr17_recovery_lifecycle.rs`, `tests/nr17_overlap_lifecycle.rs`)와 `src/auto_recovery_g035_test.rs`는 새 파일이라 충돌하지 않는다. 자식 프로세스를 쓰는 시험은 같은 시험 바이너리를 `--exact`로 다시 실행한다.
 - 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

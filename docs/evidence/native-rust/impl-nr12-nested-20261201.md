@@ -538,3 +538,29 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 대상: `n006_caption_text_edits_reach_a_two_level_table_in_both_formats`, AI 같은 길이 바꾸기("Note"→"Noet")의 사본 증명이 `EngineFailure`로 끝났다. 같은 시험의 수동 끝 글자 편집은 통과했다.
 - 원인(추정): 끝 글자 편집 증명은 캡션 런을 비우고 가운데만 1e-6 DIP로 반올림해 비교한다. 같은 길이 바꾸기는 런의 경계를 비트 단위로 같게 요구한다. 같은 글자를 다른 순서로 더하면 너비가 마지막 비트에서 달라질 수 있다.
 - 수정(`686970ea0`): 같은 길이 바꾸기도 비운 캡션 런의 경계를 1e-6 DIP로 반올림해 비교한다. 너비가 그보다 크게 달라지면 여전히 거절한다. 이 증명의 거절 단계마다 `[rhwp-wrap N006] nested caption …` 줄을 낸다. 배치 차이는 처음 달라진 런과 경계로, 그 밖에는 읽기·구역 다이제스트·저장 단계로 보고한다. 다시 실패하면 그 줄을 전해 주기 바란다.
+
+## 검증 시험: A047·G042·G044·N005 (통합 `7b9ea39ba` 위)
+
+빌드·시험은 실행하지 않았다. 모두 `apps/editor-native/tests/`의 새 파일이고 공개 `jueony_editor_native` API만 쓴다. 각 시험은 HWP와 HWPX에서 셀 주소·병합 구조·행 높이(트랙)·쪽 경계·실패 보존(바이트·배치·이력)을 본다.
+
+| ID | 커밋 | 파일 | 시험 |
+| --- | --- | --- | --- |
+| A047 | `d4fc10577` | `a047_merged_cell_split.rs` | `a047_lower_row_split_restores_unequal_column_grid_and_keeps_text_and_format_in_first_cell`, `a047_vertical_split_restores_unequal_row_heights_witnessed_by_single_cells`, `a047_refused_splits_keep_bytes_layout_merge_structure_and_history`, `a047_protected_locked_or_page_breaking_tables_refuse_split_in_both_formats` |
+| G042 | `89e121b98` | `g042_equal_cell_sizes.rs` | `g042_equalizes_rows_and_columns_in_both_orders_in_both_formats`, `g042_equal_columns_alone_keep_rows_table_box_and_following_text_in_both_formats`, `g042_direct_size_changes_only_the_cell_column_or_row_in_both_formats`, `g042_hwpx_direct_size_draws_the_declared_width_and_height`, `g042_hwpx_equalizes_partial_row_and_column_bands_with_remainder`, `g042_hwpx_refuses_overflowing_rows_and_an_inconsistent_width_without_change`, `g042_refuses_merged_protected_locked_and_nested_sources_in_both_formats`, `g042_rejects_partial_bands_single_tracks_and_missing_cells_without_change_in_both_formats` |
+| G044 | `ab1421c43` | `g044_table_protection.rs` | `g044_read_only_source_refuses_column_strip_and_merged_grid_edits_in_both_formats`, `g044_read_only_source_is_never_written_by_cell_text_row_size_or_bold_edits_in_both_formats`, `g044_sealed_read_only_snapshot_refuses_every_table_edit_in_both_formats`, `g044_protected_workspace_refuses_table_edits_until_released_in_both_formats`, `g044_protected_cell_locked_and_size_protected_tables_refuse_grid_edits_in_both_formats`, `g044_protected_title_keeps_its_merged_grid_when_rows_beside_it_are_refused_in_both_formats`, `g044_edits_beside_a_protected_cell_apply_and_keep_the_protected_cell_in_both_formats`, `g044_stale_foreign_closed_and_forged_requests_are_refused_without_changes_in_both_formats` |
+| N005 | `aef7ac48b` | `n005_cell_subdivision.rs` | `n005_dimension_gate_shared_by_manual_and_agent_paths`, `n005_hwpx_single_axis_splits_keep_grid_page_and_undo`, `n005_hwpx_two_axis_splits_keep_grid_page_and_undo`, `n005_hwpx_four_and_five_track_splits_keep_grid_page_and_undo`, `n005_hwp_single_axis_splits_keep_grid_page_and_undo`, `n005_hwp_two_axis_splits_keep_grid_page_and_undo`, `n005_hwp_four_and_five_track_splits_keep_grid_page_and_undo`, `n005_unsupported_dimensions_leave_both_formats_unchanged`, `n005_merged_source_cells_are_refused_in_both_formats`, `n005_protected_source_cell_is_refused_in_both_formats`, `n005_multi_page_documents_are_refused_in_both_formats`, `n005_uneven_or_cramped_cells_are_refused_in_both_formats` |
+
+**제품 범위와 다른 점(구현하지 않음)**
+
+- G042: HWP 균등은 2×2 표만 받는다(래퍼 `equalizable_table`). 그래서 더 큰 표와 부분 띠는 HWPX만 시험한다. 근거 노트 `nr-12-g042-hwp-sequence.md`의 확인 범위와 같다.
+- G044: 공개 라이브러리의 셀 문구·행 삽입·셀 크기·굵게는 읽기 전용 원본을 편집 전에 거절하지 않는다. 메모리에서 편집하고 저장을 거절한다. 편집 전 거절은 Win32·Agent 경로(`window_table_cell_size.rs`, `window_table_commands.rs`, `preview_table_cell_size.rs`, A035–A038 승인)에 있다. 그래서 해당 시험은 "파일이 바뀌지 않는다"까지만 본다. 잠긴 표(`lock`)의 셀 문구 편집은 허용된다(개체 보호는 이동·크기만 막는다고 보고 시험하지 않았다).
+- A047: 문단이 둘 이상인 첫 셀은 공개 캐럿 API가 거절한다(`cell_geometry.rs`). 캐럿 확인은 새 셀과 손대지 않은 셀만 한다. 실제로 쪽을 넘는 병합 셀은 병합 자체가 한 쪽 표를 요구해 만들 수 없다. 쪽 경계는 1쪽 유지와 `pageBreak` 거절로 본다.
+- N005: 내용 분배·행/열 참조 이관은 제품에 없다(원본 셀 문단 하나를 첫 조각에 둔다). 분할은 한 쪽·한 구역·한 단 문서만 받는다. 시험은 그 거절을 본다.
+- 한글 2024 비교는 12-01 결정대로 뒤로 미룬다.
+
+**실행 시 처음 확인되는 가정** (실패하면 시험 가정 또는 실제 결함이므로 출력을 전해 주기 바란다)
+
+- N005: 실시간 분할과 재열기 배치의 완전 일치, HWP Undo·Redo 바이트 일치, 다시 분할 거절.
+- G042: HWP 행 균등 후 그려진 높이의 0.05 DIP 일치, 같은 균등 재실행의 무변경 버전.
+- A047: HWP로 저장한 세로 병합 분할, HWP에서 `protect`·`lock`·`pageBreak` 유지.
+- G044: 크기 보호 표의 HWP 저장·재열기, 같은 경로의 동일 사본 교체가 `StaleVersion`이 되는 것.

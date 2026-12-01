@@ -101,6 +101,10 @@ mod word_tests;
 #[cfg(test)]
 #[path = "excel_reference_data_tests.rs"]
 mod excel_tests;
+// N034: table numbers cited from their exact cell, with the coordinates the model receives.
+#[cfg(test)]
+#[path = "n034_reference_data_tests.rs"]
+mod n034_tests;
 // N037 builds evaluation payloads here so the product type keeps no unapproved constructor.
 #[cfg(test)]
 #[path = "grounding_evaluation.rs"]

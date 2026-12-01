@@ -247,3 +247,20 @@ pwsh -File scripts/test-native-change-impact.ps1
 - 새 단위 시험 모듈을 해당 Cargo 표적 필터에 더했고, 새 통합 시험 파일 9개를 앱 통합 시험 묶음에 넣었다.
 - 다시 대조한 결과 모든 시험 파일·필터가 소스에 있고, 모든 규칙 패턴이 추적 파일을 가리키며, 전체 회귀로만 덮이는 Rust 소스와 어느 표적에도 없는 통합 시험 파일은 0개다.
 - `Verify-NativeR15Desktop.ps1`의 `-DocumentApprovalsAndReferences` 스위트가 없는 시험 이름(`native_openai_bookmark_delete_loopback`)을 가리키고 있었다. 합치기 전 기준 `e9481b385`에서도 같았다. 실제 이름 `native_openai_bookmark_delete_release_menu`로 한 줄 고쳤다.
+
+## R02·R03·G003 이름 붙은 검사와 R15 Cargo 기록 (통합 7b9ea39ba 기준)
+
+통합 브랜치 `7b9ea39ba`를 합친 뒤(빨리 감기) 통합 실행이 ID로 찾을 수 있도록 검사 이름 앞에 소문자 ID를 붙였다. 빌드·테스트는 하지 않았고, 대응표 대조와 래퍼 공개 경계 검사의 모형 실행(PowerShell로 같은 규칙을 현재 소스에 적용, 위반 0건)만 했다.
+
+| ID | 검사 | 위치 |
+| --- | --- | --- |
+| R02 | 편집기·이력 매니페스트에 엔진 직접·별칭·하위 표 선언 없음, 두 `Cargo.lock`에서 엔진에 의존하는 패키지는 `rhwp-wrap` 하나, 편집기 소스·시험·예제에 엔진 크레이트 경로 없음, 래퍼가 어댑터에서 재노출하는 타입과 `lib.rs` 공개 서명에 엔진 타입 없음, 외부 소비자가 파사드 타입만으로 두 형식 열기·조판·재인코딩. 각 스캐너의 합성 거절 사례 포함, 9건 | `apps/editor-native/tests/r02_module_boundary.rs` |
+| R03 | `open()`마다 독립 호스트, 명령 한 번에 판 하나와 실행 취소 한 단계, 새 파일 저장 한 번에 문서 파일 하나, 거절된 열기·저장 뒤 파일 없음과 편집기·문서 유지, 닫은 문서만 해제. 5건. 격리 Win32의 창 닫기 요청 수명과 첫 프레임 실패 정리는 기존 검사를 부르는 `r03_` 별칭 2건 | `apps/editor-native/tests/r03_composition_root.rs`, `src/window_tabs_test.rs` |
+| G003 | 실제 HWND에서 빈 쪽을 96·144 DPI로 그리고(대상 유지), 장치 대상 손실 뒤 같은 픽셀로 다시 그림. 포커스 사례는 기존 검사를 부르는 `g003_` 별칭. 최소 실행기 `Verify-NativeWindowsMinimum.ps1`에 `blank_page` 사례 추가 | `src/render/target_loss_test.rs`, `src/window_tabs_test.rs` |
+| R15 | 같은 문서(SHA-256)를 래퍼 단독과 편집기 파사드로 각각 열기·조판·같은 형식 재인코딩과 다시 열기(편집기는 다른 형식 변환도)하고, 손상 사본과 닫은 판의 거절을 기록. 두 층 쪽 수 일치, 엔진 지문(공용 식 고정 벡터 2개), 래퍼·앱 버전과 `Cargo.lock` 지문. 한글 결과는 같은 지문일 때만 `hancomStatus`로 따로 기록. 4건 | `apps/editor-native/tests/r15_regression_record.rs` |
+
+R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남는다. 추가 코퍼스는 `JUEONY_R15_CORPUS`, 한글 결과는 `JUEONY_R15_HANCOM_N041`·`N042`로 넣는다. 한글 2024 비교는 외부 후속으로 남았다.
+
+변경 영향 대응표도 새 통합 기준에 맞췄다. 새 시험 파일과 새로 합쳐진 모듈(셸 분리 `window_*.rs` 등 52개 파일)을 규칙과 표적에 넣었고, G003 실행기 표적과 규칙을 추가했다. 대조 결과 전체 회귀로만 덮이는 Rust 소스, 어느 표적에도 없는 통합 시험 파일, 소스에 없는 필터는 0개다.
+
+컴파일하지 않은 새 시험이므로 합본 첫 실행에서 오류가 나면 이 세션이 고친다. 특히 G003 시험은 `Frame` 필드 목록을 그대로 적었으므로 다른 세션이 필드를 더하면 같은 파일의 기존 시험과 함께 고쳐야 한다.

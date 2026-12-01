@@ -34,6 +34,13 @@ pub(crate) fn saved_access(directory: &Path) -> Result<Option<ApiKey>, Box<dyn s
         return Ok(None);
     }
     let Some(registration) = GoogleDesktopRegistration::configured()? else { return Ok(None) };
+    access_for(directory, registration)
+}
+
+/// The window-thread lease check for one registration. It never waits on the network.
+fn access_for(
+    directory: &Path, registration: GoogleDesktopRegistration,
+) -> Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     let store = GoogleAccountStore::open(directory)?;
     match leased_access(&store, &registration, unix_now()?)? {
         LeasedAccess::NotConnected => Ok(None),
@@ -62,5 +69,135 @@ fn start_renewal(directory: PathBuf, registration: GoogleDesktopRegistration) {
     });
     if spawned.is_err() {
         RENEWING.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+mod n024_window_renewal_tests {
+    use super::*;
+    use jueony_editor_native::model_runtime::{
+        google_account::route_to_loopback_for_desktop_tests,
+        model_credentials::google_account_store::GoogleAccountRecord,
+    };
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Ipv4Addr, Shutdown, TcpListener},
+        sync::{Arc, atomic::AtomicUsize, mpsc},
+        time::{Duration, Instant},
+    };
+    use zeroize::Zeroizing;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    fn registration() -> GoogleDesktopRegistration {
+        GoogleDesktopRegistration::parse(
+            br#"{"client_id":"100-synthetic.apps.googleusercontent.com","project":"synthetic-quota"}"#,
+        ).unwrap()
+    }
+
+    fn lapsed(refresh: &str) -> GoogleAccountRecord {
+        GoogleAccountRecord::new(1_000, 3600, Zeroizing::new("synthetic-lapsed-access".to_owned()),
+            Some(Zeroizing::new(refresh.to_owned()))).unwrap()
+    }
+
+    fn account_error(result: Result<Option<ApiKey>, Box<dyn std::error::Error>>) -> Option<GoogleAccountError> {
+        result.err().and_then(|error| error.downcast_ref::<GoogleAccountError>().copied())
+    }
+
+    fn wait_until(condition: impl Fn() -> bool, what: &str) {
+        let deadline = Instant::now() + WAIT;
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Serves `/token` posts one at a time and holds each reply until the test sends it.
+    fn held_token_route(replies: usize) -> (u16, Arc<AtomicUsize>, mpsc::Sender<(&'static str, String)>, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let (release, released) = mpsc::channel::<(&'static str, String)>();
+        let counter = Arc::clone(&accepted);
+        let server = std::thread::spawn(move || {
+            for _ in 0..replies {
+                let (mut stream, peer) = listener.accept().unwrap();
+                assert!(peer.ip().is_loopback());
+                stream.set_read_timeout(Some(WAIT)).unwrap();
+                let mut incoming = BufReader::new(&stream);
+                let mut line = String::new();
+                incoming.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST /token "), "{line}");
+                let mut length = 0_usize;
+                loop {
+                    let mut header = String::new();
+                    incoming.read_line(&mut header).unwrap();
+                    if header == "\r\n" || header.is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                }
+                let mut body = vec![0; length];
+                incoming.read_exact(&mut body).unwrap();
+                assert!(std::str::from_utf8(&body).unwrap().contains("grant_type=refresh_token"));
+                counter.fetch_add(1, Ordering::AcqRel);
+                let (status, reply) = released.recv_timeout(WAIT).unwrap();
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()).unwrap();
+                let _ = stream.shutdown(Shutdown::Write);
+            }
+        });
+        (port, accepted, release, server)
+    }
+
+    #[test]
+    #[ignore = "requires Windows loopback access"]
+    fn n024_window_renewal_runs_once_off_thread_and_reports_a_failure_once() {
+        let scratch = tempfile::tempdir().unwrap();
+        let slot = registration().slot();
+        let store = GoogleAccountStore::open(scratch.path()).unwrap();
+        assert!(account_error(access_for(scratch.path(), registration())).is_none());
+        assert!(store.write_if_unchanged(slot, None, &lapsed("synthetic-refresh-1")).unwrap());
+        let (port, accepted, release, server) = held_token_route(2);
+        route_to_loopback_for_desktop_tests(Some((port, port)));
+
+        // A lapsed lease starts one renewal and the window call returns at once.
+        let started = Instant::now();
+        assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::Renewing));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        wait_until(|| accepted.load(Ordering::Acquire) == 1, "the renewal request");
+        // While it waits, another request does not start a second renewal.
+        assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::Renewing));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(accepted.load(Ordering::Acquire), 1);
+        release.send(("200 OK", r#"{"access_token":"synthetic-renewed-access","token_type":"Bearer","expires_in":3599,"refresh_token":"synthetic-refresh-2"}"#.to_owned())).unwrap();
+        wait_until(|| !RENEWING.load(Ordering::Acquire), "the renewal to finish");
+        let key = access_for(scratch.path(), registration()).unwrap().expect("the renewed lease is ready");
+        assert!(key.is_account_access());
+        let record = store.read(slot).unwrap().unwrap();
+        assert_eq!(record.access_at(record.issued_at()), Some("synthetic-renewed-access"));
+        assert_eq!(record.refresh_token(), Some("synthetic-refresh-2"));
+
+        // A refused grant is reported once, and the record is left for the user to reconnect.
+        let current = store.fingerprint(slot).unwrap();
+        assert!(store.write_if_unchanged(slot, current, &lapsed("synthetic-refresh-withdrawn")).unwrap());
+        let withdrawn = store.fingerprint(slot).unwrap();
+        assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::Renewing));
+        wait_until(|| accepted.load(Ordering::Acquire) == 2, "the second renewal request");
+        release.send(("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())).unwrap();
+        wait_until(|| !RENEWING.load(Ordering::Acquire), "the failed renewal to finish");
+        server.join().unwrap();
+        assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::ReconsentRequired));
+        assert!(RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).is_none());
+        assert_eq!(store.fingerprint(slot).unwrap(), withdrawn);
+
+        // Without a record the account is simply not connected.
+        assert!(store.delete(slot).unwrap());
+        assert!(access_for(scratch.path(), registration()).unwrap().is_none());
+        route_to_loopback_for_desktop_tests(None);
     }
 }

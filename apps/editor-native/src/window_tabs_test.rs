@@ -552,6 +552,12 @@ fn closing_window_retires_its_request_before_owner_drop() {
     });
 }
 
+/// R03 (NR-02): closing the window retires its model request before the owner drops.
+#[test]
+fn r03_window_close_retires_the_model_request_before_the_owner() {
+    closing_window_retires_its_request_before_owner_drop();
+}
+
 #[test]
 fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
@@ -592,6 +598,12 @@ fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
         assert_eq!(std::fs::read(source).unwrap(), bytes);
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
+}
+
+/// R03 (NR-02): a failed first frame destroys the prepared window and a retry with the same profile starts once.
+#[test]
+fn r03_failed_first_frame_cleans_up_and_the_retry_starts_once() {
+    failed_first_frame_allows_startup_retry_with_the_same_profile();
 }
 
 #[test]
@@ -3477,6 +3489,12 @@ fn drive_single_line_dialog_steps_with(window: &Window, steps: &[DialogStep<'_>]
     trigger();
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
     assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
+}
+
+/// G003 (NR-02): the minimum Windows runner's focus case, addressable by its checklist ID.
+#[test]
+fn g003_real_window_focus_click_keys_and_f5_restore_in_both_formats() {
+    native_nested_caret_and_f5_block_restore_in_both_formats();
 }
 
 #[test]

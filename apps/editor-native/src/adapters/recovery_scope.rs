@@ -17,7 +17,9 @@
 //!   drafts record. A draft whose identity is unknown, or a draft of this original outside the
 //!   pinned store, blocks the conversion;
 //! - `resume_protected_conversions` settles a conversion that a crash interrupted, from the
-//!   original's identity and bytes on disk;
+//!   original's identity and bytes on disk. The atomic replacement gives the published original a
+//!   new file identity, so the conversion records the SHA-256 of the protected bytes before it
+//!   publishes them (`expect_published`), and those exact bytes at the original path also name it;
 //! - `begin_conversion` also holds a per-file lock until the conversion is finished or abandoned, so
 //!   neither a restart in another process nor the user can settle or discard a conversion that is
 //!   still running;
@@ -41,6 +43,8 @@ const PIN_SUFFIX: &str = ".pin";
 const SIGNATURE: &[u8; 8] = b"JUEONYSP";
 const STORE_SCHEMA: u8 = 1;
 const PHASE_SCHEMA: u8 = 2;
+/// A phase record that also carries the SHA-256 of the protected bytes a conversion publishes.
+const PUBLISHED_SCHEMA: u8 = 3;
 const WORKSPACE_PREFIX: &str = "workspace-";
 const MAX_PIN: u64 = 64 * 1024;
 const MAX_ORIGINAL: usize = 32 * 1024;
@@ -120,6 +124,8 @@ struct PinRecord {
     generation: u64,
     phase: RecoveryScopePhase,
     original: Option<PathBuf>,
+    /// The SHA-256 of the protected bytes the conversion is publishing to `original`.
+    published: Option<[u8; 32]>,
 }
 
 /// The single store and writer generation pinned for one original file.
@@ -148,7 +154,9 @@ impl RecoveryScopePin {
             Some(record) if record.store == store => record,
             Some(_) => return Err(RecoveryScopeError::Moved),
             None => {
-                let record = PinRecord { store, generation: 1, phase: RecoveryScopePhase::Open, original: None };
+                let record = PinRecord {
+                    store, generation: 1, phase: RecoveryScopePhase::Open, original: None, published: None,
+                };
                 write_pin(&directory, &path, key, &record)?;
                 record
             }
@@ -219,6 +227,7 @@ impl RecoveryScopePin {
                 record.generation = record.generation.checked_add(1).ok_or(RecoveryScopeError::Exhausted)?;
                 record.phase = RecoveryScopePhase::Converting;
                 record.original = Some(PathBuf::from(original));
+                record.published = None;
                 Ok(())
             }
             RecoveryScopePhase::Converting => Err(RecoveryScopeError::Converting),
@@ -240,12 +249,29 @@ impl RecoveryScopePin {
             RecoveryScopePhase::Converting => {
                 record.phase = RecoveryScopePhase::Open;
                 record.original = None;
+                record.published = None;
                 Ok(())
             }
             _ => Err(RecoveryScopeError::NotConverting),
         })?;
         self.live = None;
         Ok(())
+    }
+
+    /// Records the SHA-256 of the protected bytes this conversion is about to publish to its
+    /// original. The atomic replacement gives the published file a new identity, so a restart
+    /// recognises it by these exact bytes. Only the pin that runs the conversion may record them.
+    pub(crate) fn expect_published(&mut self, digest: [u8; 32]) -> Result<(), RecoveryScopeError> {
+        if self.live.is_none() {
+            return Err(RecoveryScopeError::NotConverting);
+        }
+        self.transition(|record| match record.phase {
+            RecoveryScopePhase::Converting => {
+                record.published = Some(digest);
+                Ok(())
+            }
+            _ => Err(RecoveryScopeError::NotConverting),
+        })
     }
 
     /// Ends a conversion whose protected original was verified and whose plain drafts are gone.
@@ -515,15 +541,22 @@ impl RecoveryScopePin {
     }
 
     /// The recorded original, if the file at that path still has the pinned identity, and whether
-    /// its bytes are password-protected. Reads only.
+    /// its bytes are password-protected. A file with another identity is the original only when
+    /// it holds exactly the protected bytes this conversion recorded before publishing them,
+    /// because the atomic replacement gives the published original a new identity. Reads only.
     fn identify_original(&self) -> Result<(PathBuf, bool), RecoveryScopeError> {
         let path = self.record.original.clone().ok_or(RecoveryScopeError::Corrupt)?;
         let (binding, bytes) = crate::file_storage::FileBinding::open_existing(path.clone())
             .map_err(|_| RecoveryScopeError::File(io::ErrorKind::NotFound))?;
-        if binding.recovery_scope_key() != Some(self.key.0) {
-            return Err(RecoveryScopeError::Moved);
+        let protected = crate::adapters::protected_format::is_password_protected(&bytes);
+        if binding.recovery_scope_key() == Some(self.key.0) {
+            return Ok((path, protected));
         }
-        Ok((path, crate::adapters::protected_format::is_password_protected(&bytes)))
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        if protected && self.record.published == Some(digest) {
+            return Ok((path, true));
+        }
+        Err(RecoveryScopeError::Moved)
     }
 
     /// Settles this conversion from the original on disk. The caller holds the conversion lock.
@@ -618,9 +651,10 @@ fn phase_byte(phase: RecoveryScopePhase) -> u8 {
 
 fn encode_pin(key: RecoveryScopeKey, record: &PinRecord) -> Vec<u8> {
     let original = record.original.as_deref().and_then(Path::to_str).unwrap_or_default();
-    let mut bytes = Vec::with_capacity(8 + 1 + 32 + 8 + 1 + 2 + record.store.len() + 2 + original.len() + 32);
+    let mut bytes = Vec::with_capacity(8 + 1 + 32 + 8 + 1 + 2 + record.store.len() + 2 + original.len() + 32 + 32);
     bytes.extend_from_slice(SIGNATURE);
-    bytes.push(PHASE_SCHEMA);
+    // A record without a published digest keeps schema 2, which earlier builds read.
+    bytes.push(if record.published.is_some() { PUBLISHED_SCHEMA } else { PHASE_SCHEMA });
     bytes.extend_from_slice(&key.0);
     bytes.extend_from_slice(&record.generation.to_le_bytes());
     bytes.push(phase_byte(record.phase));
@@ -628,6 +662,9 @@ fn encode_pin(key: RecoveryScopeKey, record: &PinRecord) -> Vec<u8> {
     bytes.extend_from_slice(record.store.as_bytes());
     bytes.extend_from_slice(&(original.len() as u16).to_le_bytes());
     bytes.extend_from_slice(original.as_bytes());
+    if let Some(published) = record.published {
+        bytes.extend_from_slice(&published);
+    }
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
     bytes.extend_from_slice(&digest);
     bytes
@@ -644,14 +681,15 @@ fn read_pin(path: &Path, key: RecoveryScopeKey) -> Result<Option<PinRecord>, Rec
     let corrupt = RecoveryScopeError::Corrupt;
     let body = bytes.len().checked_sub(32).ok_or(corrupt)?;
     if bytes.len() as u64 > MAX_PIN || body < 8 + 1 + 32 + 8
-        || bytes[..8] != *SIGNATURE || !matches!(bytes[8], STORE_SCHEMA | PHASE_SCHEMA) || bytes[9..41] != key.0
+        || bytes[..8] != *SIGNATURE || !matches!(bytes[8], STORE_SCHEMA | PHASE_SCHEMA | PUBLISHED_SCHEMA)
+        || bytes[9..41] != key.0
         || <[u8; 32]>::from(Sha256::digest(&bytes[..body])) != bytes[body..]
     {
         return Err(corrupt);
     }
     let generation = u64::from_le_bytes(bytes[41..49].try_into().map_err(|_| corrupt)?);
     let mut at = 49;
-    let phase = if bytes[8] == PHASE_SCHEMA {
+    let phase = if bytes[8] != STORE_SCHEMA {
         let phase = match bytes.get(at) {
             Some(0) => RecoveryScopePhase::Open,
             Some(1) => RecoveryScopePhase::Converting,
@@ -671,14 +709,23 @@ fn read_pin(path: &Path, key: RecoveryScopeKey) -> Result<Option<PinRecord>, Rec
         String::from_utf8(value.to_vec()).map_err(|_| corrupt)
     };
     let store = field(&mut at)?;
-    let original = if bytes[8] == PHASE_SCHEMA { field(&mut at)? } else { String::new() };
+    let original = if bytes[8] != STORE_SCHEMA { field(&mut at)? } else { String::new() };
+    let published = if bytes[8] == PUBLISHED_SCHEMA {
+        let digest: [u8; 32] = bytes.get(at..at + 32).filter(|_| at + 32 <= body).ok_or(corrupt)?
+            .try_into().map_err(|_| corrupt)?;
+        at += 32;
+        Some(digest)
+    } else {
+        None
+    };
     if at != body || generation == 0 || (!store.is_empty() && !is_workspace_store(&store))
         || (phase == RecoveryScopePhase::Open) != original.is_empty()
+        || (phase == RecoveryScopePhase::Open && published.is_some())
     {
         return Err(corrupt);
     }
     let original = (!original.is_empty()).then(|| PathBuf::from(original));
-    Ok(Some(PinRecord { store, generation, phase, original }))
+    Ok(Some(PinRecord { store, generation, phase, original, published }))
 }
 
 fn write_pin(directory: &Path, path: &Path, key: RecoveryScopeKey, record: &PinRecord) -> Result<(), RecoveryScopeError> {
@@ -896,6 +943,98 @@ mod tests {
             expected.sort();
             assert_eq!(drafts_in(&workspace), expected);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn r05_a_restart_finishes_a_conversion_whose_original_was_published_under_a_new_identity() {
+        let password = [b'a'; 16];
+        for (wire, extension) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+            let (scratch, root, workspace) = root_with_workspace();
+            let path = |stem: &str| scratch.path().join(format!("{stem}.{extension}"));
+            let mut editor = crate::open();
+            let mut converting = |stem: &str| {
+                let version = editor.create_document().unwrap();
+                editor.save_new_file(version, path(stem)).unwrap();
+                let key = editor.recovery_scope_key(version).unwrap();
+                let mut pin = RecoveryScopePin::pin(&root, &workspace, key).unwrap();
+                let plain_draft = draft(&workspace, Some(key));
+                pin.begin_conversion(&path(stem)).unwrap();
+                (key, pin, plain_draft)
+            };
+            let (published_key, mut published, _) = converting("published");
+            let (other_key, mut other, other_draft) = converting("other");
+            let cipher = |password: &[u8]| rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap()
+                .encode_password_protected_copy(wire, password).unwrap();
+
+            // Only the pin that runs the conversion records the bytes it is about to publish.
+            let expected = cipher(&password);
+            assert_eq!(RecoveryScopePin::pin(&root, &workspace, published_key).unwrap().expect_published([0; 32]),
+                Err(RecoveryScopeError::NotConverting));
+            published.expect_published(Sha256::digest(&expected).into()).unwrap();
+            other.expect_published(Sha256::digest(cipher(&password)).into()).unwrap();
+
+            // The file port publishes a staged file, so the original gets a new file identity.
+            let publish = |stem: &str, bytes: &[u8]| {
+                let staged = scratch.path().join(format!("{stem}-staged.{extension}"));
+                fs::write(&staged, bytes).unwrap();
+                fs::rename(path(stem), scratch.path().join(format!("{stem}-backup.{extension}"))).unwrap();
+                fs::rename(&staged, path(stem)).unwrap();
+            };
+            publish("published", &expected);
+            // Protected bytes that this conversion did not record are not its original.
+            publish("other", &cipher(&[b'b'; 16]));
+            // A crash releases both conversion locks with the records still in progress.
+            drop((published, other));
+
+            let outcomes = resume_protected_conversions(&root).unwrap();
+            assert_eq!(outcomes.len(), 2, "{extension}: {outcomes:?}");
+            assert!(outcomes.contains(&ConversionResume::Finished { original: path("published"), discarded: 1 }), "{outcomes:?}");
+            assert!(outcomes.contains(&ConversionResume::Unresolved {
+                original: Some(path("other")), reason: RecoveryScopeError::Moved,
+            }), "{outcomes:?}");
+            let phase = |key| RecoveryScopePin::pin(&root, &workspace, key).unwrap().phase();
+            assert_eq!(phase(published_key), RecoveryScopePhase::Protected);
+            assert_eq!(phase(other_key), RecoveryScopePhase::Converting);
+            assert_eq!(drafts_in(&workspace), vec![other_draft]);
+            let writer = RecoveryScopePin::pin(&root, &workspace, published_key).unwrap();
+            assert_eq!(writer.publish_if_current(|| ()), Err(RecoveryScopeError::Protected));
+            let listed = unresolved_conversions(&root, &workspace).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!((listed[0].key, listed[0].reason, listed[0].drafts), (other_key, RecoveryScopeError::Moved, 1));
+        }
+    }
+
+    #[test]
+    fn r05_a_published_digest_round_trips_and_an_aborted_conversion_drops_it() {
+        let (scratch, root, workspace) = root_with_workspace();
+        let original = scratch.path().join("원본.hwp");
+        let mut conversion = RecoveryScopePin::pin(&root, &workspace, key(12)).unwrap();
+        assert_eq!(conversion.expect_published([4; 32]), Err(RecoveryScopeError::NotConverting));
+        conversion.begin_conversion(&original).unwrap();
+        conversion.expect_published([4; 32]).unwrap();
+        let directory = root.canonicalize().unwrap().join(PIN_DIRECTORY);
+        let path = pin_path(&directory, key(12));
+        let recorded = read_pin(&path, key(12)).unwrap().unwrap();
+        assert_eq!((recorded.phase, recorded.published), (RecoveryScopePhase::Converting, Some([4; 32])));
+        assert_eq!(fs::read(&path).unwrap()[8], PUBLISHED_SCHEMA);
+
+        // A flipped digest byte fails the record's own checksum.
+        let clean = fs::read(&path).unwrap();
+        let mut damaged = clean.clone();
+        let at = damaged.len() - 33;
+        damaged[at] ^= 1;
+        fs::write(&path, &damaged).unwrap();
+        assert_eq!(read_pin(&path, key(12)), Err(RecoveryScopeError::Corrupt));
+        fs::write(&path, &clean).unwrap();
+
+        // Aborting returns to an open record without a digest, written in the earlier schema.
+        conversion.abort_conversion().unwrap();
+        let reopened = read_pin(&path, key(12)).unwrap().unwrap();
+        assert_eq!((reopened.phase, reopened.published), (RecoveryScopePhase::Open, None));
+        assert_eq!(fs::read(&path).unwrap()[8], PHASE_SCHEMA);
+        conversion.begin_conversion(&original).unwrap();
+        assert_eq!(read_pin(&path, key(12)).unwrap().unwrap().published, None);
     }
 
     #[cfg(windows)]

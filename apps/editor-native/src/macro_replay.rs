@@ -1336,6 +1336,10 @@ impl DocumentMacro {
     pub fn preview_recorded_background(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionBackgroundProposal, ReplayError> {
+        // Another section is a changed target before it is read, even when it does not exist.
+        if matches!(self.commands.as_slice(), [Command::SetSectionBackground(change)] if change.section != section) {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
         let (recorded, proposal) = self.preview_background_at_selected_section(editor, version, section)?;
         if recorded != section {
             return Err(ReplayError::ChangedSectionBackground);

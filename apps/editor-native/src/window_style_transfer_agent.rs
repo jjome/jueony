@@ -413,6 +413,11 @@ mod tests {
             self.calls.lock().unwrap().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
             Ok(self.reply.clone())
         }
+
+        /// The script stands in for a tool-capable model.
+        fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+            true
+        }
     }
 
     fn approved_model() -> Arc<ApprovedModel> {

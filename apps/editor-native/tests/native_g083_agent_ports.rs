@@ -183,6 +183,11 @@ impl StrictToolPort for RecordingStrictProvider {
         self.0.borrow_mut().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
         Ok(r#"{"action":"complete"}"#.into())
     }
+
+    /// The recorder stands in for a tool-capable model, whichever model the test approved.
+    fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+        true
+    }
 }
 
 #[test]

@@ -45,6 +45,11 @@ impl StrictToolPort for ScriptedStrictPort {
         self.calls.lock().unwrap().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
         self.replies.lock().unwrap().remove(0)
     }
+
+    /// The script stands in for a tool-capable model, whichever model the test approved.
+    fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+        true
+    }
 }
 
 fn strict_port(kind: BasicDraft, replies: Vec<Result<String, ModelFailure>>) -> (StrictTurnPort<Arc<ScriptedStrictPort>>, Arc<ScriptedStrictPort>) {

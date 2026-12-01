@@ -578,3 +578,39 @@ mod g131_policy_read_tests {
         assert_eq!(run.authorized_request("합성 단계").err(), Some(ModelFailure::ConsentRequired), "the next turn");
     }
 }
+
+#[cfg(test)]
+mod g131_strict_port_default_tests {
+    use super::*;
+    use crate::model_runtime::{ModelReferenceData, OPENAI_BOOKMARK_MODEL};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A strict tool port that does not say which models it supports.
+    struct SilentPort(AtomicUsize);
+
+    impl StrictToolPort for SilentPort {
+        fn call_strict_tool(
+            &self, _: GenerationRequest<'_>, _: Option<ModelReferenceData>, _: StrictTool<'_>,
+            _: &ApiKey, _: &Cancellation, _: Duration,
+        ) -> Result<String, ModelFailure> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(r#"{"action":"complete"}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn g131_agent_strict_port_that_does_not_answer_is_refused_before_any_call() {
+        // A tool-capable model, so only the port's silence can refuse the turn.
+        let model = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.to_owned()).unwrap();
+        let key = Arc::new(ApiKey::new("synthetic-g131-key".to_owned()).unwrap());
+        let approved = Arc::new(ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&model), Some(key)).unwrap());
+        let tool = OwnedStrictTool {
+            name: "synthetic_step".to_owned(), description: "합성 단계".to_owned(),
+            parameters: serde_json::json!({"type":"object","properties":{},"additionalProperties":false}),
+        };
+        let port = Arc::new(SilentPort(AtomicUsize::new(0)));
+        let turn = StrictTurnPort::new(Arc::clone(&port), approved, tool);
+        assert_eq!(turn.turn("합성 단계", &Cancellation::default(), Duration::from_secs(1)), Err(ModelFailure::InvalidModel));
+        assert_eq!(port.0.load(Ordering::SeqCst), 0);
+    }
+}

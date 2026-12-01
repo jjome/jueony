@@ -338,9 +338,10 @@ pub trait StrictToolPort {
     ) -> Result<String, ModelFailure>;
 
     /// G131: whether this port may be sent a strict tool request for `selection`. A run asks
-    /// before every send. Adapters answer from `tool_support`; other ports accept their model.
+    /// before every send. Adapters answer from `tool_support`. A port that does not answer is
+    /// refused, so a new port cannot reach a model without tool support by omission.
     fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
-        true
+        false
     }
 }
 

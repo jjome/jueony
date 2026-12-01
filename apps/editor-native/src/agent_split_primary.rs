@@ -1022,6 +1022,8 @@ fn a032_simple_cell_local_review_round_trip() {
 #[path = "n004_spanning_primary_agent_test.rs"]
 mod spanning_primary_agent_test;
 
-#[cfg(test)]
+// It drives `Preview` and the agent edit controller, which the R10 context boundary target
+// (it includes this file) stubs or leaves out, as the other desktop agent tests are gated.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "a047_agent_test.rs"]
 mod a047_agent_test;

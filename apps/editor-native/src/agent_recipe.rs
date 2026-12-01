@@ -8,7 +8,7 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::{
     BodyReplacementReceipt, DocumentVersion, Jueony,
@@ -208,16 +208,21 @@ struct WireReply {
     answer: Option<String>,
 }
 
-/// Decodes one reply: a single JSON object with no fields beyond its action's.
+/// Decodes one reply: a single JSON object, not an array or any other value, with no fields
+/// beyond its action's.
 pub fn decode_recipe_reply(reply: &str) -> Result<RecipeAgentReply, RecipeAgentError> {
     if reply.len() > MAX_REPLY_BYTES {
         return Err(RecipeAgentError::TooLarge);
     }
+    // serde also fills a struct from a positional array, so only one JSON object is a reply.
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(reply) else {
+        return Err(RecipeAgentError::Malformed);
+    };
+    // The struct parse still refuses foreign and repeated fields.
     let wire: WireReply = match serde_json::from_str(reply) {
         Ok(wire) => wire,
-        Err(_) => return Err(match serde_json::from_str::<Map<String, Value>>(reply) {
-            Ok(object) if object.get("action").and_then(Value::as_str)
-                .is_some_and(|name| !ACTIONS.contains(&name)) => RecipeAgentError::UnknownAction,
+        Err(_) => return Err(match object.get("action").and_then(Value::as_str) {
+            Some(name) if !ACTIONS.contains(&name) => RecipeAgentError::UnknownAction,
             _ => RecipeAgentError::Malformed,
         }),
     };

@@ -4000,18 +4000,73 @@ mod tests {
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
 
-            let unsupported = scratch.join(format!("g038-multiple-paragraph-caption.{ext}"));
+            // A caption with two paragraphs is not a direct caption story, so the all-owner path
+            // moves it, as it moves the two-paragraph object-stories caption in the wrapper. This
+            // new document's template track-change record kept it out until `6d9ae1965`; now both
+            // caption paragraphs, the cells and the body neighbour move as one edit with one Undo.
+            let multiple = scratch.join(format!("g038-multiple-paragraph-caption.{ext}"));
             let multiline_bytes = editor.encode_document(multiline, format).unwrap();
-            std::fs::write(&unsupported, &multiline_bytes).unwrap();
-            state.open_document_path(hwnd, unsupported.clone());
+            let reopened = editor.open_document(&multiline_bytes).unwrap();
+            let multiline_layout = editor.page_layout(reopened, 0..1).unwrap();
+            let check = |bytes: &[u8], moved: bool| {
+                let (caption, neighbor_id) = if moved { (neighboring_style, caption_style) } else { (caption_style, neighboring_style) };
+                let mut reader = jueony_editor_native::open();
+                let version = reader.open_document(bytes).unwrap();
+                let declarations = reader.paragraph_style_declarations(version).unwrap();
+                assert!(declarations.contains(&(caption, "G038 위쪽 캡션".into())), "{format:?} multiple: {declarations:?}");
+                assert!(declarations.contains(&(neighbor_id, "G038 표 이웃".into())), "{format:?} multiple: {declarations:?}");
+                assert_eq!(reader.next_paragraph_style(version, caption), Ok(Some(neighbor_id)), "{format:?} multiple");
+                assert_eq!(reader.next_paragraph_style(version, neighbor_id), Ok(Some(caption)), "{format:?} multiple");
+                assert_eq!(reader.paragraph_style(version, after_table), Ok(0), "{format:?} multiple");
+                assert_eq!(reader.paragraph_style(version, neighbor), Ok(neighbor_id), "{format:?} multiple");
+                assert_eq!(reader.paragraph(version, neighbor), Ok("독립 본문"), "{format:?} multiple");
+                assert_eq!(reader.page_layout(version, 0..1).unwrap(), multiline_layout, "{format:?} multiple");
+                assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, neighbor_id), (0, 1, caption)]);
+                assert_eq!(g038_caption_styles(bytes), [caption, caption], "{format:?}: both caption paragraphs");
+            };
+            check(&multiline_bytes, false);
+            std::fs::write(&multiple, &multiline_bytes).unwrap();
+            state.open_document_path(hwnd, multiple.clone());
             let unchanged = current();
+            let opened = state.preview.borrow().serialize_for_page_approval_test(format);
             choose(STYLE_DOWN, 2);
-            assert!(STYLE_ORDER_REJECTED.take());
-            assert_eq!(current(), unchanged);
+            assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} multiple-paragraph caption: {:?}", state.preview.borrow().notice());
+            assert_eq!(current().revision, unchanged.revision + 1, "{format:?} multiple-paragraph caption");
+            let moved = state.preview.borrow().serialize_for_page_approval_test(format);
+            check(&moved, true);
             send_command(hwnd, MenuCommand::Undo);
-            assert_eq!(current(), unchanged);
-            assert_eq!(std::fs::read(unsupported).unwrap(), multiline_bytes);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), opened, "{format:?} multiple Undo");
+            let undone = current();
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), undone, "{format:?}: the move is one Undo step");
+            send_command(hwnd, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), moved, "{format:?} multiple Redo");
+            let output = scratch.join(format!("g038-multiple-paragraph-caption-saved.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            check(&std::fs::read(output).unwrap(), true);
+            assert_eq!(std::fs::read(multiple).unwrap(), multiline_bytes);
         }
+    }
+
+    /// The style references of every paragraph of the one saved caption, in order.
+    fn g038_caption_styles(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Read;
+
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(inspection)).unwrap();
+        let mut section = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let tree = roxmltree::Document::parse(&section).unwrap();
+        let mut captions = tree.descendants().filter(|node| node.has_tag_name("caption"));
+        let caption = captions.next().expect("one saved caption");
+        assert!(captions.next().is_none());
+        let list = caption.children().find(|node| node.has_tag_name("subList")).unwrap();
+        list.children().filter(|node| node.has_tag_name("p"))
+            .map(|paragraph| paragraph.attribute("styleIDRef").unwrap().parse().unwrap())
+            .collect()
     }
 
     fn g038_caption_reference(bytes: &[u8], direction: &str) -> (u8, u16, u16) {

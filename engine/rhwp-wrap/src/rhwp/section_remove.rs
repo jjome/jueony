@@ -1,4 +1,6 @@
 use ::rhwp::model::{
+    control::Control,
+    paragraph::Paragraph,
     raw_provenance::record_digest,
     style::{BorderLineType, CenterLine, FillType},
 };
@@ -7,12 +9,22 @@ use super::preservation::{copy_section_model, doc_info_can_rebuild, document_res
 use super::{supports_plain_body_edit, EngineDocument};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
 
+/// How the checked empty section is removed.
+enum Removal {
+    /// The engine's own plan accepted the document; the token binds its removal to that state.
+    Engine(String),
+    /// The engine plan refuses every document with an object in any section. When the only objects
+    /// are pictures in other sections, the wrapper removes the section from a copy of the model and
+    /// checks the result the same way as the engine route.
+    Staged,
+}
+
 impl EngineDocument {
     pub(crate) fn can_remove_empty_section(&self, caret: TextPosition) -> bool {
         self.empty_section_token(caret).is_ok()
     }
 
-    fn empty_section_token(&self, caret: TextPosition) -> Result<(String, TextPosition, usize), EditDocumentError> {
+    fn empty_section_token(&self, caret: TextPosition) -> Result<(Removal, TextPosition, usize), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let index = caret.paragraph.section;
         let doc = self.core.document();
@@ -25,6 +37,8 @@ impl EngineDocument {
         let section = &doc.sections[index];
         let [paragraph] = section.paragraphs.as_slice() else { return Err(unsupported) };
         let def = &section.section_def;
+        // `supports_plain_body_edit` keeps only the section and column definitions, so a removed
+        // section that holds a picture or any other control is refused here.
         if !paragraph.text.is_empty() || !supports_plain_body_edit(paragraph) || !paragraph.char_offsets.is_empty()
             || paragraph.para_shape_id != 0 || paragraph.style_id != 0
             || paragraph.char_shapes.iter().any(|shape| shape.char_shape_id != 0)
@@ -61,8 +75,17 @@ impl EngineDocument {
         };
         let raw = self.core.get_empty_section_removal_plan_native(index).map_err(|_| unsupported)?;
         let plan: serde_json::Value = serde_json::from_str(&raw).map_err(|_| unsupported)?;
-        if plan["ok"].as_bool() != Some(true) || plan["supported"].as_bool() != Some(true)
-            || plan["section"].as_u64() != Some(index as u64)
+        if plan["ok"].as_bool() != Some(true) || plan["section"].as_u64() != Some(index as u64) {
+            return Err(unsupported);
+        }
+        if plan["supported"].as_bool() == Some(false) {
+            return if self.only_other_section_pictures_block_the_plan(index) && self.removed_section_is_one_page(caret, index) {
+                Ok((Removal::Staged, destination, offset))
+            } else {
+                Err(unsupported)
+            };
+        }
+        if plan["supported"].as_bool() != Some(true)
             || plan["sectionCountBefore"].as_u64() != Some(doc.sections.len() as u64)
             || plan["pagesBefore"].as_u64() != Some(u64::from(self.core.page_count()))
             || plan["cursorSection"].as_u64() != Some(destination.paragraph.section as u64)
@@ -72,11 +95,65 @@ impl EngineDocument {
             return Err(unsupported);
         }
         plan["token"].as_str().filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|token| (token.to_owned(), destination, offset)).ok_or(unsupported)
+            .map(|token| (Removal::Engine(token.to_owned()), destination, offset)).ok_or(unsupported)
+    }
+
+    /// Every condition of the engine plan except its refusal of objects in other sections: the
+    /// document is not of HWP3 lineage, stays inside the plan's size limits, and every section is
+    /// plain one-column horizontal body without master pages, line numbers, memos, odd or even
+    /// starts or raw extras. Paragraphs hold no fields, range tags or title marks, and the only
+    /// controls besides the section and column definitions are pictures outside the removed
+    /// section, at least one of them.
+    fn only_other_section_pictures_block_the_plan(&self, index: usize) -> bool {
+        let doc = self.core.document();
+        if doc.provenance.hwp3_lineage {
+            return false;
+        }
+        let (mut paragraphs, mut characters, mut pictures) = (0usize, 0usize, false);
+        for (position, section) in doc.sections.iter().enumerate() {
+            let def = &section.section_def;
+            paragraphs += section.paragraphs.len();
+            characters += section.paragraphs.iter().map(|paragraph| paragraph.text.chars().count()).sum::<usize>();
+            if paragraphs > 5000 || characters > 100_000 || section.paragraphs.is_empty()
+                || def.text_direction != 0 || def.hide_empty_line || def.page_num_type != 0
+                || !def.master_pages.is_empty() || def.line_numbers.enabled || def.memo_shape_id != 0
+                || !def.extra_child_records.is_empty() || def.raw_ctrl_extra.iter().any(|byte| *byte != 0)
+            {
+                return false;
+            }
+            for paragraph in &section.paragraphs {
+                if !paragraph.field_ranges.is_empty() || !paragraph.orphan_field_ends.is_empty()
+                    || !paragraph.range_tags.is_empty() || !paragraph.title_marks.is_empty()
+                {
+                    return false;
+                }
+                for control in &paragraph.controls {
+                    match control {
+                        Control::SectionDef(_) => {}
+                        Control::ColumnDef(columns) if columns.column_count == 1 => {}
+                        Control::Picture(_) if position != index => pictures = true,
+                        _ => return false,
+                    }
+                }
+            }
+        }
+        pictures
+    }
+
+    /// The engine plan also asks that the removed section lays out as exactly one page: the
+    /// following section starts on the next page, or the removed section holds the last page.
+    fn removed_section_is_one_page(&self, caret: TextPosition, index: usize) -> bool {
+        let Ok(page) = self.caret_rect(caret).map(|rect| rect.page_index) else { return false };
+        if index + 1 < self.core.document().sections.len() {
+            let next = TextPosition { paragraph: BodyParagraph { section: index + 1, paragraph: 0 }, byte: 0 };
+            self.caret_rect(next).is_ok_and(|rect| page.checked_add(1) == Some(rect.page_index))
+        } else {
+            page.checked_add(1) == Some(self.core.page_count())
+        }
     }
 
     pub(crate) fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
-        let (token, destination, offset) = self.empty_section_token(caret)?;
+        let (removal, destination, offset) = self.empty_section_token(caret)?;
         let index = caret.paragraph.section;
         let original = self.core.document().clone();
         let sections = original.sections.len();
@@ -87,18 +164,42 @@ impl EngineDocument {
         properties.raw_data = None;
         self.atomic_edit(|core| {
             let failed = EditDocumentError::EditFailed;
-            let reply = core.remove_empty_section_native(index, &token).map_err(|_| failed)?;
-            let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| failed)?;
+            match &removal {
+                Removal::Engine(token) => {
+                    let reply = core.remove_empty_section_native(index, token).map_err(|_| failed)?;
+                    let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| failed)?;
+                    if reply["ok"].as_bool() != Some(true)
+                        || reply["removedSection"].as_u64() != Some(index as u64)
+                        || reply["sectionIdx"].as_u64() != Some(destination.paragraph.section as u64)
+                        || reply["paraIdx"].as_u64() != Some(destination.paragraph.paragraph as u64)
+                        || reply["charOffset"].as_u64() != Some(offset as u64)
+                    {
+                        return Err(failed);
+                    }
+                }
+                Removal::Staged => {
+                    // The same model change as the engine route: drop the section, recount the
+                    // sections, rebuild the DocInfo stream and stamp the caret at the destination.
+                    let mut planned = original.clone();
+                    planned.sections.remove(index);
+                    planned.doc_properties.section_count = properties.section_count;
+                    planned.doc_properties.raw_data = None;
+                    planned.doc_info.raw_stream_dirty = true;
+                    let landing = planned.sections.get(destination.paragraph.section)
+                        .and_then(|section| section.paragraphs.get(destination.paragraph.paragraph))
+                        .ok_or(failed)?;
+                    let position = caret_utf16_at(landing, offset);
+                    planned.doc_properties.caret_list_id = u32::try_from(destination.paragraph.section).map_err(|_| failed)?;
+                    planned.doc_properties.caret_para_id = u32::try_from(destination.paragraph.paragraph).map_err(|_| failed)?;
+                    planned.doc_properties.caret_char_pos = position;
+                    core.set_document(planned);
+                }
+            }
             let actual = core.document();
             properties.caret_list_id = actual.doc_properties.caret_list_id;
             properties.caret_para_id = actual.doc_properties.caret_para_id;
             properties.caret_char_pos = actual.doc_properties.caret_char_pos;
-            if reply["ok"].as_bool() != Some(true)
-                || reply["removedSection"].as_u64() != Some(index as u64)
-                || reply["sectionIdx"].as_u64() != Some(destination.paragraph.section as u64)
-                || reply["paraIdx"].as_u64() != Some(destination.paragraph.paragraph as u64)
-                || reply["charOffset"].as_u64() != Some(offset as u64)
-                || actual.sections.len() + 1 != sections || core.page_count() + 1 != pages
+            if actual.sections.len() + 1 != sections || core.page_count() + 1 != pages
                 || other_section_state(actual, usize::MAX) != retained
                 || document_resource_state(actual) != resource_state(&original, &original.doc_info, &properties)
             {
@@ -107,5 +208,17 @@ impl EngineDocument {
             Ok(())
         })?;
         Ok(AppliedEdit { changed: true, affected_from: destination.paragraph, insertion_end: Some(destination) })
+    }
+}
+
+/// The engine's UTF-16 caret position for a character index (`DocumentCore::caret_utf16_at`).
+fn caret_utf16_at(paragraph: &Paragraph, character: usize) -> u32 {
+    if let Some(position) = paragraph.char_offsets.get(character) {
+        *position
+    } else if let Some(last) = paragraph.char_offsets.len().checked_sub(1) {
+        let width = paragraph.text.chars().nth(last).map_or(1, |ch| if u32::from(ch) > 0xFFFF { 2 } else { 1 });
+        paragraph.char_offsets[last] + width
+    } else {
+        (paragraph.controls.len() as u32) * 8
     }
 }

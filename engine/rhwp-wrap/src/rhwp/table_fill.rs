@@ -1,7 +1,7 @@
 use ::rhwp::{DocumentCore, model::{control::Control, table::TablePageBreak}};
 
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument, ResolvedCellParagraph};
-use super::table_rows::span_grid::{grid_tracks, rendered_grid_frame};
+use super::table_rows::span_grid::drawn_grid_tracks;
 use super::table_rows::{complete_grid_page, simple_grid_page, simple_table_anchor};
 use crate::{CellParagraph, EditDocumentError, TableAddress};
 
@@ -35,9 +35,9 @@ impl EngineDocument {
         if !simple_table_anchor(&self.core, address) || count > 200 || self.core.page_count() != 1 {
             return Err(UnsupportedContent);
         }
-        // Fills keep the flat-table rule that repeated title rows are not filled.
-        let tracks = grid_tracks(table, true).filter(|tracks| tracks.headings == 0).ok_or(UnsupportedContent)?;
-        rendered_grid_frame(&self.core, address, table, &tracks)?;
+        // Fills keep the flat-table rule that repeated title rows are not filled. A new table
+        // made by the editor is read through its drawn rows, and the fill leaves its sizes alone.
+        drawn_grid_tracks(&self.core, address).filter(|tracks| tracks.headings == 0).ok_or(UnsupportedContent)?;
         let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
         complete_grid_page(&self.core, address, table.row_count, table.col_count, &coordinates)?
             .ok_or(UnsupportedContent)
@@ -48,7 +48,7 @@ impl EngineDocument {
     ) -> Result<usize, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
         let count = self.core.page_count();
-        let tracks = body_table(&self.core, address).and_then(|table| grid_tracks(table, true));
+        let tracks = drawn_grid_tracks(&self.core, address);
         self.apply_table_fill_checked(address, plan, |core| {
             let table = body_table(core, address).ok_or(UnsupportedContent)?;
             // For a flat table these are the row-major coordinates of every cell.
@@ -58,12 +58,9 @@ impl EngineDocument {
             {
                 return Err(UnsupportedContent);
             }
-            // A merged table keeps its stored tracks and the rendered cells stay on them.
-            if let Some(tracks) = &tracks {
-                if grid_tracks(table, true).as_ref() != Some(tracks) {
-                    return Err(UnsupportedContent);
-                }
-                rendered_grid_frame(core, address, table, tracks)?;
+            // A merged table keeps its drawn tracks, stored or settled, and its cells stay on them.
+            if tracks.is_some() && drawn_grid_tracks(core, address) != tracks {
+                return Err(UnsupportedContent);
             }
             Ok(())
         })

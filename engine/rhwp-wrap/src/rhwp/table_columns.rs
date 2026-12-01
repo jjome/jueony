@@ -512,7 +512,10 @@ fn has_disjoint_column_grid(table: &Table, columns: u16) -> bool {
 }
 
 fn reseal_hwp_width(table: &mut Table, before: &Table, width: u32) -> bool {
-    let old_seal = Some(record_digest(&before.common));
+    // A table made in this session has no sealed header yet. Its raw header is written as is,
+    // so it only has to follow the new width and stays unsealed.
+    let sealed = before.raw_ctrl_seal.is_some();
+    let old_seal = sealed.then(|| record_digest(&before.common));
     let mut expected_raw = before.raw_ctrl_data.clone();
     let Some(raw_width) = expected_raw.get_mut(RAW_WIDTH) else { return false };
     if raw_width != before.common.width.to_le_bytes()
@@ -527,7 +530,7 @@ fn reseal_hwp_width(table: &mut Table, before: &Table, width: u32) -> bool {
     if table.raw_ctrl_data != expected_raw || record_digest(&table.common) != new_seal {
         return false;
     }
-    table.raw_ctrl_seal = Some(new_seal);
+    table.raw_ctrl_seal = sealed.then_some(new_seal);
     true
 }
 

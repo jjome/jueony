@@ -242,3 +242,38 @@
 - **원인**: 앱 계층의 사전 검사가 아니라 시험 시료였다. 앱 경로(`jueony` → `host` → `editing` → 어댑터)는 래퍼 결과를 그대로 돌려준다. 편집기로 만든 표는 셀 높이를 안 여백만큼(`pad`) 저장하고, 표 높이는 행마다 1000 HWPUNIT을 더 잡는다(`(pad + 1000) × 행 수`). 여러 행 표에서 `set_table_cell_size`로 행 높이를 바꿔도 엔진(`apply_cell_resize_updates`)은 이 여분을 보존한다. 그리는 쪽(`fit_row_heights_to_common_height`)은 그 여분을 마지막 행에 더한다. 그래서 저장된 행 높이 합과 표 높이가 다르다. 병합 격자 계약(`grid_tracks`)은 이를 크기가 모호한 표로 보고 거절한다. 래퍼 시험은 모델에서 표 높이를 행 합으로 직접 맞추므로 통과했다.
 - **수정**: 공용 시료 도우미 `tests/support/merged_grid_fixture.rs::exact_row_heights`를 더했다. 기존 `cell_subdivision_fixture.rs`처럼 저장한 HWPX의 `section0.xml`을 고친다. 행 높이 2400·2600·2800과 병합 셀의 합, 그리고 표 높이를 그 합(7800)으로 적는다. 한글 파일처럼 저장 높이가 그려진 높이와 같게 된다. 두 시험 파일은 이 HWPX를 다시 열어 두 형식으로 저장한 것을 입력으로 쓴다. 단계마다 `unwrap`에 형식과 단계 이름을 남겼다(예: `Hwp insert row 2 under the title`).
 - **남은 것(제품)**: 편집기에서 새로 만든 표는 병합 표 행·열 편집과 격자 채우기에서 지금도 거절된다. 표 높이 여분을 행에 확정하는 별도 변경이 필요하다. 한글에서 만든 표는 해당하지 않는다. 시료의 HWP 입력은 HWPX에서 변환한 저장본이다. 그 경로의 실제 통과 여부는 통합 담당 실행으로 확인해야 한다.
+
+## 6차 작업: 편집기에서 새로 만든 병합 표의 행·열 편집과 채우기
+
+7차 수정에서 남긴 제품 빈틈을 메웠다. 새 문서에서 표를 만들고 제목을 병합한 뒤 바로 행·열을 넣고 빼거나 채우기를 쓰는 기본 흐름이다.
+
+### 무엇이 막았나
+
+- 새 표는 셀 높이로 안 여백만 저장하고, 줄 높이는 표 높이에 따로 둔다(`(pad + 1000) × 행 수`). 그리는 쪽은 이 표 높이로 행을 늘린다. 저장된 행 높이가 그려진 행을 말하지 않아 병합 격자 계약(`grid_tracks`·`rendered_grid_frame`)이 거절했다.
+- 저장하지 않은 새 문서는 `opened_format`이 없어서 병합 격자 편집이 시작부터 거절됐다.
+- 새 표의 HWP 머리(`raw_ctrl_data`)는 아직 봉인(`raw_ctrl_seal`)이 없다. 열 편집의 `reseal_hwp_width`는 봉인을 요구했다.
+
+### 바꾼 것 (`875ba9c3e`)
+
+- **그려진 행 확정** (`table_rows/span_grid.rs::settled_rows`·`with_settled_rows`): 병합 표의 저장 행이 그려진 행과 다를 때만 동작한다. 행마다 병합되지 않은 셀이 그려진 높이를 HWPUNIT으로 읽는다. 행 안의 값이 모두 같아야 하고, 내용이 정한 소수 높이는 아래 정수로 둔다. 그 값을 셀 높이로, 합을 표 높이로 저장한다. 봉인된 HWP 머리는 새 높이로 다시 봉인한다. 저장 뒤 첫 쪽 배치(`layout`)가 이전과 완전히 같아야 한다.
+- **한 Undo 단위**: `edit_span_grid`는 행 확정과 행·열 편집을 한 스냅샷 안에서 한다. 어느 단계든 실패하면 문서 전체와 HWPX ID 결속을 되돌린다. 앱의 `record_change`는 엔진 호출 하나를 한 기록으로 남기므로 Undo 한 번에 둘 다 돌아간다.
+- **채우기**: 채우기는 글자만 쓰므로 크기를 바꾸지 않는다. `fill_grid_page`와 `apply_table_grid_fill`은 그려진 행으로 읽은 격자(`drawn_grid_tracks`)를 쓴다. 채운 뒤에도 같은 격자로 그려져야 한다. 미리보기도 문서를 바꾸지 않고 같은 판정을 쓴다.
+- **새 문서의 증명 형식** (`span_grid_format`): 저장하지 않은 새 문서는 빈 HWP 서식에서 만들어지므로 HWP 같은 형식 저장·재열기로 편집을 증명한다.
+- **봉인 없는 HWP 머리**: `reseal_hwp_width`는 봉인이 없는 새 표의 머리를 새 너비로만 맞추고 봉인 없이 둔다. 직렬화기는 봉인이 없으면 raw 머리를 그대로 쓴다. 열린 HWP의 봉인 규칙은 같다.
+
+### 시험 (`da8f8ccdf`)
+
+시료는 제품 명령만으로 만든다(`insert_table_with_width`, `replace_cell_text`, `merge_table_cells`·`edit_table_span`). 크기를 손대지 않는다. 앱 시험은 병합 제목, 삽입 위치, 채울 사각형을 제품의 쪽 배치(`merged_cells`, `table_cells`)에서 고른다.
+
+| 표적 | 확인 |
+|---|---|
+| 래퍼 `tests/new_merged_table.rs::n007_new_document_merged_table_takes_row_and_column_edits_in_one_step` | 행 확정 뒤 거절된 편집이 확정까지 되돌림, 저장 전 새 문서의 행·열 삽입, 두 형식 재열기, 역삭제 뒤 처음 배치와 같음 |
+| 래퍼 `n007_saved_new_table_takes_merged_row_edits_after_reopening_in_both_formats` | 저장한 새 표를 두 형식으로 다시 열어 행 삽입·삭제, HWP 열 삽입. 변환 HWPX의 열 삽입은 거절·바이트 유지 |
+| 래퍼 `n010_new_document_merged_table_fills_through_its_drawn_rows` | 날짜·정수 격자 채우기, 셀 배치 유지, 두 형식 재열기 |
+| 편집기 `tests/native_new_merged_table.rs` 두 건 | 앱 API로 같은 흐름. Undo 한 번이 행 확정과 삽입을 함께 되돌림, 채우기도 한 번의 Undo |
+
+### 남은 것
+
+- **변환 HWPX의 병합 열 편집**: 새 문서를 HWPX로 저장해 다시 연 파일은 HWP5 출처 표시가 있다. 이 파일의 병합 열 편집은 지금도 거절된다. 저장하지 않은 새 문서에서는 열 편집이 되고, 그 결과를 HWPX로 저장할 수 있다. 행 편집과 채우기는 다시 연 HWPX에서도 된다. 변환 HWPX의 열 편집을 열려면 변환본 저장 경로에 ID 보존을 더하는 엔진 패치가 필요하다.
+- **실행 확인**: 이 세션은 빌드·시험을 돌리지 않았다. 저장하지 않은 새 문서를 HWP로 증명하는 경로(HWP 저장·재열기 비교)와 행 확정의 배치 동일성 판정은 통합 담당 실행이 처음이다.
+- 한글 2024 대조: **외부 환경 필요**.

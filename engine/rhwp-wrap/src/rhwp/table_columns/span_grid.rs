@@ -211,7 +211,7 @@ impl EngineDocument {
     pub(in crate::rhwp) fn insert_span_grid_column(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
-        if self.opened_format == Some(DocumentFormat::Hwpx) {
+        if self.span_grid_format() == DocumentFormat::Hwpx {
             return self.edit_span_grid_hwpx_column(address, index, true, false);
         }
         self.edit_span_grid_hwp_column(address, index, true, false)
@@ -221,7 +221,7 @@ impl EngineDocument {
     pub(in crate::rhwp) fn delete_span_grid_column(
         &mut self, address: TableAddress, column: u16, empty_only: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
-        if self.opened_format == Some(DocumentFormat::Hwpx) {
+        if self.span_grid_format() == DocumentFormat::Hwpx {
             return self.edit_span_grid_hwpx_column(address, column, false, empty_only);
         }
         self.edit_span_grid_hwp_column(address, column, false, empty_only)
@@ -289,7 +289,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, insert: bool, empty_only: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, UnsupportedContent};
-        if self.opened_format != Some(DocumentFormat::Hwp) {
+        if self.span_grid_format() != DocumentFormat::Hwp {
             return Err(UnsupportedContent);
         }
         let plan = self.span_column_plan(address, index, insert, empty_only)?;

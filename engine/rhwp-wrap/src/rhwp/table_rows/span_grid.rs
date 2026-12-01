@@ -6,6 +6,7 @@
 //! result. The native result, the layout and the same-format readback must all
 //! match it, otherwise the document is restored.
 
+use ::rhwp::model::control::Control;
 use ::rhwp::model::raw_provenance::record_digest;
 use ::rhwp::model::table::{Cell, Table, TablePageBreak};
 use ::rhwp::DocumentCore;
@@ -16,7 +17,7 @@ use super::{
     can_preserve_table_header, reopen_hwp_table_geometry, same_table_origin_and_width, simple_table_anchor,
     table_metadata, title_bands, verify_hwpx_table_geometry, verify_split_page,
 };
-use crate::{DocumentFormat, EditDocumentError, Rect, SpanGridEdit, TableAddress};
+use crate::{DocumentFormat, EditDocumentError, PageRange, Rect, SpanGridEdit, TableAddress};
 
 /// Per-axis limits keep the readback bounded for large official forms.
 pub(in crate::rhwp) const MAX_ROWS: usize = 128;
@@ -162,6 +163,87 @@ pub(in crate::rhwp) fn rendered_grid_frame(
     Ok(frame)
 }
 
+// The pinned CommonObjAttr header stores the height after the width as a little-endian DWORD.
+const RAW_HEIGHT: std::ops::Range<usize> = 16..20;
+
+/// A table made by the editor stores only the cell padding as each row height and keeps the
+/// rest of every drawn row in the table height, which the renderer gives back to the rows.
+/// It is drawn on a clear grid, but its stored rows do not say which. The returned copy stores
+/// every drawn row height in its cells and their exact sum as the table height.
+/// `None` when the stored rows are already the drawn rows, when the table has no merged cell,
+/// or when the drawn rows are not one clear grid.
+pub(in crate::rhwp) fn settled_rows(core: &DocumentCore, address: TableAddress) -> Option<Table> {
+    let table = body_table(core, address)?;
+    if core.page_count() != 1
+        || grid_tracks(table, true).is_some_and(|tracks| rendered_grid_frame(core, address, table, &tracks).is_ok())
+    {
+        return None;
+    }
+    let (_, bands) = title_bands(core, address, table).ok()?;
+    if bands.len() != table.cells.len() {
+        return None;
+    }
+    // Render coordinates are DIPs, 96 per inch, and table sizes are HWP units, 7200 per inch.
+    let units_per_dip = 7200.0 / 96.0;
+    let mut heights = vec![None; usize::from(table.row_count)];
+    for (cell, bounds) in table.cells.iter().zip(&bands) {
+        if cell.row_span != 1 {
+            continue;
+        }
+        let units = bounds.height * units_per_dip;
+        let whole = units.round();
+        // A row drawn by its content can end between two units. The unit below leaves the
+        // content in charge, so the row is drawn exactly as before.
+        let stored = if (units - whole).abs() < 1e-6 { whole } else { units.floor() };
+        if !(1.0..=f64::from(i32::MAX)).contains(&stored) {
+            return None;
+        }
+        let stored = stored as u32;
+        let slot = heights.get_mut(usize::from(cell.row))?;
+        if slot.is_some_and(|height| height != stored) {
+            return None;
+        }
+        *slot = Some(stored);
+    }
+    let heights: Vec<u32> = heights.into_iter().collect::<Option<_>>()?;
+    let total = heights.iter().try_fold(0_u32, |sum, height| sum.checked_add(*height))?;
+    // An HWP header that still matches its sealed frame is resealed with the new height.
+    let sealed = table.raw_ctrl_seal.is_some();
+    if (sealed && table.raw_ctrl_seal != Some(record_digest(&table.common)))
+        || table.raw_ctrl_data.get(RAW_HEIGHT).is_some_and(|bytes| bytes != table.common.height.to_le_bytes())
+    {
+        return None;
+    }
+    let mut settled = table.clone();
+    for cell in &mut settled.cells {
+        let rows = usize::from(cell.row)..usize::from(cell.row) + usize::from(cell.row_span);
+        cell.height = heights.get(rows)?.iter().sum();
+    }
+    settled.common.height = total;
+    if let Some(bytes) = settled.raw_ctrl_data.get_mut(RAW_HEIGHT) {
+        bytes.copy_from_slice(&total.to_le_bytes());
+    }
+    if sealed {
+        settled.raw_ctrl_seal = Some(record_digest(&settled.common));
+    }
+    grid_tracks(&settled, true).is_some_and(|tracks| tracks.heights == heights).then_some(settled)
+}
+
+/// The tracks a merged table is drawn on: its stored tracks, or those of its settled rows.
+/// Fills only write text, so they read a new table through its drawn rows and leave its sizes alone.
+pub(in crate::rhwp) fn drawn_grid_tracks(core: &DocumentCore, address: TableAddress) -> Option<GridTracks> {
+    let table = body_table(core, address)?;
+    if let Some(tracks) = grid_tracks(table, true) {
+        if rendered_grid_frame(core, address, table, &tracks).is_ok() {
+            return Some(tracks);
+        }
+    }
+    let settled = settled_rows(core, address)?;
+    let tracks = grid_tracks(&settled, true)?;
+    rendered_grid_frame(core, address, &settled, &tracks).ok()?;
+    Some(tracks)
+}
+
 fn found_cell(table: &Table, row: u16, column: u16) -> Option<&Cell> {
     table.cell_index_at(row, column).and_then(|index| table.cells.get(index))
 }
@@ -264,12 +346,17 @@ fn verify_row_edit(
 }
 
 impl EngineDocument {
+    /// The format whose same-format save proves a merged-grid edit. A new document is made from
+    /// the blank HWP template, so HWP proves its edits until it is opened from a saved file.
+    pub(in crate::rhwp) fn span_grid_format(&self) -> DocumentFormat {
+        self.opened_format.unwrap_or(DocumentFormat::Hwp)
+    }
+
     fn span_grid_table(&self, address: TableAddress) -> Result<(&Table, GridTracks), EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let [section] = self.core.document().sections.as_slice() else { return Err(UnsupportedContent) };
-        if !matches!(self.opened_format, Some(DocumentFormat::Hwp | DocumentFormat::Hwpx))
-            || address.anchor.section != 0 || self.core.page_count() != 1
+        if address.anchor.section != 0 || self.core.page_count() != 1
             || !simple_table_anchor(&self.core, address)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
         {
@@ -279,24 +366,75 @@ impl EngineDocument {
         Ok((table, tracks))
     }
 
+    /// Runs `edit` after the drawn rows of a new merged table become its stored rows. The two
+    /// steps succeed together or the whole document is restored, so a caller records one undo unit.
+    pub(in crate::rhwp) fn with_settled_rows<Outcome>(
+        &mut self, address: TableAddress, edit: impl FnOnce(&mut Self) -> Result<Outcome, EditDocumentError>,
+    ) -> Result<Outcome, EditDocumentError> {
+        let Some(settled) = settled_rows(&self.core, address) else { return edit(self) };
+        self.prune_checkpoints();
+        let snapshot = self.core.save_snapshot_native();
+        let bound = self.bound_hwpx_column_ids.clone();
+        let result = self.store_settled_rows(address, &settled).and_then(|()| edit(self));
+        if result.is_err() {
+            self.bound_hwpx_column_ids = bound;
+            if self.core.restore_snapshot_native(snapshot).is_err() {
+                self.core.discard_snapshot_native(snapshot);
+                return Err(EditDocumentError::RecoveryFailed);
+            }
+        }
+        self.core.discard_snapshot_native(snapshot);
+        result
+    }
+
+    /// Stores the settled rows. The page must be drawn exactly as before.
+    fn store_settled_rows(&mut self, address: TableAddress, settled: &Table) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let before = self.layout(PageRange(0..1)).map_err(|_| UnsupportedContent)?;
+        let anchor = address.anchor;
+        let section = self.core.document_mut().sections.get_mut(anchor.section).ok_or(EditFailed)?;
+        section.raw_stream = None;
+        let control = section.paragraphs.get_mut(anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control)).ok_or(EditFailed)?;
+        let Control::Table(table) = control else { return Err(EditFailed) };
+        if table.cells.len() != settled.cells.len() {
+            return Err(EditFailed);
+        }
+        for (cell, height) in table.cells.iter_mut().zip(settled.cells.iter().map(|cell| cell.height)) {
+            cell.height = height;
+        }
+        table.common.height = settled.common.height;
+        table.raw_ctrl_data.clone_from(&settled.raw_ctrl_data);
+        table.raw_ctrl_seal = settled.raw_ctrl_seal;
+        if record_digest(&**table) != record_digest(settled) {
+            return Err(EditFailed);
+        }
+        self.core.remeasure_resized_table_native(anchor.section, anchor.paragraph, address.control)
+            .map_err(|_| EditFailed)?;
+        if self.layout(PageRange(0..1)).map_err(|_| UnsupportedContent)? != before {
+            return Err(UnsupportedContent);
+        }
+        Ok(())
+    }
+
     pub(crate) fn edit_span_grid(
         &mut self, address: TableAddress, edit: SpanGridEdit,
     ) -> Result<(u16, u16), EditDocumentError> {
-        match edit {
-            SpanGridEdit::InsertRow { index } => self.insert_span_grid_row(address, index),
-            SpanGridEdit::DeleteRow { row, empty_only } => self.delete_span_grid_row(address, row, empty_only),
-            SpanGridEdit::InsertColumn { index } => self.insert_span_grid_column(address, index),
+        self.with_settled_rows(address, |document| match edit {
+            SpanGridEdit::InsertRow { index } => document.insert_span_grid_row(address, index),
+            SpanGridEdit::DeleteRow { row, empty_only } => document.delete_span_grid_row(address, row, empty_only),
+            SpanGridEdit::InsertColumn { index } => document.insert_span_grid_column(address, index),
             SpanGridEdit::DeleteColumn { column, empty_only } => {
-                self.delete_span_grid_column(address, column, empty_only)
+                document.delete_span_grid_column(address, column, empty_only)
             }
-        }
+        })
     }
 
     /// Inserts a blank row that becomes row `index`. The row count appends a row.
     /// The new row takes the height of the row it displaces, or of the last row when appending.
     fn insert_span_grid_row(&mut self, address: TableAddress, index: u16) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let format = self.span_grid_format();
         let (table, tracks) = self.span_grid_table(address)?;
         if index > table.row_count {
             return Err(InvalidRange);
@@ -335,7 +473,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, empty_only: bool,
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let format = self.span_grid_format();
         let (table, tracks) = self.span_grid_table(address)?;
         if index >= table.row_count || (empty_only && index + 1 >= table.row_count) {
             return Err(InvalidRange);

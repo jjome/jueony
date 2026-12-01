@@ -1053,3 +1053,71 @@ fn g062_pasted_weights_and_paragraph_style_survive_two_file_reopens_in_both_form
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
 }
+
+/// G063: a page whose body holds an embedded PNG, appended to another file of the same paper,
+/// reads back from the saved file with the same picture bytes and size after its unchanged
+/// pages, keeps them through a second save and reopen, and leaves both input files alone.
+#[cfg(windows)]
+#[test]
+fn g063_png_page_keeps_its_picture_asset_through_two_file_reopens_in_both_formats() {
+    use jueony_editor_native::PageLength;
+
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+    }
+    let mut input = fixture("앞쪽그림본문뒤쪽", &["앞쪽".len(), "그림본문".len()]);
+    input.insert_inline_png(
+        rhwp_wrap::TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: "그림본문".len() },
+        rhwp_wrap::PageLength(1800), rhwp_wrap::PageLength(1200), &png_bytes,
+    ).unwrap();
+    let target_fixture = fixture("별도앞별도중별도끝", &["별도앞".len(), "별도중".len()]);
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: "별도끝".len() };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let source_path = scratch.path().join(format!("g063-source.{extension}"));
+        let target_path = scratch.path().join(format!("g063-target.{extension}"));
+        let source_bytes = input.encode(wire).unwrap();
+        let target_bytes = target_fixture.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let destination = editor.open_file(target_path.clone()).unwrap();
+        let destination_before = editor.encode_document(destination, format).unwrap();
+        let target_layout = editor.page_layout(destination, 0..3).unwrap();
+        let owner = editor.page_layout(source, 1..2).unwrap().pages[0].pictures[0].owner.unwrap();
+
+        let approval = editor.preview_png_body_page_transfer(source, 1, owner, destination, at).unwrap();
+        let applied = editor.append_png_body_page_transfer(approval).unwrap();
+        assert_eq!(applied.version.revision, destination.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g063-appended.{extension}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let output = scratch.path().join(format!("g063-resaved.{extension}"));
+        editor.save_new_file(reopened, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        for (current, label) in [(reopened, "reopened"), (again, "saved again")] {
+            let pages = editor.page_layout(current, 0..4).unwrap();
+            assert_eq!(pages.total_pages, 4, "{format:?} {label}");
+            assert_eq!(pages.pages[..3], target_layout.pages, "{format:?} {label}: the destination pages are unchanged");
+            assert_eq!(pages.pages[3].pictures.len(), 1, "{format:?} {label}");
+            let picture = &pages.pages[3].pictures[0];
+            assert_eq!(picture.png, png_bytes, "{format:?} {label}: the embedded PNG bytes");
+            let copied = picture.owner.unwrap();
+            assert_eq!(editor.inline_png_size(current, copied), Ok((PageLength(1800), PageLength(1200))), "{format:?} {label}");
+            assert_eq!(editor.paragraph(current, Paragraph { section: 0, index: 3 }), Ok("그림본문"), "{format:?} {label}");
+        }
+        let restored = editor.undo(applied.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), destination_before, "{format:?}");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes, "{format:?}: the source file is untouched");
+        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
+    }
+}

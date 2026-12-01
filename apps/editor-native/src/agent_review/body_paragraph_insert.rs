@@ -337,8 +337,14 @@ mod tests {
                 let scope = target(START.len());
                 let prepare = |editor: &Jueony| BodyParagraphInsertReview::prepare(editor, base, scope, parts, format).unwrap();
                 let review = prepare(&editor);
-                assert!(review.comparison().before.ends_with(TEXT));
-                assert!(review.comparison().after.ends_with(&expected[1..expected.len() - 1].join("\n")));
+                // The approval text counts the target paragraphs and numbers each one (bf14fdecf).
+                let inserted = &expected[1..expected.len() - 1];
+                let shown = inserted.iter().enumerate()
+                    .map(|(offset, text)| format!("문단 {}: {text}", offset + 2)).collect::<Vec<_>>().join("\n");
+                assert!(review.comparison().before.ends_with(&format!("대상 문단 수: 1\n문단 2: {TEXT}")));
+                assert!(review.comparison().after.ends_with(&format!("대상 문단 수: {}\n{shown}", inserted.len())));
+                // The split paragraph changes and every following one is added.
+                assert_eq!(review.structure_units().len(), inserted.len());
                 drop(review);
                 assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
                 assert_eq!(editor.encode_document(base, format).unwrap(), baseline);

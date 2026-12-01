@@ -381,3 +381,28 @@ G035에서 확인한 것:
 - G035 두 번째 시험의 `header_footer_for_edit`는 화면에 보이는 쪽을 읽는다. 적용 뒤에도 2쪽(인덱스 1)이 보인다는 전제다.
 - G035 초안은 HWP 0구역 0문단의 바이트 0에 "복구 "를 넣는다. 이 문단에는 구역 정의 제어가 있다. 저장한 본문이 "복구 "로 시작한다는 단언은 `paragraph()`가 제어 문자를 뺀다는 성질에 기댄다.
 - G068: 되돌린 뒤 `page() == Some(&page)`는 쪽 내용끼리 비교한다(`DocumentPage`에는 버전이 없음). 다시 그린 쪽이 처음과 같다는 전제다.
+
+## A027 빈 구역 삭제 — 다른 구역의 그림 허용 (통합 `9df6b541c`)
+
+nr12-table-ops의 교차 검토(`7d455a52b`)가 찾은 제한을 고쳤다. 엔진의 빈 구역 삭제 계획(`get_empty_section_removal_plan_native`, `engine/patches/zzzzzzzz-empty-section-remove.patch`)은 문서의 모든 구역에서 구역·단 정의가 아닌 조판 부호를 보면 `supported: false`를 낸다. 그래서 앞 구역에 PNG만 있어도 빈 구역을 지우지 못했다. 엔진 패치와 pinned-rhwp는 건드리지 않았다.
+
+- `42860f9dc` 래퍼 `rhwp/section_remove.rs`
+  - 엔진 계획이 받으면 예전처럼 엔진 경로(토큰 → `remove_empty_section_native`)를 쓴다.
+  - 엔진 계획이 `supported: false`를 내면 래퍼가 계획의 다른 조건을 그대로 다시 본다(`only_other_section_pictures_block_the_plan`). HWP3 계보가 아니고, 5,000문단·10만 자 이내이며, 모든 구역이 가로쓰기 한 단이다. 바탕쪽·줄 번호·메모·홀짝 시작·원시 확장도 없어야 한다. 문단에는 필드·범위 태그·제목 표시가 없어야 한다. 구역·단 정의 말고 허용하는 조판 부호는 **지울 구역 밖의 그림**뿐이고, 그런 그림이 하나 이상 있어야 한다.
+  - 지울 구역이 한 쪽인지도 본다(`removed_section_is_one_page`). 다음 구역이 바로 다음 쪽에서 시작하거나, 마지막 구역이면 마지막 쪽이어야 한다.
+  - 이 조건을 모두 만족하면 모델 사본에서 엔진과 같은 변경을 한다. 구역을 빼고, 구역 수를 고치고, `raw_data`를 지우고, `raw_stream_dirty`를 켜고, 도착 캐럿을 찍은 뒤 `set_document`로 넣는다.
+  - 결과 확인은 엔진 경로와 같은 검사를 쓴다. 남은 구역의 모델·원시 스트림·봉인이 같아야 하고, 쪽 수는 정확히 1 줄어야 하며, 자원 상태가 같아야 한다. 실패하면 `atomic_edit`이 되돌린다.
+  - 지울 구역 자체는 예전과 같이 `supports_plain_body_edit`로 구역·단 정의 말고는 아무 조판 부호도 받지 않는다.
+- `21d3544f5` 래퍼 시험(`section_remove.rs`의 `tests`), 두 형식:
+  - `a027_empty_section_between_png_sections_is_removed_and_reopens_with_the_same_pictures_and_layout`: 앞·뒤 구역에 PNG가 있을 때 빈 구역을 지운다. 지운 문서와 저장·재열기한 문서 모두 앞 쪽이 그대로이고, 뒤 쪽은 쪽 번호와 그림 주소의 구역만 하나 당겨진 채 같다. 남은 두 구역의 글자·용지·PNG 바이트도 같다.
+  - `a027_empty_section_holding_a_picture_or_beside_a_table_is_refused_in_both_formats`: 지울 구역 안의 그림, 다른 구역의 표는 여전히 거절되고 바이트가 그대로다.
+- `0e3b56b03` 편집기 `tests/nr13_acceptance.rs`의 A027: `12c16ffb0` 전의 기대(앞 구역 PNG는 삭제를 막지 않고, 재열기 뒤에도 남는다)로 되돌렸다. 앞 쪽 그림 위치 비교를 더했다. 앞 구역 그림 거절 시험은 **지울 구역 안의 PNG** 거절 시험으로 바꿨다.
+
+함수 서명 변경은 없다(`empty_section_token`은 비공개이고, 돌려주는 값에 `Removal`을 담는다). let chain은 쓰지 않았다. 빌드·시험은 돌리지 않았다.
+
+첫 실행에서 볼 것:
+
+- `set_document`는 `canvas_metrics`·`nested_tac_spacing`을 비우고 그림 캐시 세대를 올린다. 다른 래퍼 편집(머리말 정렬, 글자 모양 연결 등)도 같은 방식을 쓰지만, 이 경로에서 편집 직후 배치가 엔진 경로와 같은지는 래퍼 시험의 "edited" 비교로 처음 확인된다.
+- 남은 구역의 `section_model_digest` 비교는 재조판으로 바뀌지 않는다는 엔진 경로의 성질에 기댄다. 그림 문단에서도 같은지 확인이 필요하다.
+- HWP에서 PNG가 든 문서를 저장·재열기한 뒤 `doc_info_can_rebuild`가 받는지. 받지 않으면 래퍼 검사 앞단에서 거절된다.
+- 편집기 A027의 거절 문서는 빈 문단(바이트 0)에 `insert_inline_png`로 PNG를 넣는다. 빈 문단은 `character_shapes` 조건(글자 0개 = 오프셋 0개)을 만족하므로 받을 것으로 본다.

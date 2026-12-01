@@ -202,3 +202,58 @@ fn a012_basic_numbering_creation_reopens_undoes_once_and_refuses_invalid_plans_i
             Ok(Some(ParagraphNumbering { definition_id: nested_id, level: 2 })), "{format:?} deeper level reopened");
     }
 }
+
+/// A013: a stored basic numbering cloned into a separate definition and applied in one edit. The
+/// source definition and its paragraph stay as they are, the copy survives a reopen on its own,
+/// and one Undo removes it.
+#[test]
+fn a013_basic_numbering_clone_is_a_separate_definition_with_one_undo_in_both_formats() {
+    let target = Paragraph { index: 1, ..BODY };
+    let plan = BasicNumbering { pattern: BasicNumberingPattern::Parenthesized, level: 0, start: 23 };
+    for format in FORMATS {
+        let mut editor = open();
+        let text = written(&mut editor, "원본대상");
+        let split = editor.split_paragraph(text, TextPosition { paragraph: BODY, byte: "원본".len() }).unwrap().version;
+        let (seeded, source) = editor.create_basic_numbering(split, BODY, plan).unwrap();
+        let opened = reopen(&mut editor, seeded, format);
+        let choices = editor.cloneable_basic_numberings(opened).unwrap();
+        assert!(choices.contains(&source), "{format:?}: {choices:?}");
+        let count = editor.paragraph_numbering_definition_count(opened).unwrap();
+        let before = editor.encode_document(opened, format).unwrap();
+
+        assert_eq!(editor.clone_basic_numbering(opened, target, 0, 0), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.clone_basic_numbering(opened, target, count + 1, 0), Err(DocumentError::InvalidRange),
+            "{format:?}: a definition that does not exist");
+        assert_eq!(editor.clone_basic_numbering(opened, target, source, 7), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.clone_basic_numbering(opened, BODY, source, 0), Err(DocumentError::Unsupported),
+            "{format:?}: an already numbered paragraph");
+        assert_eq!(editor.encode_document(opened, format).unwrap(), before, "{format:?}");
+
+        let (cloned, id) = editor.clone_basic_numbering(opened, target, source, 0).unwrap();
+        assert_eq!(id, count + 1, "{format:?}: the copy is appended");
+        assert_eq!(editor.clone_basic_numbering(opened, target, source, 0), Err(DocumentError::StaleVersion), "{format:?}");
+        let copy = Some(ParagraphNumbering { definition_id: id, level: 0 });
+        let original = Some(ParagraphNumbering { definition_id: source, level: 0 });
+        assert_eq!(editor.paragraph_numbering(cloned, target), Ok(copy), "{format:?}");
+        assert_eq!(editor.paragraph_numbering(cloned, BODY), Ok(original), "{format:?}: the source paragraph keeps its definition");
+        let cloned_bytes = editor.encode_document(cloned, format).unwrap();
+
+        let reopened = reopen(&mut editor, cloned, format);
+        assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(count + 1), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering(reopened, target), Ok(copy), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering(reopened, BODY), Ok(original), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("원본"), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, target), Ok("대상"), "{format:?} reopened");
+        // The copy is independent: clearing it leaves the source paragraph and both definitions.
+        let cleared = editor.set_paragraph_numbering(reopened, target, None).unwrap();
+        assert_eq!(editor.paragraph_numbering(cleared, BODY), Ok(original), "{format:?}");
+        assert_eq!(editor.paragraph_numbering_definition_count(cleared), Ok(count + 1), "{format:?}");
+
+        let undone = editor.undo(cloned).unwrap();
+        assert_eq!(editor.paragraph_numbering(undone, target), Ok(None), "{format:?} Undo");
+        assert_eq!(editor.paragraph_numbering_definition_count(undone), Ok(count), "{format:?} Undo");
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before, "{format:?}: one Undo removes the copy");
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), cloned_bytes, "{format:?} Redo");
+    }
+}

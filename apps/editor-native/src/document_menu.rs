@@ -593,10 +593,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
-        (MenuCommand::InsertColumnBreak, w!("단 나누기\tCtrl+Shift+Enter")),
-        (MenuCommand::InsertMultiColumnBreak, w!("다단 설정 나누기…\tCtrl+Alt+Enter")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
+        // 쪽 나누기·구역 나누기·이전 구역과 합치기는 붙어 있어야 한다(구역 합치기 Win32 시험).
+        (MenuCommand::InsertColumnBreak, w!("단 나누기\tCtrl+Shift+Enter")),
+        (MenuCommand::InsertMultiColumnBreak, w!("다단 설정 나누기…\tCtrl+Alt+Enter")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
         (MenuCommand::RemoveBodyPage, w!("현재 본문 쪽 삭제...")),
         (MenuCommand::HideBodyPage, w!("현재 쪽 감추기 설정…")),

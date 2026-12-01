@@ -2415,3 +2415,140 @@ mod original_preview_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod g009_drop_tests {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+    use windows::Win32::{
+        Foundation::{GlobalFree, HGLOBAL},
+        System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        UI::{Shell::DROPFILES, WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}},
+    };
+
+    const REFUSED: &str = "HWP, HWPX, TXT, MD 파일 한 개를 놓거나 붙여넣으세요.";
+
+    /// The shell file list that a drop or a file paste hands to the selection window.
+    fn file_list(paths: &[PathBuf]) -> HGLOBAL {
+        let wide: Vec<u16> = paths.iter()
+            .flat_map(|path| path.as_os_str().encode_wide().chain([0])).chain([0]).collect();
+        let header = size_of::<DROPFILES>();
+        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, header + wide.len() * size_of::<u16>()) }.unwrap();
+        unsafe {
+            let buffer = GlobalLock(memory).cast::<u8>();
+            assert!(!buffer.is_null());
+            buffer.cast::<DROPFILES>().write(DROPFILES {
+                pFiles: header as u32, fWide: windows::core::BOOL(1), ..Default::default()
+            });
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), buffer.add(header).cast(), wide.len());
+            let _ = GlobalUnlock(memory);
+        }
+        memory
+    }
+
+    fn dropped(paths: &[PathBuf]) -> Option<PathBuf> {
+        let memory = file_list(paths);
+        let path = single_drop_file(HDROP(memory.0));
+        let _ = unsafe { GlobalFree(Some(memory)) };
+        path
+    }
+
+    fn status(window: HWND) -> String {
+        let status = control(window, STATUS).unwrap();
+        let mut units = vec![0; unsafe { GetWindowTextLengthW(status) } as usize + 1];
+        let read = unsafe { GetWindowTextW(status, &mut units) } as usize;
+        String::from_utf16(&units[..read]).unwrap()
+    }
+
+    fn browser(store: &WorkspaceStore, workspace: WorkspaceId, folder: FolderId, native_only: bool) -> Browser<'_> {
+        Browser {
+            store, workspace, roots: vec![folder], files: Vec::new(),
+            selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
+            selected_registered: RefCell::new(Vec::new()), pdf: false, native_only,
+            cursor: RefCell::new(None), selected: RefCell::new(None), attach: Cell::new(false),
+            supplied_file: RefCell::new(None),
+        }
+    }
+
+    #[test]
+    fn g009_a_drop_or_file_paste_gives_exactly_one_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = scratch.path().join("참고 자료 😀.hwpx");
+        let second = scratch.path().join("둘째.md");
+        assert_eq!(dropped(std::slice::from_ref(&first)), Some(first.clone()));
+        assert_eq!(dropped(&[first, second]), None, "several files are refused, not narrowed to one");
+        assert_eq!(dropped(&[]), None);
+    }
+
+    #[test]
+    fn g009_only_hwp_hwpx_txt_and_md_files_attach_without_a_folder() {
+        for name in ["a.hwp", "b.HWPX", "c.Txt", "d.md"] {
+            assert!(is_temporary_file(Path::new(name)), "{name}");
+        }
+        for name in ["e.pdf", "f.docx", "g.xlsx", "h", "i.md.bak", "j.hwp.lnk"] {
+            assert!(!is_temporary_file(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn g009_the_selection_window_takes_one_pasted_file_and_refuses_the_rest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::create_dir(&profile).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 임시 자료" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let valid = scratch.path().join("근거 😀.hwpx");
+
+        let state = DialogState::new(Stage::Browse(browser(&store, workspace, folder, false)));
+        let Stage::Browse(browser_state) = &state.stage else { unreachable!() };
+        let module = unsafe { GetModuleHandleW(None) }.unwrap();
+        let template = dialog_template("합성", 289, &BROWSER_CONTROLS);
+        let window = unsafe {
+            CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None,
+                Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
+        }.unwrap();
+        // The file paste button reads the file list the clipboard would hold.
+        let paste = |paths: &[PathBuf]| -> windows::core::Result<bool> {
+            browser_state.supplied_file.replace(None);
+            let memory = file_list(paths);
+            crate::clipboard::SYNTHETIC_FILE_CLIPBOARD.set(Some(HDROP(memory.0)));
+            let taken = browser_state.handle(window, PASTE_FILE, 0);
+            let unused = crate::clipboard::SYNTHETIC_FILE_CLIPBOARD.take();
+            let _ = unsafe { GlobalFree(Some(memory)) };
+            assert!(unused.is_none(), "the paste read the file list");
+            taken
+        };
+        let result = (|| -> windows::core::Result<()> {
+            set_text(window, STATUS, "")?;
+            assert!(paste(std::slice::from_ref(&valid))?);
+            assert_eq!(browser_state.supplied_file.borrow().as_deref(), Some(valid.as_path()));
+            assert_eq!(status(window), "");
+            for refused in [
+                vec![valid.clone(), scratch.path().join("둘째.txt")],
+                vec![PathBuf::from("상대 경로.hwp")],
+                vec![scratch.path().join("근거.pdf")],
+                vec![scratch.path().join("근거.docx")],
+            ] {
+                set_text(window, STATUS, "")?;
+                assert!(!paste(&refused)?, "{refused:?}");
+                assert!(browser_state.supplied_file.borrow().is_none(), "{refused:?}");
+                assert_eq!(status(window), REFUSED, "{refused:?}");
+            }
+            Ok(())
+        })();
+        unsafe { DestroyWindow(window) }.unwrap();
+        result.unwrap();
+        drop(state);
+
+        // The window that opens linked originals only never takes a temporary file.
+        let native_only = browser(&store, workspace, folder, true);
+        assert!(!native_only.supply_file(HWND::default(), Some(valid)).unwrap());
+        assert!(native_only.supplied_file.borrow().is_none());
+    }
+}

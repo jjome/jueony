@@ -424,6 +424,40 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
 - `checked_path_pins_ancestors_against_rename_during_listing`
 - `reference_approval.rs`, `reference_native_worker.rs`, `reference_office_selection_tests.rs`, `file_dialog/workspace_save.rs`의 해당 단언
 
+## 8차: R04 남은 것 중 외부 환경 없이 할 수 있는 것
+
+`docs/native-rust-migration.csv`의 R04 행 완료 기준은 "정상·잘못된 입력의 호출·오류 번역과 엔진 타입 격리"다. 새 작업은 "rhwp-wrap 공개 계약을 사용하는 DocumentEngine 어댑터와 비공개 조립"이다. 통합 브랜치(`09f0e76b7`)를 합친 뒤 이 기준과 노트를 대조해, 외부 환경이 필요 없는 빈 곳을 구현했다. 빌드·시험은 실행하지 않았다.
+
+| 커밋 | 빈 곳 | 한 일 |
+| --- | --- | --- |
+| `5f2b8b947` | 레시피 확장(NR-23) 편집 서비스가 래퍼를 직접 불렀다. 래퍼 주소·위치·그림 형식을 만들고, 래퍼 오류를 번역하는 함수 두 개를 따로 두었다. `Jueony::inline_picture_pixels`도 래퍼를 직접 불렀다 | 새 어댑터 `adapters/recipe_engine_calls.rs`로 옮겼다. 사각형 오류는 공용 `edit_error`, 그림 오류는 공용 `picture_error`로 합쳤다(같은 대응). 형식·확장자·측정 오류 번역과 잘못된 입력 거절 시험 2건 |
+| `6a9802629` | 어댑터 번역 함수 대부분에 직접 시험이 없었다 | 래퍼 오류 18종의 모든 갈래를 대응표 시험으로 고정했다. 열기·인코딩 번역은 이름 있는 함수로 꺼냈고, 암호 보호 형식 어댑터의 같은 번역은 하나로 합쳤다. 계약으로 정상 바이트 재열기와 잘못된 입력 4가지를 확인한다. `engine_calls`의 PNG 쪽 옮기기·구역 경계 번역 시험 1건 |
+| `4677e1f89` | 격리가 다시 깨지는 것을 막을 장치가 없었다 | `tests/native_r04_engine_isolation.rs`: `src/adapters/` 밖 제품 코드가 `rhwp_wrap::`나 `use rhwp_wrap`를 쓰면 실패한다. 시험 파일과 `#[cfg(test)]` 항목은 제외한다. 훑기 규칙 자체의 시험 1건 |
+
+이제 R04가 덮는 것:
+- 제품 코드에서 래퍼 크레이트 이름은 `src/adapters/`에만 있고, 시험이 이를 지킨다. 남은 사용은 시험 파일과 시험 모듈의 시료 생성뿐이다.
+- 공개 API가 내보내는 어댑터 타입은 불투명 조각 두 개(`PlainTableFragment`, `PlainRectangleFragment`)뿐이다. `Any`나 엔진 핸들은 노출하지 않는다.
+- 어댑터의 모든 오류 번역과, 계약의 정상·잘못된 입력 처리가 시험으로 고정됐다.
+
+시험(실행 안 함):
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --test native_r04_engine_isolation
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib adapters::tests adapters::recipe_engine_calls::tests adapters::engine_calls::tests
+```
+
+남은 것:
+- 편집 서비스 일부가 구체 어댑터에 묶여 있다.
+  - `impl Editing<RhwpWrap>` 블록: `editing.rs`, `character_style_*.rs`, `gallery_before_save.rs`, `recipe_extension_edits.rs`
+  - host·파사드 서명의 승인 근거 타입(`engine_calls::…`, `form_projection::…`)
+  - 래퍼 타입이 아니라 어댑터 타입이라 격리 기준은 지킨다. 다른 엔진으로 바꾸려면 이 블록들을 계약 트레이트로 올려야 한다.
+- 계약 메서드는 여전히 엔진 문서 핸들을 받는다. 문서 저장소를 계약 뒤로 숨기려면 `OpenDocument`와 이력 구조를 바꿔야 한다.
+- 어댑터가 래퍼의 `#[doc(hidden)]` 공개 함수 두 개를 제품 경로에서 쓴다.
+  - `a038_hwp_empty_tail`: 표 감사
+  - `encode_blank_story_review_copy`: 빈 이야기 검토 사본
+  - "공개 계약"만 쓰려면 래퍼 쪽에서 이 둘을 문서화된 계약으로 올리거나 대체해야 한다. 엔진 소관이라 손대지 않았다.
+- AI 46종 명령 유지, 수동 이력·개정, 대상·충돌·부분 실패 적합성은 Windows 실행 증거로 확인하는 항목이다. 이번에는 다시 돌리지 않았다.
+
 ## 못 끝낸 것
 
 R04:

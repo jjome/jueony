@@ -202,6 +202,8 @@ fn n021_page_number_prefix_native_dispatch_applies_once_in_both_formats() {
     on_worker_desktop("n021_page_number_prefix_native_dispatch_applies_once_in_both_formats", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -279,6 +281,8 @@ fn n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners() 
     on_worker_desktop("n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -294,7 +298,10 @@ fn n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners() 
                 for (message, key, modifiers, flags) in [
                     (WM_KEYDOWN, VK_ESCAPE.0, 0, 0),
                     (WM_KEYDOWN, VK_P.0, SHIFT, 0),
-                    (WM_SYSKEYDOWN, VK_P.0, ALT, 0),
+                    // Alt+P has opened native printing since 64b6563e7, and the prefix lets a
+                    // system key through after cancelling itself. Like Ctrl+P below, a repeated
+                    // Alt+P still cancels the prefix but never opens the modal print dialog.
+                    (WM_SYSKEYDOWN, VK_P.0, ALT, REPEAT),
                     // A repeated Print shortcut exercises prefix routing without opening a printer.
                     (WM_KEYDOWN, VK_P.0, CTRL, REPEAT),
                 ] {
@@ -380,6 +387,8 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
     on_worker_desktop("n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shortcut", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -464,6 +473,8 @@ fn n021_page_number_prefix_creates_first_number_in_blank_native_hwpx() {
         let path = scratch.path().join("unnumbered.hwpx");
         std::fs::write(&path, &original).unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();

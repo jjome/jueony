@@ -596,6 +596,11 @@ rhwp-wrap `rhwp::table_spans::tests`:
 ### G132 — 중첩 표 한 행 셀 병합·병합 셀 나누기 Agent
 
 - 빠졌던 부분: 수동 메뉴(병합·나누기)만 있고 Agent 경로가 없었다(PLANNED).
-- 새 메뉴 `ModelNestedSpanMerge = 1969` "OpenAI 중첩 표 한 행 셀 병합 제안…", `ModelNestedSpanSplit = 1970` "OpenAI 중첩 표 병합 셀 나누기 제안…" → `ModelCommand::NestedSpan(split)`. 수동 메뉴와 같은 선택(깊이 1 중첩 표의 한 행 블록 또는 병합 셀 캐럿)을 `Preview::prepare_agent_nested_span`이 봉인하고, 같은 형식 사본에서 병합·나누기 → 같은 편집의 재시도 거절 확인 → 저장·재열기 전체 쪽 배치 비교로 증명한다. 확인 창 뒤 엄격 도구 `merge_nested_table_cells`/`split_nested_table_cell` 고정 슬롯 0(`generate_nested_span`) → 검토 대기열 TableCell 단위 1개 → 승인 시 편집기·범위·판·형식·선택·편집·그려진 쪽·원본 파일 재확인 → 사본 증명 다시 → 원본 파일을 잡은 채 `edit_nested_table_span` 한 번(되돌리기 1회, 편집한 셀 선택 유지).
+- 새 메뉴 `ModelNestedSpanMerge = 1969` "OpenAI 중첩 표 한 행 셀 병합 제안…", `ModelNestedSpanSplit = 1980` "OpenAI 중첩 표 병합 셀 나누기 제안…"(1970–1979는 nr18 세션 대역이라 1980 사용) → `ModelCommand::NestedSpan(split)`. 수동 메뉴와 같은 선택(깊이 1 중첩 표의 한 행 블록 또는 병합 셀 캐럿)을 `Preview::prepare_agent_nested_span`이 봉인하고, 같은 형식 사본에서 병합·나누기 → 같은 편집의 재시도 거절 확인 → 저장·재열기 전체 쪽 배치 비교로 증명한다. 확인 창 뒤 엄격 도구 `merge_nested_table_cells`/`split_nested_table_cell` 고정 슬롯 0(`generate_nested_span`) → 검토 대기열 TableCell 단위 1개 → 승인 시 편집기·범위·판·형식·선택·편집·그려진 쪽·원본 파일 재확인 → 사본 증명 다시 → 원본 파일을 잡은 채 `edit_nested_table_span` 한 번(되돌리기 1회, 편집한 셀 선택 유지).
 - 저장된 쓰기 가능 HWP·HWPX 파일만 받는다(원본 보존 확인을 위해). 세로 병합·필드·복합 셀은 기존 엔진 범위 밖이라 그대로 거절된다.
 - 시험 `src/preview/nested_span_agent_test.rs`(g132-nested-span 시료, HWPX·HWP): `g132_agent_nested_merge_and_split_run_over_an_injected_port_in_both_formats`(다른 편집 거절, 다른 슬롯·추가 인자·깨진 응답 거절과 무변경, 구조 단위, 컨트롤러 적용·같은 형식 재열기 배치 일치·재시도 거절·Undo 바이트·원본 파일), `g132_agent_nested_span_rechecks_approval_and_keeps_the_source_in_both_formats`(다른 범위·다른 선택·다른 편집기·읽기 전용 원본·사본 저장 실패·낡은 두 번째 승인 거절).
+
+### 공통 남은 것
+
+- 네 항목 모두 빌드·시험을 실행하지 않았다. 새 Win32 메뉴(1967·1968·1969·1980)를 누르는 창 시험은 없고, 창 쪽 함수는 코드 읽기로만 확인했다.
+- 실제 OpenAI·로컬 모델 호출과 한글 2024 대조는 외부 환경 필요(12-01 결정대로 뒤로 미룸).

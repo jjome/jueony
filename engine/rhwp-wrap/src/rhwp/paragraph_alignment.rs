@@ -405,7 +405,8 @@ impl EngineDocument {
     pub(crate) fn set_body_paragraph_numbering(
         &mut self, target: BodyParagraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let before = self.body_paragraph_numbering(target)?;
+        // A015: a wrong definition or level is an invalid range whatever list the paragraph has,
+        // so the request is checked before the paragraph's current list is read.
         let (head, id, level) = match numbering {
             None => (HeadType::None, 0, 0),
             Some(value) if value.level <= 6 && value.definition_id != 0
@@ -413,6 +414,7 @@ impl EngineDocument {
                 (HeadType::Number, value.definition_id, value.level),
             Some(_) => return Err(EditDocumentError::InvalidRange),
         };
+        let before = self.body_paragraph_numbering(target)?;
         self.set_body_paragraph_list(target, head, id, level, before == numbering)
     }
 
@@ -545,7 +547,7 @@ impl EngineDocument {
     pub(crate) fn set_body_paragraph_bullet(
         &mut self, target: BodyParagraph, definition: Option<u16>,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let before = self.body_paragraph_bullet(target)?;
+        // A015: the bullet is checked before the paragraph's current list is read.
         let (head, id) = match definition {
             Some(id) => {
                 self.validate_basic_bullet(id)?;
@@ -553,6 +555,7 @@ impl EngineDocument {
             }
             None => (HeadType::None, 0),
         };
+        let before = self.body_paragraph_bullet(target)?;
         self.set_body_paragraph_list(target, head, id, 0, before == definition)
     }
 

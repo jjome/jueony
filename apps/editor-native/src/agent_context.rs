@@ -375,15 +375,23 @@ pub fn decode_action(reply: &str) -> Result<AgentAction, WireError> {
     if reply.len() > MAX_REPLY_BYTES {
         return Err(WireError::TooLarge);
     }
+    // A reply is exactly one JSON object. serde would also read the step from a positional array
+    // (`["unsupported", null, …]`), so the shape is checked before the fields.
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(reply) else {
+        return Err(WireError::Malformed);
+    };
+    // Reading the fields from the text, not from `object`, keeps duplicate keys refused.
     let wire: WireAction = match serde_json::from_str(reply) {
         Ok(wire) => wire,
         // G018: one well-formed object naming a step the protocol lacks is a foreign command,
         // whatever fields it carries. The run refuses it as unsupported, not as unreadable.
-        Err(_) => return Err(match serde_json::from_str::<serde_json::Map<String, Value>>(reply) {
-            Ok(object) if object.get("action").and_then(Value::as_str)
-                .is_some_and(|name| !PROTOCOL_ACTIONS.contains(&name)) => WireError::UnknownAction,
-            _ => WireError::Malformed,
-        }),
+        Err(_) => return Err(
+            if object.get("action").and_then(Value::as_str).is_some_and(|name| !PROTOCOL_ACTIONS.contains(&name)) {
+                WireError::UnknownAction
+            } else {
+                WireError::Malformed
+            },
+        ),
     };
     let WireAction { action, section, offset, paragraph, start, count, replacement, answer, edits } = wire;
     match (action.as_str(), section, offset, paragraph, start, count, replacement, answer, edits) {

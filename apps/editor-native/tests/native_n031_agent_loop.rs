@@ -961,6 +961,27 @@ fn n032_tool_failures_and_revision_races_stop_the_run_without_retry_or_change() 
     }
 }
 
+#[test]
+fn n031_agent_positional_array_replies_end_the_run_unread_and_unchanged_in_both_formats() {
+    // The same fields as a valid step, but as a positional array instead of one JSON object.
+    let read_array = Ok(json!(["read", null, null, FIRST, first_character(), TARGET.chars().count(), null, null, null]).to_string());
+    let unsupported_array = Ok(json!(["unsupported", null, null, null, null, null, null, "이유", null]).to_string());
+    for format in FORMATS {
+        for reply in [read_array.clone(), unsupported_array.clone()] {
+            let mut fixture = open_fixture(format);
+            let model = ScriptedModel::new([reply]);
+            let (run, reviews) = run_script(&mut fixture, RunLimits::DEFAULT, &model, true, &Cancellation::default());
+            // Not a read, and not a refusal either: the reply is unreadable and nothing ran.
+            assert_eq!((run.end(), reviews, model.unused()), (Some(RunEnd::InvalidResponse), 0, 0));
+            let record = run.record().unwrap();
+            assert!(record.is_consistent() && record.tools.is_empty() && record.read_characters == 0);
+            assert!(run.answer().is_none());
+            assert_unchanged(&mut fixture);
+        }
+        println!("{format:?}: positional array replies ended the run as invalid with nothing read or changed");
+    }
+}
+
 /// The data half of one turn's payload, after the fixed protocol text.
 fn turn_data(payload: &str) -> serde_json::Value {
     serde_json::from_str(payload.rsplit_once("\n\n").unwrap().1).unwrap()

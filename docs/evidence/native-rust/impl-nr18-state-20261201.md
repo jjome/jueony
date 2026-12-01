@@ -530,3 +530,20 @@
   - `g116_damaged_representative_fonts_are_set_aside_for_a_new_choice_and_a_newer_schema_is_kept`
   - 제품 보완: 지금까지 대표 글꼴 파일이 손상되면 저장도 영구히 실패했다. `ViewPreferencesStore::set_aside_damaged_representative_fonts`를 더했다. 손상 파일을 `representative-fonts.json.damaged-<16진>`으로 옮기고 바이트를 남기며, 새 판은 그대로 둔다. 글꼴 메뉴의 "대표 글꼴 저장"이 손상 파일일 때만 이를 거쳐 새 선택을 저장한다(`window_body_font.rs`).
 - 기존 시험 이름은 바꾸지 않았다(`reopens_independent_workspaces_threads_and_messages`, `corrupt_or_oversized_snapshots_are_rejected_without_resetting_state`, `representative_fonts_g116_conflicts_retry_and_document_history` 등이 같은 경로를 계속 덮는다).
+
+## 14차(A021·G035 Agent 연결)
+
+통합 `963dd78f1`을 합친 뒤 구현했다. 빌드·테스트는 실행하지 않았다.
+
+- **A021(`32de56347`).**
+  - 빠진 부분: 모델 제안(`model_job`)·로컬 검토(`agent_edit_controller`)·승인 재확인·한 번의 적용은 제품 코드에 이미 있었다. 그러나 OpenAI 빈 머리말·꼬리말 만들기 제안 메뉴 `ModelCreateHeader = 1865`·`ModelCreateFooter = 1866`이 `#[cfg(test)]`로만 존재했다. 메뉴 표 시험도 "게시하지 않음"을 단언했고, 루프백 시험은 내부 명령으로 우회했다.
+  - 구현: 두 ID를 제품 메뉴에 게시했다("OpenAI 빈 머리말/꼬리말 만들기 제안…", 로컬 검토 항목 바로 앞). 분기의 `#[cfg(test)]`를 뺐고, 메뉴 ID 표에 넣었으며, 단언을 "설치됨"으로 바꿨다. 루프백 시험 도우미가 이제 실제 `WM_COMMAND`로 들어간다(기존 `native_openai_a021_creates_empty_header_or_footer_both_formats`도 같은 경로). 공용 미응답 대화상자 감시를 `exercise_creation`에 붙였다.
+  - 새 시험:
+    - `a021_agent_creation_menu_items_are_installed_beside_the_local_review`(메뉴 표)
+    - `a021_agent_published_menu_proposes_reviews_and_applies_one_undoable_creation_both_formats`(루프백, `model-loopback-tests`)
+- **G035(`116687b6b`).**
+  - Agent 쪽 연결의 뜻: 복원한 미저장 초안이 대기 중이던 AI 편집을 되살리거나 거절하는 것. 제품 경로는 바꾸지 않았다. 적용 소비 시 문서·탭·리비전 재확인이 이미 이를 거절한다. 이를 시험으로 묶었다.
+  - `g035_agent_pending_apply_is_refused_after_a_restored_draft_replaces_the_tab`: 승인된 Agent 적용이 대기열에 있는 동안 미저장 초안이 같은 탭을 대체하면, 도착한 적용은 아무것도 바꾸지 않는다. 초안은 자기 미저장 편집과 미저장·미연결 상태를 유지하고 원본 파일은 그대로다. HWP·HWPX.
+  - `g035_agent_applied_edit_returns_from_its_draft_unsaved_and_without_history`: 적용된 Agent 편집이 자동 복구 초안에 담겨 새 창에서 미저장·미연결 문서로 돌아온다. 실행 취소 이력은 돌아오지 않고, 저장·재열기하면 만든 머리말이 있다. HWP·HWPX.
+  - 편집은 로컬 Agent 검토(빈 머리말 만들기)를 썼다. 공급자 제안과 같은 검토·승인·적용 경로다. 편집기 창 클래스는 한 번에 하나만 등록되므로 재시작은 첫 창을 닫은 뒤 새 창으로 대신했다.
+- 남은 것: 모델 요청이 진행 중(작업자 응답 전)일 때 초안이 탭을 대체하는 경우의 루프백 시험. 응답 도착 시 같은 재확인으로 거절될 것으로 보이나 이번에 시험으로 묶지 않았다.

@@ -25,12 +25,24 @@ pub(crate) struct CalculationTarget {
     version: DocumentVersion,
     page: u32,
     focus: CellFocus,
+    /// N009: the stored formula cell itself was selected; `focus` names it at byte 0.
+    formula_cell: bool,
 }
 
 impl CalculationTarget {
-    fn left_cell(&self) -> Option<CellParagraph> {
+    /// The stored sum this selection names: the selected stored formula cell itself, or the
+    /// cell immediately left of a cell caret.
+    fn sum_cell(&self) -> Option<CellParagraph> {
         let cell = self.focus.caret.paragraph;
+        if self.formula_cell {
+            return Some(cell);
+        }
         Some(CellParagraph { column: cell.column.checked_sub(1)?, ..cell })
+    }
+
+    /// Whether the stored formula cell itself, not a neighbouring cell, is selected.
+    pub(crate) fn is_stored_formula_cell(&self) -> bool {
+        self.formula_cell
     }
 }
 
@@ -151,7 +163,7 @@ impl Preview {
                 (cell, StoredSumPlan::UpdateHwpx(approval))
             }
             DocumentFormat::Hwp => {
-                let cell = target.left_cell().ok_or(AgentEditError::ProtectedRange)?;
+                let cell = target.sum_cell().ok_or(AgentEditError::ProtectedRange)?;
                 let binding = self.editor.verified_streaming_view_source(target.version).map_err(|_| AgentEditError::SourceChanged)?;
                 let approval = self.preview_hwp_sum_copy(&target).map_err(|_| AgentEditError::ProtectedRange)?;
                 (cell, StoredSumPlan::SaveHwpCopy { binding, approval })
@@ -294,7 +306,7 @@ impl Preview {
         if !self.calculation_target_is_current(target) || self.has_unsaved_changes() {
             return Err(FileError::Document(DocumentError::StaleVersion));
         }
-        let cell = target.left_cell().ok_or(FileError::Document(DocumentError::InvalidRange))?;
+        let cell = target.sum_cell().ok_or(FileError::Document(DocumentError::InvalidRange))?;
         self.editor.preview_bound_hwp_sum_copy(target.version, cell)
     }
 
@@ -311,7 +323,7 @@ impl Preview {
         &self, target: &CalculationTarget,
     ) -> Option<(CellParagraph, jueony_editor_native::StoredSumApproval)> {
         if !self.calculation_target_is_current(target) { return None; }
-        let source = target.left_cell()?;
+        let source = target.sum_cell()?;
         let approval = self.editor.preview_stored_direct_formula_refresh(target.version, source).ok()?;
         Some((source, approval))
     }
@@ -356,19 +368,32 @@ impl Preview {
         self.editor.adjacent_stored_sum(target.version, target.focus.caret.paragraph)
     }
     pub(crate) fn calculation_target(&self) -> Option<CalculationTarget> {
+        // N009: the stored formula cell itself, selected by a click, names its own stored sum.
+        if let Some(cell) = self.selected_stored_formula_cell() {
+            let focus = CellFocus { caret: CellTextPosition { paragraph: cell, byte: 0 }, anchor: None };
+            return Some(CalculationTarget {
+                editor: self.editor.review_identity(), version: self.version, page: self.page()?.index, focus, formula_cell: true,
+            });
+        }
         let focus = self.cell_focus?;
         if self.active_cell_view().is_some() || focus.caret.paragraph.paragraph != 0 {
             return None;
         }
-        Some(CalculationTarget { editor: self.editor.review_identity(), version: self.version, page: self.page()?.index, focus })
+        Some(CalculationTarget {
+            editor: self.editor.review_identity(), version: self.version, page: self.page()?.index, focus, formula_cell: false,
+        })
     }
 
     fn calculation_target_is_current(&self, target: &CalculationTarget) -> bool {
+        let selection = if target.formula_cell {
+            self.selected_stored_formula_cell() == Some(target.focus.caret.paragraph)
+        } else {
+            self.cell_focus == Some(target.focus) && self.active_cell_view().is_none()
+        };
         Arc::ptr_eq(&target.editor, &self.editor.review_identity())
             && target.version == self.version
             && self.page().map(|page| page.index) == Some(target.page)
-            && self.cell_focus == Some(target.focus)
-            && self.active_cell_view().is_none()
+            && selection
     }
 
     fn verify_calculation_write(&self, target: &CalculationTarget) -> Result<(), DocumentError> {

@@ -507,7 +507,7 @@ impl WindowState {
                 match captured {
                     Ok(target) => Ok(OpenAiEditRequest::StoredSum(target)),
                     Err(_) if editing => return self.set_notice(hwnd, "HWPX 표에서 바꿀 저장 수식 셀이나 그 바로 오른쪽 셀을 선택하세요."),
-                    Err(_) => return self.set_notice(hwnd, "지원되는 HWP·HWPX 표에서 갱신할 저장 합계의 바로 오른쪽 셀을 선택하세요."),
+                    Err(_) => return self.set_notice(hwnd, "지원되는 HWP·HWPX 표에서 갱신할 저장 합계 셀이나 그 바로 오른쪽 셀을 선택하세요."),
                 }
             } else if formula_fill {
                 match self.capture_agent_formula_fill_request(hwnd) {

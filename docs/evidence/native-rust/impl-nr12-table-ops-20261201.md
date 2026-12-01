@@ -439,3 +439,17 @@ nr20-accounts 교차 검토(`impl-nr20-accounts-20261201.md` 249행)가 찾은 �
 빌드·시험은 돌리지 않았다.
 - **N009 음의 0 시험**: `n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero`가 수식 셀을 `cell_paragraph`로 읽어 `InvalidRange`였다. 수식 셀의 문단에는 필드가 있어 일반 셀 글자 읽기가 거절한다. 다른 저장 수식 시험처럼 형식별로 저장한 파일을 열어 `stored_formula_parts`(식, 표시 형식, 저장 값)로 읽도록 시험만 고쳤다.
 - **23회차 N007·N010 병합 제목 창 시험** (제품 수정, 22b의 G098 수정을 바로잡음): `native_openai_n007_merged_title_column_insert_and_delete`와 `native_openai_n010_month_fill_beside_a_merged_title_in_both_formats`는 편집기로 만든 표의 행을 `set_table_cell_size`로 2400·2600·2800으로 바꾼 뒤 제목을 병합한다. 22b(`756c71474`)에서 행 확정을 “저장 행 높이가 셀 여백 이하”일 때로 좁히자 이 표가 확정되지 않아 HWP 사전 검사가 `ProtectedRange`로 끝났고, 전송 검토가 열리지 않아 도우미의 모델 확인(`None`)에서 멈췄다. 모델 선택이나 계정·엄격 도구 변경과는 관계없다. 편집기가 만든 표는 행마다 글줄 하나(1000)를 틀에 남기고, 행 크기를 바꾸면 틀도 같은 만큼 움직여 그 여분이 그대로다. 그래서 확정 조건을 “틀 − 저장 행 합 = 1000 × 행 수”로 바꿨다. G098의 불명 높이 표(여분 100)는 계속 거절된다. 래퍼 시험 `g098_taller_frame_over_real_rows_is_not_settled_and_keeps_the_source_in_both_formats`에 행 크기를 바꾼 새 표의 확정을 더했다.
+
+## N009 Agent 연결: 선택한 저장 수식 셀에서 바로 갱신·편집
+
+N009의 Agent 경로(OpenAI 루프백 → 검토 사본 → 승인 1회 적용 → Undo)에서 빠져 있던 것은 저장 수식 셀 자체를 선택하는 일이었다. 수식 필드가 든 문단은 캐럿을 받지 않아(래퍼 `hit_test_cell`이 필드 문단을 일반 셀로 보지 않는다) 그 셀을 누르면 계산 대상이 없었다. 그래서 로컬 메뉴 1918, 수동 계산의 저장 수식 갱신, HWP 갱신 사본, Agent 저장 합계 갱신·수식 편집이 모두 “오른쪽 셀을 선택하세요”로 끝났다. 149 계획의 HWPX 저장 수식·표시 형식 변경은 로컬과 Agent 모두 오른쪽 셀에서는 이미 연결돼 있었다.
+
+- 표 셀을 눌렀는데 그 셀 문단이 저장 수식 하나이면 `Preview`가 그 셀을 선택으로 기록한다(`stored_formula_cell`, “저장 수식 셀을 선택했습니다.”). 본문 캐럿은 표 위치에 두고, 다른 클릭·본문 선택·셀 캐럿·편집이 생기면 선택이 풀린다(`selected_stored_formula_cell`이 판·쪽·캐럿을 확인).
+- `CalculationTarget`이 이 선택을 받는다. 가리키는 저장 합계는 선택한 수식 셀 자체이고(`sum_cell`), 셀 캐럿이면 이전처럼 왼쪽 셀이다. 재확인(`calculation_target_is_current`)도 같은 선택을 본다. 그래서 로컬 갱신·편집, HWP 갱신 사본, Agent 갱신·편집이 같은 경로로 수식 셀에서 시작한다. 안내 문구는 “수식 셀이나 그 바로 오른쪽 셀”로 바꿨다.
+
+| 시험 | 위치 | 확인 |
+|---|---|---|
+| `n009_agent_stored_formula_cell_selected_directly_refreshes_and_edits_once` | 편집기 `src/preview/nr12_agent_tests.rs`(주입 포트) | 수식 셀 클릭으로 선택(캐럿 없음), HWPX 갱신 6.00→42.00과 모델 제안 `=AVERAGE(A1:A2)`·`%.1f`(21.0)를 각각 사본 검사·1회 적용·Undo. 다른 셀을 누르면 선택이 풀리고 앞선 캡처는 `ChangedContext`. HWP는 검증된 사본 모양이 아닌 표라 `ProtectedRange`로 거절, 문서 그대로. |
+| `n009_agent_window_stored_formula_cell_selected_directly_in_hwpx_and_refused_in_hwp` | 편집기 `src/window_agent_nr12_window_test.rs`(격리 데스크톱, OpenAI 루프백, 공유 감시) | 창에서 수식 셀을 눌러 선택한 뒤 AI 저장 합계 갱신·수식 편집 메뉴를 거절 1회·승인 1회·결과 확인·Undo 1회. HWP는 전송 전 거절. |
+
+남은 것: 병합 셀이 있는 표의 저장 수식은 엔진 계산이 주 셀을 따르지만, 편집기에서는 수식 필드가 있는 표를 병합할 수 없고 병합 표에는 수식 필드를 만들 수 없어 시료를 만들 수 없다(한글로 만든 시료가 필요). 여러 쪽 문서의 저장 수식은 래퍼가 계속 거절한다. 빌드·시험은 돌리지 않았다.

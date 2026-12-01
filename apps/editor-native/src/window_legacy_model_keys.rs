@@ -269,64 +269,76 @@ mod win32_tests {
     use jueony_editor_native::model_runtime::ApiKey;
     use windows::{
         Win32::{
-            Foundation::WPARAM,
+            Foundation::{LPARAM, WPARAM},
             UI::WindowsAndMessaging::{
-                FindWindowExW, GetWindowThreadProcessId, IDCANCEL, KillTimer, SW_SHOWNOACTIVATE,
-                SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
+                EndDialog, FindWindowExW, GetDlgItem, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL,
+                IsWindowVisible, KillTimer, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow,
+                WM_COMMAND,
             },
         },
         core::w,
     };
 
     thread_local! {
-        /// Whether to approve the next preview box; cleared once it is answered.
+        /// Whether to approve the preview box of the current menu command.
         static ANSWER: Cell<Option<bool>> = const { Cell::new(None) };
+        /// Whether the driver answered a shown preview box during that command.
+        static ANSWERED: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// The preview box of `owner`'s thread, found by dialog class and title,
-    /// shown or not yet shown. Other popups the window owns, such as tooltips,
-    /// can come before it among the window's owned popups, so the owner's
-    /// first enabled popup is not used.
+    /// The preview box of `owner`'s thread, found the way the shared modal
+    /// watchdog finds the dialogs it closes: a shown `#32770` window of that
+    /// thread, here with the preview title.
     fn preview_box(owner: HWND) -> Option<HWND> {
         let thread = unsafe { GetWindowThreadProcessId(owner, None) };
-        let title: Vec<u16> = PREVIEW_TITLE.encode_utf16().chain([0]).collect();
         let mut after = None;
-        while let Ok(window) = unsafe { FindWindowExW(None, after, w!("#32770"), PCWSTR(title.as_ptr())) } {
+        while let Ok(window) = unsafe { FindWindowExW(None, after, w!("#32770"), PCWSTR::null()) } {
             after = Some(window);
-            if unsafe { GetWindowThreadProcessId(window, None) } == thread {
+            if unsafe { GetWindowThreadProcessId(window, None) } != thread || !unsafe { IsWindowVisible(window) }.as_bool() {
+                continue;
+            }
+            let mut units = [0u16; 256];
+            let count = unsafe { GetWindowTextW(window, &mut units) }.max(0) as usize;
+            if String::from_utf16_lossy(&units[..count]) == PREVIEW_TITLE {
                 return Some(window);
             }
         }
         None
     }
 
-    /// Answers the preview box once it exists. A message box is shown only
-    /// when its modal loop first goes idle, which can be seconds after the
-    /// menu command when the protected file is read slowly, so the driver
-    /// never gives up on its own: the shared watchdog bounds the wait and
-    /// fails the test if the box never appears or is never answered.
-    unsafe extern "system" fn answer_preview(owner: HWND, _: u32, timer: usize, _: u32) {
+    /// Answers the preview box once it is shown, as the shared watchdog closes
+    /// a box: the button's command is posted to it, or the box is ended with
+    /// that result when it has no such button. A box found before it was shown
+    /// did not take a command sent to it, and the driver then stopped, so the
+    /// driver now answers only a shown box and answers again on every tick
+    /// until the menu command returns. The shared watchdog bounds the wait.
+    unsafe extern "system" fn answer_preview(owner: HWND, _: u32, _: usize, _: u32) {
         contained("R14 legacy key preview answer", (), || {
             let Some(accept) = ANSWER.get() else { return };
             let Some(popup) = preview_box(owner) else { return };
-            ANSWER.set(None);
+            ANSWERED.set(true);
+            let button = if accept { IDOK } else { IDCANCEL };
             unsafe {
-                let _ = KillTimer(Some(owner), timer);
-                let button = if accept { IDOK } else { IDCANCEL };
-                SendMessageW(popup, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+                if GetDlgItem(Some(popup), button.0).is_ok() {
+                    let _ = PostMessageW(Some(popup), WM_COMMAND, WPARAM(button.0 as usize), LPARAM(0));
+                } else {
+                    let _ = EndDialog(popup, button.0 as isize);
+                }
             }
         });
     }
 
     fn choose(hwnd: HWND, accept: bool) {
         ANSWER.set(Some(accept));
-        let timer = unsafe { SetTimer(Some(hwnd), 0x714, 20, Some(answer_preview)) };
+        ANSWERED.set(false);
+        let timer = unsafe { SetTimer(Some(hwnd), 0x714, 50, Some(answer_preview)) };
         assert_ne!(timer, 0);
         unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportLegacyModelKeys as usize)), None); }
         let _ = unsafe { KillTimer(Some(hwnd), timer) };
+        ANSWER.set(None);
         // A box the watchdog had to close is the reason for what follows.
         fail_on_modal_hook_failure();
-        assert!(ANSWER.take().is_none(), "the legacy key preview did not open on its owner");
+        assert!(ANSWERED.take(), "the legacy key preview did not open on its owner");
     }
 
     #[test]

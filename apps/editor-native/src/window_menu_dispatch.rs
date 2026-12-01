@@ -374,6 +374,7 @@ impl WindowState {
             MenuCommand::ModelCharacterStyleDefinition => self.run_character_style_agent_command(hwnd),
             MenuCommand::ModelStyleImport => self.run_style_import_agent_command(hwnd),
             MenuCommand::ModelBasicDraftAgent => self.run_basic_draft_agent_command(hwnd),
+            MenuCommand::ModelReferenceQuestion => self.run_reference_question_command(hwnd),
             MenuCommand::ModelGalleryImport => self.run_gallery_import_agent_command(hwnd),
             MenuCommand::ModelAgentRecipe => self.run_agent_recipe_command(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),

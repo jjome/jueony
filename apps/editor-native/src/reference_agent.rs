@@ -253,112 +253,174 @@ fn payload(question: &str, names: &[String], sent: &[Evidence], observation: &Va
     format!("{PROTOCOL}\n\n{data}")
 }
 
-/// Runs one reference question to its end on the calling thread. `approve` is the user's decision
-/// to send the excerpts it is shown; it is asked once per search that found new evidence.
-pub fn run_reference_question<P: ReferenceSearchPort>(
-    port: &mut P, model: &dyn AgentModelPort, question: &str, limits: ReferenceRunLimits,
-    mut approve: impl FnMut(&[Evidence]) -> bool, cancellation: &Cancellation, turn_timeout: Duration,
-) -> ReferenceRunOutcome {
-    let outcome = ReferenceRunOutcome { end: ReferenceRunEnd::NoAnswer, model_turns: 0, searches: 0, sent: Vec::new() };
-    let question = question.trim();
-    if !valid_text(question, MAX_QUESTION_CHARACTERS) {
-        return outcome.ended(ReferenceRunEnd::InvalidQuestion);
-    }
-    let names = port.sources();
-    if names.is_empty() {
-        return outcome.ended(ReferenceRunEnd::NoAnswer);
-    }
-    let everything: Vec<usize> = (0..names.len()).collect();
-    // N033: when the attached sources rank no evidence, the question is answered here.
-    match port.ask(&everything, question) {
-        Ok(Some(hits)) if hits.is_empty() => return outcome.ended(ReferenceRunEnd::NoAnswer),
-        Ok(_) => {}
-        Err(error) => return outcome.ended(ended_by(error)),
-    }
-    let mut outcome = outcome;
-    let mut cited: Vec<P::Citation> = Vec::new();
-    let mut observation = json!({ "kind": "start" });
-    loop {
-        if cancellation.is_cancelled() {
-            return outcome.ended(ReferenceRunEnd::Cancelled);
+/// Name of the strict function a tool-capable provider must call for each turn.
+pub const REFERENCE_STEP_TOOL: &str = "reference_step";
+pub const REFERENCE_STEP_TOOL_DESCRIPTION: &str =
+    "Choose the next step to answer from the user's attached references. Excerpts reach you only after the local user approves them.";
+
+/// The strict-tool shape of one turn: every field present, unused ones null.
+pub fn reference_tool_parameters() -> Value {
+    let optional_string = json!({ "type": ["string", "null"] });
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": ["search", "answer", "no_answer"] },
+            "mode": optional_string,
+            "source": optional_string,
+            "query": optional_string,
+            "answer": optional_string,
+            "citations": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 1 } }
+        },
+        "required": ["action", "mode", "source", "query", "answer", "citations"],
+        "additionalProperties": false
+    })
+}
+
+/// What the host does next with a [`ReferenceRun`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReferenceStep {
+    /// Ask the model for the next turn with [`ReferenceRun::next_turn`].
+    Continue,
+    /// Show these excerpts to the user, then report the decision with [`ReferenceRun::reviewed`].
+    Review(Vec<Evidence>),
+    Finished(ReferenceRunOutcome),
+}
+
+/// One reference question, step by step, for a host that runs each model turn elsewhere.
+/// The run holds no source: every step that searches or reads takes the host's port.
+pub struct ReferenceRun<C> {
+    question: String,
+    names: Vec<String>,
+    limits: ReferenceRunLimits,
+    model_turns: usize,
+    searches: usize,
+    sent: Vec<Evidence>,
+    cited: Vec<C>,
+    observation: Value,
+    /// Excerpts shown for approval and their citations, until the user decides.
+    review: Option<(Vec<Evidence>, Vec<C>)>,
+    finished: bool,
+}
+
+impl<C: Clone> ReferenceRun<C> {
+    /// Checks the question and, when the attached sources rank no evidence for it, ends here
+    /// before any model turn (N033).
+    pub fn start<P: ReferenceSearchPort<Citation = C>>(
+        port: &mut P, question: &str, limits: ReferenceRunLimits,
+    ) -> Result<Self, ReferenceRunOutcome> {
+        let ended = |end| ReferenceRunOutcome { end, model_turns: 0, searches: 0, sent: Vec::new() };
+        let question = question.trim();
+        if !valid_text(question, MAX_QUESTION_CHARACTERS) {
+            return Err(ended(ReferenceRunEnd::InvalidQuestion));
         }
-        if outcome.model_turns == limits.model_turns {
-            return outcome.ended(ReferenceRunEnd::TurnLimit);
+        let names = port.sources();
+        if names.is_empty() {
+            return Err(ended(ReferenceRunEnd::NoAnswer));
         }
-        let text = payload(question, &names, &outcome.sent, &observation,
-            limits.model_turns - outcome.model_turns, limits.searches - outcome.searches);
-        outcome.model_turns += 1;
-        let reply = model.turn(&text, cancellation, turn_timeout);
-        if cancellation.is_cancelled() {
-            return outcome.ended(ReferenceRunEnd::Cancelled);
+        let everything: Vec<usize> = (0..names.len()).collect();
+        match port.ask(&everything, question) {
+            Ok(Some(hits)) if hits.is_empty() => return Err(ended(ReferenceRunEnd::NoAnswer)),
+            Ok(_) => {}
+            Err(error) => return Err(ended(ended_by(error))),
+        }
+        Ok(Self {
+            question: question.to_owned(), names, limits, model_turns: 0, searches: 0, sent: Vec::new(),
+            cited: Vec::new(), observation: json!({ "kind": "start" }), review: None, finished: false,
+        })
+    }
+
+    /// Display names of the attached sources, by evidence `source` position.
+    pub fn sources(&self) -> &[String] {
+        &self.names
+    }
+
+    pub fn question(&self) -> &str {
+        &self.question
+    }
+
+    pub fn model_turns(&self) -> usize {
+        self.model_turns
+    }
+
+    /// Excerpts the user approved so far, in the order the model received them.
+    pub fn sent(&self) -> &[Evidence] {
+        &self.sent
+    }
+
+    fn finish(&mut self, end: ReferenceRunEnd) -> ReferenceRunOutcome {
+        self.finished = true;
+        self.review = None;
+        ReferenceRunOutcome { end, model_turns: self.model_turns, searches: self.searches, sent: self.sent.clone() }
+    }
+
+    /// The exact text of the next model turn.
+    pub fn next_turn(&mut self) -> Result<String, ReferenceRunOutcome> {
+        if self.finished || self.review.is_some() {
+            return Err(self.finish(ReferenceRunEnd::InvalidReply));
+        }
+        if self.model_turns == self.limits.model_turns {
+            return Err(self.finish(ReferenceRunEnd::TurnLimit));
+        }
+        let text = payload(&self.question, &self.names, &self.sent, &self.observation,
+            self.limits.model_turns - self.model_turns, self.limits.searches - self.searches);
+        self.model_turns += 1;
+        Ok(text)
+    }
+
+    /// The user or the host stopped the run.
+    pub fn cancel(&mut self) -> ReferenceRunOutcome {
+        self.finish(ReferenceRunEnd::Cancelled)
+    }
+
+    /// Ends the run because a source or the chat changed while a turn or a review was open.
+    pub fn stop(&mut self, end: ReferenceRunEnd) -> ReferenceRunOutcome {
+        self.finish(end)
+    }
+
+    /// Reads the model's reply to the latest turn.
+    pub fn receive<P: ReferenceSearchPort<Citation = C>>(
+        &mut self, port: &mut P, reply: Result<&str, ModelFailure>,
+    ) -> ReferenceStep {
+        if self.finished || self.review.is_some() {
+            return ReferenceStep::Finished(self.finish(ReferenceRunEnd::InvalidReply));
         }
         let reply = match reply {
             Ok(reply) => reply,
-            Err(failure) => return outcome.ended(ReferenceRunEnd::RequestFailed(failure)),
+            Err(failure) => return ReferenceStep::Finished(self.finish(ReferenceRunEnd::RequestFailed(failure))),
         };
-        let Some(action) = decode_reference_action(&reply) else {
-            return outcome.ended(ReferenceRunEnd::InvalidReply);
+        let Some(action) = decode_reference_action(reply) else {
+            return ReferenceStep::Finished(self.finish(ReferenceRunEnd::InvalidReply));
         };
         let (query, source, ranked) = match action {
-            ReferenceAction::NoAnswer => return outcome.ended(ReferenceRunEnd::NoAnswer),
+            ReferenceAction::NoAnswer => return ReferenceStep::Finished(self.finish(ReferenceRunEnd::NoAnswer)),
             ReferenceAction::Answer { answer, citations } => {
-                if !valid_text(&answer.replace(['\n', '\t'], " "), MAX_ANSWER_CHARACTERS) {
-                    return outcome.ended(ReferenceRunEnd::InvalidReply);
-                }
-                let mut ids = citations;
-                ids.sort_unstable();
-                ids.dedup();
-                if ids.is_empty() || ids.iter().any(|id| *id == 0 || *id > cited.len()) {
-                    return outcome.ended(ReferenceRunEnd::Uncited);
-                }
-                // Every cited excerpt must still read the same from its current original.
-                let mut checked = Vec::with_capacity(ids.len());
-                for id in ids {
-                    match port.read(&cited[id - 1]) {
-                        Ok(evidence) if evidence == outcome.sent[id - 1] => checked.push(evidence),
-                        Ok(_) => return outcome.ended(ReferenceRunEnd::SourceChanged),
-                        Err(error) => return outcome.ended(ended_by(error)),
-                    }
-                }
-                return outcome.ended(ReferenceRunEnd::Answered { answer, citations: checked });
+                let end = self.check_answer(port, answer, citations);
+                return ReferenceStep::Finished(self.finish(end));
             }
             ReferenceAction::Search { query, source, question: ranked } => (query, source, ranked),
         };
-        if outcome.searches == limits.searches {
-            return outcome.ended(ReferenceRunEnd::SearchLimit);
+        if self.searches == self.limits.searches {
+            return ReferenceStep::Finished(self.finish(ReferenceRunEnd::SearchLimit));
         }
-        outcome.searches += 1;
+        self.searches += 1;
         let query = query.trim().to_owned();
         if !valid_text(&query, MAX_QUERY_CHARACTERS) {
-            observation = json!({ "kind": "refused", "reason": "invalid_query" });
-            continue;
+            return self.refused("invalid_query");
         }
         let scope = match &source {
-            Some(name) => match names.iter().position(|known| known == name) {
+            Some(name) => match self.names.iter().position(|known| known == name) {
                 Some(index) => vec![index],
-                None => {
-                    observation = json!({ "kind": "refused", "reason": "unknown_source" });
-                    continue;
-                }
+                None => return self.refused("unknown_source"),
             },
-            None if ranked => everything.clone(),
-            None => {
-                observation = json!({ "kind": "refused", "reason": "source_required" });
-                continue;
-            }
+            None if ranked => (0..self.names.len()).collect(),
+            None => return self.refused("source_required"),
         };
         let found = if ranked { port.ask(&scope, &query) } else { port.find(scope[0], &query).map(Some) };
         let hits = match found {
             Ok(Some(hits)) => hits,
-            Ok(None) => {
-                observation = json!({ "kind": "refused", "reason": "question_unsupported" });
-                continue;
-            }
-            Err(ReferenceToolError::InvalidQuery) => {
-                observation = json!({ "kind": "refused", "reason": "invalid_query" });
-                continue;
-            }
-            Err(error) => return outcome.ended(ended_by(error)),
+            Ok(None) => return self.refused("question_unsupported"),
+            Err(ReferenceToolError::InvalidQuery) => return self.refused("invalid_query"),
+            Err(error) => return ReferenceStep::Finished(self.finish(ended_by(error))),
         };
         let mut fresh = Vec::new();
         let mut fresh_citations = Vec::new();
@@ -368,14 +430,14 @@ pub fn run_reference_question<P: ReferenceSearchPort>(
                 break;
             }
             let evidence = match port.read(&hit) {
-                Ok(evidence) if evidence.source < names.len() => evidence,
-                Ok(_) => return outcome.ended(ReferenceRunEnd::Unavailable),
-                Err(error) => return outcome.ended(ended_by(error)),
+                Ok(evidence) if evidence.source < self.names.len() => evidence,
+                Ok(_) => return ReferenceStep::Finished(self.finish(ReferenceRunEnd::Unavailable)),
+                Err(error) => return ReferenceStep::Finished(self.finish(ended_by(error))),
             };
             if evidence.excerpt.chars().count() > MAX_EXCERPT_CHARACTERS {
                 continue;
             }
-            if outcome.sent.contains(&evidence) || fresh.contains(&evidence) {
+            if self.sent.contains(&evidence) || fresh.contains(&evidence) {
                 repeated = true;
                 continue;
             }
@@ -384,18 +446,90 @@ pub fn run_reference_question<P: ReferenceSearchPort>(
         }
         if fresh.is_empty() {
             let kind = if repeated { "already_sent" } else { "not_found" };
-            observation = json!({ "kind": kind });
-            continue;
+            self.observation = json!({ "kind": kind });
+            return ReferenceStep::Continue;
         }
         // Nothing found is sent before the user approves it.
-        if !approve(fresh.as_slice()) {
-            return outcome.ended(ReferenceRunEnd::Declined);
+        self.review = Some((fresh.clone(), fresh_citations));
+        ReferenceStep::Review(fresh)
+    }
+
+    /// The user's decision on the excerpts of the latest [`ReferenceStep::Review`].
+    pub fn reviewed(&mut self, approved: bool) -> ReferenceStep {
+        let Some((fresh, citations)) = self.review.take().filter(|_| !self.finished) else {
+            return ReferenceStep::Finished(self.finish(ReferenceRunEnd::InvalidReply));
+        };
+        if !approved {
+            return ReferenceStep::Finished(self.finish(ReferenceRunEnd::Declined));
         }
-        let first = outcome.sent.len() + 1;
+        let first = self.sent.len() + 1;
         let ids: Vec<usize> = (first..first + fresh.len()).collect();
-        observation = json!({ "kind": "found", "evidence": ids });
-        outcome.sent.extend(fresh);
-        cited.extend(fresh_citations);
+        self.observation = json!({ "kind": "found", "evidence": ids });
+        self.sent.extend(fresh);
+        self.cited.extend(citations);
+        ReferenceStep::Continue
+    }
+
+    fn refused(&mut self, reason: &str) -> ReferenceStep {
+        self.observation = json!({ "kind": "refused", "reason": reason });
+        ReferenceStep::Continue
+    }
+
+    /// An answer must cite approved evidence that still reads the same from its current original.
+    fn check_answer<P: ReferenceSearchPort<Citation = C>>(
+        &mut self, port: &mut P, answer: String, citations: Vec<usize>,
+    ) -> ReferenceRunEnd {
+        if !valid_text(&answer.replace(['\n', '\t'], " "), MAX_ANSWER_CHARACTERS) {
+            return ReferenceRunEnd::InvalidReply;
+        }
+        let mut ids = citations;
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() || ids.iter().any(|id| *id == 0 || *id > self.cited.len()) {
+            return ReferenceRunEnd::Uncited;
+        }
+        let mut checked = Vec::with_capacity(ids.len());
+        for id in ids {
+            match port.read(&self.cited[id - 1]) {
+                Ok(evidence) if evidence == self.sent[id - 1] => checked.push(evidence),
+                Ok(_) => return ReferenceRunEnd::SourceChanged,
+                Err(error) => return ended_by(error),
+            }
+        }
+        ReferenceRunEnd::Answered { answer, citations: checked }
+    }
+}
+
+/// Runs one reference question to its end on the calling thread. `approve` is the user's decision
+/// to send the excerpts it is shown; it is asked once per search that found new evidence.
+pub fn run_reference_question<P: ReferenceSearchPort>(
+    port: &mut P, model: &dyn AgentModelPort, question: &str, limits: ReferenceRunLimits,
+    mut approve: impl FnMut(&[Evidence]) -> bool, cancellation: &Cancellation, turn_timeout: Duration,
+) -> ReferenceRunOutcome {
+    let mut run = match ReferenceRun::<P::Citation>::start(port, question, limits) {
+        Ok(run) => run,
+        Err(outcome) => return outcome,
+    };
+    loop {
+        if cancellation.is_cancelled() {
+            return run.cancel();
+        }
+        let text = match run.next_turn() {
+            Ok(text) => text,
+            Err(outcome) => return outcome,
+        };
+        let reply = model.turn(&text, cancellation, turn_timeout);
+        if cancellation.is_cancelled() {
+            return run.cancel();
+        }
+        let mut step = run.receive(port, reply.as_deref().map_err(|failure| *failure));
+        loop {
+            match step {
+                ReferenceStep::Continue => break,
+                ReferenceStep::Review(evidence) => step = run.reviewed(approve(evidence.as_slice())),
+                ReferenceStep::Finished(outcome) => return outcome,
+            }
+        }
     }
 }
 

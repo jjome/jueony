@@ -220,7 +220,7 @@
     "app-it-document-facade": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_document_flow", "native_file_flow", "native_file_restart", "native_source_flow", "native_public_conversion", "native_conversion_loss", "native_multipage_storage", "native_view_source_generation", "native_windows_file_permissions", "native_r04_engine_isolation", "r02_module_boundary", "r03_composition_root", "r15_regression_record", "a001_new_document", "r05_save_stages"],
+      "tests": ["native_document_flow", "native_file_flow", "native_file_restart", "native_source_flow", "native_public_conversion", "native_conversion_loss", "native_multipage_storage", "native_view_source_generation", "native_windows_file_permissions", "native_r04_engine_isolation", "r02_module_boundary", "r03_composition_root", "r15_regression_record", "a001_new_document", "r05_save_stages", "r15_change_impact_map"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor facade open, save, reopen, conversion, Windows file storage, R02 module boundary, R03 composition root and R15 regression record integration tests."
@@ -244,7 +244,7 @@
     "app-it-page-objects": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_page_background_png", "native_page_border_policy", "native_page_gradient", "native_page_hide", "native_page_setup", "native_page_setup_scope", "native_master_position", "native_header_footer", "native_section_break", "native_section_merge", "native_section_tabs", "native_remove_empty_section", "native_inline_picture", "native_picture_placement", "native_object_stories", "native_rectangle_resize", "manual_rectangle_size", "native_equation_owners", "native_bookmarks", "n021_page_number_facade", "native_g099_story_evidence", "g038_hwp_master_page_style_order", "g038_story_controls_style_order", "nr13_acceptance"],
+      "tests": ["native_page_background_png", "native_page_border_policy", "native_page_gradient", "native_page_hide", "native_page_setup", "native_page_setup_scope", "native_master_position", "native_header_footer", "native_section_break", "native_section_merge", "native_section_tabs", "native_remove_empty_section", "native_inline_picture", "native_picture_placement", "native_object_stories", "native_rectangle_resize", "manual_rectangle_size", "native_equation_owners", "native_bookmarks", "n021_page_number_facade", "native_g099_story_evidence", "g038_hwp_master_page_style_order", "g038_story_controls_style_order", "nr13_acceptance", "nr13_section_layout_agent"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor page, section, header/footer, picture, object and bookmark integration tests."
@@ -266,16 +266,16 @@
     "app-it-agent-context": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts"],
+      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts", "g089_agent_basic_draft", "native_g018_agent_refusal", "native_reference_agent"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor document context, read loop, agent ports, provider accounts and reference transfer integration tests."
+      "description": "Editor document context, read loop, agent ports and loop, agent drafts, refusals and references, provider accounts and reference transfer integration tests."
     },
     "app-it-macros": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
-      "lib": false, "bins": [], "tests": ["manual_macro_model", "manual_macro_single_line", "r11_macro_rename"], "filters": [], "ignored": false,
+      "lib": false, "bins": [], "tests": ["manual_macro_model", "manual_macro_single_line", "r11_macro_rename", "native_g087_agent_recipe"], "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor macro integration tests."
+      "description": "Editor macro and agent recipe integration tests."
     },
 
     "desktop-r15-default": {

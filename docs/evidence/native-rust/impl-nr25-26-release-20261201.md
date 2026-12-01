@@ -281,3 +281,9 @@ R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남�
 4. 기관 배포용 모델·토크나이저 SHA-256, 라이선스, 폐쇄망 자산 검증.
 
 변경 영향 대응표에 이 시험과 이번 통합에서 들어온 시험 파일 12개, `host_*_test.rs`를 넣었다. 대조 결과 표적에 없는 통합 시험 파일과 전체 회귀로만 덮이는 Rust 소스는 0개다.
+
+## 대응표 누락 검사 (통합 222229d42 기준)
+
+통합 브랜치 `222229d42`를 합친 뒤(빨리 감기) 대응표를 다시 대조했다. 새 소스 모듈(오늘 들어온 `<id>_agent_` 시험 모듈과 에이전트 포트 34개 포함)은 모두 기존 규칙에 맞았고 필터도 모두 소스에 있었다. 표적에 없던 통합 시험 5개(`g089_agent_basic_draft`, `native_g018_agent_refusal`, `native_reference_agent`, `native_g087_agent_recipe`, `nr13_section_layout_agent`)를 에이전트 문맥·매크로·쪽 개체 묶음에 넣었다.
+
+디스크에 있는 시험 표적이 대응표에 없으면 실패하는 검사를 두 곳에 넣었다. Cargo 시험 `apps/editor-native/tests/r15_change_impact_map.rs`(`r15_` 3건)는 편집기와 래퍼의 `tests/<이름>.rs`·`tests/<이름>/main.rs`와 단위 시험이 있는 `src/bin` 실행 파일이 Cargo 표적의 `tests`·`bins`에 있는지, 대응표가 이름 붙인 표적이 실제로 있는지, 통합 시험 하나가 묶음 하나에만 있는지 확인한다. `scripts/test-native-change-impact.ps1`에도 같은 검사를 넣었다. 같은 규칙을 지금 트리에 읽기만 하여 적용한 결과 167개 표적이 모두 대응표에 있었고 중복과 없는 이름은 0개였다. 빌드·시험은 하지 않았다.

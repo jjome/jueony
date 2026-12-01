@@ -433,6 +433,14 @@ impl WindowState {
             MenuCommand::ModelTableRowSplit => self.run_model_command(hwnd, ModelCommand::TableRowSplit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),
+            MenuCommand::ModelSectionPageBorder => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::PageBorder), None),
+            MenuCommand::ModelSectionGradient => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::Gradient), None),
+            MenuCommand::ModelSectionPaperRange => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::PaperRange), None),
+            MenuCommand::ModelMasterPosition => self.run_model_command(hwnd, ModelCommand::SectionLayout(
+                crate::agent_review::section_layout::SectionLayoutKind::MasterPosition), None),
             MenuCommand::ModelSectionBreak => self.run_model_command(hwnd, ModelCommand::SectionBreak, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionMerge => self.run_model_command(hwnd, ModelCommand::SectionMerge, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),

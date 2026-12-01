@@ -39,7 +39,7 @@ impl WindowState {
     }
 }
 
-fn parse_policy(value: &str) -> Option<SectionPageBorderPolicy> {
+pub(super) fn parse_policy(value: &str) -> Option<SectionPageBorderPolicy> {
     let mut values = value.split(',').map(str::trim);
     let pages = match values.next()? {
         "0" => PageBorderPages::All,

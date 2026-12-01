@@ -62,7 +62,7 @@ impl WindowState {
     }
 }
 
-fn parse_range(value: &str) -> Option<std::ops::Range<usize>> {
+pub(super) fn parse_range(value: &str) -> Option<std::ops::Range<usize>> {
     let (start, end) = value.split_once(',')?;
     let start = start.trim().parse::<usize>().ok()?;
     let end = end.trim().parse::<usize>().ok()?;

@@ -431,6 +431,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::PageHide(target) => target.structure_units(),
             Self::LineNumbers(target) => target.structure_units(),
             Self::SectionPaper(target) => target.review.structure_units(),
+            Self::SectionLayout(target) => target.review.structure_units(),
             Self::SectionTabs(target) => target.review.structure_units(),
             Self::BlankTable(_, review) => review.structure_units(),
             Self::Bookmark(review) => review.structure_units(),
@@ -482,6 +483,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SectionTabs(..) | Self::SectionPaper(..) | Self::SectionMerge(..) | Self::SectionColumns(..)
             | Self::SectionBreak(..) | Self::LineNumbers(..) | Self::SolidBackground(..) => StructureKind::Section,
             Self::PageHide(..) => StructureKind::Page,
+            Self::SectionLayout(target) => target.review.structure_kind(),
             Self::MasterLine(..) => StructureKind::MasterPage,
             Self::HeaderFooterAlignment(..) | Self::HeaderFooterBold(..) | Self::HeaderFooterCreation(..)
             | Self::HeaderFooterDeletion(..) | Self::HeaderFooterText(..) => StructureKind::HeaderFooter,

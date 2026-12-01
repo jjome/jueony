@@ -73,6 +73,7 @@ pub(crate) enum ModelOutput {
     OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
     OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
+    OpenAiSectionLayout(crate::agent_review::section_layout::SectionLayoutTarget),
     OpenAiSectionBreak(crate::agent_review::SectionBreakTarget),
     OpenAiSectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     OpenAiPageHide(crate::agent_review::PageHideTarget),
@@ -157,6 +158,7 @@ pub(crate) enum OpenAiEditRequest {
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
+    SectionLayout(crate::agent_review::section_layout::SectionLayoutTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
     PositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
@@ -239,6 +241,7 @@ impl OpenAiEditRequest {
             Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
             Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
+            Self::SectionLayout(target) => target.review.prompt(),
             Self::SectionBreak(_) => OpenAiResponses::SECTION_BREAK_PROMPT,
             Self::SectionMerge(_, review) if review.removes_empty_section() => OpenAiResponses::EMPTY_SECTION_REMOVAL_PROMPT,
             Self::SectionMerge(..) => OpenAiResponses::SECTION_MERGE_PROMPT,
@@ -505,6 +508,16 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSectionColumns(target)),
                 OpenAiEditRequest::SectionPaper(target) => provider.generate_section_paper(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionPaper(target)),
+                OpenAiEditRequest::SectionLayout(target) => {
+                    use crate::agent_review::section_layout::SectionLayoutKind;
+                    let result = match target.review.kind() {
+                        SectionLayoutKind::PageBorder => provider.generate_section_page_border(request, &key, cancellation, REQUEST_TIMEOUT),
+                        SectionLayoutKind::Gradient => provider.generate_section_gradient(request, &key, cancellation, REQUEST_TIMEOUT),
+                        SectionLayoutKind::PaperRange => provider.generate_section_paper_range(request, &key, cancellation, REQUEST_TIMEOUT),
+                        SectionLayoutKind::MasterPosition => provider.generate_master_position(request, &key, cancellation, REQUEST_TIMEOUT),
+                    };
+                    result.map(|()| ModelOutput::OpenAiSectionLayout(target))
+                }
                 OpenAiEditRequest::SectionBreak(target) => provider.generate_section_break(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionBreak(target)),
                 OpenAiEditRequest::SectionMerge(tab, review) => {

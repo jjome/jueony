@@ -449,3 +449,61 @@ fn exercise_g045() {
     }
     FIXTURE.take();
 }
+
+/// Adds a 2×2 table with `words` at the empty paragraph `at`. Its rows are 5000 HWPUNIT high, as
+/// in the rectangle merge window test, so the merged cell keeps the rectangle drawn before.
+fn word_table(author: &mut Jueony, version: DocumentVersion, at: Paragraph, words: [&str; 4]) -> (DocumentVersion, TableAddress) {
+    let created = author.insert_table_with_width(version, TextPosition { paragraph: at, byte: 0 }, 2, 2, PageLength(24_000))
+        .unwrap_or_else(|error| panic!("fixture table: {error:?}"));
+    let table = created.table;
+    let texts = [(0, 0, words[0]), (0, 1, words[1]), (1, 0, words[2]), (1, 1, words[3])];
+    let mut version = write_cells(author, created.version, table, &texts);
+    for row in 0..2 {
+        let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+        let (width, _) = author.table_cell_size(version, cell).unwrap();
+        version = author.set_table_cell_size(version, cell, (width, PageLength(5000)))
+            .unwrap_or_else(|error| panic!("fixture row height: {error:?}"));
+    }
+    (version, table)
+}
+
+/// Marks the first cell of `table` as the merge start and selects the opposite corner.
+fn select_rectangle(window: &Window, table: TableAddress) {
+    window_tabs_test::click_owned_table_cell(window, table, 0, 0);
+    menu(window.hwnd, MenuCommand::MarkMergeStart);
+    window_tabs_test::click_owned_table_cell(window, table, 1, 1);
+}
+
+#[test]
+fn g051_agent_window_rectangle_merge_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g051_agent_window_rectangle_merge_in_both_formats", exercise_g051);
+}
+
+fn exercise_g051() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G051 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let at = TextPosition { paragraph: HOST, byte: 0 };
+    let body = author.paste_body(blank, at, at, "\n후속 본문").unwrap().version;
+    let (seed, table) = word_table(&mut author, body, HOST, ["AA", "AB", "BA", "BB"]);
+    let owner = window.hwnd;
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("g051.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        step(&window, &policy, source, "merge_table_cells", OpenAiResponses::RECTANGLE_MERGE_PROMPT, json!({"slot":0}),
+            || select_rectangle(&window, table), || menu(owner, MenuCommand::ModelRectangleMerge), |observed| {
+                let [_, before, after] = observed.expect("the merge review");
+                assert!(before.ends_with("AA\nAB\nBA\nBB") && after.contains("병합 셀 1개"), "{before} → {after}");
+                assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}: one merged cell");
+                let page = shown(&window);
+                assert!(!page.table_cells.iter().any(|cell| cell.table == table), "{ext}: no separate cells left");
+                assert!(page.text.iter().any(|run| run.text == "후속 본문"), "{ext}: the body after the table stays");
+            });
+        assert!(merged_origins(&window, table).is_empty(), "{ext}: undone");
+    }
+    FIXTURE.take();
+}

@@ -16,20 +16,27 @@ fn is_master_page(name: &str) -> bool {
     name.starts_with("Contents/masterpage") && name.ends_with(".xml")
 }
 
-/// Every master page paragraph style, read from the document's HWPX projection.
-fn master_styles(editor: &Jueony, version: DocumentVersion) -> Vec<u8> {
+/// Every master page paragraph as (style, text), read from the document's HWPX projection.
+fn master_paragraphs(editor: &Jueony, version: DocumentVersion) -> Vec<(u8, String)> {
     let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
     let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let names: Vec<String> = archive.file_names().filter(|name| is_master_page(name)).map(str::to_owned).collect();
-    let mut styles = Vec::new();
+    let mut paragraphs = Vec::new();
     for name in names {
         let mut xml = String::new();
         archive.by_name(&name).unwrap().read_to_string(&mut xml).unwrap();
         let document = roxmltree::Document::parse(&xml).unwrap();
-        styles.extend(document.descendants().filter(|node| node.has_tag_name("p"))
-            .map(|node| node.attribute("styleIDRef").unwrap().parse::<u8>().unwrap()));
+        paragraphs.extend(document.descendants().filter(|node| node.has_tag_name("p")).map(|node| {
+            let text: String = node.descendants().filter(|child| child.has_tag_name("t"))
+                .filter_map(|child| child.text()).collect();
+            (node.attribute("styleIDRef").unwrap().parse::<u8>().unwrap(), text)
+        }));
     }
-    styles
+    paragraphs
+}
+
+fn master_styles(editor: &Jueony, version: DocumentVersion) -> Vec<u8> {
+    master_paragraphs(editor, version).into_iter().map(|(style, _)| style).collect()
 }
 
 /// Points every master page paragraph of an HWPX package at `style`.
@@ -93,7 +100,9 @@ fn g038_hwp_master_page_reference_moves_into_the_saved_file() {
     let mut reader = open();
     let reopened = reader.open_file(saved).unwrap();
     assert_eq!(master_styles(&reader, reopened), vec![front], "the renumbered reference reaches the HWP file");
-    assert_eq!(reader.section_master_line(reopened, 0), Ok(Some(MASTER.to_owned())));
+    // `section_master_line` reads only plain master pages, whose paragraphs keep
+    // style 0, so the text is read from the projection with its style.
+    assert_eq!(master_paragraphs(&reader, reopened), vec![(front, MASTER.to_owned())]);
     let names = reader.paragraph_style_declarations(reopened).unwrap();
     assert!(names.contains(&(front, BACK.into())) && names.contains(&(back, FRONT.into())), "{names:?}");
 

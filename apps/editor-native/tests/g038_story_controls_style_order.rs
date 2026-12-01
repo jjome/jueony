@@ -6,7 +6,7 @@
 
 use std::io::{Cursor, Read, Write};
 
-use jueony_editor_native::{DocumentFormat, DocumentVersion, Jueony, Paragraph, TextPosition, open};
+use jueony_editor_native::{DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, TextPosition, open};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const BODY: &str = "본문 앞";
@@ -97,11 +97,12 @@ fn story_paragraph(style: u8, text: &str) -> String {
 
 /// Moves the front style down one place in each format and checks every
 /// reference, the reopened file and one undo step. `required` owners must be
-/// present before the move in that format.
+/// present before the move in that format. In a `refused` format the move cannot
+/// be proved and must be refused with the document unchanged.
 fn check_move(
     editor: &mut Jueony, seed: DocumentVersion, front: u8, back: u8, required: &[(DocumentFormat, &[&str])],
+    refused: &[DocumentFormat],
 ) {
-    let body = Paragraph { section: 0, index: 0 };
     let swap = |style: u8| if style == front { back } else if style == back { front } else { style };
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let version = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
@@ -113,14 +114,22 @@ fn check_move(
         }
         let unchanged = editor.encode_document(version, format).unwrap();
 
+        if refused.contains(&format) {
+            assert_eq!(editor.move_paragraph_style(version, front, back), Err(DocumentError::Unsupported), "{format:?}");
+            assert!(editor.encode_document(version, format).unwrap() == unchanged, "{format:?}: refused unchanged");
+            println!("G038 {format:?}: refused before editing, {before:?} unchanged");
+            continue;
+        }
         let moved = editor.move_paragraph_style(version, front, back)
             .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
         assert_eq!(moved.revision, version.revision + 1, "{format:?}");
+        // The body paragraph holds the controls, so the body style read API
+        // refuses it; its reference is the first "paragraph" entry below.
         let expected: Vec<_> = before.iter().map(|(owner, style)| (*owner, swap(*style))).collect();
         assert_eq!(references(editor, moved), expected, "{format:?}");
         let reopened = editor.open_document(&editor.encode_document(moved, format).unwrap()).unwrap();
         assert_eq!(references(editor, reopened), expected, "{format:?} reopened");
-        assert_eq!(editor.paragraph_style(reopened, body), Ok(back), "{format:?}");
+        assert!(expected.contains(&("paragraph", back)), "{format:?}: the body paragraph moved with its style");
         let names = editor.paragraph_style_declarations(reopened).unwrap();
         assert!(names.contains(&(back, FRONT.into())) && names.contains(&(front, BACK.into())), "{format:?}: {names:?}");
 
@@ -150,7 +159,7 @@ fn g038_style_order_renumbers_hidden_comment_and_ruby_references_in_both_formats
     // The HWP writer may not keep ruby text; the comparison holds whatever it keeps.
     check_move(&mut editor, seed, front, back, &[
         (DocumentFormat::Hwp, &["hidden comment"][..]), (DocumentFormat::Hwpx, &["hidden comment", "ruby"][..]),
-    ]);
+    ], &[]);
 }
 
 #[test]
@@ -167,8 +176,10 @@ fn g038_style_order_renumbers_field_memo_references_in_both_formats() {
     let seeded = references(&editor, seed);
     assert!(seeded.contains(&("memo", back)), "{seeded:?}");
     assert!(seeded.contains(&("paragraph", front)), "{seeded:?}");
-    // The HWP copy is compared with whatever memo its writer keeps.
+    // HWP stores memo text in a section-tail list that its reader attaches only
+    // under strict conditions, and the move cannot be proved there (integration
+    // run `cb8644793`). It is refused with the document unchanged; HWPX moves.
     check_move(&mut editor, seed, front, back, &[
         (DocumentFormat::Hwpx, &["memo"][..]),
-    ]);
+    ], &[DocumentFormat::Hwp]);
 }

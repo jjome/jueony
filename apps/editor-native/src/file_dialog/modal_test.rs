@@ -59,6 +59,36 @@ thread_local! {
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
     pub(crate) static AFTER_DOCUMENT_SAVE_SELECTION: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static REENTER_SAVE_COMMAND: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The first failed check inside a hook below. The hooks run under the window procedure (an
+    /// `extern "system"` frame), where a panic aborts the whole test binary instead of unwinding.
+    /// A failed hook therefore reads as a cancelled dialog, and `on_test_desktop` fails the test
+    /// with this message on its own thread.
+    pub(crate) static HOOK_FAILURE: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Runs a hook body and turns a failed check into `fallback` plus a recorded [`HOOK_FAILURE`].
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn contained<T>(hook: &str, fallback: T, body: impl FnOnce() -> T) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(value) => value,
+        Err(panic) => {
+            let message = panic.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("non-text panic");
+            let failure = format!("{hook}: {message}");
+            eprintln!("modal test hook failed: {failure}");
+            // Keep the first failure; a later one is usually its consequence.
+            let first = HOOK_FAILURE.take().unwrap_or(failure);
+            HOOK_FAILURE.set(Some(first));
+            fallback
+        }
+    }
+}
+
+/// The recorded hook failure, cleared.
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(crate) fn take_hook_failure() -> Option<String> {
+    HOOK_FAILURE.take()
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -66,35 +96,41 @@ pub(super) fn assert_password_save_filter(
     dialog: &IFileSaveDialog, filters: &[COMDLG_FILTERSPEC], extension: PCWSTR,
 ) {
     let Some(expected) = PASSWORD_FILTER_EXPECTED.take() else { return };
-    let (pattern, expected_extension) = match expected {
-        DocumentFormat::Hwp => ("*.hwp", "hwp"),
-        DocumentFormat::Hwpx => ("*.hwpx", "hwpx"),
-    };
-    assert_eq!(filters.len(), 1);
-    // These strings are static NUL-terminated Win32 filter metadata.
-    unsafe {
-        assert_eq!(filters[0].pszSpec.to_string().unwrap(), pattern);
-        assert_eq!(extension.to_string().unwrap(), expected_extension);
-        assert_eq!(dialog.GetFileTypeIndex().unwrap(), 1);
-    }
+    contained("password save filter", (), || {
+        let (pattern, expected_extension) = match expected {
+            DocumentFormat::Hwp => ("*.hwp", "hwp"),
+            DocumentFormat::Hwpx => ("*.hwpx", "hwpx"),
+        };
+        assert_eq!(filters.len(), 1);
+        // These strings are static NUL-terminated Win32 filter metadata.
+        unsafe {
+            assert_eq!(filters[0].pszSpec.to_string().unwrap(), pattern);
+            assert_eq!(extension.to_string().unwrap(), expected_extension);
+            assert_eq!(dialog.GetFileTypeIndex().unwrap(), 1);
+        }
+    })
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn select_test_document_format(dialog: &IFileSaveDialog, initial: DocumentFormat) {
     let Some((expected, target)) = DOCUMENT_SAVE_FORMAT_REQUEST.take() else { return };
-    let filter = |format| match format { DocumentFormat::Hwp => 1, DocumentFormat::Hwpx => 2 };
-    assert_eq!(initial, expected);
-    unsafe {
-        assert_eq!(dialog.GetFileTypeIndex().unwrap(), filter(expected));
-        dialog.SetFileTypeIndex(filter(target)).unwrap();
-    }
+    contained("document save format", (), || {
+        let filter = |format| match format { DocumentFormat::Hwp => 1, DocumentFormat::Hwpx => 2 };
+        assert_eq!(initial, expected, "initial save dialog format");
+        unsafe {
+            assert_eq!(dialog.GetFileTypeIndex().unwrap(), filter(expected), "initial save dialog type index");
+            dialog.SetFileTypeIndex(filter(target)).unwrap();
+        }
+    })
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_view_backup(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
-    let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
-    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
-    check_dialog(dialog, owner, Some(&item), path, cancel, selected_filesystem_path)
+    contained("file picker", None, || {
+        let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+        check_dialog(dialog, owner, Some(&item), path, cancel, selected_filesystem_path)
+    })
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -109,6 +145,11 @@ pub(super) fn drive_filesystem_picker(dialog: &IFileDialog, owner: HWND, path: &
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_review_attachments(dialog: &IFileOpenDialog, owner: HWND, paths: &[PathBuf]) -> Vec<PathBuf> {
+    contained("review attachments", Vec::new(), || review_attachments(dialog, owner, paths))
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn review_attachments(dialog: &IFileOpenDialog, owner: HWND, paths: &[PathBuf]) -> Vec<PathBuf> {
     let parent = paths[0].parent().unwrap();
     assert!(paths.iter().all(|path| path.parent() == Some(parent)));
     let folder: Vec<u16> = parent.as_os_str().encode_wide().chain([0]).collect();
@@ -136,7 +177,7 @@ pub(super) fn drive_review_attachments(dialog: &IFileOpenDialog, owner: HWND, pa
 pub(super) fn drive_workspace_first_save(
     dialog: &IFileSaveDialog, owner: HWND, path: &Path, cancel: bool,
 ) -> Option<PathBuf> {
-    check_dialog(dialog, owner, None, path, cancel, selected_path)
+    contained("workspace first save", None, || check_dialog(dialog, owner, None, path, cancel, selected_path))
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -149,9 +190,11 @@ fn drive_save(
     dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool,
     select: fn(&IFileDialog, HWND) -> Result<Option<PathBuf>, FileDialogError>,
 ) -> Option<PathBuf> {
-    let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
-    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
-    check_dialog(dialog, owner, Some(&item), path, cancel, select)
+    contained("save or pick dialog", None, || {
+        let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+        check_dialog(dialog, owner, Some(&item), path, cancel, select)
+    })
 }
 
 #[test]

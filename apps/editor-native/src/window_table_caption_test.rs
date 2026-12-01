@@ -3995,7 +3995,9 @@ fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
         let result = std::panic::catch_unwind(|| {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+            crate::file_dialog::modal_test::take_hook_failure();
             exercise();
+            super::fail_on_modal_hook_failure();
         });
         let detached = unsafe { SetThreadDesktop(previous) }.ok();
         let closed = unsafe { CloseDesktop(desktop) }.ok();

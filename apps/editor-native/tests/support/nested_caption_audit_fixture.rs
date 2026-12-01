@@ -114,8 +114,13 @@ fn two_level_fixture(caption: Option<(&str, &str)>) -> Vec<u8> {
     output.finish().unwrap().into_inner()
 }
 
-/// The isolated captionless nested table followed by `paragraphs` plain body paragraphs,
-/// so that the document continues on later pages.
+/// The isolated captionless nested table followed by `paragraphs` plain body paragraphs that
+/// start on the next page, so that the document continues on later pages.
+///
+/// The first of them breaks the page. In HWP, body text right after this outer table moves when
+/// any edit lays the table's host row out again (its stored row is shorter than the table and the
+/// text has no stored rows, the G132 shape), and caption creation correctly refuses a moved run.
+/// Starting the text on the next page keeps this fixture about the later pages.
 pub fn isolated_captionless_nested_table_with_following_body(paragraphs: usize) -> Vec<u8> {
     let seed = isolated_captionless_nested_table();
     let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
@@ -133,8 +138,9 @@ pub fn isolated_captionless_nested_table_with_following_body(paragraphs: usize) 
         // After the isolation edits the last table end closes the outer table.
         let table_end = xml.rfind("</hp:tbl>").unwrap();
         let host_end = table_end + xml[table_end..].find("</hp:p>").unwrap() + "</hp:p>".len();
-        let filler = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>채움 본문</hp:t></hp:run></hp:p>"#;
-        xml.insert_str(host_end, &filler.repeat(paragraphs));
+        let filler = |page_break: u8| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="{page_break}" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>채움 본문</hp:t></hp:run></hp:p>"#);
+        let body: String = (0..paragraphs).map(|index| filler(u8::from(index == 0))).collect();
+        xml.insert_str(host_end, &body);
         output.write_all(xml.as_bytes()).unwrap();
     }
     output.finish().unwrap().into_inner()

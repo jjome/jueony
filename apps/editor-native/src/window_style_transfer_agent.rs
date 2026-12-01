@@ -42,6 +42,15 @@ pub(super) const GALLERY_IMPORT_TOOL: &str = "import_style_gallery_entry";
 const GALLERY_IMPORT_TOOL_DESCRIPTION: &str = "Pick the one entry of the user's institution style gallery profile \
 that fits the request. Its styles are imported after the local user approves.";
 
+/// The request names the two menus use in their notices, such as "{label} 요청을 취소했습니다.".
+pub(super) const STYLE_IMPORT_LABEL: &str = "문단 스타일 가져오기 제안";
+pub(super) const GALLERY_IMPORT_LABEL: &str = "기관 스타일마당 가져오기 제안";
+
+/// The notice of a request the user cancelled, at the local choice or at the consent.
+pub(super) fn cancelled_notice(label: &str) -> String {
+    format!("{label} 요청을 취소했습니다.")
+}
+
 /// What a request in flight was sent for, with what was read locally to send it.
 pub(super) enum TransferRequest {
     Import(StyleImportSource),
@@ -174,7 +183,7 @@ impl WindowState {
             hwnd, "AI 스타일 가져오기 원본", "HWP 또는 HWPX 원본 파일의 전체 경로", "",
         ) {
             Ok(Some(path)) => PathBuf::from(path.trim()),
-            Ok(None) => return,
+            Ok(None) => return self.set_notice(hwnd, cancelled_notice(STYLE_IMPORT_LABEL)),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let source = match StyleImportSource::read(&path) {
@@ -186,7 +195,7 @@ impl WindowState {
             return self.set_notice(hwnd, "원본에 가져올 수 있는 문단 스타일이 없습니다.");
         }
         let send = TransferSend {
-            label: "문단 스타일 가져오기 제안",
+            label: STYLE_IMPORT_LABEL,
             purpose: "N011",
             initial: format!(
                 "원본 문서의 문단 스타일 중 요청에 맞는 하나를 골라, 이 문서에서 쓸 이름과 함께 제안해 주세요.\r\n원본 문단 스타일: {}",
@@ -228,7 +237,7 @@ impl WindowState {
         // 1. The profile is chosen and previewed here, not by the model.
         let path = match crate::file_dialog::open_style_gallery(hwnd) {
             Ok(Some(path)) => path,
-            Ok(None) => return,
+            Ok(None) => return self.set_notice(hwnd, cancelled_notice(GALLERY_IMPORT_LABEL)),
             Err(_) => return self.set_notice(hwnd, "기관 스타일 JSON 선택 창을 열 수 없습니다."),
         };
         let source = match GalleryImportSource::read(&directory, active.get(), &path) {
@@ -242,7 +251,7 @@ impl WindowState {
         let ids: Vec<_> = entries.iter().map(|(id, _)| id.clone()).collect();
         let listed: Vec<_> = entries.iter().map(|(id, label)| format!("{id} ({label})")).collect();
         let send = TransferSend {
-            label: "기관 스타일마당 가져오기 제안",
+            label: GALLERY_IMPORT_LABEL,
             purpose: "N013",
             initial: format!(
                 "기관 프로필의 스타일 항목 중 요청에 맞는 하나를 골라 주세요.\r\n항목: {}", listed.join(", "),
@@ -277,7 +286,7 @@ impl WindowState {
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,
-            Ok(None) => return self.set_notice(hwnd, format!("{label} 요청을 취소했습니다.")),
+            Ok(None) => return self.set_notice(hwnd, cancelled_notice(label)),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL {

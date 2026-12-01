@@ -184,7 +184,16 @@ impl CharacterStyleDefinitionReview {
         };
         preflight_document(editor, version, self.format,
             |copy, before| {
-                let (after, edit) = copy.set_character_style_definition(before, self.style, self.link.definition, self.change)
+                // The copy is a re-encoding. The definition digest covers the record ID and the
+                // whole parsed record, which an in-memory edit of the live document (an earlier
+                // apply) need not keep identical through save and reopen. So the copy is edited
+                // with its own digest, once its link is shown to be the same owned style with the
+                // same linked ranges; the live apply still requires the live digest (`check`).
+                let copied = copy.character_style_link(before, self.style).map_err(document_error)?;
+                if copied.ownership != CharacterStyleOwnership::Owned || copied.linked != self.link.linked {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                let (after, edit) = copy.set_character_style_definition(before, self.style, copied.definition, self.change)
                     .map_err(document_error)?;
                 if !edit.changed {
                     return Err(AgentEditError::InvalidReplacement);

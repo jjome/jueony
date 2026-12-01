@@ -1327,7 +1327,7 @@ impl WindowState {
         use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
+        let label = "1~9 서식 · 10 배경색/없음 · 11 왼쪽 탭 mm · 12 실선색/없음 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
@@ -1375,11 +1375,16 @@ impl WindowState {
             _ => None,
         };
         if let Some(kind) = decoration {
-            let color = fields.next().and_then(|color| super::parse_solid_background(color).ok().flatten())
-                .filter(|_| fields.next().is_none())
-                .ok_or("배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB로 입력하세요.")?;
-            return preview.prepare_paragraph_decoration_review(scope, kind, color)
-                .map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
+            const DECORATION_INPUT: &str = "배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB, 지우기는 10 없음 또는 12 없음으로 입력하세요.";
+            let value = fields.next().filter(|_| fields.next().is_none()).ok_or(DECORATION_INPUT)?;
+            // A016: "없음" proposes removing the background or the border.
+            let review = if value == "없음" {
+                preview.prepare_paragraph_decoration_clear_review(scope, kind)
+            } else {
+                let color = super::parse_solid_background(value).ok().flatten().ok_or(DECORATION_INPUT)?;
+                preview.prepare_paragraph_decoration_review(scope, kind, color)
+            };
+            return review.map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
         }
         let choice = ParagraphFormatChoice::from_input(&input)
             .ok_or("1/2/3 정렬, 4 뒤6pt, 5/6/7 앞/뒤/첫줄 pt, 8 좌우 pt, 9 줄 간격 100~300%를 입력하세요.")?;

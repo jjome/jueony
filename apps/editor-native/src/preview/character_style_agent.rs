@@ -6,7 +6,7 @@ use crate::agent_review::{
     AgentEditError, AgentReviewText,
     character_style_definition::{ApprovedCharacterStyleDefinition, CharacterStyleDefinitionCall, CharacterStyleDefinitionReview},
 };
-use crate::document_tabs::DocumentTabId;
+use crate::agent_review::next_paragraph_style::NextStyleScope;
 use jueony_editor_native::{CharacterStyleOwnership, DocumentError};
 
 impl Preview {
@@ -22,24 +22,24 @@ impl Preview {
     }
 
     pub(crate) fn review_character_style_definition(
-        &self, tab: DocumentTabId, call: &CharacterStyleDefinitionCall,
+        &self, scope: NextStyleScope, call: &CharacterStyleDefinitionCall,
     ) -> Result<(CharacterStyleDefinitionReview, AgentReviewText), AgentEditError> {
         if self.cell_view_active() {
             return Err(AgentEditError::ProtectedRange);
         }
-        CharacterStyleDefinitionReview::capture(&self.editor, self.version, tab, self.preferred_format(), call)
+        CharacterStyleDefinitionReview::capture(&self.editor, self.version, scope, self.preferred_format(), call)
     }
 
     pub(crate) fn check_character_style_definition(
-        &self, tab: DocumentTabId, review: &CharacterStyleDefinitionReview,
+        &self, scope: NextStyleScope, review: &CharacterStyleDefinitionReview,
     ) -> Result<(), AgentEditError> {
-        review.check(&self.editor, self.version, tab)
+        review.check(&self.editor, self.version, scope)
     }
 
     pub(crate) fn apply_character_style_definition(
-        &mut self, tab: DocumentTabId, approval: ApprovedCharacterStyleDefinition,
+        &mut self, scope: NextStyleScope, approval: ApprovedCharacterStyleDefinition,
     ) -> Result<(), AgentEditError> {
-        let version = approval.apply(&mut self.editor, self.version, tab)?;
+        let version = approval.apply(&mut self.editor, self.version, scope)?;
         self.refresh_formatted_body(version);
         Ok(())
     }

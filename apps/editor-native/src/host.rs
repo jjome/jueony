@@ -538,6 +538,13 @@ impl Host {
         self.editing.set_paragraph_solid_background(document, version, paragraph, color)
     }
 
+    pub(crate) fn clear_paragraph_decoration(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, border: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clear_paragraph_decoration(document, version, paragraph, border)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
     }

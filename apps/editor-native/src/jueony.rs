@@ -613,6 +613,22 @@ impl Jueony {
         self.host.set_paragraph_solid_background(version, paragraph, color)
     }
 
+    /// Removes one general body paragraph's solid background and keeps its border, as one edit.
+    /// A paragraph without a background leaves the version unchanged.
+    pub fn clear_paragraph_solid_background(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.clear_paragraph_decoration(version, paragraph, false)
+    }
+
+    /// Removes one general body paragraph's border on all four sides and keeps its background,
+    /// as one edit. A paragraph without a border leaves the version unchanged.
+    pub fn clear_paragraph_solid_border(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.clear_paragraph_decoration(version, paragraph, true)
+    }
+
     pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         self.host.paragraph_bullet_declarations(version)
     }

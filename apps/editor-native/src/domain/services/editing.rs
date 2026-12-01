@@ -530,6 +530,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// A016: removes the solid background (`border` false) or the border (`border` true).
+    pub(crate) fn clear_paragraph_decoration(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, border: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            let changed = if border {
+                engine.clear_paragraph_solid_border(doc, paragraph)
+            } else {
+                engine.clear_paragraph_solid_background(doc, paragraph)
+            };
+            changed.map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }

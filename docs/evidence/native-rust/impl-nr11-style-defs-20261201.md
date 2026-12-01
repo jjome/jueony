@@ -463,3 +463,22 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 | G021 | `src/window_paragraph_measure.rs`의 `g021_chords`: `g021_each_chord_moves_one_measure_by_one_point` | 키 조합 표 전체: 각 조합이 한 측정값을 1pt 움직인다. 공개 표 설정은 양쪽 쌍만 뒤집는다. Ctrl+Shift+E·O는 PDF 내보내기·열기에 남는다. |
 
 - **범위 밖.** Agent 승인 경로(`native_openai_a029/a030/a039_*`)와 G021의 Win32 키 전달(`g021_paragraph_measure_keys_roundtrip_and_preserve_input_target`)은 기존 데스크톱 시험이 맡는다. 999pt 상한은 쪽 너비를 넘는 배치를 만들 수 있어 이번 시험에 넣지 않았다. 한글 2024 대조는 외부 환경 몫이다.
+
+### A016·A017·N012 Agent 연결 마무리(`963dd78f1` 기준)
+
+연결 방식은 CONNECTED인 NR-11 항목과 같다.
+
+1. 모델 포트 라우터로 엄격(strict) 도구 요청을 보낸다.
+2. 로컬에서 대상을 고정·확인하고, 구조 단위가 붙은 검토 대기열에 올린다.
+3. 승인할 때 탭·업무·리비전과 원본 파일을 다시 확인한다. 기관 정책은 전송 전에 확인한다.
+4. 낡은 버전을 거절하는, 되돌릴 수 있는 적용 한 번으로 끝낸다.
+
+시험은 모두 데스크톱 없이 돈다. 공용 `ScriptedStrictPort`(`agent_edit_controller_strict_port_test.rs`)는 엄격 도구 포트를 주입한다. 실행하지 않았다.
+
+| ID | 빠져 있던 것 | 구현 | 새 시험 |
+| --- | --- | --- | --- |
+| A016 | 모델 경로가 단색 배경·4면 실선 *설정*만 받았고, 지우는 엔진 API가 없었다. | 래퍼에 `clear_body_paragraph_solid_background`·`clear_body_paragraph_solid_border`를 더했다(다른 장식은 유지). `Jueony::clear_paragraph_solid_background`·`clear_paragraph_solid_border`는 한 단계 편집이다. A030 요청의 옵션 10·12가 `없음`을 받고, 장식 검토는 지우기를 삭제 단위로 보여 준다. | `a016_agent_clears_background_and_border_over_an_injected_strict_port`: `set_body_paragraph_format` 엄격 계약(위조 slot·추가 필드·다른 지시 거절), HWP·HWPX에서 배경→테두리 지우기, 다른 탭 승인 거절, 단회 적용, 낡은 검토 거절, 저장·재열기, 두 번 Undo. |
+| A017 | 모델 경로가 채움 없는 왼쪽 탭 한 개(옵션 11)와 자동 탭 플래그(옵션 13)만 받았다. | 옵션 14가 수동 문단 탭 형식(`자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0` …)의 전체 목록을 받는다. 여러 사용자 탭, 모든 정렬·채움, 비우기를 기존 탭 검토로 넘긴다. | `a017_agent_tab_lists_and_clearing_over_an_injected_strict_port`: 같은 엄격 계약, HWP·HWPX에서 세 탭 목록→비우기, 다른 탭 거절, 단회 적용, 낡은 검토 거절, 저장·재열기, 두 번 Undo. |
+| N012 | 엄격 도구·검토·적용은 있었지만, 적용 때 탭과 리비전만 다시 확인했다(업무 제외). 모델 포트를 거치는 시험이 없었다. 모듈 안의 오래된 도구 스키마와 주석이 남아 있었다. | 정의 변경 검토가 탭·업무 범위(`NextStyleScope`)를 고정한다. 요청 시작, 응답 수신, 적용 때 모두 다시 확인한다. 오래된 스키마 상수와 주석은 지웠다. | `n012_agent_definition_change_over_an_injected_strict_turn_port`: `set_character_style_definition` 엄격 도구 한 번(도구 이름·스키마·프롬프트 기록), 고른 스타일에 묶인 응답, HWP·HWPX에서 다른 업무 승인 거절, 단회 적용, 낡은 검토 거절, 연결 범위만 굵게, 저장·재열기, Undo. 기존 `n012_agent_definition_edit_…`에 다른 탭·다른 업무·탭 없음 거절을 더했다. |
+
+- **범위 밖.** 실제 공급자, WinHTTP 루프백 Win32 메뉴 시험, 한글 2024 대조. N012의 글자 스타일 *적용*·이름 변경·분리는 여전히 모델에 노출하지 않는다(정의 변경만).

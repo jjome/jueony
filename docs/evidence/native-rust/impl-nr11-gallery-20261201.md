@@ -1001,3 +1001,86 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 
 - HWP에서 되돌리기 한 번 뒤의 인코딩 바이트가 편집 전과 같은지. 기존 HWP 시험은 배치만 비교했다.
 - G132 HWP 중첩 병합이 사본 증명을 통과하는지.
+
+## N013 · 번호키 재할당·순서 이동·묶음 바로 적용의 Agent 연결 (통합 `61036948c` 뒤)
+
+N013의 Agent 열이 PLANNED여서, 이미 있던 스타일마당 가져오기 Agent(2142)에 명령 두 개를 더했다. 둘 다 검토 사본 → 승인 1회 적용 → 되돌리기 순서이고, 원본 파일은 고치지 않는다. 빌드·시험은 실행하지 않았다. CSV·진행 문서는 바꾸지 않았다.
+
+| 명령 | 메뉴 | 커밋 |
+|---|---|---|
+| 스타일마당 묶음 가져오기·바로 적용 | 2142 (기존 메뉴, 도구에 `apply` 추가) | `256b2750a` |
+| 문단 스타일 순서 이동 | 2143 `ModelStyleOrder` "OpenAI 문단 스타일 순서 이동 제안…" | `e72984ab7` |
+| 스타일 번호키(Ctrl+1~0) 재할당 | 2144 `ModelStyleShortcut` "OpenAI 스타일 번호키(Ctrl+1~0) 재할당 제안…" | `e72984ab7` |
+| 번호키 재할당 되돌리기 | 2145 `ModelStyleShortcutUndo` "AI 스타일 번호키 재할당 되돌리기" | `e72984ab7` |
+
+**149 "기관 스타일 항목과 묶음 가져오기·바로 적용"이 Agent에서 되는지**
+
+- 된다(코드 기준). 실행 확인은 관리자 일괄 실행에 남는다.
+  - 엄격 도구 `import_style_gallery_entry`는 이제 `entry`와 `apply`(그 항목의 문단 스타일 이름 하나 또는 null)를 둘 다 필수로 받는다. 프롬프트는 항목마다 연결 순서대로 스타일 이름을 보여 준다.
+  - 연결된 묶음 항목을 고르면 묶음의 스타일과 다음 스타일 연결이 편집 한 번으로 들어온다.
+  - `apply`가 있으면 캡처 때의 캐럿 문단에 그 스타일을 두 번째 편집으로 적용한다. 수동 메뉴처럼 실행 취소가 두 단계다.
+  - 사본 증명도 가져오기와 적용을 같은 사본에서 둘 다 거친다. 적용할 스타일은 그 항목이 가져오는 문단 스타일이어야 한다. 다른 항목의 이름은 `OutsideScope`로 거절한다.
+  - 가져오기 뒤 적용만 실패하면 가져온 정의는 남는다. 알림이 그 사실을 말하고, 그 정의는 자기 실행 취소 단계로 되돌린다.
+
+**순서 이동**
+
+- 보내는 것은 옮길 수 있는 문단 스타일 이름(현재 순서)과 요청 문구뿐이다.
+  - 옮길 수 있는 스타일은 ID 0이 아니고, 이름이 하나뿐이며, 위나 아래에 ID가 1 차이 나는 이웃이 있는 것이다. 스타일 관리자의 `move_body_style` 조건과 같다.
+- 모델은 `style`과 `direction`(up/down)만 답한다.
+- 검토는 스타일·이웃·목록·탭·업무 범위를 고정한다. 같은 형식 사본에서 두 정의를 맞바꾸고 이름이 서로 바뀌었는지 확인한 뒤 저장하고 다시 연다.
+- 승인하면 `move_paragraph_style` 한 번이 편집 한 번, 실행 취소 한 단계다. 그 스타일을 쓰던 문단은 바뀐 ID를 따라간다.
+
+**번호키 재할당**
+
+- 번호키는 문서 편집이 아니다. 창 세션과, 깨끗한 저장 문서라면 그 내용과 함께 저장한 프로필 기록에 있다. 기존 시험도 "번호 배정은 문서 편집이 아니다"를 단언한다.
+- 그래서 적용과 되돌리기를 창에서 한다.
+  - 창 모듈 `window_style_shortcut_agent.rs`(`window_body_style`의 자식)는 번호 대화상자와 같은 방법으로 키를 읽는다.
+  - 검토를 띄우기 전에, 검토한 변경을 설치하지도 저장하지도 않는 키 사본에 적용해 결과가 검토와 같은지 본다. 이것이 검토 사본이다.
+  - 승인 뒤 `apply_queued_agent_review`가 `take_confirmed_style_shortcut`으로 받아 한 번 적용한다. 이때 탭·리비전·키를 다시 대조하고, 번호 대화상자처럼 저장 기록을 비교 후 교체한다.
+- 문서의 실행 취소는 번호키에 닿지 않는다. 대신 메뉴 2145가 역변경을 같은 대조로 한 번 적용한다.
+  - 역변경은 검토 때의 키로 정확히 돌아간다. 다른 번호에 있던 스타일을 옮긴 경우에는 그 번호도 되돌린다.
+- 보내는 것은 현재 배정, 번호를 줄 수 있는 스타일 이름, 요청 문구뿐이다. 모델은 `digit`(0–9)과 `style`(이름 또는 null)만 답한다.
+- 응답이 오면 키를 다시 읽는다. 보낸 것과 다르면 제안을 버린다.
+
+**공유 코드에 더한 부분**
+
+- `PendingDocumentEdit::{StyleOrder, StyleShortcut}`와 확인·구조 단위·종류의 갈래.
+- `ModelSession::{prepare_style_order, prepare_style_shortcut, take_confirmed_style_shortcut}`.
+- 적용 갈래: `StyleShortcut`은 창에서 먼저 가져가므로 이 갈래에는 오지 않는다.
+- 메뉴 세 개와 디스패치. `TransferRequest::{Order, Shortcut}`.
+- 새 검토 모듈 둘(`agent_review/style_order.rs`, `agent_review/style_shortcut.rs`)은 `super::*`, `jueony_editor_native`, `crate::review_structure`, `crate::document_tabs`만 써서 `native_r10_context_boundary`에도 컴파일된다.
+- `GalleryImportReview::capture`에 문단 인자가 생겼다. `ApprovedGalleryImport::apply`는 `GalleryApplied`를 돌려준다. `gallery_parameters`·`parse_gallery_call`은 스타일 목록을 받는다. g131 시험을 포함해 모든 호출부를 고쳤다.
+
+**추가한 시험**
+
+- 검토 모듈:
+  - `n013_agent_gallery_bundle_imports_linked_styles_and_applies_one_as_a_second_undo_step_in_both_formats`
+  - `n013_agent_gallery_bundle_direct_apply_into_a_never_saved_document_keeps_both_formats`
+  - `n013_agent_style_order_call_parsing_refuses_unknown_or_padded_fields`
+  - `n013_agent_style_order_lists_only_styles_with_a_movable_neighbor`
+  - `n013_agent_style_order_is_reviewed_preflighted_applied_once_and_undone_in_both_formats`
+  - `n013_agent_style_shortcut_call_parsing_refuses_other_digits_and_fields`
+  - `n013_agent_style_shortcut_review_moves_a_style_between_digits_and_reverses_exactly`
+  - `n013_agent_style_shortcut_changes_and_reverse_hold_in_the_key_model`
+- 주입 포트:
+  - `n013_agent_strict_turn_through_an_injected_port_imports_a_bundle_and_applies_one_style_in_both_formats`
+  - `n013_agent_style_order_strict_reply_is_bound_to_the_movable_style_list`
+  - `n013_agent_style_order_strict_turn_through_an_injected_port_moves_once_and_undoes_in_both_formats`
+  - `n013_agent_style_shortcut_strict_reply_is_bound_to_the_numberable_style_list`
+  - `n013_agent_style_shortcut_strict_turn_through_an_injected_port_reassigns_once_and_reverses`
+- OpenAI 루프백 창 시험(`model-loopback-tests`, 감시 타이머와 캡처 없는 클로저):
+  - `n013_agent_window_gallery_bundle_imports_and_applies_one_style_with_two_undo_steps_in_both_formats`
+  - `n013_agent_window_style_order_declines_once_applies_once_and_undoes_in_both_formats`
+  - `n013_agent_window_style_shortcut_declines_once_applies_once_and_reverses_in_both_formats`
+- 기존 시험의 기대도 바꿨다. `n013_agent_call_parsing_refuses_unknown_or_padded_entries`와 `n013_agent_strict_reply_is_bound_to_the_profile_entry_list`는 이제 `apply`의 허용과 거절을 함께 본다.
+
+**제품 결함 의심**
+
+- 없다.
+- 다만 가져오기 뒤 바로 적용만 실패한 경우는 알림으로 끝나고, 가져오기의 업무 문서 이력은 기록하지 않는다. 사본 증명을 통과한 뒤라 드문 경우다.
+
+**첫 실행에서 볼 가정**
+
+- `create_paragraph_style`로 만든 세 스타일을 연결하고 저장해 다시 연 뒤, 첫 스타일에서 내보낸 묶음이 세 스타일을 모두 담는지.
+- 빈 문서에 사용자 스타일 두 개를 만든 HWP·HWPX에서 `move_paragraph_style`이 사본·라이브 모두 허용되는지.
+- 번호키 창 시험에서 깨끗한 저장 문서의 기록이 승인과 되돌리기 뒤 다시 읽히는지(`saved_user_style_scope`의 경로 정규화 포함).

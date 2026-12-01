@@ -298,3 +298,42 @@ fn g056_agent_window_section_range_paper_declines_approves_and_undoes_in_both_fo
         });
     });
 }
+
+const MASTER_LINE: &str = "바탕쪽 문구";
+
+/// Two sections, "첫째" and "이웃", with a basic one-line master text on the first.
+fn master_line_sections(author: &mut Jueony) -> DocumentVersion {
+    let blank = author.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let at = TextPosition { paragraph, byte: 0 };
+    let text = author.paste_body(blank, at, at, "첫째이웃").unwrap().version;
+    let split = author.insert_section_break(text, TextPosition { paragraph, byte: "첫째".len() }).unwrap().version;
+    author.set_section_master_line(split, 0, Some(MASTER_LINE)).unwrap()
+}
+
+#[test]
+fn g057_agent_window_master_position_declines_approves_and_undoes_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g057_agent_window_master_position_declines_approves_and_undoes_in_both_formats", || {
+        use jueony_editor_native::PageLength;
+        run(&Case {
+            label: "g057",
+            command: MenuCommand::ModelMasterPosition,
+            prompt: OpenAiResponses::MASTER_POSITION_PROMPT,
+            tool: "set_section_master_position",
+            seed: master_line_sections,
+            answers: &[("AI 1구역 바탕쪽 위치", Answer::Text("2600"))],
+            local: &["2600", MASTER_LINE, "첫째"],
+            shown: "2600",
+            read: |editor, version| format!("{:?}", editor.section_master_position(version, 0)),
+            check: |reader, saved, source, original| {
+                assert_eq!(reader.section_master_position(saved, 0), Ok(PageLength(2600)));
+                assert_eq!(reader.section_master_line(saved, 0), Ok(Some(MASTER_LINE.to_owned())), "the text is kept");
+                assert_eq!(reader.section_master_line(saved, 1), source.section_master_line(original, 1));
+                let drawn_at = |editor: &Jueony, version| editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                    .find(|run| run.text == MASTER_LINE).map(|run| run.bounds.x).expect("the master line is drawn");
+                assert!(drawn_at(reader, saved) > drawn_at(source, original));
+                assert_eq!(reader.page_layout(saved, 1..2), source.page_layout(original, 1..2));
+            },
+        });
+    });
+}

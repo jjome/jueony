@@ -2,9 +2,11 @@
 
 [NR-26 작업 계획](149-native-rust-work-plan.md) · [변경 영향 대응표](../scripts/native-verification/change-impact-map.json) · [통합 회귀 실행기](../scripts/Invoke-NativeIntegratedRegression.ps1) · [릴리스 자동 검수](native-editor-release-check.md) · [한글 2024 코퍼스 검수](native-editor-hancom-audit.md) · [한글 인쇄/PDF 비교](native-editor-hancom-print-comparison.md)
 
-래퍼 단독 시험, 패키지에 든 Jueony 실제 실행 경로, 한글 2024 비교 결과를 같은 엔진 지문 하나에 묶는다. 같은 문서는 SHA-256으로 구별해, 래퍼와 앱이 같은 문서에서 낸 정상·실패 결과를 한 보고서에 남긴다. 바뀐 파일 목록에서 다시 돌릴 시험 표적을 고르는 대응표도 함께 둔다. 이 문서의 명령은 PowerShell 7에서 실행한다.
+래퍼 단독 시험, 패키지에 든 Jueony 실제 실행 경로, 한글 2024 비교 결과를 같은 엔진 지문 하나에 묶는다. 같은 문서는 SHA-256으로 구별해, 래퍼와 앱이 같은 문서에서 낸 정상·실패 결과를 한 보고서에 남긴다. 바뀐 파일 목록에서 다시 돌릴 시험 표적을 고르는 대응표도 함께 둔다.
 
-**현재 상태: 구현만 했고 실행하지 않았다.** 2026-12-01 이 worktree에는 `build/`, `.tools/`, 준비된 엔진이 없어 Cargo와 패키지를 쓸 수 없었다. 스크립트 문법은 Windows PowerShell 5.1 파서로만 확인했다.
+실행 환경: 엔진 지문(`Get-NativeEngineFingerprint.ps1`), 표적 고르기(`Get-NativeChangeImpact.ps1`), 대응표 자기 검사(`test-native-change-impact.ps1`)는 Windows PowerShell 5.1과 PowerShell 7에서 모두 돈다. 래퍼·앱 기록과 대조([아래](#cargo-회귀-기록-r15_))는 Cargo만 있으면 된다. 패키지·코퍼스를 묶는 [통합 회귀 실행기](../scripts/Invoke-NativeIntegratedRegression.ps1)와 `-PackageDirectory`(패키지 검증 스크립트)만 PowerShell 7이 필요하다.
+
+**현재 상태: 구현만 했고 실행하지 않았다.** 2026-12-01 이 worktree에는 `build/`, `.tools/`, 준비된 엔진이 없어 Cargo와 패키지를 쓸 수 없었다. 스크립트 문법은 Windows PowerShell 5.1 파서로만 확인했다. 2026-12-02에 세 스크립트를 PowerShell 5.1로 옮기고 래퍼 단독 기록과 앱 실경로 기록의 대조를 더했다. 한글 2024 비교는 후속이다.
 
 ## 엔진 지문
 
@@ -29,6 +31,8 @@
 ```
 
 둘을 함께 주면 준비 엔진과 패키지의 지문이 같아야 하고, 패키지에 기록된 `Cargo.lock` SHA-256이 현재 `apps/editor-native/Cargo.lock`과 같아야 한다. 결과에는 래퍼·앱 크레이트 버전, `Cargo.lock` 지문, Git 트리 ID와 작업 트리 변경 여부, 패키지 파일 지문이 들어간다.
+
+**고정 패치 집합 해시.** `patchSetSha256`은 준비된 엔진(`pinned-rhwp`)의 `patches` 항목마다 `{name}\t{sha256}\n` 한 줄을 만들고 이름의 서수 순서로 이어 붙인 UTF-8 문자열의 SHA-256이다. `checkoutPatchSetSha256`은 현재 checkout의 `engine/patches/*.patch` 파일 바이트로 같은 식을 계산한 값이다. 둘이 다르면(`patchSetMatchesCheckout: false`) 준비된 엔진이 지금 패치 목록보다 오래된 것이므로 엔진을 다시 준비한다. 지문 식은 한글 키트와 맞추기 위해 그대로 두고, 패치 집합 해시를 옆에 함께 기록한다. 시험 벡터: `a.patch`(`a`×64)와 `b.patch`(`b`×64) → `3d2bdc6c…2ddb`, 빈 집합 → `e3b0c442…b855`.
 
 ## 변경 영향 표
 
@@ -119,10 +123,10 @@ Cargo 표적은 `build/rhwp-wrap/pinned-rhwp`의 준비 엔진 지문이 현재 
 - 새 통합 시험 파일(`tests/<이름>.rs`, `tests/<이름>/main.rs`)과 단위 시험이 있는 실행 파일(`src/bin`)은 반드시 Cargo 표적 하나의 `tests`·`bins`에 넣는다. 빠지면 Cargo 시험 `r15_change_impact_map`과 정적 자기 검사가 실패한다. 통합 시험 하나는 묶음 하나에만 넣는다.
 
 ```powershell
-pwsh -File scripts/test-native-change-impact.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-change-impact.ps1
 ```
 
-자기 검사는 규칙 패턴이 추적 중인 파일을 하나 이상 가리키는지, Cargo 표적의 시험 파일·실행 파일·필터와 스크립트 표적이 있는지, 예시 변경(문서만, 엔진 고정, 모델 실행부, 규칙 없는 소스, 패키지 스크립트)에서 기대한 층이 골라지는지 확인한다. 전체 회귀로만 덮이는 Rust 파일 목록도 출력한다.
+자기 검사는 규칙 패턴이 추적 중인 파일을 하나 이상 가리키는지, Cargo 표적의 시험 파일·실행 파일·필터와 스크립트 표적이 있는지, 예시 변경(문서만, 엔진 고정, 모델 실행부, 규칙 없는 소스, 패키지 스크립트, R15 공용 엔진 식별 파일, 스크립트 실행 호스트)에서 기대한 층이 골라지는지 확인한다. 전체 회귀로만 덮이는 Rust 파일 목록도 출력한다. 스크립트 표적의 실행 명령은 그 스크립트의 `#requires -Version`을 읽어, 6 이상이면 `pwsh`, 아니면 Windows PowerShell로 적는다.
 
 ## 한계
 
@@ -140,4 +144,26 @@ $env:JUEONY_R15_CORPUS = 'build/hancom-audit/corpus'   # 선택: 추가 HWP·HWP
 cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test r15_regression_record -- --test-threads=1
 ```
 
-기본 코퍼스는 편집기로 만든 빈 문서·본문 한 문단·여러 문단을 HWP·HWPX로 저장한 6개다. 한글 결과는 `JUEONY_R15_HANCOM_N041`, `JUEONY_R15_HANCOM_N042`에 각 `comparison.json` 경로를 넣으면 읽는다.
+기본 코퍼스는 편집기로 만든 빈 문서·본문 한 문단·여러 문단을 HWP·HWPX로 저장한 6개와 아래 공용 문서 4개다. 한글 결과는 `JUEONY_R15_HANCOM_N041`, `JUEONY_R15_HANCOM_N042`에 각 `comparison.json` 경로를 넣으면 읽는다.
+
+### 래퍼 단독 기록과 앱 실경로 기록 대조
+
+두 크레이트의 시험이 [공용 엔진 식별 파일](../engine/rhwp-wrap/tests/r15_support/engine_identity.rs)을 `#[path]`로 함께 컴파일하므로 지문·패치 집합 해시·래퍼 층 검사를 같은 코드로 계산한다. 공용 문서는 기존 래퍼·편집기 시험이 이미 저장하고 다시 여는 추적 고정 문서 4개(`direct-body-rectangle-pair.hwpx`, `g070-equal-long-owned.hwpx`, `g096-unicode.hwp`, `g105-g106-caption-positive.hwp`)와 `JUEONY_R15_CORPUS`의 문서다.
+
+| 순서 | 시험 | 하는 일 |
+| --- | --- | --- |
+| 1 | `engine/rhwp-wrap` `r15_wrapper_record` | 래퍼만 따로(래퍼 `Cargo.lock`) 빌드해 준비 엔진의 지문·`patchSetSha256`과 `engine/patches` 일치를 적고, 공용 문서마다 열기·쪽 수·같은 형식 인코딩·다시 열기·손상 사본 거절을 기록한다. `JUEONY_R15_WRAPPER_RECORD`가 있으면 새 파일로 쓴다 |
+| 2 | `apps/editor-native` `r15_regression_record`의 `r15_app_file_path_record_matches_the_wrapper_on_the_same_engine_and_documents` | 편집기 실경로로 같은 문서를 연다: 파일 열기, 같은 형식·다른 형식 새 파일 저장, 별도 편집기로 다시 열기, 이미 있는 대상 거절(바이트 유지), 닫은 판·손상 파일 거절. 다른 형식 변환이 쓰기 전에 `ContentLoss`로 거절되면 실제 문서에서는 정상 결과로 적는다. 앱 기록을 `JUEONY_R15_APP_RECORD`에 쓰고, 같은 시험 바이너리에 든 래퍼 층과 대조한 뒤, `JUEONY_R15_WRAPPER_RECORD`가 있으면 1의 단독 기록과 대조해 `JUEONY_R15_COMPARISON`에 쓴다 |
+
+대조(`R15_LAYERS_AGREE`) 조건: 두 기록이 각자의 층 기록이고, `engineFingerprintId`·`patchSetSha256`·`sourceManifestSha256`이 같은 64자리 소문자 16진수이며, 둘 다 `patchSetMatchesCheckout`이 참이고, 잠근 엔진 버전이 같고, SHA-256으로 맞춘 모든 문서가 두 층에서 통과하고 쪽 수가 같다. 하나라도 어긋나면 `R15_LAYERS_DIFFER`와 이유(`problems`, `disagreements`)를 남긴다. 각 문서 행의 `hancom` 칸과 `hancomStatus`는 `후속`이다. 한글 2024 비교는 [N041](native-editor-hancom-audit.md)·[N042](native-editor-hancom-print-comparison.md) 키트로 같은 `engineFingerprintId`에서 따로 기록한다.
+
+```powershell
+$out = (New-Item -ItemType Directory -Force 'build/rhwp-wrap/r15').FullName
+$env:JUEONY_R15_WRAPPER_RECORD = (Join-Path $out 'wrapper-record.json')
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path engine/rhwp-wrap/Cargo.toml --test r15_wrapper_record -- --test-threads=1
+$env:JUEONY_R15_APP_RECORD = (Join-Path $out 'app-record.json')
+$env:JUEONY_R15_COMPARISON = (Join-Path $out 'comparison.json')
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test r15_regression_record -- --test-threads=1
+```
+
+출력 파일은 모두 새로 만들며 이미 있으면 시험이 실패한다. 두 번째 명령에서 `JUEONY_R15_WRAPPER_RECORD`는 읽기만 한다. 변경 영향 대응표에서는 `wrapper-it-r15-record`(래퍼)와 `app-it-document-facade`(앱) 표적이고, 공용 파일이 바뀌면 규칙 `r15-records`가 둘을 고른다.

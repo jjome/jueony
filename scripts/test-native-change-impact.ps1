@@ -1,4 +1,4 @@
-#requires -Version 7.0
+#requires -Version 5.1
 <#
 .SYNOPSIS
 Static self-check of scripts/native-verification/change-impact-map.json against the repository tree.
@@ -8,7 +8,7 @@ Runs no test and builds nothing. It checks that every rule glob names at least o
 every cargo-test target names test files, binaries and filters that exist in its crate, that every script
 target exists, and that Get-NativeChangeImpact.ps1 selects the expected layers for sample changes.
 Source files that only the fallback covers are listed; they select the full regression until a rule names
-them.
+them. Runs in Windows PowerShell 5.1 and PowerShell 7.
 #>
 [CmdletBinding()]
 param(
@@ -21,12 +21,28 @@ Set-StrictMode -Version Latest
 if (!$RepositoryRoot) { $RepositoryRoot = Split-Path -Parent $PSScriptRoot }
 $repo = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 if (!$MapPath) { $MapPath = Join-Path $PSScriptRoot 'native-verification/change-impact-map.json' }
+$MapPath = (Resolve-Path -LiteralPath $MapPath).ProviderPath
 $impactScript = Join-Path $PSScriptRoot 'Get-NativeChangeImpact.ps1'
-$failures = [Collections.Generic.List[string]]::new()
+$failures = New-Object 'Collections.Generic.List[string]'
+
+function ConvertTo-PlainData($Value) {
+    # Same conversion as Get-NativeChangeImpact.ps1: ordered dictionaries and arrays in both hosts.
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $table = [ordered]@{}
+        foreach ($property in $Value.PSObject.Properties) { $table[$property.Name] = ConvertTo-PlainData $property.Value }
+        return $table
+    }
+    if ($Value -is [Collections.IList]) {
+        $items = [object[]]@(foreach ($item in $Value) { , (ConvertTo-PlainData $item) })
+        return , $items
+    }
+    return $Value
+}
 
 function ConvertTo-GlobRegex([string]$Glob) {
     # Same translation as Get-NativeChangeImpact.ps1.
-    $pattern = [Text.StringBuilder]::new('\A')
+    $pattern = New-Object Text.StringBuilder '\A'
     $index = 0
     while ($index -lt $Glob.Length) {
         $character = $Glob[$index]
@@ -50,15 +66,15 @@ function ConvertTo-GlobRegex([string]$Glob) {
         $index++
     }
     $null = $pattern.Append('\z')
-    return [regex]::new($pattern.ToString(), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    return New-Object regex -ArgumentList $pattern.ToString(), ([Text.RegularExpressions.RegexOptions]::CultureInvariant)
 }
 
-$map = Get-Content -LiteralPath $MapPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 12
+$map = ConvertTo-PlainData ([IO.File]::ReadAllText($MapPath, [Text.Encoding]::UTF8) | ConvertFrom-Json)
 $tracked = @(& git -C $repo -c core.quotepath=false ls-files)
 if ($LASTEXITCODE -ne 0 -or !$tracked.Count) { throw 'git ls-files failed.' }
 
 # 1. Every rule glob names a tracked file.
-$ruleRegexes = [Collections.Generic.List[object]]::new()
+$ruleRegexes = New-Object 'Collections.Generic.List[object]'
 foreach ($rule in $map['rules']) {
     foreach ($glob in $rule['paths']) {
         $regex = ConvertTo-GlobRegex $glob
@@ -77,7 +93,7 @@ foreach ($rule in $map['rules']) {
 $sourceCache = @{}
 function Get-CrateSource([string]$Directory) {
     if (!$sourceCache.ContainsKey($Directory)) {
-        $text = [Text.StringBuilder]::new()
+        $text = New-Object Text.StringBuilder
         foreach ($file in Get-ChildItem -LiteralPath (Join-Path $Directory 'src') -Recurse -File -Filter '*.rs') {
             $null = $text.AppendLine([IO.File]::ReadAllText($file.FullName))
         }
@@ -85,7 +101,7 @@ function Get-CrateSource([string]$Directory) {
     }
     return $sourceCache[$Directory]
 }
-foreach ($id in $map['targets'].Keys) {
+foreach ($id in @($map['targets'].Keys)) {
     $target = $map['targets'][$id]
     switch ($target['kind']) {
         'cargo-test' {
@@ -94,20 +110,22 @@ foreach ($id in $map['targets'].Keys) {
                 $failures.Add("Target ${id}: manifest is missing.")
                 continue
             }
-            foreach ($name in $target['tests']) {
-                if (!(Test-Path -LiteralPath (Join-Path $directory "tests/$name.rs") -PathType Leaf)) {
-                    $failures.Add("Target ${id}: integration test file tests/$name.rs is missing.")
+            foreach ($name in @($target['tests'])) {
+                if (!(Test-Path -LiteralPath (Join-Path $directory "tests/$name.rs") -PathType Leaf) -and
+                    !(Test-Path -LiteralPath (Join-Path $directory "tests/$name/main.rs") -PathType Leaf)) {
+                    $failures.Add("Target ${id}: integration test tests/$name.rs is missing.")
                 }
             }
-            foreach ($name in $target['bins']) {
+            foreach ($name in @($target['bins'])) {
                 $isMain = ($name -ceq (Split-Path -Leaf $directory)) -or ($name -ceq 'jueony-editor-native')
-                if (!$isMain -and !(Test-Path -LiteralPath (Join-Path $directory "src/bin/$name.rs") -PathType Leaf)) {
+                if (!$isMain -and !(Test-Path -LiteralPath (Join-Path $directory "src/bin/$name.rs") -PathType Leaf) -and
+                    !(Test-Path -LiteralPath (Join-Path $directory "src/bin/$name/main.rs") -PathType Leaf)) {
                     $failures.Add("Target ${id}: binary src/bin/$name.rs is missing.")
                 }
             }
             $source = Get-CrateSource $directory
-            foreach ($filter in $target['filters']) {
-                $leaf = @($filter.TrimEnd(':').Split('::', [StringSplitOptions]::RemoveEmptyEntries))[-1]
+            foreach ($filter in @($target['filters'])) {
+                $leaf = @($filter.TrimEnd(':').Split([string[]]@('::'), [StringSplitOptions]::RemoveEmptyEntries))[-1]
                 if (!$source.Contains($leaf)) { $failures.Add("Target ${id}: filter '$filter' names nothing in the crate source.") }
             }
         }
@@ -129,19 +147,19 @@ foreach ($id in $map['targets'].Keys) {
 # 2b. Every test target Cargo discovers is mapped: tests/<name>.rs, tests/<name>/main.rs and binaries
 # (src/bin/<name>.rs, src/bin/<name>/main.rs) that contain unit tests. An integration test belongs to one group.
 $named = @{}
-foreach ($id in $map['targets'].Keys) {
+foreach ($id in @($map['targets'].Keys)) {
     $target = $map['targets'][$id]
     if ($target['kind'] -cne 'cargo-test') { continue }
     foreach ($pair in @(@('tests', 'test'), @('bins', 'bin'))) {
         foreach ($name in @($target[$pair[0]])) {
             if (!$name) { continue }
             $key = "$($target['manifest'])|$($pair[1])|$name"
-            if (!$named.ContainsKey($key)) { $named[$key] = [Collections.Generic.List[string]]::new() }
+            if (!$named.ContainsKey($key)) { $named[$key] = New-Object 'Collections.Generic.List[string]' }
             $named[$key].Add($id)
         }
     }
 }
-foreach ($key in $named.Keys) {
+foreach ($key in @($named.Keys)) {
     $parts = $key.Split('|')
     if ($parts[1] -ceq 'test' -and $named[$key].Count -gt 1) {
         $failures.Add("Integration test $($parts[2]) is listed by more than one target: $($named[$key] -join ', ')")
@@ -174,7 +192,7 @@ if ($discovered -lt 100) { $failures.Add("Only $discovered test targets were dis
 "PASS $discovered test targets on disk checked against the map."
 
 # 3. Source files covered only by the fallback.
-$fallbackOnly = [Collections.Generic.List[string]]::new()
+$fallbackOnly = New-Object 'Collections.Generic.List[string]'
 foreach ($path in $tracked) {
     if (!$path.EndsWith('.rs', [StringComparison]::Ordinal)) { continue }
     $isSource = $false
@@ -191,9 +209,12 @@ $fallbackOnly | ForEach-Object { "  $_" }
 function Get-Selection([string[]]$Paths) {
     return & $impactScript -ChangedPath $Paths -MapPath $MapPath -RepositoryRoot $repo
 }
+function Get-SelectedIds($Selection) {
+    return @($Selection.targets | ForEach-Object { $_['id'] })
+}
 function Assert-Selection([string]$Name, [scriptblock]$Condition, $Selection) {
     if (!(& $Condition $Selection)) {
-        $failures.Add("Sample '$Name' selected: $(@($Selection.targets | ForEach-Object { $_.id }) -join ', ')")
+        $failures.Add("Sample '$Name' selected: $((Get-SelectedIds $Selection) -join ', ')")
     } else { "PASS sample $Name" }
 }
 Assert-Selection 'documentation only' { param($s) @($s.targets).Count -eq 0 -and !$s.fallbackUsed } `
@@ -203,14 +224,23 @@ Assert-Selection 'engine pin reaches every layer' {
         $s.summaryByLayer['package'] -gt 0 -and $s.summaryByLayer['hancom'] -gt 0 -and $s.hancomRequired
 } (Get-Selection @('engine/patches/9999-sample.patch'))
 Assert-Selection 'model runtime includes the institution policy target' {
-    param($s) @($s.targets | Where-Object { $_.id -ceq 'app-lib-institution-policy' }).Count -eq 1
+    param($s) @(Get-SelectedIds $s | Where-Object { $_ -ceq 'app-lib-institution-policy' }).Count -eq 1
 } (Get-Selection @('apps/editor-native/src/model_runtime/openai.rs'))
 Assert-Selection 'unmapped source uses the fallback' {
-    param($s) $s.fallbackUsed -and @($s.targets | Where-Object { $_.id -ceq 'app-full' }).Count -eq 1
+    param($s) $s.fallbackUsed -and @(Get-SelectedIds $s | Where-Object { $_ -ceq 'app-full' }).Count -eq 1
 } (Get-Selection @('apps/editor-native/src/zz_unmapped_sample_module.rs'))
 Assert-Selection 'package script reaches package targets only' {
     param($s) $s.summaryByLayer['package'] -gt 0 -and $s.summaryByLayer['wrapper'] -eq 0 -and !$s.hancomRequired
 } (Get-Selection @('scripts/Install-NativeEditorPortable.ps1'))
+Assert-Selection 'R15 shared engine identity reaches the wrapper record and the editor record' {
+    param($s) $ids = Get-SelectedIds $s
+    @($ids | Where-Object { $_ -ceq 'wrapper-it-r15-record' -or $_ -ceq 'app-it-document-facade' }).Count -eq 2 -and !$s.fallbackUsed
+} (Get-Selection @('engine/rhwp-wrap/tests/r15_support/engine_identity.rs'))
+Assert-Selection 'Windows PowerShell scripts are run with powershell, PowerShell 7 scripts with pwsh' {
+    param($s) $commands = @($s.targets | ForEach-Object { [string]$_['command'] })
+    @($commands | Where-Object { $_ -like 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-change-impact.ps1*' }).Count -eq 1 -and
+        @($commands | Where-Object { $_ -like 'pwsh -NoProfile -File scripts/Verify-NativeRelease.ps1*' }).Count -eq 1
+} (Get-Selection @('scripts/Get-NativeChangeImpact.ps1'))
 
 if ($failures.Count) { throw ("Change-impact map self-check failed:`n - " + ($failures -join "`n - ")) }
 'PASS change-impact map self-check.'

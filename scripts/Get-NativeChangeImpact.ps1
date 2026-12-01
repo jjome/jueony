@@ -1,4 +1,4 @@
-#requires -Version 7.0
+#requires -Version 5.1
 <#
 .SYNOPSIS
 Selects the verification targets that a set of changed paths requires.
@@ -8,6 +8,9 @@ Reads scripts/native-verification/change-impact-map.json. Each changed path is m
 globs ('**' crosses directories, '*' and '?' stay inside one path segment, matching is case-sensitive on
 forward-slash paths). A source path that no rule matches selects the fallback targets. Documentation-only
 changes select nothing. The script reads Git metadata and the map; it runs no test.
+
+Runs in Windows PowerShell 5.1 and PowerShell 7. A script target's command names the host its
+'#requires -Version' line needs: 'pwsh' for 6 or later, otherwise Windows PowerShell.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Diff')]
 param(
@@ -27,9 +30,26 @@ Set-StrictMode -Version Latest
 if (!$RepositoryRoot) { $RepositoryRoot = Split-Path -Parent $PSScriptRoot }
 $repo = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 if (!$MapPath) { $MapPath = Join-Path $PSScriptRoot 'native-verification/change-impact-map.json' }
+$MapPath = (Resolve-Path -LiteralPath $MapPath).ProviderPath
+
+function ConvertTo-PlainData($Value) {
+    # ConvertFrom-Json in Windows PowerShell 5.1 has no -AsHashtable: objects become ordered dictionaries
+    # and arrays stay arrays, so the map reads the same way in both hosts.
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $table = [ordered]@{}
+        foreach ($property in $Value.PSObject.Properties) { $table[$property.Name] = ConvertTo-PlainData $property.Value }
+        return $table
+    }
+    if ($Value -is [Collections.IList]) {
+        $items = [object[]]@(foreach ($item in $Value) { , (ConvertTo-PlainData $item) })
+        return , $items
+    }
+    return $Value
+}
 
 function ConvertTo-GlobRegex([string]$Glob) {
-    $pattern = [Text.StringBuilder]::new('\A')
+    $pattern = New-Object Text.StringBuilder '\A'
     $index = 0
     while ($index -lt $Glob.Length) {
         $character = $Glob[$index]
@@ -53,7 +73,7 @@ function ConvertTo-GlobRegex([string]$Glob) {
         $index++
     }
     $null = $pattern.Append('\z')
-    return [regex]::new($pattern.ToString(), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    return New-Object regex -ArgumentList $pattern.ToString(), ([Text.RegularExpressions.RegexOptions]::CultureInvariant)
 }
 
 function Test-AnyGlob([string]$Path, $Patterns) {
@@ -62,7 +82,7 @@ function Test-AnyGlob([string]$Path, $Patterns) {
 }
 
 function Read-ImpactMap([string]$Path) {
-    $map = Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 12
+    $map = ConvertTo-PlainData ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json)
     if ($map -isnot [Collections.IDictionary] -or $map['schema'] -ne 1 -or
         $map['targets'] -isnot [Collections.IDictionary] -or $map['rules'] -isnot [Collections.IList] -or
         $map['fallback'] -isnot [Collections.IDictionary] -or $map['always'] -isnot [Collections.IList] -or
@@ -82,6 +102,20 @@ function Format-Argument([string]$Value) {
     return $Value
 }
 
+function Get-ScriptHost([string]$Script) {
+    # The host a script target needs, read from its '#requires -Version' line.
+    $path = Join-Path $repo $Script
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        foreach ($line in @(Get-Content -LiteralPath $path -TotalCount 5)) {
+            if ($line -match '^\s*#requires\s+-Version\s+(\d+)') {
+                if ([int]$Matches[1] -ge 6) { return 'pwsh -NoProfile -File' }
+                break
+            }
+        }
+    }
+    return 'powershell -NoProfile -ExecutionPolicy Bypass -File'
+}
+
 function Get-TargetCommand($Map, [string]$Id) {
     $target = $Map['targets'][$Id]
     switch ($target['kind']) {
@@ -89,8 +123,8 @@ function Get-TargetCommand($Map, [string]$Id) {
             $parts = @('cargo') + @($Map['cargo']['baseArguments']) +
                 @('--target', $Map['cargo']['target'], '--manifest-path', $target['manifest'])
             if ($target['lib']) { $parts += '--lib' }
-            foreach ($name in $target['bins']) { $parts += @('--bin', $name) }
-            foreach ($name in $target['tests']) { $parts += @('--test', $name) }
+            foreach ($name in @($target['bins'])) { $parts += @('--bin', $name) }
+            foreach ($name in @($target['tests'])) { $parts += @('--test', $name) }
             $parts += '--'
             $parts += @($target['filters'])
             if ($target['ignored']) { $parts += '--ignored' }
@@ -98,8 +132,8 @@ function Get-TargetCommand($Map, [string]$Id) {
             return (@($parts | ForEach-Object { Format-Argument ([string]$_) }) -join ' ')
         }
         'script' {
-            $command = "pwsh -NoProfile -File $($target['script'])"
-            if ($target['args']) { $command += " $($target['args'])" }
+            $command = "$(Get-ScriptHost $target['script']) $($target['script'])"
+            if ($target.Contains('args') -and $target['args']) { $command += " $($target['args'])" }
             return $command
         }
         'hancom-kit' {
@@ -147,20 +181,20 @@ $rules = @(foreach ($rule in $map['rules']) {
 
 $why = [ordered]@{}
 function Add-Target([string]$Id, [string]$Reason) {
-    if (!$why.Contains($Id)) { $why[$Id] = [Collections.Generic.List[string]]::new() }
+    if (!$why.Contains($Id)) { $why[$Id] = New-Object 'Collections.Generic.List[string]' }
     if (!$why[$Id].Contains($Reason)) { $why[$Id].Add($Reason) }
 }
 
 $matchedRules = [ordered]@{}
-$unmatchedSource = [Collections.Generic.List[string]]::new()
-$documentationPaths = [Collections.Generic.List[string]]::new()
-$otherPaths = [Collections.Generic.List[string]]::new()
+$unmatchedSource = New-Object 'Collections.Generic.List[string]'
+$documentationPaths = New-Object 'Collections.Generic.List[string]'
+$otherPaths = New-Object 'Collections.Generic.List[string]'
 $sourceChanged = $false
 $fallbackUsed = $false
 
 if ($All) {
     $fallbackUsed = $true
-    foreach ($id in $map['targets'].Keys) { Add-Target $id 'all' }
+    foreach ($id in @($map['targets'].Keys)) { Add-Target $id 'all' }
 } else {
     foreach ($path in $changed) {
         $isSource = $false
@@ -171,7 +205,7 @@ if ($All) {
         foreach ($rule in $rules) {
             if (!(Test-AnyGlob $path $rule.Patterns)) { continue }
             $matched = $true
-            if (!$matchedRules.Contains($rule.Id)) { $matchedRules[$rule.Id] = [Collections.Generic.List[string]]::new() }
+            if (!$matchedRules.Contains($rule.Id)) { $matchedRules[$rule.Id] = New-Object 'Collections.Generic.List[string]' }
             $matchedRules[$rule.Id].Add($path)
             foreach ($id in $rule.Targets) { Add-Target $id $rule.Id }
         }
@@ -196,7 +230,7 @@ if ($All) {
     }
 }
 
-$selected = @(foreach ($id in $map['targets'].Keys) {
+$selected = @(foreach ($id in @($map['targets'].Keys)) {
     if (!$why.Contains($id)) { continue }
     $target = $map['targets'][$id]
     if ($Layer -and $target['layer'] -cnotin $Layer) { continue }
@@ -212,7 +246,7 @@ $selected = @(foreach ($id in $map['targets'].Keys) {
 
 $summary = [ordered]@{}
 foreach ($name in $map['layers']) {
-    $summary[$name] = @($selected | Where-Object { $_.layer -ceq $name }).Count
+    $summary[$name] = @($selected | Where-Object { $_['layer'] -ceq $name }).Count
 }
 
 $result = [ordered]@{
@@ -223,20 +257,20 @@ $result = [ordered]@{
     all = [bool]$All
     layerFilter = @($Layer | Where-Object { $_ })
     changedPaths = $changed
-    matchedRules = @(foreach ($id in $matchedRules.Keys) { [ordered]@{ id = $id; paths = @($matchedRules[$id]) } })
+    matchedRules = @(foreach ($id in @($matchedRules.Keys)) { [ordered]@{ id = $id; paths = @($matchedRules[$id]) } })
     unmatchedSourcePaths = @($unmatchedSource)
     documentationPaths = @($documentationPaths)
     unmappedOtherPaths = @($otherPaths)
     fallbackUsed = $fallbackUsed
     targets = $selected
-    hancomRequired = [bool](@($selected | Where-Object { $_.layer -ceq 'hancom' }).Count)
+    hancomRequired = [bool](@($selected | Where-Object { $_['layer'] -ceq 'hancom' }).Count)
     summaryByLayer = $summary
 }
 
 if ($OutputPath) {
     $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
     if (Test-Path -LiteralPath $destination) { throw 'The impact output path already exists.' }
-    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $destination -Encoding utf8NoBOM
+    [IO.File]::WriteAllText($destination, ($result | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
 }
 
 [pscustomobject]$result

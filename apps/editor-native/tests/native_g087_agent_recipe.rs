@@ -337,3 +337,27 @@ fn g087_agent_wire_reads_only_the_two_recipe_steps() {
         assert_eq!(decode_recipe_reply(&reply), Err(expected), "{reply}");
     }
 }
+
+#[test]
+fn g087_agent_wire_refuses_every_reply_that_is_not_one_json_object() {
+    // serde would fill the reply struct from a positional array; only an object is a reply.
+    for reply in [
+        r#"["run_recipe","부서 이름 바꾸기",{"old":"기획","new":"영업"},null]"#,
+        r#"["unsupported",null,null,"이유"]"#,
+        r#"["run_recipe"]"#,
+        r#""run_recipe""#,
+        "7",
+        "null",
+        "true",
+    ] {
+        assert_eq!(decode_recipe_reply(reply), Err(RecipeAgentError::Malformed), "{reply}");
+    }
+    // Through the catalog an array is an invalid reply: never run, and never read as a refusal.
+    let saved = saved();
+    let catalog = catalog(&saved);
+    let array = json!(["run_recipe", DEPARTMENT, { "old": "기획", "new": "영업" }, null]).to_string();
+    assert_eq!(catalog.accept(&array).unwrap_err(), RecipeAgentEnd::Invalid(RecipeAgentError::Malformed));
+    // The same fields as one object are a proposal.
+    let proposal = catalog.accept(&department("기획", "영업").unwrap()).unwrap();
+    assert_eq!(proposal.name(), DEPARTMENT);
+}

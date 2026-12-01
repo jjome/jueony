@@ -2472,7 +2472,8 @@ mod tests {
     /// G098: real stored rows (2000 and 2800, with the merge equal to their sum) under a frame
     /// 100 units taller do not say which row the renderer stretches. The drawn rows are not
     /// settled into the stored rows, and neither the crossing row edit nor the merged grid
-    /// edit changes the file. A new table, whose rows store only the cell padding, still settles.
+    /// edit changes the file. A table the editor creates keeps exactly one 1000-unit line a row
+    /// in its frame, also after its rows are resized, and still settles.
     #[test]
     fn g098_taller_frame_over_real_rows_is_not_settled_and_keeps_the_source_in_both_formats() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -2499,13 +2500,22 @@ mod tests {
             assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
             assert_eq!(document.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
 
-            // A new merged table stores only the cell padding in its rows and still settles.
-            let mut created = EngineDocument::create(NewDocument::default()).unwrap();
-            let fresh = create_table(&mut created);
-            created.core.merge_table_cells_native(0, 0, fresh.control, 0, 0, 1, 0).unwrap();
-            let reopened = EngineDocument::open(&created.encode(format).unwrap()).unwrap();
-            let fresh = reopened.tables_in_paragraph(FIRST).unwrap()[0];
-            assert!(span_grid::settled_rows(&reopened.core, fresh).is_some(), "{format:?}: a new table settles");
+            // New merged tables settle, as made and with their rows resized by the editor first.
+            for resized in [false, true] {
+                let mut created = EngineDocument::create(NewDocument::default()).unwrap();
+                let fresh = create_table(&mut created);
+                if resized {
+                    for (row, height) in [(0, 2400), (1, 2600)] {
+                        let (width, _) = created.table_cell_size(fresh, (row, 0)).unwrap();
+                        created.set_table_cell_size(fresh, (row, 0), (width, PageLength(height))).unwrap();
+                    }
+                }
+                created.core.merge_table_cells_native(0, 0, fresh.control, 0, 0, 1, 0).unwrap();
+                let reopened = EngineDocument::open(&created.encode(format).unwrap()).unwrap();
+                let fresh = reopened.tables_in_paragraph(FIRST).unwrap()[0];
+                assert!(span_grid::settled_rows(&reopened.core, fresh).is_some(),
+                    "{format:?}: a new table settles (rows resized: {resized})");
+            }
         }
     }
 

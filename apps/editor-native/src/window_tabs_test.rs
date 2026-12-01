@@ -5167,12 +5167,16 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             None
         };
         if save {
+            // The shared watchdog cancels a dialog nothing answers for 20 s and records which one,
+            // so the hard exit below only catches a close path that stops pumping messages.
+            let modal_watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd,
+                || "R12 locked close expected the save question, then the refused save's file error".to_owned());
             let (finished, waiting) = std::sync::mpsc::channel();
             let watchdog = std::thread::spawn(move || {
-                if matches!(waiting.recv_timeout(std::time::Duration::from_secs(15)),
+                if matches!(waiting.recv_timeout(std::time::Duration::from_secs(45)),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout))
                 {
-                    r12_close_trace(format_args!("{extension}: WM_CLOSE timed out after 15 seconds"));
+                    r12_close_trace(format_args!("{extension}: WM_CLOSE timed out after 45 seconds"));
                     // The isolated runner executes this scenario in a dedicated child.
                     std::process::exit(124);
                 }
@@ -5181,13 +5185,23 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
             drive_locked_close_dialogs(hwnd, || unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); });
             let _ = finished.send(());
             watchdog.join().unwrap();
+            drop(modal_watchdog);
             r12_close_trace(format_args!("{extension}: WM_CLOSE returned"));
+            fail_on_modal_hook_failure();
         } else {
             unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         }
         println!("R12 {extension} save={save}: WM_CLOSE returned");
         if save {
             assert_eq!(R12_LOCKED_CLOSE_DIALOGS.take(), 2, "{extension}: save approval and file error");
+            // The bound save publishes through a transacted move. A target held without delete
+            // sharing can refuse it as a denied access or a failed write, and a volume without
+            // transactions refuses atomic saves; each leaves the file and the binding unchanged.
+            let refusals = [FileError::PermissionDenied, FileError::WriteFailed, FileError::AtomicSaveUnavailable]
+                .map(file_error_message);
+            let error = R12_LOCKED_CLOSE_ERROR.take();
+            assert!(error.as_deref().is_some_and(|text| refusals.contains(&text)),
+                "{extension}: the refused save reported {error:?}");
         } else {
             assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err());
         }
@@ -5212,6 +5226,8 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
 
 thread_local! {
     static R12_LOCKED_CLOSE_DIALOGS: Cell<u8> = const { Cell::new(0) };
+    /// The message of the file error box the locked close answered.
+    static R12_LOCKED_CLOSE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static R12_LOCKED_CLOSE_TRACE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -5232,13 +5248,15 @@ fn r12_close_trace(message: std::fmt::Arguments<'_>) {
 
 fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetDlgItem, GetWindow,
-        GetWindowThreadProcessId, IDCANCEL, IDOK, IDYES, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT,
+        EnumThreadWindows, GW_CHILD, GW_HWNDNEXT, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow,
+        GetWindowThreadProcessId, IDCANCEL, IDOK, IDYES, IsWindowVisible, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+        WM_GETTEXT,
     };
     windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> windows::Win32::Foundation::HANDLE);
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: windows::Win32::Foundation::HANDLE) -> windows::core::BOOL);
 
-    struct Probe { owner: HWND, step: u8 }
+    const SAVE_QUESTION: &str = "저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?";
+    struct Probe { owner: HWND, step: u8, answered: Option<HWND>, error: Option<String> }
     fn text(window: HWND) -> String {
         let mut buffer = [0u16; 256];
         let mut length = 0;
@@ -5247,20 +5265,32 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
         if result.0 == 0 { return String::new(); }
         String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
     }
+    fn is_static(window: HWND) -> bool {
+        let mut class = [0u16; 16];
+        let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        String::from_utf16_lossy(&class[..length]).eq_ignore_ascii_case("Static")
+    }
 
     unsafe extern "system" fn visit(dialog: HWND, data: LPARAM) -> windows::core::BOOL {
         let probe = unsafe { &mut *(data.0 as *mut Probe) };
-        if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) || text(dialog) != "Jueony" {
+        // A box answered on an earlier poll can stay, hidden, until its modal loop ends.
+        if probe.answered == Some(dialog) || !unsafe { IsWindowVisible(dialog) }.as_bool()
+            || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(probe.owner) || text(dialog) != "Jueony"
+        {
             return true.into();
         }
-        let (button, expected) = if probe.step == 0 {
-            (IDYES, "저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?")
-        } else {
-            (IDOK, "파일에 접근할 수 있는 권한이 없습니다.")
-        };
+        let button = if probe.step == 0 { IDYES } else { IDOK };
         let mut children = unsafe { GetWindow(dialog, GW_CHILD) };
         while let Ok(child) = children {
-            if text(child) == expected {
+            let message = text(child);
+            // Step 0 is the exact save question. Step 1 is whichever file error the refused save
+            // reports; the test checks that text once WM_CLOSE returns.
+            let found = if probe.step == 0 {
+                message == SAVE_QUESTION
+            } else {
+                !message.is_empty() && message != SAVE_QUESTION && is_static(child)
+            };
+            if found {
                 // MB_OK may expose its sole confirmation button as control ID 2.
                 let control = unsafe { GetDlgItem(Some(dialog), button.0) }.map(|control| (button, control))
                     .or_else(|error| {
@@ -5268,10 +5298,16 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
                         unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.map(|control| (IDCANCEL, control))
                     });
                 let Ok((button, control)) = control else { return true.into() };
-                r12_close_trace(format_args!("owned dialog step {}: {expected}", probe.step));
+                r12_close_trace(format_args!("owned dialog step {}: {message}", probe.step));
                 let result = unsafe { SendMessageTimeoutW(dialog, WM_COMMAND, WPARAM(button.0 as usize),
                     LPARAM(control.0 as isize), SMTO_ABORTIFHUNG, 500, None) };
-                if result.0 != 0 { probe.step += 1; }
+                if result.0 != 0 {
+                    probe.answered = Some(dialog);
+                    if probe.step == 1 {
+                        probe.error = Some(message);
+                    }
+                    probe.step += 1;
+                }
                 return false.into();
             }
             children = unsafe { GetWindow(child, GW_HWNDNEXT) };
@@ -5286,7 +5322,7 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
         let original = unsafe { GetThreadDesktop(GetWindowThreadProcessId(HWND(owner_address as _), None)) };
         assert!(!original.is_invalid());
         assert!(unsafe { SetThreadDesktop(original) }.as_bool());
-        let mut probe = Probe { owner: HWND(owner_address as _), step: 0 };
+        let mut probe = Probe { owner: HWND(owner_address as _), step: 0, answered: None, error: None };
         while probe.step < 2 {
             match stopped.recv_timeout(std::time::Duration::from_millis(20)) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -5296,14 +5332,17 @@ fn drive_locked_close_dialogs(owner: HWND, invoke: impl FnOnce()) {
                 let _ = EnumThreadWindows(thread, Some(visit), LPARAM(std::ptr::from_mut(&mut probe) as isize));
             }
         }
-        probe.step
+        (probe.step, probe.error)
     });
     R12_LOCKED_CLOSE_DIALOGS.set(0);
+    R12_LOCKED_CLOSE_ERROR.set(None);
     R12_LOCKED_CLOSE_TRACE.set(true);
     invoke();
     let _ = stop.send(());
     R12_LOCKED_CLOSE_TRACE.set(false);
-    R12_LOCKED_CLOSE_DIALOGS.set(driver.join().unwrap());
+    let (answered, error) = driver.join().unwrap();
+    R12_LOCKED_CLOSE_DIALOGS.set(answered);
+    R12_LOCKED_CLOSE_ERROR.set(error);
 }
 
 #[test]

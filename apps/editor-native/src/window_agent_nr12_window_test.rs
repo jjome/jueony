@@ -9,7 +9,7 @@ use crate::profile_directory::MACRO_TEST_PROFILE;
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use jueony_editor_native::{
     CellParagraph, CellTextRange, DocumentPage, DocumentVersion, Jueony, PageLength, PageRect, Paragraph, ReplaceCellText,
-    TableAddress, TableSpanEdit, TextPosition,
+    TableAddress, TableFormulaFill, TablePrecision, TableSpanEdit, TextPosition,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -213,6 +213,71 @@ fn exercise_n007() {
                 assert_eq!(words(1, 2), "끝", "{ext}: the last column moved left");
                 assert_eq!(merged_origins(&window, table), [(0, 0)], "{ext}");
             });
+    }
+    FIXTURE.take();
+}
+
+#[test]
+fn n009_agent_window_stored_formula_refresh_and_edit_in_hwpx_and_refused_in_hwp() {
+    window_tabs_test::on_worker_desktop("n009_agent_window_stored_formula_refresh_and_edit_in_hwpx_and_refused_in_hwp", exercise_n009);
+}
+
+fn exercise_n009() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N009 agent window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    // A stored SUM in B1 over A1:A2, built as the stored sum window test builds it. A2 changes
+    // after the sum was stored, so the stored value is out of date.
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let inserted = author.insert_table(blank, TextPosition { paragraph: HOST, byte: 0 }, 3, 3).unwrap();
+    let table = (0..3).find_map(|index| {
+        author.tables(inserted, Paragraph { section: 0, index }).ok()?.first().copied()
+    }).unwrap();
+    let mut seed = write_cells(&mut author, inserted, table, &[(0, 0, "2"), (1, 0, "4"), (2, 2, "이웃")]);
+    seed = author.fill_table_formulas(seed, TableFormulaFill {
+        first: CellParagraph { table, row: 0, column: 1, paragraph: 0 }, through: (0, 1), template: "=SUM(A1:A2)",
+        precision: TablePrecision::TwoDecimals, group_thousands: false,
+    }).unwrap();
+    seed = author.replace_cell_text(ReplaceCellText {
+        version: seed, range: CellTextRange { paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 }, bytes: 0..1 },
+        replacement: "40",
+    }).unwrap().version;
+    let (owner, state) = (window.hwnd, &window.state);
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("n009.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        // The cell right of the stored formula, as the menu asks.
+        let select = || window_tabs_test::click_table_cell(&window, 0, 2, false);
+        if format == DocumentFormat::Hwp {
+            // HWP stored formulas are not changed in place: the edit is refused before anything is sent.
+            select();
+            let before = stamp(&window);
+            menu(owner, MenuCommand::ModelStoredFormulaEdit);
+            assert!(!state.model_session.has_request(), "{ext}");
+            assert_eq!(state.preview.borrow().notice(), Some("HWPX 표에서 바꿀 저장 수식 셀이나 그 바로 오른쪽 셀을 선택하세요."));
+            assert_eq!(stamp(&window), before, "{ext}");
+            assert!(std::fs::read(&path).unwrap() == original, "{ext}");
+            continue;
+        }
+        assert_eq!(cell_words(&window, table, 0, 1), "6.00", "{ext}: the stored value before");
+        step(&window, &policy, source, "refresh_stored_sum", OpenAiResponses::STORED_SUM_PROMPT, json!({"slot":0}),
+            select, || menu(owner, MenuCommand::ModelStoredSum), |observed| {
+                let [_, before, after] = observed.expect("the refresh review");
+                assert!(before.contains("6.00") && after.contains("42.00"), "{before} → {after}");
+                assert_eq!(cell_words(&window, table, 0, 1), "42.00", "{ext}: refreshed");
+            });
+        step(&window, &policy, source, "edit_stored_table_formula", OpenAiResponses::STORED_FORMULA_EDIT_PROMPT,
+            json!({"slot":0,"expression":"=AVERAGE(A1:A2)","format":"%.1f"}),
+            select, || menu(owner, MenuCommand::ModelStoredFormulaEdit), |observed| {
+                let [_, before, after] = observed.expect("the formula edit review");
+                assert!(before.contains("=SUM(A1:A2)") && after.contains("=AVERAGE(A1:A2)") && after.contains("21.0"),
+                    "{before} → {after}");
+                assert_eq!(cell_words(&window, table, 0, 1), "21.0", "{ext}: the new formula and format");
+            });
+        assert_eq!(cell_words(&window, table, 0, 1), "6.00", "{ext}: both undone");
     }
     FIXTURE.take();
 }

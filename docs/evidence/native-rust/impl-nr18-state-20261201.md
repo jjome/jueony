@@ -447,3 +447,17 @@
 - 통합 `cb8644793`에서 `environment_defaults::tests::n017_new_document_defaults_live_in_the_profile_and_reading_them_creates_nothing`이 실패했다(environment_defaults.rs:277 `InvalidEntry`).
 - 원인: 9fd22c0e7에서 시험이 임의의 글꼴 ID `[1..7]`을 저장했다. 저장은 빈 문서 틀로 글꼴을 검사하는데(`initialize_blank_fonts`), 각 언어 칸의 ID가 그 칸에 선언된 글꼴 번호여야 한다. 빈 틀에 선언된 글꼴이 그보다 적어 거절되었다. 이 검사는 시험을 쓸 때 이미 있었으니 시험의 잘못이다.
 - 수정: 제품 코드는 그대로 두었다. 시험이 `new_document_font_choices()`에서 언어마다 틀과 다른 선언 글꼴을(없으면 틀의 글꼴을) 골라 저장한다.
+
+## 9차(각주 한도)
+
+통합 `29d344a0d`를 합친 뒤 구현했다. 빌드·테스트는 실행하지 않았다. 엔진 패치는 없다.
+
+- **다음 표 셀 각주(`af54c011d`).** 메뉴 "표 셀 다음 각주 보기"(`MenuCommand::NextCellFootnote = 1974`)와 연속키 Ctrl+G,N을 더했다. Ctrl+G,N은 앱의 단축키 표에도 저장소의 한글 2024 감사표(Ctrl+G의 C·T·L·P·W)에도 없어 Jueony 전용으로 적었다.
+  - 이 창이 마지막으로 연 셀 각주(창·탭·판·쪽에 묶인 `thread_local` 커서) 다음의 같은 셀 각주를 연다. 같은 셀의 다른 문단 각주도 쪽 순서로 지나며, 마지막 다음에는 그 셀의 첫 각주로 돌아간다. 커서가 없거나 맞지 않으면 보기 명령과 같이 고른다.
+  - 시험: 단위 `g099_next_cell_footnote_steps_through_one_cell_and_wraps`. 엔진 `g099_two_footnotes_in_one_cell_paragraph_are_read_in_order_in_both_formats`(원본 `cell-two-notes-one-paragraph` 내보내기). Win32 재시작 시험에 한 셀 문단의 두 각주를 넘기고 되돌아오는 절을 더했다. 연속키 단위 시험과 단축키 표 행도 더했다.
+- **다음 쪽으로 이어지는 각주와 글상자 각주(`aa9d7a44a`).**
+  - 쪽 대조를 일반화했다. 각주마다 시작점을 받아 그려진 범위를 돌려준다. 첫 칸은 앞 쪽에 표시가 있는 본문 각주의 나머지일 수 있고, 마지막 칸은 다음 쪽으로 이어지는 본문 각주일 수 있다.
+  - 이어지는 각주는 표시가 있는 쪽에서만 읽는다. 다음 쪽이 바로 그 각주의 나머지로 시작하고, 이 쪽이 멈춘 자리에서 시작해 끝까지 그릴 때만 읽는다. 세 쪽 이상 걸치는 각주, 셀·글상자 각주의 조각은 거절한다.
+  - 글상자 각주: 공개 쪽 조회가 글상자(도형 컨트롤)만 알려 주고 안의 문단·컨트롤은 알려 주지 않는다. 그래서 각주가 하나뿐인 글상자만 읽는다(`Document::page_text_box_footnote_views`, `TextBoxFootnoteView`). 셀 각주와 같은 쪽 대조를 거친다. 앱 메뉴 연결은 하지 않았다.
+  - 시험(두 형식): `g099_root_footnote_continued_on_the_next_page_in_both_formats`는 각주 크기를 여러 가지로 바꿔 정확히 두 쪽에 걸치는 경우를 찾고, 하나도 없으면 실패한다. `g099_text_box_footnote_is_read_with_its_text_box_in_both_formats`는 각주 둘인 글상자의 거절도 확인한다.
+- 남은 것: 글상자 각주의 앱 보기·기록, 세 쪽 이상 이어지는 각주, 한 글상자의 각주 여럿(쪽 조회가 문단을 알려 주는 엔진 패치가 필요).

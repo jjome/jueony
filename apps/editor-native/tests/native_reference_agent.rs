@@ -9,8 +9,9 @@ use jueony_editor_native::{
     agent_ports::AgentModelPort,
     model_runtime::{Cancellation, ModelFailure},
     reference_agent::{
-        AttachedReferences, AttachedSource, Evidence, EvidenceLocation, ReferenceAction, ReferenceRunEnd, ReferenceRunOutcome,
-        ReferenceRunLimits, ReferenceSearchPort, ReferenceToolError, decode_reference_action, run_reference_question,
+        AttachedReferences, AttachedSource, Evidence, EvidenceLocation, ReferenceAction, ReferenceRun, ReferenceRunEnd,
+        ReferenceRunOutcome, ReferenceRunLimits, ReferenceSearchPort, ReferenceStep, ReferenceToolError,
+        decode_reference_action, reference_tool_parameters, run_reference_question,
     },
     temporary_references::{ExcelReference, TemporaryReferences, WordReference},
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
@@ -387,4 +388,46 @@ fn g126_agent_pdf_page_evidence_is_cited_by_page_and_rechecked_through_an_inject
         true
     }, &Cancellation::default(), TIMEOUT);
     assert_eq!((outcome.end, outcome.model_turns), (ReferenceRunEnd::SourceChanged, 2));
+}
+
+#[test]
+fn g084_agent_strict_tool_replies_decode_with_every_field_present() {
+    let schema = reference_tool_parameters();
+    assert_eq!(schema["required"], json!(["action", "mode", "source", "query", "answer", "citations"]));
+    assert_eq!(schema["additionalProperties"], json!(false));
+    // A strict provider sends every field, with null for the ones the action does not use.
+    let strict = |fields: Value| {
+        let mut full = json!({ "action": null, "mode": null, "source": null, "query": null, "answer": null, "citations": null });
+        for (field, value) in fields.as_object().unwrap() {
+            full[field] = value.clone();
+        }
+        full.to_string()
+    };
+    assert_eq!(decode_reference_action(&strict(json!({ "action": "search", "mode": "literal", "source": "예산.hwpx", "query": "3,200" }))),
+        Some(ReferenceAction::Search { query: "3,200".into(), source: Some("예산.hwpx".into()), question: false }));
+    assert_eq!(decode_reference_action(&strict(json!({ "action": "answer", "answer": "답", "citations": [1] }))),
+        Some(ReferenceAction::Answer { answer: "답".into(), citations: vec![1] }));
+    assert_eq!(decode_reference_action(&strict(json!({ "action": "no_answer" }))), Some(ReferenceAction::NoAnswer));
+}
+
+#[test]
+fn n033_agent_step_run_holds_the_next_turn_until_the_review_is_decided() {
+    let mut port = PdfPort { page: Rc::new(RefCell::new("Completion 2026-12-18".to_owned())) };
+    let mut run = ReferenceRun::start(&mut port, "완료일", ReferenceRunLimits::DEFAULT).unwrap();
+    let first = run.next_turn().unwrap();
+    assert!(first.contains("보고서.pdf") && !first.contains("2026-12-18"));
+    let search = json!({ "action": "search", "mode": "literal", "source": "보고서.pdf", "query": "2026-12-18" }).to_string();
+    let ReferenceStep::Review(shown) = run.receive(&mut port, Ok(search.as_str())) else { panic!("a review") };
+    assert_eq!(shown.iter().map(|evidence| evidence.excerpt.as_str()).collect::<Vec<_>>(), ["2026-12-18"]);
+    // Nothing found is sent while the user decides.
+    assert!(run.sent().is_empty());
+    assert_eq!(run.reviewed(true), ReferenceStep::Continue);
+    assert_eq!(run.sent(), shown.as_slice());
+    let second = run.next_turn().unwrap();
+    assert!(second.contains("2026-12-18"));
+    assert_eq!(run.model_turns(), 2);
+    let answer = json!({ "action": "answer", "answer": "12월 18일입니다.", "citations": [1] }).to_string();
+    let ReferenceStep::Finished(outcome) = run.receive(&mut port, Ok(answer.as_str())) else { panic!("an end") };
+    assert!(matches!(outcome.end, ReferenceRunEnd::Answered { .. }), "{outcome:?}");
+    assert!(run.next_turn().is_err(), "a finished run sends nothing more");
 }

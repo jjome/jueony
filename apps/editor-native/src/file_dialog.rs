@@ -147,6 +147,21 @@ pub(crate) fn open_temporary_reference(owner: HWND) -> Result<Option<PathBuf>, F
     selected_filesystem_path(&dialog, owner)
 }
 
+/// The one reference file an AI reference question searches (N033·G084·G126).
+pub(crate) fn open_reference_question_source(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("AI 질문에 쓸 참고 파일", &[COMDLG_FILTERSPEC {
+        pszName: w!("참고 파일 (*.hwp; *.hwpx; *.txt; *.md; *.docx; *.xlsx)"),
+        pszSpec: w!("*.hwp;*.hwpx;*.txt;*.md;*.docx;*.xlsx"),
+    }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_DONTADDTORECENT)?; }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = TEMPORARY_REFERENCE_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
 pub(crate) fn open_linked_reference(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_input_dialog("업무에 연결할 원본 참고 파일", &[COMDLG_FILTERSPEC {

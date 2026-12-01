@@ -1,6 +1,11 @@
 use std::{error::Error, path::Path};
 
-use jueony_editor_native::{pdf_reference::PopplerPdfExtractor, workspaces::WorkspaceStore};
+use jueony_editor_native::{
+    pdf_reference::PopplerPdfExtractor,
+    reference_agent::{AttachedReferences, AttachedSource},
+    temporary_references::{ExcelReference, TemporaryReferenceId, TemporaryReferences, WordReference},
+    workspaces::WorkspaceStore,
+};
 use windows::Win32::Foundation::HWND;
 
 use crate::reference_selection_dialog::{OpenTabAccess, SelectedReference, select_workspace_citation, select_workspace_citation_with_open_tab};
@@ -35,6 +40,58 @@ fn with_selection(
     let mut store = WorkspaceStore::open(directory)?;
     let pdf = pdf_tool.map(PopplerPdfExtractor::new).transpose()?;
     Ok(choose(&mut store, pdf.as_ref())?.map(|source| (store, source)))
+}
+
+/// N033·G084·G126: the one file an AI reference question searches, attached to the active chat
+/// of the explicit workspace profile. It keeps that store for the whole run.
+pub(crate) struct ReferenceQuestionSource {
+    store: WorkspaceStore,
+    name: String,
+    attached: AttachedFile,
+}
+
+enum AttachedFile {
+    Native(TemporaryReferences, TemporaryReferenceId),
+    Word(WordReference),
+    Excel(ExcelReference),
+}
+
+impl ReferenceQuestionSource {
+    /// Attaches the picked file by its format. HWP, HWPX, TXT and MD are ranked; DOCX and XLSX
+    /// are searched literally.
+    pub(crate) fn open(directory: &Path, path: &Path) -> Result<Self, &'static str> {
+        let name = path.file_name().and_then(|name| name.to_str()).map(str::to_owned).ok_or("참고 파일 이름을 확인하세요.")?;
+        let mut store = WorkspaceStore::open(directory).map_err(|_| "업무 프로필을 열 수 없습니다.")?;
+        let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+        let attached = match extension.as_deref() {
+            Some("hwp" | "hwpx" | "txt" | "md") => {
+                let mut references = TemporaryReferences::new(&mut store).map_err(|_| "참고 자료를 쓸 업무 채팅을 확인하세요.")?;
+                let id = references.attach(&mut store, path).map_err(|_| "선택한 참고 파일을 읽을 수 없습니다.")?;
+                AttachedFile::Native(references, id)
+            }
+            Some("docx") => AttachedFile::Word(WordReference::attach(&mut store, path).map_err(|_| "선택한 Word 파일을 읽을 수 없습니다.")?),
+            Some("xlsx") => AttachedFile::Excel(ExcelReference::attach(&mut store, path).map_err(|_| "선택한 Excel 파일을 읽을 수 없습니다.")?),
+            _ => return Err("HWP, HWPX, TXT, MD, DOCX, XLSX 파일 한 개를 고르세요."),
+        };
+        Ok(Self { store, name, attached })
+    }
+
+    /// The display name the model sees for the file.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The attachment under its display name, as the only source of a run.
+    pub(crate) fn port(&mut self) -> Result<AttachedReferences<'_>, &'static str> {
+        let (temporary, source) = match &self.attached {
+            AttachedFile::Native(references, id) => (Some(references), AttachedSource::Native(*id)),
+            AttachedFile::Word(word) => (None, AttachedSource::Word(word)),
+            AttachedFile::Excel(book) => (None, AttachedSource::Excel(book)),
+        };
+        let mut port = AttachedReferences::new(&mut self.store, temporary);
+        port.attach(&self.name, source).map_err(|_| "참고 파일 이름을 확인하세요.")?;
+        Ok(port)
+    }
 }
 
 #[cfg(test)]

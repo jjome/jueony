@@ -230,3 +230,29 @@ fn g053_agent_window_page_border_declines_approves_and_undoes_in_both_formats() 
         });
     });
 }
+
+#[test]
+fn g054_agent_window_gradient_declines_approves_and_undoes_in_both_formats() {
+    window_tabs_test::on_worker_desktop("g054_agent_window_gradient_declines_approves_and_undoes_in_both_formats", || {
+        use jueony_editor_native::PageGradient;
+        run(&Case {
+            label: "g054",
+            command: MenuCommand::ModelSectionGradient,
+            prompt: OpenAiResponses::SECTION_GRADIENT_PROMPT,
+            tool: "set_section_page_gradient",
+            seed: tabbed_sections,
+            answers: &[("AI 1구역 두 색 그러데이션", Answer::Text("0, #12AB34, #3490E5, 90"))],
+            local: &["12AB34", "3490E5", "탭"],
+            shown: "#12AB34",
+            read: |editor, version| format!("{:?}", editor.section_page_gradient(version, 0, None)),
+            check: |reader, saved, source, original| {
+                let gradient = PageGradient { start: [0x12, 0xAB, 0x34], end: [0x34, 0x90, 0xE5], angle: 90 };
+                assert_eq!(reader.section_page_gradient(saved, 0, None), Ok(Some(gradient)));
+                assert_eq!(reader.section_page_gradient(saved, 1, None), source.section_page_gradient(original, 1, None));
+                let pages = reader.page_layout(saved, 0..1).unwrap();
+                assert!(pages.pages[0].gradient_background.is_some(), "the first page is painted");
+                assert_eq!(reader.page_layout(saved, 1..2), source.page_layout(original, 1..2));
+            },
+        });
+    });
+}

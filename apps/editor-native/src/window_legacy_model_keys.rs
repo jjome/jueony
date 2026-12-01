@@ -259,7 +259,7 @@ mod tests {
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod win32_tests {
-    use std::{cell::Cell, fs, time::{Duration, Instant}};
+    use std::{cell::Cell, fs};
 
     use super::{fixture::*, *};
     use crate::file_dialog::modal_test::{ModalWatchdog, contained};
@@ -271,7 +271,7 @@ mod win32_tests {
         Win32::{
             Foundation::WPARAM,
             UI::WindowsAndMessaging::{
-                FindWindowExW, GetWindowThreadProcessId, IDCANCEL, IsWindowVisible, KillTimer, SW_SHOWNOACTIVATE,
+                FindWindowExW, GetWindowThreadProcessId, IDCANCEL, KillTimer, SW_SHOWNOACTIVATE,
                 SendMessageW, SetTimer, ShowWindow, WM_COMMAND,
             },
         },
@@ -279,37 +279,36 @@ mod win32_tests {
     };
 
     thread_local! {
-        static ANSWER: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
+        /// Whether to approve the next preview box; cleared once it is answered.
+        static ANSWER: Cell<Option<bool>> = const { Cell::new(None) };
     }
 
-    /// The visible preview box of `owner`'s thread, found by dialog class and
-    /// title. Other popups the window owns, such as tooltips, can come before
-    /// it among the window's owned popups, so the owner's first enabled popup
-    /// is not used.
+    /// The preview box of `owner`'s thread, found by dialog class and title,
+    /// shown or not yet shown. Other popups the window owns, such as tooltips,
+    /// can come before it among the window's owned popups, so the owner's
+    /// first enabled popup is not used.
     fn preview_box(owner: HWND) -> Option<HWND> {
         let thread = unsafe { GetWindowThreadProcessId(owner, None) };
         let title: Vec<u16> = PREVIEW_TITLE.encode_utf16().chain([0]).collect();
         let mut after = None;
         while let Ok(window) = unsafe { FindWindowExW(None, after, w!("#32770"), PCWSTR(title.as_ptr())) } {
             after = Some(window);
-            if unsafe { GetWindowThreadProcessId(window, None) } == thread && unsafe { IsWindowVisible(window) }.as_bool() {
+            if unsafe { GetWindowThreadProcessId(window, None) } == thread {
                 return Some(window);
             }
         }
         None
     }
 
+    /// Answers the preview box once it exists. A message box is shown only
+    /// when its modal loop first goes idle, which can be seconds after the
+    /// menu command when the protected file is read slowly, so the driver
+    /// never gives up on its own: the shared watchdog bounds the wait and
+    /// fails the test if the box never appears or is never answered.
     unsafe extern "system" fn answer_preview(owner: HWND, _: u32, timer: usize, _: u32) {
         contained("R14 legacy key preview answer", (), || {
-            let Some((accept, deadline)) = ANSWER.get() else { return };
-            let Some(popup) = preview_box(owner) else {
-                if Instant::now() >= deadline {
-                    // Leave ANSWER set so the caller reports the missing preview. The
-                    // watchdog closes whatever other box is waiting.
-                    let _ = unsafe { KillTimer(Some(owner), timer) };
-                }
-                return;
-            };
+            let Some(accept) = ANSWER.get() else { return };
+            let Some(popup) = preview_box(owner) else { return };
             ANSWER.set(None);
             unsafe {
                 let _ = KillTimer(Some(owner), timer);
@@ -320,7 +319,7 @@ mod win32_tests {
     }
 
     fn choose(hwnd: HWND, accept: bool) {
-        ANSWER.set(Some((accept, Instant::now() + Duration::from_secs(6))));
+        ANSWER.set(Some(accept));
         let timer = unsafe { SetTimer(Some(hwnd), 0x714, 20, Some(answer_preview)) };
         assert_ne!(timer, 0);
         unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportLegacyModelKeys as usize)), None); }

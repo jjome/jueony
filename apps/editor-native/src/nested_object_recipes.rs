@@ -251,6 +251,15 @@ fn nested_grid(_: &Jueony, _: DocumentVersion, _: &crate::view_preferences::Cell
     Err(ReplayError::ChangedTableSpan)
 }
 
+/// The first paragraph of a span's start cell. The plain cell reader resolves only unmerged
+/// cells, so the merged start cell of a split is read as its merged primary.
+fn start_cell_text(editor: &Jueony, version: DocumentVersion, cell: CellParagraph) -> Result<String, ReplayError> {
+    editor.cell_paragraph(version, cell)
+        .or_else(|_| editor.merged_primary_paragraph(version, cell))
+        .map(str::to_owned)
+        .map_err(recipe_error)
+}
+
 /// Pages searched for the start cell of a table merge or split.
 const MAX_SPAN_PAGES: u32 = 64;
 
@@ -503,7 +512,7 @@ impl NestedObjectChange {
                 Self::Span(TableSpanChange {
                     table,
                     anchor_text: editor.paragraph(version, table.anchor).map_err(recipe_error)?.to_owned(),
-                    start_text: editor.cell_paragraph(version, cell).map_err(recipe_error)?.to_owned(),
+                    start_text: start_cell_text(editor, version, cell)?,
                     geometry: span_geometry(editor, version, cell)?,
                     merge,
                     start,

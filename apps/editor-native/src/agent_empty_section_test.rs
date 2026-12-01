@@ -98,6 +98,39 @@ fn assert_one_section_unit(review: &SectionMergeReview, location: &str, result: 
 }
 
 #[test]
+fn a027_agent_middle_empty_section_queues_one_unit_rechecks_and_applies_once_in_both_formats() {
+    let mut editor = open();
+    let seeded = empty_section_seed(&mut editor, true);
+    let caret = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let folder = tempfile::tempdir().unwrap();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let raw = editor.encode_document(seeded, format).unwrap();
+        let path = folder.path().join(format!("middle.{ext}"));
+        std::fs::write(&path, &raw).unwrap();
+        let version = editor.open_file(path.clone()).unwrap();
+        let before = editor.page_layout(version, 0..3).unwrap();
+        let context = SectionMergeContext { tab: 3, version, caret, page: 1, format };
+
+        let review = SectionMergeReview::prepare_empty_removal(&editor, context).unwrap();
+        assert!(review.removes_empty_section() && !review.removes_final_section());
+        assert_one_section_unit(&review, "2번째 빈 구역 · 2쪽", "앞뒤 구역을 보존");
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: the dry run edits a copy");
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+        assert_eq!(review.check(&editor, SectionMergeContext { page: 0, ..context }), Err(AgentEditError::ChangedContext));
+
+        let edited = review.apply(&mut editor, context).unwrap();
+        assert_eq!(edited.version.revision, version.revision + 1, "{format:?}: one undoable edit");
+        assert_eq!(edited.caret, caret, "{format:?}: the caret starts the following section");
+        assert!(SectionMergeReview::prepare_empty_removal(&editor, context).is_err(), "{format:?}: the old version is stale");
+        assert_eq!(editor.page_layout(edited.version, 0..2).unwrap().total_pages, 2);
+        let restored = editor.undo(edited.version).unwrap();
+        assert_eq!(editor.page_layout(restored, 0..3).unwrap(), before);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(path).unwrap(), raw);
+    }
+}
+
+#[test]
 fn g064_agent_final_empty_section_queues_one_unit_rechecks_applies_once_and_undoes_in_both_formats() {
     let mut editor = open();
     let seeded = empty_section_seed(&mut editor, false);

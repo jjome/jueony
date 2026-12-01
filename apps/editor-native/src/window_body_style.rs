@@ -3775,7 +3775,10 @@ mod tests {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
             let scratch = tempfile::tempdir().unwrap();
-            let body = Paragraph { section: 0, index: 0 };
+            // Body paragraph 0 hosts the rectangle text box and paragraph 1 the table, so the
+            // paragraph style read refuses both as not plain. The empty paragraph after the table
+            // is plain; as the seventh paragraph list in document order it references `first`.
+            let body = Paragraph { section: 0, index: 2 };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 // A body table with a caption and a rectangle text box; every paragraph
                 // list references the two last paragraph styles in turn.
@@ -3798,6 +3801,7 @@ mod tests {
                     assert!(declarations.contains(&(front, "G038 소유 앞".into())), "{format:?} {label}: {declarations:?}");
                     assert!(declarations.contains(&(back, "G038 소유 뒤".into())), "{format:?} {label}: {declarations:?}");
                     assert_eq!(reader.next_paragraph_style(saved, front), Ok(Some(back)), "{format:?} {label}");
+                    assert_eq!(reader.paragraph(saved, body), Ok(""), "{format:?} {label}");
                     assert_eq!(reader.paragraph_style(saved, body), Ok(front), "{format:?} {label}");
                 };
                 reference("opened", false);

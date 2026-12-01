@@ -4360,9 +4360,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         })
     }
 
+    /// A straight block is offered by its shape, and the review reports a bad seed.
+    /// A rectangle continues every row from its own seeds, so it is offered only when
+    /// the whole rectangle has a valid plan. An empty row or a value past the range keeps it off.
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
-            || self.manual_fill_grid_selection(kind).is_some()
+            || (self.manual_fill_grid_selection(kind).is_some() && self.preview_manual_table_fill(kind).is_ok())
             || self.nested_fill_selection(kind).is_some()
     }
 

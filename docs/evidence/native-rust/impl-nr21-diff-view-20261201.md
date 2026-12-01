@@ -223,3 +223,26 @@ nr20-accounts:
 - `StrictToolPort::supports_strict_tool`의 기본값이 `true`라 새 실제 포트가 재정의를 빠뜨리면 G131 확인을 건너뛴다.
 - `RENEWAL_FAILURE`·`RENEWING`가 등록과 묶이지 않은 프로세스 전역 값이다.
 - 여러 구역 DOCX에는 마지막 구역의 용지 하나만 쓰는데, 안내 문구는 손실을 밝히지 않는다.
+
+## 교차 검토 2 (2026-12-02)
+
+통합 브랜치 `8d35ffcbf`를 합친 뒤, nr23-forms(`claude/nr23-forms-0ef9e6`)가 0시 이후 커밋한 것을 합친 코드와 대조해 읽었다. 대상은 코드 커밋 2개(`ccfa4a259`, `843e77227`)와 노트 커밋 3개(`d00163896`, `cd0e32de2`, `34b154ccd`)이다. 빌드·시험은 실행하지 않았고 제품 코드는 바꾸지 않았다.
+
+| 대상 | 판단 |
+| --- | --- |
+| `843e77227` 거절 알림 빌림 수정(`window_basic_draft_agent.rs`) | 맞음. 거절 세 곳이 `let`으로 결과를 먼저 받아, `set_notice` 전에 미리보기 빌림이 끝난다. 남은 빌림도 알림 전에 풀린다: `if` 조건 임시값은 블록 전에, `current` 클로저의 꼬리 임시값은 클로저가 돌아올 때, `let` 문 임시값은 문 끝에서. `set_notice`는 `try_borrow_mut`이 실패하면 아무것도 보이지 않으므로, 이 수정으로 거절 알림이 보이게 된다. |
+| `g089_agent_window_fills_declines_approves_and_undoes_a_basic_letter_in_both_formats` | 맞음. 메뉴 ID 2310 단언, 초안 종류 창, 공용 동의 driver(처음 사실이 비어 있지 않아 그대로 감), 엄격 도구 루프백, 정책 `prompt`만 허용을 확인했다. 정책 허용은 `with_transmission_policy(…, false)`와 정책 한 번 읽기 수정 뒤에도 그대로다. 검토 창 제목, 목록 컨트롤 127, 구조 줄 `[본문 문단] 구역 1 · 문단 N — 추가`가 맞다. 공문 본문은 `business_form.rs` 틀에 붙임 하나(` / 붙임: …`)가 붙은 것이고 빈 `enclosure2`는 빠진다. 승인 뒤 리비전 +1이다. 실행 취소 뒤에는 현재 판본에서 읽고 이전 판본과 비교하지 않는다. 감시기·`fail_on_modal_hook_failure`가 있고 클로저는 아무것도 잡지 않는다. |
+| `g089_agent_window_refusals_before_sending_show_their_notices_in_both_formats` | 맞음. 글이 있는 문단 처음의 캐럿은 `agent_body_insert_position`을 지나 빈 문단 검사에서 거절된다. 글자 선택은 `body_insertion`의 `selected_bytes`로 위치를 얻지 못해 첫 거절이 난다. 두 알림 상수가 제품 문자열과 같고 대화상자·요청·리비전 변화가 없다. 감시기가 있다. |
+
+읽은 것은 3건이고 고친 것은 0건, 의심되는 제품 결함은 0건이다.
+
+참고로, 1차 교차 검토에서 의심했던 항목은 오늘 다른 세션이 고쳤다:
+
+- 정책 한 번 읽기: `22091ec53`
+- 거절된 Google 갱신 기록 삭제: `e46447214`
+- `supports_strict_tool` 기본값 `false`: `a781418b9`
+- 계정별 갱신 상태: `bf58c459e`
+- 좁은 용지의 DOCX 표 너비: `e16d96ab6`
+- 여러 구역 용지 안내: `b1e34294f`
+
+이 브랜치의 참고 자료 질문 경로는 `strict_turn_port`로 OpenAI 어댑터를 쓴다. 이 어댑터는 도구 지원표로 답하므로 기본값 변경의 영향이 없다.

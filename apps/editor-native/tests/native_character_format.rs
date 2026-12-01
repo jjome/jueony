@@ -243,3 +243,89 @@ fn paragraph_alignment_is_one_edit_and_round_trips_for_both_native_formats() {
         assert_eq!(editor.paragraph_alignment(reopened, paragraph).unwrap(), alignment);
     }
 }
+
+#[test]
+fn a029_body_font_and_character_formats_save_reopen_undo_and_refuse_stale_or_invalid_input() {
+    use jueony_editor_native::{DocumentVersion, Jueony};
+
+    type Formats = (BodyCharacterFormat, BodyUnderline, Option<bool>, i32, [u8; 4], [u16; 7]);
+    fn formats(editor: &Jueony, version: DocumentVersion, at: TextPosition) -> Formats {
+        (
+            editor.body_character_format_at(version, at).unwrap(),
+            editor.body_underline_at(version, at).unwrap(),
+            editor.body_strike_at(version, at).unwrap(),
+            editor.body_font_size_at(version, at).unwrap(),
+            editor.body_text_color_at(version, at).unwrap(),
+            editor.body_font_ids_at(version, at).unwrap(),
+        )
+    }
+
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let text = "가한😀글끝";
+    let seed = editor.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: text,
+    }).unwrap();
+    // 한😀글 is selected. 가 and 끝 stay outside the range.
+    let range = TextRange { paragraph: BODY, bytes: "가".len()..text.len() - "끝".len() };
+    let inside = TextPosition { paragraph: BODY, byte: "가한".len() };
+    let outside = TextPosition { paragraph: BODY, byte: 0 };
+    let split = TextRange { paragraph: BODY, bytes: 1..range.bytes.end };
+    let bold_italic = CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) };
+
+    for file_format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let source = editor.open_document(&editor.encode_document(seed, file_format).unwrap()).unwrap();
+        let initial = formats(&editor, source, inside);
+        let neighbor = formats(&editor, source, outside);
+        let (_, _, _, size, color, fonts) = initial;
+        let new_size = if size == 1700 { 1800 } else { 1700 };
+        let rgb = if color == [0x12, 0x53, 0xA9, 0] { [0x92, 0x53, 0x2A] } else { [0x12, 0x53, 0xA9] };
+        let mut new_fonts = fonts;
+        new_fonts[1] = editor.font_declarations(source, 1).unwrap().into_iter()
+            .map(|(id, _)| id).find(|id| *id != fonts[1]).expect("a second Latin declaration");
+        let format = |version| FormatBodyText { version, range: range.clone(), format: bold_italic };
+
+        // Each edit is one history entry. A stale version or invalid input changes nothing.
+        let styled = editor.set_body_character_format(format(source)).unwrap();
+        assert_eq!(editor.set_body_character_format(format(source)), Err(DocumentError::StaleVersion));
+        let underlined = editor.set_body_underline(styled, range.clone(), true).unwrap();
+        assert_eq!(editor.set_body_underline(styled, range.clone(), true), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.set_body_strike(underlined, split.clone(), true), Err(DocumentError::InvalidRange));
+        let struck = editor.set_body_strike(underlined, range.clone(), true).unwrap();
+        for invalid in [99, 20_001] {
+            assert_eq!(editor.set_body_font_size(struck, range.clone(), invalid), Err(DocumentError::InvalidRange));
+        }
+        let sized = editor.set_body_font_size(struck, range.clone(), new_size).unwrap();
+        assert_eq!(editor.set_body_font_size(struck, range.clone(), new_size), Err(DocumentError::StaleVersion));
+        let colored = editor.set_body_text_color(sized, range.clone(), rgb).unwrap();
+        assert_eq!(editor.set_body_text_color(sized, range.clone(), rgb), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.set_body_font_ids(colored, range.clone(), [u16::MAX; 7]), Err(DocumentError::InvalidRange));
+        let applied = editor.set_body_font_ids(colored, range.clone(), new_fonts).unwrap();
+        assert_eq!(editor.set_body_underline(applied, range.clone(), true), Ok(applied));
+
+        let expected = (
+            BodyCharacterFormat { weight: FontWeight::Bold, slant: FontSlant::Italic },
+            BodyUnderline::Single, Some(true), new_size, [rgb[0], rgb[1], rgb[2], 0], new_fonts,
+        );
+        assert_eq!(formats(&editor, applied, inside), expected, "{file_format:?}");
+        assert_eq!(formats(&editor, applied, outside), neighbor, "{file_format:?}");
+        let reopened = editor.open_document(&editor.encode_document(applied, file_format).unwrap()).unwrap();
+        assert_eq!(editor.paragraph(reopened, BODY), Ok(text));
+        assert_eq!(formats(&editor, reopened, inside), expected, "{file_format:?} reopened");
+        assert_eq!(formats(&editor, reopened, outside), neighbor, "{file_format:?} reopened");
+
+        // The six edits undo one at a time, back to the opened file.
+        let fonts_undone = editor.undo(applied).unwrap();
+        assert_eq!(formats(&editor, fonts_undone, inside), (expected.0, expected.1, expected.2, expected.3, expected.4, fonts));
+        let mut undone = fonts_undone;
+        for _ in 0..5 {
+            undone = editor.undo(undone).unwrap();
+        }
+        assert_eq!(formats(&editor, undone, inside), initial, "{file_format:?} undone");
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let restored = editor.open_document(&editor.encode_document(undone, file_format).unwrap()).unwrap();
+        assert_eq!(formats(&editor, restored, inside), initial, "{file_format:?} undone and reopened");
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(formats(&editor, redone, inside).0, expected.0);
+    }
+}

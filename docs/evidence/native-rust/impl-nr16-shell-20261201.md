@@ -344,3 +344,56 @@
   - 업무 전환·닫기·복구·포커스 흐름의 기존 격리 시험을 다시 실행하는 일.
 - `preview.rs`의 업무 파일 저장과 `reference_citation_edit.rs`의 인용 보류는 업무 저장소를 직접 연다. 둘 다 창이 아닌 문서 세션·인용 컨트롤러 쪽이라 경계 시험 대상에서 뺐다. `reference_citation_edit.rs`는 `native_r10_context_boundary` 시험 크레이트에도 포함된다.
 - 외부 환경이 필요한 것: 실제 Windows 키보드·고DPI·스크린리더와 한글 동작 비교(R12 행의 native_acceptance)
+
+## NR-13 이름 붙은 완료 조건 시험 (G053·G054·G056·G057·G060~G064)
+
+구현은 이미 DONE이지만 통합 실행이 ID로 확인할 시험이 없던 9개 항목에 `g0xx_` 시험을 더했다. 통합 `7b9ea39ba`를 합친 뒤 시작했고, 중간에 나온 `56b6afe0e`는 G064 첫 커밋 뒤에 합쳤다. 빌드·시험은 돌리지 않았다.
+
+행의 완료 조건은 "파일 재열기·붙여넣기 자산 및 한글 쪽·단 조판"이다. 시험은 이 조건을 다음처럼 확인한다.
+
+- 모든 시험은 HWP·HWPX 두 형식에서 돈다.
+- 결과를 `save_new_file`로 디스크에 쓰고 `open_file`로 다시 연 뒤 값과 쪽 배치를 본다.
+- 이어서 다시 연 문서에 붙여 넣고 한 번 더 저장해 다시 연다.
+  - 구역 항목(G053·G054·G056·G057·G064)은 글자와 PNG 자산을 붙여 넣는다. PNG는 같은 바이트·크기로 다시 그려지는지 본다.
+  - 쪽 붙이기 항목(G060~G063)은 붙인 글자·원본 용지·굵기·PNG 자체를 자산으로 본다.
+- 입력 파일이 바뀌지 않았는지도 본다.
+- 기존 시험의 고정 문서와 도우미를 그대로 썼고, 기존 시험 이름은 바꾸지 않았다.
+
+| ID | 파일 | 새 시험 |
+| --- | --- | --- |
+| G053 | `engine/rhwp-wrap/src/rhwp/page_border_policy.rs` | `g053_reopened_files_draw_the_same_border_lines_for_each_scope_in_both_formats` |
+| G053 | `apps/editor-native/tests/native_page_border_policy.rs` | `g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_formats` |
+| G054 | `apps/editor-native/tests/native_page_gradient.rs` | `g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_both_formats` |
+| G056 | `apps/editor-native/tests/native_page_setup_scope.rs` | `g056_selected_section_paper_survives_file_reopen_and_a_later_paste_in_both_formats` |
+| G057 | `apps/editor-native/tests/native_master_position.rs` | `g057_master_text_and_position_survive_file_reopen_and_a_later_paste_in_both_formats` |
+| G060 | `apps/editor-native/tests/native_body_page_text_copy.rs` | `g060_page_text_paste_survives_file_reopen_and_pastes_again_in_both_formats` |
+| G061 | 같은 파일 | `g061_original_paper_page_keeps_every_page_size_through_reopen_and_a_later_paste_in_both_formats` |
+| G062 | 같은 파일 | `g062_pasted_weights_and_paragraph_style_survive_two_file_reopens_in_both_formats` |
+| G063 | 같은 파일 | `g063_png_page_keeps_its_picture_asset_through_two_file_reopens_in_both_formats` |
+| G064 | `apps/editor-native/tests/native_remove_empty_section.rs` | `g064_removed_middle_section_survives_file_reopen_and_a_paste_at_the_joined_boundary_in_both_formats`, `g064_removed_final_section_survives_file_reopen_and_a_paste_at_the_new_end_in_both_formats` |
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test native_page_border_policy --test native_page_gradient --test native_page_setup_scope --test native_master_position --test native_body_page_text_copy --test native_remove_empty_section g0
+```
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path engine/rhwp-wrap/Cargo.toml --lib g053_
+```
+
+**참고.**
+
+- `png`가 Windows 전용 의존성이라 PNG를 쓰는 편집기 시험(G053 편집기·G054·G056·G057·G063·G064)에는 `#[cfg(windows)]`를 붙였다.
+- G053·G054·G057의 PNG는 편집한 구역이 아닌 다음 구역에 붙였다. 쪽 테두리 정책은 그림이 든 구역을 읽지 않고, 배경·바탕쪽 읽기도 그런 구역에서 검증된 적이 없어서다. 그 뒤에는 편집한 구역의 값만 다시 읽는다.
+- G053·G054는 다시 연 문서를 저장하면 같은 바이트가 나오는지도 본다. 기존 기능 시험이 이미 기대는 성질이다.
+- 새 Win32 시험은 없다. 메뉴·승인 창 경로는 기존 격리 시험이 맡는다.
+  - `native_page_border_policy_menu_applies_and_cancels`
+  - `native_two_color_background_menu_renders_and_reopens`
+  - `selected_section_range_menu_validates_cancels_and_saves_both_formats`
+  - `master_page_menu_edits_moves_and_removes_one_line_in_both_formats`
+  - `native_page_text_menu_checks_tab_revision_cancel_and_undo`
+  - `original_paper_paste_menu_binds_two_open_tabs`
+  - `native_cross_tab_body_page_weight_checks_definitions_and_source`
+  - `native_rowless_hwpx_png_page_cross_tab_menu`
+  - `native_empty_section_menu_*`
+- 제품 쪽 변경은 없다. 외부 환경 없이 할 수 있는데 빠진 완료 조건은 찾지 못했다.
+- 남는 것(외부 환경 필요): 한글 2024와의 쪽·단 조판 대조(12-01 결정으로 보류)

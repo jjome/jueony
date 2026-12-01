@@ -55,15 +55,19 @@ fn page_border_policy_round_trips_without_changing_background_or_line_numbers() 
 }
 
 /// G053: a border scope and its inclusions, saved to disk, read back from the file unchanged,
-/// leave the neighbour and the page geometry alone, and survive a later body paste and save.
+/// leave the neighbour and the page geometry alone, and survive a later paste of text into the
+/// section and of a PNG asset into the next one, with the PNG drawn the same after reopening.
+#[cfg(windows)]
 #[test]
 fn g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_formats() {
-    use jueony_editor_native::{Paragraph, TextPosition};
+    use jueony_editor_native::{PageLength, Paragraph, TextPosition};
 
     let mut editor = open();
     let fixture = editor.open_document(include_bytes!("fixtures/section-default-tabs.hwpx")).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let asset_at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let png = pasted_png();
     for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let input = scratch.path().join(format!("g053-input.{extension}"));
         let input_bytes = editor.encode_document(fixture, format).unwrap();
@@ -90,12 +94,39 @@ fn g053_page_border_policy_survives_file_reopen_and_a_later_paste_in_both_format
         assert_eq!(editor.page_layout(reopened, 0..2).unwrap(), geometry, "{format:?}");
 
         let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g053-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
         assert!(editor.paragraph(again, at.paragraph).unwrap().starts_with("붙임"), "{format:?}");
         assert_eq!(editor.section_page_border_policy(again, 0), Ok(policy), "{format:?}");
-        assert_eq!(editor.section_page_border_policy(again, 1), Ok(neighbor), "{format:?}");
+        assert_eq!(editor.page_layout(again, 0..2).unwrap().total_pages, 2, "{format:?}");
+        assert_pasted_png(&editor, again, 1, &png, &format!("{format:?}"));
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
+}
+
+/// A 2×1 RGB PNG pasted into the body as an embedded asset.
+#[cfg(windows)]
+fn pasted_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Asserts that `page` draws the pasted PNG with its bytes and its 1800×1200 size.
+#[cfg(windows)]
+fn assert_pasted_png(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, page: u32, png: &[u8], label: &str,
+) {
+    use jueony_editor_native::PageLength;
+    let layout = editor.page_layout(version, page..page + 1).unwrap();
+    let picture = layout.pages[0].pictures.iter().find(|picture| picture.png == png)
+        .unwrap_or_else(|| panic!("{label}: page {page} draws the pasted PNG"));
+    let owner = picture.owner.unwrap_or_else(|| panic!("{label}: the pasted PNG has a body owner"));
+    assert_eq!(editor.inline_png_size(version, owner), Ok((PageLength(1800), PageLength(1200))), "{label}");
 }

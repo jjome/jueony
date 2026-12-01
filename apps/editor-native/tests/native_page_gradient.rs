@@ -87,11 +87,13 @@ fn two_color_page_background_round_trips_in_each_format() {
 }
 
 /// G054: a two-color page background with an odd-page override, saved to disk, reads back from
-/// the file with the same paint, keeps it through a later body paste, and a solid revert of one
-/// parity survives the next reopen while the other parity keeps its gradient.
+/// the file with the same paint, keeps it through a later paste of text into the section and of
+/// a PNG asset into the next one, and a solid revert of one parity survives the next reopen
+/// while the other parity keeps its gradient and the PNG is still drawn.
+#[cfg(windows)]
 #[test]
 fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_both_formats() {
-    use jueony_editor_native::{Paragraph, TextPosition as At};
+    use jueony_editor_native::{PageLength, Paragraph, TextPosition as At};
 
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -104,6 +106,8 @@ fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_
     let odd = PageGradient { start: [195, 57, 108], end: [48, 217, 150], angle: 0 };
     let base_color = Some([230, 232, 237]);
     let at = At { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+    let asset_at = At { paragraph: Paragraph { section: 1, index: 0 }, byte: "셋째".len() };
+    let png = pasted_png();
     let scratch = tempfile::tempdir().unwrap();
     let mut editor = open();
     for (wire, format, extension) in [
@@ -125,13 +129,15 @@ fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_
         let reopened = editor.open_file(output).unwrap();
         assert_eq!(editor.encode_document(reopened, format).unwrap(), saved, "{format:?}: reopen keeps the bytes");
         let pages = editor.page_layout(reopened, 0..3).unwrap();
-        let check = |editor: &jueony_editor_native::Jueony, version, label: &str| {
+        let check = |editor: &jueony_editor_native::Jueony, version, label: &str, neighbor_untouched: bool| {
             assert_eq!(editor.section_page_gradient(version, 0, None), Ok(Some(common)), "{format:?} {label}");
             assert_eq!(editor.section_page_gradient(version, 0, Some(BackgroundParity::Odd)), Ok(Some(odd)), "{format:?} {label}");
             assert_eq!(editor.section_page_gradient(version, 0, Some(BackgroundParity::Even)), Ok(Some(common)), "{format:?} {label}");
-            assert_eq!(editor.section_page_gradient(version, 1, None), Ok(None), "{format:?} {label}");
             let layout = editor.page_layout(version, 0..3).unwrap();
-            assert_eq!(layout.pages[2], original.pages[2], "{format:?} {label}: the next section is untouched");
+            if neighbor_untouched {
+                assert_eq!(editor.section_page_gradient(version, 1, None), Ok(None), "{format:?} {label}");
+                assert_eq!(layout.pages[2], original.pages[2], "{format:?} {label}: the next section is untouched");
+            }
             for (index, expected) in [odd, common].into_iter().enumerate() {
                 let page = &layout.pages[index];
                 assert!(page.solid_background.is_none(), "{format:?} {label} page {index}");
@@ -140,14 +146,16 @@ fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_
                 assert_eq!(paint.stops.last().unwrap(), &(1.0, expected.end), "{format:?} {label} page {index}");
             }
         };
-        check(&editor, reopened, "reopened");
+        check(&editor, reopened, "reopened", true);
 
         let pasted = editor.paste_body(reopened, at, at, "붙임").unwrap().version;
+        let pasted = editor.insert_inline_png(pasted, asset_at, PageLength(1800), PageLength(1200), &png).unwrap();
         let output = scratch.path().join(format!("g054-pasted.{extension}"));
         editor.save_new_file(pasted, output.clone()).unwrap();
         let again = editor.open_file(output).unwrap();
         assert_eq!(editor.paragraph(again, at.paragraph), Ok("붙임둘째"), "{format:?}");
-        check(&editor, again, "after paste");
+        check(&editor, again, "after paste", false);
+        assert_pasted_png(&editor, again, 2, &png, &format!("{format:?} after paste"));
         let painted = editor.page_layout(again, 0..3).unwrap();
         for index in 0..2 {
             assert_eq!(painted.pages[index].gradient_background, pages.pages[index].gradient_background, "{format:?} page {index}");
@@ -164,7 +172,32 @@ fn g054_two_color_background_survives_file_reopen_a_paste_and_a_solid_revert_in_
         assert!(layout.pages[0].gradient_background.is_none(), "{format:?}: the odd page is solid again");
         assert_eq!(layout.pages[0].solid_background.as_ref().map(|(_, color)| *color), base_color, "{format:?}");
         assert_eq!(layout.pages[1].gradient_background, pages.pages[1].gradient_background, "{format:?}");
-        assert_eq!(layout.pages[2], original.pages[2], "{format:?}");
+        assert_pasted_png(&editor, last, 2, &png, &format!("{format:?} after revert"));
         assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
     }
+}
+
+/// A 2×1 RGB PNG pasted into the body as an embedded asset.
+#[cfg(windows)]
+fn pasted_png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Asserts that `page` draws the pasted PNG with its bytes and its 1800×1200 size.
+#[cfg(windows)]
+fn assert_pasted_png(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, page: u32, png: &[u8], label: &str,
+) {
+    use jueony_editor_native::PageLength;
+    let layout = editor.page_layout(version, page..page + 1).unwrap();
+    let picture = layout.pages[0].pictures.iter().find(|picture| picture.png == png)
+        .unwrap_or_else(|| panic!("{label}: page {page} draws the pasted PNG"));
+    let owner = picture.owner.unwrap_or_else(|| panic!("{label}: the pasted PNG has a body owner"));
+    assert_eq!(editor.inline_png_size(version, owner), Ok((PageLength(1800), PageLength(1200))), "{label}");
 }

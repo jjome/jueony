@@ -862,3 +862,262 @@ fn rewrite_g062_hwpx(bytes: &[u8], member: &str, old: &str, new: &str) -> Vec<u8
     }
     output.finish().unwrap().into_inner()
 }
+
+/// G060: a middle page's body pasted as text into another file's middle page reads back from
+/// the saved file in the destination paper with the neighbouring pages unchanged, the reopened
+/// file takes the same page again as one undoable edit, and neither input file changes.
+#[test]
+fn g060_page_text_paste_survives_file_reopen_and_pastes_again_in_both_formats() {
+    let source_fixture = fixture("앞쪽복사 본문끝쪽", &["앞쪽".len(), "복사 본문".len()]);
+    let target_fixture = fixture("처음왼쪽오른쪽마지막", &["처음".len(), "왼쪽오른쪽".len()]);
+    let middle = Paragraph { section: 0, index: 1 };
+    let at = TextPosition { paragraph: middle, byte: "왼쪽".len() };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let source_path = scratch.path().join(format!("g060-source.{extension}"));
+        let target_path = scratch.path().join(format!("g060-target.{extension}"));
+        let source_bytes = source_fixture.encode(wire).unwrap();
+        let target_bytes = target_fixture.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let target = editor.open_file(target_path.clone()).unwrap();
+        let paper = editor.section_page_setup(target, 0).unwrap();
+        let before = editor.page_layout(target, 0..3).unwrap();
+        let approval = editor.preview_body_page_text_copy(source, 1, target, at).unwrap();
+        assert_eq!((approval.page(), approval.text()), (1, "복사 본문"), "{format:?}");
+        let pasted = editor.paste_body_page_text(approval).unwrap();
+        assert_eq!(pasted.version.revision, target.revision + 1, "{format:?}");
+        assert_eq!(pasted.caret, TextPosition { byte: "왼쪽복사 본문".len(), ..at }, "{format:?}");
+
+        let output = scratch.path().join(format!("g060-pasted.{extension}"));
+        editor.save_new_file(pasted.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        for (index, text) in ["처음", "왼쪽복사 본문오른쪽", "마지막"].into_iter().enumerate() {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index }), Ok(text), "{format:?} paragraph {index}");
+        }
+        assert_eq!(editor.section_page_setup(reopened, 0), Ok(paper), "{format:?}");
+        let after = editor.page_layout(reopened, 0..3).unwrap();
+        assert_eq!(after.total_pages, 3, "{format:?}");
+        assert_eq!(after.pages[0], before.pages[0], "{format:?}");
+        assert_eq!(after.pages[2], before.pages[2], "{format:?}");
+        assert_eq!(editor.caret_rect(reopened, pasted.caret).unwrap().page_index, 1, "{format:?}");
+
+        let reopened_bytes = editor.encode_document(reopened, format).unwrap();
+        let again = editor.preview_body_page_text_copy(source, 1, reopened, pasted.caret).unwrap();
+        let twice = editor.paste_body_page_text(again).unwrap();
+        assert_eq!(twice.version.revision, reopened.revision + 1, "{format:?}");
+        assert_eq!(editor.paragraph(twice.version, middle), Ok("왼쪽복사 본문복사 본문오른쪽"), "{format:?}");
+        let restored = editor.undo(twice.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), reopened_bytes, "{format:?}");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes, "{format:?}: the source file is untouched");
+        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
+    }
+}
+
+/// G061: a body page pasted with its original paper into a file of a different paper reads back
+/// from the saved file as its own section, every page keeps the size of its own paper, and a
+/// later paste into the new section and another save keep all three papers.
+#[test]
+fn g061_original_paper_page_keeps_every_page_size_through_reopen_and_a_later_paste_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let mut editor = open();
+        let mut target_doc = fixture("처음가운데마지막", &["처음".len(), "가운데".len()]);
+        let mut target_paper = target_doc.section_page_setup(0).unwrap();
+        target_paper.orientation = rhwp_wrap::PageOrientation::Landscape;
+        target_paper.paper_height = rhwp_wrap::PageLength(target_paper.paper_height.0 + 8000);
+        target_doc.set_section_page_setup(0, target_paper).unwrap();
+        let source_path = scratch.path().join(format!("g061-source.{extension}"));
+        let target_path = scratch.path().join(format!("g061-target.{extension}"));
+        let source_bytes = fixture("앞붙일 문단뒤", &["앞".len(), "붙일 문단".len()]).encode(wire).unwrap();
+        let target_bytes = target_doc.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let target = editor.open_file(target_path.clone()).unwrap();
+        let source_paper = editor.section_page_setup(source, 0);
+        let destination_paper = editor.section_page_setup(target, 0);
+        let source_size = editor.page_layout(source, 1..2).unwrap().pages[0].size;
+        let target_size = editor.page_layout(target, 0..1).unwrap().pages[0].size;
+        assert_ne!(source_size, target_size, "{format:?}: the papers differ");
+
+        let approval = editor.preview_body_page_paper_paste(source, 1, target, 1).unwrap();
+        assert!(approval.restores_target_paper(), "{format:?}");
+        let applied = editor.apply_body_page_paper_paste(approval).unwrap();
+        assert_eq!(applied.version.revision, target.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g061-pasted.{extension}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let papers = |editor: &jueony_editor_native::Jueony, version, label: &str| {
+            assert_eq!(editor.section_page_setup(version, 0), destination_paper, "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(version, 1), source_paper, "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(version, 2), destination_paper, "{format:?} {label}");
+            assert!(editor.section_page_setup(version, 3).is_err(), "{format:?} {label}");
+            let layout = editor.page_layout(version, 0..4).unwrap();
+            assert_eq!(layout.total_pages, 4, "{format:?} {label}");
+            for (index, size) in [target_size, target_size, source_size, target_size].into_iter().enumerate() {
+                assert_eq!(layout.pages[index].size, size, "{format:?} {label} page {index}");
+            }
+        };
+        papers(&editor, reopened, "reopened");
+        for (section, index, text) in [(0, 0, "처음"), (0, 1, "가운데"), (1, 0, "붙일 문단"), (2, 0, "마지막")] {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index }), Ok(text), "{format:?}");
+        }
+
+        let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: "붙일 문단".len() };
+        let edited = editor.paste_body(reopened, at, at, " 추가").unwrap().version;
+        let output = scratch.path().join(format!("g061-edited.{extension}"));
+        editor.save_new_file(edited, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(again, at.paragraph), Ok("붙일 문단 추가"), "{format:?}");
+        papers(&editor, again, "after paste");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes, "{format:?}: the source file is untouched");
+        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
+    }
+}
+
+/// G062: bold and regular runs pasted from a page keep the source's weight definitions and the
+/// destination paragraph style through a save, a reopen, and a second save and reopen, while
+/// the source paragraph keeps its own bold run.
+#[test]
+fn g062_pasted_weights_and_paragraph_style_survive_two_file_reopens_in_both_formats() {
+    use jueony_editor_native::{CharacterFormat, DocumentSourceLocation, FontSlant, FontWeight, FormatBodyText, TextRange};
+
+    let source_text = "제외보통굵게끝";
+    let page_fixture = fixture(&format!("이전{source_text}왼쪽오른쪽"), &["이전".len(), source_text.len()]);
+    let source = Paragraph { section: 0, index: 1 };
+    let target = Paragraph { section: 0, index: 2 };
+    let at = TextPosition { paragraph: target, byte: "왼쪽".len() };
+    let selection = "제외".len().."제외보통굵게".len();
+    let source_bold = "제외보통".len().."제외보통굵게".len();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let plain = editor.open_document(&page_fixture.encode(wire).unwrap()).unwrap();
+        let bold = editor.set_body_character_format(FormatBodyText {
+            version: plain,
+            range: TextRange { paragraph: source, bytes: source_bold.clone() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let input = scratch.path().join(format!("g062-input.{extension}"));
+        editor.save_new_file(bold, input.clone()).unwrap();
+        let input_bytes = std::fs::read(&input).unwrap();
+        let version = editor.open_file(input.clone()).unwrap();
+        let style = editor.paragraph_style(version, target).unwrap();
+        let paper = editor.section_page_setup(version, 0).unwrap();
+
+        let approved = editor.preview_body_page_weight_copy(version, 1, selection.clone(), at).unwrap();
+        assert_eq!(approved.text(), "보통굵게", "{format:?}");
+        let pasted = editor.paste_body_page_weight(approved).unwrap();
+        assert_eq!(pasted.version.revision, version.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g062-pasted.{extension}"));
+        editor.save_new_file(pasted.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let output = scratch.path().join(format!("g062-resaved.{extension}"));
+        editor.save_new_file(reopened, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        for (current, label) in [(reopened, "reopened"), (again, "saved again")] {
+            assert_eq!(editor.paragraph(current, target), Ok("왼쪽보통굵게오른쪽"), "{format:?} {label}");
+            assert_eq!(editor.paragraph(current, source), Ok(source_text), "{format:?} {label}");
+            for (prefix, weight) in [
+                ("", FontWeight::Regular), ("왼쪽", FontWeight::Regular),
+                ("왼쪽보통", FontWeight::Bold), ("왼쪽보통굵게", FontWeight::Regular),
+            ] {
+                let format_at = editor.body_character_format_at(current, TextPosition { byte: prefix.len(), ..at }).unwrap();
+                assert_eq!(format_at.weight, weight, "{format:?} {label} after {prefix:?}");
+                assert_eq!(format_at.slant, FontSlant::Upright, "{format:?} {label} after {prefix:?}");
+            }
+            assert_eq!(
+                editor.text_cut_bold_runs(current, DocumentSourceLocation::Body(target), 0.."왼쪽보통굵게오른쪽".len()).unwrap(),
+                vec!["왼쪽보통".len().."왼쪽보통굵게".len()], "{format:?} {label}",
+            );
+            assert_eq!(
+                editor.text_cut_bold_runs(current, DocumentSourceLocation::Body(source), 0..source_text.len()).unwrap(),
+                vec![source_bold.clone()], "{format:?} {label}",
+            );
+            assert_eq!(editor.paragraph_style(current, target), Ok(style), "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(current, 0), Ok(paper), "{format:?} {label}");
+            assert_eq!(editor.page_layout(current, 0..3).unwrap().total_pages, 3, "{format:?} {label}");
+        }
+        assert_eq!(std::fs::read(&input).unwrap(), input_bytes, "{format:?}: the input file is untouched");
+    }
+}
+
+/// G063: a page whose body holds an embedded PNG, appended to another file of the same paper,
+/// reads back from the saved file with the same picture bytes and size after its unchanged
+/// pages, keeps them through a second save and reopen, and leaves both input files alone.
+#[cfg(windows)]
+#[test]
+fn g063_png_page_keeps_its_picture_asset_through_two_file_reopens_in_both_formats() {
+    use jueony_editor_native::PageLength;
+
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+    }
+    let mut input = fixture("앞쪽그림본문뒤쪽", &["앞쪽".len(), "그림본문".len()]);
+    input.insert_inline_png(
+        rhwp_wrap::TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: "그림본문".len() },
+        rhwp_wrap::PageLength(1800), rhwp_wrap::PageLength(1200), &png_bytes,
+    ).unwrap();
+    let target_fixture = fixture("별도앞별도중별도끝", &["별도앞".len(), "별도중".len()]);
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: "별도끝".len() };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let source_path = scratch.path().join(format!("g063-source.{extension}"));
+        let target_path = scratch.path().join(format!("g063-target.{extension}"));
+        let source_bytes = input.encode(wire).unwrap();
+        let target_bytes = target_fixture.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let destination = editor.open_file(target_path.clone()).unwrap();
+        let destination_before = editor.encode_document(destination, format).unwrap();
+        let target_layout = editor.page_layout(destination, 0..3).unwrap();
+        let owner = editor.page_layout(source, 1..2).unwrap().pages[0].pictures[0].owner.unwrap();
+
+        let approval = editor.preview_png_body_page_transfer(source, 1, owner, destination, at).unwrap();
+        let applied = editor.append_png_body_page_transfer(approval).unwrap();
+        assert_eq!(applied.version.revision, destination.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g063-appended.{extension}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let output = scratch.path().join(format!("g063-resaved.{extension}"));
+        editor.save_new_file(reopened, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        for (current, label) in [(reopened, "reopened"), (again, "saved again")] {
+            let pages = editor.page_layout(current, 0..4).unwrap();
+            assert_eq!(pages.total_pages, 4, "{format:?} {label}");
+            assert_eq!(pages.pages[..3], target_layout.pages, "{format:?} {label}: the destination pages are unchanged");
+            assert_eq!(pages.pages[3].pictures.len(), 1, "{format:?} {label}");
+            let picture = &pages.pages[3].pictures[0];
+            assert_eq!(picture.png, png_bytes, "{format:?} {label}: the embedded PNG bytes");
+            let copied = picture.owner.unwrap();
+            assert_eq!(editor.inline_png_size(current, copied), Ok((PageLength(1800), PageLength(1200))), "{format:?} {label}");
+            assert_eq!(editor.paragraph(current, Paragraph { section: 0, index: 3 }), Ok("그림본문"), "{format:?} {label}");
+        }
+        let restored = editor.undo(applied.version).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), destination_before, "{format:?}");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes, "{format:?}: the source file is untouched");
+        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
+    }
+}

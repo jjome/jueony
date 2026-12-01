@@ -6,7 +6,7 @@ use super::super::{
     window_quick_menu::{choose_quick_item_in_test, quick_states_in_test},
     window_tabs_test::click_table_cell,
 };
-use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, open};
+use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, open};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_F5, VK_OEM_PLUS};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
@@ -80,6 +80,74 @@ fn edit_menu_enabled(window: &Window, command: MenuCommand) -> bool {
     let state = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
     assert_ne!(state, u32::MAX, "{command:?} is on the edit menu");
     state & MF_GRAYED.0 == 0
+}
+
+/// 2×2 표의 첫 칸에 글자가 있는 문서. 정렬 대상 셀 문단을 함께 돌려준다.
+fn cell_alignment_source(format: DocumentFormat) -> (Vec<u8>, CellParagraph) {
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let created = seed.insert_table_with_width(
+        blank, TextPosition { paragraph: BODY, byte: 0 }, 2, 2, PageLength(24003),
+    ).unwrap();
+    let cell = CellParagraph { table: created.table, row: 0, column: 0, paragraph: 0 };
+    let version = seed.replace_cell_text(ReplaceCellText {
+        version: created.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: CELL_TEXT,
+    }).unwrap().version;
+    (seed.encode_document(version, format).unwrap(), cell)
+}
+
+const CELL_TEXT: &str = "셀🙂글";
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_alignment_keys_align_the_focused_cell_paragraph_in_both_formats() {
+    on_test_desktop("N021CellAlign", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in FORMATS {
+            let (bytes, cell) = cell_alignment_source(format);
+            let neighbor = CellParagraph { column: 1, ..cell };
+            let path = scratch.path().join(format!("cell-align.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            let (reader, original) = reopen(&path);
+            let initial = reader.cell_alignment(original, cell).unwrap();
+            let neighbor_initial = reader.cell_alignment(original, neighbor).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            click_table_cell(&window, 0, 0, false);
+            assert!(state.preview.borrow().cell_has_focus(), "{ext}: the caret is in the first cell");
+            let version = || state.preview.borrow().document_version();
+            let start = version();
+
+            // 가운데 정렬은 셀 편집 한 번이다. 이미 가운데면 바꾸지 않는다.
+            let center = u64::from(initial != ParagraphAlignment::Center);
+            press(&window, VK_C.0, (true, false, true));
+            assert_eq!(version().revision, start.revision + center, "{ext}: Ctrl+Shift+C");
+            press(&window, VK_C.0, (true, false, true));
+            assert_eq!(version().revision, start.revision + center, "{ext}: the same alignment is unchanged");
+            press(&window, VK_L.0, (true, false, true));
+            let left = version();
+            assert_eq!(left.revision, start.revision + center + 1, "{ext}: Ctrl+Shift+L");
+            // 셀에서는 배분 정렬을 받지 않는다.
+            press(&window, VK_T.0, (true, false, true));
+            assert_eq!(version(), left, "{ext}: distributed alignment is refused in a cell");
+            assert!(state.preview.borrow().cell_has_focus(), "{ext}: the caret stays in the cell");
+
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.cell_alignment(saved, cell), Ok(ParagraphAlignment::Left), "{ext}");
+            assert_eq!(reader.cell_alignment(saved, neighbor), Ok(neighbor_initial), "{ext}: the neighbor keeps its alignment");
+            assert_eq!(reader.cell_paragraph(saved, cell), Ok(CELL_TEXT), "{ext}");
+
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            save(&window);
+            let (reader, undone) = reopen(&path);
+            assert_eq!(reader.cell_alignment(undone, cell), Ok(ParagraphAlignment::Center), "{ext}: one Undo per key");
+            println!("{ext}: Ctrl+Shift+C/L aligned the focused cell paragraph once each and Ctrl+Shift+T was refused");
+        }
+    });
 }
 
 fn body_source(format: DocumentFormat) -> Vec<u8> {

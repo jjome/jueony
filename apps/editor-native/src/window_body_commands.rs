@@ -40,6 +40,9 @@ impl WindowState {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 문단을 정렬하세요.");
         }
         self.cancel_text_drag(hwnd);
+        if self.cell_has_focus() {
+            return self.apply_cell_alignment_shortcut(hwnd, alignment);
+        }
         self.run_edit_key(hwnd, |preview| preview.align_body_paragraph(alignment));
     }
 

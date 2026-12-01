@@ -249,3 +249,14 @@ cargo test --offline --manifest-path apps/editor-native/Cargo.toml --features "n
 ```
 
 남은 것: 실행은 캐럿이 본문에 있을 때만 한다(선택·표 셀·머리말 편집 중이면 안내만). 로컬 모델 경로는 창 시험이 없고 통합 시험 하나만 있다. 실제 기관 공문·결재 양식 원본과 그 항목으로 한 채우기·한글 2024 비교는 외부 자료가 필요하다.
+
+## 8차 · N040 교차 검토 결함 두 가지 수정 (2026-12-02)
+
+nr23-recipes 교차 검토가 찾은 제품 결함 두 가지를 통합 `08778d679`를 합친 뒤 고쳤다(커밋 `0c1cb5560`, 대응표 `562a60bf4`). 빌드·시험은 실행하지 않았다.
+
+1. **정책 확인 오류 구분.** `check_document_edit_policy`는 오래된 버전이면 `StaleVersion`, 편집 잠금이면 `ProtectedDocument`를 돌려준다. 전에는 어떤 오류든 잠금 안내를 냈다. 이제 `ProtectedDocument`만 잠금, `StaleVersion`·`DocumentNotFound`는 "문서가 바뀌었다"(`ChangedContext`), 그 밖의 채우기 실패는 확인 실패(`Readback`)로 알린다. 양식 읽기(`capture`)와 적용(`apply`)이 같은 구분을 쓴다.
+2. **다시 읽기 확인을 체크포인트 안으로.** 전에는 적용 뒤 다시 읽어 다르면 `undo`를 불러, 호출자가 받은 적 없는 리비전으로 가고 채운 내용이 다시 실행 기록에 남았다. 이제 엔진 묶음 편집 `fill_form_markers`가 치환 뒤 기록하기 전에 같은 체크포인트 안에서 양식을 다시 읽고(본문 문단 전체, 직접 평면 표 양식, 직접 머리말·꼬리말 양식 중 하나), 승인 쪽 확인이 거절하면 체크포인트로 되돌린다. 그러면 새 리비전·기록 항목이 생기지 않고 실행 취소·다시 실행 기록도 그대로다(`record_projected_change`와 같은 계약). 검토 사본도 같은 경로로 채운다.
+
+시험(작성만): 단위 시험 `business_form::fields::agent::tests::n040_agent_read_back_mismatch_keeps_the_revision_history_and_bytes_in_both_formats`(검토가 다른 글을 기대하게 바꿔 적용 → `Readback`, 리비전·인코딩 바이트 그대로, 실행 취소·다시 실행 없음, 같은 검토로는 한 번 적용), `n040_agent_stale_policy_check_reports_a_changed_document_not_a_lock`. 통합 시험 `n040_agent_refuses_failed_turns_stale_reviews_and_locks_and_keeps_the_original_in_both_formats`에 오래된 리비전의 `capture`·`apply`가 잠금이 아니라 `ChangedContext`이고 안내에 "잠금"이 없음을 더했다.
+
+대응표: 새 규칙 `app-form-agent`가 N040 Agent 원본(`business_form_agent.rs`, `domain/services/form_fill_edits.rs`, `host_form_fill.rs`, `jueony_form_fill.rs`, `preview_agent_form_fill.rs`, `window_form_agent.rs`, `window_form_agent_window_test.rs`)을 `app-unit-business-forms`·`app-unit-agent-review`·`app-unit-editing-core`·`app-it-agent-context`에 연결한다. 이 가운데 `host_form_fill.rs`·`jueony_form_fill.rs`는 전에는 어느 규칙에도 맞지 않았다. 새 시험 파일은 없고 `n040_agent_form_fill`은 이미 `app-it-agent-context`에 있다. JSON은 PowerShell로 읽어 형식만 확인했다.

@@ -2,9 +2,10 @@
 //!
 //! A saved document validates an import against its file's format. A new document
 //! has no format yet, so the contract here is that the import must hold for both
-//! save formats: a copy of the current revision is encoded as HWP and as HWPX,
-//! reopened, and must accept the same reviewed package before the live document
-//! takes it as one undoable edit.
+//! save formats: the wrapper encodes the current revision as HWP and as HWPX,
+//! reopens each, imports the reviewed package with that format's proof, and the
+//! live document takes the style records both copies appended as one undoable
+//! edit (`rhwp::memory_style_import`).
 
 use super::Host;
 use crate::adapters::RhwpWrap;
@@ -24,16 +25,11 @@ impl Host {
         }
         self.current_document(version)?;
         store.with_reviewed_gallery_styles(review, source, |styles| {
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                let engine = self.engine();
-                let bytes = <RhwpWrap as DocumentEngine>::encode(
-                    engine, self.current_document(version)?.engine_document(), format,
-                )?;
-                let mut copy = <RhwpWrap as DocumentEngine>::open(engine, &bytes)?;
-                <RhwpWrap as DocumentEngine>::import_portable_styles(engine, &mut copy, styles, Some(format))?;
-            }
+            // The live document has no file form yet, so a save-and-reopen check of
+            // its own model cannot hold. The wrapper proves the package on an HWP
+            // and an HWPX copy and appends the records both copies agree on.
             let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            self.editing.import_portable_styles(document, version, styles, Some(DocumentFormat::Hwpx))
+            self.editing.import_portable_styles_before_first_save(document, version, styles)
         }).map_err(|error| match error {
             StyleGalleryPreviewError::WorkspaceChanged | StyleGalleryPreviewError::SourceChanged => DocumentError::StaleVersion,
             _ => DocumentError::Unsupported,

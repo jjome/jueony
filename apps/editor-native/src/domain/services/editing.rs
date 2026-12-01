@@ -29,6 +29,8 @@ mod recipe_extension_edits;
 // N012: undoable character style definition edits.
 #[path = "character_style_definition.rs"]
 mod character_style_definition;
+#[path = "gallery_before_save.rs"]
+mod gallery_before_save;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

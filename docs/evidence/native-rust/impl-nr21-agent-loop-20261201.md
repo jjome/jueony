@@ -420,3 +420,19 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
   - 공통 진행 `decline_once_then_apply_once`: 메뉴 → 읽기 승인 → 전송 확인 → 루프백 답 → 검토 거절 한 번(적용 예약·리비전 없음) → 같은 제안 승인 한 번(적용·영수증) → Undo 한 번(원문, 더 되돌릴 것 없음, 원본 파일 그대로). 데스크톱 클로저는 일반 함수이고 `ModalWatchdog`를 쓴다.
   - `g083_agent_window_text_port_run_declines_once_then_applies_once_and_undoes_in_both_formats`: 엄격 도구가 없는 모델이 포트 라우터의 OpenAI 텍스트 포트로 턴을 보내는지(요청에 `tool_choice` 없음).
   - `n031_agent_window_span_run_declines_once_then_applies_once_and_undoes_in_both_formats`: 두 문단 선택의 엄격 도구 실행, 일괄 제안 거절 한 번·승인 한 번, Undo 한 번에 두 문단 복원.
+
+## 교차 검토 (2026-12-02) · nr21-diff-view 시험
+
+통합 `0d1c87e2d` 기준으로 nr21-diff-view 세션이 12-01 저녁 이후 추가한 시험 36개를 제품 코드·고정 자료와 대조해 읽었다. 빌드·실행은 하지 않았다.
+
+- 대상
+  - R07·G009·G084 14개: `reference_native_selection.rs`, `reference_selection_dialog.rs`, `temporary_references_tests.rs`.
+  - N034·G126 7개: `model_runtime/*_reference_data_tests.rs`, `pdf_reference_tests.rs`.
+  - Agent 시험 15개: `tests/native_reference_agent.rs` 9개, 메뉴 2311 `window_reference_question_test.rs` 3개, N029 3개.
+- 결과: 고칠 시험 0개, 의심되는 제품 결함 0개.
+  - 없는 메서드·서명, 오류 변형, 병합된 `agent_context.rs` 프로토콜 문구, 편집기 간 `DocumentVersion` 비교, 변수를 잡는 Win32 클로저, 감시기, 기능 게이트를 모두 확인했다.
+- 실행 때 볼 것(결함 아님)
+  - `excel_fixture`·`word_fixture`의 쓰지 않는 함수로 `dead_code` 경고가 난다.
+  - `pdf_reference_tests.rs:56` 주석은 손으로 만든 쪽 글이다(pdftotext 출력과 줄 끝이 다르다).
+  - `g084_selected_search_cites_only_the_chosen_source_and_reports_no_answer`의 마지막 `reads` 단언은 실패할 수 없다. 실제 보호는 읽기 클로저의 panic이다.
+  - Win32 세 시험은 메시지 상자 글 컨트롤 ID 0xFFFF, 임시 폴더의 셸 파일 대화상자, WinHTTP 루프백 시간 같은 실행 조건에 기댄다.

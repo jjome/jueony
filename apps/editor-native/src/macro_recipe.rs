@@ -435,7 +435,10 @@ mod tests {
             let bytes = editor.encode_document(original, format).unwrap();
             let mut separate = open();
             let same_local_version = separate.open_document(&bytes).unwrap();
-            assert_eq!(original, same_local_version);
+            // Document IDs come from one process-wide counter, so another host never reuses this
+            // document's ID; the revision is the same, and the approval must still be refused.
+            assert_ne!(original.document, same_local_version.document);
+            assert_eq!(original.revision, same_local_version.revision);
             assert_eq!(other_host.apply(&mut separate, same_local_version), Err(MacroRecipeError::StaleDocument));
             assert_body(&separate, same_local_version, FIRST_TEXT, SECOND_TEXT);
 

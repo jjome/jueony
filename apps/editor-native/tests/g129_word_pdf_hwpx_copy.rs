@@ -103,6 +103,36 @@ fn g129_docx_copy_keeps_source_paper_orientation_and_reading_order() {
     }
 }
 
+/// A DOCX with two sections — Letter landscape, then A4 portrait — is copied as one section on
+/// the last section's paper, and the review says that the first section's paper is not used.
+#[test]
+fn g129_docx_copy_discloses_that_only_the_last_section_paper_is_used() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/></w:sectPr></w:pPr><w:r><w:t>첫 구역 문단</w:t></w:r></w:p>"#;
+    let body = format!("{first}{}", paragraphs(&["둘째 구역 문단"]));
+    let xml = document(&body, r#"<w:pgSz w:w="11906" w:h="16838"/>"#);
+    let (source, target, _, review) = copy(folder.path(), "two-sections", &xml);
+    let a4 = SectionPageSetup { paper_width: PageLength(11_906 * 5), paper_height: PageLength(16_838 * 5), ..default_paper() };
+    assert_eq!(review.paper(), Some(a4));
+    assert_eq!(review.report()["source_sections"], 2);
+    let losses = review.detailed_losses();
+    assert!(losses.iter().any(|loss| loss == "The DOCX has 2 sections; only the last section's paper size and orientation are used, and section breaks are omitted."),
+        "{losses:?}");
+
+    // One section, the paragraphs of both source sections in order, on the last section's paper.
+    docx_copy::save(&source, &target, review.source_hash()).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(target).unwrap();
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }), Ok("첫 구역 문단"));
+    assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 1 }), Ok("둘째 구역 문단"));
+    assert_paper(&editor, version, a4, "two-sections");
+
+    // A single-section source says nothing about sections.
+    let (_, _, _, single) = copy(folder.path(), "one-section", &document(&paragraphs(&["한 구역"]), r#"<w:pgSz w:w="11906" w:h="16838"/>"#));
+    assert_eq!(single.report()["source_sections"], 1);
+    assert!(!single.detailed_losses().iter().any(|loss| loss.contains("sections")));
+}
+
 /// A 2×2 plain table with cells 가, 나, 다, 라 between two body paragraphs.
 fn table_body() -> String {
     let cell = |text: &str| format!("<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>");

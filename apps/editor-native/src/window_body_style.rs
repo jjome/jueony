@@ -2639,9 +2639,13 @@ mod tests {
                     format: CharacterFormat { weight: Some(FontWeight::Regular), slant: Some(FontSlant::Upright) },
                 }), Ok(disk_document));
                 assert_eq!(shape_snapshot(&editor, disk_document, default, BUILTIN).2, original_runs);
-                let mut styled_runs = original_runs.clone();
-                assert!(styled_runs[0][1..3].iter().all(|(_, id)| *id != shape));
-                for (_, id) in &mut styled_runs[0][1..3] { *id = shape; }
+                assert!(original_runs[0][1..3].iter().all(|(_, id)| *id != shape));
+                // One stored character shape without its ID attribute.
+                let char_record = |properties: &str, id: u16| {
+                    let opening = format!("<hh:charPr id=\"{id}\"");
+                    let start = properties.find(&opening).unwrap_or_else(|| panic!("{opening}")) + opening.len();
+                    properties[start..start + properties[start..].find("</hh:charPr>").unwrap()].to_owned()
+                };
 
                 assert!(state.create_document_tab(hwnd, Some(path.clone())));
                 let before = version();
@@ -2667,7 +2671,8 @@ mod tests {
                 // Save through the bound document menu, then reopen independently.
                 let mut resources = None;
                 let mut undone_bytes = None;
-                for (phase, expected) in [("applied", &styled_runs), ("undone", &original_runs), ("redone", &styled_runs)] {
+                let mut owned_shape = None;
+                for (phase, styled) in [("applied", true), ("undone", false), ("redone", true)] {
                     if phase == "undone" { send_command(hwnd, MenuCommand::Undo); }
                     if phase == "redone" { send_command(hwnd, MenuCommand::Redo); }
                     send_command(hwnd, MenuCommand::Save);
@@ -2679,12 +2684,24 @@ mod tests {
                     assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
                     let (imported_shape, structure, runs) = shape_snapshot(&readback, saved, id, IMPORTED);
                     let builtin_shape = shape_snapshot(&readback, saved, default, BUILTIN).0;
-                    assert_eq!(imported_shape, builtin_shape); // Both names resolve to the same stored format.
-                    assert_eq!(&runs, expected);
+                    // N012: a menu import into a saved file gives the style a record of its own
+                    // with the built-in style's format, so its later definition edits reach it alone.
+                    assert_ne!(imported_shape, builtin_shape);
+                    let properties = structure[1].as_str();
+                    assert_eq!(char_record(properties, imported_shape), char_record(properties, builtin_shape));
+                    assert_eq!(*owned_shape.get_or_insert(imported_shape), imported_shape);
+                    let mut expected = original_runs.clone();
+                    if styled {
+                        for (_, shape_id) in &mut expected[0][1..3] { *shape_id = imported_shape; }
+                    }
+                    assert_eq!(runs, expected);
                     if let Some(baseline) = &resources { assert_eq!(&structure, baseline); }
                     else { resources = Some(structure); }
                     println!("{ext} bound Save and independent reopen: {phase}");
                 }
+                let owned_shape = owned_shape.unwrap();
+                let mut styled_runs = original_runs.clone();
+                for (_, shape_id) in &mut styled_runs[0][1..3] { *shape_id = owned_shape; }
 
                 const RENAMED: &str = "가져온 본문 글자 스타일";
                 // Undo/Redo collapsed the range at its caret, just after 앞.
@@ -2708,7 +2725,7 @@ mod tests {
                     assert!(styles.iter().any(|(id, stored)| *id == style_id && stored == name));
                     assert!(!styles.iter().any(|(_, stored)| stored == if name == IMPORTED { RENAMED } else { IMPORTED }));
                     let (saved_shape, structure, runs) = shape_snapshot(&readback, saved, style_id, name);
-                    assert_eq!(saved_shape, shape);
+                    assert_eq!(saved_shape, owned_shape);
                     assert_eq!(runs, styled_runs);
                     assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
                     assert_eq!(&structure[1..], &resources.as_ref().unwrap()[1..]);
@@ -6094,7 +6111,7 @@ mod tests {
         });
     }
 
-    fn rewrite_font_declarations(bytes: &[u8], unavailable: bool) -> Vec<u8> {
+    fn rewrite_font_declarations(bytes: &[u8], conflicting: bool) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -6109,10 +6126,15 @@ mod tests {
                 entry.read_to_string(&mut xml).unwrap();
                 let tree = roxmltree::Document::parse(&xml).unwrap();
                 let mut edits = Vec::new();
-                if unavailable {
-                    for font in tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/head", "font"))) {
-                        let face = font.attribute_node("face").unwrap();
-                        edits.push((face.range_value(), format!("{}.import-missing", face.value())));
+                if conflicting {
+                    // N011 declares a face the target lacks under a new ID, so a
+                    // renamed face no longer refuses an import. Keep each name and
+                    // change its stored weight instead: a target face with the same
+                    // name and a different record can be neither reused nor declared.
+                    for info in tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/head", "typeInfo"))) {
+                        let weight = info.attribute_node("weight").unwrap();
+                        let changed = if weight.value() == "9" { "8" } else { "9" };
+                        edits.push((weight.range_value(), changed.to_owned()));
                     }
                 } else {
                     for group in tree.descendants().filter(|node| node.tag_name().name() == "fontface") {
@@ -6263,7 +6285,7 @@ mod tests {
             }).unwrap();
             let source_hwpx = editor.encode_document(source_version, DocumentFormat::Hwpx).unwrap();
             let swapped = editor.open_document(&rewrite_font_declarations(&source_hwpx, false)).unwrap();
-            let unavailable = editor.open_document(&rewrite_font_declarations(&source_hwpx, true)).unwrap();
+            let conflicting = editor.open_document(&rewrite_font_declarations(&source_hwpx, true)).unwrap();
             let target = editor.open_document(&editor.encode_document(target, DocumentFormat::Hwpx).unwrap()).unwrap();
             assert_ne!(
                 editor.body_font_ids_at(swapped, TextPosition { paragraph, byte: 0 }).unwrap(),
@@ -6276,7 +6298,7 @@ mod tests {
                 ("hwpx", DocumentFormat::Hwpx, "hwp", DocumentFormat::Hwp),
             ] {
                 let bytes = editor.encode_document(swapped, source_format).unwrap();
-                let absent_bytes = editor.encode_document(unavailable, source_format).unwrap();
+                let absent_bytes = editor.encode_document(conflicting, source_format).unwrap();
                 let source = scratch.path().join(format!("원본-{extension}.{source_ext}"));
                 let absent = scratch.path().join(format!("누락-{extension}.{source_ext}"));
                 let target_path = scratch.path().join(format!("대상-{source_ext}.{extension}"));
@@ -6331,6 +6353,7 @@ mod tests {
                 assert_eq!(revision(), before, "stale source must not add an Undo entry");
                 std::fs::write(&source, &bytes).unwrap();
                 println!("{source_ext} → {extension}: changed source rejected before import");
+                // Same face names as the target with different stored records.
                 import_via_menu(hwnd, Some(&absent), Some(NAME), 3);
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));

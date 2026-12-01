@@ -411,3 +411,7 @@ mod tests {
         assert!(settle_protected_conversions(&profile).is_some_and(|notice| notice.contains("암호 원본 전환")));
     }
 }
+
+#[cfg(test)]
+#[path = "auto_recovery_g035_test.rs"]
+mod g035_test;

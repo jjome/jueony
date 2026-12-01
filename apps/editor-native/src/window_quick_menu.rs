@@ -394,6 +394,11 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 다단 설정을 나눌 수 없습니다.");
         }
+        // N020: 입력 창을 열기 전에 남은 한글 입력을 반영하고, 이미 다른 입력 창이 열려 있으면
+        // 두 번째 창을 띄우지 않는다. 창이 열린 동안에는 같은 표시로 다른 명령·입력을 막는다.
+        if self.file_prompt.get() || !self.drain_tsf(hwnd, false) || self.tsf_is_composing() {
+            return;
+        }
         self.cancel_text_drag(hwnd);
         let captured = self.preview.borrow().multi_column_break_target();
         let Ok((target, (count, gap))) = captured else {
@@ -404,10 +409,13 @@ impl WindowState {
         } else {
             (2, if gap.0 == 0 { jueony_editor_native::PageLength(1200) } else { gap })
         };
+        self.file_prompt.set(true);
         let value = crate::story_dialog::edit_single_line(
             hwnd, "다단 설정 나누기", "새 단 영역의 단 수(1–255), 간격(HWPUNIT, 1단이면 0)",
             &format!("{}, {}", proposal.0, proposal.1.0),
         );
+        // 적용 경로는 열린 입력 창이 없을 때만 돈다. 창을 닫은 뒤 바로 표시를 내린다.
+        self.end_file_prompt(hwnd);
         let value = match value {
             Ok(Some(value)) => value,
             Ok(None) => return,

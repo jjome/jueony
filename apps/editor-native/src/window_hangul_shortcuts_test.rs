@@ -82,6 +82,117 @@ fn edit_menu_enabled(window: &Window, command: MenuCommand) -> bool {
     state & MF_GRAYED.0 == 0
 }
 
+thread_local! {
+    /// 입력 창에 넣을 답. `None`이면 취소한다.
+    static PROMPT_ANSWER: std::cell::Cell<Option<PCWSTR>> = const { std::cell::Cell::new(None) };
+    /// [창의 소유자가 편집 창, 편집 창이 꺼짐, 포커스가 입력 창 안, 입력 창 표시가 켜짐]
+    static PROMPT_SEEN: std::cell::Cell<Option<[bool; 4]>> = const { std::cell::Cell::new(None) };
+    static PROMPT_ATTEMPTS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
+}
+
+/// 다단 설정 나누기 입력 창이 떠 있는 동안 소유·포커스·입력 막음을 기록하고 정한 답으로 닫는다.
+unsafe extern "system" fn answer_multi_column_prompt(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BM_CLICK, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItem, GetWindow, GetWindowLongPtrW, IDCANCEL, IDOK,
+        IsChild, KillTimer, PostQuitMessage, SetWindowTextW,
+    };
+    let Some(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|dialog| *dialog != owner) else {
+        if PROMPT_ATTEMPTS.replace(PROMPT_ATTEMPTS.get() + 1) >= 200 {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                PostQuitMessage(1);
+            }
+        }
+        return;
+    };
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+    let focus = unsafe { GetFocus() };
+    PROMPT_SEEN.set(Some([
+        unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner),
+        !unsafe { IsWindowEnabled(owner) }.as_bool(),
+        focus == dialog || unsafe { IsChild(dialog, focus) }.as_bool(),
+        state.is_some_and(|state| state.file_prompt.get()),
+    ]));
+    let button = match PROMPT_ANSWER.get() {
+        Some(text) => {
+            if let Ok(edit) = unsafe { GetDlgItem(Some(dialog), crate::story_dialog::EDIT.into()) } {
+                unsafe { let _ = SetWindowTextW(edit, text); }
+            }
+            IDOK
+        }
+        None => IDCANCEL,
+    };
+    if let Ok(button) = unsafe { GetDlgItem(Some(dialog), button.0) } {
+        unsafe { SendMessageW(button, BM_CLICK, None, None) };
+    }
+}
+
+/// `trigger`로 다단 설정 나누기를 부르고 입력 창을 `answer`로 닫는다. 창이 떠 있던 동안 본 값을
+/// 돌려준다. 창이 뜨지 않았으면 `None`이다.
+fn run_multi_column_prompt(window: &Window, answer: Option<PCWSTR>, trigger: impl FnOnce()) -> Option<[bool; 4]> {
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    const TIMER: usize = 20_185;
+    PROMPT_ANSWER.set(answer);
+    PROMPT_SEEN.set(None);
+    PROMPT_ATTEMPTS.set(0);
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), TIMER, 20, Some(answer_multi_column_prompt)) }, 0);
+    trigger();
+    unsafe { let _ = KillTimer(Some(window.hwnd), TIMER); }
+    PROMPT_SEEN.take()
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n020_multi_column_prompt_is_owned_modal_and_returns_focus_in_both_formats() {
+    on_test_desktop("N020MultiColumnPrompt", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("prompt.{ext}"));
+            std::fs::write(&path, paragraphs_source(format)).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나다라".len() });
+            let before = revision();
+
+            let ctrl_alt_enter = || press(&window, VK_RETURN.0, (true, true, false));
+            // 취소: 창은 편집 창이 소유한 모달이고, 닫히면 문서는 그대로이며 포커스와 입력이 돌아온다.
+            let seen = run_multi_column_prompt(&window, None, ctrl_alt_enter);
+            assert_eq!(seen, Some([true; 4]), "{ext}: owner, disabled owner, focus inside, prompt guard");
+            assert_eq!(revision(), before, "{ext}: cancel keeps the document");
+            assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns to the editor");
+            assert!(!state.file_prompt.get(), "{ext}: the prompt guard is released");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: Ctrl+Alt+Enter types nothing");
+
+            // 다른 입력 창이 열린 것으로 표시된 동안에는 명령이 와도 두 번째 창을 띄우지 않는다.
+            state.file_prompt.set(true);
+            let nested = run_multi_column_prompt(&window, None, || {
+                state.run_hangul_menu_command(hwnd, MenuCommand::InsertMultiColumnBreak);
+            });
+            state.file_prompt.set(false);
+            assert_eq!(nested, None, "{ext}: no nested prompt");
+            assert_eq!(revision(), before);
+
+            // 확인: 입력한 단 수·간격으로 한 번 나누고 포커스가 돌아온다.
+            let seen = run_multi_column_prompt(&window, Some(w!("2, 1200")), ctrl_alt_enter);
+            assert_eq!(seen, Some([true; 4]), "{ext}");
+            assert_eq!(revision(), before + 1, "{ext}: one multi-column break");
+            assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns after applying");
+            assert!(!state.file_prompt.get(), "{ext}");
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.region_columns_at(saved, BODY), Ok((1, PageLength(0))), "{ext}");
+            assert_eq!(reader.region_columns_at(saved, Paragraph { index: 1, ..BODY }), Ok((2, PageLength(1200))), "{ext}");
+            println!("{ext}: the multi-column prompt was an owned modal, refused nesting and returned focus");
+        }
+    });
+}
+
 /// 2×2 표의 첫 칸에 글자가 있는 문서. 정렬 대상 셀 문단을 함께 돌려준다.
 fn cell_alignment_source(format: DocumentFormat) -> (Vec<u8>, CellParagraph) {
     let mut seed = open();

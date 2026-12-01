@@ -1394,6 +1394,76 @@ mod tests {
         run_workspace_desktop_probe("workspace_folder_split_preserves_native_lists_and_sources", verify_folder_split);
     }
 
+    /// G014: the separator between the chat list and the linked folder list is the next Tab stop
+    /// after the chat list, takes the arrow keys, moves with Down, Up and Home alone, and the
+    /// keyboard result is saved when the window closes and read back by a reopened store.
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g014_workspace_split_is_reached_moved_and_saved_from_the_keyboard() {
+        run_workspace_desktop_probe("g014_workspace_split_is_reached_moved_and_saved_from_the_keyboard", verify_keyboard_split);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_keyboard_split() {
+        use crate::file_dialog::modal_test::{ModalWatchdog, take_hook_failure};
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        add_workspace(&mut store, "키보드 업무");
+        assert_eq!(store.workspace_dialog_split(), None);
+        let revision = store.state().revision();
+        let driver = Driver { exercise: drive_keyboard_split, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        take_hook_failure();
+        {
+            // A dialog nothing answers for 20 s is cancelled and reported instead of hanging the run.
+            let _watchdog = ModalWatchdog::start(owner.0, || "G014 keyboard split steps".to_owned());
+            show_workspace_dialog(owner.0, &mut store).unwrap();
+        }
+        assert_eq!(take_hook_failure(), None);
+        driver.result.borrow_mut().take().expect("received keyboard split commands").unwrap();
+        // Home moved the separator to the chat list minimum, which is stored as share 0.
+        assert_eq!(store.workspace_dialog_split(), Some(0));
+        assert_eq!(store.state().revision(), revision);
+        assert_eq!(WorkspaceStore::open(scratch.path()).unwrap().workspace_dialog_split(), Some(0));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_keyboard_split(dialog: HWND) -> Result<(), String> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_DOWN, VK_HOME, VK_UP},
+            WindowsAndMessaging::{DLGC_WANTARROWS, GetClientRect, GetNextDlgTabItem, WM_GETDLGCODE, WM_KEYDOWN},
+        };
+        let child = |id| control(dialog, id).map_err(|error| error.to_string());
+        let threads = child(THREADS)?;
+        let grip = child(FOLDER_SPLITTER)?;
+        let send = |window, msg, word, data| unsafe {
+            SendMessageW(window, msg, Some(WPARAM(word)), Some(LPARAM(data))).0
+        };
+        let height = |window| {
+            let mut rect = RECT::default();
+            unsafe { GetClientRect(window, &mut rect) }.map_err(|error| error.to_string())?;
+            Ok::<_, String>(rect.bottom)
+        };
+        let expect = |correct: bool, label: &str| correct.then_some(()).ok_or_else(|| label.to_owned());
+        expect(unsafe { GetNextDlgTabItem(dialog, Some(threads), false) }.ok() == Some(grip),
+            "Tab from the chat list does not reach the separator")?;
+        expect(send(grip, WM_GETDLGCODE, 0, 0) & DLGC_WANTARROWS as isize != 0,
+            "the separator leaves the arrow keys to dialog navigation")?;
+        unsafe { let _ = SetFocus(Some(grip)); }
+        expect(unsafe { GetFocus() } == grip, "the separator does not take the keyboard focus")?;
+        let upper = height(threads)?;
+        send(grip, WM_KEYDOWN, usize::from(VK_DOWN.0), 0);
+        expect(height(threads)? > upper, "Down did not grow the chat list")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_UP.0), 0);
+        expect(height(threads)? == upper, "Up did not return the chat list to its height")?;
+        send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        expect(height(threads)? < upper && height(threads)? > 0, "Home did not move to the chat list minimum")?;
+        expect(unsafe { GetFocus() } == grip, "the separator lost the focus while moving")?;
+        Ok(())
+    }
+
     #[cfg(feature = "native-isolated-desktop-tests")]
     fn run_workspace_desktop_probe(test: &str, verify: fn()) {
         use windows::{Win32::Foundation::HANDLE, core::BOOL};

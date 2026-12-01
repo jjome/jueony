@@ -852,3 +852,7 @@ mod tests;
 #[cfg(test)]
 #[path = "exchange_tests.rs"]
 mod exchange_tests;
+
+#[cfg(test)]
+#[path = "store_state_tests.rs"]
+mod state_tests;

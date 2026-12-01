@@ -62,6 +62,8 @@ pub use openai_compatible::OpenAiCompatibleLoopback;
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
 mod tests;
+#[cfg(all(test, windows))]
+mod provider_boundary_tests;
 
 #[cfg(windows)]
 fn is_blank_model_text(text: &str) -> bool {

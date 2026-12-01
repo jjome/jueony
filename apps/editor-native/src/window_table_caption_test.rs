@@ -2552,6 +2552,20 @@ fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_format
     });
 }
 
+/// G022: the P key and the context menu show the selected body equation's script and bounds
+/// read-only in both formats; the shared watchdog closes any dialog left unanswered.
+#[test]
+fn g022_equation_properties_show_script_and_bounds_read_only_in_both_formats() {
+    on_caption_desktop("g022_equation_properties_show_script_and_bounds_read_only_in_both_formats", g022_equation_properties);
+}
+
+fn g022_equation_properties() {
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        exercise_equation_inspector(format, ext);
+        clear_quit();
+    }
+}
+
 fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     use super::window_body_font::tests::drive_single_item_popup;
 
@@ -2567,6 +2581,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "G022 equation properties steps".to_owned());
     state.enable_document_tabs(hwnd).unwrap();
     let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     let scratch = tempfile::tempdir().unwrap();

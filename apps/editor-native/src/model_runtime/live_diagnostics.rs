@@ -96,6 +96,25 @@ pub fn classify_failure(failure: ModelFailure, http_status: Option<u16>) -> Fail
     }
 }
 
+/// Classifies with everything a verification run observed. A provider code inside a successful
+/// reply decides first, and a model or prompt refused after the provider answered is the
+/// provider's decision rather than a local input error.
+pub fn classify_observed(failure: ModelFailure, observation: Option<&ResponseObservation>) -> FailureClass {
+    let status = observation.and_then(|observed| observed.http_status);
+    let code = observation.and_then(|observed| observed.provider_code.as_deref())
+        .and_then(|code| code.parse::<u32>().ok());
+    match (code, failure) {
+        (Some(40100..=40199), _) => FailureClass::AuthenticationFailed,
+        (Some(40300..=40399), _) => FailureClass::PermissionDenied,
+        (Some(40080 | 40082 | 40084), _) => FailureClass::ModelNotFound,
+        (Some(42900..=42999), _) => FailureClass::QuotaExceeded,
+        (Some(50000..=59999), _) => FailureClass::ProviderUnavailable,
+        (_, ModelFailure::InvalidModel) if status.is_some() => FailureClass::ModelNotFound,
+        (_, ModelFailure::InvalidPrompt) if status.is_some() => FailureClass::RequestRejected,
+        _ => classify_failure(failure, status),
+    }
+}
+
 fn classify_http_status(status: u16) -> FailureClass {
     match status {
         401 => FailureClass::AuthenticationFailed,
@@ -172,6 +191,32 @@ mod tests {
         ] {
             assert_eq!(classify_failure(failure, None), LocalConfiguration);
         }
+    }
+
+    #[test]
+    fn n028_provider_codes_and_answered_refusals_are_classified_from_the_observation() {
+        use FailureClass::*;
+        let answered = |code: Option<&str>| ResponseObservation {
+            http_status: Some(200), provider_code: code.map(str::to_owned), ..ResponseObservation::default()
+        };
+        for (failure, code, expected) in [
+            (ModelFailure::Authentication, Some("40100"), AuthenticationFailed),
+            (ModelFailure::Authentication, Some("40300"), PermissionDenied),
+            (ModelFailure::InvalidModel, Some("40084"), ModelNotFound),
+            (ModelFailure::RateLimited, Some("42901"), QuotaExceeded),
+            (ModelFailure::ProviderStatus(50000), Some("50000"), ProviderUnavailable),
+            (ModelFailure::InvalidModel, None, ModelNotFound),
+            (ModelFailure::InvalidPrompt, None, RequestRejected),
+            (ModelFailure::Refused, None, InvalidResponse),
+        ] {
+            assert_eq!(classify_observed(failure, Some(&answered(code))), expected, "{failure:?} {code:?}");
+        }
+        // Without an answer the same failures are local, and the plain classifier is unchanged.
+        assert_eq!(classify_observed(ModelFailure::InvalidModel, None), LocalConfiguration);
+        assert_eq!(classify_observed(ModelFailure::InvalidPrompt, None), LocalConfiguration);
+        let forbidden = ResponseObservation { http_status: Some(403), ..ResponseObservation::default() };
+        assert_eq!(classify_observed(ModelFailure::Authentication, Some(&forbidden)), PermissionDenied);
+        assert_eq!(classify_observed(ModelFailure::Transport(12029), None), NetworkBlocked);
     }
 
     #[test]

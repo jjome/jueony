@@ -178,3 +178,42 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_paragraph_measure_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod g021_chords {
+    use super::ParagraphMeasure::{Both, FirstLine, Left, Right};
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_O};
+
+    const POINT: i32 = 200;
+
+    #[test]
+    fn g021_each_chord_moves_one_measure_by_one_point() {
+        let installed = BothMarginKeys::InstalledHancom;
+        for (alt, shift, key, measure) in [
+            (true, false, VK_F5, Left(-POINT)),
+            (true, false, VK_F6, Left(POINT)),
+            (false, true, VK_G, Left(POINT)),
+            (true, false, VK_F7, Right(POINT)),
+            (false, true, VK_D, Right(POINT)),
+            (true, false, VK_F8, Right(-POINT)),
+            (false, true, VK_F, Right(-POINT)),
+            (false, false, VK_F5, FirstLine(-POINT)),
+            (false, false, VK_F6, FirstLine(POINT)),
+            (false, true, VK_I, FirstLine(POINT)),
+            (false, false, VK_F7, Both(POINT)),
+            (false, false, VK_F8, Both(-POINT)),
+        ] {
+            assert_eq!(measure_for_chord(alt, shift, key.0, installed), Some(measure), "alt {alt} shift {shift} key {}", key.0);
+        }
+        // The published table reverses only the both-margins pair.
+        let published = BothMarginKeys::PublishedTable;
+        assert_eq!(measure_for_chord(false, false, VK_F7.0, published), Some(Both(-POINT)));
+        assert_eq!(measure_for_chord(false, false, VK_F8.0, published), Some(Both(POINT)));
+        assert_eq!(measure_for_chord(true, false, VK_F5.0, published), Some(Left(-POINT)));
+        // Ctrl+Shift+E and Ctrl+Shift+O stay Export PDF and Open.
+        for key in [VK_E, VK_O] {
+            assert_eq!(measure_for_chord(false, true, key.0, installed), None);
+        }
+    }
+}

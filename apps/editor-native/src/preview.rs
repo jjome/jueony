@@ -26,6 +26,9 @@ mod draft_pages;
 mod captioned_text_box;
 #[path = "preview/deep_group.rs"]
 mod deep_group;
+#[cfg(test)]
+#[path = "preview/equation_properties_test.rs"]
+mod equation_properties_test;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
@@ -60,6 +63,9 @@ use jueony_editor_native::PageRect;
 mod word_delete;
 #[path = "preview_format_copy.rs"]
 mod format_copy;
+#[cfg(test)]
+#[path = "preview/g021_paragraph_measure_test.rs"]
+mod g021_paragraph_measure_test;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};
@@ -8949,6 +8955,94 @@ mod tests {
         preview.restore_history(false);
         assert!(preview.page().unwrap().table_cells.is_empty());
         assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(START.paragraph));
+    }
+
+    /// G123: a table/cell size target captured for one cell is refused once the selection or the
+    /// document version changed, before anything is written. An unchanged size makes no history.
+    /// A normal size applies to the whole column as one undoable edit on one page, and the same
+    /// format reopens with it. The source file stays as it was.
+    #[test]
+    fn g123_cell_size_target_refuses_stale_selection_and_version_and_round_trips_both_formats() {
+        let scratch = tempfile::tempdir().unwrap();
+        let click = |preview: &mut Preview, row: u16, column: u16| {
+            let layout = document_page(&preview.editor, preview.version, 0).unwrap();
+            let cell = layout.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
+            let (x, y) = (cell.bounds.x + cell.bounds.width / 2.0, cell.bounds.y + cell.bounds.height / 2.0);
+            preview.page = Some(layout);
+            assert!(preview.begin_text_drag(x, y).is_some(), "click {row},{column}");
+        };
+        // About 40 mm in HWP units.
+        let narrow = PageLength(11_339);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut made = Preview::new().unwrap();
+            let base = made.body_insertion().unwrap();
+            made.insert_table(base, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+            assert!(made.committed_unit('가' as u16));
+            let source = scratch.path().join(format!("g123.{extension}"));
+            made.save_new_file(source.clone()).unwrap();
+            drop(made);
+            let original = std::fs::read(&source).unwrap();
+
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let table = preview.editor.tables(preview.version, START.paragraph).unwrap()[0];
+            let at = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let opened = preview.version;
+            click(&mut preview, 0, 1);
+            let (target, (width, height)) = preview.table_cell_size_target().expect("one body cell");
+            assert_eq!(preview.apply_table_cell_size(target, (width, height)), Ok(false), "{format:?}: unchanged");
+            assert_eq!(preview.version, opened, "{format:?}");
+
+            // Another cell is selected after the target was captured.
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            click(&mut preview, 1, 1);
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Err(DocumentError::StaleVersion), "{format:?}");
+            assert_eq!(preview.version, opened, "{format:?}: selection change");
+
+            // The document changed after the target was captured.
+            click(&mut preview, 0, 1);
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            assert!(preview.committed_unit('나' as u16));
+            let typed = preview.version;
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Err(DocumentError::StaleVersion), "{format:?}");
+            assert_eq!(preview.version, typed, "{format:?}: version change");
+            preview.restore_history(false);
+            assert_eq!(preview.editor.cell_paragraph(preview.version, at(0, 1)).unwrap(), "", "{format:?}");
+            assert!(std::fs::read(&source).unwrap() == original, "{format:?}: refusals keep the source");
+
+            // A fresh target applies to the whole column as one edit on one page.
+            click(&mut preview, 0, 1);
+            let (target, _) = preview.table_cell_size_target().unwrap();
+            let before = preview.version;
+            let sizes = |preview: &Preview| -> Vec<(PageLength, PageLength)> {
+                [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter()
+                    .map(|(row, column)| preview.editor.table_cell_size(preview.version, at(row, column)).unwrap()).collect()
+            };
+            let old = sizes(&preview);
+            assert_eq!(preview.apply_table_cell_size(target, (narrow, height)), Ok(true), "{format:?}");
+            assert_eq!(preview.version.revision, before.revision + 1, "{format:?}");
+            // The whole column takes the width. Every row keeps its height and the other column is untouched.
+            let new = sizes(&preview);
+            for (index, ((old_width, old_height), (new_width, new_height))) in old.iter().zip(&new).enumerate() {
+                let expected = if index % 2 == 1 { narrow } else { *old_width };
+                assert_eq!((*new_width, *new_height), (expected, *old_height), "{format:?} cell {index}");
+            }
+            assert_eq!(preview.page_count().unwrap(), 1, "{format:?}");
+            preview.restore_history(false);
+            assert_eq!(sizes(&preview), old, "{format:?}: undo");
+            preview.restore_history(true);
+            assert_eq!(sizes(&preview), new, "{format:?}: redo");
+
+            let output = scratch.path().join(format!("g123-narrow.{extension}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(output).unwrap();
+            let saved_table = reader.tables(saved, START.paragraph).unwrap()[0];
+            let saved_at = CellParagraph { table: saved_table, row: 1, column: 1, paragraph: 0 };
+            assert_eq!(reader.table_cell_size(saved, saved_at).unwrap(), new[3], "{format:?} reopened");
+            assert_eq!(reader.page_layout(saved, 0..1).unwrap().total_pages, 1, "{format:?} reopened");
+            assert!(std::fs::read(&source).unwrap() == original, "{format:?}: the source file is unchanged");
+        }
     }
 
     #[test]

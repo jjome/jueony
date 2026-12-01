@@ -266,3 +266,28 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 | `bf58c459e` | `RENEWING`·`RENEWAL_FAILURE`가 프로세스 전역 | 키 폴더와 등록 슬롯마다 `Renewal { running, failure }`. 끝난 항목은 지움 | bin `model_job_google_account::n024_renewal_scope_tests::n024_renewal_state_belongs_to_one_folder_and_registration` |
 
 통합 때 볼 것: 다른 세션이 새로 만든 `StrictToolPort` 시험 포트를 `StrictTurnPort`로 돌리면 `supports_strict_tool`을 직접 답하지 않는 한 `InvalidModel`로 거절된다.
+
+## 교차 검토 2: nr11-gallery 12-02 커밋 (통합 `8d35ffcbf` 합친 뒤)
+
+빌드·시험은 실행하지 않았고 코드 대조만 했다. `claude/nr11-gallery-a91dd2`는 통합 브랜치로 빨리 감기되어 `git log --since`가 통합 전체를 보여 주므로, 통합의 nr11-gallery 합본(`a2db2f300`, `9fff12f55`, `21c0c849d`, `c90ee23fe`)의 두 번째 부모 범위로 이 세션의 커밋만 골랐다. 코드 커밋 다섯 개(`1086d82eb`, `c5390405e`, `848ecea27`, `7a5cf697e`, `49fd60154`)와 기록 커밋 두 개다.
+
+검토 6개(시험 4, 제품 수정 2), 시험 쪽 수정 0개, 제품 버그 의심 0개(작은 메모 1개).
+
+| 대상 | 판정 | 확인한 것 |
+| --- | --- | --- |
+| N011 창 시험 `window_model_agent_test::window_agent_bookmark_test::style_transfer_agent_test::n011_agent_window_style_import_declines_once_applies_once_and_undoes_in_both_formats` | 컴파일·통과 예상 | 메뉴 2141(`ModelStyleImport`), 원본 대화상자 제목과 입력 칸 610(`story_dialog::EDIT`), `WM_CLOSE`가 취소로 처리됨, 타이머 151·129·127 충돌 없음, 감시 장치 있음, 데스크톱 클로저는 아무것도 붙잡지 않음, 정책 `open_ai`·`prompt`가 `with_transmission_policy(.., false)`와 맞음, 검토 문구(`원본 … · 문단 스타일 …`, `새 문단 스타일 …`), 되돌리기 뒤는 버전이 아니라 스타일 목록으로 비교 |
+| N013 창 시험 `…::n013_agent_window_gallery_import_declines_once_applies_once_and_undoes_in_both_formats` | 컴파일·통과 예상 | 메뉴 2142, `STYLE_GALLERY_REQUEST`(부모 모듈이 `native-isolated-desktop-tests`로 묶여 있어 사용 가능), `WorkspaceStore::open`은 잠그지 않아 창이 활성 업무를 읽음, 검토 문구 `합성 기관 · 합성 기관 보고서`, `&String == &str` 비교, `write_gallery_profile` 분리 후 `gallery_fixture` 계약 유지 |
+| 경로 단위 시험 `window_style_transfer_agent::tests::n011_n013_agent_transfer_replies_route_without_the_agent_loop_slot` | 컴파일·통과 예상 | 스레드별 `IN_FLIGHT`라 병렬 시험과 섞이지 않음, `open_target`·`scope`·`StyleImportSource::read` 서명 일치, 비공개 필드는 같은 모듈 자식에서 접근 |
+| G120 감시 장치 `848ecea27` | 맞음 | `ModalWatchdog::start(hwnd, String::new)`가 `fn() -> String`과 맞고 창보다 먼저 해제됨 |
+| 취소 알림 `7a5cf697e` | 맞음 | 두 취소 지점 모두 미리보기 빌림이 없을 때 `set_notice`(→`try_borrow_mut`)를 부름, `end_file_prompt`는 알림을 지우지 않음, 문구가 시험과 같음 |
+| 빌림 없는 응답 경로 `49fd60154` | 맞음 | `is_agent_loop_turn`의 다른 검사도 모두 `try_borrow`라 시험이 슬롯을 빌린 채 불러도 패닉하지 않음, `continue_agent_loop`가 스타일 전송을 빌림 없이 먼저 보냄, 슬롯 필드 제거에 남은 참조 없음, AI 메뉴 여섯 곳이 모두 `has_request()`를 함께 확인해 `agent_loop_busy`에서 빠져도 겹치지 않음 |
+
+### 메모 (버그로 세지 않음)
+
+- `49fd60154` 뒤에는 보낸 요청이 창 상태가 아니라 UI 스레드의 `IN_FLIGHT`에 있다. 응답 전에 창이 닫히면 `WM_NCDESTROY`는 `retire_request`만 하고 완료 처리를 부르지 않으므로, 그 항목(N011이면 원본 문서 바이트)이 스레드가 끝날 때까지 남는다. 본 창을 닫으면 프로세스가 끝나므로 사용자에게 보이는 문제는 아니고, 같은 스레드에서 창을 여러 번 만드는 시험에서만 쌓인다. 요청 ID가 프로세스에서 유일해 잘못 배달되지는 않는다.
+- 같은 커밋이 N011·N013에서 없앤 "슬롯을 빌린 동안 응답이 다른 길로 감" 문제는 N012(`is_character_style_turn`), G089(`is_basic_draft_turn`), N033·G084·G126(`is_reference_question_turn`)에 `try_borrow` 형태로 남아 있다. 응답 도착 때 그 빌림을 잡고 메시지를 돌리는 경로는 이번 대조에서 찾지 못해 의심으로 세지 않았다.
+
+### 실행해야 확인되는 것
+
+- 승인 한 번이 리비전 하나인지(`before.revision + 1`), 엄격 도구 `enum` 순서가 프로필 항목 순서와 같은지는 엔진과 어댑터 결과에 달려 있다.
+- 실행: `cargo test -p jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored style_transfer_agent_test`와 `n011_n013_agent_transfer_replies_route_without_the_agent_loop_slot`.

@@ -29,7 +29,7 @@ use jueony_editor_native::{
         AgentModelPort, AppliedEdit, ApprovedModel, ApprovedReadFacade, DocumentReadFacade, EditResolution, ProposedEdit,
         TextStamp,
     },
-    agent_run_record::{AgentRunRecord, RunEdit, RunEnd, RunRecordPort, SessionRunRecords, ToolKind},
+    agent_run_record::{AgentRunRecord, RunEdit, RunRecordPort, SessionRunRecords, ToolKind},
     agent_story::StoryReadFacade,
     document_context::ApprovedDocumentContext,
     document_read_loop::ModelPlanApproval,
@@ -70,12 +70,23 @@ pub(super) struct AgentLoopSlot {
     /// The tab and receipts of the latest run's commit. It needs no file, so it also covers
     /// a new document that was never saved.
     last_applied: Option<(u64, Vec<AppliedEdit>)>,
+    /// The tab and receipt of the latest story run's commit (a table cell or header/footer).
+    last_story: Option<(u64, story::StoryReceipt)>,
     /// The N012 character style definition request in flight.
     style_request: Option<character_style::PendingStyleRequest>,
+    /// The N011 style import request in flight.
+    transfer_request: Option<style_transfer::PendingTransferRequest>,
+    /// The G089 basic draft request in flight.
+    draft_request: Option<basic_draft::PendingDraftRequest>,
 }
+
+#[path = "window_style_transfer_agent.rs"]
+mod style_transfer;
 
 #[path = "window_character_style_agent.rs"]
 mod character_style;
+#[path = "window_basic_draft_agent.rs"]
+mod basic_draft;
 
 struct ActiveAgentRun {
     run: AgentLoop,
@@ -310,7 +321,9 @@ impl WindowState {
         if !current {
             return self.set_notice(hwnd, "확인한 문서, 선택 범위, 업무 또는 전송 정책이 바뀌어 전송하지 않았습니다.");
         }
-        let model = match ApprovedModel::new(selection.clone(), consent, key.clone()) {
+        let model = match ApprovedModel::new(selection.clone(), consent, key.clone())
+            .map(|model| model.with_transmission_policy(policy.clone(), true))
+        {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -362,11 +375,13 @@ impl WindowState {
     /// Whether `id` is the model request carrying the open run's turn or the N012 request.
     pub(super) fn is_agent_loop_turn(&self, id: usize) -> bool {
         self.agent_loop.try_borrow().is_ok_and(|slot| slot.active.as_ref().is_some_and(|active| active.turn == Some(id)))
-            || self.is_character_style_turn(id)
+            || self.is_character_style_turn(id) || self.is_style_transfer_turn(id) || self.is_basic_draft_turn(id)
     }
 
     fn agent_loop_busy(&self) -> bool {
-        self.agent_loop.try_borrow().map_or(true, |slot| slot.active.is_some() || slot.style_request.is_some())
+        self.agent_loop.try_borrow().map_or(true, |slot| {
+            slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some() || slot.draft_request.is_some()
+        })
     }
 
     fn next_agent_turn(&self, hwnd: HWND) {
@@ -449,6 +464,12 @@ impl WindowState {
     ) {
         if self.is_character_style_turn(id) {
             return self.finish_character_style_request(hwnd, id, result, cancelled, invalidated);
+        }
+        if self.is_style_transfer_turn(id) {
+            return self.finish_style_transfer_request(hwnd, id, result, cancelled, invalidated);
+        }
+        if self.is_basic_draft_turn(id) {
+            return self.finish_basic_draft_request(hwnd, id, result, cancelled, invalidated);
         }
         let reply = match result {
             Ok(Ok(ModelOutput::AgentTurn(reply))) => reply,
@@ -685,10 +706,12 @@ impl WindowState {
         let saved = {
             let mut slot = self.agent_loop.borrow_mut();
             let applied = active.run.committed_all();
-            // The receipt re-reads body ranges. A story run's ranges are story coordinates, so it
-            // keeps no body receipt; its read-back already went into the run's record.
+            // The body receipt re-reads body ranges. A story run's ranges are story coordinates,
+            // so it keeps a story receipt that re-reads its cell or header/footer instead.
             slot.last_applied = (!applied.is_empty() && active.context.story().is_none())
                 .then(|| (active.tab, applied.to_vec()));
+            slot.last_story = active.context.story().filter(|_| !applied.is_empty())
+                .map(|story| (active.tab, story.receipt(applied.to_vec())));
             slot.records.record(&record)
         };
         let mut notice = record.summary();
@@ -699,8 +722,9 @@ impl WindowState {
             notice = format!("{message} {notice}");
         }
         let guarded = !self.file_prompt.replace(true);
-        if let (RunEnd::Completed, Some(answer)) = (record.end, active.run.answer()) {
-            self.present_model_response(hwnd, active.model.selection(), answer, None);
+        // G018: the model's words read as a result only when the run committed an edit.
+        if let Some(answer) = active.run.presented_answer() {
+            self.present_model_response(hwnd, active.model.selection(), &answer, None);
         }
         // R10: the workspace keeps a run only after its own recording approval.
         if let Some(scope) = active.activity.take().filter(|_| record.model_turns > 0) {
@@ -799,6 +823,11 @@ impl WindowState {
     /// new documents alike: the check reads the applied revision, not the file on disk.
     fn describe_last_applied(&self) -> Option<String> {
         let slot = self.agent_loop.try_borrow().ok()?;
+        if let Some((tab, receipt)) = &slot.last_story {
+            let preview = self.preview.try_borrow().ok()?;
+            let same_tab = self.active_document_tab().map(|current| current.get()) == Some(*tab);
+            return Some(receipt.describe(&preview, same_tab));
+        }
         let (tab, applied) = slot.last_applied.as_ref()?;
         let preview = self.preview.try_borrow().ok()?;
         let same_tab = self.active_document_tab().map(|current| current.get()) == Some(*tab);

@@ -503,6 +503,10 @@ fn n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in
 
                 let applied = state.preview.borrow().document_version();
                 assert_eq!(story_text(state.preview.borrow().reference_editor(), applied), after);
+                // The run's own receipt re-reads the live cell or header/footer of this revision.
+                let story_name = if story == "cell" { "표 셀" } else { "머리말" };
+                let receipt = state.last_agent_run_receipt().unwrap();
+                assert!(receipt.contains(story_name) && receipt.contains("승인한 문구 그대로 확인됨"), "{receipt}");
                 let saved = state.preview.borrow().reference_editor().encode_document(applied, format).unwrap();
                 let reopened_file = scratch.path().join(format!("agent-loop-{story}-reopened.{ext}"));
                 std::fs::write(&reopened_file, &saved).unwrap();
@@ -512,6 +516,7 @@ fn n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in
                 menu(owner, MenuCommand::Undo);
                 let undone = state.preview.borrow().document_version();
                 assert_eq!(story_text(state.preview.borrow().reference_editor(), undone), before);
+                assert!(state.last_agent_run_receipt().unwrap().contains("확인하지 않음"));
                 assert_eq!(std::fs::read(&file).unwrap(), original);
                 println!("{ext}/{story}: story run read, reviewed, applied once, reopened and undone: {record:?}");
             }

@@ -372,6 +372,8 @@ impl WindowState {
             MenuCommand::ModelAgentLoop => self.run_agent_loop_command(hwnd),
             MenuCommand::ModelAgentRunRecord => self.show_last_agent_run(hwnd),
             MenuCommand::ModelCharacterStyleDefinition => self.run_character_style_agent_command(hwnd),
+            MenuCommand::ModelStyleImport => self.run_style_import_agent_command(hwnd),
+            MenuCommand::ModelBasicDraftAgent => self.run_basic_draft_agent_command(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {
@@ -435,9 +437,7 @@ impl WindowState {
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),
             MenuCommand::AgentCreateHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, false),
             MenuCommand::AgentCreateFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, false),
-            #[cfg(test)]
             MenuCommand::ModelCreateHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
-            #[cfg(test)]
             MenuCommand::ModelCreateFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),

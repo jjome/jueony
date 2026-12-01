@@ -426,6 +426,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::StyleCreate(review) => review.structure_units(),
             Self::StyleRename(review) => review.structure_units(),
             Self::CharacterStyleDefinition(review) => review.structure_units(),
+            Self::StyleImport(review) => review.structure_units(),
             Self::PageHide(target) => target.structure_units(),
             Self::LineNumbers(target) => target.structure_units(),
             Self::SectionPaper(target) => target.review.structure_units(),
@@ -470,7 +471,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::Outline(..) | Self::NumberingClear(..) | Self::BasicListCreate(..)
             | Self::NumberingClone(..) => StructureKind::List,
             Self::StyleRename(..) | Self::StyleCreate(..) | Self::NextStyle(..) | Self::ApplyStyle(..)
-            | Self::CharacterStyleDefinition(..) => StructureKind::Style,
+            | Self::CharacterStyleDefinition(..) | Self::StyleImport(..) => StructureKind::Style,
             Self::Bookmark(..) | Self::DeleteBookmark(..) => StructureKind::Bookmark,
             Self::SplitPrimary(..) | Self::SimpleCellText(..) | Self::ReplacePrimary(..) | Self::RectangleMerge(..)
             | Self::Subdivision(..) | Self::FormulaFill(..) | Self::StoredSum(..) | Self::MonthFill(..) => StructureKind::TableCell,

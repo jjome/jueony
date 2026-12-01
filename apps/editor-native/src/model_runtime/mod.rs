@@ -28,6 +28,8 @@ mod hyperclova;
 #[cfg(windows)]
 pub mod live_diagnostics;
 #[cfg(windows)]
+pub mod tool_support;
+#[cfg(windows)]
 mod openai;
 #[cfg(windows)]
 mod openai_compatible;
@@ -334,6 +336,12 @@ pub trait StrictToolPort {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<String, ModelFailure>;
+
+    /// G131: whether this port may be sent a strict tool request for `selection`. A run asks
+    /// before every send. Adapters answer from `tool_support`; other ports accept their model.
+    fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -379,6 +387,10 @@ impl<T: StrictToolPort + ?Sized> StrictToolPort for Arc<T> {
         key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
         (**self).call_strict_tool(request, references, tool, key, cancellation, timeout)
+    }
+
+    fn supports_strict_tool(&self, selection: &ModelSelection) -> bool {
+        (**self).supports_strict_tool(selection)
     }
 }
 

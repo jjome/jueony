@@ -156,7 +156,9 @@ impl WindowState {
         let Some(policy) = read_range_policy_snapshot() else {
             return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
         };
-        let model = match ApprovedModel::new(selection, consent, Some(key)) {
+        let model = match ApprovedModel::new(selection, consent, Some(key))
+            .map(|model| model.with_transmission_policy(policy.clone(), false))
+        {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };

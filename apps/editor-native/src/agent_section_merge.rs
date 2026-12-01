@@ -25,7 +25,14 @@ pub(crate) struct SectionMergeReview {
 
 enum SectionAction {
     Merge(SectionMergePreview),
-    RemoveEmpty(jueony_editor_native::view_preferences::VerifiedViewSource),
+    /// `last`: 지울 빈 구역이 문서의 마지막 구역이다(G064). 캐럿은 앞 구역 끝으로 간다.
+    RemoveEmpty { source: jueony_editor_native::view_preferences::VerifiedViewSource, last: bool },
+}
+
+/// 캐럿 구역 뒤에 구역이 더 없는지. 없는 구역의 용지 조회만 `InvalidRange`가 되고,
+/// 용지를 지원하지 않는 다음 구역은 다른 오류라 마지막으로 보지 않는다.
+fn is_last_section(editor: &Jueony, version: DocumentVersion, section: usize) -> bool {
+    matches!(editor.section_page_setup(version, section + 1), Err(jueony_editor_native::DocumentError::InvalidRange))
 }
 
 impl SectionMergeReview {
@@ -43,7 +50,8 @@ impl SectionMergeReview {
 
     pub(crate) fn prepare_empty_removal(editor: &Jueony, context: SectionMergeContext) -> Result<Self, AgentEditError> {
         let source = editor.verified_view_source(context.version).map_err(|_| AgentEditError::SourceChanged)?;
-        let review = Self { context, action: SectionAction::RemoveEmpty(source), source: None, workspace: None };
+        let last = is_last_section(editor, context.version, context.caret.paragraph.section);
+        let review = Self { context, action: SectionAction::RemoveEmpty { source, last }, source: None, workspace: None };
         review.check(editor, context)?;
         preflight_document(editor, context.version, context.format,
             |copy, version| copy.remove_empty_section(version, context.caret).map(|receipt| receipt.version).map_err(document_error),
@@ -55,7 +63,12 @@ impl SectionMergeReview {
     }
 
     pub(crate) fn removes_empty_section(&self) -> bool {
-        matches!(self.action, SectionAction::RemoveEmpty(_))
+        matches!(self.action, SectionAction::RemoveEmpty { .. })
+    }
+
+    /// 지울 빈 구역이 마지막 구역인지(G064).
+    pub(crate) fn removes_final_section(&self) -> bool {
+        matches!(self.action, SectionAction::RemoveEmpty { last: true, .. })
     }
 
     pub(crate) fn bind_workspace(mut self, workspace: crate::window::window_agent_review::RepeatedRowWorkspace) -> Self {
@@ -80,7 +93,11 @@ impl SectionMergeReview {
     fn structured(&self) -> crate::review_structure::BuiltReviewText {
         use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
         let right = self.context.caret.paragraph.section;
-        let (removed, result) = if self.removes_empty_section() {
+        let (removed, result) = if self.removes_final_section() {
+            (format!("{}번째 빈 구역(마지막) · {}쪽", right + 1, self.context.page + 1),
+                // 구조 목록의 값은 28자에서 잘리므로 캐럿 이동을 앞쪽에 쓴다.
+                "빈 쪽을 지우고 캐럿을 앞 구역 끝으로 옮깁니다.".to_owned())
+        } else if self.removes_empty_section() {
             (format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1),
                 "이 구역과 빈 쪽을 삭제하고 앞뒤 구역을 보존합니다.".to_owned())
         } else {
@@ -103,13 +120,19 @@ impl SectionMergeReview {
                 }
                 editor.check_section_merge(boundary, live.version, live.caret.paragraph.section).map_err(document_error)
             }
-            SectionAction::RemoveEmpty(source) => {
+            SectionAction::RemoveEmpty { source, last } => {
                 if editor.verified_view_source(live.version).map_err(|_| AgentEditError::SourceChanged)? != *source {
                     return Err(AgentEditError::SourceChanged);
                 }
                 let metadata = std::fs::metadata(&source.path).map_err(|_| AgentEditError::SourceUnavailable)?;
+                // 중간 구역은 다음 구역의 용지를 읽을 수 있어야 하고, 마지막 구역은 확인 때와 같이 마지막이어야 한다.
+                let neighbor_ok = if *last {
+                    is_last_section(editor, live.version, live.caret.paragraph.section)
+                } else {
+                    editor.section_page_setup(live.version, live.caret.paragraph.section + 1).is_ok()
+                };
                 if metadata.permissions().readonly() || !editor.can_remove_empty_section(live.version, live.caret)
-                    || editor.section_page_setup(live.version, live.caret.paragraph.section + 1).is_err()
+                    || !neighbor_ok
                     || editor.caret_rect(live.version, live.caret).map_err(document_error)?.page_index != live.page
                 {
                     return Err(AgentEditError::ProtectedRange);
@@ -123,7 +146,7 @@ impl SectionMergeReview {
         self.check(editor, live)?;
         match self.action {
             SectionAction::Merge(boundary) => editor.apply_section_merge(boundary, live.version, live.caret.paragraph.section),
-            SectionAction::RemoveEmpty(_) => editor.remove_empty_section(live.version, live.caret),
+            SectionAction::RemoveEmpty { .. } => editor.remove_empty_section(live.version, live.caret),
         }.map_err(document_error)
     }
 }

@@ -230,9 +230,7 @@ pub(crate) enum MenuCommand {
     PasteBodyPagePaper = 1668,
     AgentCreateHeader = 1669,
     AgentCreateFooter = 1670,
-    #[cfg(test)]
     ModelCreateHeader = 1865,
-    #[cfg(test)]
     ModelCreateFooter = 1866,
     ModelDeleteHeader = 1867,
     ModelDeleteFooter = 1868,
@@ -295,6 +293,8 @@ pub(crate) enum MenuCommand {
     ModelAgentLoop = 2131,
     ModelAgentRunRecord = 2132,
     ModelCharacterStyleDefinition = 2133,
+    ModelStyleImport = 2141,
+    ModelBasicDraftAgent = 2310,
     ReplaceNestedWord = 1797,
     ReplaceNestedTopCaption = 1826,
     DeleteNestedTopCaption = 1843,
@@ -778,6 +778,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelAgentLoop, w!("AI로 선택 범위 읽고 고치기(단계 실행)…")),
         (MenuCommand::ModelAgentRunRecord, w!("최근 AI 실행 기록…")),
         (MenuCommand::ModelCharacterStyleDefinition, w!("OpenAI 글자 스타일 정의 변경 제안…")),
+        (MenuCommand::ModelStyleImport, w!("OpenAI 다른 문서의 문단 스타일 가져오기 제안…")),
+        (MenuCommand::ModelBasicDraftAgent, w!("OpenAI 공문·계획·결과 보고 기본 초안 채우기…")),
         (MenuCommand::ModelLayoutAudit, w!("OpenAI 현재 쪽 표 넘침 읽기 제안…")),
         (MenuCommand::ModelLocalLayoutAudit, w!("로컬 모델로 현재 쪽 표 넘침 제안…")),
         (MenuCommand::ModelLocalCellRead, w!("로컬 모델로 선택한 셀 문구 요약…")),
@@ -835,7 +837,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),
         (MenuCommand::ModelSectionPaper, w!("OpenAI 현재 구역 용지 설정 제안…")),
         (MenuCommand::ModelSectionMerge, w!("OpenAI 이전 구역과 합치기 제안…")),
-        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 중간 구역 삭제 제안…")),
+        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 본문 구역 삭제 제안…")),
+        (MenuCommand::ModelCreateHeader, w!("OpenAI 빈 머리말 만들기 제안…")),
+        (MenuCommand::ModelCreateFooter, w!("OpenAI 빈 꼬리말 만들기 제안…")),
         (MenuCommand::AgentCreateHeader, w!("빈 머리말 만들기 검토…")),
         (MenuCommand::AgentCreateFooter, w!("빈 꼬리말 만들기 검토…")),
         (MenuCommand::ModelDeleteHeader, w!("OpenAI 직접 선언 머리말 삭제 제안…")),
@@ -1092,6 +1096,33 @@ mod tests {
         }
     }
 
+    /// A021 agent: the provider's empty header and footer creation is
+    /// published on the AI menu just before the local creation review, and its
+    /// IDs decode to the provider commands.
+    #[test]
+    fn a021_agent_creation_menu_items_are_installed_beside_the_local_review() {
+        let (menu, _recent) = create_menu_bar().unwrap();
+        let (group, items) = MENUS.iter().enumerate()
+            .find_map(|(group, (_, items))| {
+                items.iter().any(|(command, _)| *command == MenuCommand::ModelCreateHeader).then_some((group, *items))
+            })
+            .expect("a menu lists the provider creation");
+        let popup = unsafe { GetSubMenu(menu.0, group as i32) };
+        let at = items.iter().position(|(command, _)| *command == MenuCommand::ModelCreateHeader).unwrap();
+        let expected = [
+            (MenuCommand::ModelCreateHeader, 1865, "OpenAI 빈 머리말 만들기 제안…"),
+            (MenuCommand::ModelCreateFooter, 1866, "OpenAI 빈 꼬리말 만들기 제안…"),
+            (MenuCommand::AgentCreateHeader, 1669, "빈 머리말 만들기 검토…"),
+        ];
+        for (offset, (command, id, label)) in expected.into_iter().enumerate() {
+            let (listed, text) = items[at + offset];
+            assert_eq!(listed, command);
+            assert_eq!(unsafe { text.to_string() }.unwrap(), label);
+            assert_eq!(unsafe { GetMenuItemID(popup, (at + offset) as i32) }, id);
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id as usize), LPARAM(0)), Some(command));
+        }
+    }
+
     #[test]
     fn win32_menu_ids_match_only_genuine_menu_commands() {
         let (menu, recent) = create_menu_bar().unwrap();
@@ -1128,11 +1159,8 @@ mod tests {
             }
         }
         assert!(!ids.contains(&900));
-        for id in [1867, 1868] {
-            assert!(ids.contains(&id), "A022 deletion menu ID {id} must be installed");
-        }
-        for id in [1865, 1866] {
-            assert!(!ids.contains(&id), "A021 creation menu ID {id} must stay unpublished");
+        for id in [1865, 1866, 1867, 1868] {
+            assert!(ids.contains(&id), "A021 creation and A022 deletion menu ID {id} must be installed");
         }
         assert!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_none());
         for (id, command) in [
@@ -1240,6 +1268,8 @@ mod tests {
             (1668, MenuCommand::PasteBodyPagePaper),
             (1669, MenuCommand::AgentCreateHeader),
             (1670, MenuCommand::AgentCreateFooter),
+            (1865, MenuCommand::ModelCreateHeader),
+            (1866, MenuCommand::ModelCreateFooter),
             (1867, MenuCommand::ModelDeleteHeader),
             (1868, MenuCommand::ModelDeleteFooter),
             (1671, MenuCommand::AgentDeleteHeader),
@@ -1294,6 +1324,8 @@ mod tests {
             (2131, MenuCommand::ModelAgentLoop),
             (2132, MenuCommand::ModelAgentRunRecord),
             (2133, MenuCommand::ModelCharacterStyleDefinition),
+            (2141, MenuCommand::ModelStyleImport),
+            (2310, MenuCommand::ModelBasicDraftAgent),
             (1797, MenuCommand::ReplaceNestedWord),
             (1826, MenuCommand::ReplaceNestedTopCaption),
             (1843, MenuCommand::DeleteNestedTopCaption),

@@ -107,21 +107,27 @@ fn n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero() 
         }).unwrap().version;
     }
     // Column C has no numbers: both new fields over it store an unsigned zero.
-    for (row, precision, stored) in [(0, TablePrecision::TwoDecimals, "0.00"), (2, TablePrecision::Integer, "0")] {
+    for (row, precision) in [(0, TablePrecision::TwoDecimals), (2, TablePrecision::Integer)] {
         version = editor.fill_table_formulas(version, TableFormulaFill {
             first: cell(row, 1), through: (row, 1), template: "=SUM(C1:C3)", precision, group_thousands: false,
         }).unwrap_or_else(|error| panic!("empty SUM field in row {row}: {error:?}"));
-        assert_eq!(editor.cell_paragraph(version, cell(row, 1)), Ok(stored), "row {row}");
     }
     let formula = cell(1, 1);
     version = editor.fill_table_formulas(version, TableFormulaFill {
         first: formula, through: (1, 1), template: "=SUM(A1:A3)",
         precision: TablePrecision::TwoDecimals, group_thousands: false,
     }).unwrap();
-    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-        let reopened = editor.open_document(&editor.encode_document(version, format).unwrap()).unwrap();
-        for (row, stored) in [(0, "0.00"), (1, "6.30"), (2, "0")] {
-            assert_eq!(editor.cell_paragraph(reopened, cell(row, 1)), Ok(stored), "{format:?} row {row}");
+    // A formula cell's paragraph holds its field, so the stored values are read through the
+    // stored formula reader of each saved file, as the other stored formula tests read them.
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = scratch.path().join(format!("zero-fields.{extension}"));
+        std::fs::write(&path, editor.encode_document(version, format).unwrap()).unwrap();
+        let reopened = editor.open_file(path).unwrap();
+        for (row, expression, number_format, stored) in [
+            (0, "=SUM(C1:C3)", "%.2f", "0.00"), (1, "=SUM(A1:A3)", "%.2f", "6.30"), (2, "=SUM(C1:C3)", "%.0f", "0"),
+        ] {
+            assert_eq!(editor.stored_formula_parts(reopened, cell(row, 1)), Some((expression, number_format, stored)),
+                "{format:?} row {row}");
         }
     }
     let path = scratch.path().join("zero.hwpx");

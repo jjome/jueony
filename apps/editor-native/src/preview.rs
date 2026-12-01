@@ -93,6 +93,8 @@ pub(crate) mod body_style_selection;
 mod nested_table_fill;
 #[path = "preview/character_style_agent.rs"]
 mod character_style_agent;
+#[path = "preview/style_transfer_agent.rs"]
+mod style_transfer_agent;
 #[path = "preview/agent_multi_range.rs"]
 mod agent_multi_range;
 #[path = "preview/nested_table_read.rs"]

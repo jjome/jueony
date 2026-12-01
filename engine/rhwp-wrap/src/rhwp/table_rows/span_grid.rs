@@ -187,11 +187,14 @@ pub(in crate::rhwp) fn settled_rows(core: &DocumentCore, address: TableAddress) 
     if core.page_count() != 1 || u64::from(table.common.height) <= track_sum(&stored.heights) {
         return None;
     }
-    // G098: only rows that store no more than the cell padding, as the editor creates them, keep
-    // their drawn height in the table frame. A file whose rows store real heights under a taller
-    // frame has unknown row heights, and the renderer's choice of row is not taken as the answer.
-    let padding = i64::from(table.padding.top) + i64::from(table.padding.bottom);
-    if stored.heights.iter().any(|&height| i64::from(height) > padding) {
+    // G098: a table the editor creates stores each row without its one text line, and its frame
+    // keeps exactly that line, 1000 units a row (the engine's creation rule). Resizing a row moves
+    // the frame by the same amount, so the reserve stays. Only that frame is settled. A frame
+    // taller than its rows by any other amount leaves the row heights unknown, and the
+    // renderer's choice of row is not taken as the answer.
+    const CREATED_LINE_HEIGHT: u64 = 1000;
+    let reserve = u64::from(table.common.height) - track_sum(&stored.heights);
+    if reserve != CREATED_LINE_HEIGHT * u64::from(table.row_count) {
         return None;
     }
     let (_, bands) = title_bands(core, address, table).ok()?;

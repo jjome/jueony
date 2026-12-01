@@ -483,6 +483,40 @@ fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
     });
 }
 
+/// G018: with the caret in body text and no table cell, the table structure commands are greyed
+/// in the Edit menu. Sent anyway, each shows the refusal of its own target check, the document
+/// keeps its version and Undo stays unavailable, so nothing reads as a successful edit.
+#[test]
+fn g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change() {
+    use crate::file_dialog::modal_test::ModalWatchdog;
+
+    on_worker_desktop("g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change", || {
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        // A dialog nothing answers for 20 s is cancelled and reported instead of hanging the run.
+        let _watchdog = ModalWatchdog::start(hwnd, || "G018 refused table command steps".to_owned());
+        state.preview.borrow_mut().new_document().unwrap();
+        let version = state.preview.borrow().document_version();
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo));
+        for (menu, refusal) in [
+            (MenuCommand::MergeTableCells, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::SplitTableCell, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::DeleteTableRow, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::DeleteTableColumn, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::EqualTableColumns, "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요."),
+            (MenuCommand::EqualTableRows, "한 쪽 일반 HWPX 표에서 높이가 다른 행 두 개 이상을 전체 열에 걸쳐 선택하세요."),
+            (MenuCommand::JoinTableWithNext, "붙일 수 있는 다음 표가 있는 일반 본문 표의 셀을 선택하세요."),
+        ] {
+            assert!(!edit_menu_enabled(hwnd, menu), "{menu:?} is offered without a table cell");
+            command(hwnd, menu);
+            fail_on_modal_hook_failure();
+            assert_eq!(state.preview.borrow().notice(), Some(refusal), "{menu:?}");
+            assert!(state.preview.borrow().is_current_version(version), "{menu:?} changed the document");
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo), "{menu:?} left an Undo step");
+        }
+    });
+}
+
 #[test]
 fn closing_window_retires_its_request_before_owner_drop() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;

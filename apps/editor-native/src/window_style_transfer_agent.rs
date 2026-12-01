@@ -41,7 +41,8 @@ the request, and the name it takes in the current document. The style is importe
 /// The model runtime's registration of the N013 tool: one strict call per request.
 pub(super) const GALLERY_IMPORT_TOOL: &str = "import_style_gallery_entry";
 const GALLERY_IMPORT_TOOL_DESCRIPTION: &str = "Pick the one entry of the user's institution style gallery profile \
-that fits the request. Its styles are imported after the local user approves.";
+that fits the request, and optionally one paragraph style of that entry to apply to the current paragraph right after \
+the import (null to import only). Its styles are imported after the local user approves.";
 
 /// The request names the two menus use in their notices, such as "{label} 요청을 취소했습니다.".
 pub(super) const STYLE_IMPORT_LABEL: &str = "문단 스타일 가져오기 제안";
@@ -128,25 +129,35 @@ pub(super) fn parse_import_call(reply: &str, names: &[String]) -> Result<StyleIm
 }
 
 /// The N013 tool in the form strict function calling accepts: the entry is one of the profile's
-/// importable entry IDs.
-pub(super) fn gallery_parameters(ids: &[String]) -> Value {
+/// importable entry IDs, and `apply` one of the paragraph style names those entries bring, or
+/// null to import only. Both properties are required.
+pub(super) fn gallery_parameters(ids: &[String], styles: &[String]) -> Value {
+    let mut choices: Vec<Value> = styles.iter().map(|name| json!(name)).collect();
+    choices.push(Value::Null);
     json!({
         "type": "object",
-        "properties": { "entry": { "type": "string", "enum": ids } },
-        "required": ["entry"],
+        "properties": {
+            "entry": { "type": "string", "enum": ids },
+            "apply": { "type": ["string", "null"], "enum": choices }
+        },
+        "required": ["entry", "apply"],
         "additionalProperties": false
     })
 }
 
-/// Reads the strict tool arguments. An entry outside the list read locally is refused, and the
-/// remaining checks are the shared N013 call parser's.
-pub(super) fn parse_gallery_call(reply: &str, ids: &[String]) -> Result<GalleryImportCall, &'static str> {
+/// Reads the strict tool arguments. An entry or a style outside the lists read locally is
+/// refused, and the remaining checks are the shared N013 call parser's. Whether the style belongs
+/// to the chosen entry is checked by the review.
+pub(super) fn parse_gallery_call(reply: &str, ids: &[String], styles: &[String]) -> Result<GalleryImportCall, &'static str> {
     let Ok(value) = serde_json::from_str::<Value>(reply) else {
         return Err("모델 응답을 해석할 수 없습니다.");
     };
     let call = GalleryImportCall::parse(&value).map_err(|_| "모델이 제안한 기관 스타일 항목을 확인할 수 없습니다.")?;
     if !ids.iter().any(|id| id == call.entry()) {
         return Err("모델이 고른 항목이 기관 프로필 목록에 없어 제안을 버렸습니다.");
+    }
+    if call.apply().is_some_and(|name| !styles.iter().any(|style| style == name)) {
+        return Err("모델이 적용하려는 스타일이 기관 프로필 목록에 없어 제안을 버렸습니다.");
     }
     Ok(call)
 }
@@ -282,21 +293,27 @@ impl WindowState {
             return self.set_notice(hwnd, "가져올 수 있는 스타일 항목이 기관 프로필에 없습니다.");
         }
         let ids: Vec<_> = entries.iter().map(|(id, _)| id.clone()).collect();
-        let listed: Vec<_> = entries.iter().map(|(id, label)| format!("{id} ({label})")).collect();
+        let listed: Vec<_> = entries.iter()
+            .map(|(id, label)| format!("{id} ({label}: {})", source.entry_styles(id).join(" → ")))
+            .collect();
         let send = TransferSend {
             label: GALLERY_IMPORT_LABEL,
             purpose: "N013",
             initial: format!(
-                "기관 프로필의 스타일 항목 중 요청에 맞는 하나를 골라 주세요.\r\n항목: {}", listed.join(", "),
+                "기관 프로필의 스타일 항목 중 요청에 맞는 하나를 골라 주세요. 연결된 묶음은 함께 가져옵니다. \
+                 가져온 뒤 현재 문단에 바로 적용할 문단 스타일이 있으면 그 항목의 스타일 이름 하나를, 없으면 null을 apply로 주세요.\r\n\
+                 항목: {}",
+                listed.join(", "),
             ),
             disclosure: format!(
-                "기관 프로필 「{}」에서 가져올 수 있는 항목의 ID와 이름, 요청 문구만 전송합니다. 문서 본문과 파일 경로는 보내지 않습니다.\r\n\
-                 모델은 가져올 항목 하나만 제안합니다. 적용 전에 같은 형식의 임시 사본에서 가져오기를 확인하고 따로 승인받습니다. 번호 선언은 이 제안에서 배정하지 않습니다.",
+                "기관 프로필 「{}」에서 가져올 수 있는 항목의 ID와 이름, 그 문단 스타일 이름, 요청 문구만 전송합니다. 문서 본문과 파일 경로는 보내지 않습니다.\r\n\
+                 모델은 가져올 항목 하나와, 원하면 현재 문단에 바로 적용할 그 항목의 문단 스타일 하나를 제안합니다. 적용 전에 같은 형식의 임시 사본에서 \
+                 가져오기와 적용을 확인하고 따로 승인받습니다. 바로 적용은 가져오기와 별도로 되돌릴 수 있습니다. 번호 선언은 이 제안에서 배정하지 않습니다.",
                 source.profile_label(),
             ),
             tool: OwnedStrictTool {
                 name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
-                parameters: gallery_parameters(&ids),
+                parameters: gallery_parameters(&ids, &source.applicable_styles()),
             },
             request: TransferRequest::Gallery(source),
         };
@@ -415,7 +432,7 @@ impl WindowState {
             }
             TransferRequest::Gallery(source) => {
                 let ids: Vec<_> = source.entries().into_iter().map(|(id, _)| id).collect();
-                let call = match parse_gallery_call(&reply, &ids) {
+                let call = match parse_gallery_call(&reply, &ids, &source.applicable_styles()) {
                     Ok(call) => call,
                     Err(message) => return self.set_notice(hwnd, message),
                 };
@@ -553,54 +570,111 @@ mod tests {
     #[test]
     fn n013_agent_strict_reply_is_bound_to_the_profile_entry_list() {
         let ids = vec!["report".to_owned(), "memo".to_owned()];
-        let schema = gallery_parameters(&ids);
+        let styles = vec!["기관 제목".to_owned(), "기관 메모".to_owned()];
+        let schema = gallery_parameters(&ids, &styles);
         assert_eq!(schema["required"].as_array().unwrap().len(), schema["properties"].as_object().unwrap().len());
         assert_eq!(schema["additionalProperties"], json!(false));
         assert_eq!(schema["properties"]["entry"]["enum"], json!(ids));
+        assert_eq!(schema["properties"]["apply"]["enum"], json!(["기관 제목", "기관 메모", null]));
 
-        assert_eq!(parse_gallery_call(&json!({"entry": "memo"}).to_string(), &ids).unwrap().entry(), "memo");
+        assert_eq!(parse_gallery_call(&json!({"entry": "memo"}).to_string(), &ids, &styles).unwrap().entry(), "memo");
+        let applied = parse_gallery_call(&json!({"entry": "memo", "apply": "기관 메모"}).to_string(), &ids, &styles).unwrap();
+        assert_eq!((applied.entry(), applied.apply()), ("memo", Some("기관 메모")));
+        assert_eq!(parse_gallery_call(&json!({"entry": "memo", "apply": null}).to_string(), &ids, &styles).unwrap().apply(), None);
         for refused in [
             json!({"entry": "unknown"}).to_string(),
             json!({"entry": "memo", "bind": true}).to_string(),
             json!({"entry": null}).to_string(),
+            json!({"entry": "memo", "apply": "목록에 없는 스타일"}).to_string(),
+            json!({"entry": "memo", "apply": 1}).to_string(),
             json!(["memo"]).to_string(),
             "메모 항목을 가져왔습니다.".to_owned(),
         ] {
-            assert!(parse_gallery_call(&refused, &ids).is_err(), "{refused}");
+            assert!(parse_gallery_call(&refused, &ids, &styles).is_err(), "{refused}");
         }
     }
 
     #[test]
     fn n013_agent_strict_turn_through_an_injected_port_imports_the_chosen_entry_once_in_both_formats() {
-        use crate::agent_review::gallery_import::{GalleryImportReview, tests::{ENTRIES, gallery_fixture, gallery_target}};
+        use crate::agent_review::gallery_import::{GalleryImportReview, tests::{ENTRIES, PARAGRAPH, gallery_fixture, gallery_target}};
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let scratch = tempfile::tempdir().unwrap();
             let (workspace, active, profile) = gallery_fixture(scratch.path(), format);
             let source = GalleryImportSource::read(&workspace, active, &profile).unwrap();
             let ids: Vec<_> = source.entries().into_iter().map(|(id, _)| id).collect();
+            let styles = source.applicable_styles();
             let calls: Calls = Arc::default();
             let tool = OwnedStrictTool {
                 name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
-                parameters: gallery_parameters(&ids),
+                parameters: gallery_parameters(&ids, &styles),
             };
-            let reply = json!({"entry": ENTRIES[1].0}).to_string();
+            let reply = json!({"entry": ENTRIES[1].0, "apply": null}).to_string();
             let port = StrictTurnPort::new(ScriptedStrictPort { calls: Arc::clone(&calls), reply }, approved_model(), tool.clone());
             let answer = port.turn("승인한 요청 문구", &Cancellation::default(), Duration::from_secs(5)).unwrap();
             // Only the reviewed request and the tool with the local entry list reach the port.
             assert_eq!(*calls.lock().unwrap(), [("승인한 요청 문구".to_owned(), tool.name.clone(), tool.parameters.clone())]);
 
-            let call = parse_gallery_call(&answer, &ids).unwrap();
+            let call = parse_gallery_call(&answer, &ids, &styles).unwrap();
             let (mut editor, opened) = gallery_target(scratch.path(), Some(format));
             let before = editor.encode_document(opened, format).unwrap();
-            let (review, _) = GalleryImportReview::capture(&editor, opened, scope(1), format, true, source, &call)
+            let (review, _) = GalleryImportReview::capture(&editor, opened, scope(1), format, true, PARAGRAPH, source, &call)
                 .unwrap_or_else(|error| panic!("{format:?}: {error}"));
             let applied = review.approve().apply(&mut editor, opened, scope(1)).unwrap();
+            assert_eq!(applied.application, Ok(()), "{format:?}");
+            let applied = applied.version;
             assert_eq!(applied.revision, opened.revision + 1, "{format:?}: one edit");
             let names = editor.paragraph_style_declarations(applied).unwrap();
             assert!(names.iter().any(|(_, name)| name == ENTRIES[1].1), "{format:?}: {names:?}");
             assert!(!names.iter().any(|(_, name)| name == ENTRIES[0].1), "{format:?}: only the chosen entry");
             let undone = editor.undo(applied).unwrap();
             assert!(editor.encode_document(undone, format).unwrap() == before, "{format:?}: one Undo");
+        }
+    }
+
+    /// 149 "기관 스타일 항목과 묶음 가져오기·바로 적용" through the strict turn: the model picks
+    /// the linked bundle and one of its styles; the approval imports the three styles and applies
+    /// the one, as two Undo steps.
+    #[test]
+    fn n013_agent_strict_turn_through_an_injected_port_imports_a_bundle_and_applies_one_style_in_both_formats() {
+        use crate::agent_review::gallery_import::{
+            GalleryImportReview, tests::{BUNDLE, PARAGRAPH, gallery_fixture, gallery_target, write_bundle_profile},
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let (workspace, active, _) = gallery_fixture(scratch.path(), format);
+            let profile = write_bundle_profile(scratch.path(), format);
+            let source = GalleryImportSource::read(&workspace, active, &profile).unwrap();
+            let ids: Vec<_> = source.entries().into_iter().map(|(id, _)| id).collect();
+            let styles = source.applicable_styles();
+            assert!(BUNDLE.iter().all(|name| styles.iter().any(|style| style == name)), "{format:?}: {styles:?}");
+            let calls: Calls = Arc::default();
+            let tool = OwnedStrictTool {
+                name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: gallery_parameters(&ids, &styles),
+            };
+            let reply = json!({"entry": "bundle", "apply": BUNDLE[2]}).to_string();
+            let port = StrictTurnPort::new(ScriptedStrictPort { calls: Arc::clone(&calls), reply }, approved_model(), tool.clone());
+            let answer = port.turn("승인한 요청 문구", &Cancellation::default(), Duration::from_secs(5)).unwrap();
+            assert_eq!(*calls.lock().unwrap(), [("승인한 요청 문구".to_owned(), tool.name.clone(), tool.parameters.clone())]);
+
+            let call = parse_gallery_call(&answer, &ids, &styles).unwrap();
+            let (mut editor, opened) = gallery_target(scratch.path(), Some(format));
+            let before = editor.encode_document(opened, format).unwrap();
+            let original = editor.paragraph_style(opened, PARAGRAPH).unwrap();
+            let (review, shown) = GalleryImportReview::capture(&editor, opened, scope(1), format, true, PARAGRAPH, source, &call)
+                .unwrap_or_else(|error| panic!("{format:?}: {error}"));
+            assert_eq!(shown.changed, BUNDLE.len() + 1, "{format:?}: {}", shown.after);
+            let applied = review.approve().apply(&mut editor, opened, scope(1)).unwrap();
+            assert_eq!(applied.application, Ok(()), "{format:?}");
+            assert_eq!(applied.version.revision, opened.revision + 2, "{format:?}: import and application");
+            let declared = editor.paragraph_style_declarations(applied.version).unwrap();
+            let last = declared.iter().find(|(_, name)| name == BUNDLE[2]).map(|(id, _)| *id);
+            assert!(BUNDLE.iter().all(|name| declared.iter().any(|(_, declared)| declared == name)), "{format:?}: {declared:?}");
+            assert_eq!(editor.paragraph_style(applied.version, PARAGRAPH).ok(), last, "{format:?}");
+            let first = editor.undo(applied.version).unwrap();
+            assert_eq!(editor.paragraph_style(first, PARAGRAPH), Ok(original), "{format:?}: the application is undone alone");
+            let second = editor.undo(first).unwrap();
+            assert!(editor.encode_document(second, format).unwrap() == before, "{format:?}: two Undo steps");
         }
     }
 }
@@ -630,7 +704,7 @@ mod g131_tests {
             }),
             ("N013", OwnedStrictTool {
                 name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
-                parameters: gallery_parameters(&names),
+                parameters: gallery_parameters(&names, &[]),
             }),
         ];
         for (purpose, tool) in paths {

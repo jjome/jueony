@@ -948,8 +948,17 @@ impl ModelSession {
             PendingDocumentEdit::StyleImport(review) => next_style_scope()
                 .and_then(|scope| preview.apply_style_import(review.approve(), scope).map_err(|error| error.to_string()))
                 .map(|()| true),
+            // A direct application that fails after the import leaves the import, which its own
+            // Undo step takes back; the notice says so.
             PendingDocumentEdit::GalleryImport(review) => next_style_scope()
-                .and_then(|scope| preview.apply_gallery_import(review.approve(), scope).map_err(|error| error.to_string()))
+                .and_then(|scope| {
+                    let applied = preview.apply_gallery_import(review.approve(), scope);
+                    applied.map_err(|error| if preview.is_current_version(before) {
+                        error.to_string()
+                    } else {
+                        format!("기관 스타일은 가져왔지만 문단에 바로 적용하지 못했습니다. {error}")
+                    })
+                })
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

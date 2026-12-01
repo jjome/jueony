@@ -44,15 +44,18 @@ impl Preview {
         &self, scope: NextStyleScope, source: GalleryImportSource, call: &GalleryImportCall,
     ) -> Result<(GalleryImportReview, AgentReviewText), AgentEditError> {
         let bound = self.gallery_import_ready()?;
-        GalleryImportReview::capture(&self.editor, self.version, scope, self.preferred_format(), bound, source, call)
+        GalleryImportReview::capture(
+            &self.editor, self.version, scope, self.preferred_format(), bound, self.caret.paragraph, source, call,
+        )
     }
 
     pub(crate) fn apply_gallery_import(
         &mut self, approval: ApprovedGalleryImport, scope: NextStyleScope,
     ) -> Result<(), AgentEditError> {
         self.gallery_import_ready()?;
-        let version = approval.apply(&mut self.editor, self.version, scope)?;
-        self.refresh_formatted_body(version);
-        Ok(())
+        // A failed direct application still leaves the import, which is shown before the error.
+        let applied = approval.apply(&mut self.editor, self.version, scope)?;
+        self.refresh_formatted_body(applied.version);
+        applied.application
     }
 }

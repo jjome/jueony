@@ -513,8 +513,14 @@ impl EngineDocument {
             let host = kept.paragraphs.get_mut(anchor.paragraph).ok_or(EditFailed)?;
             let table = path_table_mut(host, &path).ok_or(EditFailed)?;
             let stored = table.caption.take().ok_or(EditFailed)?;
-            if !same_caption_content(&stored, &created) || table.common.attr & FLAG == 0 {
-                report("reopened caption", "its content or the caption flag differs from the live caption");
+            if !same_caption_content(&stored, &created) {
+                report("reopened caption", "its content differs from the live caption");
+                return Err(EditFailed);
+            }
+            // The caption flag is an HWP CTRL_HEADER bit. HWPX rebuilds `common.attr` from the
+            // placement attributes alone, so a reopened HWPX table never carries it.
+            if hwp && table.common.attr & FLAG == 0 {
+                report("reopened caption", "the HWP caption flag is missing");
                 return Err(EditFailed);
             }
             table.common.attr &= !FLAG;

@@ -1653,3 +1653,7 @@ mod provider_credential_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_manual_macro_model_test.rs"]
 mod manual_macro_model_test;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_recipe_test.rs"]
+mod agent_recipe_test;

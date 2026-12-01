@@ -258,23 +258,27 @@ fn n004_agent_field_tail_in_a_vertical_primary_keeps_the_field_in_both_formats()
         let mut editor = open();
         let version = editor.open_document(&input).unwrap();
         let before = editor.encode_document(version, format).unwrap();
-        // The field value itself and a length change stay refused.
-        assert!(ReplacePrimaryTarget::capture_field_tail(&editor, version, 0, owner, format, 0, "기존").is_err(), "{format:?}");
+        // In "가😀기존나다" the field value and the character right after it ("나") are protected,
+        // as in the horizontal field fixture. Only "다" is an editable tail, at the same length.
+        for refused in ["기존", "나다"] {
+            assert!(ReplacePrimaryTarget::capture_field_tail(&editor, version, 0, owner, format, 0, refused).is_err(),
+                "{format:?}: {refused}");
+        }
         let capture = |editor: &Jueony| {
-            ReplacePrimaryTarget::capture_field_tail(editor, version, 0, owner, format, 0, "나다")
+            ReplacePrimaryTarget::capture_field_tail(editor, version, 0, owner, format, 0, "다")
                 .unwrap_or_else(|error| panic!("{format:?} vertical field tail: {error:?}"))
         };
         let longer = capture(&editor).propose(&editor, version, 0, Some(owner), format,
-            &[ReplacePrimaryCall { slot: 0, replacement: "나다라".into() }]);
+            &[ReplacePrimaryCall { slot: 0, replacement: "다라".into() }]);
         assert!(matches!(longer, Err(AgentEditError::InvalidReplacement)), "{format:?}");
         let (review, _) = capture(&editor).propose(&editor, version, 0, Some(owner), format,
-            &[ReplacePrimaryCall { slot: 0, replacement: "라마".into() }]).unwrap();
+            &[ReplacePrimaryCall { slot: 0, replacement: "마".into() }]).unwrap();
         let edited = review.approve().apply(&mut editor, version, 0, owner, format)
             .unwrap_or_else(|error| panic!("{format:?} vertical field tail approval: {error:?}"));
         let saved = editor.encode_document(edited, format).unwrap();
         let reopened = editor.open_document(&saved).unwrap();
-        assert_eq!(editor.find_merged_primary_field_tail(reopened, owner, "라마"),
-            Ok("가😀기존".len().."가😀기존라마".len()), "{format:?}: the field keeps its place");
+        assert_eq!(editor.find_merged_primary_field_tail(reopened, owner, "마"),
+            Ok("가😀기존나".len().."가😀기존나마".len()), "{format:?}: the field keeps its place");
         assert_eq!(editor.merged_primary_paragraph(reopened, CellParagraph { paragraph: 1, ..owner }), Ok("상단"), "{format:?}");
         assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 0, column: 1, ..owner }), Ok("뒤🦀"), "{format:?}");
         assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 1, column: 1, ..owner }), Ok("하단"), "{format:?}");

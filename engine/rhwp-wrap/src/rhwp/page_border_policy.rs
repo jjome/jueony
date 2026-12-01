@@ -223,4 +223,65 @@ mod tests {
         assert_eq!(reloaded.set_section_page_border_policy(0, edited), Err(PageSetupError::UnsupportedContent));
         assert_eq!(reloaded.encode(DocumentFormat::Hwpx).unwrap(), before);
     }
+
+    /// G053: every page scope keeps its header/footer inclusion and draws the same border lines
+    /// after the file is saved and reopened, and again after the reopened file is saved.
+    #[test]
+    fn g053_reopened_files_draw_the_same_border_lines_for_each_scope_in_both_formats() {
+        let mut source = EngineDocument::create(NewDocument::default()).unwrap();
+        source.core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
+        source.core.insert_page_break_native(0, 0, 1).unwrap();
+        let settings = serde_json::json!({
+            "basis": "page", "fillType": "none",
+            "borderTop": {"type": 1, "width": 1, "color": "#000000"},
+            "borderBottom": {"type": 1, "width": 1, "color": "#000000"},
+        });
+        source.core.set_page_border_fill_entry_native(0, "both", &settings.to_string()).unwrap();
+        let edges = |doc: &EngineDocument, page| {
+            let tree = doc.core.build_page_render_tree(page).unwrap();
+            let mut positions: Vec<f64> = tree.root.children.iter().filter_map(|node| {
+                matches!(node.node_type, RenderNodeType::Line(_)).then_some(node.bbox.y)
+            }).collect();
+            positions.sort_by(f64::total_cmp);
+            positions
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&source.encode(format).unwrap()).unwrap();
+            let plain = [edges(&doc, 0), edges(&doc, 1)];
+            let original = doc.section_page_border_policy(0).unwrap();
+            assert_eq!(original.pages, PageBorderPages::All, "{format:?}");
+            let inclusion = SectionPageBorderPolicy {
+                odd: PageBorderInclusion { header: true, footer: false },
+                even: PageBorderInclusion { header: false, footer: true },
+                ..original
+            };
+            for (pages, shown) in [
+                (PageBorderPages::All, [true, true]),
+                (PageBorderPages::FirstOnly, [true, false]),
+                (PageBorderPages::ExceptFirst, [false, true]),
+            ] {
+                let policy = SectionPageBorderPolicy { pages, ..inclusion };
+                assert_eq!(doc.set_section_page_border_policy(0, policy), Ok(true), "{format:?} {pages:?}");
+                let live = [edges(&doc, 0), edges(&doc, 1)];
+                assert_eq!([!live[0].is_empty(), !live[1].is_empty()], shown, "{format:?} {pages:?}");
+                if shown[0] {
+                    // The odd page includes the header, so its top line moves up; the bottom stays.
+                    assert!(live[0][0] < plain[0][0], "{format:?} {pages:?}");
+                    assert_eq!(live[0][1], plain[0][1], "{format:?} {pages:?}");
+                }
+                if shown[1] {
+                    // The even page includes the footer, so only its bottom line moves down.
+                    assert_eq!(live[1][0], plain[1][0], "{format:?} {pages:?}");
+                    assert!(live[1][1] > plain[1][1], "{format:?} {pages:?}");
+                }
+                let saved = doc.encode(format).unwrap();
+                let reopened = EngineDocument::open(&saved).unwrap();
+                assert_eq!(reopened.section_page_border_policy(0), Ok(policy), "{format:?} {pages:?}");
+                assert_eq!([edges(&reopened, 0), edges(&reopened, 1)], live, "{format:?} {pages:?}");
+                let again = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+                assert_eq!(again.section_page_border_policy(0), Ok(policy), "{format:?} {pages:?}");
+                assert_eq!([edges(&again, 0), edges(&again, 1)], live, "{format:?} {pages:?}");
+            }
+        }
+    }
 }

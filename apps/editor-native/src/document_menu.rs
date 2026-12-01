@@ -835,7 +835,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),
         (MenuCommand::ModelSectionPaper, w!("OpenAI 현재 구역 용지 설정 제안…")),
         (MenuCommand::ModelSectionMerge, w!("OpenAI 이전 구역과 합치기 제안…")),
-        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 중간 구역 삭제 제안…")),
+        (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 본문 구역 삭제 제안…")),
         (MenuCommand::AgentCreateHeader, w!("빈 머리말 만들기 검토…")),
         (MenuCommand::AgentCreateFooter, w!("빈 꼬리말 만들기 검토…")),
         (MenuCommand::ModelDeleteHeader, w!("OpenAI 직접 선언 머리말 삭제 제안…")),

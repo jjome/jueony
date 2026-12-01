@@ -52,7 +52,7 @@ fn exercise(remove: bool) {
         };
         let invoke = || menu(owner, if remove { MenuCommand::ModelRemoveEmptySection } else { MenuCommand::ModelSectionMerge });
         let (tool, prompt) = if remove {
-            ("remove_empty_body_section", "로컬에서 확인한 빈 중간 구역 삭제를 제안하세요.")
+            ("remove_empty_body_section", "로컬에서 확인한 빈 본문 구역 삭제를 제안하세요.")
         } else { (TOOL, PROMPT) };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {

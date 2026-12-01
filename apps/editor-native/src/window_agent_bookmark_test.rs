@@ -234,6 +234,10 @@ mod page_hide_winhttp_test;
 mod section_tabs_winhttp_test;
 
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_section_layout_winhttp_test.rs"]
+mod section_layout_winhttp_test;
+
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_month_fill_winhttp_test.rs"]
 mod month_fill_winhttp_test;
 

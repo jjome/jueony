@@ -365,3 +365,32 @@ fn g096_single_line_overlap_survives_lock_conflict_recovery_and_restart() {
     }
     verify_in_new_process("g096_single_line_overlap_survives_lock_conflict_recovery_and_restart", &restart);
 }
+
+#[test]
+fn g105_caption_overlap_tail_survives_lock_conflict_recovery_and_restart() {
+    if restarted() {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let restart = scratch.path().join("restart");
+    let owner = BodyObjectAddress { anchor: SECOND_HOST, control: 0 };
+    let mut second_frames = Vec::new();
+    for case in &G105 {
+        let (saved, live) = lifecycle(case, &scratch.path().join("files"), &restart.join(case.name));
+        assert_eq!(live.paragraphs[0].1, "가 본문");
+        assert_eq!(live.pages.len(), 1);
+        assert_eq!(live.pages[0].tables.len(), 2);
+        second_frames.push(live.pages[0].tables[1].y);
+        let tail = live.tail();
+        let (_, _, first, last) = tail[0];
+        assert!(last.y > first.y, "{}: the following body keeps several lines", case.name);
+
+        // The caption stays owned by the second table in the saved bytes.
+        let mut editor = open();
+        let version = editor.open_document(&saved).unwrap();
+        assert_eq!(editor.body_object_text(version, owner, BodyObjectStory::Caption, 0), Ok("표  "));
+        assert!(observe(&editor, version) == live, "{}: the saved bytes open with another layout", case.name);
+    }
+    assert!(second_frames[0] > second_frames[1], "the signed offsets keep the second frames apart: {second_frames:?}");
+    verify_in_new_process("g105_caption_overlap_tail_survives_lock_conflict_recovery_and_restart", &restart);
+}

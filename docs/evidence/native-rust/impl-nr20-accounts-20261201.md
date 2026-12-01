@@ -246,7 +246,7 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 
 ### 제품 버그 의심 (제품 코드는 바꾸지 않음)
 
-- **G122 빈 합계가 `-0.00`으로 표시된다.** 시험은 위쪽에 숫자가 없는 (2,0)의 `=SUM(ABOVE)`를 `Ok("0.00")`으로 기대한다. 고정된 rhwp 평가기(`build/rhwp-wrap/pinned-rhwp/src/document_core/table_calc/evaluator.rs`의 `"SUM"`)는 `vals.iter().sum()`을 쓰는데, Rust 1.83부터 `f64`의 빈 `Sum`은 `-0.0`이다(이 PC 도구 사슬 1.93.1). `engine/rhwp-wrap/src/rhwp/table_calculation.rs`의 `format_table_number`가 `format!("{value:.digits$}")`로 그대로 찍어 `"-0.00"`이 된다. 고칠 곳은 래퍼의 표시 함수에서 `-0.0`을 `0.0`으로 바꾸는 한 줄(`value + 0.0` 또는 `if value == 0.0 { 0.0 }`)로 보인다. 값이 0으로 끝나는 다른 계산(예: `=A1-A1`이 아니라 음수 곱 결과의 0)도 같은 경로다.
+- **G122 빈 합계가 `-0.00`으로 표시된다.** 시험은 위쪽에 숫자가 없는 (2,0)의 `=SUM(ABOVE)`를 `Ok("0.00")`으로 기대한다. 고정된 rhwp 평가기(`build/rhwp-wrap/pinned-rhwp/src/document_core/table_calc/evaluator.rs`의 `"SUM"`)는 `vals.iter().sum()`을 쓰는데, Rust 1.83부터 `f64`의 빈 `Sum`은 `-0.0`이다(이 PC 도구 사슬 1.93.1). `engine/rhwp-wrap/src/rhwp/table_calculation.rs`의 `format_table_number`가 `format!("{value:.digits$}")`로 그대로 찍어 `"-0.00"`이 된다. 고칠 곳은 래퍼의 표시 함수에서 `-0.0`을 `0.0`으로 바꾸는 한 줄(`value + 0.0` 또는 `if value == 0.0 { 0.0 }`)로 보인다. 음수에 0을 곱한 결과(`-0.0`)도 같은 경로로 `-0.00`이 된다.
 
 ### 실행해야 확인되는 것
 

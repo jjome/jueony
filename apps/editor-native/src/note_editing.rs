@@ -71,6 +71,18 @@ impl CellFootnoteView {
         let [only] = <[_; 1]>::try_from(views).ok()?;
         Some(only)
     }
+
+    /// The cell footnote after `current` in the same cell, in page order,
+    /// wrapping to the cell's first one. `None` when `current` is not on the page.
+    pub fn next_after(views: Vec<Self>, current: (crate::CellParagraph, usize)) -> Option<Self> {
+        let (cell, control) = current;
+        let mut same_cell: Vec<Self> = views.into_iter()
+            .filter(|view| (view.cell.table, view.cell.row, view.cell.column) == (cell.table, cell.row, cell.column))
+            .collect();
+        let index = same_cell.iter().position(|view| (view.cell, view.control) == (cell, control))?;
+        let next = (index + 1) % same_cell.len();
+        Some(same_cell.swap_remove(next))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

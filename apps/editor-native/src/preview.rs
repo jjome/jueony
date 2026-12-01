@@ -1451,6 +1451,20 @@ impl Preview {
         Some((self.version, page, CellFootnoteView::choose(views, caret)?))
     }
 
+    /// The cell footnote after `current` (cell paragraph and control) in the
+    /// same cell on the displayed page, wrapping to the cell's first one; the
+    /// one `cell_footnote_view` chooses when `current` is absent or gone.
+    pub(crate) fn next_cell_footnote_view(
+        &self, current: Option<(CellParagraph, usize)>,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        use jueony_editor_native::note_editing::CellFootnoteView;
+        let page = self.page()?.index;
+        let views = self.editor.page_cell_footnote_views(self.version, page).ok()?;
+        let next = current.and_then(|current| CellFootnoteView::next_after(views.clone(), current));
+        let caret = self.cell_focus.as_ref().map(|focus| focus.caret.paragraph);
+        Some((self.version, page, next.or_else(|| CellFootnoteView::choose(views, caret))?))
+    }
+
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {

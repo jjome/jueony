@@ -122,6 +122,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
+        (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
         _ => return None,
     })
 }
@@ -646,6 +647,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_B.0), Some(ChordAction::Menu(MenuCommand::AddBodyBookmark)));
         assert_eq!(chord_action(LEAD_G, VK_P.0), Some(ChordAction::Menu(MenuCommand::FitPage)));
         assert_eq!(chord_action(LEAD_G, VK_W.0), Some(ChordAction::Menu(MenuCommand::FitWidth)));
+        assert_eq!(chord_action(LEAD_G, VK_N.0), Some(ChordAction::Menu(MenuCommand::NextCellFootnote)));
         for existing in [VK_E.0, VK_I.0, VK_M.0, VK_N.0, VK_P.0, VK_T.0] {
             assert_eq!(chord_action(LEAD_N, existing), None);
         }

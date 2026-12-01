@@ -13,7 +13,8 @@ const PROBE: &str = "window::window_footnote_test::cell_footnote_view_test::g099
 const TEXT: &str = "  가🙂다\r\n라😀끝";
 /// A reverse selection, in EDIT units, from before "끝" back to after "가".
 const RANGE: (usize, usize) = (11, 3);
-const FILES: [&str; 3] = ["cell-two-paragraph-note", "cell-pair-notes", "cell-pair-notes-with-text"];
+const FILES: [&str; 4] =
+    ["cell-two-paragraph-note", "cell-pair-notes", "cell-pair-notes-with-text", "cell-two-notes-one-paragraph"];
 
 #[test]
 #[ignore = "run with the cell footnote fixtures the wrapper test cell_footnote_view exports"]
@@ -40,7 +41,9 @@ fn g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats(
                 && stderr.contains("hwp: cell footnote selection restored; replacement refused")
                 && stderr.contains("hwpx: cell footnote selection restored; replacement refused")
                 && stderr.contains("hwp: caret cell footnote selection restored per cell")
-                && stderr.contains("hwpx: caret cell footnote selection restored per cell"), "{stdout} {stderr}");
+                && stderr.contains("hwpx: caret cell footnote selection restored per cell")
+                && stderr.contains("hwp: next cell footnote stepped and wrapped")
+                && stderr.contains("hwpx: next cell footnote stepped and wrapped"), "{stdout} {stderr}");
             for (path, source, bytes) in originals {
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
                 assert_eq!(std::fs::read(source).unwrap(), bytes);
@@ -79,14 +82,15 @@ fn exercise_cell_footnote_view(root: &std::path::Path, restarted: bool) {
         state.open_document_path(hwnd, path.to_owned());
         unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
     };
-    let show = |input: Option<(usize, usize)>, accept| {
+    let show_by = |command: MenuCommand, input: Option<(usize, usize)>, accept| {
         STORY_PARAGRAPH_LINES.set(Some(2));
         NOTE_EXACT_REVERSE.set(input == Some(RANGE));
-        let range = exercise_story_modal_selection(&window, MenuCommand::ViewCellFootnote, input, accept);
+        let range = exercise_story_modal_selection(&window, command, input, accept);
         STORY_PARAGRAPH_LINES.set(None);
         assert!(!NOTE_EXACT_REVERSE.replace(false));
         range
     };
+    let show = |input: Option<(usize, usize)>, accept| show_by(MenuCommand::ViewCellFootnote, input, accept);
     let displayed = || {
         let preview = state.preview.borrow();
         assert!(!preview.has_unsaved_changes());
@@ -171,6 +175,36 @@ fn exercise_cell_footnote_view(root: &std::path::Path, restarted: bool) {
         close_tab();
         if restarted {
             eprintln!("{ext}: caret cell footnote selection restored per cell");
+        }
+
+        // Two notes with the same text in one cell paragraph. The view opens the
+        // first; Ctrl+G,N's command steps to the second and wraps back. Only the
+        // second keeps a range, which tells the two apart.
+        let two = root.join(format!("{}.{ext}", FILES[3]));
+        let two_bytes = std::fs::read(&two).unwrap();
+        let owner = {
+            let mut reader = jueony_editor_native::open();
+            let source = reader.open_document(&two_bytes).unwrap();
+            let views = reader.page_cell_footnote_views(source, 0).unwrap();
+            assert_eq!(views.iter().map(|view| (view.control, view.number)).collect::<Vec<_>>(), [(0, 1), (1, 2)]);
+            views[0].cell
+        };
+        open(&two);
+        place(owner);
+        assert_eq!(displayed(), Some((0, 1, TEXT.to_owned(), 0, 0)), "{ext}");
+        let next = |input, accept| show_by(MenuCommand::NextCellFootnote, input, accept);
+        assert_eq!(show(None, false), (0, 0));
+        if !restarted {
+            assert_eq!(next(Some(RANGE), true), RANGE);
+        } else {
+            assert_eq!(next(None, false), RANGE);
+        }
+        assert_eq!(next(None, false), (0, 0), "{ext}: wraps to the first note");
+        assert_eq!(next(None, false), RANGE, "{ext}: the second note again");
+        assert_eq!(std::fs::read(&two).unwrap(), two_bytes);
+        close_tab();
+        if restarted {
+            eprintln!("{ext}: next cell footnote stepped and wrapped");
         }
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }

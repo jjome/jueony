@@ -295,7 +295,9 @@ impl WindowState {
         let Some(policy) = read_range_policy_snapshot() else {
             return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
         };
-        let model = match ApprovedModel::new(selection, consent, Some(key)) {
+        let model = match ApprovedModel::new(selection, consent, Some(key))
+            .map(|model| model.with_transmission_policy(policy.clone(), false))
+        {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -524,5 +526,55 @@ mod tests {
             let undone = editor.undo(applied).unwrap();
             assert!(editor.encode_document(undone, format).unwrap() == before, "{format:?}: one Undo");
         }
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+mod g131_tests {
+    use super::*;
+    use jueony_editor_native::{
+        agent_ports::{AgentModelPort, StrictTurnPort},
+        model_runtime::{ApiKey, Cancellation, ModelSelection, NetworkConsent, OpenAiResponses},
+    };
+    use std::{net::{Ipv4Addr, TcpListener}, time::Duration};
+
+    /// Menus 2141 (N011 style import) and 2142 (N013 gallery import): each path's own tool, sent
+    /// for models that have no strict tool support. No tool port is made and no request leaves.
+    #[test]
+    #[ignore = "requires Windows loopback access"]
+    fn g131_agent_style_and_gallery_import_refuse_a_model_without_tool_support_before_any_send() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let names = vec!["바탕글".to_owned(), "개요 1".to_owned()];
+        let paths = [
+            ("N011", OwnedStrictTool {
+                name: STYLE_IMPORT_TOOL.to_owned(), description: STYLE_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: import_parameters(&names),
+            }),
+            ("N013", OwnedStrictTool {
+                name: GALLERY_IMPORT_TOOL.to_owned(), description: GALLERY_IMPORT_TOOL_DESCRIPTION.to_owned(),
+                parameters: gallery_parameters(&names),
+            }),
+        ];
+        for (purpose, tool) in paths {
+            for selection in [
+                ModelSelection::openai("gpt-synthetic-text".to_owned()).unwrap(),
+                ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+                ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+                ModelSelection::hyperclova("HCX-005".to_owned()).unwrap(),
+            ] {
+                let consent = NetworkConsent::from_user_approval(&selection);
+                let key = Arc::new(ApiKey::new("synthetic-g131-style-key".to_owned()).unwrap());
+                let model = Arc::new(ApprovedModel::new(selection.clone(), consent, Some(key)).unwrap());
+                let launched = crate::model_launch::strict_turn_port(purpose, Arc::clone(&model), tool.clone());
+                assert_eq!(launched.err().map(|error| error.kind()), Some(std::io::ErrorKind::InvalidInput),
+                    "{purpose} {selection:?}");
+                let turn = StrictTurnPort::new(OpenAiResponses::loopback(port), model, tool.clone());
+                assert_eq!(turn.turn("승인한 요청 문구", &Cancellation::default(), Duration::from_secs(5)),
+                    Err(ModelFailure::InvalidModel), "{purpose} {selection:?}");
+            }
+        }
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
     }
 }

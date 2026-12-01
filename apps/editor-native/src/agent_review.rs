@@ -201,6 +201,14 @@ pub(crate) mod style_import;
 #[cfg(windows)]
 #[path = "agent_review/gallery_import.rs"]
 pub(crate) mod gallery_import;
+// N013: Agent review of a paragraph style order move.
+#[cfg(windows)]
+#[path = "agent_review/style_order.rs"]
+pub(crate) mod style_order;
+// N013: Agent review of a user style number key reassignment.
+#[cfg(windows)]
+#[path = "agent_review/style_shortcut.rs"]
+pub(crate) mod style_shortcut;
 // N012: Agent review of a character style definition edit.
 #[cfg(windows)]
 #[path = "agent_review/character_style_definition.rs"]

@@ -1701,6 +1701,10 @@ impl WindowState {
         if let Some(target) = self.model_session.take_confirmed_hwp_sum_copy(id) {
             return self.publish_agent_hwp_sum_copy(hwnd, target);
         }
+        // N013: number keys are not document edits; the window applies them to its keys.
+        if let Some(review) = self.model_session.take_confirmed_style_shortcut(id) {
+            return self.apply_agent_style_shortcut(hwnd, review);
+        }
         let application = self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             // OnEndComposition can queue a text commit before the document reflects it.
             self.file_prompt.get() || !self.tsf.try_borrow().is_ok_and(|slot| {

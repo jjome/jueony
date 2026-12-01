@@ -627,13 +627,18 @@ impl EngineDocument {
         style_shapes(resources, next)?;
         let source = &resources.styles[usize::from(id)];
         let destination = &resources.styles[usize::from(next)];
-        if id == 0 || [source, destination].iter().any(|style| {
+        if id == 0 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        // A008: re-sending the current link changes nothing, so it is not refused for a
+        // locked style or a stored record that a rewrite would not reproduce.
+        if source.next_style_id == next {
+            return Ok(false);
+        }
+        if [source, destination].iter().any(|style| {
             style.lock_form || style.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(style))
         }) {
             return Err(EditDocumentError::UnsupportedContent);
-        }
-        if source.next_style_id == next {
-            return Ok(false);
         }
         let mut updated = source.clone();
         updated.next_style_id = next;
@@ -4883,5 +4888,39 @@ mod tests {
         let before = FORMATS.map(|format| document.encode(format).unwrap());
         assert_eq!(document.set_body_paragraph_alignment(BODY, ParagraphAlignment::Right), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
+    }
+
+    #[test]
+    fn a008_resending_the_current_next_style_is_no_change_on_locked_or_raw_styles() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        let front = seed.create_paragraph_style(0, "A008 앞").unwrap();
+        let back = seed.create_paragraph_style(0, "A008 뒤").unwrap();
+        assert_eq!(seed.set_next_paragraph_style(front, back), Ok(true));
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(document.next_paragraph_style(front), Ok(Some(back)));
+            let styles = |document: &EngineDocument| record_digest(&document.core.document().doc_info.styles);
+
+            // A locked source style: the current link is no change, another link is refused.
+            document.core.document_mut().doc_info.styles[usize::from(front)].lock_form = true;
+            let locked = styles(&document);
+            assert_eq!(document.set_next_paragraph_style(front, back), Ok(false), "{format:?}");
+            assert_eq!(document.set_next_paragraph_style(front, front), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(styles(&document), locked);
+
+            // A stored destination record the serializer would not reproduce: the same.
+            let resources = &mut document.core.document_mut().doc_info;
+            resources.styles[usize::from(front)].lock_form = false;
+            let mut raw = serialize_style(&resources.styles[usize::from(back)]);
+            raw.extend_from_slice(&[0x34, 0x12]);
+            resources.styles[usize::from(back)].raw_data = Some(raw);
+            let raw_mismatch = styles(&document);
+            assert_eq!(document.set_next_paragraph_style(front, back), Ok(false), "{format:?}");
+            assert_eq!(document.set_next_paragraph_style(back, front), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(styles(&document), raw_mismatch);
+            // The base style stays refused whatever its link.
+            let base = document.next_paragraph_style(0).unwrap().unwrap_or(0);
+            assert_eq!(document.set_next_paragraph_style(0, base), Err(EditDocumentError::UnsupportedContent));
+        }
     }
 }

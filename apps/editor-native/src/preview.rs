@@ -26,6 +26,9 @@ mod draft_pages;
 mod captioned_text_box;
 #[path = "preview/deep_group.rs"]
 mod deep_group;
+#[cfg(test)]
+#[path = "preview/equation_properties_test.rs"]
+mod equation_properties_test;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]

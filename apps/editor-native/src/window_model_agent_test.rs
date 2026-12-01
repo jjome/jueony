@@ -30,6 +30,10 @@ mod n032_model_replan_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_loop_test.rs"]
 mod n031_agent_loop_test;
+// N033·G084·G126: the reference question menu over the strict reference tool.
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_reference_question_test.rs"]
+mod reference_question_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_section_merge_wire_test.rs"]
 mod section_merge_wire;

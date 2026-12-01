@@ -121,3 +121,75 @@ fn manual_value_failures_keep_both_encodings_and_redo() {
         assert_eq!(encodings(&editor, redone), saved);
     }
 }
+
+/// G122: integer, one and two decimals and the thousands comma apply independently, a formula
+/// reads the real address of its cell, and each result is one undoable edit that keeps the table
+/// frame, the cells and the page. A failed calculation, a merged target or a stale version keeps
+/// both encodings and adds no history.
+#[test]
+fn g122_display_settings_real_addresses_and_failures_keep_the_source_in_both_formats() {
+    let mut editor = open();
+    for (format, input) in FORMATS.into_iter().zip(fixture(&mut editor, true)) {
+        let original = editor.open_document(&input).unwrap_or_else(|error| panic!("{format:?} open: {error:?}"));
+        let table = editor.tables(original, HOST).unwrap()[0];
+        let before = encodings(&editor, original);
+        let before_layout = editor.page_layout(original, 0..1).unwrap();
+        assert_eq!(before_layout.total_pages, 1);
+        let target = cell(table, 2, 1);
+        let mut current = original;
+        for (precision, group_thousands, expected) in [
+            (TablePrecision::Integer, false, "1234500"), (TablePrecision::Integer, true, "1,234,500"),
+            (TablePrecision::OneDecimal, false, "1234500.0"), (TablePrecision::OneDecimal, true, "1,234,500.0"),
+            (TablePrecision::TwoDecimals, false, "1234500.00"), (TablePrecision::TwoDecimals, true, "1,234,500.00"),
+        ] {
+            let label = format!("{format:?} {precision:?} {group_thousands}");
+            assert_eq!(editor.preview_table_calculation(current, target, "=B1*1000", precision, group_thousands).as_deref(),
+                Ok(expected), "{label}");
+            let receipt = editor.edit_table_values(current, TableValueEdit::Calculate {
+                target, formula: "=B1*1000", precision, group_thousands,
+            }).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!(receipt.outcome, TableValueOutcome::Calculated(expected.into()), "{label}");
+            assert_eq!(receipt.version.revision, current.revision + 1, "{label}");
+            for (row, column, text) in [(2, 1, expected), (0, 1, "1234.5"), (1, 1, "보존"), (0, 0, "2024-01-31")] {
+                assert_eq!(editor.cell_paragraph(receipt.version, cell(table, row, column)).unwrap(), text, "{label} {row},{column}");
+            }
+            let layout = editor.page_layout(receipt.version, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1, "{label}: one page");
+            assert_eq!(layout.pages[0].tables, before_layout.pages[0].tables, "{label}: table frame");
+            assert_eq!(layout.pages[0].table_cells.iter().map(|region| (region.row, region.column, region.bounds)).collect::<Vec<_>>(),
+                before_layout.pages[0].table_cells.iter().map(|region| (region.row, region.column, region.bounds)).collect::<Vec<_>>(),
+                "{label}: cells and row heights");
+            assert_eq!(layout.pages[0].merged_cells, before_layout.pages[0].merged_cells, "{label}: merged row");
+            for bytes in encodings(&editor, receipt.version) {
+                let reopened = editor.open_document(&bytes).unwrap();
+                let reopened_table = editor.tables(reopened, HOST).unwrap()[0];
+                assert_eq!(editor.cell_paragraph(reopened, cell(reopened_table, 2, 1)).unwrap(), expected, "{label} reopened");
+            }
+            current = editor.undo(receipt.version).unwrap();
+            assert_eq!(encodings(&editor, current), before, "{label}: undo");
+        }
+
+        // The direction reads the cell's own column and the rows above it.
+        let two = TablePrecision::TwoDecimals;
+        assert_eq!(editor.preview_table_calculation(current, cell(table, 2, 1), "=SUM(ABOVE)", two, false).as_deref(), Ok("1234.50"), "{format:?}");
+        assert_eq!(editor.preview_table_calculation(current, cell(table, 2, 0), "=SUM(ABOVE)", two, false).as_deref(), Ok("0.00"), "{format:?}");
+
+        // Failures change nothing.
+        for (edit, label) in [
+            (TableValueEdit::Calculate { target, formula: "=1/0", precision: two, group_thousands: false }, "division by zero"),
+            (TableValueEdit::Calculate { target, formula: "=Z99", precision: two, group_thousands: false }, "outside the table"),
+            (TableValueEdit::Calculate { target: cell(table, 3, 0), formula: "=B1", precision: two, group_thousands: false }, "merged target"),
+        ] {
+            assert!(editor.edit_table_values(current, edit).is_err(), "{format:?}: {label}");
+            assert_eq!(encodings(&editor, current), before, "{format:?}: {label}");
+        }
+        let applied = editor.edit_table_values(current, TableValueEdit::Calculate {
+            target, formula: "=B1", precision: two, group_thousands: false,
+        }).unwrap();
+        let stale = editor.edit_table_values(current, TableValueEdit::Calculate {
+            target, formula: "=B1*2", precision: two, group_thousands: false,
+        });
+        assert_eq!(stale, Err(DocumentError::StaleVersion), "{format:?}: stale version");
+        assert_eq!(editor.cell_paragraph(applied.version, target).unwrap(), "1234.50", "{format:?}");
+    }
+}

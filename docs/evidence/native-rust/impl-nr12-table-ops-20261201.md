@@ -330,3 +330,16 @@
 외부 환경이 필요한 것: 한글 2024 계산 결과·채우기 대조, 실제 OpenAI 계정 응답.
 
 엔진 패치를 하나 더했으므로 통합 담당이 준비된 엔진 원본과 패치 목록 고정값을 다시 만들어야 한다. 빌드·시험은 돌리지 않았다.
+
+## 9차 작업: A051·G098·G122·G123 검증 시험
+
+구현은 끝났지만 통합 실행에서 ID로 찾을 시험이 없던 네 항목에 ID로 시작하는 시험을 더했다. 각 시험은 완료 조건(셀 주소, 병합 구조, 행 높이, 쪽 경계, 실패 시 원본 보존)을 HWP·HWPX 두 형식에서 확인한다. 기존 시료와 도우미를 그대로 썼고 기존 시험 이름은 바꾸지 않았다. 제품 코드는 바꾸지 않았다.
+
+| ID | 새 시험 | 위치 | 확인 |
+|---|---|---|---|
+| A051 | `a051_division_keeps_addresses_spans_row_height_page_and_source_in_both_formats` | 편집기 `tests/native_cell_subdivision.rs` | 1×3(두 형식)·2×2(HWPX) 분할 뒤 표 틀, 옮겨진 이웃 셀의 주소와 사각형, 새 트랙을 가로지르는 병합 이웃, 조각이 원래 셀을 채움(행 높이·너비), 한 쪽, 첫 조각의 내용, 저장·재열기, 거절(다른 표·1×1)의 무변경과 이력 없음, Undo, 원본 파일. HWP는 행 분할에 위 정렬 셀이 필요해 열 분할만 쓴다. |
+| G098 | `g098_crossing_row_edits_follow_the_independent_row_heights_in_both_formats`, `g098_unknown_merged_height_is_refused_and_keeps_the_source_in_both_formats` | 래퍼 `src/rhwp/table_rows.rs` | 세로 병합 안 행 넣기와 역삭제에서 병합 높이가 병합되지 않은 열의 행 높이 합과 같음(독립 기대값), 가려진 칸의 소유 셀, 표 높이, 한 쪽과 표 원점·너비, 재열기, Undo·Redo. 병합 높이가 행 합과 다르면 넣기·지우기 모두 거절하고 바이트·배치를 유지한다. |
+| G122 | `g122_display_settings_real_addresses_and_failures_keep_the_source_in_both_formats` | 편집기 `tests/native_table_values.rs` | 정수·소수 1·2자리 × 쉼표 여섯 조합의 미리보기와 적용, 적용마다 한 번의 개정과 Undo, 이웃 셀, 표 틀·셀 사각형·병합 행, 한 쪽, 재열기. `=SUM(ABOVE)`가 대상 셀의 실제 열을 읽음. 0 나누기, 표 밖 참조, 병합 대상의 무변경과 오래된 버전 거절. |
+| G123 | `g123_cell_size_target_refuses_stale_selection_and_version_and_round_trips_both_formats` | 편집기 `src/preview.rs` 단위 시험 | 같은 크기 확인은 이력 없음. 대상을 잡은 뒤 다른 셀 선택이나 문서 변경이 있으면 쓰기 전에 `StaleVersion`. 원본 파일 보존. 정상 크기(약 40mm)는 열 전체에 한 번의 편집으로 적용되고, 다른 열과 행 높이는 그대로이며, 한 쪽 유지, Undo·Redo, 같은 형식 재열기. |
+
+빌드·시험은 돌리지 않았다. 실제 Win32 모달·메뉴 시험(`native_table_cell_size_modal_*`, `native_g122_calculation_menu_*`, `native_g098_vertical_rows_*`, `native_openai_a051_*`)은 기존 이름 그대로 남는다.

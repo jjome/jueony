@@ -179,3 +179,11 @@ N040 가운데 실제 기관 양식이 있어야 하는 것: 기관이 배포한
 | 창 흐름 | `window_basic_draft_agent.rs`(`window_agent_loop.rs`의 하위 모듈, 대기 요청 칸·차례 판별·완료 분기 각 1–2줄), `preview_agent_basic_draft.rs`, `document_menu.rs`·`window_menu_dispatch.rs` 각 1–2줄 |
 
 시험(작성만): `tests/g089_agent_basic_draft.rs`의 `g089_agent_tool_payload_and_reply_keep_to_the_draft_fields`, `g089_agent_fills_reviews_and_inserts_one_undoable_draft_in_both_formats`, `g089_agent_refuses_stale_versions_moved_targets_and_failed_turns_in_both_formats`, `g089_agent_accepts_a_plan_from_an_injected_turn_port`(주입한 엄격 도구 포트와 일반 턴 포트), 실행 파일의 `window_basic_draft_agent::tests::g089_agent_review_lists_each_inserted_paragraph_as_a_structure_unit`. 실제 OpenAI 계정 호출과 Win32 메뉴 시험은 하지 않았다. 로컬 모델(127.0.0.1)은 엄격 도구 호출을 지원하지 않아 창 메뉴는 OpenAI만 쓰고, 같은 JSON을 돌려주는 일반 턴 포트는 라이브러리에서 받아들인다.
+
+## 5차 · G089 통합 뒤 확인과 Win32 창 시험
+
+2026-12-02 · 통합 브랜치 `222229d42`를 합친 뒤 작성했다(커밋 `ccfa4a259`). 빌드·시험은 실행하지 않았다.
+
+합친 뒤 확인: `window_agent_loop.rs`에서 이 세션의 `draft_request`는 nr11-gallery의 `transfer_request` 옆에 그대로 있고, 바쁨 확인(`agent_loop_busy`)·차례 판별(`is_agent_loop_turn`)·완료 분기(`continue_agent_loop`) 세 곳 모두 두 요청을 따로 본다. `window_basic_draft_agent.rs`가 쓰는 `model_launch::strict_turn_port`(G131 도구 지원 확인 추가)와 나머지 호출 모양도 바뀌지 않아 고친 코드는 없다.
+
+Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agent_window_fills_declines_approves_and_undoes_a_basic_letter_in_both_formats`(`window_model_agent_test.rs`에 모듈 선언 3줄). 격리 데스크톱에서 HWP·HWPX마다 메뉴 2310을 두 번 실행한다. 초안 종류 창에 「공문」, 전송 확인 창은 공용 검토 구동기로 넘기고, 모델 응답은 로컬 OpenAI 루프백 한 번이다. 보낸 요청이 초안 종류·항목 이름·사실만 담고 도구 정의가 `fill_basic_draft`와 같으며 뒤 문단·파일 이름이 없는지 본다. 첫 번째 구조 검토(제목 「AI 본문 변경 확인」, 본문 문단 추가 두 줄)는 거절해 문서가 그대로인지, 두 번째는 승인해 리비전이 하나 오르고 안내 문단·채운 공문·뒤 문단이 되는지 본다. 사본 저장 뒤 다시 열어 같은지, 실행 취소 한 번으로 빈 문단과 뒤 문단만 남는지, 연 원본 파일이 그대로인지 확인한다. 데스크톱 클로저는 일반 함수로 바뀌는 형태이고 공용 `ModalWatchdog`을 쓴다. 전송 사실은 창이 채워 주는 항목 이름 틀 그대로이며, 실제 OpenAI 계정 호출은 하지 않았다.

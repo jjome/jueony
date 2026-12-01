@@ -410,3 +410,13 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
     - `native_n031_agent_loop::n031_agent_story_run_lists_only_its_approved_story_paragraph`: 이야기 실행의 목록은 승인한 이야기 문단만, 본문 구역 목록은 OutsideScope.
     - 기존 Win32 `n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in_both_formats`에 영수증 확인과 Undo 뒤 "확인하지 않음" 단언을 더했다.
 - 남은 것: 라이브러리 facade와 `drive`는 아직 제품 바이너리에서 쓰지 않는다. 창은 같은 읽기 facade와 자기 검토 경로를 쓴다. 중첩 표 셀과 본문·셀·머리말 섞은 일괄 실행은 5차에 적은 이유로 남아 있다.
+
+## 9차 (2026-12-02) · 통합 뒤 정합과 Win32 창 시험
+
+통합 브랜치 `222229d42`를 병합했다. 빌드·시험은 하지 않았다(작성만).
+
+- **통합 뒤 정합** (커밋 `4a41dd191`): 다른 세션이 넣은 `unsupported` 단계(G018)와 일괄 커밋의 `structures`(N029)를 이 세션의 이야기 실행·여러 문단 실행과 맞춰 읽었다. 이야기 실행은 범위가 하나라 `structures`가 붙지 않고, 창은 `presented_answer`를 쓴다. 한 곳만 고쳤다: `unsupported` 설명이 표를 예로 들어 표 셀 실행이 거절로 답할 수 있어서, 이야기 실행 내용에 "표 셀·머리말의 scope 문구를 바꾸는 일은 지원하는 편집, 표 구조·서식만 unsupported"라고 밝혔다.
+- **Win32 창 시험** (커밋 위, `src/window_agent_loop_test.rs`, 격리 데스크톱·루프백 기능, 무시 표시)
+  - 공통 진행 `decline_once_then_apply_once`: 메뉴 → 읽기 승인 → 전송 확인 → 루프백 답 → 검토 거절 한 번(적용 예약·리비전 없음) → 같은 제안 승인 한 번(적용·영수증) → Undo 한 번(원문, 더 되돌릴 것 없음, 원본 파일 그대로). 데스크톱 클로저는 일반 함수이고 `ModalWatchdog`를 쓴다.
+  - `g083_agent_window_text_port_run_declines_once_then_applies_once_and_undoes_in_both_formats`: 엄격 도구가 없는 모델이 포트 라우터의 OpenAI 텍스트 포트로 턴을 보내는지(요청에 `tool_choice` 없음).
+  - `n031_agent_window_span_run_declines_once_then_applies_once_and_undoes_in_both_formats`: 두 문단 선택의 엄격 도구 실행, 일괄 제안 거절 한 번·승인 한 번, Undo 한 번에 두 문단 복원.

@@ -236,7 +236,7 @@
     "app-it-tables": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_cell_endnote_selection", "native_cell_geometry", "native_cell_input_field_read", "native_cell_subdivision", "native_hwp_table_join", "native_nested_span_boundary", "native_repeated_title_row", "native_table_columns", "native_table_flow", "native_table_formula_fill", "native_table_integers", "native_table_page_break", "native_table_spans", "native_table_values", "native_table_width", "native_overlap_caption_storage", "native_docx_table_copy", "manual_simple_table_column", "manual_table_delete_save", "manual_nested_caption_end", "r11_cell_publication", "native_merged_table_fill", "native_merged_table_grid", "native_stored_formula_refresh"],
+      "tests": ["native_cell_endnote_selection", "native_cell_geometry", "native_cell_input_field_read", "native_cell_subdivision", "native_hwp_table_join", "native_nested_span_boundary", "native_repeated_title_row", "native_table_columns", "native_table_flow", "native_table_formula_fill", "native_table_integers", "native_table_page_break", "native_table_spans", "native_table_values", "native_table_width", "native_overlap_caption_storage", "native_docx_table_copy", "g129_word_pdf_hwpx_copy", "manual_simple_table_column", "manual_table_delete_save", "manual_nested_caption_end", "r11_cell_publication", "native_merged_table_fill", "native_merged_table_grid", "native_stored_formula_refresh"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor table and cell integration tests."

@@ -114,6 +114,44 @@ pub fn check_configured_request(
     Ok(())
 }
 
+/// Judges `request` against the policy bytes reviewed at approval. The file is read once: the
+/// fingerprint check and the verdict use the same buffer, so a file swapped between the two
+/// steps cannot pass the check with one content and decide with another. A changed, unreadable
+/// or removed file refuses the request.
+pub fn check_reviewed_request(
+    path: &Path, reviewed: &[u8; 32], request: &GenerationRequest<'_>,
+    includes_selected_body: bool, includes_references: bool,
+) -> Result<(), PolicyError> {
+    let bytes = read_configured_policy(Some(path))?.ok_or(PolicyError::Read)?;
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if digest != *reviewed {
+        return Err(PolicyError::ApprovalRequired);
+    }
+    after_policy_read();
+    let policy = InstitutionalPolicy::decode(&bytes)?;
+    let classes = upload_classes(includes_selected_body, includes_references);
+    policy.authorize(request.selection, &request.selection.destination(), &classes, request.prompt, request.consent)?;
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once between the read and the verdict of [`check_reviewed_request`], so a test can
+    /// change the file at that point.
+    pub(crate) static AFTER_POLICY_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn after_policy_read() {
+    if let Some(hook) = AFTER_POLICY_READ.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
+}
+
+#[cfg(not(test))]
+fn after_policy_read() {}
+
 fn upload_classes(includes_selected_body: bool, includes_references: bool) -> Vec<UploadClass> {
     let mut classes = vec![UploadClass::Prompt];
     if includes_selected_body {

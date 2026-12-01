@@ -263,3 +263,18 @@
 - Win32 셀 대화상자 시험(`preview.rs` 8579행, 하위 panic): 구역이 하나인 문서에서 기록된 구역 단색 배경을 구역 1에 미리 보면 `ChangedSectionBackground`여야 한다는 11-24(`3be70ba02`) 단언이다. 11-29 `e7d9780ae`가 `preview_recorded_background`를 고르게 한 구역을 먼저 읽도록 바꾼 뒤, 없는 구역은 기록 구역 비교 전에 `Recipe(...)` 오류로 끝났다. G088 recipe와는 관계가 없다. `59520d3f7`에서 기록 구역과 다른 구역이면 읽기 전에 `ChangedSectionBackground`로 거절한다. 같은 구역의 동작과 AI 재생 경로(`manual_macro_model.rs`의 호출 넷)는 그대로다.
 - R11 이름 변경 시험 두 건(`tests/r11_macro_rename.rs` 38·142행): 이 세션의 `macro_store.rs` 변경은 `LATEST_RECORDING_SCHEMA` 한 줄뿐이다. 11-29 `380f2b3ed`가 일반 기록이 있는 정의의 이름 변경을 허용하고(기록은 `recording_key`로 원래 저장 키를 유지), 두 줄 기록 이름 검사를 빼고 이를 `window_form_copy_test`(두 줄 기록 "원래"·"바뀐 이름"이 있어도 이름 변경 성공)로 검증했다. 11-28에 쓴 두 시험의 단언이 이 계약과 어긋났으므로 제품은 그대로 두고 단언을 고쳤다(`663680518`): 기록 있는 정의는 이름이 바뀌고 새 이름으로 같은 기록을 읽으며, 일반 기록 이름으로는 여전히 바꿀 수 없고(거절 시 세 파일 그대로), 두 줄 기록 이름과 겹쳐도 바뀌며 두 줄 기록 파일은 그대로다.
 - 표 셀 나누기(라운드 16): 병합은 기록되고 나누기만 `Recipe(Document(InvalidRange))`로 거절됐다. 나누기 기록은 시작 셀 원문을 `cell_paragraph`로 읽는데, 래퍼의 `resolve_cell_paragraph`는 `unmerged_cell`만 찾으므로 병합된 (0, 0)에서 읽기 오류가 나고 어댑터가 이를 `InvalidRange`로 바꾼다(앞서 `fbff370a6` 설명의 "병합 주 셀도 읽음"은 틀렸다). `4e6fd870a`에서 보통 셀로 읽지 못하면 `merged_primary_paragraph`(가로 병합 주 셀의 문단)로 읽는다.
+
+## 교차 검토 (2026-12-02, nr23-forms 시험)
+
+`0d1c87e2d` 통합본을 합친 뒤, 세션 nr23-forms가 12-01 밤에 더한 시험을 지금 제품 코드와 대조해 읽었다. 빌드와 실행은 하지 않았다. 확인한 항목은 없는 메서드와 서명, 오류 종류, 고정 데이터가 주장한 배치를 담을 수 있는지, 다른 편집기 사이의 `DocumentVersion` 비교, 값을 붙잡는 Win32 클로저, 감시기 유무, 기능 게이트다.
+
+| 시험 | 판정 |
+| --- | --- |
+| `tests/a001_new_document.rs` 3개, `host::a001_tests::a001_failed_new_document_preparation_registers_no_host_session` | 통과 예상. 1 단위 용지 너비는 `valid_geometry`에서, `u16::MAX` 글꼴은 `initialize_blank_fonts`에서 거절되어 어댑터가 둘 다 `InvalidRange`로 바꾼다. `register`는 준비가 실패하면 문서를 등록하지 않는다. 가로 방향 쪽 크기 단언은 `g129_word_pdf_hwpx_copy`와 같은 규약이다. |
+| `tests/a031_new_table.rs` 3개 | 통과 예상. 빈 문단에 넣은 표는 그 문단에 앵커된다(`prepare_body`의 `replaces_empty`). `WouldChangeLayout`은 표가 한 쪽 본문보다 클 때만 난다. `TableAddress`는 문단과 컨트롤 번호뿐이라 다른 편집기와 비교해도 된다. 이모지 가운데 바이트 범위(4..7)는 거절된다. |
+| `business_template::tests::n040_*` 3개(`41729ebcf`) | 통과 예상. 확인하지 못한 위험이 하나 있다. 셀 전체가 표식 하나(`{{기안자}}`)인 결재란 셀을 채우는 경로는 처음 시험된다. 그런데 표 범위 미리보기는 글자 모양 ID를 비교한다. 엔진이 셀 글을 모두 지웠다가 새로 넣은 뒤에도 모양 묶음을 유지해야 통과한다. |
+| `tests/g089_agent_basic_draft.rs` 4개, `window_basic_draft_agent::tests::g089_agent_review_lists_each_inserted_paragraph_as_a_structure_unit`, `window_basic_draft_agent_window_test::g089_agent_window_fills_declines_approves_and_undoes_a_basic_letter_in_both_formats` | 통과 예상. 창 시험의 데스크톱 클로저는 아무 값도 붙잡지 않고 `ModalWatchdog`을 쓴다. 메뉴 2310은 메뉴에 설치되어 분기까지 이어진다. loopback 포트는 `take_openai_edit_test_port`가 받는다. 게이트는 `native-isolated-desktop-tests`와 `model-loopback-tests`, 그리고 `--ignored`다. |
+
+시험 16개를 읽었고 고친 시험은 없다. 제품 결함으로 의심되는 것이 하나 있다(제품 코드는 고치지 않았다).
+
+- `window_basic_draft_agent.rs` 69·74·202행: 거절 경로 세 곳이 `self.preview.borrow()`를 쥔 채 `set_notice`를 부른다. 69행과 202행은 `match` 조건식의 임시값이 갈래 끝까지 살아 있고, 74행은 같은 블록의 `preview` 바인딩이 살아 있다. `set_notice`는 `try_borrow_mut`이 실패하면 아무것도 하지 않는다(`window.rs` 1273행). 그래서 "빈 본문 문단의 처음에 캐럿을 놓으세요" 같은 거절 안내가 조용히 사라지고, 사용자는 아무 표시도 보지 못한다. 고치는 방법은 결과를 먼저 변수에 묶은 뒤 `match`하고, 블록을 닫은 다음 안내하는 것이다. 이 경로를 지나는 시험은 아직 없다.

@@ -339,3 +339,45 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 - 고침 `c7c12ca0a`: 같은 파일의 Ctrl+P처럼 Alt+P도 반복으로 보낸다. 연속키 취소는 그대로 확인하고, 파일 단축키 경로는 반복을 받아 넘기지 않는다.
 - `9dd1f9c7b`: 이 파일의 시험 4개(제외 표시된 1개 포함)에 공용 `ModalWatchdog`를 넣었다. 답 없는 창은 20초 뒤 닫히고 시험이 실패한다.
 - 빌드·시험은 돌리지 않았다.
+
+## 교차 검토 2 — nr18-state의 12-02 0시 이후 커밋 (통합 `8d35ffcbf`)
+
+통합 `8d35ffcbf`를 빨리 감기로 합친 뒤 읽기만 했다. nr18-state(`claude/nr18-state-c7e606`)의 0시 이후 자기 커밋은 코드 4개다. 여기에 요청받은 G035 창 시험 2개(`116687b6b`, 12-01 23:36)를 더해 6건을 봤다. 기록 커밋(`c16d91784`·`af25fa77e`·`d5925329a`)은 제외했다.
+
+결과: 6건 검토, 시험 수정 0건, 제품 결함 의심 0건. 빌드·시험은 돌리지 않았다.
+
+| 커밋 | 대상 | 판정 |
+| --- | --- | --- |
+| `45be125b6` | A021 상속 머리말 거절 확인 | 컴파일·통과 예상. 공급자 갈래가 `menu(owner, ModelCreateHeader/Footer)`(1865·1866)로 바뀌었다. 로컬 확인(`window_model_requests.rs`)이 `confirm_model_request`보다 먼저 돈다. 그래서 상속 이야기는 대화상자 없이 거절된다. |
+| `40ec9b2bf` | `a021_agent_window_menu_declines_then_approves_and_undoes_one_creation_both_formats` | 컴파일·통과 예상. 데스크톱 닫힘은 값을 잡지 않고, `ModalWatchdog`가 있다. 검토는 `await_story_provider`로 끝을 기다린다. 끝에 `fail_on_modal_hook_failure`가 있다. |
+| `edc096f22` | R14 `r14_legacy_model_keys_menu_previews_cancels_and_imports_without_replacing`의 구동기 | 컴파일·통과 예상. 상자가 생기면 보이는지와 상관없이 답한다. 시간 제한은 공용 감시기 20초가 맡는다. 지운 `Duration`·`Instant`·`IsWindowVisible`는 다른 곳에서 쓰지 않는다. `IDOK`·`IDCANCEL` 선택도 그대로다. |
+| `f1d8505fe` | `g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_both_formats` | 맞는 고침이다. `restore_history`는 성공할 때마다 `DocumentVersion::next`로 새 수정 번호를 만든다. 그래서 적용 결과는 제안 직전 번호 + 1이다. 예전 비교값 `version.revision + 1`은 되돌리기·다시 실행 네 번 전의 번호였다. |
+| `116687b6b` | `g035_agent_pending_apply_is_refused_after_a_restored_draft_replaces_the_tab` | 컴파일·통과 예상. 아래 참고. |
+| `116687b6b` | `g035_agent_applied_edit_returns_from_its_draft_unsaved_and_without_history` | 컴파일·통과 예상. 아래 참고. |
+
+G035에서 확인한 것:
+
+- 이름과 서명이 모두 있다.
+  - 래퍼: `rhwp_wrap::new_document`, `DocumentEdit::ReplaceText`, `insert_section_break`, `encode`.
+  - 공개 API: `DraftSnapshot::capture(&Jueony, DocumentVersion, DocumentFormat)`, `with_metadata`, `metadata() -> Option<&_>`, `DraftRecoveryMetadata`의 네 필드(`lib.rs`에서 공개).
+  - 파사드: `paragraph -> Result<&str>`, `direct_page_header_footer(_, u32, _) -> Result<Option<_>>`, `header_footer_text -> Result<&str>`(`Ok("")` 비교가 맞다), `HeaderFooterAddress.anchor.section`.
+  - 미리보기: `restore_untitled`, `header_footer_for_edit -> Result<Option<(_, _, String)>>`, `recovery_snapshot`, `has_unsaved_changes`, `return_from_story(TextPosition)`.
+  - 창: `navigate_document_page`·`open_document_path`·`sync_active_tsf`가 `pub(super)`라 `window` 아래 시험에서 닿는다.
+- 가져오기도 모두 닿는다. `SetTimer`·`KillTimer`·`MSG`·`DispatchMessageW`·`ShowWindow`·`SW_SHOW`·`SetActiveWindow`·`SetFocus`·`PageDirection`은 `window.rs`에서 온다. `PeekMessageW`·`PM_REMOVE`·`Instant`·`Duration`·`ReplaceText`·`TextRange`·`DocumentFormat`은 `window_model_agent_test.rs`에서 온다. `REVIEW_ACTION`·`drive_tool_review`·`menu`는 모델 루프백 기능 없이도 있다. 그래서 `g035_restore` 모듈에 기능 조건이 없어도 된다.
+- Win32 안전성:
+  - 데스크톱 닫힘은 아무것도 잡지 않는다(`FORMATS`·`AT`는 상수).
+  - 창마다 `ModalWatchdog`가 있다.
+  - 메뉴 1669(`AgentCreateHeader`)는 검토 창을 타이머 127로 답한다. A021 로컬 경로와 같다.
+  - `Undo`는 `run_edit_key` → `restore_history(false)`로 간다. 이력이 없으면 미리보기 알림만 남기고 모달을 띄우지 않는다.
+  - 대기 중인 적용(`apply_queued_agent_review`)이 낡았을 때는 A021의 "stale" 경우와 같은 알림 경로로 끝난다.
+  - 메뉴를 부를 때 미리보기 빌림을 쥐고 있지 않다.
+- 버전: 복원(`DraftSnapshot::restore`)은 바이트를 새 문서로 연다. 문서 ID가 달라지므로 승인해 둔 적용은 낡은 것으로 거절된다. 이력이 없는 되돌리기는 버전을 바꾸지 않으므로 `is_current_version(version)`이 맞다.
+- 창을 닫을 때: 두 시험 모두 닫기 전에 `save_new_file`로 사본을 저장해 깨끗한 상태로 만든다. 그래서 저장 여부를 묻지 않는다.
+- 메뉴 ID: 1865·1866·1669는 열거형 안에서 겹치지 않는다(열거형 전체에 같은 값 없음).
+
+읽기만으로 정할 수 없어 첫 실행에서 볼 것(시험 오류는 아님):
+
+- G035 첫 시험의 두 번째 형식에서, 활성 탭의 미리보기는 탭 계층을 거치지 않고 `restore_untitled`로 바뀌어 있다. 이 상태로 `open_document_path`를 부른다. 시험은 그 전에 `restored.hwp`로 저장해 둔다. 그래도 탭 계층이 자기 경로 기록(`pending.hwp`)과 견준다면 확인 창이 뜰 수 있다. 그때는 감시기가 20초 뒤 닫고 실패로 끝난다(멈추지 않음).
+- G035 두 번째 시험의 `header_footer_for_edit`는 화면에 보이는 쪽을 읽는다. 적용 뒤에도 2쪽(인덱스 1)이 보인다는 전제다.
+- G035 초안은 HWP 0구역 0문단의 바이트 0에 "복구 "를 넣는다. 이 문단에는 구역 정의 제어가 있다. 저장한 본문이 "복구 "로 시작한다는 단언은 `paragraph()`가 제어 문자를 뺀다는 성질에 기댄다.
+- G068: 되돌린 뒤 `page() == Some(&page)`는 쪽 내용끼리 비교한다(`DocumentPage`에는 버전이 없음). 다시 그린 쪽이 처음과 같다는 전제다.

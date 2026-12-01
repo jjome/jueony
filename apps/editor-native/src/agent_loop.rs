@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::{
     TextRange,
     agent_context::{
-        AgentAction, AgentContextBuilder, AgentInstruction, BudgetLeft, EditScope, RunLimits, StoryLabel,
+        AgentAction, AgentContextBuilder, AgentInstruction, AppliedStructure, BudgetLeft, EditScope, RunLimits, StoryLabel,
         TurnObservation, decode_action,
     },
     agent_ports::{AgentModelPort, AppliedEdit, DocumentEditFacade, DocumentReadFacade, EditResolution, ProposedEdit},
@@ -377,10 +377,21 @@ impl AgentLoop {
         // Receipts for other ranges, or in another order, cannot confirm this run's proposal.
         let verified = !applied.is_empty() && applied.iter().all(AppliedEdit::verified)
             && applied.iter().map(|edit| &edit.range).eq(self.proposed.iter());
+        // N029: a several-range commit reports each approved range by slot, never by its text.
+        let mut structures: Vec<AppliedStructure> = if verified && applied.len() > 1 {
+            applied.iter().filter_map(|edit| Some(AppliedStructure {
+                slot: self.ranges.iter().position(|range| *range == edit.range)?,
+                paragraph: edit.range.paragraph, changed: edit.before != edit.approved, verified: edit.verified(),
+            })).collect()
+        } else {
+            Vec::new()
+        };
+        structures.sort_by_key(|structure| structure.slot);
         self.observation = TurnObservation::Applied {
             verified,
             characters_before: applied.iter().map(|edit| edit.before.characters).sum(),
             characters_after: applied.iter().map(|edit| edit.approved.characters).sum(),
+            structures,
         };
         self.committed = applied;
         if !verified {

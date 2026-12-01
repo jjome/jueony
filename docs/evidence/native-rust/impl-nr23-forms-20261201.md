@@ -166,3 +166,16 @@
 | N040 | `41729ebcf` | `business_template::tests::n040_approval_block_table_form_fills_and_saves_in_both_formats`, `n040_narrative_suggestion_request_carries_only_blank_names_and_the_memo`, `n040_filled_form_and_attachments_travel_in_a_verified_review_bundle_and_archive` | 결재란(기안·검토·결재) 표 양식의 기본값 채우기·검토·사본, 서술형 제안 요청에 항목 이름과 메모만 담기와 응답 검사, 채운 사본·붙임의 검토 묶음 저장·검증·열기·해시 보관 |
 
 N040 가운데 실제 기관 양식이 있어야 하는 것: 기관이 배포한 공문·결재 양식 원본과 사용 조건, 그 양식의 실제 항목·서식으로 한 등록·채우기·검토, 기관 전자결재 연동과 공식 보존소 제출, 한글 2024 비교. 위 결재란 시험은 이 저장소에서 만든 연습용 양식이다.
+
+## 4차 · G089 기본 초안의 AI Agent 연결
+
+2026-12-01 · 통합 브랜치 `963dd78f1`을 합친 뒤 구현했다(커밋 `331a432aa`). 빌드·시험은 실행하지 않았다.
+
+**AI → OpenAI 공문·계획·결과 보고 기본 초안 채우기…**(메뉴 ID 2310)는 표가 없는 빈 본문 문단의 처음에 캐럿이 있을 때만 시작한다. 초안 종류는 사용자가 고르고, 전송 확인 창에서 사실을 직접 입력·검토한다. 모델에는 초안 종류·항목 이름·그 사실만 보내며 문서 본문·파일·업무 이름은 보내지 않는다. 모델은 `fill_basic_draft` 엄격 도구 한 번으로 항목 값만 돌려준다. 응답은 항목이 정확히 일치하는 문자열이어야 하고, 필수 항목 비움·줄바꿈·제어·방향 문자·길이 초과·붙임 제목 규칙 위반은 버린다. 같은 형식 사본에 넣고 저장 형식으로 다시 열어 두 문단과 뒤 문단을 확인한 뒤, 추가할 두 문단을 구조 단위(본문 문단 추가)로 승인 창에 보여 준다. 승인 뒤 문서·탭·캐럿·리비전·편집 잠금을 다시 확인하고 한 번의 붙여넣기로 넣어 실행 취소 한 번으로 되돌린다. 넣은 뒤 결과가 다르면 그 편집을 되돌리고 오류를 알린다.
+
+| 구분 | 파일 |
+| --- | --- |
+| 라이브러리(도구 정의·전송 문구·응답 검사·사본 검증·적용) | `business_template_draft_agent.rs` (`business_template::draft_agent`) |
+| 창 흐름 | `window_basic_draft_agent.rs`(`window_agent_loop.rs`의 하위 모듈, 대기 요청 칸·차례 판별·완료 분기 각 1–2줄), `preview_agent_basic_draft.rs`, `document_menu.rs`·`window_menu_dispatch.rs` 각 1–2줄 |
+
+시험(작성만): `tests/g089_agent_basic_draft.rs`의 `g089_agent_tool_payload_and_reply_keep_to_the_draft_fields`, `g089_agent_fills_reviews_and_inserts_one_undoable_draft_in_both_formats`, `g089_agent_refuses_stale_versions_moved_targets_and_failed_turns_in_both_formats`, `g089_agent_accepts_a_plan_from_an_injected_turn_port`(주입한 엄격 도구 포트와 일반 턴 포트), 실행 파일의 `window_basic_draft_agent::tests::g089_agent_review_lists_each_inserted_paragraph_as_a_structure_unit`. 실제 OpenAI 계정 호출과 Win32 메뉴 시험은 하지 않았다. 로컬 모델(127.0.0.1)은 엄격 도구 호출을 지원하지 않아 창 메뉴는 OpenAI만 쓰고, 같은 JSON을 돌려주는 일반 턴 포트는 라이브러리에서 받아들인다.

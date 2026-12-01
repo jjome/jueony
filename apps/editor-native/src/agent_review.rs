@@ -94,6 +94,22 @@ pub(crate) struct SectionBreakTarget {
     pub(crate) page: u32,
     pub(crate) approval: jueony_editor_native::SectionBreakPreview,
     pub(crate) text: AgentReviewText,
+    /// The structure list rows, placed while `text` was written by `section_break_text`.
+    pub(crate) units: Vec<crate::review_structure::StructureUnit>,
+}
+
+/// Writes the approval text of a section break in `body` at the caret and places the new
+/// section where the after pane shows it.
+pub(crate) fn section_break_text(page: u32, at: TextPosition, body: &str) -> Option<crate::review_structure::BuiltReviewText> {
+    use crate::review_structure::{ReviewTextBuilder, StructureKind, StructureUnit};
+    let (left, right) = body.split_at_checked(at.byte)?;
+    let heading = format!("{}쪽 · {}구역", page + 1, at.paragraph.section + 1);
+    let mut text = ReviewTextBuilder::default();
+    text.sides(&format!("{heading}\n{left}"), &format!("{left}\n"))
+        .unit(StructureUnit::insert(StructureKind::Section,
+            &format!("{heading} · 문단 {} · 글자 {} 뒤", at.paragraph.index + 1, left.chars().count()), "[새 구역]"))
+        .sides(right, &format!("[새 구역]\n{right}"));
+    Some(text.finish())
 }
 
 impl SectionBreakTarget {
@@ -103,9 +119,7 @@ impl SectionBreakTarget {
 
     /// The new section that starts at the caret, for the structure list.
     pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
-        use crate::review_structure::{StructureKind, StructureUnit};
-        let location = format!("{}쪽 · {}구역", self.page + 1, self.at.paragraph.section + 1);
-        vec![StructureUnit::insert(StructureKind::Section, &location, "새 구역")]
+        self.units.clone()
     }
 }
 

@@ -310,14 +310,7 @@ impl ModelSession {
             if tab != original_tab || !preview.check_agent_solid_background(&target) {
                 return Err("확인한 단색 배경 구역이나 문서가 바뀌었습니다.".into());
             }
-            let change = target.review();
-            let describe = |color: Option<[u8; 3]>| color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
-                .unwrap_or_else(|| "배경 없음".into());
-            let comparison = AgentReviewText {
-                before: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.before)),
-                after: format!("구역 {} · 단색 배경 {}", change.section + 1, describe(change.after)),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::SolidBackground(original_tab, target), comparison))
         })
     }
@@ -330,21 +323,7 @@ impl ModelSession {
             if tab != original_tab || !preview.check_agent_master_line(&target) {
                 return Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into());
             }
-            let (page, anchor) = target.scope();
-            let (before, after) = target.comparison();
-            let scope = format!(
-                "{}구역 바탕쪽 · 기준 {}쪽 · 본문 {}문단",
-                anchor.section + 1, page + 1, anchor.index + 1,
-            );
-            let describe = |text: Option<&str>| match text {
-                Some(text) => format!("{scope}\n바탕쪽 문구 1개\n{text}"),
-                None => format!("{scope}\n바탕쪽 문구 없음"),
-            };
-            let comparison = AgentReviewText {
-                before: describe(before),
-                after: describe(after),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::MasterLine(original_tab, target), comparison))
         })
     }
@@ -381,24 +360,7 @@ impl ModelSession {
             if tab != original_tab || preview.check_header_footer_alignment_review(&target).is_err() {
                 return Err("확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.".into());
             }
-            use jueony_editor_native::{HeaderFooterKind, ParagraphAlignment};
-            let (section, kind) = target.scope();
-            let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-            let label = |alignment| match alignment {
-                ParagraphAlignment::Justify => "양쪽 정렬",
-                ParagraphAlignment::Left => "왼쪽 정렬",
-                ParagraphAlignment::Right => "오른쪽 정렬",
-                ParagraphAlignment::Center => "가운데 정렬",
-                ParagraphAlignment::Distribute => "배분 정렬",
-                ParagraphAlignment::Split => "나눔 정렬",
-            };
-            let section = section + 1;
-            let (before, after) = target.comparison();
-            let comparison = AgentReviewText {
-                before: format!("구역 {section} · 전체 쪽 {kind} · {}", label(before)),
-                after: format!("구역 {section} · 전체 쪽 {kind} · {}", label(after)),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::HeaderFooterAlignment(original_tab, target), comparison))
         })
     }
@@ -503,16 +465,8 @@ impl ModelSession {
         self.stage_internal_review(|| {
             preview.check_header_footer_bold_review(tab, &target)
                 .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
-            let (section, kind) = target.scope();
-            let kind = match kind { jueony_editor_native::HeaderFooterKind::Header => "머리말", jueony_editor_native::HeaderFooterKind::Footer => "꼬리말" };
-            let label = |bold| if bold { "굵게" } else { "보통" };
-            let (before, after) = target.comparison();
-            let scope = format!("구역 {} · 전체 쪽 {kind}", section + 1);
-            Ok((PendingDocumentEdit::HeaderFooterBold(target), AgentReviewText {
-                before: format!("{scope} · {}", label(before)),
-                after: format!("{scope} · {}", label(after)),
-                changed: 1,
-            }))
+            let comparison = target.review_text();
+            Ok((PendingDocumentEdit::HeaderFooterBold(target), comparison))
         })
     }
 
@@ -645,15 +599,7 @@ impl ModelSession {
         self.stage_internal_review(|| {
             preview.check_header_footer_text_review(tab, &target)
                 .map_err(|_| "확인한 머리말·꼬리말 위치나 문서가 바뀌었습니다.")?;
-            let (section, kind) = target.scope();
-            let kind = match kind { jueony_editor_native::HeaderFooterKind::Header => "머리말", jueony_editor_native::HeaderFooterKind::Footer => "꼬리말" };
-            let (before, after) = target.comparison();
-            let scope = format!("구역 {} · 전체 쪽 {kind}", section + 1);
-            let comparison = AgentReviewText {
-                before: format!("{scope}\n{before}"),
-                after: format!("{scope}\n{after}"),
-                changed: 1,
-            };
+            let comparison = target.review_text();
             Ok((PendingDocumentEdit::HeaderFooterText(target), comparison))
         })
     }

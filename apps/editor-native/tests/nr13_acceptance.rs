@@ -125,8 +125,12 @@ fn a027_empty_section_removal_reopens_keeps_the_previous_png_and_undoes_in_both_
     for format in FORMATS {
         let mut editor = open();
         // 세 구역: "앞"+PNG | 빈 구역 | "뒤". 가운데 빈 구역을 지운다.
+        // 빈 구역은 기본 문단·글자 모양이어야 하므로 기존 시험처럼 붙여넣기 대신 바로 입력한다.
         let seed = editor.create_document().unwrap();
-        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), "앞임뒤").unwrap().version;
+        let seed = editor.replace_text(ReplaceText {
+            version: seed, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "앞임뒤",
+        }).unwrap();
         let seed = editor.insert_section_break(seed, at(0, 0, "앞".len())).unwrap().version;
         let seed = editor.insert_section_break(seed, at(1, 0, "임".len())).unwrap().version;
         let seed = editor.replace_text(ReplaceText {

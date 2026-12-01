@@ -252,3 +252,4 @@
 - 구역 PNG 배경(`g088_png_background_recipe_records_replays_and_rolls_back`): 래퍼는 8비트 RGB(색 형식 2) PNG만 받는데, 시험이 쓴 `picture-caption.hwpx`의 그림은 1×1 회색조(색 형식 0)였다. 시험 fixture `apps/editor-native/tests/fixtures/rgb-4x3.png`(4×3 RGB, Windows `System.Drawing`으로 생성)를 쓴다.
 - 캡션 문단(`n038_object_text_recipes_record_and_replay_on_caption_and_text_box_fixtures`): 코드만으로 원인을 고르지 못했다. 시료에서 캡션 문단을 찾지 못한 경우와 검토가 거절된 경우를 구분해 실패 메시지에 적게 했다. 캡션이 먼저 실패해 글상자 경우는 실행되지 않았으므로 글상자도 다음 실행에서 확인해야 한다.
 - 진단: 세 모듈의 시험 도우미가 검토 거절의 `ReplayError` 값과 요청을 모아 "최소 한 형식" 실패 메시지(`refused: …`)에 붙이고 stderr에도 쓴다.
+- Win32 매크로 시험 `preview::tests::nr23_win32_cell_modal_cancel_approve_and_single_undo`(하위 프로세스, 종료 코드 101): 하위 출력이 길어 로그에서 잘렸다. `5e5e287fd`에서 상위 실패 메시지가 하위 프로세스의 `panicked at` 줄부터 16줄을 먼저, 이어서 stderr·stdout 끝 40줄씩을 보이게 했다. 이 시험은 업무 반복 치환 목록의 셀·구역·배경·양식 복사 명령(619–622 등)과 확인 대화상자를 쓰며, 이 세션이 바꾼 기능(그림, 사각형 채움, 새 recipe, AI 재생 캐럿, 단추 697)을 지나지 않는다. 코드에서 원인을 찾지 못했으므로 다음 실행의 하위 panic 줄로 판단한다.

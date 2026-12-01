@@ -22,6 +22,12 @@ pub(crate) struct RepeatedRowWorkspace(Option<(
 )>);
 
 impl RepeatedRowWorkspace {
+    /// A document outside every workspace, for review tests that run without a window.
+    #[cfg(test)]
+    pub(crate) fn unbound() -> Self {
+        Self(None)
+    }
+
     fn from_store(store: Option<&jueony_editor_native::workspaces::WorkspaceStore>) -> Self {
         Self(store.map(|store| {
             (store.directory().to_owned(), store.state().active_workspace(), store.state().revision())

@@ -13,6 +13,7 @@ use super::*;
 use crate::agent_review::agent_empty_row_delete::RowDeletion;
 use crate::agent_review::agent_simple_row::RowInsertion;
 use crate::document_tabs::DocumentTabId;
+use crate::window::window_agent_review::RepeatedRowWorkspace;
 use jueony_editor_native::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
     OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictTool, StrictToolPort,
@@ -303,4 +304,83 @@ fn n007_agent_rows_and_columns_beside_a_merged_title_are_reviewed_on_a_copy_and_
         assert_eq!(preview.version, original, "{format:?}: four undos");
         assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
     }
+}
+
+#[test]
+fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied_once() {
+    check_slot_tool(OpenAiResponses::STORED_SUM_PROMPT, "refresh_stored_sum",
+        |provider, request, key, cancellation, timeout| provider.generate_stored_sum(request, key, cancellation, timeout));
+
+    // A stored SUM in B1 over A1:A2, built as the stored formula refresh test builds it.
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let inserted = author.insert_table(blank, TextPosition { paragraph: HOST, byte: 0 }, 3, 3).unwrap();
+    let table = (0..3).find_map(|index| {
+        author.tables(inserted, Paragraph { section: 0, index }).ok()?.first().copied()
+    }).unwrap();
+    let mut version = write_cells(&mut author, inserted, table, &[(0, 0, "2"), (1, 0, "4"), (2, 2, "이웃")]);
+    version = author.fill_table_formulas(version, jueony_editor_native::TableFormulaFill {
+        first: CellParagraph { table, row: 0, column: 1, paragraph: 0 }, through: (0, 1), template: "=SUM(A1:A2)",
+        precision: jueony_editor_native::TablePrecision::TwoDecimals, group_thousands: false,
+    }).unwrap();
+    // Stored formulas are refreshed in place in HWPX. A2 changes after the file is opened, so the
+    // stored value is out of date.
+    let (mut preview, _scratch, table) = open_saved(&author, version, DocumentFormat::Hwpx, table);
+    let formula = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    let parts = |preview: &Preview| preview.editor.stored_formula_parts(preview.version, formula)
+        .map(|(expression, format, value)| (expression.to_owned(), format.to_owned(), value.to_owned()));
+    let expect = |expression: &str, format: &str, value: &str| Some((expression.to_owned(), format.to_owned(), value.to_owned()));
+    assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
+    let receipt = preview.editor.replace_cell_text(ReplaceCellText {
+        version: preview.version,
+        range: CellTextRange { paragraph: CellParagraph { row: 1, column: 0, ..formula }, bytes: 0..1 }, replacement: "40",
+    }).unwrap();
+    preview.apply_edit(Ok(EditReceipt { version: receipt.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+    let original = preview.version;
+    assert_eq!(original, receipt.version);
+
+    // The refresh is captured from the formula cell and checked on a copy.
+    click(&mut preview, table, 0, 1);
+    let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound())
+        .unwrap_or_else(|error| panic!("refresh capture: {error}"));
+    assert!(!review.structure_units().is_empty(), "refresh structure units");
+    preview.check_agent_stored_sum(Some(TAB), &review).unwrap();
+    assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "refresh");
+    assert_eq!(preview.version.revision, original.revision + 1);
+    assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "42.00"));
+    preview.restore_history(false);
+    assert_eq!(preview.version, original, "one undo");
+
+    // The model proposes a new expression and number format for the same stored formula.
+    click(&mut preview, table, 0, 1);
+    let review = preview.capture_agent_stored_formula_edit(Some(TAB), RepeatedRowWorkspace::unbound())
+        .unwrap_or_else(|error| panic!("edit capture: {error}"));
+    let prompt = review.edit_prompt().unwrap().to_owned();
+    assert!(prompt.starts_with(OpenAiResponses::STORED_FORMULA_EDIT_PROMPT) && prompt.contains("=SUM(A1:A2)"));
+    let (proposal, calls) = strict_request(r#"{"slot":0,"expression":"=AVERAGE(A1:A2)","format":"%.1f"}"#, &prompt,
+        |provider, request, key, cancellation, timeout| provider.generate_stored_formula_edit(request, key, cancellation, timeout));
+    assert_eq!(calls, [("edit_stored_table_formula".to_owned(), prompt.clone())]);
+    let (expression, number_format) = proposal.unwrap();
+    // Only a direct SUM or AVERAGE comes back from the model.
+    let (refused, _) = strict_request(r#"{"slot":0,"expression":"=A1+A2","format":"%.1f"}"#, &prompt,
+        |provider, request, key, cancellation, timeout| provider.generate_stored_formula_edit(request, key, cancellation, timeout));
+    assert_eq!(refused, Err(ModelFailure::InvalidResponse));
+    let review = preview.bind_agent_formula_proposal(review.with_model_proposal(expression, number_format))
+        .unwrap_or_else(|error| panic!("bind the proposal: {error}"));
+    assert!(!review.structure_units().is_empty(), "edit structure units");
+    assert_eq!(preview.version, original, "binding checks the proposal on the document only");
+    assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "edit");
+    assert_eq!(preview.version.revision, original.revision + 1);
+    assert_eq!(parts(&preview), expect("=AVERAGE(A1:A2)", "%.1f", "21.0"));
+    preview.restore_history(false);
+    assert_eq!(preview.version, original, "one undo");
+    assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
+
+    // A change after the capture refuses the approval and keeps the document.
+    click(&mut preview, table, 0, 1);
+    let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound()).unwrap();
+    let changed = change_document(&mut preview, CellParagraph { row: 2, column: 1, ..formula });
+    assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Err(AgentEditError::ChangedContext), "stale refresh");
+    assert_eq!(preview.version, changed);
+    assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
 }

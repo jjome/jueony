@@ -13,6 +13,9 @@ mod window_agent_a003_wire_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_g070_rewrite_test.rs"]
 mod g070_rewrite_window_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_basic_draft_agent_window_test.rs"]
+mod g089_agent_window_test;
 use super::*;
 #[path = "window_agent_story_creation_test.rs"]
 mod story_creation;

@@ -375,3 +375,44 @@ fn a044_solid_page_background_reopens_paints_only_its_section_keeps_the_png_and_
         println!("{format:?}: A044 solid background painted only section 0, reopened, cleared and was undone once");
     }
 }
+
+/// 쪽에 그려진 글자 중 바탕쪽 한 줄과 같은 조각이 있는지 본다.
+fn shows_line(editor: &Jueony, version: DocumentVersion, page: u32, line: &str) -> bool {
+    editor.page_layout(version, page..page + 1).unwrap().pages[0].text.iter().any(|run| run.text == line)
+}
+
+#[test]
+fn a045_master_line_reopens_on_its_section_pages_keeps_the_png_and_undoes_in_both_formats() {
+    let png = png();
+    let line = "바탕쪽 한 줄";
+    for format in FORMATS {
+        let mut editor = open();
+        let seed = two_sections_with_png(&mut editor, &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let before = editor.page_layout(source, 0..2).unwrap();
+        assert_eq!(editor.section_master_line(source, 0), Ok(None), "{format:?}");
+
+        // 거절: 빈 줄, 줄바꿈 같은 제어 문자, 없는 구역.
+        assert_eq!(editor.set_section_master_line(source, 0, Some("")), Err(DocumentError::InvalidRange));
+        assert_eq!(editor.set_section_master_line(source, 0, Some("두\n줄")), Err(DocumentError::InvalidRange));
+        assert!(editor.set_section_master_line(source, 9, Some(line)).is_err(), "{format:?}");
+        unchanged(&editor, source, format, &baseline);
+
+        let set = editor.set_section_master_line(source, 0, Some(line)).unwrap();
+        assert_eq!(set.revision, source.revision + 1, "{format:?}: one edit");
+        let (reopened, saved) = save_and_reopen(&mut editor, set, format);
+        assert_eq!(editor.section_master_line(reopened, 0), Ok(Some(line.to_owned())), "{format:?}");
+        assert_eq!(editor.section_master_line(reopened, 1), Ok(None), "{format:?}: only the chosen section gets the master");
+        assert!(shows_line(&editor, reopened, 0, line), "{format:?}: the master line is drawn on the section's page");
+        assert!(!shows_line(&editor, reopened, 1, line), "{format:?}");
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}");
+        assert_eq!(after.pages[1].text, before.pages[1].text, "{format:?}: the other section's page is unchanged");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the master page and reopen");
+
+        let undone = undo_redo_round_trip(&mut editor, set, format, &baseline, &saved);
+        assert_eq!(editor.section_master_line(undone, 0), Ok(None));
+        assert!(!shows_line(&editor, undone, 0, line));
+        println!("{format:?}: A045 master line was set on section 0 only, reopened and was undone once");
+    }
+}

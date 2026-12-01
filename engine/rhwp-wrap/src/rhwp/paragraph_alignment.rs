@@ -1105,6 +1105,10 @@ impl EngineDocument {
                 (HWPTAG_FORBIDDEN_CHAR, 1, data) => data == [0; 16],
                 (HWPTAG_LAYOUT_COMPATIBILITY, 1, data) => data == [0; 20],
                 (HWPTAG_DOC_DATA, 0, data) => data == DEFAULT_LINK_OPTIONS,
+                // N013: every document the engine creates starts from its blank
+                // template, whose track-change payload is not zeroed. A never-saved
+                // document and one saved straight to HWP carry those exact bytes.
+                (HWPTAG_TRACKCHANGE, 1, data) if blank_template_track_change().as_deref() == Some(data) => true,
                 (HWPTAG_TRACKCHANGE, 1, [56, 0, 0, 0, tail @ ..]) => {
                     tail.len() == 1028 && tail.iter().all(|&byte| byte == 0)
                 }
@@ -2302,6 +2306,22 @@ fn normalized_style_name(name: &str) -> Result<String, EditDocumentError> {
     Ok(name.to_owned())
 }
 
+/// The track-change record of the engine's blank template (`saved/blank2010.hwp`).
+/// Hangul saved that template with 1028 non-zeroed bytes after the leading 56, so
+/// the exact payload is known content, the same in every document the engine
+/// creates; any other non-zero payload stays opaque.
+fn blank_template_track_change() -> &'static Option<Vec<u8>> {
+    use ::rhwp::parser::tags::HWPTAG_TRACKCHANGE;
+    static RECORD: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    RECORD.get_or_init(|| {
+        let blank = crate::new_document(crate::NewDocument::default()).ok()?;
+        let records = &blank.inner.core.document().doc_info.extra_records;
+        let payload = records.iter().find(|record| record.tag_id == HWPTAG_TRACKCHANGE && record.level == 1)
+            .map(|record| record.data.clone());
+        payload
+    })
+}
+
 fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
     usize::from(style.para_shape_id) < resources.para_shapes.len()
         && usize::from(style.char_shape_id) < resources.char_shapes.len()
@@ -3216,6 +3236,14 @@ mod tests {
         let user = seed.create_paragraph_style(0, "사용자 G038").unwrap();
         let legacy = seed.encode(DocumentFormat::Hwp).unwrap();
         let mut legacy = open_document(&legacy).unwrap();
+        // The blank template's own track-change payload is known content (N013,
+        // `n013_new_documents_keep_a_known_track_change_record`). Any other
+        // payload keeps DocInfo opaque, and the move is refused.
+        let records = &mut legacy.inner.core.document_mut().doc_info.extra_records;
+        let track = records.iter_mut()
+            .find(|record| record.tag_id == ::rhwp::parser::tags::HWPTAG_TRACKCHANGE)
+            .expect("the template track-change record");
+        track.data[8] ^= 0xff;
         assert_eq!(legacy.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
 
         let plain = seed.encode(DocumentFormat::Hwpx).unwrap();

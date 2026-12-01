@@ -380,6 +380,69 @@ mod tests {
         }
     }
 
+    /// Shows page `page` (zero-based) and selects the first nested cell painted there.
+    fn open_selected_on(path: std::path::PathBuf, page: u32) -> Preview {
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(path).unwrap();
+        for _ in 0..page {
+            assert!(preview.browse_page(crate::page::PageDirection::Next).unwrap());
+        }
+        assert_eq!(preview.page().unwrap().index, page);
+        let rect = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+        assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
+        preview
+    }
+
+    #[test]
+    fn n006_agent_caption_lifecycle_on_a_table_after_two_pages_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_captionless_nested_table_after_two_pages()).unwrap();
+        let scope = agent_scope();
+        let caption = "Nested note";
+        for direction in [NestedVerticalCaption::Bottom, NestedVerticalCaption::Top] {
+            for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+                let input = folder.path().join(format!("{direction:?}-third.{ext}"));
+                let bytes = reader.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                let mut preview = open_selected_on(input.clone(), 2);
+                let pages = preview.editor.page_layout(preview.version, 0..1).unwrap().total_pages;
+                assert_eq!(pages, 3, "{format:?}: the table must start on the third page");
+                let earlier = preview.editor.page_layout(preview.version, 0..2).unwrap().pages;
+                let before = preview.editor.page_layout(preview.version, 2..3).unwrap();
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} third-page creation target: {error:?}"));
+                assert_eq!(target.page, 2);
+                let address = target.address.clone();
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(caption.into()))
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} third-page creation copy: {error:?}"));
+                assert!(review.comparison().after.starts_with("3쪽"), "{}", review.comparison().after);
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let created = folder.path().join(format!("{direction:?}-third-created.{ext}"));
+                preview.save_new_file(created.clone()).unwrap();
+                let reopened = reader.open_file(created.clone()).unwrap();
+                assert_eq!(reader.inspect_nested_vertical_caption_removal(reopened, 2, &address, direction).as_deref(), Ok(caption));
+                assert_eq!(reader.page_layout(reopened, 0..2).unwrap().pages, earlier, "{direction:?}/{format:?}: earlier pages");
+                let after = reader.page_layout(reopened, 2..3).unwrap();
+                assert_eq!(after.total_pages, 3, "{direction:?}/{format:?}");
+                assert!(only_caption_differs(&before.pages[0], &after.pages[0], caption), "{direction:?}/{format:?}");
+
+                let mut preview = open_selected_on(created, 2);
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, false)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} third-page removal target: {error:?}"));
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let removed = folder.path().join(format!("{direction:?}-third-removed.{ext}"));
+                preview.save_new_file(removed.clone()).unwrap();
+                let reopened = reader.open_file(removed).unwrap();
+                assert!(reader.inspect_nested_vertical_caption_removal(reopened, 2, &address, direction).is_err());
+                assert_eq!(reader.page_layout(reopened, 0..2).unwrap().pages, earlier,
+                    "{direction:?}/{format:?}: earlier pages after removal");
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            }
+        }
+    }
+
     /// Selects the painted "왼쪽" furthest to the right: the cell of the copy two tables deep.
     fn open_deep_selected(path: std::path::PathBuf) -> Preview {
         let mut preview = Preview::new().unwrap();

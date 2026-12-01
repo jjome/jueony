@@ -1054,7 +1054,8 @@ impl WindowState {
                     let tab = self.active_document_tab();
                     let (target, file, format, before) = {
                         let preview = self.preview.borrow();
-                        let target = preview.capture_nested_table_read(workspace, thread)
+                        // A table nested two or more levels deep is bound through its owner chain.
+                        let target = preview.capture_nested_caption_target(workspace, thread)
                             .map_err(|_| "캡션이 있는 중첩 표의 셀을 선택하세요.")?;
                         use jueony_editor_native::{NestedCaptionDirection::Vertical, NestedVerticalCaption::{Bottom, Top}};
                         let before = if bottom {

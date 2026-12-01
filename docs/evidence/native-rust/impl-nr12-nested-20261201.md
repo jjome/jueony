@@ -494,3 +494,18 @@ rhwp-wrap `rhwp::table_spans::tests`:
 
 - 다시 실행하면 실패 시 표준 오류에 `[rhwp-wrap N006]`·`[rhwp-wrap N004]` 줄과 `merged primary proposal … dry run … failed` 줄이 나온다. 남는 실패가 있으면 그 줄을 전해 주기 바란다.
 - 코어(z 220·221 패치) 안의 세부 거절은 메시지가 한 종류라, 위 줄이 `creation in the engine`이면 코어 배치 증명 단계에서 난 것이다. 그때는 코어 패치에 단계별 메시지를 넣는 엔진 작업으로 이어 가겠다.
+
+## 5차 (통합 `29d344a0d` 위: 남은 코드 항목)
+
+빌드·시험은 실행하지 않았다. HWP 중첩 분할 간격 항목은 프로브 실행을 기다리므로 건너뛰었다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `7deeeb42a` | 깊이 2 이상 캡션 끝 편집의 매크로 기록·재생. 래퍼 증거(`nested_top_caption_evidence`, `nested_bottom_caption_evidence`)가 소유 사슬 전체를 쓴다. 아래쪽 증거는 수준마다 소유 셀이 정확히 하나여야 한다. 앱 위쪽 다이제스트는 깊이 1에서 기존 바이트(`jueony/nested-top-caption/1`)를 그대로 쓰고, 더 깊으면 길이를 앞세운 사슬을 `…/2` 꼬리표로 쓴다. 아래쪽 다이제스트는 원래 길이를 앞세운 형식이라 그대로다. 기존 기록은 그대로 재생된다. 매크로 메뉴 대상은 `capture_nested_caption_target`으로 바꿨다. 시료 `isolated_two_level_nested_caption(side, text)`(사본에 캡션을 직접 둠)와 시험 `tests/deep_nested_caption_recording.rs`를 더했다. |
+| `0dc7900c3` | 창 수준 시험 `native_n006_changes_bottom_caption_end_two_tables_deep`·`native_n006_replaces_top_caption_two_tables_deep`(`native-isolated-desktop-tests`). 메뉴 1834·1826을 깊은 캡션에 보내 거절·승인·저장·재열기·Undo를 확인한다. 승인 창에 "중첩 깊이 2"와 "2단계 중첩 표"가 있어야 한다. |
+| `b241d0066` | 표가 셋째 쪽에서 시작하는 시료 `isolated_captionless_nested_table_after_two_pages`(첫 문단에 구역·단 정의, 둘째·셋째 문단에 쪽 나눔). 시험 `n006_agent_caption_lifecycle_on_a_table_after_two_pages_in_both_formats`가 셋째 쪽에서 AI 캡션 추가·삭제를 하고 앞 두 쪽이 그대로인지 본다. |
+
+**남은 것**
+
+- HWP 중첩 분할 간격 보존 확장: 프로브 결과 대기.
+- 한글 2024 비교: 외부 환경 필요.

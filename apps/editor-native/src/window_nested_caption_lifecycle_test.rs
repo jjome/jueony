@@ -1,4 +1,5 @@
-//! N006: local menus 1937/1933 (and 1932/1843) add and delete a nested table caption on one table.
+//! N006: local menus 1937/1933 (and 1932/1843) add and delete a nested table caption on one table,
+//! and 1834/1826 change the text of a caption two tables deep.
 
 use super::*;
 use super::tests::WORKSPACE;
@@ -243,6 +244,181 @@ fn exercise(direction: NestedVerticalCaption, deep: bool) {
         assert_eq!(std::fs::read(&created).unwrap(), created_bytes);
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         println!("N006 {direction:?}/{ext}: create, cancel, save, reopen, delete and undo verified");
+    }
+
+    let hwnd = window.hwnd;
+    drop(window);
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, MSG, PM_NOREMOVE, PeekMessageW, WM_QUIT};
+    assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+    let mut quit = MSG::default();
+    assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_NOREMOVE) }.as_bool());
+    WORKSPACE.take();
+}
+
+unsafe extern "system" fn drive_text(owner: HWND, _: u32, _: usize, _: u32) {
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
+    let mut title = [0; 64];
+    let length = unsafe { GetWindowTextW(dialog, &mut title) };
+    let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
+    let button = match title.as_str() {
+        "중첩 표 위쪽 캡션 바꾸기" | "중첩 표 아래쪽 캡션 바꾸기" => {
+            let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return };
+            let text: Vec<_> = INPUT.get().encode_utf16().chain([0]).collect();
+            if unsafe { SetWindowTextW(edit, PCWSTR(text.as_ptr())) }.is_err() { return; }
+            INPUT_SHOWN.set(true);
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+            return;
+        }
+        "중첩 표 캡션 편집 승인" => {
+            let mut child = None;
+            while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                let mut text = [0; 1024];
+                let size = unsafe { GetWindowTextW(item, &mut text) };
+                let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
+                // The confirmation names the depth and every owner cell of the deep table.
+                if text.contains("중첩 깊이 2") && text.contains("2단계 중첩 표") && text.contains(EXPECTED.get()) {
+                    CONFIRMED.set(true);
+                }
+                child = Some(item);
+            }
+            if APPROVE.get() { IDOK } else { IDCANCEL }
+        }
+        _ => return,
+    };
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+#[test]
+fn native_n006_changes_bottom_caption_end_two_tables_deep() {
+    on_worker_desktop("native_n006_changes_bottom_caption_end_two_tables_deep", || {
+        exercise_text(NestedVerticalCaption::Bottom);
+    });
+}
+
+#[test]
+fn native_n006_replaces_top_caption_two_tables_deep() {
+    on_worker_desktop("native_n006_replaces_top_caption_two_tables_deep", || {
+        exercise_text(NestedVerticalCaption::Top);
+    });
+}
+
+/// Menus 1834 and 1826 on a caption stored on the copy two tables deep: the lower caption gains
+/// an end letter, and the upper one is replaced by the same letters in another order.
+fn exercise_text(direction: NestedVerticalCaption) {
+    mod fixture {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
+    }
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use crate::window::MenuCommand;
+    use jueony_editor_native::DocumentFormat;
+
+    const SOURCE: &str = "Nested proof";
+    let (label, command, side, replacement, expected) = match direction {
+        NestedVerticalCaption::Bottom => ("아래쪽", MenuCommand::ReplaceNestedBottomCaption, "BOTTOM",
+            "Nested proofx", "새 캡션: Nested proofx"),
+        NestedVerticalCaption::Top => ("위쪽", MenuCommand::ReplaceNestedTopCaption, "TOP",
+            "Nested porof", "새 캡션: Nested porof"),
+    };
+    assert_eq!((MenuCommand::ReplaceNestedTopCaption as u32, MenuCommand::ReplaceNestedBottomCaption as u32), (1826, 1834));
+
+    let temp = tempfile::tempdir().unwrap();
+    let profile = ProfileDirectory::from_local_app_data(temp.path(), ProfileArea::ViewPreferences).unwrap();
+    let work = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+    let sources = temp.path().join("sources");
+    std::fs::create_dir(&sources).unwrap();
+    let mut store = WorkspaceStore::open(&work).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
+    let owner = store.state().active_workspace().unwrap();
+    store.set_work_root(owner, Some(&sources)).unwrap();
+    WORKSPACE.set(Some(work.clone()));
+    let mut reader = jueony_editor_native::open();
+    let window = Window::create().unwrap();
+    window.state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+    window.draw_initial_frame().unwrap();
+
+    // Clicks the painted "왼쪽" furthest to the right: the cell of the copy two tables deep.
+    let select = || {
+        let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
+        let point = {
+            let preview = window.state.preview.borrow();
+            let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
+                .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
+            let view = window.state.view.get().page(width, height, preview.sheet());
+            let pixels = f64::from(dpi(window.hwnd)) / 96.0;
+            let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
+            let y = (f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * pixels;
+            LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
+        };
+        unsafe {
+            SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+            SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+        }
+    };
+    let stamp = || window.state.preview.borrow().page_with_version().unwrap().0;
+    let notice = || window.state.preview.borrow().notice().map(str::to_owned);
+    let run = |input: &'static str, approve: bool| {
+        INPUT.set(input);
+        APPROVE.set(approve);
+        EXPECTED.set(expected);
+        INPUT_SHOWN.set(false);
+        CONFIRMED.set(false);
+        window.state.set_notice(window.hwnd, "이전 작업 안내");
+        unsafe {
+            assert_ne!(SetTimer(Some(window.hwnd), 6402, 15, Some(drive_text)), 0);
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+            let _ = KillTimer(Some(window.hwnd), 6402);
+        }
+        (INPUT_SHOWN.get(), CONFIRMED.get())
+    };
+    let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+
+    let seed = reader.open_document(&fixture::isolated_two_level_nested_caption(side, SOURCE)).unwrap();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let bytes = reader.encode_document(seed, format).unwrap();
+        let file = sources.join(format!("deep-caption-{direction:?}.{ext}"));
+        std::fs::write(&file, &bytes).unwrap();
+        window.state.open_document_path(window.hwnd, file.clone());
+        select();
+        assert!(window.state.preview.borrow().has_deep_nested_selection(), "{ext}: the click must reach the copy two tables deep");
+        let (workspace, thread) = WORKSPACE.with_borrow(|path| {
+            let session = WorkspaceSession::existing(path.clone()).unwrap().unwrap();
+            let (workspace, thread) = session.active_chat().unwrap();
+            (workspace.id(), thread)
+        });
+        let address = window.state.preview.borrow().capture_nested_caption_target(workspace, thread)
+            .unwrap().selected_address().clone();
+        assert_eq!(address.path.len(), 3, "{ext}");
+        let before = stamp();
+        let read = |reader: &jueony_editor_native::Jueony, version| reader
+            .read_positioned_nested_caption(version, 0, &address, NestedCaptionDirection::Vertical(direction))
+            .map(str::to_owned);
+        let mut verify = |step: &str, caption: &str| {
+            let output = temp.path().join(format!("text-{step}-{direction:?}.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(read(&reader, reopened), Ok(caption.to_owned()), "{step}/{ext}");
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"), "{step}/{ext}");
+        };
+
+        // A declined confirmation leaves no history.
+        assert_eq!(run(replacement, false), (true, true), "{ext}: confirmation");
+        assert_eq!(notice().as_deref(), Some("캡션 바꾸기를 취소했습니다."), "{ext}");
+        assert_eq!(stamp(), before);
+        undo();
+        assert_eq!(stamp(), before, "{ext}: a declined replacement created history");
+
+        // Approval changes only the deep caption, in one revision that one undo reverts.
+        assert_eq!(run(replacement, true), (true, true), "{ext}: approval");
+        assert_eq!(notice().as_deref(), Some(format!("중첩 표 {label} 캡션을 바꿨습니다.").as_str()), "{ext}");
+        assert_eq!(stamp().revision, before.revision + 1);
+        verify("replaced", replacement);
+        undo();
+        assert_eq!(stamp().revision, before.revision + 2);
+        verify("undo-replaced", SOURCE);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        println!("N006 deep {direction:?}/{ext}: decline, approve, save, reopen and undo verified");
     }
 
     let hwnd = window.hwnd;

@@ -950,11 +950,10 @@ impl EngineDocument {
             self.read_nested_top_caption_for_end_edit(page, address)?
         };
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
+        // The owner is the whole chain from the body table, at any depth; depth one keeps one step.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Control::Table(table) = &host.controls[*outer] else { return Err(InvalidRange); };
-        let Control::Table(table) = &table.cells[*cell].paragraphs[*parent].controls[*inner] else { return Err(InvalidRange); };
+        let table = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = table.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         let shapes = super::preservation::character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -967,9 +966,9 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        self.nested_caption_edit_layout(address.anchor, &[ancestor], *inner, text, !hangul, false, Some(&mut runs))?;
+        self.nested_caption_edit_layout(address.anchor, &ancestors, inner, text, !hangul, false, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
-            format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
+            format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors, control: inner },
             text: text.to_owned(), resolved_format, runs: runs.try_into().map_err(|_| UnsupportedContent)?,
             caption_width: caption.width, caption_max_width: caption.max_width,
             caption_spacing: caption.spacing,
@@ -990,12 +989,10 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer, cell, parent), (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: *outer, cell: *cell, paragraph: *parent };
+        // The owner is the whole chain from the body table, at any depth; depth one keeps one step.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Control::Table(outer_table) = &host.controls[*outer] else { return Err(InvalidRange); };
-        let Control::Table(table) = &outer_table.cells[*cell].paragraphs[*parent].controls[*inner]
-            else { return Err(InvalidRange); };
+        let table = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = table.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         let shapes = super::preservation::character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -1009,20 +1006,21 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        let projected = self.nested_caption_edit_layout(address.anchor, &[ancestor], *inner, text, false, true, Some(&mut runs))?;
-        check_caption_clearance(&projected, &[ancestor], true)?;
+        let projected = self.nested_caption_edit_layout(address.anchor, &ancestors, inner, text, false, true, Some(&mut runs))?;
+        check_caption_clearance(&projected, &ancestors, true)?;
         let [run] = runs.as_slice() else { return Err(UnsupportedContent); };
-        let owner = ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner };
-        let mut parent_count = 0;
+        let owner = ProjectedTableOwner { anchor: address.anchor, ancestors: ancestors.clone(), control: inner };
+        // The evidence holds the caption's own cells and one owner cell per level, in paint order.
+        // At depth one that is the parent cell alone, so a recorded digest is unchanged.
+        let mut owner_counts = vec![0_usize; ancestors.len()];
         let mut inner_count = 0;
         let mut cells = Vec::new();
         for cell in projected.1.cells {
             if cell.owner == owner {
                 inner_count += 1;
-            } else if cell.owner.anchor == owner.anchor && cell.owner.ancestors.is_empty()
-                && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell
-            {
-                parent_count += 1;
+            } else if is_owner_chain_cell(&cell, owner.anchor, &ancestors) {
+                // A chain cell's own owner has as many steps as its level.
+                owner_counts[cell.owner.ancestors.len()] += 1;
             } else {
                 continue;
             }
@@ -1036,7 +1034,7 @@ impl EngineDocument {
                 bounds: [x, y, width, height],
             });
         }
-        if parent_count != 1 || inner_count == 0 {
+        if owner_counts.iter().any(|count| *count != 1) || inner_count == 0 {
             return Err(UnsupportedContent);
         }
         Ok(NestedBottomCaptionEvidence {

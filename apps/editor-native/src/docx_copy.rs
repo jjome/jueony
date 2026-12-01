@@ -431,10 +431,14 @@ fn docx_sections(body: roxmltree::Node<'_, '_>, ns: &str) -> usize {
     breaks + 1
 }
 
-/// The width of the copied table: the usual 32,000 HWPUNIT, narrowed to the body width (page
+/// The width of the copied table: the usual 32,000 HWPUNIT, narrowed to fit the body width (page
 /// width less the left, right and gutter margins) of a carried paper that is narrower.
 fn table_width(paper: Option<crate::SectionPageSetup>) -> PageLength {
     const USUAL: u32 = 32_000;
+    // The engine refuses a new table wider than the body area less its outer margins (2 × 283
+    // HWPUNIT, rhwp-wrap `table_creation::distribute_width`). A little more absorbs the rounding
+    // of the body area it measures.
+    const OUTER: u32 = 2 * 283 + 34;
     let Some(setup) = paper else { return PageLength(USUAL) };
     let page = match setup.orientation {
         crate::PageOrientation::Portrait => setup.paper_width.0,
@@ -442,7 +446,7 @@ fn table_width(paper: Option<crate::SectionPageSetup>) -> PageLength {
     };
     let margins = setup.margins;
     let body = page.saturating_sub(margins.left.0).saturating_sub(margins.right.0).saturating_sub(margins.gutter.0);
-    PageLength(USUAL.min(body))
+    PageLength(USUAL.min(body.saturating_sub(OUTER)))
 }
 
 /// G129: the paper of the body's final section (`w:sectPr/w:pgSz`) in 1/7200 inch (twips × 5),

@@ -287,7 +287,24 @@ mod tests {
             let read = DraftRecovery::open(&drafts).unwrap().read(&id).unwrap().unwrap();
             let mut restored = Preview::new().unwrap();
             restored.restore_untitled(&read).unwrap();
-            assert_eq!(restored.page().map(|page| page.index), Some(1), "{format:?}: reopened on the box's page");
+            if restored.page().map(|page| page.index) != Some(1) {
+                // Name the failing stage: where the restored copy paints the box, whether the
+                // draft was taken, and where the anchor paragraph's start caret lies.
+                let boxes: Vec<(u32, Option<usize>)> = (0..restored.page_count().unwrap_or(0)).map(|index| {
+                    let count = super::super::document_page(&restored.editor, restored.version, index).ok()
+                        .map(|page| page.rotated_text_boxes.iter().filter(|item| item.owner == owner).count());
+                    (index, count)
+                }).collect();
+                let anchor_caret = restored.editor.caret_rect(
+                    restored.version, jueony_editor_native::TextPosition { paragraph: owner.anchor, byte: 0 },
+                ).ok().map(|rect| rect.page_index);
+                panic!(
+                    "{format:?}: reopened on page {:?}, not the box's page 1; snapshot {:?}, rotated boxes per page {boxes:?}, \
+                     draft kept {}, text box focus {:?}, anchor start caret on page {anchor_caret:?}",
+                    restored.page().map(|page| page.index), read.format(), restored.draft_text_box.is_some(),
+                    restored.text_box_focus,
+                );
+            }
             let capture = restored.selected_text_box_for_edit().unwrap();
             assert_eq!((capture.owner(), capture.original.as_str()), (owner, edited), "{format:?}");
             assert_eq!(restored.draft_text_box_range(&capture), Some(range), "{format:?}");

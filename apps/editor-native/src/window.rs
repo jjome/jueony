@@ -373,41 +373,15 @@ enum StoryFormat {
 #[path = "window_edit_clipboard.rs"]
 mod window_edit_clipboard;
 
-fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
-    if !control {
-        return None;
-    }
-    match key {
-        key if key == VK_N.0 && !shift => Some(FileCommand::New),
-        key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
-        key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
-        key if key == VK_O.0 => Some(FileCommand::Open),
-        key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
-        key if key == VK_S.0 => Some(FileCommand::Save),
-        key if key == VK_E.0 && shift => Some(FileCommand::ExportPdf),
-        key if key == VK_P.0 && !shift => Some(FileCommand::Print(NUpMode::One)),
-        _ => None,
-    }
-}
+#[path = "window_shortcut_keys.rs"]
+mod window_shortcut_keys;
+use window_shortcut_keys::{body_select_all_shortcut, body_selection_edge_key, cell_view_arrow, character_shortcut, file_shortcut, find_shortcut, model_shortcut, page_break_shortcut, page_shortcut, word_delete_direction, workspace_shortcut};
 
 #[path = "window_find.rs"]
 mod window_find;
 
 #[path = "window_chat_history.rs"]
 mod window_chat_history;
-
-fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode> {
-    if !control || shift {
-        return None;
-    }
-    match key {
-        key if key == VK_F.0 => Some(FindDialogMode::Find),
-        key if key == VK_H.0 || key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F2.0 => {
-            Some(FindDialogMode::Replace)
-        }
-        _ => None,
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ModelCommand {
@@ -506,26 +480,11 @@ mod window_recent_documents;
 #[path = "window_model_keys.rs"]
 mod window_model_keys;
 
-fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
-    if !control || !shift {
-        return None;
-    }
-    match key {
-        key if key == VK_M.0 => Some(ModelCommand::Prompt),
-        key if key == VK_R.0 => Some(ModelCommand::Rewrite),
-        _ => None,
-    }
-}
-
 #[path = "window_view_profile.rs"]
 mod window_view_profile;
 
 #[path = "window_workspaces.rs"]
 mod window_workspaces;
-
-fn workspace_shortcut(key: u16, control: bool, shift: bool) -> bool {
-    key == VK_W.0 && control && shift
-}
 
 #[path = "window_header_footer_agent.rs"]
 mod window_header_footer_agent;
@@ -533,34 +492,11 @@ mod window_header_footer_agent;
 #[path = "window_body_input_field.rs"]
 mod window_body_input_field;
 
-fn character_shortcut(key: u16, control: bool, shift: bool) -> Option<CharacterCommand> {
-    if !control || shift {
-        return None;
-    }
-    match key {
-        key if key == VK_B.0 => Some(CharacterCommand::Bold),
-        key if key == VK_I.0 => Some(CharacterCommand::Italic),
-        key if key == VK_U.0 => Some(CharacterCommand::Underline),
-        _ => None,
-    }
-}
-
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
 #[path = "window_object_caption.rs"]
 mod window_object_caption;
-
-fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
-    if !control || shift {
-        return None;
-    }
-    match key {
-        key if key == VK_PRIOR.0 => Some(PageDirection::Previous),
-        key if key == VK_NEXT.0 => Some(PageDirection::Next),
-        _ => None,
-    }
-}
 
 struct ModelPreferences {
     provider: ProviderId,
@@ -842,35 +778,14 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     }
 }
 
-fn page_break_shortcut(key: u16) -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
-    key == VK_RETURN.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
-}
-
 #[path = "window_read_only_section.rs"]
 mod window_read_only_section;
 
 #[path = "window_key_input.rs"]
 mod window_key_input;
 
-fn body_select_all_shortcut(key: u16, control: bool, shift: bool) -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_MENU};
-    key == VK_A.0 && control && !shift && !pressed(VK_MENU.0)
-}
-
 #[path = "window_document_audit.rs"]
 mod window_document_audit;
-
-fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
-    if !shift || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
-        return None;
-    }
-    match key {
-        key if key == VK_HOME.0 => Some(false),
-        key if key == VK_END.0 => Some(true),
-        _ => None,
-    }
-}
 
 #[path = "window_document_open.rs"]
 mod window_document_open;
@@ -911,14 +826,6 @@ fn section_selection_keeps_independent_menu_commands_available() {
 
 #[path = "window_group_highlight.rs"]
 mod window_group_highlight;
-
-fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
-    match (control, shift, key) {
-        (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
-        (true, false, key) if key == VK_DELETE.0 => Some(Direction::Right),
-        _ => None,
-    }
-}
 
 #[path = "window_body_memos.rs"]
 mod window_body_memos;
@@ -1658,16 +1565,6 @@ fn pressed(key: u16) -> bool {
 
 #[path = "window_rectangle_caret.rs"]
 mod window_rectangle_caret;
-
-fn cell_view_arrow(key: u16) -> Option<(i32, i32)> {
-    match key {
-        key if key == VK_LEFT.0 => Some((-1, 0)),
-        key if key == VK_RIGHT.0 => Some((1, 0)),
-        key if key == VK_UP.0 => Some((0, -1)),
-        key if key == VK_DOWN.0 => Some((0, 1)),
-        _ => None,
-    }
-}
 
 #[cfg(test)]
 #[path = "recovery_process_test.rs"]

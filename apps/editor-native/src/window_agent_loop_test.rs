@@ -63,6 +63,8 @@ fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
+        // A dialog the timers do not answer is cancelled after 20 s instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "N031 agent loop window steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
@@ -234,6 +236,8 @@ fn n031_agent_loop_menu_edits_a_selection_across_paragraphs_once_in_both_formats
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
+        // A dialog the timers do not answer is cancelled after 20 s instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "N031 agent loop window steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
@@ -395,6 +399,8 @@ fn n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
+        // A dialog the timers do not answer is cancelled after 20 s instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "N031 agent loop window steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();

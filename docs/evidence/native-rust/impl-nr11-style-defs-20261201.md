@@ -507,3 +507,27 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   | N012 | `n012_agent_window_changes_a_character_style_definition_in_both_formats` | 메뉴 2133에서 스타일 이름 선택, 엄격 `set_character_style_definition` 한 턴. 검토에 연결 범위 표시, 연결 범위만 굵게. 요청 본문에 스타일 이름만 있고 본문 글자는 없음. |
 
 - 실행하지 않았다. G120 추적은 21차 앱 바이너리 결과를 받으면 확인한다.
+
+### 교차 검토 · nr11-gallery 오늘 시험(통합 `0d1c87e2d` 기준)
+
+갤러리 세션이 12-01 20:00 뒤에 더한 시험 17건을 지금 제품 코드에 대고 읽었다. 빌드·실행은 하지 않았다.
+
+| 묶음 | 시험 | 판정 |
+| --- | --- | --- |
+| `tests/nr11_style_list_acceptance.rs` | `a008_…`, `a011_…`, `a012_…`, `a013_…`, `a014_…`, `a015_…` (6) | 통과 예상. 이름·서명·오류 갈래·버전 비교·Undo 바이트 동일이 제품과 맞다. |
+| `agent_review/style_import.rs`, `gallery_import.rs` | `n011_agent_call_parsing_…`, `n011_agent_style_import_…`, `n013_agent_call_parsing_…`, `n013_agent_gallery_import_…`, `n013_agent_gallery_import_into_a_never_saved_document_…` (5) | 시험 코드는 맞다. 아래 제품 컴파일 오류 때문에 막혀 있었다. |
+| `window_style_transfer_agent.rs` | `n011_agent_strict_reply_…`, `n011_agent_strict_turn_…`, `n013_agent_strict_reply_…`, `n013_agent_strict_turn_…` (4) | 같은 이유로 막혀 있었다. 시험 코드는 맞다. |
+| `window_agent_style_transfer_test.rs` | `n011_agent_window_…`, `n013_agent_window_…` (2) | 통과 예상. 클로저 무포착, 감시기, 대화상자 순서, 루프백 응답 형식, 검토 문구가 맞다. |
+
+**고친 것(1건, 제품 컴파일 오류).** `agent_review/gallery_import.rs`의 `capture`가 `Ok((review, AgentReviewText { changed: review.added.len(), .. }))`를 돌려줬다. 튜플 앞자리에서 `review`를 옮긴 뒤 뒷자리에서 빌리므로 E0382 오류가 난다. 앱 바이너리 시험 크레이트 전체가 컴파일되지 않아, 위 9건을 포함한 모든 bin 시험이 22차에서 막혔을 것이다. 개수를 먼저 읽도록 고쳤다(`1d81561ee`, 동작 변경 없음). 같은 형태의 반환은 다른 검토 모듈에서 찾지 못했다.
+
+**의심 제품 문제(바꾸지 않음).**
+- `set_next_paragraph_style`(`paragraph_alignment.rs` 630–637)은 '이미 같은 연결인지'보다 잠금·원시 기록 검사를 먼저 한다. 그래서 잠긴 스타일이나 원시 기록이 직렬화와 다른 스타일에 현재 연결을 다시 보내면, 무변경 대신 거절된다.
+- 문단 번호·글머리표 적용(같은 파일 408·548)은 요청 ID를 검증하기 전에 문단의 현재 목록 상태를 읽는다. 그래서 다른 종류의 목록이 있는 문단에 잘못된 ID를 보내면 `InvalidRange`가 아니라 `Unsupported`가 나와, 호출자가 원인을 구분할 수 없다.
+- 번호가 있는 문단에서 `paragraph_outline`은 '개요 수준 없음'이 아니라 `Unsupported`를 돌려준다(424). UI가 그 상태를 읽지 못한다.
+- N011·N013 메뉴는 원본 파일 창이나 프로필 선택을 취소하면 안내 없이 끝난다(`window_style_transfer_agent.rs` 177·231). 전송 동의 취소는 안내를 보여 준다. 정도: 낮음.
+- `is_style_transfer_turn`은 `try_borrow`를 쓴다(335). 응답이 끝나는 순간 `agent_loop`가 빌려져 있으면 응답이 낡은 차례로 처리되고, `transfer_request`가 남아 모든 Agent 메뉴가 바쁨 상태로 막힐 수 있다. 이론상 위험이다.
+
+**시험 관찰(바꾸지 않음).**
+- 두 창 시험은 `on_test_desktop`의 `desktop` 인자를 쓰지 않아 `SetThreadDesktop`을 부르지 않는다. 같은 셸 파일 선택 창을 쓰는 기존 창 시험들도 같은 방식이고, 그대로 통과해 왔다. 격리 데스크톱에서 셸 선택 창이 같게 동작하는지 확인되지 않아 바꾸지 않았다.
+- 실행상 가장 덜 검증된 경로는 두 가지다. N011의 HWP 원본 → HWPX 대상 가져오기, 그리고 N013에서 HWP로 저장한 시료로 갤러리 패키지를 내보내는 경우다.

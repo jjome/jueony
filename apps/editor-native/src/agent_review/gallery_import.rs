@@ -120,7 +120,8 @@ impl GalleryImportReview {
         };
         review.added = review.preflight(editor)?;
         let text = review.structured();
-        Ok((review, AgentReviewText { before: text.before, after: text.after, changed: review.added.len() }))
+        let changed = review.added.len();
+        Ok((review, AgentReviewText { before: text.before, after: text.after, changed }))
     }
 
     pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, scope: NextStyleScope)

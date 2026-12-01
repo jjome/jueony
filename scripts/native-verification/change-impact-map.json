@@ -78,6 +78,12 @@
       "needs": ["prepared-engine", "mingw"],
       "description": "Wrapper page setup, picture and rectangle integration tests."
     },
+    "wrapper-it-r15-record": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["r15_wrapper_record"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "R15 wrapper-only record: the prepared engine's fingerprint and pinned patch-set hash against engine/patches, and the shared documents. Set JUEONY_R15_WRAPPER_RECORD to a new file, then run app-it-document-facade with the same variable to compare it with the editor's real file path."
+    },
 
     "app-full": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
@@ -468,6 +474,12 @@
       "paths": ["engine/rhwp-wrap/tests/pdf_export.rs"],
       "targets": ["wrapper-it-documents", "app-it-pdf", "app-unit-print-pdf", "hancom-n042-print"],
       "reason": "Wrapper PDF export feeds editor PDF, preview and print."
+    },
+    {
+      "id": "r15-records",
+      "paths": ["engine/rhwp-wrap/tests/r15_wrapper_record.rs", "engine/rhwp-wrap/tests/r15_support/**"],
+      "targets": ["wrapper-it-r15-record", "app-it-document-facade", "impact-map-selfcheck"],
+      "reason": "The R15 engine identity and layer records are shared by the wrapper-only record and the editor regression record, which includes the support file with #[path]."
     },
     {
       "id": "app-cargo",

@@ -253,3 +253,16 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 - 창 시험의 병합 격자 편집, 월 단위 날짜 진행(`2024.01.31` → `2024.02.29` → `2024.03.31`), G052의 다른 표 셀 위치 정확 일치는 엔진 결과에 달려 있어 코드 대조로는 판정하지 못했다.
 - A051·G098·G123은 엔진의 부동소수 누적(행 높이·셀 크기 합)에 걸린 비교가 있어 실제 실행에서 1 HWPUNIT 차이가 날 위험이 남는다.
 - 실제 판정은 `cargo test -p jueony-editor-native`(창 시험은 `native-isolated-desktop-tests`·`model-loopback-tests`, `--ignored`)를 돌리는 환경에서 한다.
+
+## 6차: 리뷰 지적 네 건 수정 (통합 `246b3620a` 합친 뒤)
+
+빌드·시험은 실행하지 않았고 구문 검사만 통과했다. 4차의 "기본값이 있는 `supports_strict_tool`(기존 구현 변경 없음)"과 N024의 "거절된 갱신 뒤 기록을 그대로 둔다"는 아래 내용으로 바뀌었다.
+
+| 커밋 | 지적 | 수정 | 시험 |
+| --- | --- | --- | --- |
+| `22091ec53` | `ApprovedModel::authorized_request`가 기관 정책 파일을 지문 확인과 판정에서 두 번 읽음 | `institutional_policy::check_reviewed_request`가 한 번 읽은 버퍼로 지문(SHA-256)을 맞춘 뒤 같은 버퍼로 판정 | lib `agent_ports::g131_policy_read_tests::g131_agent_policy_fingerprint_and_verdict_come_from_one_read_of_the_file`(읽기와 판정 사이에 파일을 바꾸는 시험용 훅) |
+| `e46447214` | N024 `invalid_grant` 뒤에도 기록이 남아 다음 요청이 다시 갱신 | `access_at`이 거절된 grant를 뺀 기록(`GoogleAccountRecord::without_grant`)을 저장. 그 사이 다른 창이 다시 연결했으면 덮지 않고 `Changed`. 창 쪽은 지난 실패를 그 계정 상태가 바뀌면 지움 | loopback `google_account::tests::loopback::n024_refused_grant_stops_renewal_until_the_user_connects_again`, 기존 `withdrawn_grant_keeps_the_record_and_asks_for_the_browser_again`·`n024_window_renewal_runs_once_off_thread_and_reports_a_failure_once` 기대값 수정 |
+| `a781418b9` | `StrictToolPort::supports_strict_tool` 기본값 `true` | 기본값 `false`. `StrictTurnPort`로 도는 시험 포트 4개(`ScriptedStrictPort`·`SharedScriptedPort`(전달), 스타일 가져오기 `ScriptedStrictPort`, `g089` `ScriptedStrictPort`, `g083` `RecordingStrictProvider`)가 명시적으로 답함. 나머지 구현은 `StrictTurnPort`를 거치지 않아 묻지 않음 | lib `agent_ports::g131_strict_port_default_tests::g131_agent_strict_port_that_does_not_answer_is_refused_before_any_call` |
+| `bf58c459e` | `RENEWING`·`RENEWAL_FAILURE`가 프로세스 전역 | 키 폴더와 등록 슬롯마다 `Renewal { running, failure }`. 끝난 항목은 지움 | bin `model_job_google_account::n024_renewal_scope_tests::n024_renewal_state_belongs_to_one_folder_and_registration` |
+
+통합 때 볼 것: 다른 세션이 새로 만든 `StrictToolPort` 시험 포트를 `StrictTurnPort`로 돌리면 `supports_strict_tool`을 직접 답하지 않는 한 `InvalidModel`로 거절된다.

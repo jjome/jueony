@@ -17,7 +17,7 @@ use crate::{
     model_runtime::{
         ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
         OpenAiCompatibleLoopback, ProviderId, ProviderPort, StrictTool, StrictToolPort,
-        institutional_policy::{check_configured_request, configured_policy_snapshot},
+        institutional_policy::check_reviewed_request,
     },
 };
 
@@ -428,12 +428,8 @@ impl ApprovedModel {
     fn authorized_request<'a>(&'a self, payload: &'a str) -> Result<GenerationRequest<'a>, ModelFailure> {
         let request = self.request(payload);
         if let Some(policy) = &self.policy {
-            let current = configured_policy_snapshot(Some(Some(policy.path.clone().into_os_string())))
-                .map_err(|_| ModelFailure::ConsentRequired)?;
-            if current.as_ref().map(|(_, digest)| digest) != Some(&policy.digest) {
-                return Err(ModelFailure::ConsentRequired);
-            }
-            check_configured_request(Some(policy.path.as_path()), &request, policy.includes_selected_body, false)
+            // One read: the reviewed fingerprint and the verdict come from the same bytes.
+            check_reviewed_request(&policy.path, &policy.digest, &request, policy.includes_selected_body, false)
                 .map_err(|_| ModelFailure::ConsentRequired)?;
         }
         Ok(request)
@@ -532,5 +528,89 @@ impl AgentModelPort for LoopbackTurnPort {
             return Err(ModelFailure::InvalidResponse);
         }
         Ok(outcome.text)
+    }
+}
+
+#[cfg(test)]
+mod g131_policy_read_tests {
+    use super::*;
+    use crate::model_runtime::institutional_policy::{AFTER_POLICY_READ, configured_policy_snapshot};
+
+    fn write_policy(path: &std::path::Path, model: &ModelSelection, uploads: &[&str]) {
+        std::fs::write(path, serde_json::json!({"version":1,"rules":[{"provider":"anthropic","model":model.name(),
+            "destination":model.destination(),"uploads":uploads}]}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn g131_agent_policy_fingerprint_and_verdict_come_from_one_read_of_the_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("policy.json");
+        let model = ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap();
+        let approve = |includes_selected_body: bool| {
+            let snapshot = configured_policy_snapshot(Some(Some(path.clone().into_os_string()))).unwrap();
+            assert!(snapshot.is_some());
+            let key = Arc::new(ApiKey::new("synthetic-g131-key".to_owned()).unwrap());
+            ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&model), Some(key)).unwrap()
+                .with_transmission_policy(snapshot, includes_selected_body)
+        };
+        // Rewrites the file after the turn has read it and before the turn decides.
+        let swap_between_read_and_verdict = |uploads: &'static [&'static str]| {
+            let (path, model) = (path.clone(), model.clone());
+            AFTER_POLICY_READ.with(|hook| *hook.borrow_mut() = Some(Box::new(move || write_policy(&path, &model, uploads))));
+        };
+        let swapped = || AFTER_POLICY_READ.with(|hook| hook.borrow().is_none());
+
+        // The reviewed bytes allow prompts only. A file that also allows body text, swapped in
+        // after the read, does not admit a turn that carries body text.
+        write_policy(&path, &model, &["prompt"]);
+        let body_run = approve(true);
+        swap_between_read_and_verdict(&["prompt", "selected_body"]);
+        assert_eq!(body_run.authorized_request("합성 단계").err(), Some(ModelFailure::ConsentRequired));
+        assert!(swapped(), "the file changed between the read and the verdict");
+
+        // The reviewed bytes allow body text. A stricter file swapped in after the read leaves
+        // this turn decided on the bytes it fingerprinted, and the next turn stops at the change.
+        write_policy(&path, &model, &["prompt", "selected_body"]);
+        let run = approve(true);
+        swap_between_read_and_verdict(&["prompt"]);
+        assert!(run.authorized_request("합성 단계").is_ok(), "the verdict uses the reviewed bytes it read");
+        assert!(swapped(), "the file changed between the read and the verdict");
+        assert_eq!(run.authorized_request("합성 단계").err(), Some(ModelFailure::ConsentRequired), "the next turn");
+    }
+}
+
+#[cfg(test)]
+mod g131_strict_port_default_tests {
+    use super::*;
+    use crate::model_runtime::{ModelReferenceData, OPENAI_BOOKMARK_MODEL};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A strict tool port that does not say which models it supports.
+    struct SilentPort(AtomicUsize);
+
+    impl StrictToolPort for SilentPort {
+        fn call_strict_tool(
+            &self, _: GenerationRequest<'_>, _: Option<ModelReferenceData>, _: StrictTool<'_>,
+            _: &ApiKey, _: &Cancellation, _: Duration,
+        ) -> Result<String, ModelFailure> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(r#"{"action":"complete"}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn g131_agent_strict_port_that_does_not_answer_is_refused_before_any_call() {
+        // A tool-capable model, so only the port's silence can refuse the turn.
+        let model = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.to_owned()).unwrap();
+        let key = Arc::new(ApiKey::new("synthetic-g131-key".to_owned()).unwrap());
+        let approved = Arc::new(ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&model), Some(key)).unwrap());
+        let tool = OwnedStrictTool {
+            name: "synthetic_step".to_owned(), description: "합성 단계".to_owned(),
+            parameters: serde_json::json!({"type":"object","properties":{},"additionalProperties":false}),
+        };
+        let port = Arc::new(SilentPort(AtomicUsize::new(0)));
+        let turn = StrictTurnPort::new(Arc::clone(&port), approved, tool);
+        assert_eq!(turn.turn("합성 단계", &Cancellation::default(), Duration::from_secs(1)), Err(ModelFailure::InvalidModel));
+        assert_eq!(port.0.load(Ordering::SeqCst), 0);
     }
 }

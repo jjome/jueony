@@ -32,6 +32,11 @@ impl StrictToolPort for ScriptedStrictPort {
         self.calls.lock().unwrap().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
         self.replies.lock().unwrap().pop_front().expect("unscripted strict tool call")
     }
+
+    /// The script stands in for a tool-capable model, whichever model the test approved.
+    fn supports_strict_tool(&self, _selection: &ModelSelection) -> bool {
+        true
+    }
 }
 
 /// Shares one scripted port with a turn port that owns its provider.
@@ -43,6 +48,10 @@ impl StrictToolPort for SharedScriptedPort {
         key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
         self.0.call_strict_tool(request, references, tool, key, cancellation, timeout)
+    }
+
+    fn supports_strict_tool(&self, selection: &ModelSelection) -> bool {
+        self.0.supports_strict_tool(selection)
     }
 }
 

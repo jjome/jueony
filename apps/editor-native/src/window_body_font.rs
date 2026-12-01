@@ -350,7 +350,7 @@ pub(super) mod tests {
                     let path = root.path().join(format!("source.{ext}"));
                     std::fs::write(&path, &bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
-                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    let window_dpi = crate::window::window_test_state::test_window_dpi(Some((hwnd, start_dpi)));
                     unsafe {
                         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)),
                             Some(LPARAM(&original_frame as *const RECT as isize)));
@@ -372,7 +372,7 @@ pub(super) mod tests {
                     let mut narrowed = RECT::default();
                     unsafe { GetWindowRect(hwnd, &mut narrowed).unwrap(); }
                     assert_eq!((narrowed.right - narrowed.left, crate::window::dpi(hwnd)), (560, next_dpi));
-                    crate::window::TEST_WINDOW_DPI.take();
+                    drop(window_dpi);
                     assert_eq!((fresh.x, fresh.y), (current.x, current.y), "{ext}: current geometry");
                     assert_ne!((old.x, old.y), (fresh.x, fresh.y), "{ext}: stale and current anchors");
                     assert_eq!(DECLARATION_POPUP_ANCHOR.take(), Some((hwnd, fresh.x, fresh.y)), "{ext}");
@@ -408,7 +408,7 @@ pub(super) mod tests {
             "n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats",
             || {
                 let scratch = tempfile::tempdir().unwrap();
-                crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+                let test_profile = crate::window::window_test_state::test_profile(Some(scratch.path().to_owned()));
                 let profile = ProfileDirectory::from_local_app_data(
                     scratch.path(), ProfileArea::ViewPreferences,
                 ).unwrap();
@@ -473,7 +473,7 @@ pub(super) mod tests {
                     std::fs::write(&path, &source_bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
                     let start_frame = LPARAM(&original_frame as *const RECT as isize);
-                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    let window_dpi = crate::window::window_test_state::test_window_dpi(Some((hwnd, start_dpi)));
                     unsafe {
                         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)), Some(start_frame));
                     }
@@ -557,25 +557,72 @@ pub(super) mod tests {
                         assert_eq!(inspection.body_font_ids_at(reopened, at(byte)), Ok(expected), "{ext}: byte {byte}");
                     }
                     assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
-                    crate::window::TEST_WINDOW_DPI.take();
+                    drop(window_dpi);
                 }
                 drop(window);
-                crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+                drop(test_profile);
             },
         );
     }
 
     #[test]
     fn g120_format_modal_checks_bound_source_and_scope() {
-        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use crate::window::window_tabs_test::drive_single_line_dialog;
+        use crate::window::window_test_state::{
+            form_save_request, override_cell, override_ref_cell, style_menu_anchor, test_profile, test_window_dpi,
+            test_work_area,
+        };
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn GetGuiResources(process: HANDLE, flags: u32) -> u32);
+
+        /// This process's GDI and USER object counts. Each process may hold
+        /// at most 10,000 of either, so objects leaked by earlier tests in
+        /// the same binary can make later window creation fail.
+        fn gui_objects() -> (u32, u32) {
+            unsafe { (GetGuiResources(GetCurrentProcess(), 0), GetGuiResources(GetCurrentProcess(), 1)) }
+        }
+
+        /// On a panic, writes the last verified step and the object counts
+        /// straight to stderr. Captured test output is printed only when the
+        /// run ends, which a later hung test can prevent.
+        struct FailureTrace {
+            step: std::cell::RefCell<String>,
+            start: (u32, u32),
+        }
+        impl Drop for FailureTrace {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    use std::io::Write as _;
+                    let _ = writeln!(std::io::stderr(),
+                        "G120 failed after {:?}; GDI and USER objects at start {:?}, now {:?}",
+                        self.step.borrow(), self.start, gui_objects());
+                }
+            }
+        }
 
         on_test_desktop("G120FormattingSource", |desktop| {
             assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            let trace = FailureTrace { step: std::cell::RefCell::new("start".to_owned()), start: gui_objects() };
             let scratch = tempfile::tempdir().unwrap();
-            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            // Every test hook this exercise reads starts from a known value
+            // and is put back when the exercise ends or panics.
+            let _hooks = [
+                test_profile(Some(scratch.path().to_owned())),
+                test_work_area(None),
+                test_window_dpi(None),
+                form_save_request(None),
+                style_menu_anchor(None),
+                override_cell(&ACTION, 0),
+                override_cell(&INPUT, None),
+                override_cell(&OPTION_KEY, None),
+                override_cell(&BEFORE_KEY, None),
+                override_ref_cell(&FORMAT_CHANGE, None),
+                override_cell(&OPTIONS_RESIZE, None),
+                override_cell(&OPTIONS_FRESH_ANCHOR, None),
+            ];
             let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
             let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             let window = Window::create().unwrap();
@@ -662,6 +709,7 @@ pub(super) mod tests {
                         assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, text);
                         let expected: &[u8] = if scenario == "external-edit" { b"external synthetic edit" } else { &original };
                         assert_eq!(std::fs::read(input).unwrap(), expected);
+                        *trace.step.borrow_mut() = format!("{extension} {command:?} {scenario}");
                         println!("{extension} {command:?} {scenario}: verified");
                     }
                 }
@@ -894,14 +942,8 @@ pub(super) mod tests {
     fn exercise_g113_representative_run(language: usize, format: rhwp_wrap::DocumentFormat) {
         use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
-        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
-
-        struct TestProfile(Option<std::path::PathBuf>);
-        impl Drop for TestProfile {
-            fn drop(&mut self) {
-                MACRO_TEST_PROFILE.set(self.0.take());
-            }
-        }
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use crate::window::window_test_state::test_profile;
 
         thread_local! {
             static POPUP_LOCKED: Cell<bool> = const { Cell::new(false) };
@@ -931,7 +973,7 @@ pub(super) mod tests {
                 rhwp_wrap::DocumentFormat::Hwpx => "hwpx",
             };
             let scratch = tempfile::tempdir().unwrap();
-            let _profile = TestProfile(MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned())));
+            let _profile = test_profile(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
             let work_root = scratch.path().join("work");
             std::fs::create_dir(&work_root).unwrap();

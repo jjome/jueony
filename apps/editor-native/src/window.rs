@@ -152,6 +152,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_test_state.rs"]
+pub(crate) mod window_test_state;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_microsoft_ime_gate.rs"]
 mod window_microsoft_ime_gate;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

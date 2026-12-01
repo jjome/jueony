@@ -363,8 +363,9 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
     assert!(!state.route_tsf_key(&key));
     assert!(!state.route_object_properties_key(hwnd, &key));
     command(hwnd, MenuCommand::ViewTextBoxParagraphs);
+    // 35d758e3e widened the read-only text box view to two through eight paragraphs.
     assert_eq!(state.preview.borrow().notice(),
-        Some("평문 두 문단 또는 세 문단이 있는 본문 글상자를 선택하세요."));
+        Some("평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요."));
     command(hwnd, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());

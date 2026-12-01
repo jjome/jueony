@@ -471,6 +471,7 @@ enum ModelCommand {
     NumberingClone,
     Subdivision { rows: u16, columns: u16 },
     BoundedSubdivision,
+    ChosenSubdivision,
     ReplacePrimary,
     SimpleCellText,
     SimpleCellTextWithExcel,

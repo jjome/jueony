@@ -4686,6 +4686,34 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(target)
     }
 
+    /// N005: seals the selected plain body cell without a grid, for the model to choose one.
+    /// A copy of the document must accept some split of the cell before anything is sent.
+    pub(crate) fn capture_agent_chosen_subdivision(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
+    ) -> Result<crate::agent_review::agent_cell_subdivision::SubdivisionSelection, AgentEditError> {
+        let selection = self.capture_agent_subdivision_selection(scope)?;
+        selection.check_splittable(&self.editor, self.version)?;
+        Ok(selection)
+    }
+
+    /// The sealed cell is still the selected cell of the same document version, page and source.
+    pub(crate) fn verify_agent_subdivision_selection(
+        &self, selection: &crate::agent_review::agent_cell_subdivision::SubdivisionSelection,
+    ) -> Result<(), AgentEditError> {
+        let target = self.subdivision_target_in_format(selection.format()).ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        selection.verify(&self.editor, target, page)
+    }
+
+    /// N005: binds the model's grid to the sealed cell. The review then runs the copy dry run.
+    pub(crate) fn prepare_agent_chosen_subdivision(
+        &self, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection, rows: u16, columns: u16,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = selection.chosen_grid(rows, columns)?;
+        self.verify_agent_subdivision_target(&target)?;
+        Ok(target)
+    }
+
     pub(crate) fn verify_agent_subdivision_target(
         &self, sealed: &crate::agent_review::SubdivisionTarget,
     ) -> Result<(), AgentEditError> {

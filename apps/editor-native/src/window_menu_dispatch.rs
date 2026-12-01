@@ -482,6 +482,7 @@ impl WindowState {
             MenuCommand::ModelCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::CombinedLayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 3 }, None),
             MenuCommand::ModelSubdivideBoundedGrid => self.run_model_command(hwnd, ModelCommand::BoundedSubdivision, None),
+            MenuCommand::ModelSubdivideChosenGrid => self.run_model_command(hwnd, ModelCommand::ChosenSubdivision, None),
             MenuCommand::ModelSubdivideVerticalThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 3, columns: 1 }, None),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
             MenuCommand::ModelSubdivideTall => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 2, columns: 1 }, None),

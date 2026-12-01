@@ -575,3 +575,12 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 빠졌던 부분과 수정(`agent_split_primary.rs`): 검토 전 사본 분할이 없었다(승인 때만 있었다). 이제 `SplitPrimaryTarget::propose`가 같은 형식 사본을 나누고 저장·재열기해 배치를 비교한 뒤에만 검토를 만든다. HWP의 세로 병합을 검토에서 "가로 병합 셀"로 적던 것을 두 형식 모두 "세로 병합 셀"로 고쳤다(HWPX만 병합 주 셀 문단 검사를 건너뛰는 규칙은 그대로).
 - 시험 `src/a047_agent_test.rs`: `a047_agent_split_of_merged_lower_row_restores_unequal_columns_in_both_formats`(narrow-table 아래 행), `a047_agent_split_of_vertical_merge_restores_unequal_rows_in_both_formats`(g098 세로 병합). 도구 이름·스키마·동의·모델, 다른 슬롯·추가 인자·문자열 슬롯·깨진 응답 거절, 사본 분할 저장 실패 시 무변경·이력 없음, 구조 단위 1개(TableCell·Replace), 승인 뒤 선택 변경·판 변경 거절, 판 +1 적용·같은 형식 재열기·Undo/Redo 바이트·원본 파일 보존.
 - 처음 실행 때 확인될 가정: HWP 세로 병합 주 셀이 `merged_primary_paragraph`를 통과하고 HWP 사본이 `verify_copy`를 통과하는 것(이 경로의 HWP 세로 실행은 처음이다).
+
+### N005 — 모델이 격자를 고르는 임의 N×M 셀 분할 Agent
+
+- 빠졌던 부분: 기존 AI 메뉴는 격자를 메뉴나 수동 입력이 정하고 모델은 슬롯 0만 확인했다. 레거시 `split_table_cell_into`처럼 모델이 행·열을 고르는 경로가 없었다.
+- 새 메뉴 `ModelSubdivideChosenGrid = 1967` "OpenAI 셀 격자 분할 제안…" → `ModelCommand::ChosenSubdivision` → `OpenAiEditRequest::ChosenSubdivision(셀 봉인, 승인 문구)`.
+- 엄격 도구 `generate_subdivision_grid`(`split_table_cell_into`, 정수 `rows`·`columns` 각 1~8, 추가 속성 금지). 응답은 공용 관문 `supports_body_cell_subdivision_dimensions`(1×1 거절)를 다시 지난다. 전송 문구는 고정 문구와 사용자 한 줄 지시(최대 120자)뿐이고 셀 문구·주소·파일명은 보내지 않는다.
+- 전송 전: 봉인한 셀이 사본에서 1×2 또는 2×1 분할을 받는지 확인한다(보호·병합 셀은 모델 호출 전에 거절). 응답 뒤에는 기존 분할 검토(사본 시험·구조 단위)·승인·`apply_agent_subdivision` 한 경로를 그대로 쓴다. 범위 밖 응답은 알림만 내고 문서를 바꾸지 않는다.
+- 시험 `src/n005_agent_test.rs`(HWPX·HWP): `n005_agent_grid_request_is_one_strict_rows_and_columns_tool`, `n005_agent_model_grid_reviews_as_one_table_cell_split_after_the_copy_dry_run`, `n005_agent_out_of_range_or_single_cell_grids_are_refused_without_a_change`, `n005_agent_approval_rechecks_the_sealed_caret_and_version`, `n005_agent_chosen_grid_applies_once_with_one_undo_and_keeps_the_source`.
+- 남은 것: 새 대화상자·메뉴의 Win32 시험은 없다. 내용 분배·행/열 참조 이관은 여전히 제품에 없다. JSON 배열 `[2,3]` 응답은 serde가 구조체로 읽어 2×3이 된다(다른 도구와 같고 관문은 그대로 적용).

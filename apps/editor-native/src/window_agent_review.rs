@@ -1156,6 +1156,49 @@ impl WindowState {
             .map(Some).map_err(|error| error.to_string())
     }
 
+    /// N005: seals the selected plain body cell without a grid, then takes the short instruction
+    /// the model chooses rows and columns from. Only the instruction is sent with the fixed prompt.
+    pub(super) fn capture_agent_chosen_subdivision_request(
+        &self, hwnd: HWND,
+    ) -> Result<Option<(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, String)>, String> {
+        use crate::agent_review::agent_cell_subdivision::{CHOSEN_GRID_INSTRUCTION_CHARS, chosen_grid_prompt};
+        let scope = self.subdivision_thirds_scope().ok_or("편집 가능한 문서 탭에서 셀을 선택하세요.")?;
+        let selection = self.preview.borrow().capture_agent_chosen_subdivision(scope.clone())
+            .map_err(|error| error.to_string())?;
+        let label = format!(
+            "선택한 셀을 어떻게 나눌지 한 줄로 적으세요 (최대 {CHOSEN_GRID_INSTRUCTION_CHARS}자, 예: 세 항목을 두 줄로). \
+             모델이 각 축 1~8의 행·열을 제안하며 이 지시만 전송합니다."
+        );
+        let input = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 격자 분할 제안", &label, "")
+            .map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let prompt = chosen_grid_prompt(&input)
+            .ok_or_else(|| format!("분할 지시는 1~{CHOSEN_GRID_INSTRUCTION_CHARS}자의 한 줄 문구로 입력하세요."))?;
+        if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
+            return Err("검토하던 문서나 업무가 바뀌었습니다.".into());
+        }
+        self.preview.borrow().verify_agent_subdivision_selection(&selection).map_err(|error| error.to_string())?;
+        Ok(Some((selection, prompt)))
+    }
+
+    /// N005: the model's grid for the sealed cell goes through the same dry run, review, approval
+    /// and apply as the fixed grids. A grid outside the shared gate leaves the document unchanged.
+    pub(super) fn review_agent_chosen_subdivision(
+        &self, hwnd: HWND, selection: crate::agent_review::agent_cell_subdivision::SubdivisionSelection,
+        rows: u16, columns: u16,
+    ) {
+        if selection.scope() != self.subdivision_thirds_scope().as_ref() {
+            return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
+        }
+        let prepared = self.preview.borrow().prepare_agent_chosen_subdivision(selection, rows, columns);
+        match prepared {
+            Ok(target) => self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }])),
+            Err(crate::agent_review::AgentEditError::InvalidRange) => self.set_notice(hwnd,
+                format!("모델이 지원하지 않는 {rows}행 × {columns}열 분할을 제안해 문서를 바꾸지 않았습니다.")),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
     pub(super) fn review_agent_subdivision(
         &self, hwnd: HWND, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,

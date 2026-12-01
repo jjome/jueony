@@ -96,6 +96,8 @@ pub(crate) enum ModelOutput {
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiNumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
+    /// N005: the sealed cell and the grid the model chose for it, checked only against the shared gate.
+    OpenAiChosenSubdivision(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, u16, u16),
     OpenAiSimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -152,6 +154,8 @@ pub(crate) enum OpenAiEditRequest {
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
+    /// N005: a cell sealed without a grid and the approved request with the user's instruction.
+    ChosenSubdivision(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, String),
     FormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
     StoredSum(crate::preview::table_calculation::StoredSumReview),
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
@@ -262,6 +266,7 @@ impl OpenAiEditRequest {
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
+            Self::ChosenSubdivision(_, prompt) => prompt,
             Self::SimpleCellText(_, prompt) | Self::ReplacePrimaryChar(_, prompt) => prompt,
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
@@ -545,6 +550,11 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNumberingClone(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
+                OpenAiEditRequest::ChosenSubdivision(selection, expected) => {
+                    if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
+                    provider.generate_subdivision_grid(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|(rows, columns)| ModelOutput::OpenAiChosenSubdivision(selection, rows, columns))
+                }
                 OpenAiEditRequest::SimpleCellText(target, expected) => {
                     if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
                     match (target.citation(), references.as_ref()) {

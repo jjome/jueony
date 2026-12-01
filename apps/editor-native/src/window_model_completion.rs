@@ -323,6 +323,9 @@ impl WindowState {
             Ok(Ok(ModelOutput::OpenAiSubdivision(target))) => {
                 self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }]));
             }
+            Ok(Ok(ModelOutput::OpenAiChosenSubdivision(selection, rows, columns))) => {
+                self.review_agent_chosen_subdivision(hwnd, selection, rows, columns);
+            }
             Ok(Ok(ModelOutput::OpenAiSimpleCellText(target, replacement))) => {
                 let tab = target.tab();
                 if target.workspace().is_none() || self.month_fill_workspace().as_ref() != target.workspace()

@@ -852,8 +852,8 @@ fn review_workspace_import(
 ) -> Result<bool, WorkspaceDialogError> {
     use WorkspaceDialogError::{Storage, Windows};
 
-    let preview = WorkspaceStore::preview_legacy_profile(source).map_err(Storage)?;
-    let open_documents = WorkspaceStore::preview_legacy_documents(source).map_err(Storage)?;
+    let preview = crate::workspace_session::WorkspaceSession::preview_legacy_profile(source).map_err(Storage)?;
+    let open_documents = crate::workspace_session::WorkspaceSession::preview_legacy_documents(source).map_err(Storage)?;
     let add_copies = store.has_workspace_snapshot();
     let chats: usize = preview.workspaces.iter().map(|workspace| workspace.chats).sum();
     let messages: usize = preview.workspaces.iter().map(|workspace| workspace.messages).sum();

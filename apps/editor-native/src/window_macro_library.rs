@@ -10,27 +10,40 @@ impl WindowState {
         self.apply_reviewed_macro(hwnd, input);
     }
 
-    pub(super) fn apply_reviewed_macro(&self, hwnd: HWND, input: MacroDialogInput) {
+    /// The recipe review: preview, the exact text and counts, then one approved apply.
+    /// Returns whether the approved edit was applied.
+    pub(super) fn apply_reviewed_macro(&self, hwnd: HWND, input: MacroDialogInput) -> bool {
         let proposal = self.preview.borrow().preview_macro(&input.recipe, &input.variables);
         let proposal = match proposal {
             Ok(proposal) => proposal,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return false;
+            }
         };
         if proposal.review().replacements == 0 {
-            return self.set_notice(hwnd, "바꿀 본문 문구가 없습니다.");
+            self.set_notice(hwnd, "바꿀 본문 문구가 없습니다.");
+            return false;
         }
         match confirm_macro_edit(hwnd, proposal.review()) {
             Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(false) => return false,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return false;
+            }
         }
         let applied = self.preview.borrow_mut().apply_macro(proposal.approve());
         match applied {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                true
             }
-            Err(error) => self.set_notice(hwnd, error.to_string()),
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                false
+            }
         }
     }
 

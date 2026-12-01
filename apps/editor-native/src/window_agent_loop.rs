@@ -378,7 +378,7 @@ impl WindowState {
             || self.is_character_style_turn(id) || self.is_style_transfer_turn(id) || self.is_basic_draft_turn(id)
     }
 
-    fn agent_loop_busy(&self) -> bool {
+    pub(super) fn agent_loop_busy(&self) -> bool {
         self.agent_loop.try_borrow().map_or(true, |slot| {
             slot.active.is_some() || slot.style_request.is_some() || slot.transfer_request.is_some() || slot.draft_request.is_some()
         })

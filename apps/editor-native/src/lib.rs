@@ -24,6 +24,8 @@ pub mod agent_run_record;
 #[cfg(windows)]
 pub mod agent_loop;
 #[cfg(windows)]
+pub mod agent_recipe;
+#[cfg(windows)]
 pub mod agent_scope;
 #[cfg(windows)]
 pub mod agent_story;

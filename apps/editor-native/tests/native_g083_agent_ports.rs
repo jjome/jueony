@@ -392,3 +392,33 @@ fn g083_agent_edit_facade_writes_mixed_format_ranges_run_by_run_in_both_formats(
         println!("{format:?}: mixed-format ranges written run by run, refusals unasked, one undo each");
     }
 }
+
+/// A step reply, from a strict tool call or plain text, is read only from one JSON object. The
+/// same fields in a positional array (which serde would read into the step struct) are refused.
+#[test]
+fn g083_agent_step_replies_are_read_only_from_one_json_object() {
+    use jueony_editor_native::agent_context::{AgentAction, WireError, decode_action};
+    use serde_json::json;
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let cases = [
+        (json!({"action":"read","section":null,"offset":null,"paragraph":paragraph,"start":9,"count":3,
+            "replacement":null,"answer":null,"edits":null}),
+            json!(["read", null, null, paragraph, 9, 3, null, null, null]),
+            AgentAction::Read { paragraph, start: 9, count: 3 }),
+        (json!({"action":"unsupported","answer":"표 서식 변경"}),
+            json!(["unsupported", null, null, null, null, null, null, "표 서식 변경", null]),
+            AgentAction::Unsupported { reason: Some("표 서식 변경".to_owned()) }),
+        (json!({"action":"complete","answer":"고쳤습니다."}),
+            json!(["complete", null, null, null, null, null, null, "고쳤습니다.", null]),
+            AgentAction::Complete { answer: Some("고쳤습니다.".to_owned()) }),
+    ];
+    for (object, array, expected) in cases {
+        assert_eq!(decode_action(&object.to_string()), Ok(expected), "{object}");
+        assert_eq!(decode_action(&array.to_string()), Err(WireError::Malformed), "{array}");
+    }
+    for other in [r#"["complete"]"#, r#""complete""#, "3", "null", "true"] {
+        assert_eq!(decode_action(other), Err(WireError::Malformed), "{other}");
+    }
+    // Duplicate keys in one object stay refused too.
+    assert_eq!(decode_action(r#"{"action":"read","action":"complete"}"#), Err(WireError::Malformed));
+}

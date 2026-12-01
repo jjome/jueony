@@ -550,3 +550,66 @@ fn g051_agent_rectangle_merge_is_reviewed_on_a_copy_and_applied_once_in_both_for
         assert!(merged_origins(&preview, table).is_empty(), "{format:?}");
     }
 }
+
+#[test]
+fn g052_agent_merge_keeps_another_table_with_words_of_the_same_length_in_both_formats() {
+    check_slot_tool(OpenAiResponses::RECTANGLE_MERGE_PROMPT, "merge_table_cells",
+        |provider, request, key, cancellation, timeout| provider.generate_rectangle_merge(request, key, cancellation, timeout));
+    // Two 2×2 tables in consecutive paragraphs hold the same words, so a merge that wrote into
+    // the wrong table would keep every text length on the page.
+    let words = ["가나", "다라", "마바", "사아"];
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let at = TextPosition { paragraph: HOST, byte: 0 };
+    let body = author.paste_body(blank, at, at, "\n\n후속 본문").unwrap().version;
+    let (version, first) = word_table(&mut author, body, HOST, words);
+    let (seed, second) = word_table(&mut author, version, Paragraph { section: 0, index: 1 }, words);
+    assert!(first != second);
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, first);
+        let other = preview.editor.tables(preview.version, second.anchor).unwrap()[0];
+        let other_cells = |preview: &Preview| -> Vec<String> {
+            (0..4).map(|index| text(preview, other, index / 2, index % 2)).collect()
+        };
+        let other_regions = |preview: &Preview| -> Vec<(u16, u16, PageRect)> {
+            document_page(&preview.editor, preview.version, 0).unwrap().table_cells.iter()
+                .filter(|cell| cell.table == other).map(|cell| (cell.row, cell.column, cell.bounds)).collect()
+        };
+        let (cells, regions) = (other_cells(&preview), other_regions(&preview));
+        assert_eq!(cells, words, "{format:?}");
+        assert_eq!(regions.len(), 4, "{format:?}");
+
+        // The merge of the first table, checked on a copy against the whole page.
+        select_rectangle(&mut preview, table);
+        let target = preview.capture_agent_rectangle_merge(TAB)
+            .unwrap_or_else(|error| panic!("{format:?} merge capture: {error}"));
+        let (review, _) = preview.propose_agent_rectangle_merge(TAB, target)
+            .unwrap_or_else(|error| panic!("{format:?} merge dry run: {error}"));
+        assert!(!review.structure_units().is_empty(), "{format:?}");
+        let original = preview.version;
+        preview.apply_agent_rectangle_merge(TAB, review.approve())
+            .unwrap_or_else(|error| panic!("{format:?} merge apply: {error}"));
+        assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}");
+        assert_eq!(other_cells(&preview), cells, "{format:?}: the other table keeps its words");
+        assert_eq!(other_regions(&preview), regions, "{format:?}: the other table keeps its cells");
+        assert!(merged_origins(&preview, other).is_empty(), "{format:?}: the other table stays unmerged");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}: one undo");
+
+        // The other table takes a word of the same length after the capture: refused.
+        select_rectangle(&mut preview, table);
+        let target = preview.capture_agent_rectangle_merge(TAB).unwrap();
+        let replaced = preview.editor.replace_cell_text(ReplaceCellText {
+            version: preview.version,
+            range: CellTextRange { paragraph: CellParagraph { table: other, row: 0, column: 0, paragraph: 0 }, bytes: 0.."가나".len() },
+            replacement: "하하",
+        }).unwrap();
+        preview.apply_edit(Ok(EditReceipt { version: replaced.version, caret: TextPosition { paragraph: other.anchor, byte: 0 } }));
+        assert_eq!(preview.propose_agent_rectangle_merge(TAB, target).err(), Some(AgentEditError::ChangedContext),
+            "{format:?}: a same-length change in the other table");
+        assert_eq!(preview.version, replaced.version, "{format:?}");
+        assert_eq!(text(&preview, other, 0, 0), "하하", "{format:?}");
+        assert!(merged_origins(&preview, table).is_empty(), "{format:?}: nothing merged");
+    }
+}

@@ -242,6 +242,8 @@ pub(crate) fn supports_chosen_subdivision(rows: u16, columns: u16) -> bool {
     jueony_editor_native::supports_body_cell_subdivision_dimensions(rows, columns)
 }
 
-#[cfg(test)]
+// It drives `Preview` and the agent edit controller, which the R10 context boundary target
+// (it includes this file) stubs or leaves out, as the other desktop agent tests are gated.
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "n005_agent_test.rs"]
 mod n005_agent_test;

@@ -432,7 +432,7 @@ fn n005_agent_chosen_grid_applies_once_with_one_undo_and_keeps_the_source() {
         let (version, before) = (case.version(), case.encoded());
         let cell = case.seal().caret.paragraph;
         // A second review of the same cell and version, approved outside the queue.
-        let stale = {
+        let stale: crate::agent_review::SubdivisionReview = {
             let preview = case.preview.borrow();
             let target = preview.prepare_agent_chosen_subdivision(case.seal(), rows, columns).unwrap();
             let (review, _) = preview.propose_agent_subdivision(target, Some(&calls[..])).unwrap();

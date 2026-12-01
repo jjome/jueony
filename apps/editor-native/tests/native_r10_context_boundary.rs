@@ -122,6 +122,16 @@ mod preview {
             pub(crate) fn lifecycle_prompt(&self) -> Option<&'static str> { match *self {} }
             pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
         }
+        // N006 and G132 nested agent reviews ride the same model jobs. R10 never constructs one.
+        pub(crate) enum NestedCellTextReview {}
+        impl NestedCellTextReview {
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+        }
+        pub(crate) enum NestedSpanReview {}
+        impl NestedSpanReview {
+            pub(crate) fn splits(&self) -> bool { match *self {} }
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+        }
     }
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}

@@ -631,3 +631,11 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 고친 시험: 없음. 확인한 것: 이름·서명(`GetMenu`/`GetMenuStringW`/`MF_BYCOMMAND`, `click_middle`의 `pub(in crate::window)`, `ModalWatchdog::start` 문맥은 캡처 없는 클로저), 메뉴 ID(1864 `ModelRemoveEmptySection` 문구가 표와 같고 정적 문구에 단축키 꼬리가 없다, 1639), 오류·알림 문구, 대화상자 앞 `borrow_mut` 해제(`click_middle`은 클릭 전에 `drop`), 데스크톱 클로저(모두 캡처 없음), 기능 게이트, 되돌리기 뒤 판(되돌린 뒤에는 새 기준을 다시 잡거나 내용만 비교하고, 마지막 `Undo` 비교는 이력이 없는 무변경 경우뿐).
 - 제품 결함 의심: 없음.
 - 참고: 메뉴의 "인쇄\tCtrl+P" 문구에는 64b6563e7부터 생긴 Alt+P가 나오지 않는다(시험 영향 없음).
+
+## R10 문맥 경계 시험 대상 컴파일 수정 (통합 `6e7268b94` 위)
+
+기본 기능의 형식 검사에서 `tests/native_r10_context_boundary.rs`(앱 모듈 일부를 `#[path]`로 넣고 나머지는 대역으로 채운다)가 실패했다. 빌드는 하지 않았다.
+
+- 대역 `preview::nested_table_read`에 `NestedCellTextReview`(`structure_units`)와 `NestedSpanReview`(`splits`, `structure_units`)를 다른 검토 대역과 같은 빈 열거형으로 더했다. `model_job.rs`·`model_session.rs`·`review_structure.rs`가 쓰는 메서드만 둔다.
+- `a047_agent_test`(agent_split_primary.rs)와 `n005_agent_test`(agent_cell_subdivision.rs)는 `Preview`와 에이전트 편집 컨트롤러를 쓰므로, 다른 데스크톱 에이전트 시험처럼 `#[cfg(all(test, feature = "native-isolated-desktop-tests"))]`로 묶었다. R10 대상은 그 기능에서 빠지므로 더는 이 시험들을 넣지 않는다. 두 시험은 이제 그 기능을 켠 실행에서만 돈다.
+- `n005_agent_test.rs`의 낡은 승인 검토에 형식(`crate::agent_review::SubdivisionReview`)을 적었다.

@@ -67,22 +67,28 @@ thread_local! {
 }
 
 /// Runs a hook body and turns a failed check into `fallback` plus a recorded [`HOOK_FAILURE`].
+/// Window tests use it for their own timer callbacks, which are `extern "system"` frames too.
 #[cfg(feature = "native-isolated-desktop-tests")]
-pub(super) fn contained<T>(hook: &str, fallback: T, body: impl FnOnce() -> T) -> T {
+pub(crate) fn contained<T>(hook: &str, fallback: T, body: impl FnOnce() -> T) -> T {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
         Ok(value) => value,
         Err(panic) => {
             let message = panic.downcast_ref::<String>().map(String::as_str)
                 .or_else(|| panic.downcast_ref::<&str>().copied())
                 .unwrap_or("non-text panic");
-            let failure = format!("{hook}: {message}");
-            eprintln!("modal test hook failed: {failure}");
-            // Keep the first failure; a later one is usually its consequence.
-            let first = HOOK_FAILURE.take().unwrap_or(failure);
-            HOOK_FAILURE.set(Some(first));
+            record_hook_failure(format!("{hook}: {message}"));
             fallback
         }
     }
+}
+
+/// Records a failed check made under the window procedure as [`HOOK_FAILURE`].
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(crate) fn record_hook_failure(failure: String) {
+    eprintln!("modal test hook failed: {failure}");
+    // Keep the first failure; a later one is usually its consequence.
+    let first = HOOK_FAILURE.take().unwrap_or(failure);
+    HOOK_FAILURE.set(Some(first));
 }
 
 /// The recorded hook failure, cleared.

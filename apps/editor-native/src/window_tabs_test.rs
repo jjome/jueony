@@ -447,6 +447,76 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
     });
 }
 
+/// G012: the File menu advertises its Ctrl shortcuts, and each advertised key reaches the file
+/// command that the same menu item runs. The pairs below are the item's arm in `menu_command`.
+#[test]
+fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+
+    on_worker_desktop("g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items", || {
+        let window = Window::create().unwrap();
+        let menu = unsafe { GetMenu(window.hwnd) };
+        let label = |command: MenuCommand| {
+            let mut units = [0u16; 256];
+            let count = unsafe { GetMenuStringW(menu, command as u32, Some(&mut units), MF_BYCOMMAND) };
+            assert!(count > 0, "{command:?} is installed in the menu bar");
+            String::from_utf16_lossy(&units[..count as usize])
+        };
+        for (command, shortcut, key, shift, expected) in [
+            (MenuCommand::New, "Ctrl+N", VK_N.0, false, FileCommand::New),
+            (MenuCommand::Open, "Ctrl+O", VK_O.0, false, FileCommand::Open),
+            (MenuCommand::NewTab, "Ctrl+T", VK_T.0, false, FileCommand::NewTab),
+            (MenuCommand::CloseTab, "Ctrl+W", VK_W.0, false, FileCommand::CloseTab),
+            (MenuCommand::Save, "Ctrl+S", VK_S.0, false, FileCommand::Save),
+            (MenuCommand::SaveAs, "Ctrl+Shift+S", VK_S.0, true, FileCommand::SaveNew),
+            (MenuCommand::ExportPdf, "Ctrl+Shift+E", VK_E.0, true, FileCommand::ExportPdf),
+            (MenuCommand::Print, "Ctrl+P", VK_P.0, false, FileCommand::Print(NUpMode::One)),
+        ] {
+            let text = label(command);
+            let keys = text.split_once('\t').map(|(_, keys)| keys).unwrap_or_default();
+            assert!(keys.split(" / ").any(|advertised| advertised == shortcut),
+                "{command:?}: the label {text:?} advertises {shortcut}");
+            assert_eq!(file_shortcut(key, true, shift), Some(expected), "{shortcut}");
+            assert_eq!(file_shortcut(key, false, shift), None, "{shortcut} without Ctrl");
+        }
+    });
+}
+
+/// G018: with the caret in body text and no table cell, the table structure commands are greyed
+/// in the Edit menu. Sent anyway, each shows the refusal of its own target check, the document
+/// keeps its version and Undo stays unavailable, so nothing reads as a successful edit.
+#[test]
+fn g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change() {
+    use crate::file_dialog::modal_test::ModalWatchdog;
+
+    on_worker_desktop("g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change", || {
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        // A dialog nothing answers for 20 s is cancelled and reported instead of hanging the run.
+        let _watchdog = ModalWatchdog::start(hwnd, || "G018 refused table command steps".to_owned());
+        state.preview.borrow_mut().new_document().unwrap();
+        let version = state.preview.borrow().document_version();
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo));
+        for (menu, refusal) in [
+            (MenuCommand::MergeTableCells, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::SplitTableCell, "편집할 셀 또는 병합 범위를 선택하세요."),
+            (MenuCommand::DeleteTableRow, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::DeleteTableColumn, "삭제할 일반 본문 표의 셀 하나를 선택하세요."),
+            (MenuCommand::EqualTableColumns, "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요."),
+            (MenuCommand::EqualTableRows, "한 쪽 일반 HWPX 표에서 높이가 다른 행 두 개 이상을 전체 열에 걸쳐 선택하세요."),
+            (MenuCommand::JoinTableWithNext, "붙일 수 있는 다음 표가 있는 일반 본문 표의 셀을 선택하세요."),
+        ] {
+            assert!(!edit_menu_enabled(hwnd, menu), "{menu:?} is offered without a table cell");
+            command(hwnd, menu);
+            fail_on_modal_hook_failure();
+            assert_eq!(state.preview.borrow().notice(), Some(refusal), "{menu:?}");
+            assert!(state.preview.borrow().is_current_version(version), "{menu:?} changed the document");
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::Undo), "{menu:?} left an Undo step");
+        }
+    });
+}
+
 #[test]
 fn closing_window_retires_its_request_before_owner_drop() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;

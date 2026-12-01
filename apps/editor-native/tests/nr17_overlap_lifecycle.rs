@@ -394,3 +394,37 @@ fn g105_caption_overlap_tail_survives_lock_conflict_recovery_and_restart() {
     assert!(second_frames[0] > second_frames[1], "the signed offsets keep the second frames apart: {second_frames:?}");
     verify_in_new_process("g105_caption_overlap_tail_survives_lock_conflict_recovery_and_restart", &restart);
 }
+
+#[test]
+fn g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_saves() {
+    if restarted() {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let restart = scratch.path().join("restart");
+    let input_tail = {
+        // Each host before the tail carries one whole table.
+        let mut editor = open();
+        let version = editor.open_document(G090.input).unwrap();
+        for index in [1, 2] {
+            assert_eq!(editor.tables(version, Paragraph { section: 0, index }).unwrap().len(), 1);
+        }
+        observe(&editor, version).tail().len()
+    };
+    let (_, live) = lifecycle(&G090, &scratch.path().join("files"), &restart.join(G090.name));
+    assert_eq!(live.pages.len(), 1);
+    assert_eq!(live.pages[0].tables.len(), 2);
+    let tail = live.tail();
+    // The cleared line and the paragraph split from it directly follow the second table host.
+    assert_eq!(tail.len(), input_tail + 1, "{tail:?}");
+    let blank = &tail[..2];
+    for (index, text, first, last) in blank {
+        assert_eq!(text, "", "paragraph {index}");
+        assert_eq!(first, last, "a blank paragraph has one caret origin");
+    }
+    assert_eq!((blank[0].0, blank[1].0), (TAIL.index, TAIL.index + 1));
+    assert_eq!(blank[0].2.page_index, blank[1].2.page_index);
+    assert_eq!(blank[0].2.x, blank[1].2.x);
+    assert!(blank[1].2.y > blank[0].2.y);
+    verify_in_new_process("g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_saves", &restart);
+}

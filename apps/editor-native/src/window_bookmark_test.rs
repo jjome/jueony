@@ -175,19 +175,20 @@ fn native_point_bookmark_edits_reject_stale_tab_selection_and_document_end() {
             let second_tab = state.active_document_tab().unwrap();
             assert_ne!(first_tab, second_tab);
             state.open_document_path(hwnd, right.clone());
-            {
+            // Document IDs come from one process-wide counter, so the other tab's document has
+            // its own version; the captured owner must still be refused there.
+            let version = {
                 let mut preview = state.preview.borrow_mut();
-                // Document IDs come from one process-wide counter, so the other tab's document
-                // has its own version; the captured owner must still be refused there.
                 let (version, position) = preview.body_insertion().unwrap();
                 assert_eq!(position, start);
                 assert_ne!(version, edit_owner.1);
                 assert_eq!(preview.add_body_bookmark(edit_owner.clone(), start, "다른 탭"), Err(StaleVersion));
-            }
+                version
+            };
             command(MenuCommand::NextBodyBookmark);
             {
                 let mut preview = state.preview.borrow_mut();
-                assert_eq!(preview.body_bookmark_at_caret().unwrap(), Some((edit_owner.1, bookmark.clone())));
+                assert_eq!(preview.body_bookmark_at_caret().unwrap(), Some((version, bookmark.clone())));
                 assert_eq!(preview.rename_body_bookmark(edit_owner.clone(), bookmark.clone(), REPLACEMENT), Err(StaleVersion));
                 assert_eq!(preview.delete_body_bookmark(edit_owner, bookmark.clone()), Err(StaleVersion));
             }

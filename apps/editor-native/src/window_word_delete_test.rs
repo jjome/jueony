@@ -373,9 +373,27 @@ fn native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats()
 
 #[test]
 fn native_f3_up_down_extends_only_proven_body_lines_in_both_formats() {
-    on_test_desktop("BlockVisualLine", |_| {
+    on_test_desktop("BlockVisualLine", exercise_f3_visual_lines);
+}
+
+/// G115: the F3 visual line boundary in both formats, through the shared exercise.
+#[test]
+fn g115_f3_up_down_extends_only_proven_body_lines_in_both_formats() {
+    on_test_desktop("G115VisualLine", exercise_f3_visual_lines);
+}
+
+/// G115: Unicode word deletion in the body, direct cells and nested cells in both formats,
+/// through the shared exercise.
+#[test]
+fn g115_word_delete_keeps_exact_body_and_cell_boundaries_in_both_formats() {
+    on_test_desktop("G115WordDelete", exercise_word_delete);
+}
+
+/// G115: F3 with Up and Down extends only to proven adjacent body lines, forward and reversed.
+fn exercise_f3_visual_lines(_: usize) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "G115 F3 visual line steps".to_owned());
         let state = &window.state;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
@@ -470,7 +488,6 @@ fn native_f3_up_down_extends_only_proven_body_lines_in_both_formats() {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
             println!("{ext}: F3 Up/Down visual lines and reverse anchor, TSF and page guards, one deletion Undo");
         }
-    });
 }
 
 #[test]
@@ -549,9 +566,15 @@ fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
 
 #[test]
 fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
-    on_test_desktop("WordDelete", |_| {
+    on_test_desktop("WordDelete", exercise_word_delete);
+}
+
+/// G115: Ctrl+Backspace and Ctrl+Delete remove whole Unicode-scalar words past fifty
+/// characters in the body, direct cells and nested cells, and an empty block deletes nothing.
+fn exercise_word_delete(_: usize) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "G115 word delete steps".to_owned());
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = open();
@@ -697,7 +720,6 @@ fn native_word_delete_preserves_exact_body_and_cell_boundaries() {
             assert_eq!(editor.cell_paragraph(reopened, next), Ok("다음"), "{ext}");
             println!("{ext}: Unicode runs, document/cell end no-op, direct/nested same-cell paragraph join and save/reopen Undo");
         }
-    });
 }
 
 #[test]

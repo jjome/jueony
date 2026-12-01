@@ -200,4 +200,33 @@ mod tests {
         assert_eq!(word_range(&text, latin, Direction::Left), Some("한".len()..latin));
         assert_eq!(word_range(&text, "한".len() + 1, Direction::Right), None);
     }
+
+    /// G115: Ctrl+Backspace (left) and Ctrl+Delete (right) take whole Unicode-scalar runs with
+    /// no fifty-character cut, split the context where the character class changes, carry the
+    /// spaces after a word with it, and do nothing at the text ends or inside a character.
+    #[test]
+    fn g115_word_ranges_follow_unicode_scalar_classes_past_fifty_characters() {
+        let hangul = "가".repeat(80);
+        let text = format!("{hangul}🙂🙂abc  123");
+        let emoji = hangul.len();
+        let latin = emoji + "🙂🙂".len();
+        let spaces = latin + "abc".len();
+        let digits = spaces + 2;
+        assert_eq!(text.len(), digits + 3);
+        // Eighty Hangul syllables are one word in either direction.
+        assert_eq!(word_range(&text, 0, Direction::Right), Some(0..emoji));
+        assert_eq!(word_range(&text, emoji, Direction::Left), Some(0..emoji));
+        // The supplementary-plane characters are their own run on both sides.
+        assert_eq!(word_range(&text, emoji, Direction::Right), Some(emoji..latin));
+        assert_eq!(word_range(&text, latin, Direction::Left), Some(emoji..latin));
+        // A Latin word takes the spaces after it, and the left word skips them back to the word.
+        assert_eq!(word_range(&text, latin, Direction::Right), Some(latin..digits));
+        assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
+        assert_eq!(word_range(&text, text.len(), Direction::Left), Some(digits..text.len()));
+        // Nothing at the ends, and nothing from inside a four-byte character.
+        assert_eq!(word_range(&text, text.len(), Direction::Right), None);
+        assert_eq!(word_range(&text, 0, Direction::Left), None);
+        assert_eq!(word_range(&text, emoji + 2, Direction::Right), None);
+        assert_eq!(word_range(&text, emoji + 2, Direction::Left), None);
+    }
 }

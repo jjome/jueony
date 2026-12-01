@@ -250,6 +250,8 @@ pub(crate) enum MenuCommand {
     SavePasswordCopy = 1851,
     // R05: 열린 평문 원본을 같은 경로의 암호 원본으로 바꾼다.
     ProtectOriginal = 1854,
+    // R05: 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보고 버리거나 둔다.
+    ResolveInterruptedConversions = 1855,
     ImportPdfCopy = 1802,
     ImportPdfOcrCopy = 1803,
     DeleteOpenAiKey = 1804,
@@ -512,6 +514,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::AutoRecoverySettings, w!("자동 복구 저장 설정...")),
+        (MenuCommand::ResolveInterruptedConversions, w!("중단된 암호 전환 기록 정리…")),
         (MenuCommand::AuditCells, w!("쪽의 표 셀 검사")),
         (MenuCommand::CompareBody, w!("문서 본문·일반 표 비교")),
         (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
@@ -1223,6 +1226,7 @@ mod tests {
             (1801, MenuCommand::ImportDocxCopy),
             (1851, MenuCommand::SavePasswordCopy),
             (1854, MenuCommand::ProtectOriginal),
+            (1855, MenuCommand::ResolveInterruptedConversions),
             (1802, MenuCommand::ImportPdfCopy),
             (1803, MenuCommand::ImportPdfOcrCopy),
             (1804, MenuCommand::DeleteOpenAiKey),

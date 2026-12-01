@@ -2513,7 +2513,15 @@ fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
             reopened.state.persist_document_view();
             unsafe { SendMessageW(reopened.hwnd, WM_CLOSE, None, None); }
             assert!(!unsafe { IsWindow(Some(reopened.hwnd)).as_bool() });
-            assert_eq!(std::fs::read(snapshot).unwrap(), corrupt.as_slice());
+            // R14: opening the document moved the unreadable record aside with its bytes, so the
+            // document's view is saved again in a fresh record at the same place.
+            let aside_prefix = format!("{}.damaged-", snapshot.file_name().unwrap().to_string_lossy());
+            let aside: Vec<_> = std::fs::read_dir(&settings).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&aside_prefix)))
+                .collect();
+            assert_eq!(aside.len(), 1, "{aside:?}");
+            assert_eq!(std::fs::read(&aside[0]).unwrap(), corrupt.as_slice());
+            assert_eq!(store.load().unwrap().document_state().unwrap().view, ViewPreferences::FitPage);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     });

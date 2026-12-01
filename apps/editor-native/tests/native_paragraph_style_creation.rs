@@ -43,7 +43,7 @@ fn create_stored_paragraph_style_is_one_definition_only_edit() {
 
 #[test]
 fn a039_existing_paragraph_style_applies_with_reopen_undo_and_refusals_in_both_formats() {
-    use jueony_editor_native::{BodyUnderline, TextPosition};
+    use jueony_editor_native::{BodyUnderline, ParagraphAlignment, TextPosition};
 
     let mut editor = open();
     let paragraph = Paragraph { section: 0, index: 0 };
@@ -55,9 +55,10 @@ fn a039_existing_paragraph_style_applies_with_reopen_undo_and_refusals_in_both_f
     let typed = editor.replace_text(ReplaceText {
         version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
     }).unwrap();
-    // The emoji alone carries a direct underline.
+    // The emoji alone carries a direct underline, and the paragraph a direct alignment.
     let underline = TextRange { paragraph, bytes: emoji.byte..emoji.byte + "📝".len() };
-    let seed = editor.set_body_underline(typed, underline, true).unwrap();
+    let underlined = editor.set_body_underline(typed, underline, true).unwrap();
+    let seed = editor.set_paragraph_alignment(underlined, paragraph, ParagraphAlignment::Center).unwrap();
 
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let source = editor.open_document(&editor.encode_document(seed, format).unwrap()).unwrap();
@@ -85,6 +86,7 @@ fn a039_existing_paragraph_style_applies_with_reopen_undo_and_refusals_in_both_f
             assert_eq!(editor.paragraph(version, paragraph), Ok(text));
             assert_eq!(editor.body_underline_at(version, emoji), Ok(BodyUnderline::Single), "{format:?}");
             assert_eq!(editor.body_underline_at(version, first), Ok(BodyUnderline::Off), "{format:?}");
+            assert_eq!(editor.paragraph_alignment(version, paragraph), Ok(ParagraphAlignment::Center), "{format:?}");
         }
 
         let undone = editor.undo(applied).unwrap();

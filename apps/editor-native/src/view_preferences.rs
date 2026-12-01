@@ -2072,3 +2072,5 @@ pub mod cell_text_box_view;
 
 #[path = "deep_group_text_box_view.rs"]
 pub mod deep_group_text_box_view;
+#[path = "view_record_recovery.rs"]
+pub mod view_record_recovery;

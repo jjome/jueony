@@ -1707,6 +1707,8 @@ impl DocumentFileSession<'_> {
         })?;
         let (canonical, fingerprint) = preview.view_source().ok()?;
         let store = crate::preference_session::document(&profile.ensure().ok()?, workspace, &canonical).ok()?;
+        // Records no version can read are moved aside, bytes kept, so their owners can be saved again.
+        let _ = store.set_aside_damaged_view_records();
         let snapshot = store.load().ok()?;
         let mut view = self.startup_view.get();
         if let Some(state) = snapshot.document_state().filter(|_| restore) {

@@ -183,6 +183,10 @@ mod n005_agent_window;
 #[path = "window_n006_agent_window_test.rs"]
 mod n006_agent_window;
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_g132_agent_window_test.rs"]
+mod g132_agent_window;
+
 #[path = "window_agent_cell_vertical_alignment_test.rs"]
 mod cell_vertical_alignment_test;
 

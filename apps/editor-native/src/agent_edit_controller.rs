@@ -359,6 +359,20 @@ impl ModelSession {
         })
     }
 
+    /// N013: pins the chosen gallery entry, the workspace, this document's style lists and the tab
+    /// and workspace scope, preflights the import on a same-format copy and stages it for the
+    /// regular review and single apply.
+    pub(crate) fn prepare_gallery_import(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        source: crate::agent_review::gallery_import::GalleryImportSource,
+        call: &crate::agent_review::gallery_import::GalleryImportCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_gallery_import(scope, source, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::GalleryImport(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_style_rename(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::agent_review::style_rename::RenameReview, comparison: AgentReviewText,
@@ -871,6 +885,9 @@ impl ModelSession {
                 .map(|()| true),
             PendingDocumentEdit::StyleImport(review) => next_style_scope()
                 .and_then(|scope| preview.apply_style_import(review.approve(), scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::GalleryImport(review) => next_style_scope()
+                .and_then(|scope| preview.apply_gallery_import(review.approve(), scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

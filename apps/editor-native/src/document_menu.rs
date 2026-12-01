@@ -1065,6 +1065,33 @@ mod tests {
     use std::collections::HashSet;
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemID, GetSubMenu};
 
+    /// G012: each top-level menu opens from the keyboard through its own Alt mnemonic, and every
+    /// command item shows a name. A shortcut after the tab is never empty. (A shortcut label may
+    /// repeat across contexts: F7 is page setup in the body and the whole-column block in a cell.)
+    #[test]
+    fn g012_top_level_menus_have_distinct_keyboard_mnemonics_and_named_items() {
+        let text = |value: PCWSTR| unsafe { value.to_string() }.unwrap();
+        let mut letters = HashSet::new();
+        for (heading, items) in MENUS {
+            let heading = text(*heading);
+            let marks: Vec<_> = heading.match_indices('&').collect();
+            assert_eq!(marks.len(), 1, "{heading}: one mnemonic");
+            let letter = heading[marks[0].0 + 1..].chars().next().unwrap();
+            assert!(letter.is_ascii_uppercase(), "{heading}: an ASCII letter follows the mnemonic mark");
+            assert!(letters.insert(letter), "{heading}: mnemonic {letter} is already used by another menu");
+            for (command, title) in items.iter() {
+                let title = text(*title);
+                let (name, keys) = title.split_once('\t').unwrap_or((title.as_str(), "x"));
+                assert!(!name.trim().is_empty(), "{command:?} shows a name");
+                assert!(!keys.trim().is_empty(), "{command:?} advertises an empty shortcut");
+            }
+        }
+        assert_eq!(letters.len(), MENUS.len());
+        for (command, title) in ALIGNMENT_ITEMS.iter().chain(FONT_ITEMS) {
+            assert!(!text(*title).trim().is_empty(), "{command:?} shows a name");
+        }
+    }
+
     #[test]
     fn win32_menu_ids_match_only_genuine_menu_commands() {
         let (menu, recent) = create_menu_bar().unwrap();

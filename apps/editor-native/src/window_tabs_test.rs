@@ -447,6 +447,42 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
     });
 }
 
+/// G012: the File menu advertises its Ctrl shortcuts, and each advertised key reaches the file
+/// command that the same menu item runs. The pairs below are the item's arm in `menu_command`.
+#[test]
+fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+
+    on_worker_desktop("g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items", || {
+        let window = Window::create().unwrap();
+        let menu = unsafe { GetMenu(window.hwnd) };
+        let label = |command: MenuCommand| {
+            let mut units = [0u16; 256];
+            let count = unsafe { GetMenuStringW(menu, command as u32, Some(&mut units), MF_BYCOMMAND) };
+            assert!(count > 0, "{command:?} is installed in the menu bar");
+            String::from_utf16_lossy(&units[..count as usize])
+        };
+        for (command, shortcut, key, shift, expected) in [
+            (MenuCommand::New, "Ctrl+N", VK_N.0, false, FileCommand::New),
+            (MenuCommand::Open, "Ctrl+O", VK_O.0, false, FileCommand::Open),
+            (MenuCommand::NewTab, "Ctrl+T", VK_T.0, false, FileCommand::NewTab),
+            (MenuCommand::CloseTab, "Ctrl+W", VK_W.0, false, FileCommand::CloseTab),
+            (MenuCommand::Save, "Ctrl+S", VK_S.0, false, FileCommand::Save),
+            (MenuCommand::SaveAs, "Ctrl+Shift+S", VK_S.0, true, FileCommand::SaveNew),
+            (MenuCommand::ExportPdf, "Ctrl+Shift+E", VK_E.0, true, FileCommand::ExportPdf),
+            (MenuCommand::Print, "Ctrl+P", VK_P.0, false, FileCommand::Print(NUpMode::One)),
+        ] {
+            let text = label(command);
+            let keys = text.split_once('\t').map(|(_, keys)| keys).unwrap_or_default();
+            assert!(keys.split(" / ").any(|advertised| advertised == shortcut),
+                "{command:?}: the label {text:?} advertises {shortcut}");
+            assert_eq!(file_shortcut(key, true, shift), Some(expected), "{shortcut}");
+            assert_eq!(file_shortcut(key, false, shift), None, "{shortcut} without Ctrl");
+        }
+    });
+}
+
 #[test]
 fn closing_window_retires_its_request_before_owner_drop() {
     use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;

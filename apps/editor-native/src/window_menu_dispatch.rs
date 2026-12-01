@@ -489,6 +489,10 @@ impl WindowState {
                 hwnd, ModelCommand::TableGeometry(crate::agent_review::agent_table_geometry::TableGeometryKind::ColumnWidth),
                 Some(ProviderId::OpenAiResponses),
             ),
+            MenuCommand::ModelEqualRows => self.run_model_command(
+                hwnd, ModelCommand::TableGeometry(crate::agent_review::agent_table_geometry::TableGeometryKind::EqualRows),
+                Some(ProviderId::OpenAiResponses),
+            ),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelBodyDraft => self.run_model_command(hwnd, ModelCommand::BodyDraft, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),

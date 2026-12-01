@@ -13,6 +13,8 @@ pub(crate) enum TableGeometryKind {
     EqualColumns,
     /// G048: the width of the selected cell's column, entered locally in millimetres.
     ColumnWidth,
+    /// G049: equal row heights over a block that spans every column.
+    EqualRows,
 }
 
 /// One locally selected geometry change and the band it covers.
@@ -22,6 +24,8 @@ pub(crate) enum TableGeometryChange {
     EqualColumns { rows: u16, columns: (u16, u16) },
     /// The new width of the column of the context cell; its row keeps its height.
     ColumnWidth { width: PageLength },
+    /// `columns` is the full column count of the block, `rows` its first and last row.
+    EqualRows { columns: u16, rows: (u16, u16) },
 }
 
 impl TableGeometryChange {
@@ -29,6 +33,7 @@ impl TableGeometryChange {
         match self {
             Self::EqualColumns { .. } => TableGeometryKind::EqualColumns,
             Self::ColumnWidth { .. } => TableGeometryKind::ColumnWidth,
+            Self::EqualRows { .. } => TableGeometryKind::EqualRows,
         }
     }
 
@@ -39,6 +44,8 @@ impl TableGeometryChange {
                 .map_err(document_error),
             Self::ColumnWidth { width } => before.iter().find(|(at, _)| *at == (cell.row, cell.column))
                 .map(|&(_, (current, _))| current != width).ok_or(AgentEditError::ProtectedRange),
+            Self::EqualRows { columns, rows } => editor.equal_rows_pending(version, cell.table, columns, rows)
+                .map_err(document_error),
         }
     }
 
@@ -51,6 +58,9 @@ impl TableGeometryChange {
                 let (_, height) = editor.table_cell_size(version, cell).map_err(document_error)?;
                 editor.set_table_cell_size(version, cell, (width, height)).map_err(document_error)
             }
+            // The engine refuses heights below the content and keeps the common height slack.
+            Self::EqualRows { columns, rows } => editor.equalize_rows(version, cell.table, columns, rows)
+                .map_err(document_error),
         }
     }
 
@@ -60,6 +70,9 @@ impl TableGeometryChange {
                 "{}–{}열의 너비를 같게 · {}개 행 전체 · 총너비 유지", columns.0 + 1, columns.1 + 1, rows,
             ),
             Self::ColumnWidth { width } => format!("선택한 열 너비 {} · 다른 열과 행 높이 유지", millimetres(width)),
+            Self::EqualRows { columns, rows } => format!(
+                "{}–{}행의 높이를 같게 · {}개 열 전체 · 총높이 유지", rows.0 + 1, rows.1 + 1, columns,
+            ),
         }
     }
 }

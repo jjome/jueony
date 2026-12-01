@@ -251,6 +251,18 @@ impl OpenAiResponses {
             "Propose the locally verified equal column widths of the selected full-height band at slot 0.")
     }
 
+    pub const EQUAL_ROWS_PROMPT: &'static str = "로컬에서 확인한 표 행 높이 같게 변경을 제안하세요.";
+
+    pub fn generate_equal_rows(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EQUAL_ROWS_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "equalize_table_rows",
+            "Propose the locally verified equal row heights of the selected full-width band at slot 0.")
+    }
+
     pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
 
     pub fn generate_join_tables(

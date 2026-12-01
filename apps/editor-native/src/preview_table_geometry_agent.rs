@@ -20,6 +20,13 @@ impl Preview {
             }
             // The single cell of the size dialog.
             TableGeometryChange::ColumnWidth { .. } => self.table_cell_size_target().ok_or(AgentEditError::ChangedContext)?.0.cell(),
+            TableGeometryChange::EqualRows { columns, rows } => {
+                let (target, live_columns, live_rows) = self.equal_rows_target().ok_or(AgentEditError::ChangedContext)?;
+                if (live_columns, live_rows) != (columns, rows) {
+                    return Err(AgentEditError::ChangedContext);
+                }
+                target.cell()
+            }
         };
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         Ok(TableGeometryContext { tab, version: self.version, page, cell, format: self.preferred_format() })
@@ -34,6 +41,10 @@ impl Preview {
                 TableGeometryChange::EqualColumns { rows, columns }
             }
             TableGeometryKind::ColumnWidth => return Err(AgentEditError::InvalidRange),
+            TableGeometryKind::EqualRows => {
+                let (_, columns, rows) = self.equal_rows_target().ok_or(AgentEditError::ProtectedRange)?;
+                TableGeometryChange::EqualRows { columns, rows }
+            }
         };
         self.capture_agent_table_geometry_change(tab, change)
     }

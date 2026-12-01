@@ -353,3 +353,88 @@ fn g048_agent_column_width_from_router_to_one_undoable_apply() {
     // Only the selected column changes, in every row; the other columns and the row heights stay.
     check_agent_flow(&mut editor, case, |editor, version| assert_eq!(sizes(editor, version), expected));
 }
+
+const ROW_TEXT: [((u16, u16), &str); 3] = [((0, 0), "이웃"), ((1, 0), "첫 행"), ((3, 1), "마지막")];
+const ROW_SLACK: u32 = 3000;
+
+/// The G049 product fixture: a 4×2 table whose rows are 2900, 3200, 5000 and 6802 high, with a
+/// common height 3000 above their sum.
+fn unequal_rows() -> Vec<u8> {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let created = editor.insert_table_with_width(blank, TextPosition { paragraph: BODY, byte: 0 }, 4, 2, PageLength(24002)).unwrap();
+    let base = CellParagraph { table: created.table, row: 0, column: 0, paragraph: 0 };
+    let mut seed = created.version;
+    for (row, height) in [(0, 2900), (1, 3200), (2, 5000), (3, 6802)] {
+        let cell = CellParagraph { row, ..base };
+        let (width, _) = editor.table_cell_size(seed, cell).unwrap();
+        seed = editor.set_table_cell_size(seed, cell, (width, PageLength(height))).unwrap();
+    }
+    seed = fill(&mut editor, seed, base, &ROW_TEXT);
+    set_table_height(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap(), 2900 + 3200 + 5000 + 6802 + ROW_SLACK)
+}
+
+/// The stored common height of the first HWPX table.
+fn table_height(bytes: &[u8]) -> u32 {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let xml = std::io::read_to_string(archive.by_name("Contents/section0.xml").unwrap()).unwrap();
+    let section = roxmltree::Document::parse(&xml).unwrap();
+    let table = section.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
+    let size = table.children().find(|node| node.has_tag_name("sz")).unwrap();
+    size.attribute("height").unwrap().parse().unwrap()
+}
+
+#[test]
+fn g049_agent_equal_rows_tool_is_one_strict_slot() {
+    check_contract("equalize_table_rows", OpenAiResponses::EQUAL_ROWS_PROMPT,
+        |contracts, request, key, cancel, timeout| contracts.generate_equal_rows(request, key, cancel, timeout));
+}
+
+#[test]
+fn g049_agent_equal_rows_from_router_to_one_undoable_apply() {
+    let scratch = tempfile::tempdir().unwrap();
+    let bytes = unequal_rows();
+    let source = scratch.path().join("rows.hwpx");
+    std::fs::write(&source, &bytes).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(source.clone()).unwrap();
+    let base = CellParagraph { table: editor.tables(version, BODY).unwrap()[0], row: 0, column: 0, paragraph: 0 };
+    let change = TableGeometryChange::EqualRows { columns: 2, rows: (1, 3) };
+    // The block of the product test: rows 2–4, every column, anchored at its first cell.
+    let context = TableGeometryContext {
+        tab: 1, version, page: 0, cell: CellParagraph { row: 1, ..base }, format: DocumentFormat::Hwpx,
+    };
+    let heights = |editor: &Jueony, version, column| {
+        [0, 1, 2, 3].map(|row| editor.table_cell_size(version, CellParagraph { row, column, ..base }).unwrap().1.0)
+    };
+    let widths = [0, 1].map(|column| editor.table_cell_size(version, CellParagraph { column, ..base }).unwrap().0);
+    assert_eq!(heights(&editor, version, 0), [2900, 3200, 5000, 6802]);
+
+    // Padding that keeps the last row's content taller than the equal height fails the dry run.
+    let mut probe = open();
+    let opened = probe.open_document(&bytes).unwrap();
+    let last = CellParagraph { table: probe.tables(opened, BODY).unwrap()[0], row: 3, column: 1, paragraph: 0 };
+    let padding = probe.table_cell_padding(opened, last).unwrap().table_default;
+    let tall = probe.set_table_cell_padding(opened, last, Some([padding[0], padding[1], 2300, 2300])).unwrap();
+    let tall_bytes = probe.encode_document(tall, DocumentFormat::Hwpx).unwrap();
+    let tall = probe.open_document(&tall_bytes).unwrap();
+    let tall_context = TableGeometryContext { version: tall, cell: CellParagraph { row: 1, column: 0, ..last }, ..context };
+    let target = TableGeometryTarget::capture(&probe, tall_context, change).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(target.propose(&probe, tall_context).err(), Some(AgentEditError::InvalidRange));
+    assert_eq!(probe.undo(tall), Err(DocumentError::HistoryUnavailable));
+
+    let case = Case {
+        id: "g049", source: &source, bytes: &bytes, context, change,
+        tool: "equalize_table_rows", units: 6, text: &ROW_TEXT,
+    };
+    check_agent_flow(&mut editor, case, |editor, version| {
+        for column in 0..2 {
+            // The band keeps its 15002 total, the first row is untouched and the widths stay.
+            assert_eq!(heights(editor, version, column), [2900, 5001, 5001, 5000]);
+            assert_eq!(editor.table_cell_size(version, CellParagraph { column, ..base }).unwrap().0, widths[usize::from(column)]);
+        }
+    });
+    // The saved copy keeps the common height slack.
+    let saved = std::fs::read(scratch.path().join("g049-edited.hwpx")).unwrap();
+    assert_eq!(table_height(&saved), 2900 + 3200 + 5000 + 6802 + ROW_SLACK);
+}

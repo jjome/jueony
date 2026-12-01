@@ -224,6 +224,7 @@ impl OpenAiEditRequest {
             Self::TableGeometry(_, target) => match target.change().kind() {
                 crate::agent_review::agent_table_geometry::TableGeometryKind::EqualColumns => OpenAiResponses::EQUAL_COLUMNS_PROMPT,
                 crate::agent_review::agent_table_geometry::TableGeometryKind::ColumnWidth => OpenAiResponses::CELL_WIDTH_PROMPT,
+                crate::agent_review::agent_table_geometry::TableGeometryKind::EqualRows => OpenAiResponses::EQUAL_ROWS_PROMPT,
             },
             Self::TablePageBreak(..) => OpenAiResponses::TABLE_PAGE_BREAK_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
@@ -456,6 +457,8 @@ impl ModelJob {
                         provider.generate_equal_columns(request, &key, cancellation, REQUEST_TIMEOUT),
                     crate::agent_review::agent_table_geometry::TableGeometryKind::ColumnWidth =>
                         provider.generate_cell_width(request, &key, cancellation, REQUEST_TIMEOUT),
+                    crate::agent_review::agent_table_geometry::TableGeometryKind::EqualRows =>
+                        provider.generate_equal_rows(request, &key, cancellation, REQUEST_TIMEOUT),
                 }.map(|()| ModelOutput::OpenAiTableGeometry(tab, target)),
                 OpenAiEditRequest::TablePageBreak(tab, review, text) => provider.generate_table_page_break(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiTablePageBreak(tab, review, text)),

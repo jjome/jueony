@@ -104,7 +104,10 @@ fn native_openai_n006_nested_caption_creation_and_removal() {
         for (name, direction, create, label, command, opposite, tool_name, wrong_tool, prompt) in operations {
             assert_eq!(jueony_editor_native::model_runtime::OpenAiResponses::nested_caption_lifecycle_wire(direction, create).0, prompt);
             // A removal starts from the caption that the same product path creates on a fresh copy.
-            let opened = reader.open_document(&empty_bytes).unwrap();
+            // The host creates captions only in a writable bound source file.
+            let seed_path = scratch.path().join(format!("seed-{name}.hwpx"));
+            std::fs::write(&seed_path, &empty_bytes).unwrap();
+            let opened = reader.open_file(seed_path).unwrap();
             let seed = if create { opened } else {
                 reader.create_nested_vertical_caption(opened, 0, &address, direction, CAPTION).unwrap()
             };

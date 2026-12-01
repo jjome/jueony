@@ -446,8 +446,10 @@ mod tests {
             assert_eq!(reader.nested_cell_text(saved, &upper), Ok("오른쪽"));
             let page = &reader.page_layout(saved, 0..1).unwrap().pages[0];
             assert_eq!((count(page, "오른쪽"), count(page, "깊은쪽")), (2, 1));
+            // The renderer may paint an emoji as its own run, so read the page text in paint order.
+            let painted: String = page.text.iter().map(|run| run.text.as_str()).collect();
             for kept in ["중첩 셀🙂", "표 앞"] {
-                assert!(page.text.iter().any(|run| run.text == kept), "{format:?}: {kept}");
+                assert!(painted.contains(kept), "{format:?}: {kept} in {painted}");
             }
 
             preview.restore_history(false);

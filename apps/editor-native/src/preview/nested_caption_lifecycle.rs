@@ -132,10 +132,19 @@ impl Preview {
         let review = PositionedNestedCaptionReview { target, replacement, operation };
         self.check_agent_positioned_nested_caption(scope, &review)?;
         let target = &review.target;
-        let bytes = self.editor.encode_document(target.version, self.preferred_format())
+        let format = self.preferred_format();
+        let bytes = self.editor.encode_document(target.version, format)
             .map_err(|_| AgentEditError::PreflightSave)?;
+        // The host creates and removes captions only in a writable bound source file,
+        // so the proof runs on a scratch file copy rather than on bytes.
+        let scratch = tempfile::tempdir().map_err(|_| AgentEditError::PreflightSave)?;
+        let path = scratch.path().join(match format {
+            jueony_editor_native::DocumentFormat::Hwp => "review.hwp",
+            jueony_editor_native::DocumentFormat::Hwpx => "review.hwpx",
+        });
+        std::fs::write(&path, &bytes).map_err(|_| AgentEditError::PreflightSave)?;
         let mut copy = jueony_editor_native::open();
-        let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
+        let version = copy.open_file(path).map_err(|_| AgentEditError::PreflightReadback)?;
         let before = copy.page_layout(version, target.page..target.page + 1).map_err(document_error)?;
         let leaf = copy.nested_cell_text(version, &target.address).map_err(document_error)?.to_owned();
         let edited = review.apply_to(&mut copy, version).map_err(document_error)?;
@@ -184,8 +193,12 @@ mod tests {
 
     #[test]
     fn n006_caption_difference_requires_every_other_run_and_cell() {
+        // Caption creation needs a writable bound source file.
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("captionless.hwpx");
+        std::fs::write(&path, fixture::isolated_captionless_nested_table()).unwrap();
         let mut editor = jueony_editor_native::open();
-        let version = editor.open_document(&fixture::isolated_captionless_nested_table()).unwrap();
+        let version = editor.open_file(path).unwrap();
         let address = first_nested_cell(&editor, version);
         let before = editor.page_layout(version, 0..1).unwrap();
         let created = editor.create_nested_vertical_caption(version, 0, &address, NestedVerticalCaption::Bottom, "아래 설명").unwrap();

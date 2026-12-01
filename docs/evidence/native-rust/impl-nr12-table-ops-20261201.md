@@ -437,3 +437,4 @@ nr20-accounts 교차 검토(`impl-nr20-accounts-20261201.md` 249행)가 찾은 �
 - **G098 창 시험** (`native_g098_vertical_rows_dispatch_and_round_trip`, 제품 수정): 표 틀 높이(4900)가 실제 행 높이(2000, 2800)와 병합(4800)보다 큰 “높이를 알 수 없는” 표에서 위에 행 넣기가 거절되지 않고 개정 하나를 남겼다. 행 넣기는 G098 경로가 거절하면 병합 격자 편집으로 넘어가는데, 6차의 `settled_rows`(875ba9c3e, c11c07f16)가 틀의 여분을 렌더러처럼 마지막 행에 주어 행을 확정하고 넣었다. G098 조건(“불명 높이는 추측하지 않는다”)과 어긋나므로, 확정은 편집기가 만든 표처럼 저장 행 높이가 셀 여백(위+아래)을 넘지 않을 때만 하게 좁혔다. 새 문서 표(행 282)는 그대로 확정된다. 래퍼 시험 `rhwp::table_rows::tests::g098_taller_frame_over_real_rows_is_not_settled_and_keeps_the_source_in_both_formats`를 더했다. 창 시험은 그대로 둔다.
 
 빌드·시험은 돌리지 않았다.
+- **N009 음의 0 시험**: `n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero`가 수식 셀을 `cell_paragraph`로 읽어 `InvalidRange`였다. 수식 셀의 문단에는 필드가 있어 일반 셀 글자 읽기가 거절한다. 다른 저장 수식 시험처럼 형식별로 저장한 파일을 열어 `stored_formula_parts`(식, 표시 형식, 저장 값)로 읽도록 시험만 고쳤다.

@@ -1,7 +1,8 @@
 #![cfg(windows)]
-//! A012, A014 and A015: a wrong numbering or bullet ID is an invalid range on every paragraph,
-//! also one that already carries the other kind of list, so callers can tell a bad ID from a
-//! wrong target. A valid ID of the other kind still names an unsupported target. Nothing is
+//! A011, A012, A014 and A015 on list paragraphs. A wrong numbering or bullet ID is an invalid
+//! range on every paragraph, also one that already carries the other kind of list, so callers can
+//! tell a bad ID from a wrong target; a valid ID of the other kind still names an unsupported
+//! target. A list paragraph reads as having no outline level and keeps refusing one. Nothing is
 //! recorded and the saved bytes do not change.
 
 use jueony_editor_native::{
@@ -86,5 +87,27 @@ fn a015_wrong_list_ids_are_invalid_ranges_before_the_paragraph_list_is_read() {
         assert_eq!(editor.set_paragraph_bullet(opened, BULLETED, Some(bullet)), Ok(opened));
         assert_eq!(editor.set_paragraph_bullet(opened, NUMBERED, Some(bullet)), Err(DocumentError::Unsupported));
         assert_eq!(editor.set_paragraph_numbering(opened, BULLETED, Some(NUMBERING)), Err(DocumentError::Unsupported));
+    });
+}
+
+#[test]
+fn a011_list_paragraphs_read_as_having_no_outline_level_and_keep_refusing_one() {
+    let mut editor = open();
+    unchanged(&mut editor, |editor, opened, bullet| {
+        // Both list paragraphs report the section outline with no level, so the state is readable.
+        let numbered = editor.paragraph_outline(opened, NUMBERED).unwrap();
+        let bulleted = editor.paragraph_outline(opened, BULLETED).unwrap();
+        assert_eq!((numbered.level, bulleted.level), (None, None));
+        assert_ne!(numbered.definition_id, 0);
+        assert_eq!(bulleted.definition_id, numbered.definition_id);
+        assert!(numbered.supports_level(1) && bulleted.supports_level(1));
+        // Setting or clearing a level on them is still refused, and their lists stay.
+        for paragraph in [NUMBERED, BULLETED] {
+            for level in [Some(1), None] {
+                assert_eq!(editor.set_paragraph_outline(opened, paragraph, level), Err(DocumentError::Unsupported));
+            }
+        }
+        assert_eq!(editor.paragraph_numbering(opened, NUMBERED), Ok(Some(NUMBERING)));
+        assert_eq!(editor.paragraph_bullet(opened, BULLETED), Ok(Some(bullet)));
     });
 }

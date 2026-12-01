@@ -443,6 +443,25 @@ impl EngineDocument {
     }
 
     pub(crate) fn body_paragraph_outline(&self, target: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
+        // A011: a numbered or bulleted paragraph has no outline level. It reads as such, with
+        // the section outline it would use, instead of refusing the read. Setting a level on
+        // it stays refused by `paragraph_outline_state`, so the list is never replaced here.
+        let (_, shape) = supported_shape(&self.core, target)?;
+        if matches!(shape.head_type, HeadType::Number | HeadType::Bullet) {
+            let document = self.core.document();
+            let section = document.sections.get(target.section).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let definition_id = section.section_def.outline_numbering_id;
+            let definition = definition_id.checked_sub(1)
+                .and_then(|index| document.doc_info.numberings.get(usize::from(index)))
+                .ok_or(EditDocumentError::UnsupportedContent)?;
+            let mut available_levels = 0;
+            for (index, format) in definition.level_formats.iter().take(7).enumerate() {
+                if !format.is_empty() {
+                    available_levels |= 1 << index;
+                }
+            }
+            return Ok(ParagraphOutline { definition_id, level: None, available_levels });
+        }
         self.paragraph_outline_state(target).map(|(outline, _)| outline)
     }
 

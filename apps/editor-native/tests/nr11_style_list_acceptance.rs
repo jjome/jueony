@@ -108,8 +108,11 @@ fn a011_section_outline_level_applies_and_clears_after_reopen_and_undoes_once_in
         let count = editor.paragraph_numbering_definition_count(opened).unwrap();
         let before = editor.encode_document(opened, format).unwrap();
 
-        // A numbered paragraph, a missing paragraph and an undefined level are refused unchanged.
-        assert_eq!(editor.paragraph_outline(opened, neighbor), Err(DocumentError::Unsupported), "{format:?}");
+        // A numbered paragraph reads as having no outline level. Setting one on it, a missing
+        // paragraph and an undefined level are refused unchanged.
+        let listed = editor.paragraph_outline(opened, neighbor).unwrap();
+        assert_eq!((listed.level, listed.definition_id), (None, original.definition_id), "{format:?}");
+        assert!(listed.supports_level(1), "{format:?}");
         assert_eq!(editor.set_paragraph_outline(opened, neighbor, Some(1)), Err(DocumentError::Unsupported), "{format:?}");
         assert_eq!(editor.set_paragraph_outline(opened, missing, Some(1)), Err(DocumentError::InvalidRange), "{format:?}");
         assert_eq!(editor.set_paragraph_outline(opened, BODY, Some(7)), Err(DocumentError::InvalidRange), "{format:?}");

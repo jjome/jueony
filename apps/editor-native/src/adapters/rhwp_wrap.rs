@@ -2294,13 +2294,31 @@ impl DocumentEngine for RhwpWrap {
         fn digest_evidence<const RUNS: usize>(evidence: rhwp_wrap::NestedTopCaptionEvidence<RUNS>)
             -> Result<(DocumentFormat, String, [u8; 32]), DocumentError>
         {
-            let [ancestor] = evidence.owner.ancestors.as_slice() else { return Err(DocumentError::Unsupported) };
             let mut digest = Sha256::new();
-            digest.update(b"jueony/nested-top-caption/1\0");
-            for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph,
-                ancestor.control, ancestor.cell, ancestor.paragraph, evidence.owner.control]
-            {
-                digest.update((value as u64).to_le_bytes());
+            match evidence.owner.ancestors.as_slice() {
+                // Depth one keeps its recorded layout, so existing recordings still replay.
+                [ancestor] => {
+                    digest.update(b"jueony/nested-top-caption/1\0");
+                    for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph,
+                        ancestor.control, ancestor.cell, ancestor.paragraph, evidence.owner.control]
+                    {
+                        digest.update((value as u64).to_le_bytes());
+                    }
+                }
+                [] => return Err(DocumentError::Unsupported),
+                // A deeper owner names every step under its own tag, length first.
+                ancestors => {
+                    digest.update(b"jueony/nested-top-caption/2\0");
+                    for value in [evidence.owner.anchor.section, evidence.owner.anchor.paragraph, ancestors.len()] {
+                        digest.update((value as u64).to_le_bytes());
+                    }
+                    for step in ancestors {
+                        for value in [step.control, step.cell, step.paragraph] {
+                            digest.update((value as u64).to_le_bytes());
+                        }
+                    }
+                    digest.update((evidence.owner.control as u64).to_le_bytes());
+                }
             }
             digest.update(evidence.resolved_format);
             digest.update(evidence.caption_width.to_le_bytes());

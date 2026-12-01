@@ -37,6 +37,16 @@ pub fn isolated_captionless_nested_table() -> Vec<u8> {
 /// so the first nested table's top-aligned rows (6000 each) hold the copy (about 2850 with margins)
 /// plus a caption line and gap (about 1900), and the outer row (16000) holds that table.
 pub fn isolated_two_level_nested_table() -> Vec<u8> {
+    two_level_fixture(None)
+}
+
+/// The two-level fixture whose copy, two tables deep, already stores one centered caption
+/// of its own width on `side` ("TOP" or "BOTTOM"), spaced 283 from the table.
+pub fn isolated_two_level_nested_caption(side: &str, text: &str) -> Vec<u8> {
+    two_level_fixture(Some((side, text)))
+}
+
+fn two_level_fixture(caption: Option<(&str, &str)>) -> Vec<u8> {
     let seed = isolated_captionless_nested_table();
     let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -75,6 +85,12 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
             .collect();
         let id = nested.attribute_node("id").unwrap().range_value();
         copy_edits.push((id.start - base..id.end - base, "2001".into()));
+        if let Some((side, text)) = caption {
+            // The caption is the table's first child, as in the depth-one fixtures.
+            let width = (child(nested, "sz").attribute("width").unwrap().parse::<u32>().unwrap() / 2).to_string();
+            let at = nested.first_element_child().unwrap().range().start - base;
+            copy_edits.push((at..at, caption_xml(side, &width, 283, &width, text)));
+        }
         copy_edits.sort_by_key(|(range, _)| range.start);
         for (range, value) in copy_edits.into_iter().rev() { copy.replace_range(range, &value); }
         // The first nested table keeps fixed, top-aligned rows with room for the copy and a caption,
@@ -189,7 +205,7 @@ fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twi
         } else {
             ("8504", "18000")
         };
-        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="{gap}" lastWidth="{last_width}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="{width}" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
+        let caption = caption_xml(side, width, gap, last_width, text);
         let mut edits = Vec::new();
         if isolated {
             // Keep the parent row's declared height above both content extents.
@@ -243,4 +259,9 @@ fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twi
         output.write_all(xml.as_bytes()).unwrap();
     }
     output.finish().unwrap().into_inner()
+}
+
+/// One single-line caption as the fixtures store it: paragraph shape 0, character shape 0.
+fn caption_xml(side: &str, width: &str, gap: u32, last_width: &str, text: &str) -> String {
+    format!(r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="{gap}" lastWidth="{last_width}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="{width}" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#)
 }

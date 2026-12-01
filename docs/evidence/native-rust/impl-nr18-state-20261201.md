@@ -441,3 +441,9 @@
 - 통합 `97759b045`에서 `g099_four_paragraph_root_footnote_hwp/hwpx`가 실패했다(two_paragraph_footnote_view_test.rs:591). 네 문단 각주와 빈 둘째 각주가 같은 쪽에 있는 경우를 시험은 거절로 기대했지만, 4·5차에서 넓힌 계약(한 쪽의 온전한 평문 각주 2–16개를 소유자별로 읽음)에 따라 네 문단 원문을 읽어 냈다.
 - 넓힌 계약이 의도이므로 코드는 그대로 두고 시험 기대값을 네 문단 원문으로 바꿨다.
 - 이 실행 결과로 4차 노트에서 확신하지 못한 점이 풀렸다. 빈 각주(앞 공백만 있는 각주)도 각주 영역 그림 대조를 통과한다.
+
+## 8차(시험 실패 수정)
+
+- 통합 `cb8644793`에서 `environment_defaults::tests::n017_new_document_defaults_live_in_the_profile_and_reading_them_creates_nothing`이 실패했다(environment_defaults.rs:277 `InvalidEntry`).
+- 원인: 9fd22c0e7에서 시험이 임의의 글꼴 ID `[1..7]`을 저장했다. 저장은 빈 문서 틀로 글꼴을 검사하는데(`initialize_blank_fonts`), 각 언어 칸의 ID가 그 칸에 선언된 글꼴 번호여야 한다. 빈 틀에 선언된 글꼴이 그보다 적어 거절되었다. 이 검사는 시험을 쓸 때 이미 있었으니 시험의 잘못이다.
+- 수정: 제품 코드는 그대로 두었다. 시험이 `new_document_font_choices()`에서 언어마다 틀과 다른 선언 글꼴을(없으면 틀의 글꼴을) 골라 저장한다.

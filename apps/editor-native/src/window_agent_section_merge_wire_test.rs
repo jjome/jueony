@@ -28,10 +28,13 @@ fn native_openai_r04_remove_empty_middle_section() {
     window_tabs_test::on_worker_desktop("native_openai_r04_remove_empty_middle_section", || exercise(Wire::RemoveMiddle));
 }
 
+/// A027: AI 메뉴 1864로 빈 중간 구역 삭제를 요청하고, 루프백 모델 응답을 검토해 한 번 거절·한 번 승인한 뒤
+/// 결과와 한 번의 되돌리기를 HWP·HWPX에서 확인한다(전송 거절·주입 인수·오래된 탭·원본 교체 거절 포함).
 #[test]
-fn a027_agent_remove_empty_middle_section_over_the_loopback_model_port() {
+fn a027_agent_window_menu_1864_removes_the_middle_empty_section_with_decline_approve_and_undo() {
     window_tabs_test::on_worker_desktop(
-        "a027_agent_remove_empty_middle_section_over_the_loopback_model_port", || exercise(Wire::RemoveMiddle),
+        "a027_agent_window_menu_1864_removes_the_middle_empty_section_with_decline_approve_and_undo",
+        || exercise(Wire::RemoveMiddle),
     );
 }
 
@@ -42,6 +45,7 @@ fn g064_agent_remove_final_empty_section_over_the_loopback_model_port() {
     );
 }
 
+
 fn exercise(wire: Wire) {
         let remove = wire != Wire::Merge;
         let scratch = tempfile::tempdir().unwrap();
@@ -51,6 +55,17 @@ fn exercise(wire: Wire) {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
+        // 20초 동안 아무도 답하지 않는 대화상자·메뉴는 닫고 시험을 실패시킨다(멈추지 않게).
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "section agent window steps".to_owned());
+        if remove {
+            // 통합 뒤에도 메뉴 1864는 새 문구로 설치되어 있다(1865·1866 머리말·꼬리말 항목 옆).
+            use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+            let mut label = [0u16; 64];
+            let length = unsafe {
+                GetMenuStringW(GetMenu(owner), MenuCommand::ModelRemoveEmptySection as u32, Some(&mut label), MF_BYCOMMAND)
+            };
+            assert_eq!(String::from_utf16_lossy(&label[..length.max(0) as usize]), "OpenAI 빈 본문 구역 삭제 제안…");
+        }
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         let provider = ProviderId::OpenAiResponses;

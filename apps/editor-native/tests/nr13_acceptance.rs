@@ -227,7 +227,11 @@ fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section
         let mut editor = open();
         // 두 구역: 긴 본문 | "다음 구역"+PNG. 첫 구역을 두 단으로 바꾼다.
         let seed = editor.create_document().unwrap();
-        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), &format!("{text}다음 구역")).unwrap().version;
+        let seed = editor.replace_text(jueony_editor_native::ReplaceText {
+            version: seed,
+            range: jueony_editor_native::TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: &format!("{text}다음 구역"),
+        }).unwrap();
         let seed = editor.insert_section_break(seed, at(0, 0, text.len())).unwrap().version;
         let seed = paste_png(&mut editor, seed, at(1, 0, "다음 구역".len()), &png);
         let (source, baseline) = open_as(&mut editor, seed, format);

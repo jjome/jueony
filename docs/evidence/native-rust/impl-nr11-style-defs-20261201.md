@@ -436,3 +436,16 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 시험 변경: 시료가 글꼴 이름은 그대로 두고 `typeInfo`의 `weight`만 바꾼다.
     - 이름이 같은데 레코드가 다른 글꼴은 재사용도 새 선언도 할 수 없다. 그래서 N011에서도 '리소스' 안내와 함께 편집 없이 거절된다.
     - 시험의 나머지 흐름(원본·대상 기록 보존)은 그대로다.
+
+### G120 전체 실행 순서 의존(`5be63f476` 기준)
+
+- **조사 결과.** 시험용 훅(`MACRO_TEST_PROFILE`, `TEST_WORK_AREA`, `TEST_WINDOW_DPI`, `FORM_SAVE_REQUEST`, `STYLE_TEST_ANCHOR`, 각 모듈의 팝업 훅)은 모두 `thread_local!`이다.
+  - libtest는 시험마다 새 스레드에서 돌린다. `on_test_desktop`도 실행마다 새 작업 스레드를 띄운다. `on_worker_desktop`은 시험마다 자식 프로세스를 띄운다.
+  - 따라서 이 값들은 앞 시험에서 G120으로 넘어올 수 없다. 앞 시험이 남기는 것은 프로세스 전역 상태여야 한다.
+  - 유력한 후보는 프로세스당 GDI·USER 개체 한도(각 10,000)다. 한 바이너리에서 수백 개의 창 시험이 개체를 남기면 G120의 탭·대화상자 생성이 실패할 수 있다. 실행 없이 확정하지 못했다.
+- **구현.**
+  - `window_test_state.rs`(시험 전용): 이전 값을 기억했다가 drop 때(패닉 중 포함) 되돌리는 `Restore` 가드를 추가했다. 일반형 `override_cell`, `override_ref_cell`과 공용 훅별 도우미 `test_profile`, `test_work_area`, `test_window_dpi`, `form_save_request`, `style_menu_anchor`를 둔다. `style_menu_anchor`를 위해 `window_body_style.rs`에 시험 전용 `replace_test_style_menu_position`을 더했다.
+  - G120: 시작할 때 자신이 읽는 훅 12개를 모두 명시적으로 정하고 끝나면 되돌린다. 패닉하면 마지막으로 검증한 단계와 시작·현재 GDI·USER 개체 수를 stderr에 직접 쓴다. 캡처되지 않으므로 뒤 시험이 멈춰 실행이 죽어도 남는다.
+  - `window_body_font` 모듈의 다른 설정 지점(n023 두 시험의 프로필·DPI, G113의 자체 가드)도 같은 가드로 바꿨다. 되돌리는 시점은 원래와 같다.
+  - 다른 모듈의 설정 지점 약 280곳(`MACRO_TEST_PROFILE`만 279곳)은 바꾸지 않았다. 스레드 격리 때문에 누수를 막는 효과가 없다. 블록 안 설정을 가드로 바꾸면 값의 수명이 짧아져 시험이 깨질 위험만 있다.
+- **다음 전체 실행에서 볼 것.** G120이 실패하면 stderr의 `G120 failed after …` 줄에 나오는 개체 수가 10,000에 가까운지 본다.

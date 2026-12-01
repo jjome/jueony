@@ -298,3 +298,34 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 - N020: 실제 한글 대화상자의 활성화 오류 재현(host/Computer Use 경로)은 한글 설치가 필요하다.
 - N021: 셀 블록(F5)·셀 보기에서의 정렬, 셀 둘째 문단 이하 정렬, 표 셀의 글자 크기·첨자 키는 래퍼가 셀 일부 범위 서식을 받지 않아 남았다(엔진·래퍼 작업). 사각형·글상자·수식의 개체 키도 그대로다.
 - N023: 빠른 메뉴 외의 새 창(단축키 일람·대응표 보기 창, 다단 설정 입력 창)의 고DPI 배치는 기존 `story_dialog` 배치를 그대로 쓰며 이번에 따로 재지 않았다.
+
+## 교차 검토 — nr16-shell의 NR-13 시험 (2026-12-02)
+
+통합 `0d1c87e2d`를 합친 뒤 `claude/nr16-shell-2224b3`가 더한 시험을 현재 제품 코드·고정 문서와 대조해 읽었다. 빌드·시험은 돌리지 않았다. 고친 시험 0개, 의심되는 제품 결함 0개.
+
+읽은 시험(23개):
+
+- 항목 시험 11개: `g053_reopened_files_draw_the_same_border_lines_for_each_scope_in_both_formats`(래퍼), `g053_page_border_policy_survives_…`, `g054_two_color_background_survives_…`, `g056_selected_section_paper_survives_…`, `g057_master_text_and_position_survive_…`, `g060_…`·`g061_…`·`g062_…`·`g063_…`(`native_body_page_text_copy.rs`), `g064_removed_middle_section_…`·`g064_removed_final_section_…`.
+- Agent 창 시험 4개(`window_agent_section_layout_winhttp_test.rs`): `g053/g054/g056/g057_agent_window_…`.
+- 범위 밖이지만 같이 읽은 Agent 실행 경로 4개(`agent_section_layout.rs`)와 계약 시험 4개(`tests/nr13_section_layout_agent.rs`).
+
+확인한 것:
+
+- 부르는 메서드와 서명이 모두 있다. 예: `preview_body_page_text_copy`·`page()`·`text()`, `preview_body_page_paper_paste`·`restores_target_paper`, `preview_png_body_page_transfer`, `inline_png_size`, `body_character_format_at`, `text_cut_bold_runs`, `over_strict_port`, `is_cancelled`, `apply_landscape_in_test`(`#[cfg(test)]`, `pub(crate)`). `StrictToolPort`의 다른 메서드는 기본 구현이 있다.
+- 오류 변형이 제품과 맞다. 단 0·간격 초과는 `InvalidPageGeometry`, 정책 판정에서 같은 값으로의 변경은 `InvalidRange`, 위조 슬롯은 `deny_unknown_fields`로 `InvalidResponse`, 다른 문구는 `InvalidPrompt`, 다른 모델은 `InvalidModel`이다.
+- 고정 문서가 주장한 배치를 담는다. 구역 나누기마다 새 쪽이 된다. 바이트 1은 글자 경계가 아니다. 탭 문단(`section-default-tabs.hwpx`)에도 글자는 붙일 수 있다(`supports_body_text_edit`는 제어 문자를 보지 않음). `paragraph()`는 그림 컨트롤을 뺀 글자를 돌려준다. 쪽 테두리 정책은 그림이 든 구역을 거절하므로 PNG는 모두 이웃 구역에 넣었다.
+- 서로 다른 편집기 사이의 비교는 `PageLayout`·`SectionPageBorderPolicy`·문자열뿐이다. 둘 다 문서 ID나 버전을 담지 않아 문제가 없다. `DocumentVersion` 비교는 한 편집기 안에서만 한다.
+- 창 시험의 데스크톱 닫힘은 값을 잡지 않는다. `Case`의 `read`·`check` 닫힘도 잡는 값이 없어 함수 포인터가 된다. 창마다 `ModalWatchdog`가 있고, 기능 묶음은 `native-isolated-desktop-tests`·`model-loopback-tests`다.
+- 창 시험이 기다리는 값이 제품과 같다.
+  - 대화상자 제목: "AI 1구역 …", "AI 1–2 구역 용지 설정". 두 곳 다 U+2013 대시를 쓴다.
+  - 입력 형식: `parse_policy`, `parse_gradient`, `parse_range`.
+  - "200" mm는 `parse_mm`에서 정확히 56693이 되고, 짧은 변은 `paper_width`다.
+  - 검토 글: "첫 쪽만", "#12AB34", "가로", "2600 HWPUNIT".
+  - 응답의 `call_id`: 영숫자다.
+  - 고정 문구·도구 설명·`max_output_tokens`(2048)에는 "로컬" 문자열이 들어 있지 않다.
+- 다시 연 파일을 인코딩하면 같은 바이트가 나온다는 단언(G053·G054)은 기존 `page_border_policy_round_trips…`가 이미 기대는 성질이다(바이트에서 연 문서를 되돌린 뒤 같은 바이트).
+
+읽기만으로 정할 수 없어 첫 실행에서 볼 것(시험 오류는 아님):
+
+- HWP에서 두 색 배경(G054)이나 서식 있는 바탕쪽(G057)이 있는 문서에 PNG를 넣을 때 `doc_info_can_rebuild`가 받는지. nr16-shell 노트에도 적혀 있다.
+- `section-default-tabs.hwpx`에 두 색 그러데이션을 적용하는 것(G054 창·실행 경로)은 이번이 처음이다.

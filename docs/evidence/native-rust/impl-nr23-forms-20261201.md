@@ -187,3 +187,21 @@ N040 가운데 실제 기관 양식이 있어야 하는 것: 기관이 배포한
 합친 뒤 확인: `window_agent_loop.rs`에서 이 세션의 `draft_request`는 nr11-gallery의 `transfer_request` 옆에 그대로 있고, 바쁨 확인(`agent_loop_busy`)·차례 판별(`is_agent_loop_turn`)·완료 분기(`continue_agent_loop`) 세 곳 모두 두 요청을 따로 본다. `window_basic_draft_agent.rs`가 쓰는 `model_launch::strict_turn_port`(G131 도구 지원 확인 추가)와 나머지 호출 모양도 바뀌지 않아 고친 코드는 없다.
 
 Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agent_window_fills_declines_approves_and_undoes_a_basic_letter_in_both_formats`(`window_model_agent_test.rs`에 모듈 선언 3줄). 격리 데스크톱에서 HWP·HWPX마다 메뉴 2310을 두 번 실행한다. 초안 종류 창에 「공문」, 전송 확인 창은 공용 검토 구동기로 넘기고, 모델 응답은 로컬 OpenAI 루프백 한 번이다. 보낸 요청이 초안 종류·항목 이름·사실만 담고 도구 정의가 `fill_basic_draft`와 같으며 뒤 문단·파일 이름이 없는지 본다. 첫 번째 구조 검토(제목 「AI 본문 변경 확인」, 본문 문단 추가 두 줄)는 거절해 문서가 그대로인지, 두 번째는 승인해 리비전이 하나 오르고 안내 문단·채운 공문·뒤 문단이 되는지 본다. 사본 저장 뒤 다시 열어 같은지, 실행 취소 한 번으로 빈 문단과 뒤 문단만 남는지, 연 원본 파일이 그대로인지 확인한다. 데스크톱 클로저는 일반 함수로 바뀌는 형태이고 공용 `ModalWatchdog`을 쓴다. 전송 사실은 창이 채워 주는 항목 이름 틀 그대로이며, 실제 OpenAI 계정 호출은 하지 않았다.
+
+## 교차 검토 · nr23-recipes 시험 (2026-12-02)
+
+통합 브랜치 `0d1c87e2d`를 합친 뒤(빨리감기) nr23-recipes(`claude/nr23-recipes-8cd1e0`)가 오늘 더한 시험을 현재 제품 코드와 맞춰 읽었다. 빌드·시험은 실행하지 않았다. 메서드 이름·시그니처·가시성, 오류 변형과 그 경로, 메뉴 니모닉·이름(병합된 `document_menu.rs` 기준), 두 호스트 사이의 `DocumentVersion` 비교, 변수를 잡는 Win32 클로저, 감시기 유무, 기능 게이트를 봤다.
+
+| 시험 | 판단 |
+| --- | --- |
+| `document_menu.rs` `g012_top_level_menus_have_distinct_keyboard_mnemonics_and_named_items` | 맞음. 최상위 5개(F·E·V·W·A) 니모닉이 하나씩이고 겹치지 않으며, 탭 뒤 단축키 글이 빈 항목이 없다. |
+| `window_tabs_test.rs` `g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items` | 맞음. 8개 항목 이름의 단축키가 `file_shortcut`의 분기와 같다. 클로저는 변수를 잡지 않는다. |
+| `workspace_dialog.rs` `g014_workspace_split_is_reached_moved_and_saved_from_the_keyboard` | 맞음. 채팅 목록 다음 탭 정지가 분할선이고, `DLGC_WANTARROWS`·위아래 한 칸·Home(몫 0 저장)·리비전 그대로가 `workspace_folder_split.rs`와 맞다. 감시기를 쓴다. |
+| `window_tabs_test.rs` `g018_table_commands_without_a_cell_are_greyed_and_refused_without_a_change` | 맞음. 7개 명령이 편집 메뉴에 있고 표 셀이 없으면 흐리며, 메뉴 분기에 사용 가능 검사가 없어 각자의 거절 문장(문자 그대로 일치)을 남긴다. 대화상자를 열지 않는다. |
+| `tests/native_g018_agent_refusal.rs` 5개, `native_n031_agent_loop.rs`·`native_r10_agent_context.rs`의 바뀐 기대 | 맞음(하위 에이전트 검토, `agent_loop.rs`의 미적용 전 `UnknownAction`→`Unsupported` 경로는 직접 확인). |
+| `tests/native_g087_agent_recipe.rs` 5개 | 맞음(하위 에이전트 검토). 판정 순서 UnknownRecipe→VariableMismatch→InvalidText→Recipe, 개수 34>32, 응답 16KB 한도 모두 제품과 같다. |
+| `window_agent_recipe_test.rs` `g087_agent_window_menu_reruns_a_saved_recipe_through_its_review_and_undo_in_both_formats`, `g018_agent_window_refusals_show_no_success_and_change_nothing` | 맞음. 대화상자 제목 6개, `NOT_RUN`·승인 알림, `RecipeAgentEnd::describe`, `presented_answer`, 실행 기록 요약의 시작 문장, `RunEnd::describe`(`&'static str`)가 제품과 같다. 모듈은 `model-loopback-tests`로 막혀 있고 클로저는 `desktop`만 받는다. 감시기를 쓴다. |
+
+고친 시험: 없음. 시험 16개와 기존 시험 두 곳의 바뀐 기대를 읽었다.
+
+의심되는 제품 결함(제품 코드는 고치지 않음): `agent_recipe::decode_recipe_reply`와 `agent_context::decode_action`은 응답을 바로 serde 구조체로 읽는다. serde는 구조체를 위치 배열로도 받으므로 `["unsupported",null,null,"이유"]` 같은 배열 응답이 "JSON 객체 하나만" 받는다는 주석과 달리 통과할 수 있다(`macro_store.rs`의 내보내기 가져오기는 같은 이유로 객체인지 따로 본다). 영향은 작다. 고른 정의는 여전히 요청에 실린 것이어야 하고 검토·승인을 지난다. 고치려면 먼저 `Map<String, Value>`로 읽어 객체인지 확인한다. 이를 드러내는 시험은 아직 없다.

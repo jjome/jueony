@@ -194,3 +194,28 @@ fn g047_window() {
 fn g047_agent_window_equal_columns_decline_approve_and_undo() {
     window_tabs_test::on_worker_desktop("g047_agent_window_equal_columns_decline_approve_and_undo", g047_window);
 }
+
+/// G048: column 3 of every row becomes 40.125 mm (11374 HWPUNIT) wide; the other columns and
+/// every row height stay.
+fn column_width(sizes: &mut Sizes) {
+    for row in sizes {
+        row[2].0 = PageLength(11374);
+    }
+}
+
+fn g048_window() {
+    exercise(&Command {
+        id: "g048", menu: MenuCommand::ModelColumnWidthMm, tool: "set_table_column_width",
+        prompt: jueony_editor_native::model_runtime::OpenAiResponses::CELL_WIDTH_PROMPT,
+        fixture: fixture::unequal_columns, shape: (2, 4), text: &fixture::COLUMN_TEXT,
+        // The single cell of the size dialog, in the third column.
+        click: (1, 2), keys: &[], width: Some("40.125"),
+        hwp_refusal: crate::window::window_agent_review::AGENT_COLUMN_WIDTH_HWPX_ONLY.to_owned(),
+        expect: column_width,
+    });
+}
+
+#[test]
+fn g048_agent_window_column_width_decline_approve_and_undo() {
+    window_tabs_test::on_worker_desktop("g048_agent_window_column_width_decline_approve_and_undo", g048_window);
+}

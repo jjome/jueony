@@ -4,12 +4,20 @@
 //! paragraph style of the current document has that name and the same portable
 //! definition as the profile. One unresolved declaration leaves every number as it was.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, path::Path};
 
 use jueony_editor_native::{
     user_style_shortcuts::{DeclaredShortcutStatus, ShortcutError, StyleChoice, UserStyleShortcuts, declared_slots},
-    workspaces::WorkspaceStore,
+    workspaces::{StyleGalleryPreview, WorkspaceStore},
 };
+
+/// Who approves binding the declared numbers: the user here (menu 1705), or the
+/// gallery import review that listed them before the import (menu 1899).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclaredApproval {
+    Ask,
+    Approved,
+}
 
 use super::{HWND, STYLE_PROFILE_ERROR, WindowState, user_style_error};
 
@@ -73,9 +81,6 @@ impl WindowState {
     fn choose_gallery_style_shortcuts(
         &self, hwnd: HWND, scope: &crate::window::window_paragraph_tabs::FormattingTarget, store: &mut WorkspaceStore,
     ) -> Result<Option<(UserStyleShortcuts, usize)>, &'static str> {
-        use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MessageBoxW};
-        use windows::core::PCWSTR;
-
         let stale = "문서 또는 활성 업무가 변경되었습니다.";
         let Some(path) = crate::file_dialog::open_style_gallery(hwnd)
             .map_err(|_| "기관 스타일 JSON 선택 창을 열 수 없습니다.")? else { return Ok(None) };
@@ -88,6 +93,49 @@ impl WindowState {
         if review.declared_shortcuts.is_empty() {
             return Err("이 기관 프로필에는 번호 선언이 없습니다.");
         }
+        self.bind_declared_gallery_shortcuts(hwnd, scope, store, &review, &path, DeclaredApproval::Ask)
+    }
+
+    /// N013: after the gallery import (1899) the profile's number declarations are
+    /// bound in one step. The import review listed them and its approval covers
+    /// them. When any declaration does not resolve to exactly one stored paragraph
+    /// style with the profile's definition, the reasons are listed and no number
+    /// changes. A dirty document keeps the numbers in this session until the next
+    /// save stores them with the saved content (`persist_session_user_style_shortcuts`).
+    pub(super) fn bind_declared_after_gallery_import(
+        &self, hwnd: HWND, store: &mut WorkspaceStore, review: &StyleGalleryPreview, path: &Path,
+    ) {
+        if review.declared_shortcuts.is_empty() || self.tsf_is_composing() {
+            return;
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let bound = self.bind_declared_gallery_shortcuts(hwnd, &scope, store, review, path, DeclaredApproval::Approved);
+        self.file_prompt.set(false);
+        let added = match bound {
+            Ok(Some((keys, count))) => {
+                self.user_style_shortcuts.replace(Some(keys));
+                format!("프로필의 번호 선언 {count}개를 배정했습니다.")
+            }
+            Ok(None) | Err(DECLARED_KEYS_CURRENT) => return,
+            Err(message) => message.to_owned(),
+        };
+        let earlier = self.preview.borrow().notice().map(str::to_owned).unwrap_or_default();
+        self.set_notice(hwnd, if earlier.is_empty() { added } else { format!("{earlier} {added}") });
+    }
+
+    /// Resolves, reviews and binds every number declaration of a reviewed profile.
+    /// With `Ask` the user approves the listed changes here; with `Approved` the
+    /// gallery import review already did.
+    fn bind_declared_gallery_shortcuts(
+        &self, hwnd: HWND, scope: &crate::window::window_paragraph_tabs::FormattingTarget, store: &mut WorkspaceStore,
+        review: &StyleGalleryPreview, path: &Path, approval: DeclaredApproval,
+    ) -> Result<Option<(UserStyleShortcuts, usize)>, &'static str> {
+        use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MessageBoxW};
+        use windows::core::PCWSTR;
+
+        let stale = "문서 또는 활성 업무가 변경되었습니다.";
+        let workspace_id = store.state().active_workspace().ok_or(stale)?;
         let (mut keys, before, declared, replaces_scope, document, saved_scope) = {
             let preview = self.preview.borrow();
             if !self.formatting_target_matches(&preview, scope) { return Err(stale) }
@@ -97,7 +145,7 @@ impl WindowState {
             let (keys, _, _, replaces_scope) = preview.user_style_configuration(
                 if saved_scope.is_some() { restored.as_ref() } else { current.as_ref() }, store, 0,
             ).map_err(declared_keys_error)?;
-            let declared = preview.review_gallery_style_shortcuts(store, &review, &path)
+            let declared = preview.review_gallery_style_shortcuts(store, review, path)
                 .map_err(declared_keys_error)?;
             let document = preview.file_path().map_or_else(
                 || "제목 없는 현재 문서".to_owned(), |path| path.display().to_string(),
@@ -143,10 +191,12 @@ impl WindowState {
             "업무: {workspace}\n문서: {document}\n{profile}\n원본 SHA-256: {}\n대상: 현재 문서의 문단 스타일 · 프로필 정의와 대조함\n{unsaved}{changes}{reset}{lifetime}",
             review.source_sha256,
         );
-        let question: Vec<_> = question.encode_utf16().chain([0]).collect();
-        let title: Vec<_> = DECLARED_KEYS_TITLE.encode_utf16().chain([0]).collect();
-        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), PCWSTR(title.as_ptr()), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
-            return Ok(None);
+        if approval == DeclaredApproval::Ask {
+            let question: Vec<_> = question.encode_utf16().chain([0]).collect();
+            let title: Vec<_> = DECLARED_KEYS_TITLE.encode_utf16().chain([0]).collect();
+            if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), PCWSTR(title.as_ptr()), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
+                return Ok(None);
+            }
         }
         let preview = self.preview.borrow();
         if self.tsf_is_composing() || !self.formatting_target_matches(&preview, scope) { return Err(stale) }
@@ -154,7 +204,7 @@ impl WindowState {
         if active.directory() != store.directory() { return Err(stale) }
         // The profile is read again: bytes replaced or edited during the approval are refused,
         // and so is a document whose styles no longer resolve the way the user approved.
-        let current = preview.review_gallery_style_shortcuts(store, &review, &path).map_err(declared_keys_error)?;
+        let current = preview.review_gallery_style_shortcuts(store, review, path).map_err(declared_keys_error)?;
         if current != declared {
             return Err(declared_keys_error(ShortcutError::ProfileChanged));
         }

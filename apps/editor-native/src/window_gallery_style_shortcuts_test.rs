@@ -205,7 +205,9 @@ fn n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats() {
             let style = imported().unwrap_or_else(|| panic!("{ext}: import failed: {}", notice()));
             assert_eq!(version().revision, opened.revision + 1, "{ext}: import is one edit");
             assert_eq!(current(), Some(0), "{ext}: import only leaves the paragraph style");
-            assert_eq!(notice(), super::super::GALLERY_IMPORT_ONLY_NOTICE);
+            assert!(notice().starts_with(super::super::GALLERY_IMPORT_ONLY_NOTICE), "{ext}: {}", notice());
+            // The profile declares Ctrl+2; the import approval binds it in the same step.
+            assert!(notice().contains("번호 선언 1개를 배정"), "{ext}: {}", notice());
             assert_eq!(reopen("import-only"), (Some(style), 0));
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!((imported(), current()), (None, Some(0)), "{ext}: one Undo removes the definition");
@@ -218,7 +220,7 @@ fn n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats() {
             let style = imported().unwrap_or_else(|| panic!("{ext}: import failed: {}", notice()));
             assert_eq!(version().revision, opened.revision + 2, "{ext}: import and apply are two edits");
             assert_eq!(current(), Some(style));
-            assert_eq!(notice(), "가져온 기관 스타일을 적용했습니다.");
+            assert!(notice().starts_with("가져온 기관 스타일을 적용했습니다."), "{ext}: {}", notice());
             assert_eq!(reopen("applied"), (Some(style), style));
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!((imported(), current()), (Some(style), Some(0)), "{ext}: first Undo keeps the definition");
@@ -423,5 +425,101 @@ fn n013_gallery_import_before_first_save_applies_and_saves_in_both_formats() {
         assert_eq!(imported(), None, "two Undo steps remove the application and the import");
         assert_eq!(std::fs::read(&json).unwrap(), gallery, "the profile is not rewritten");
         println!("N013: never-saved document imported, applied and saved as HWP and HWPX");
+    });
+}
+
+#[test]
+fn n013_gallery_import_binds_declared_digits_and_restores_them_after_save_in_both_formats() {
+    on_test_desktop("N013GalleryImportDigits", |_| {
+        crate::window::window_body_style::set_test_style_menu_position(POINT { x: 64, y: 64 });
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        let view_dir = profile.ensure().unwrap();
+        state.load_view_profile(profile);
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let notice = || state.preview.borrow().notice().map(str::to_owned).unwrap_or_default();
+        let current = || state.preview.borrow().current_body_style_id();
+        let imported = || state.preview.borrow().stored_body_styles().unwrap().1.into_iter()
+            .find(|(_, name)| name == "기관 제목").map(|(id, _)| id);
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut declaring = author_profile(scratch.path(), format, ext);
+            let gallery = serde_json::to_vec(&declaring).unwrap();
+            let json = scratch.path().join(format!("gallery-{ext}.json"));
+            std::fs::write(&json, &gallery).unwrap();
+            declaring["shortcuts"] = serde_json::json!([
+                { "slot": 2, "styleName": "기관 제목" }, { "slot": 3, "styleName": "프로필에 없는 이름" },
+            ]);
+            let unknown = scratch.path().join(format!("unknown-{ext}.json"));
+            std::fs::write(&unknown, serde_json::to_vec(&declaring).unwrap()).unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let created = editor.create_document().unwrap();
+            let created = editor.replace_text(ReplaceText {
+                version: created, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성🙂 원문",
+            }).unwrap();
+            let input = scratch.path().join(format!("declared.{ext}"));
+            std::fs::write(&input, editor.encode_document(created, format).unwrap()).unwrap();
+
+            // A declaration of an unknown style: the definitions are imported, the
+            // reasons are listed and no number changes (all or none).
+            state.open_document_path(hwnd, input.clone());
+            state.user_style_shortcuts.replace(None);
+            run(hwnd, MenuCommand::ImportStyleGallery, &unknown, &[Step::Confirm(true), Step::Popup(1), Step::Inspect]);
+            let listed = SHOWN.take();
+            assert!(listed.contains("Ctrl+3: 프로필에 없는 이름") && listed.contains("프로필에 이 이름의 정의 없음"),
+                "{ext}: {listed}");
+            assert!(imported().is_some(), "{ext}: the definitions are imported");
+            assert!(notice().contains(DECLARED_KEYS_REJECTED), "{ext}: {}", notice());
+            assert!(state.user_style_shortcuts.borrow().is_none(), "{ext}: no number changes");
+
+            // The import review lists Ctrl+2; its approval binds it after the import.
+            state.open_document_path(hwnd, input.clone());
+            state.user_style_shortcuts.replace(None);
+            let opened = version();
+            run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true), Step::Popup(1)]);
+            let style = imported().unwrap_or_else(|| panic!("{ext}: import failed: {}", notice()));
+            assert_eq!(version().revision, opened.revision + 1, "{ext}: binding numbers is not a document edit");
+            assert!(notice().contains("번호 선언 1개를 배정"), "{ext}: {}", notice());
+            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            assert_eq!(current(), Some(style), "{ext}: Ctrl+2 applies the imported style: {}", notice());
+            assert_eq!(version().revision, opened.revision + 2, "{ext}: the application is one edit");
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), Some(0), "{ext}: one Undo");
+
+            // Saving stores the session number with the saved content.
+            send_command(hwnd, MenuCommand::Save);
+            assert!(state.preview.borrow().dirty_version().is_none(), "{ext}: saved: {}", notice());
+            let bytes = std::fs::read(&input).unwrap();
+            let prefs = ViewPreferencesStore::open_document(&view_dir, workspace, &input.canonicalize().unwrap()).unwrap();
+            let fingerprint = DocumentContentFingerprint::of(&bytes);
+            let saved_digit = prefs.load_style_shortcuts().unwrap()
+                .and_then(|saved| saved.slots(&fingerprint).map(|slots| slots[2].as_ref().map(|choice| choice.id)));
+            assert_eq!(saved_digit, Some(Some(style)), "{ext}: the declared number is stored with the saved file");
+
+            // A restart restores it: a fresh session reopens the file and Ctrl+2 applies the style.
+            state.user_style_shortcuts.replace(None);
+            state.open_document_path(hwnd, input.clone());
+            assert_eq!(current(), Some(0));
+            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            assert_eq!(current(), Some(style), "{ext}: restored after the restart: {}", notice());
+            let copy = scratch.path().join(format!("declared-copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(copy).unwrap();
+            assert_eq!(reader.paragraph_style(saved, paragraph), Ok(style), "{ext}");
+            assert_eq!(reader.paragraph(saved, paragraph), Ok("합성🙂 원문"), "{ext}");
+            assert_eq!(std::fs::read(&json).unwrap(), gallery, "{ext}: the profile is not rewritten");
+            println!("N013 {ext}: the gallery import bound the declared number, refused an unknown one and restored it after a save");
+        }
     });
 }

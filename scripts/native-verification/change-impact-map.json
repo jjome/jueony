@@ -220,10 +220,10 @@
     "app-it-document-facade": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_document_flow", "native_file_flow", "native_file_restart", "native_source_flow", "native_public_conversion", "native_conversion_loss", "native_multipage_storage", "native_view_source_generation", "native_windows_file_permissions"],
+      "tests": ["native_document_flow", "native_file_flow", "native_file_restart", "native_source_flow", "native_public_conversion", "native_conversion_loss", "native_multipage_storage", "native_view_source_generation", "native_windows_file_permissions", "r02_module_boundary"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor facade open, save, reopen, conversion and Windows file storage integration tests."
+      "description": "Editor facade open, save, reopen, conversion, Windows file storage and R02 module boundary integration tests."
     },
     "app-it-body": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",

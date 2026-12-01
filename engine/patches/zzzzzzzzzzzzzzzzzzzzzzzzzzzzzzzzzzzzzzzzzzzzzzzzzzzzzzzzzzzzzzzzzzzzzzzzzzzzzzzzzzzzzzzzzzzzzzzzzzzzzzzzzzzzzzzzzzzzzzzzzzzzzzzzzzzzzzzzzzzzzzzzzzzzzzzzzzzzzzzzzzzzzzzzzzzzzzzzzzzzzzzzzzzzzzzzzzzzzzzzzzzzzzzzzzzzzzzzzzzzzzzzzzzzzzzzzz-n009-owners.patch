@@ -1,0 +1,15 @@
+--- a/src/document_core/table_calc/mod.rs
++++ b/src/document_core/table_calc/mod.rs
+@@ -17,3 +17,4 @@
+ pub use evaluator::{evaluate_formula, TableContext};
+-pub(crate) use evaluator::{evaluate_stored_formula, stored_formula_references};
++pub use evaluator::evaluate_stored_formula;
++pub(crate) use evaluator::stored_formula_references;
+ pub use parser::FormulaNode;
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -41,3 +41,3 @@
+ /// Validate every reference before enumerating a range from untrusted input.
+-pub(crate) fn evaluate_stored_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
++pub fn evaluate_stored_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
+     let ast = checked_stored_expression(formula, ctx)?;

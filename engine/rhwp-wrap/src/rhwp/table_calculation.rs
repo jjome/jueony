@@ -1,4 +1,4 @@
-use ::rhwp::document_core::table_calc::{evaluate_formula, TableContext};
+use ::rhwp::document_core::table_calc::{evaluate_formula, evaluate_stored_formula, TableContext};
 
 use super::{body_table, resolve_cell_paragraph, EngineDocument};
 use crate::{CellParagraph, CellTextRange, TableCalculationError, TableNumberFormat, TablePrecision};
@@ -47,8 +47,24 @@ impl EngineDocument {
             }
             parse_table_number(&cell.paragraphs.first()?.text)
         };
-        let value = evaluate_formula(formula, &context, &read_number)
-            .ok().filter(|number| number.is_finite()).ok_or(TableCalculationError::InvalidFormula)?;
+        let value = if table.cells.iter().any(|cell| (cell.row_span, cell.col_span) != (1, 1)) {
+            // As in the engine's own formula fields: a covered position reads its merged cell,
+            // and a range or direction counts each merged cell once.
+            let owners: Vec<Option<usize>> = (0..table.row_count)
+                .flat_map(|row| (0..table.col_count).map(move |col| table.cell_index_at(row, col)))
+                .collect();
+            let read_owner = |col: usize, row: usize| {
+                let owner = table.cells.get((*owners.get(row * usize::from(table.col_count) + col)?)?)?;
+                let (row, col) = (u16::try_from(row).ok()?, u16::try_from(col).ok()?);
+                if let Some(value) = prior_value(row, col).or_else(|| prior_value(owner.row, owner.col)) {
+                    return Some(value);
+                }
+                parse_table_number(&owner.paragraphs.first()?.text)
+            };
+            evaluate_stored_formula(formula, &context, &owners, &read_owner)
+        } else {
+            evaluate_formula(formula, &context, &read_number)
+        }.ok().filter(|number| number.is_finite()).ok_or(TableCalculationError::InvalidFormula)?;
         Ok(format_table_number(value, format))
     }
 }

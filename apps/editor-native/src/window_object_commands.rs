@@ -250,7 +250,7 @@ impl WindowState {
     }
 
     pub(super) fn edit_selected_text_box(&self, hwnd: HWND) {
-        if self.edit_selected_cell_text_box(hwnd) {
+        if self.edit_selected_cell_text_box(hwnd) || self.edit_selected_deep_group_text_line(hwnd) {
             return;
         }
         let tab = self.active_document_tab();

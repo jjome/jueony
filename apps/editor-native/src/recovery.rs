@@ -174,12 +174,15 @@ impl DraftTextBoxSelection {
         (Self::capture_rotated(owner, rotation, paragraphs, self.range)? == self).then_some(self.range)
     }
 
+    /// The most group levels a group child path may cross.
+    pub const MAX_GROUP_PATH: usize = 8;
+
     /// A range in the one-line text box of a group child. `group` is the root body group and
-    /// `path` the child index at each group level (one for a direct child, two for a nested one).
+    /// `path` the child index at each group level (one for a direct child, up to eight for deep groups).
     /// The digest binds the path and the line, so text box readers never accept it.
     pub fn capture_group(group: BodyObjectAddress, path: &[usize], text: &str, range: (usize, usize)) -> Option<Self> {
         use sha2::{Digest, Sha256};
-        if !(1..=2).contains(&path.len()) || text.is_empty() || text.chars().any(char::is_control)
+        if !(1..=Self::MAX_GROUP_PATH).contains(&path.len()) || text.is_empty() || text.chars().any(char::is_control)
             || !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
         {
             return None;
@@ -582,7 +585,11 @@ fn g091_group_child_selection_binds_the_child_path_and_line() {
     let nested = DraftTextBoxSelection::capture_group(group, &[1, 0], "둘째 칸", range).unwrap();
     assert_ne!(nested, direct);
     assert_eq!(nested.restore_group(group, &[1, 0], "둘째 칸"), Some(range));
-    for invalid in [&[][..], &[0, 0, 0][..]] {
+    let deep = DraftTextBoxSelection::capture_group(group, &[1, 0, 2], "둘째 칸", range).unwrap();
+    assert_ne!(deep, nested, "a deep path is bound like the others");
+    assert_eq!(deep.restore_group(group, &[1, 0, 2], "둘째 칸"), Some(range));
+    assert_eq!(deep.restore_group(group, &[1, 0], "둘째 칸"), None);
+    for invalid in [&[][..], &[0; DraftTextBoxSelection::MAX_GROUP_PATH + 1][..]] {
         assert!(DraftTextBoxSelection::capture_group(group, invalid, "둘째 칸", range).is_none());
     }
     assert!(DraftTextBoxSelection::capture_group(group, &[1], "", (0, 0)).is_none());

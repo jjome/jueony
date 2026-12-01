@@ -82,14 +82,32 @@ mod tests {
     const FIXTURE: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
     const TEXT: &str = "그룹 표시";
 
+    /// The fixture with its first paragraph split right before the group, so the group starts a
+    /// plain second paragraph. Template fills refuse the first paragraph, which carries the
+    /// section and column definitions.
+    fn group_in_second_paragraph() -> crate::Document {
+        (1..=8).find_map(|offset| {
+            let mut seed = open_document(FIXTURE).unwrap();
+            seed.inner.core.split_paragraph_native(0, 0, offset, None).ok()?;
+            let paragraphs = &seed.inner.core.document().sections[0].paragraphs;
+            let is_definition = |control: &Control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_));
+            let is_group = |control: &Control| matches!(control, Control::Shape(shape) if matches!(shape.as_ref(), ShapeObject::Group(_)));
+            let first = &paragraphs.first()?.controls;
+            let second = &paragraphs.get(1)?.controls;
+            (!first.iter().any(is_group) && second.iter().any(is_group) && !second.iter().any(is_definition))
+                .then_some(seed)
+        }).expect("a split that moves only the group into the second paragraph")
+    }
+
     /// The grouped fixture with its first text child moved `levels` groups below the root group.
-    fn deep_fixture(format: DocumentFormat, levels: usize) -> Vec<u8> {
-        let anchor = BodyParagraph { section: 0, paragraph: 0 };
-        let mut seed = open_document(FIXTURE).unwrap();
+    /// With `split` the group also starts a plain second paragraph, as a line edit needs.
+    fn deep_fixture(format: DocumentFormat, levels: usize, split: bool) -> Vec<u8> {
+        let anchor = BodyParagraph { section: 0, paragraph: usize::from(split) };
+        let mut seed = if split { group_in_second_paragraph() } else { open_document(FIXTURE).unwrap() };
         let group = seed.body_objects(anchor).unwrap().into_iter()
             .find(|object| object.kind == BodyObjectKind::Group).unwrap().address;
         let section = &mut seed.inner.core.document_mut().sections[0];
-        let Control::Shape(shape) = &mut section.paragraphs[0].controls[group.control] else { panic!("group control"); };
+        let Control::Shape(shape) = &mut section.paragraphs[anchor.paragraph].controls[group.control] else { panic!("group control"); };
         let ShapeObject::Group(outer) = shape.as_mut() else { panic!("root group"); };
         let mut leaf = outer.children[0].clone();
         let attr = leaf.shape_attr().clone();
@@ -108,7 +126,7 @@ mod tests {
 
     fn check_deep_view(format: DocumentFormat) {
         for levels in [3, 4] {
-            let document = open_document(&deep_fixture(format, levels)).unwrap();
+            let document = open_document(&deep_fixture(format, levels, false)).unwrap();
             let layout = document.layout(PageRange(0..1)).unwrap();
             let ink = layout.pages[0].text.iter().find(|run| run.text.contains(TEXT)).expect("visible deep run").bounds;
             let (x, y) = (ink.x + ink.width / 2.0, ink.y + ink.height / 2.0);
@@ -122,7 +140,7 @@ mod tests {
             assert!(document.deep_group_text_view(u32::MAX, x, y).is_none(), "{format:?}/{levels}");
         }
         // Two levels stay with the nested view; the deep view does not take them.
-        let document = open_document(&deep_fixture(format, 2)).unwrap();
+        let document = open_document(&deep_fixture(format, 2, false)).unwrap();
         let layout = document.layout(PageRange(0..1)).unwrap();
         let ink = layout.pages[0].text.iter().find(|run| run.text.contains(TEXT)).expect("visible nested run").bounds;
         assert!(document.deep_group_text_view(0, ink.x + ink.width / 2.0, ink.y + ink.height / 2.0).is_none());
@@ -136,5 +154,47 @@ mod tests {
     #[test]
     fn n014_deep_group_line_is_read_with_its_whole_path_hwpx() {
         check_deep_view(DocumentFormat::Hwpx);
+    }
+
+    fn check_deep_edit(format: DocumentFormat) {
+        const EDITED: &str = "그룹 변경";
+        let mut document = open_document(&deep_fixture(format, 3, true)).unwrap();
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        let ink = layout.pages[0].text.iter().find(|run| run.text.contains(TEXT)).expect("visible deep run").bounds;
+        let point = (ink.x + ink.width / 2.0, ink.y + ink.height / 2.0);
+        let (hit, text) = document.deep_group_text_view(0, point.0, point.1).expect("verified deep line");
+        assert_eq!((hit.group.anchor.paragraph, hit.path.as_slice(), text.as_str()), (1, &[0, 0, 0][..], TEXT), "{format:?}");
+        let before = document.encode(format).unwrap();
+
+        // Other lengths, controls, a stale line and a stale child path are refused before any change.
+        for refused in ["", "그룹 변", "그룹 변경됨", "그룹\n변경"] {
+            assert_eq!(document.replace_deep_group_text_line(format, point, &hit, TEXT, refused),
+                Err(crate::EditDocumentError::UnsupportedContent), "{format:?} {refused:?}");
+        }
+        assert_eq!(document.replace_deep_group_text_line(format, point, &hit, EDITED, TEXT),
+            Err(crate::EditDocumentError::UnsupportedContent), "{format:?}: stale line");
+        let mut moved = hit.clone();
+        moved.path = vec![0, 0, 1];
+        assert_eq!(document.replace_deep_group_text_line(format, point, &moved, TEXT, EDITED),
+            Err(crate::EditDocumentError::UnsupportedContent), "{format:?}: stale path");
+        assert_eq!(document.replace_deep_group_text_line(format, point, &hit, TEXT, TEXT), Ok(false), "{format:?}");
+        assert_eq!(document.encode(format).unwrap(), before, "{format:?}: refusals leave the document");
+
+        assert_eq!(document.replace_deep_group_text_line(format, point, &hit, TEXT, EDITED), Ok(true), "{format:?}");
+        assert_eq!(document.deep_group_text_view(0, point.0, point.1), Some((hit.clone(), EDITED.to_owned())), "{format:?}");
+        let saved = document.encode(format).unwrap();
+        assert_ne!(saved, before, "{format:?}");
+        let reopened = open_document(&saved).unwrap();
+        assert_eq!(reopened.deep_group_text_view(0, point.0, point.1), Some((hit, EDITED.to_owned())), "{format:?}");
+    }
+
+    #[test]
+    fn n014_deep_group_line_edit_keeps_the_path_and_reads_back_hwp() {
+        check_deep_edit(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n014_deep_group_line_edit_keeps_the_path_and_reads_back_hwpx() {
+        check_deep_edit(DocumentFormat::Hwpx);
     }
 }

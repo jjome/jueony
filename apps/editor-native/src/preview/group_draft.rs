@@ -1,15 +1,17 @@
 //! N014·G091: nested group line edits, and the unsaved-restart recovery of the group child
-//! last edited through the direct or nested group line edit.
+//! last edited through the direct, nested or deep group line edit.
 use super::Preview;
 use jueony_editor_native::{
-    BodyObjectAddress, DirectGroupTextHit, DocumentError, DocumentVersion, DraftTextBoxSelection, GroupTextHit,
-    NestedGroupTextHit, PageRect,
+    BodyObjectAddress, DeepGroupTextHit, DirectGroupTextHit, DocumentError, DocumentVersion, DraftTextBoxSelection,
+    GroupTextHit, NestedGroupTextHit, PageRect,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupDraftChild {
     Direct(DirectGroupTextHit),
     Nested(NestedGroupTextHit),
+    /// Three or more group levels below the root group.
+    Deep(DeepGroupTextHit),
 }
 
 impl GroupDraftChild {
@@ -17,6 +19,7 @@ impl GroupDraftChild {
         match self {
             Self::Direct(hit) => hit.group,
             Self::Nested(hit) => hit.group,
+            Self::Deep(hit) => hit.group,
         }
     }
 
@@ -24,6 +27,7 @@ impl GroupDraftChild {
         match self {
             Self::Direct(hit) => vec![hit.child],
             Self::Nested(hit) => hit.children.to_vec(),
+            Self::Deep(hit) => hit.path.clone(),
         }
     }
 
@@ -31,6 +35,7 @@ impl GroupDraftChild {
         match self {
             Self::Direct(hit) => hit.bounds,
             Self::Nested(hit) => hit.bounds,
+            Self::Deep(hit) => hit.bounds,
         }
     }
 }
@@ -71,6 +76,8 @@ impl Preview {
                 .filter(|(hit, _)| hit == expected).map(|(_, text)| text),
             GroupDraftChild::Nested(expected) => self.nested_group_text_view(point.0, point.1)
                 .filter(|(hit, _)| hit == expected).map(|(_, text)| text),
+            GroupDraftChild::Deep(expected) => self.deep_group_text_view(point.0, point.1)
+                .filter(|(hit, _)| hit == expected).map(|(_, text)| text),
         }
     }
 
@@ -100,9 +107,10 @@ impl Preview {
         let points: Vec<(f64, f64)> = page.text.iter()
             .map(|run| (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0)).collect();
         let found = points.into_iter().find_map(|point| {
-            let child = match self.group_text_hit(point.0, point.1)? {
-                GroupTextHit::Direct(hit) => GroupDraftChild::Direct(hit),
-                GroupTextHit::Nested(hit) => GroupDraftChild::Nested(hit),
+            let child = match self.group_text_hit(point.0, point.1) {
+                Some(GroupTextHit::Direct(hit)) => GroupDraftChild::Direct(hit),
+                Some(GroupTextHit::Nested(hit)) => GroupDraftChild::Nested(hit),
+                None => GroupDraftChild::Deep(self.deep_group_text_view(point.0, point.1)?.0),
             };
             if child.group() != selection.owner() {
                 return None;
@@ -112,8 +120,44 @@ impl Preview {
         });
         let Some((point, child)) = found else { return false };
         self.restored_group_child = Some((version, 0, child.bounds()));
+        // A deep line is selected in the preview itself, so it comes back selected and its
+        // line edit opens at the recorded caret.
+        if let GroupDraftChild::Deep(hit) = &child {
+            self.deep_group_focus = Some((version, 0, point, hit.clone()));
+        }
         self.group_draft = Some(GroupDraft { version, page: 0, point, child, selection });
         true
+    }
+
+    /// N014·G091: replaces the line of a text box three or more group levels deep and records
+    /// the edited child for unsaved-restart recovery.
+    pub(crate) fn replace_deep_group_text_line(
+        &mut self, point: (f64, f64), hit: &DeepGroupTextHit, original: &str, replacement: &str, preflight: bool,
+    ) -> Result<bool, DocumentError> {
+        if self.content_read_only() || self.page().map(|page| page.index) != Some(0) {
+            return Err(DocumentError::Unsupported);
+        }
+        let (updated, changed) = self.editor.replace_deep_group_text_line(
+            self.version, point, hit, original, replacement, preflight,
+        )?;
+        if updated != self.version {
+            self.refresh_story_page(updated);
+        }
+        if changed && !preflight {
+            self.remember_group_draft(point, GroupDraftChild::Deep(hit.clone()), replacement);
+            // The click point still names the edited line, so the deep selection stays.
+            self.deep_group_focus = self.deep_group_text_view(point.0, point.1)
+                .filter(|(current, _)| current == hit)
+                .and_then(|(current, _)| Some((self.version, self.page()?.index, point, current)));
+        }
+        Ok(changed)
+    }
+
+    /// The recorded range for the line edit of the deep group line `hit` while it shows `text`.
+    pub(crate) fn deep_group_draft_range(&self, hit: &DeepGroupTextHit, text: &str) -> Option<(usize, usize)> {
+        let child = GroupDraftChild::Deep(hit.clone());
+        let draft = self.group_draft.as_ref().filter(|draft| draft.child == child)?;
+        draft.selection.restore_group(child.group(), &child.path(), text)
     }
 
     /// The recorded range for the line edit of the group child at `hit` while it shows `text`.

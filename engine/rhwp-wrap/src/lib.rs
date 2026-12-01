@@ -289,6 +289,15 @@ impl Document {
         self.inner.deep_group_text_view(page, x, y)
     }
 
+    /// Replaces one verified line three or more group levels below a root body group, with
+    /// same-format readback.
+    pub fn replace_deep_group_text_line(
+        &mut self, format: DocumentFormat, point: (f64, f64), hit: &DeepGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_deep_group_text_line(format, point, hit, original, replacement)
+    }
+
     /// The topmost direct child of a root body group visible under the point, of any shape kind.
     pub fn direct_group_shape_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupShapeHit> {
         self.inner.direct_group_shape_hit(page, x, y)

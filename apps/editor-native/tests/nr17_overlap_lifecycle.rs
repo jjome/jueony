@@ -428,3 +428,167 @@ fn g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_sav
     assert!(blank[1].2.y > blank[0].2.y);
     verify_in_new_process("g090_blank_tail_after_object_only_tables_keeps_live_snapshot_and_repeated_saves", &restart);
 }
+
+#[test]
+fn g097_overlap_hwp_refusals_keep_files_draft_and_live_history() {
+    if restarted() {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let restart = scratch.path().join("restart");
+    let staged = restart.join("g097-caption-positive");
+    let files = scratch.path().join("files");
+    fs::create_dir_all(staged.join("recovery")).unwrap();
+    fs::create_dir_all(&files).unwrap();
+    let input = G105[0].input;
+    let source = files.join("원본.hwp");
+    let occupied = files.join("기존.hwp");
+    let archived = files.join("이전 원본.hwp");
+    let copy = files.join("새 사본.hwp");
+    fs::write(&source, input).unwrap();
+    fs::write(&occupied, input).unwrap();
+
+    let mut editor = open();
+    let opened = editor.open_file(source.clone()).unwrap();
+    let original = editor.encode_document(opened, DocumentFormat::Hwp).unwrap();
+    same(&original, input, "opened encoding");
+    let before = observe(&editor, opened);
+    assert_eq!(before.pages.len(), 1);
+    assert_eq!(before.pages[0].tables.len(), 2);
+    let (edited, _) = replace_first_character(&mut editor, opened);
+    let live = observe(&editor, edited);
+    assert_eq!(live.pages[0].tables, before.pages[0].tables, "the edit keeps both overlap frames");
+    let draft = DraftRecovery::open(&staged.join("recovery")).unwrap()
+        .publish(None, &DraftSnapshot::capture(&editor, edited, DocumentFormat::Hwp).unwrap()).unwrap();
+    let unchanged = |editor: &Jueony, what: &str| {
+        assert!(observe(editor, edited) == live, "{what} moved the live layout");
+        assert_eq!(editor.history_availability(edited), (true, false), "{what}");
+    };
+
+    // A real lock refuses the regular save without a leftover file.
+    let clean = listing(&files);
+    let lock = lock_without_delete_sharing(&source);
+    assert_refused_on_disk(editor.save_document(edited));
+    same(&fs::read(&source).unwrap(), input, "locked original");
+    assert_eq!(listing(&files), clean);
+    unchanged(&editor, "the locked save");
+    drop(lock);
+
+    // Existing targets and a missing folder are refused before writing.
+    assert_eq!(editor.save_new_file(edited, source.clone()), Err(FileError::TargetExists));
+    assert_eq!(editor.save_new_file(edited, occupied.clone()), Err(FileError::TargetExists));
+    let absent = files.join("없는 폴더").join("실패.hwp");
+    assert_eq!(editor.save_new_file(edited, absent.clone()), Err(FileError::NotFound));
+    assert!(!absent.exists());
+    same(&fs::read(&source).unwrap(), input, "original after refused targets");
+    same(&fs::read(&occupied).unwrap(), input, "occupied target");
+    assert_eq!(listing(&files), clean);
+    unchanged(&editor, "the refused targets");
+
+    // A same-byte replacement is an external change and is not a new target either.
+    fs::rename(&source, &archived).unwrap();
+    fs::copy(&archived, &source).unwrap();
+    let conflicting = listing(&files);
+    assert_eq!(editor.save_document(edited), Err(FileError::ExternalChange));
+    assert_eq!(editor.save_new_file(edited, source.clone()), Err(FileError::TargetExists));
+    assert_eq!(listing(&files), conflicting);
+    same(&fs::read(&archived).unwrap(), input, "moved original");
+    same(&fs::read(&source).unwrap(), input, "replacement");
+    unchanged(&editor, "the conflicting save");
+
+    // The draft written before the failures is still the only one and restores the live layout.
+    {
+        let store = DraftRecovery::open(&staged.join("recovery")).unwrap();
+        assert_eq!(store.drafts().unwrap(), vec![draft.clone()]);
+        let mut recovered = open();
+        let restored = store.read(&draft).unwrap().unwrap().restore(&mut recovered).unwrap();
+        assert!(observe(&recovered, restored) == live, "the draft restored another layout");
+    }
+
+    // Undo and Redo still act on the one edit, and a new copy keeps the live layout.
+    let undone = editor.undo(edited).unwrap();
+    assert!(observe(&editor, undone) == before);
+    let redone = editor.redo(undone).unwrap();
+    assert!(observe(&editor, redone) == live);
+    assert_eq!(editor.save_new_file(redone, copy.clone()).unwrap().path, copy);
+    let saved = fs::read(&copy).unwrap();
+    {
+        let mut readback = open();
+        let reopened = readback.open_file(copy.clone()).unwrap();
+        assert!(observe(&readback, reopened) == live, "the copy reopened with another layout");
+        same(&readback.encode_document(reopened, DocumentFormat::Hwp).unwrap(), &saved, "reopened copy");
+    }
+    let undone = editor.undo(redone).unwrap();
+    assert_eq!(editor.save_document(undone).unwrap().path, copy);
+    same(&fs::read(&copy).unwrap(), input, "saved Undo");
+    let redone = editor.redo(undone).unwrap();
+    editor.save_document(redone).unwrap();
+    same(&fs::read(&copy).unwrap(), &saved, "saved Redo");
+    for (path, what) in [(&archived, "moved original"), (&source, "replacement"), (&occupied, "occupied target")] {
+        same(&fs::read(path).unwrap(), input, what);
+    }
+    assert_eq!(listing(&files).len(), conflicting.len() + 1);
+    drop(editor);
+
+    fs::write(staged.join("saved.hwp"), &saved).unwrap();
+    fs::write(staged.join("live.txt"), format!("{live:?}")).unwrap();
+    println!("G097: copy SHA-256 {:x}, Undo restored {:x}", Sha256::digest(&saved), Sha256::digest(input));
+    verify_in_new_process("g097_overlap_hwp_refusals_keep_files_draft_and_live_history", &restart);
+}
+
+#[test]
+fn g097_hwpx_overlap_conversion_loss_refuses_before_writing_and_keeps_the_draft() {
+    let scratch = tempfile::tempdir().unwrap();
+    let files = scratch.path().join("files");
+    let drafts = scratch.path().join("recovery");
+    fs::create_dir_all(&files).unwrap();
+    fs::create_dir_all(&drafts).unwrap();
+    let source = files.join("겹침.hwpx");
+    let target = files.join("겹침.hwp");
+    fs::write(&source, OVERLAP_AUTO).unwrap();
+
+    let mut editor = open();
+    let opened = editor.open_file(source.clone()).unwrap();
+    let expected = structure(&editor, opened);
+    assert_eq!(expected.len(), 2, "the overlap crosses the first page");
+    let store = DraftRecovery::open(&drafts).unwrap();
+    let draft = store.publish(None, &DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwpx).unwrap()).unwrap();
+
+    // The HWP conversion would lose metadata, so it is refused at the encode stage before a write.
+    let refused = editor.save_new_file(opened, target.clone());
+    assert_eq!(refused, Err(FileError::Document(DocumentError::ContentLoss)));
+    assert_eq!(refused.unwrap_err().save_stage(), SaveStage::Encode);
+    assert!(!target.exists());
+    assert!(matches!(DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+    assert_eq!(store.drafts().unwrap(), vec![draft.clone()]);
+    let existing = b"existing target bytes";
+    fs::write(&target, existing).unwrap();
+    assert_eq!(editor.save_new_file(opened, target.clone()), Err(FileError::TargetExists));
+    same(&fs::read(&target).unwrap(), existing, "existing target");
+
+    // A real lock refuses the bound HWPX save and keeps the source.
+    let lock = lock_without_delete_sharing(&source);
+    assert_refused_on_disk(editor.save_document(opened));
+    same(&fs::read(&source).unwrap(), OVERLAP_AUTO, "locked HWPX source");
+    drop(lock);
+    assert_eq!(structure(&editor, opened), expected);
+
+    // The bound HWPX save repeats byte for byte and reopens with the same pages and frames.
+    assert_eq!(editor.save_document(opened).unwrap().format, DocumentFormat::Hwpx);
+    let saved = fs::read(&source).unwrap();
+    editor.save_document(opened).unwrap();
+    same(&fs::read(&source).unwrap(), &saved, "repeated HWPX save");
+    assert_eq!(structure(&editor, opened), expected);
+    let mut readback = open();
+    let reopened = readback.open_file(source.clone()).unwrap();
+    assert_eq!(structure(&readback, reopened), expected);
+    assert!(matches!(DraftSnapshot::capture(&readback, reopened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+
+    // The draft restores the same pages from a reopened store.
+    drop(store);
+    let restored = DraftRecovery::open(&drafts).unwrap().read(&draft).unwrap().unwrap()
+        .restore(&mut readback).unwrap();
+    assert_eq!(structure(&readback, restored), expected);
+    same(&fs::read(&target).unwrap(), existing, "existing target at the end");
+    println!("G097 HWPX: saved SHA-256 {:x}", Sha256::digest(&saved));
+}

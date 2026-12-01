@@ -3,8 +3,9 @@
 //! The user chooses the profile and it is previewed locally against the active workspace; only
 //! the importable entries' IDs and labels and the user's reviewed request are sent. The model
 //! names one entry. The review pins the selected entry, the workspace, this document's paragraph
-//! and character style lists and the tab and workspace scope, imports on a same-format copy
-//! (bound to a file of the same format when the live document has one), saves and reopens it, and
+//! and character style lists and the tab and workspace scope, imports on a same-format copy bound
+//! to a file of that format (a never-saved live document's own import is proven in both formats
+//! by the engine), saves and reopens it, and
 //! imports into the live document only after approval and only if nothing changed since. Number
 //! declarations of the profile are not bound by this proposal.
 
@@ -169,12 +170,13 @@ impl GalleryImportReview {
         text.finish()
     }
 
-    /// Imports through the same path the live document takes, on a same-format copy.
+    /// Imports the reviewed entry into `editor`: through the saved-file path when `bound`, otherwise
+    /// through the never-saved path, which the engine proves in both save formats itself.
     fn import(
-        &self, editor: &mut Jueony, version: DocumentVersion,
+        &self, editor: &mut Jueony, version: DocumentVersion, bound: bool,
     ) -> Result<(DocumentVersion, Vec<u8>), AgentEditError> {
         let mut store = WorkspaceStore::open(&self.workspace).map_err(|_| AgentEditError::SourceUnavailable)?;
-        let imported = if self.bound {
+        let imported = if bound {
             editor.import_reviewed_gallery_styles(version, &mut store, &self.preview, &self.path)
         } else {
             editor.import_reviewed_gallery_styles_before_first_save(version, &mut store, &self.preview, &self.path)
@@ -199,17 +201,17 @@ impl GalleryImportReview {
                 if lists(copy, before)? != (self.paragraphs.clone(), self.characters.clone()) {
                     return Err(AgentEditError::PreflightReadback);
                 }
-                // A bound live document imports against its own saved format; so does the copy.
-                let before = if self.bound {
-                    let file = binding.path().join(match self.format {
-                        DocumentFormat::Hwp => "binding.hwp",
-                        DocumentFormat::Hwpx => "binding.hwpx",
-                    });
-                    copy.save_new_file(before, file).map_err(|_| AgentEditError::PreflightSave)?.version
-                } else {
-                    before
-                };
-                let (after, _) = self.import(copy, before)?;
+                // The copy is reopened from the live document's bytes, so the engine treats it as
+                // opened from a file and refuses the never-saved path on it. The copy is therefore
+                // always bound to a same-format file and imported through the saved-file path. A
+                // never-saved live document still takes the never-saved path at apply, which the
+                // engine proves in both save formats itself.
+                let file = binding.path().join(match self.format {
+                    DocumentFormat::Hwp => "binding.hwp",
+                    DocumentFormat::Hwpx => "binding.hwpx",
+                });
+                let before = copy.save_new_file(before, file).map_err(|_| AgentEditError::PreflightSave)?.version;
+                let (after, _) = self.import(copy, before, true)?;
                 let (paragraphs, characters) = lists(copy, after)?;
                 if !paragraphs.starts_with(&self.paragraphs) || !characters.starts_with(&self.characters) {
                     return Err(AgentEditError::PreflightReadback);
@@ -243,7 +245,7 @@ impl ApprovedGalleryImport {
     {
         let review = self.0;
         review.check(editor, version, scope)?;
-        review.import(editor, version).map(|(version, _)| version)
+        review.import(editor, version, review.bound).map(|(version, _)| version)
     }
 }
 

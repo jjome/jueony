@@ -176,3 +176,45 @@ fn a027_empty_section_removal_reopens_keeps_the_previous_png_and_undoes_in_both_
         println!("{format:?}: A027 removed only the compatible empty section and kept the PNG");
     }
 }
+
+#[test]
+fn a028_section_break_reopens_inherits_paper_keeps_the_png_section_and_undoes_in_both_formats() {
+    let png = png();
+    for format in FORMATS {
+        let mut editor = open();
+        // 두 구역: "그림구역"+PNG | "앞문단뒤문단". 둘째 구역을 "앞문단" 뒤에서 나눈다.
+        let seed = editor.create_document().unwrap();
+        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), "그림구역앞문단뒤문단").unwrap().version;
+        let seed = editor.insert_section_break(seed, at(0, 0, "그림구역".len())).unwrap().version;
+        let seed = paste_png(&mut editor, seed, at(0, 0, "그림구역".len()), &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let split = at(1, 0, "앞문단".len());
+        let before = editor.page_layout(source, 0..2).unwrap();
+        assert_eq!(before.total_pages, 2, "{format:?}");
+        let paper = editor.section_page_setup(source, 1).unwrap();
+
+        // 거절: 그림이 있는 구역, 문단 머리(앞쪽이 빈 나누기), 글자 경계가 아닌 자리, 없는 문단.
+        for position in [at(0, 0, "그림".len()), at(1, 0, 0), at(1, 0, 1), at(1, 4, 0)] {
+            assert!(editor.insert_section_break(source, position).is_err(), "{format:?}: {position:?}");
+        }
+        unchanged(&editor, source, format, &baseline);
+
+        let broken = editor.insert_section_break(source, split).unwrap();
+        assert_eq!(broken.version.revision, source.revision + 1, "{format:?}: one edit");
+        assert_eq!(broken.caret, at(2, 0, 0), "{format:?}: the caret starts the new section");
+        let (reopened, saved) = save_and_reopen(&mut editor, broken.version, format);
+        assert_eq!(editor.paragraph(reopened, Paragraph { section: 1, index: 0 }).unwrap(), "앞문단");
+        assert_eq!(editor.paragraph(reopened, Paragraph { section: 2, index: 0 }).unwrap(), "뒤문단");
+        assert_eq!(editor.section_page_setup(reopened, 1).unwrap(), paper, "{format:?}");
+        assert_eq!(editor.section_page_setup(reopened, 2).unwrap(), paper, "{format:?}: the new section inherits the paper");
+        assert_eq!(editor.section_columns(reopened, 2), Ok((1, PageLength(0))), "{format:?}: one column like the source");
+        let after = editor.page_layout(reopened, 0..3).unwrap();
+        assert_eq!(after.total_pages, 3, "{format:?}: the new section starts a page");
+        assert_eq!(after.pages[0].text, before.pages[0].text, "{format:?}: the PNG section keeps its layout");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the split and reopen");
+
+        let undone = undo_redo_round_trip(&mut editor, broken.version, format, &baseline, &saved);
+        assert_eq!(editor.page_layout(undone, 0..2).unwrap().total_pages, 2);
+        println!("{format:?}: A028 split only the plain section, inherited its paper and kept the PNG");
+    }
+}

@@ -60,6 +60,9 @@ use jueony_editor_native::PageRect;
 mod word_delete;
 #[path = "preview_format_copy.rs"]
 mod format_copy;
+#[cfg(test)]
+#[path = "preview/g021_paragraph_measure_test.rs"]
+mod g021_paragraph_measure_test;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};

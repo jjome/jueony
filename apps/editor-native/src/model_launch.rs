@@ -11,7 +11,7 @@ use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelec
 use jueony_editor_native::{
     agent_context::{AGENT_STEP_TOOL, AGENT_STEP_TOOL_DESCRIPTION, step_tool_parameters},
     agent_ports::{AgentModelPort, ApprovedModel, LoopbackTurnPort, OwnedStrictTool, StrictTurnPort, TextTurnPort},
-    model_runtime::{OPENAI_BOOKMARK_MODEL, ProviderId},
+    model_runtime::{ProviderId, tool_support::{AgentTool, supports_tool}},
 };
 
 use crate::model_job::{ModelJob, OpenAiEditRequest, ports};
@@ -134,7 +134,9 @@ pub(crate) fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'
     }
     let model_for_port = Arc::clone(model);
     Ok(match model.selection().provider() {
-        ProviderId::OpenAiResponses if model.selection().name() == OPENAI_BOOKMARK_MODEL => {
+        // G131: a model with strict tool support answers each step as one tool call. Others
+        // answer in text, which the loop parses and checks the same way.
+        ProviderId::OpenAiResponses if supports_tool(model.selection(), AgentTool::StrictFunction) => {
             // The model must answer each turn as one strict function call.
             let tool = OwnedStrictTool {
                 name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
@@ -166,6 +168,49 @@ pub(crate) fn agent_turn(
 
 /// A strict tool turn port for one structured request, such as the N012 character style definition.
 pub(crate) fn strict_turn_port(purpose: &str, model: Arc<ApprovedModel>, tool: OwnedStrictTool) -> io::Result<TurnPort> {
+    // G131: a model without strict tool support gets no tool port at all.
+    if !supports_tool(model.selection(), AgentTool::StrictFunction) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the selected model does not support strict tool calls"));
+    }
     let port = ports::openai_strict(purpose)?;
     Ok(Arc::new(StrictTurnPort::new(port, model, tool)))
+}
+
+#[cfg(test)]
+mod g131_tests {
+    use super::*;
+
+    fn approved(selection: ModelSelection) -> Arc<ApprovedModel> {
+        let consent = NetworkConsent::from_user_approval(&selection);
+        let key = Arc::new(ApiKey::new("synthetic-g131-key".to_owned()).unwrap());
+        Arc::new(ApprovedModel::new(selection, consent, Some(key)).unwrap())
+    }
+
+    fn step_tool() -> OwnedStrictTool {
+        OwnedStrictTool {
+            name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
+            parameters: step_tool_parameters(),
+        }
+    }
+
+    #[test]
+    fn g131_agent_launch_gives_strict_tool_ports_only_to_tool_capable_models() {
+        for selection in [
+            ModelSelection::openai("gpt-synthetic-text".to_owned()).unwrap(),
+            ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+            ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+            ModelSelection::hyperclova("HCX-005".to_owned()).unwrap(),
+        ] {
+            let refused = strict_turn_port("g131", approved(selection), step_tool());
+            assert_eq!(refused.err().map(|error| error.kind()), Some(io::ErrorKind::InvalidInput));
+        }
+        // An agent run on a model without strict tools answers each step in text instead.
+        for selection in [
+            ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+            ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+            ModelSelection::hyperclova("HCX-007".to_owned()).unwrap(),
+        ] {
+            assert!(agent_turn_port(&approved(selection)).is_ok());
+        }
+    }
 }

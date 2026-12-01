@@ -7,7 +7,7 @@
 //! A run owns none of the three. The document side has no provider handle and the provider side
 //! has no editor, file path, workspace or window handle.
 
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use sha2::{Digest, Sha256};
 
@@ -17,6 +17,7 @@ use crate::{
     model_runtime::{
         ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
         OpenAiCompatibleLoopback, ProviderId, ProviderPort, StrictTool, StrictToolPort,
+        institutional_policy::{check_configured_request, configured_policy_snapshot},
     },
 };
 
@@ -383,6 +384,15 @@ pub struct ApprovedModel {
     selection: ModelSelection,
     consent: NetworkConsent,
     key: Option<Arc<ApiKey>>,
+    policy: Option<TurnPolicy>,
+}
+
+/// G131: the institution transfer policy a run was reviewed under. Its rules list the allowed
+/// model addresses, so every turn is held to them, not only the first.
+struct TurnPolicy {
+    path: PathBuf,
+    digest: [u8; 32],
+    includes_selected_body: bool,
 }
 
 impl ApprovedModel {
@@ -391,7 +401,30 @@ impl ApprovedModel {
         if !consent.permits(&selection) {
             return Err(ModelFailure::ConsentRequired);
         }
-        Ok(Self { selection, consent, key })
+        Ok(Self { selection, consent, key, policy: None })
+    }
+
+    /// Binds every turn to the policy snapshot captured before the run started. `None` means no
+    /// policy was configured. Each turn rereads the file and sends only while its bytes are
+    /// unchanged and it still admits this model's address and the data the turn carries.
+    pub fn with_transmission_policy(mut self, snapshot: Option<(PathBuf, [u8; 32])>, includes_selected_body: bool) -> Self {
+        self.policy = snapshot.map(|(path, digest)| TurnPolicy { path, digest, includes_selected_body });
+        self
+    }
+
+    /// One turn's request after the allowed-address checks. A refusal happens before any send.
+    fn authorized_request<'a>(&'a self, payload: &'a str) -> Result<GenerationRequest<'a>, ModelFailure> {
+        let request = self.request(payload);
+        if let Some(policy) = &self.policy {
+            let current = configured_policy_snapshot(Some(Some(policy.path.clone().into_os_string())))
+                .map_err(|_| ModelFailure::ConsentRequired)?;
+            if current.as_ref().map(|(_, digest)| digest) != Some(&policy.digest) {
+                return Err(ModelFailure::ConsentRequired);
+            }
+            check_configured_request(Some(policy.path.as_path()), &request, policy.includes_selected_body, false)
+                .map_err(|_| ModelFailure::ConsentRequired)?;
+        }
+        Ok(request)
     }
 
     pub fn selection(&self) -> &ModelSelection {
@@ -422,7 +455,8 @@ impl<P: ProviderPort> TextTurnPort<P> {
 
 impl<P: ProviderPort> AgentModelPort for TextTurnPort<P> {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
-        let outcome = self.provider.generate(self.model.request(payload), self.model.key()?, cancellation, timeout)?;
+        let request = self.model.authorized_request(payload)?;
+        let outcome = self.provider.generate(request, self.model.key()?, cancellation, timeout)?;
         if &outcome.selection != self.model.selection() {
             return Err(ModelFailure::InvalidResponse);
         }
@@ -453,10 +487,15 @@ impl<P: StrictToolPort> StrictTurnPort<P> {
 
 impl<P: StrictToolPort> AgentModelPort for StrictTurnPort<P> {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        // G131: a model without strict tool support is refused before the request is built.
+        if !self.provider.supports_strict_tool(self.model.selection()) {
+            return Err(ModelFailure::InvalidModel);
+        }
+        let request = self.model.authorized_request(payload)?;
         let tool = StrictTool {
             name: &self.tool.name, description: &self.tool.description, parameters: self.tool.parameters.clone(),
         };
-        self.provider.call_strict_tool(self.model.request(payload), None, tool, self.model.key()?, cancellation, timeout)
+        self.provider.call_strict_tool(request, None, tool, self.model.key()?, cancellation, timeout)
     }
 }
 
@@ -476,7 +515,7 @@ impl LoopbackTurnPort {
 
 impl AgentModelPort for LoopbackTurnPort {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
-        let outcome = OpenAiCompatibleLoopback::generate(self.model.request(payload), None, cancellation, timeout)?;
+        let outcome = OpenAiCompatibleLoopback::generate(self.model.authorized_request(payload)?, None, cancellation, timeout)?;
         if &outcome.selection != self.model.selection() {
             return Err(ModelFailure::InvalidResponse);
         }

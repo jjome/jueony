@@ -1029,6 +1029,10 @@ impl crate::model_runtime::StrictToolPort for OpenAiResponses {
     ) -> Result<String, ModelFailure> {
         self.send_strict_tool(request, key, cancellation, timeout, references, tool.name, tool.description, tool.parameters)
     }
+
+    fn supports_strict_tool(&self, selection: &crate::model_runtime::ModelSelection) -> bool {
+        crate::model_runtime::tool_support::supports_tool(selection, crate::model_runtime::tool_support::AgentTool::StrictFunction)
+    }
 }
 
 fn completed_arguments(bytes: &[u8], tool: &str) -> Result<String, ModelFailure> {

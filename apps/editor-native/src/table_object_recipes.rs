@@ -785,14 +785,19 @@ mod tests {
         assert!(exchanged > 0, "cell fill must be exchangeable in at least one file format");
     }
 
-    /// Finds the first non-empty paragraph of a caption or text box in the leading body paragraphs.
+    /// The text every story paragraph of `object-stories` holds.
+    const STORY_TEXT: &str = "가😀다";
+
+    /// Finds the caption or text box paragraph that holds `STORY_TEXT` in the leading body paragraphs.
+    /// A table caption starts with a "표 " paragraph that holds its auto number, and the wrapper
+    /// refuses to replace text in a story paragraph with a control, so that paragraph is skipped.
     fn object_story(editor: &Jueony, version: DocumentVersion, story: BodyObjectStory) -> Option<(BodyObjectAddress, usize, String)> {
         (0..8).find_map(|index| {
             let anchor = Paragraph { section: 0, index };
             let owners = editor.body_object_owners(version, anchor, story).ok()?;
             owners.into_iter().find_map(|owner| (0..4).find_map(|paragraph| {
                 let text = editor.body_object_text(version, owner, story, paragraph).ok()?;
-                (!text.is_empty()).then(|| (owner, paragraph, text.to_owned()))
+                (text == STORY_TEXT).then(|| (owner, paragraph, text.to_owned()))
             }))
         })
     }
@@ -812,7 +817,7 @@ mod tests {
                 let bytes = seed.encode_document(source, format).unwrap();
                 let version = seed.open_document(&bytes).unwrap();
                 let Some((owner, paragraph, before)) = object_story(&seed, version, story) else {
-                    refuse(format!("{format:?}: no non-empty {story:?} paragraph found in the leading body paragraphs"));
+                    refuse(format!("{format:?}: no {story:?} paragraph holding {STORY_TEXT:?} in the leading body paragraphs"));
                     continue;
                 };
                 let other_story = if story == BodyObjectStory::Caption { BodyObjectStory::TextBox } else { BodyObjectStory::Caption };

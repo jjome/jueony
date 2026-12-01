@@ -120,13 +120,19 @@ fn exercise(direction: NestedVerticalCaption, deep: bool) {
         let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
         let point = {
             let preview = window.state.preview.borrow();
-            let words = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽");
-            // The deep copy sits in the right-hand cell of the first nested table.
-            let rect = if deep { words.max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)) } else { words.min_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)) }.unwrap().bounds;
+            // The deep cell is clicked at its start through the resolver's painted caret, as the
+            // deep target tests do; the depth-one cell is clicked at the middle of its word.
+            let (px, py) = if deep {
+                preview.deep_cell_start_point("왼쪽").expect("the copy two tables deep must be painted")
+            } else {
+                let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
+                    .min_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
+                (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+            };
             let view = window.state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-            let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
-            let y = (f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * pixels;
+            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels;
+            let y = (f64::from(view.top) + py * f64::from(view.zoom)) * pixels;
             LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
         };
         unsafe {
@@ -338,17 +344,16 @@ fn exercise_text(direction: NestedVerticalCaption) {
     unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
     window.draw_initial_frame().unwrap();
 
-    // Clicks the painted "왼쪽" furthest to the right: the cell of the copy two tables deep.
+    // Clicks the start of the "왼쪽" cell of the copy two tables deep, through the resolver's caret.
     let select = || {
         let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
         let point = {
             let preview = window.state.preview.borrow();
-            let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
-                .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
+            let (px, py) = preview.deep_cell_start_point("왼쪽").expect("the copy two tables deep must be painted");
             let view = window.state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-            let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
-            let y = (f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * pixels;
+            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels;
+            let y = (f64::from(view.top) + py * f64::from(view.zoom)) * pixels;
             LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
         };
         unsafe {

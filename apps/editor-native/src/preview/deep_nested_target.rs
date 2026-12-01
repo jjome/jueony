@@ -131,40 +131,58 @@ impl Preview {
 
     /// Resolves the caret to a model chain and proves that every level is painted on this page.
     fn selected_deep_nested_cell(&self) -> Result<SelectedDeepCell, DocumentError> {
+        // Names the refused check in test builds, so a failing run shows which proof step stopped.
+        let refuse = |_stage: &str| {
+            #[cfg(test)]
+            eprintln!("deep nested selection refused: {_stage}");
+            DocumentError::Unsupported
+        };
         let focus = self.active_cell_view().ok_or(DocumentError::InvalidRange)?;
         let owners = focus.path.owners();
         if owners.len() < 2 || focus.text_anchor.is_some() || focus.input_field.is_some() {
-            return Err(DocumentError::Unsupported);
+            return Err(refuse("not a caret two or more tables deep"));
         }
         let caret = focus.caret.filter(|caret| caret.page_index == focus.page).ok_or(DocumentError::InvalidPageRange)?;
         let CellViewLocation::Caret { cell, .. } = focus.location else { return Err(DocumentError::InvalidRange) };
         let (address, byte) = body_style_selection::nested_text_position(&focus.path, focus.location)
             .ok_or(DocumentError::InvalidRange)?;
-        let text = self.editor.nested_cell_text(self.version, &address)?;
+        let text = self.editor.nested_cell_text(self.version, &address).map_err(|error| {
+            #[cfg(test)]
+            eprintln!("deep nested selection refused: the model address does not resolve: {error:?}");
+            error
+        })?;
         if !text.is_char_boundary(byte) {
             return Err(DocumentError::InvalidRange);
         }
         let resolver = self.editor.cell_view_resolver(self.version)?;
         let mut frames = Vec::with_capacity(owners.len() + 1);
         for level in 0..=owners.len() {
-            let table = CellTablePath::new(focus.path.root(), &owners[..level]).map_err(|_| DocumentError::Unsupported)?;
+            let table = CellTablePath::new(focus.path.root(), &owners[..level])
+                .map_err(|_| refuse(&format!("owner chain path at level {level}")))?;
             let at = owners.get(level).map_or(cell, |owner| owner.cell);
-            let Some((painted, bounds)) = resolver.block(&table, at, at) else { return Err(DocumentError::Unsupported) };
-            let [bounds] = bounds.as_slice() else { return Err(DocumentError::Unsupported) };
+            let Some((painted, bounds)) = resolver.block(&table, at, at) else {
+                return Err(refuse(&format!("no painted frame at level {level}")));
+            };
+            let [bounds] = bounds.as_slice() else {
+                return Err(refuse(&format!("{} painted frames at level {level}", bounds.len())));
+            };
             if painted != focus.page {
                 return Err(DocumentError::InvalidPageRange);
             }
             frames.push(*bounds);
         }
         // The address must project back to the selected caret, inside its own painted cell.
-        let projected = resolver.caret(&focus.path, focus.location).ok_or(DocumentError::Unsupported)?;
+        let projected = resolver.caret(&focus.path, focus.location).ok_or_else(|| refuse("no projected caret"))?;
         let leaf = frames[frames.len() - 1];
         let near = |left: f64, right: f64| (left - right).abs() <= PAINT_SLACK;
         if projected.page_index != caret.page_index || !near(projected.x, caret.x) || !near(projected.y, caret.y)
             || caret.x < leaf.x - PAINT_SLACK || caret.x > leaf.x + leaf.width + PAINT_SLACK
             || caret.y < leaf.y - PAINT_SLACK || caret.y + caret.height > leaf.y + leaf.height + PAINT_SLACK
         {
-            return Err(DocumentError::Unsupported);
+            return Err(refuse(&format!(
+                "projected caret ({}, {}) against selected ({}, {}, height {}) in cell ({}, {}, {}, {})",
+                projected.x, projected.y, caret.x, caret.y, caret.height, leaf.x, leaf.y, leaf.width, leaf.height,
+            )));
         }
         Ok(SelectedDeepCell { page: focus.page, address, frames })
     }

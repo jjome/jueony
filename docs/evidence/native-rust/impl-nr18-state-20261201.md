@@ -547,3 +547,19 @@
   - `g035_agent_applied_edit_returns_from_its_draft_unsaved_and_without_history`: 적용된 Agent 편집이 자동 복구 초안에 담겨 새 창에서 미저장·미연결 문서로 돌아온다. 실행 취소 이력은 돌아오지 않고, 저장·재열기하면 만든 머리말이 있다. HWP·HWPX.
   - 편집은 로컬 Agent 검토(빈 머리말 만들기)를 썼다. 공급자 제안과 같은 검토·승인·적용 경로다. 편집기 창 클래스는 한 번에 하나만 등록되므로 재시작은 첫 창을 닫은 뒤 새 창으로 대신했다.
 - 남은 것: 모델 요청이 진행 중(작업자 응답 전)일 때 초안이 탭을 대체하는 경우의 루프백 시험. 응답 도착 시 같은 재확인으로 거절될 것으로 보이나 이번에 시험으로 묶지 않았다.
+
+## 15차(A021 병합 확인·창 시험)
+
+통합 `222229d42`를 합친 뒤 작업했다. 빌드·테스트는 실행하지 않았다.
+
+- **병합 확인(`45be125b6`).**
+  - `document_menu.rs`의 1864(nr16-commands가 이름을 바꾼 "OpenAI 빈 본문 구역 삭제 제안…")·1865·1866 순서와 ID 표가 내 시험(`a021_agent_creation_menu_items_are_installed_beside_the_local_review`)의 가정과 맞음을 확인했다.
+  - 실제 결함 하나를 고쳤다. 14차에서 `run_unpublished_story_creation`을 지울 때 상속 머리말 거절 확인의 두 번째 호출(`window_agent_story_creation_test.rs:440`)을 놓쳐 합본이 컴파일되지 않을 상태였다. 그 확인을 게시된 메뉴 ID(`ModelCreateHeader/Footer`)로 보내도록 바꿨다.
+  - G035 시험이 쓰는 미리보기·복구·감시·검토 도우미는 병합 후에도 그대로다.
+- **창 시험(`a021`).**
+  - `a021_agent_window_menu_declines_then_approves_and_undoes_one_creation_both_formats`(`model-loopback-tests`, 일반 함수 데스크톱 클로저, 공용 감시).
+  - 머리말·꼬리말 각각과 HWP·HWPX에서 다음을 확인한다.
+    - 게시된 메뉴 1865/1866 → 루프백 제안 → 로컬 검토 거절 1회(적용 없음, 리비전 그대로) → 승인 1회(적용 1회, 리비전 +1, 빈 직속 선언 표시)
+    - 사본 저장·재열기로 결과 확인
+    - 실행 취소 1회로 제거, 원본 파일 그대로
+  - G035는 메뉴 명령을 추가하지 않아 해당 없다.

@@ -138,6 +138,10 @@ impl Jueony {
             let mut restore = || -> Result<_, RestoreError> {
                 let (original_receipt, original) = self.host.verified_bound_history_bytes(target.version)
                     .map_err(RestoreError::File)?;
+                // The target and the selected bytes are checked before the checkpoint, so a restore
+                // refused before the file is written leaves the history as it was.
+                let checked = self.host.prepare_bound_history_restore(target.version, store.directory(), &bytes)
+                    .map_err(RestoreError::File)?;
                 if original != bytes {
                     let latest = history.versions(&target.document, target.format).map_err(RestoreError::History)?
                         .into_iter().next();
@@ -153,7 +157,7 @@ impl Jueony {
                             .map_err(|_| RestoreError::Checkpoint)?;
                     }
                 }
-                self.host.restore_bound_history(target.version, store.directory(), &bytes).map_err(RestoreError::File)
+                self.host.commit_bound_history_restore(checked).map_err(RestoreError::File)
             };
             Ok(restore())
         }).map_err(RestoreError::Policy)??;

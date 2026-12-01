@@ -3261,32 +3261,6 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     #[cfg(windows)]
-    pub(crate) fn restore_bound_history(
-        &mut self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
-    ) -> Result<(SaveReceipt, Option<[u8; 32]>), FileError> {
-        let policy = self.current_document(version).map_err(FileError::Document)?.edit_policy.clone();
-        if let Some((bound_profile, path)) = &policy {
-            let matches_profile = bound_profile.as_ref().and_then(|directory| directory.canonicalize().ok())
-                .is_some_and(|directory| directory == profile);
-            if !matches_profile || path.as_path() != self.bound_save_path(version)? {
-                return Err(FileError::Document(DocumentError::ProtectedDocument));
-            }
-        }
-        let id = allocate_document_id().map_err(FileError::Document)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.validate_format(bytes)?;
-        // The selected snapshot's bytes stand in for encoding: they must open as a document first.
-        let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
-        restored.edit_policy = policy;
-        let (receipt, stamp) = save::save_to_binding(file, restored.version(), |_| Ok(bytes.to_vec()), |_, _, _, after| after)?;
-        let file = self.files.remove(&version.document).expect("verified binding");
-        self.documents.remove(&version.document);
-        self.documents.insert(id, restored);
-        self.files.insert(id, file);
-        Ok((receipt, stamp))
-    }
-
-    #[cfg(windows)]
     pub(crate) fn save_with_automatic_history<R>(
         &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
         record: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,

@@ -32,7 +32,7 @@ use jueony_editor_native::model_runtime::{
         DispatchError, InstitutionalPolicy, InstitutionalRequest, POLICY_PATH_VARIABLE, PolicyError, UploadClass,
     },
     live_diagnostics::{
-        FailureClass, ResponseObservation, classify_failure, observe_responses, take_response_observation,
+        FailureClass, ResponseObservation, classify_observed, observe_responses, take_response_observation,
         transport_reason,
     },
     model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
@@ -193,11 +193,10 @@ fn observe<T, E>(call: impl FnOnce() -> Result<T, E>) -> (Result<T, E>, Option<R
 
 fn describe(failure: Option<ModelFailure>, observation: Option<&ResponseObservation>, elapsed: Duration) -> Value {
     let mut row = json!({ "elapsed_ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX) });
-    let status = observation.and_then(|observed| observed.http_status);
     match failure {
         None => row["outcome"] = json!("ok"),
         Some(failure) => {
-            let class = classify_failure(failure, status);
+            let class = classify_observed(failure, observation);
             row["outcome"] = json!(class.label());
             row["failure"] = json!(format!("{failure:?}"));
             row["guidance"] = json!(class.guidance());
@@ -212,12 +211,13 @@ fn describe(failure: Option<ModelFailure>, observation: Option<&ResponseObservat
         row["request_id"] = json!(observed.request_id);
         row["request_id_header"] = json!(observed.request_id_header);
         row["response_id"] = json!(observed.response_id);
+        row["provider_code"] = json!(observed.provider_code);
     }
     row
 }
 
 fn class_of(failure: Option<ModelFailure>, observation: Option<&ResponseObservation>) -> Option<FailureClass> {
-    failure.map(|failure| classify_failure(failure, observation.and_then(|observed| observed.http_status)))
+    failure.map(|failure| classify_observed(failure, observation))
 }
 
 fn with_reply(mut row: Value, outcome: &GenerationOutcome, selection: &ModelSelection) -> Value {

@@ -13,7 +13,7 @@ fn approved_path(model: &ModelSelection) -> String {
     after_scheme[after_scheme.find('/').unwrap()..].to_owned()
 }
 
-fn success_reply(provider: ProviderId, text: &str) -> String {
+pub(super) fn success_reply(provider: ProviderId, text: &str) -> String {
     match provider {
         ProviderId::OpenAiResponses => completion(json!([{"type":"message","role":"assistant","status":"completed",
             "content":[{"type":"output_text","text":text}]}])),

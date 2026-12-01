@@ -21,6 +21,8 @@ use crate::DocumentFormat;
 mod openai_chat_wire_test;
 #[path = "provider_boundary_wire_tests.rs"]
 mod provider_boundary_wire_tests;
+#[path = "live_harness_wire_tests.rs"]
+mod live_harness_wire_tests;
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
 const TIMEOUT: Duration = Duration::from_secs(4);

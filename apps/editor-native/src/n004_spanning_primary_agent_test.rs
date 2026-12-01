@@ -197,8 +197,8 @@ fn n004_agent_vertical_primary_in_a_two_page_document_keeps_the_next_page_in_bot
 
 /// The 3×2 merged table of `paged_fixture`, breaking by cell, with every row 40000 HWPUNIT tall
 /// and the primary's text at the top. The two merged rows (80000) cross the page body.
-/// A new table must fit in one page body, and the page-break setter returned `Unsupported` for
-/// this merged table in the integration run, so the rows and the cell page break are set in the saved HWPX.
+/// A new table must fit in one page body, and the page-break setter changes only flat tables,
+/// so the rows and the cell page break of this merged table are set in the saved HWPX.
 fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, CellParagraph) {
     use std::io::{Cursor, Read, Write};
     const ROW: u32 = 40000;

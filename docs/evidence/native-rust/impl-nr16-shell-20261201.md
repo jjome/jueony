@@ -454,5 +454,44 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 
 - 외부 환경이 필요 없는 것:
   - 위 시험의 실제 실행
-  - 네 메뉴의 Win32 대화상자·검토 창 경로를 격리 데스크톱과 로컬 WinHTTP로 돌리는 시험. A034의 `native_openai_a034_section_paper_menu` 같은 시험이 아직 없다.
+  - 네 메뉴의 Win32 대화상자·검토 창 경로를 격리 데스크톱과 로컬 WinHTTP로 돌리는 시험. A034의 `native_openai_a034_section_paper_menu` 같은 시험이 아직 없다. → 아래 "병합 뒤 확인과 Win32 창 시험"에서 더했다.
 - 외부 환경이 필요한 것: 정식 OpenAI 공급자, 한글 2024와의 조판 대조
+
+### 병합 뒤 확인과 Win32 창 시험
+
+통합 `222229d42`(`c98f9d72a` 포함)를 합쳤다. 빌드·시험은 돌리지 않았다.
+
+**병합 뒤 확인.** 고칠 것이 없었다. 다음을 다시 읽었다.
+
+- `model_session.rs`
+  - `PendingDocumentEdit` 열거형에서 `SectionLayout`은 `SectionPaper`와 다른 세션의 `NestedCellText`·`NestedSpan` 사이에 있다.
+  - 승인 확인 매치는 51개 변형을 각각 한 번씩 다룬다. `SectionLayout(_)`이 `SectionPaper(_)` 바로 뒤에 있고, `TableGeometry`·`NestedCellText`·`NestedSpan`도 들어 있다.
+- `agent_edit_controller.rs`의 적용 매치도 모든 변형을 다루며 와일드카드가 없다.
+- `window_model_requests.rs`
+  - 전수 `ModelCommand` 매치는 92개 변형을 모두 다룬다.
+  - `SectionLayout(_)` 목록 두 곳, 공급자 안내 두 곳, 요청 분기(`SectionPaper` 다음), 전송 전 재확인(`SectionPaper` 다음)이 그대로다.
+
+**Win32 창 시험.** 새 파일은 `src/window_agent_section_layout_winhttp_test.rs`이고, `window_agent_bookmark_test.rs` 아래에서 `native-isolated-desktop-tests`·`model-loopback-tests` 기능으로 묶었다.
+
+| ID | 커밋 | 시험 |
+| --- | --- | --- |
+| G053 | `48030ea2d` | `g053_agent_window_page_border_declines_approves_and_undoes_in_both_formats` |
+| G054 | `73cc99626` | `g054_agent_window_gradient_declines_approves_and_undoes_in_both_formats` |
+| G056 | `57cccb057` | `g056_agent_window_section_range_paper_declines_approves_and_undoes_in_both_formats` |
+| G057 | `965315ebd` | `g057_agent_window_master_position_declines_approves_and_undoes_in_both_formats` |
+
+- 각 시험은 `window_tabs_test::on_worker_desktop`에 캡처 없는 함수 닫힘을 넘긴다. 창마다 공용 `ModalWatchdog`를 켠다.
+- HWP·HWPX 파일을 탭으로 연 뒤 메뉴(1694–1697)를 보낸다.
+  1. 로컬 대화상자에 답한다(G056은 구역 범위 창과 용지 창).
+  2. 네트워크 검토를 승인한다.
+  3. 루프백이 받은 요청이 고정 문구, 도구 이름, 슬롯 0 스키마뿐이고 로컬 값·본문이 없는지 본다.
+- 편집 검토를 한 번 거절한다. 버전과 파일이 그대로인지 본다.
+- 다시 요청해 승인한다.
+  - 적용 메시지를 두 번 보내도 편집은 하나다.
+  - 저장한 파일을 다시 열어 값과 이웃 구역을 본다.
+  - 되돌리기 한 번으로 원래 값이 돌아오고, 더 되돌릴 이력은 없다.
+  - 입력 파일은 그대로다.
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests section_layout_winhttp -- --test-threads=1 --nocapture
+```

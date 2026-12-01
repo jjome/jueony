@@ -287,3 +287,19 @@ R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남�
 통합 브랜치 `222229d42`를 합친 뒤(빨리 감기) 대응표를 다시 대조했다. 새 소스 모듈(오늘 들어온 `<id>_agent_` 시험 모듈과 에이전트 포트 34개 포함)은 모두 기존 규칙에 맞았고 필터도 모두 소스에 있었다. 표적에 없던 통합 시험 5개(`g089_agent_basic_draft`, `native_g018_agent_refusal`, `native_reference_agent`, `native_g087_agent_recipe`, `nr13_section_layout_agent`)를 에이전트 문맥·매크로·쪽 개체 묶음에 넣었다.
 
 디스크에 있는 시험 표적이 대응표에 없으면 실패하는 검사를 두 곳에 넣었다. Cargo 시험 `apps/editor-native/tests/r15_change_impact_map.rs`(`r15_` 3건)는 편집기와 래퍼의 `tests/<이름>.rs`·`tests/<이름>/main.rs`와 단위 시험이 있는 `src/bin` 실행 파일이 Cargo 표적의 `tests`·`bins`에 있는지, 대응표가 이름 붙인 표적이 실제로 있는지, 통합 시험 하나가 묶음 하나에만 있는지 확인한다. `scripts/test-native-change-impact.ps1`에도 같은 검사를 넣었다. 같은 규칙을 지금 트리에 읽기만 하여 적용한 결과 167개 표적이 모두 대응표에 있었고 중복과 없는 이름은 0개였다. 빌드·시험은 하지 않았다.
+
+## 교차 검토 (통합 0d1c87e2d 기준, 빌드·실행 없음)
+
+통합 `0d1c87e2d`를 합친 뒤(빨리 감기) 시험 35건을 현재 제품 코드·픽스처와 대조했다.
+
+| 대상 | 건수 | 결과 |
+| --- | ---: | --- |
+| `tests/r02_module_boundary.rs` | 9 | 통과 예상. 편집기 매니페스트·두 `Cargo.lock`·소스에 엔진 직접 참조 없음, 래퍼 재노출 38개와 `lib.rs` 공개 서명에 상위 엔진 타입 없음을 같은 규칙으로 다시 확인 |
+| `tests/r03_composition_root.rs` + `window_tabs_test.rs` `r03_` 별칭 | 5 + 2 | 통과 예상. 문서 ID는 프로세스 공용 카운터라 편집기 사이에서 항상 다르고 시험도 다름만 단정한다. 빈 문서 기록이 비어 있어 두 번째 Undo가 `HistoryUnavailable`, `.txt` 저장은 쓰기 전에 `InvalidTarget`, 저장 임시 폴더는 확장자가 없어 문서 파일 수에 들어가지 않음 |
+| `render/target_loss_test.rs` `g003_` + 별칭 | 2 | 통과 예상. 캐럿이 없는 프레임은 캐럿 목록이 비고, DPI만 바뀌면 `SetDpi`로 같은 대상을 쓰며, 데스크톱에는 `fn` 포인터만 넘긴다 |
+| `tests/r15_regression_record.rs` | 4 | 통과 예상. 래퍼 `open_document`·`layout`·`encode`와 파사드 메서드 서명 일치 |
+| `tests/r15_change_impact_map.rs` | 3 | 통과 예상. 현재 트리에 같은 규칙을 적용하면 표적 167개 모두 대응표에 있고 중복·없는 이름 0, 전체 회귀로만 덮이는 소스 0, 필터·스크립트 누락 0 |
+| `tests/n036_retrieval_comparison.rs` | 4 | 통과 예상. 제품 질문 검색 기준은 기존 코퍼스 시험의 단정과 같다 |
+| nr11 `tests/nr11_style_list_acceptance.rs` (A008, A011~A015) | 6 | 통과 예상. 20개 파사드 메서드 서명, 오류 변형(없는 문단 `ParagraphNotFound`→`InvalidRange`, 기본 스타일 0·번호 있는 문단·글머리 있는 문단 `Unsupported`, 범위 밖 수준·시작 0 `InvalidRange`), 새 스타일의 다음 스타일=자기 자신, 정의 ID=개수+1, 같은 값 재적용 시 같은 판, Undo 순서를 래퍼 구현과 대조 |
+
+고친 시험 0건, 의심되는 제품 결함 0건. 정적으로 확인할 수 없어 첫 실행에서 볼 가정은 다음과 같다: A008의 다시 연 HWP 스타일에서 `raw_data`와 다시 직렬화한 값이 같아야 다음 스타일을 바꿀 수 있다. A014는 다시 연 HWP의 `bullet_count`가 글머리 정의 수와 같아야 한다. G003은 빈 쪽 내부 픽셀이 정확히 흰색이어야 한다. R15는 앞 512바이트만 남긴 HWP를 래퍼와 편집기가 모두 오류로 거절해야 한다(공황이면 기록에 `panicked`로 남고 실패한다).

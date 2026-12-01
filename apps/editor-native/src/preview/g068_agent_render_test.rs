@@ -83,14 +83,16 @@ fn g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_bot
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "탭 간격 본문!?");
         preview.restore_history(false);
 
-        // A new proposal for the current revision is reviewed, approved and applied once.
+        // A new proposal for the current revision is reviewed, approved and applied once. Each
+        // Undo and Redo above made a new revision, so the change follows the proposal's revision.
+        let proposed = preview.version;
         let target = propose_section_tabs(&port, preview.capture_agent_section_tabs(TAB, goal).unwrap()).unwrap();
         let preview = RefCell::new(preview);
         let session = ModelSession::default();
         assert!(matches!(approve_section_tabs(&session, &preview, target), ReviewApplication::Changed));
         let mut preview = preview.into_inner();
         let applied = preview.version;
-        assert_eq!(applied.revision, version.revision + 1);
+        assert_eq!(applied.revision, proposed.revision + 1);
         assert_eq!(preview.editor.section_default_tab_spacing(applied, section), Ok(goal));
         let shown = preview.page().unwrap().clone();
         preview.restore_history(false);

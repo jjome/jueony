@@ -273,7 +273,11 @@ fn synthetic_model_server_with_cancel_proof(
             let round = index + 1;
             let stalled = stalled && index + 1 == count;
             let timeout = Duration::from_secs(5);
-            let deadline = Instant::now() + timeout;
+            // Many menus start the server, then dry-run their edit on a saved and reopened copy
+            // before they send. In a debug build among parallel tests that local check can outlast
+            // the read timeout, so waiting for the connection has its own, longer window. A test
+            // that expects no request checks that itself; nothing relies on this wait ending.
+            let deadline = Instant::now() + Duration::from_secs(60);
             let mut stream = loop {
                 match listener.accept() {
                     Ok((stream, peer)) => {

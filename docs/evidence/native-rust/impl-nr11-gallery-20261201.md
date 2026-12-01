@@ -915,3 +915,41 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
 - N013은 창 프로필에 활성 업무를 두고, 거절과 승인에 서로 다른 항목을 써서 고른 항목만 가져오는지도 본다. 이를 위해 검토 시험의 프로필 작성 부분을 `write_gallery_profile`로 나눴다.
 - 데스크톱 클로저는 아무것도 캡처하지 않는다. 창에는 공유 응답 없는 대화상자 감시(`ModalWatchdog`)를 건다.
 - 기존 승인 대화상자 구동기(`drive_bookmark_dialog`, `REVIEW_ACTION`)를 쓰도록 `window_agent_bookmark_test.rs`의 `model-loopback-tests` 아래에 모듈 한 줄로 붙였다.
+
+## 교차 검토 · nr11-style-defs의 오늘 시험(통합 `0d1c87e2d` 뒤)
+
+통합 `0d1c87e2d`를 빨리 감기로 받은 뒤, `claude/nr11-style-defs-fe15e9`가 12-01 20:00 이후 더하거나 고친 시험 13건을 현재 제품 코드와 픽스처에 대고 읽었다. 빌드·실행 없이 읽기만 했다. 다음을 대조했다.
+
+- 메서드 이름과 서명
+- 오류 변형
+- 픽스처가 주장하는 상태와 배치
+- 다른 문서끼리의 `DocumentVersion` 비교
+- Win32 클로저의 캡처
+- 감시 타이머와 기능 게이트
+
+| 묶음 | 시험 | 판정 |
+|---|---|---|
+| 확인 시험 | `a029_body_font_and_character_formats_…`, `a030_body_paragraph_formats_…`, `a039_existing_paragraph_style_applies_…`, `g021_paragraph_measure_steps_…`, `g021_each_chord_moves_one_measure_by_one_point` | 이상 없음 |
+| Agent 시험 | `a016_agent_clears_background_and_border_over_an_injected_strict_port`, `a017_agent_tab_lists_and_clearing_over_an_injected_strict_port`, `n012_agent_definition_change_over_an_injected_strict_turn_port`, `n012_agent_definition_edit_…`(범위 거절 추가분과 바뀐 서명의 모든 호출처) | 이상 없음 |
+| 창 시험 | `a016_agent_window_…`, `a017_agent_window_…`, `n012_agent_window_…` | 이상 없음 |
+| 창 시험 | `g120_format_modal_checks_bound_source_and_scope`(복원 가드, n023·G113의 가드 교체 포함) | 감시 타이머 누락 → 고침 |
+
+**고친 것**
+
+- `848ecea27`: G120에 공용 `ModalWatchdog`를 걸었다.
+  - G120은 격리 데스크톱에서 단일 행 대화상자와 글꼴 팝업을 구동한다.
+  - 감시 타이머가 없어서, 답하지 않은 대화상자가 생기면 실행 전체가 멈출 수 있었다.
+
+**제품 버그 의심**
+
+- 없다.
+
+**첫 실행에서 볼 위험**(제품 판단은 실행 결과로)
+
+- A016 테두리 지우기 단계의 거절 가능성
+  - 테두리를 지운 결과 채움이 이웃 문단의 기본 테두리 채움과 같아질 수 있다.
+  - 그때 대상 문단 모양에 `CONNECT_BORDER`(attr1 비트 28)가 켜져 있으면, `apply_paragraph_border_fill`의 의도된 공유 테두리 보호(`paragraph_alignment.rs:179-199`)가 `UnsupportedContent`로 거절한다.
+  - 그러면 `a016_agent_clears_…`의 테두리 단계에서 `ReviewApplication::Changed` 단언이 실패한다. 빈 서식의 문단 모양 비트에 달렸고, 읽기만으로는 정하지 못했다.
+  - 창 시험은 이웃 배경색을 따로 주므로 이 경로에 덜 노출된다.
+- G021: 저장된 음수 왼쪽 여백(`-200`)을 엔진이 받아들이는지는 다른 시험이 다룬 적이 없다. 래퍼와 rhwp 파싱에 제한이 없어 받아들일 것으로 본다.
+- A029: HWP로 다시 연 문서에서 취소선 다음 글자색 편집이 `simple_strike`의 `Some`에 기대는 순서다. 취소선 편집이 스스로 같은 확인을 통과해야 성공하므로 성립할 것으로 본다.

@@ -495,3 +495,36 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 ```powershell
 cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests section_layout_winhttp -- --test-threads=1 --nocapture
 ```
+
+## 교차 검토 (nr16-commands의 NR-13 시험, 2026-12-02)
+
+통합 `0d1c87e2d`와 `1d26c99ee`를 합친 뒤 진행했다. 빌드·시험은 돌리지 않았다. 대상은 nr16-commands 세션이 12-01 밤에 더한 시험 14개다.
+
+- `tests/nr13_acceptance.rs`의 A026·A027·A028·A040·A041·A044·A045·A046 8개
+- 비GUI Agent 시험 3개
+  - `agent_empty_section_test.rs`의 A027·G064
+  - `agent_review/line_number_tests.rs`의 G058
+- 루프백 창 시험 3개
+  - `window_agent_section_merge_wire_test.rs`의 A027·G064
+  - `window_agent_line_numbers_winhttp_test.rs`의 G058
+
+각 시험을 지금의 제품 코드와 고정 문서에 맞춰 읽었다.
+
+**고친 시험 (8개, 커밋 3개)**
+
+| 커밋 | 고친 것 | 까닭 |
+| --- | --- | --- |
+| `5f821c4c9` | `undo_redo_round_trip`이 다시 실행한 뒤 한 번 더 되돌린 현재 판을 돌려준다. | 다시 실행하면 앞의 되돌린 판은 지난 판이 된다. `host.rs`의 `current_document`가 지난 판 읽기를 `StaleVersion`으로 거절하므로, 이 도우미를 쓴 A026·A028·A040·A041(HWPX)·A044·A045·A046이 다음 읽기에서 실패했다. |
+| `12c16ffb0` | A027은 그림 없는 문서에서 빈 구역을 지우고, PNG는 삭제·재열기 뒤 앞 구역에 붙여 넣어 확인한다. 그림이 있는 문서의 거절은 따로 확인한다. | 엔진의 빈 구역 삭제 계획(`get_empty_section_removal_plan_native`)은 모든 구역을 보고, 그림 조판 부호가 하나라도 있으면 거절한다. 그래서 `can_remove_empty_section`이 거짓이 되어 시험이 바로 실패했고, 다단 빈 구역 거절도 그림 때문에 따로 확인되지 않았다. 제품이 의도한 거절이다. |
+| `b84c8b60a` | 파일 머리에 `#![cfg(windows)]`를 붙였다. | `png`가 Windows 전용 의존성이다. |
+
+**고칠 것 없음 (6개).** A027·G064·G058 비GUI·창 시험의 함수와 서명, 오류 변형, 고정 문서, 캡처 없는 데스크톱 닫힘, 시험 이름과 함수 이름의 일치, 공용 감시, 기능 게이트를 확인했다.
+
+**제품 결함 의심: 없음.**
+
+**확인하지 못한 것과 참고**
+
+- A045: 바탕쪽 한 줄 "바탕쪽 한 줄"(공백 둘)이 쪽 배치에서 한 조각으로 그려진다고 가정한다. 공백 하나인 줄만 확인된 적이 있다. 실패하면 `shows_line`이 조각을 이어 비교해야 한다.
+- A026·A044·A045·A046: PNG가 든 문서에서 합치기·단색 배경·바탕쪽 편집이 래퍼의 문서 정보 재구성 검사(`doc_info_can_rebuild`)를 통과한다고 가정한다. 코드상 막을 까닭은 없지만 실행으로 확인된 적이 없다.
+- `a027_agent_window_menu_1864_…`은 기존 `native_openai_r04_remove_empty_middle_section`과 같은 `exercise(Wire::RemoveMiddle)`를 돈다. 창 흐름이 두 번 돌지만 실패는 아니다. 기존 시험 이름을 바꾸거나 지우지 않는다는 규칙 때문에 그대로 두었다.
+- G058 비GUI 시험은 이름과 달리 Agent 재확인 함수(`check_agent_line_numbers`·`apply_agent_line_numbers`)를 거치지 않고 코어 호출로 거절과 적용을 본다. Agent 재확인은 창 시험이 맡는다.

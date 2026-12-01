@@ -9,6 +9,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod inherited_two_paragraph_test;
 #[path = "window_cell_footnote_view_test.rs"]
 mod cell_footnote_view_test;
+#[path = "window_text_box_footnote_view_test.rs"]
+mod text_box_footnote_view_test;
 
 thread_local! {
     static DECISION: Cell<Option<bool>> = const { Cell::new(None) };

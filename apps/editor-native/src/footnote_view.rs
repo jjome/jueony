@@ -272,6 +272,114 @@ impl ViewPreferencesStore {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextBoxFootnoteOwner {
+    section: u32,
+    paragraph: u32,
+    shape: u32,
+    text_paragraph: u32,
+    control: u32,
+}
+
+impl TextBoxFootnoteOwner {
+    fn of(view: &crate::note_editing::TextBoxFootnoteView) -> Option<Self> {
+        let narrow = |value: usize| u32::try_from(value).ok();
+        Some(Self {
+            section: narrow(view.owner.anchor.section)?, paragraph: narrow(view.owner.anchor.index)?,
+            shape: narrow(view.owner.control)?, text_paragraph: narrow(view.paragraph)?, control: narrow(view.control)?,
+        })
+    }
+
+    fn key(self) -> String {
+        format!("s{}-p{}-o{}-q{}-n{}", self.section, self.paragraph, self.shape, self.text_paragraph, self.control)
+    }
+}
+
+/// A directed selection in the read-only view of the only footnote of a body
+/// text box, bound to the text box owner, page, drawn number, text, paragraph
+/// formats and the physical file.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextBoxFootnoteSelection {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    owner: TextBoxFootnoteOwner,
+    page: u32,
+    number: u16,
+    text: DocumentContentFingerprint,
+    paragraphs: u8,
+    /// Digest of the paragraphs' format digests in story order.
+    styles: [u8; 32],
+    range: (usize, usize),
+}
+
+pub type TextBoxFootnoteSnapshot = ScopedSelectionSnapshot<TextBoxFootnoteSelection>;
+
+const TEXT_BOX_FOOTNOTE_EXTENSION: &str = "text-box-footnote.json";
+
+impl TextBoxFootnoteSelection {
+    /// The same ranges as a cell footnote view of one to sixteen paragraphs.
+    pub fn range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        CellFootnoteSelection::range_is_valid(text, range)
+    }
+
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        view: &crate::note_editing::TextBoxFootnoteView, range: (usize, usize),
+    ) -> Option<Self> {
+        let paragraphs = view.text.split("\r\n").count();
+        if paragraphs != view.style_fingerprints.len() || !Self::range_is_valid(&view.text, range) {
+            return None;
+        }
+        let styles = {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(b"Jueony.TextBoxFootnoteStyles.v1\0");
+            for style in &view.style_fingerprints {
+                hash.update(style);
+            }
+            hash.finalize().into()
+        };
+        Some(Self {
+            fingerprint, generation, owner: TextBoxFootnoteOwner::of(view)?, page, number: view.number,
+            text: DocumentContentFingerprint::of(view.text.as_bytes()), paragraphs: u8::try_from(paragraphs).ok()?,
+            styles, range,
+        })
+    }
+
+    /// Restores the range only for the same text box owner, page, number,
+    /// text, paragraph formats and file generation.
+    pub fn restore(
+        &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        view: &crate::note_editing::TextBoxFootnoteView,
+    ) -> Option<(usize, usize)> {
+        (Self::capture(fingerprint, generation, page, view, self.range)? == *self).then_some(self.range)
+    }
+}
+
+impl ViewPreferencesStore {
+    /// Loads the selection kept for the footnote of one body text box. Each owner has its own record.
+    pub fn load_text_box_footnote(
+        &self, view: &crate::note_editing::TextBoxFootnoteView,
+    ) -> Result<TextBoxFootnoteSnapshot, ViewPreferencesError> {
+        let owner = TextBoxFootnoteOwner::of(view).ok_or(ViewPreferencesError::InvalidEntry)?;
+        let scope = self.cell_scope();
+        self.load_scoped_selection(&owner_extension(TEXT_BOX_FOOTNOTE_EXTENSION, &owner.key()), move |selection: &TextBoxFootnoteSelection| {
+            selection.fingerprint.scope == scope && selection.owner == owner
+        })
+    }
+
+    pub fn save_text_box_footnote(
+        &self, expected: &TextBoxFootnoteSnapshot, selection: TextBoxFootnoteSelection,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(&owner_extension(TEXT_BOX_FOOTNOTE_EXTENSION, &selection.owner.key()), expected, selection)
+    }
+}
+
 impl BodyNoteView {
     pub fn bind_generation(mut self, generation: ViewSourceGeneration) -> Self {
         self.generation = Some(generation);
@@ -1146,6 +1254,55 @@ mod tests {
         assert_eq!(CellFootnoteView::choose(vec![right.clone()], Some(elsewhere)), Some(right.clone()));
         assert_eq!(CellFootnoteView::choose(vec![right.clone()], None), Some(right));
         assert_eq!(CellFootnoteView::choose(Vec::new(), None), None);
+    }
+
+    fn text_box_footnote(shape: usize, text: &str) -> crate::note_editing::TextBoxFootnoteView {
+        crate::note_editing::TextBoxFootnoteView {
+            owner: crate::BodyObjectAddress { anchor: crate::Paragraph { section: 0, index: 0 }, control: shape },
+            paragraph: 0, control: 0, number: 1, text: text.to_owned(),
+            style_fingerprints: vec![[7; 32]; text.split("\r\n").count()],
+        }
+    }
+
+    #[test]
+    fn g099_text_box_footnote_selection_is_kept_per_text_box_and_restored_only_for_the_same_note() {
+        use crate::note_editing::TextBoxFootnoteView;
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "글상자 각주" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic text box notes").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic text box notes")).unwrap();
+        let generation = ViewSourceGeneration([6; 32]);
+        let (first, second) = (text_box_footnote(1, " 첫\r\n둘째"), text_box_footnote(2, " 다른 글상자"));
+        let range = (" 첫\r\n".len(), " 첫\r\n둘째".len());
+        let saved = TextBoxFootnoteSelection::capture(fingerprint, generation, 0, &first, range).unwrap();
+        assert_eq!(saved.restore(fingerprint, generation, 0, &first), Some(range));
+        for changed in [
+            TextBoxFootnoteView { number: 2, ..first.clone() },
+            TextBoxFootnoteView { paragraph: 1, ..first.clone() },
+            TextBoxFootnoteView { style_fingerprints: vec![[8; 32]; 2], ..first.clone() },
+            text_box_footnote(1, " 첫\r\n바뀜"),
+            second.clone(),
+        ] {
+            assert_eq!(saved.restore(fingerprint, generation, 0, &changed), None, "{changed:?}");
+        }
+        assert_eq!(saved.restore(fingerprint, generation, 1, &first), None);
+        assert!(TextBoxFootnoteSelection::capture(fingerprint, generation, 0, &first, (" 첫".len() + 1, 0)).is_none());
+
+        let absent = store.load_text_box_footnote(&first).unwrap();
+        assert!(absent.value().is_none());
+        assert!(absent.target.file_name().unwrap().to_string_lossy().ends_with("text-box-footnote.s0-p0-o1-q0-n0.json"));
+        store.save_text_box_footnote(&absent, saved.clone()).unwrap();
+        assert!(store.load_text_box_footnote(&second).unwrap().value().is_none());
+        assert!(matches!(store.save_text_box_footnote(&store.load_text_box_footnote(&second).unwrap(), saved.clone()),
+            Err(ViewPreferencesError::Conflict)));
+        let reopened = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let restored = reopened.load_text_box_footnote(&first).unwrap().value().unwrap();
+        assert_eq!(restored.restore(fingerprint, generation, 0, &first), Some(range));
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic text box notes");
     }
 
     #[test]

@@ -873,6 +873,9 @@ fn g099_root_footnote_continued_on_the_next_page_in_both_formats() {
                 }
                 split += 1;
                 let before = document.encode(format).unwrap();
+                if split == 1 {
+                    export_page_fixture("continued-root-footnote", format, &before);
+                }
                 let expected = [NOTE_FIRST].into_iter().chain(texts[1..].iter().copied()).collect::<Vec<_>>().join("\r\n");
                 let read = match paragraphs {
                     2 => document.two_paragraph_footnote_view(0, owner).map(Option::unwrap),
@@ -952,6 +955,7 @@ fn g099_text_box_footnote_is_read_with_its_text_box_in_both_formats() {
         assert_eq!(view.style_fingerprints.len(), 2);
         assert_eq!(document.page_cell_footnote_views(0), Ok(Vec::new()));
         assert_eq!(document.page_text_box_footnote_views(1), Err(BodyNoteError::UnsupportedContent));
+        export_page_fixture("text-box-footnote", format, &before);
         assert_eq!(document.encode(format).unwrap(), before);
 
         let (_, two) = text_box_with_notes(format, 2);
@@ -959,4 +963,18 @@ fn g099_text_box_footnote_is_read_with_its_text_box_in_both_formats() {
         assert!(two.inner.core.get_page_footnote_info_native(0, 1).is_ok(), "{format:?}: two text box notes on the page");
         assert_eq!(two.page_text_box_footnote_views(0), Err(BodyNoteError::UnsupportedContent));
     }
+}
+
+/// Writes `name` in `format` for the Win32 page footnote tests when
+/// `JUEONY_G099_FOOTNOTE_PAGE_FIXTURES` names an empty folder.
+fn export_page_fixture(name: &str, format: DocumentFormat, bytes: &[u8]) {
+    use std::io::Write;
+    let Some(directory) = std::env::var_os("JUEONY_G099_FOOTNOTE_PAGE_FIXTURES") else { return };
+    let directory = std::path::PathBuf::from(directory);
+    assert!(directory.is_absolute() && directory.is_dir());
+    let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true)
+        .open(directory.join(format!("{name}.{extension}"))).unwrap();
+    file.write_all(bytes).unwrap();
+    file.sync_all().unwrap();
 }

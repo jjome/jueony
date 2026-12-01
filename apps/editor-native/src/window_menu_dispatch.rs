@@ -194,6 +194,7 @@ impl WindowState {
             MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
             MenuCommand::ViewCellFootnote => self.view_cell_footnote(hwnd),
             MenuCommand::NextCellFootnote => self.view_next_cell_footnote(hwnd),
+            MenuCommand::ViewTextBoxFootnote => self.view_text_box_footnote(hwnd),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
             MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
@@ -545,6 +546,9 @@ impl WindowState {
         MenuCommand::EditEndnote.set_available(menu,
             visible_endnote && self.active_document_allows_cell_edit());
         MenuCommand::EditFootnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            if preview.text_box_footnote_view().is_some() {
+                return true;
+            }
             let kind = BodyNoteKind::Footnote;
             let Ok(Some((version, address, _))) = preview.body_note_for_edit(kind) else { return false };
             preview.read_only_footnote_dialog_text(version, address).is_some()

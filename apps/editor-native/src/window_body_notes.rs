@@ -54,6 +54,10 @@ impl WindowState {
     }
 
     pub(super) fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        // With a body text box selected, the footnote command opens that box's footnote.
+        if kind == BodyNoteKind::Footnote && self.show_text_box_footnote(hwnd) {
+            return;
+        }
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         let tab = self.active_document_tab();
         if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {

@@ -72,6 +72,12 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32,
     ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError>;
 
+    /// Every footnote of a body text box drawn whole on a page, in page order,
+    /// for text boxes that hold a single footnote.
+    fn page_text_box_footnote_views(
+        &self, document: &Self::Document, page: u32,
+    ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError>;
+
     /// The text and paragraph style fingerprints of a two-paragraph header or footer on a page.
     fn two_paragraph_header_footer(
         &self, document: &Self::Document, page: u32, address: HeaderFooterAddress,

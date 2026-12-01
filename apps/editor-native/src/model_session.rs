@@ -66,6 +66,7 @@ pub(crate) enum PendingDocumentEdit {
     ReplacePrimary(ReplacePrimaryReview),
     RectangleMerge(u64, crate::agent_review::RectangleMergeReview),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesReview),
+    TableGeometry(u64, crate::agent_review::agent_table_geometry::TableGeometryReview),
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
@@ -257,6 +258,7 @@ impl ModelSession {
             | PendingDocumentEdit::BlankTable(..)
             | PendingDocumentEdit::BodyParagraphInsert(..)
             | PendingDocumentEdit::RepeatTitles(..)
+            | PendingDocumentEdit::TableGeometry(..)
             | PendingDocumentEdit::TablePageBreak(..)
             | PendingDocumentEdit::HeaderFooterCreation(_)
             | PendingDocumentEdit::HeaderFooterDeletion(_)

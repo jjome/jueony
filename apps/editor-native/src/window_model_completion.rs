@@ -134,6 +134,13 @@ impl WindowState {
                 let staged = self.model_session.prepare_repeat_titles(&self.preview.borrow(), tab, target);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
+            Ok(Ok(ModelOutput::OpenAiTableGeometry(tab, target))) => {
+                if self.active_document_tab().map(|current| current.get()) != Some(tab) {
+                    return self.set_notice(hwnd, "표를 선택한 문서 탭이 바뀌었습니다.");
+                }
+                let staged = self.model_session.prepare_table_geometry(&self.preview.borrow(), tab, target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
             Ok(Ok(ModelOutput::OpenAiTablePageBreak(tab, review, text))) => {
                 if self.active_document_tab().map(|current| current.get()) != Some(tab) {
                     return self.set_notice(hwnd, "표를 선택한 문서 탭이 바뀌었습니다.");

@@ -138,6 +138,8 @@ use crate::text_store::ParagraphSnapshot;
 pub(crate) mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
+#[path = "preview_table_geometry_agent.rs"]
+mod table_geometry_agent;
 #[path = "preview_table_cell_size.rs"]
 pub(crate) mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;

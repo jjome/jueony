@@ -450,6 +450,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SimpleCellText(review) => review.structure_units(),
             Self::RectangleMerge(_, review) => review.structure_units(),
             Self::RepeatTitles(_, review) => review.structure_units(),
+            Self::TableGeometry(_, review) => review.structure_units(),
             Self::TablePageBreak(_, review) => review.structure_units(),
             Self::JoinTables(review) => review.structure_units(),
             Self::Subdivision(review) => review.structure_units(),
@@ -475,7 +476,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SplitPrimary(..) | Self::SimpleCellText(..) | Self::ReplacePrimary(..) | Self::RectangleMerge(..)
             | Self::Subdivision(..) | Self::FormulaFill(..) | Self::StoredSum(..) | Self::MonthFill(..) => StructureKind::TableCell,
             Self::RepeatTitles(..) | Self::TablePageBreak(..) | Self::JoinTables(..) | Self::TableRowSplit(..)
-            | Self::BlankTable(..) => StructureKind::Table,
+            | Self::BlankTable(..) | Self::TableGeometry(..) => StructureKind::Table,
             Self::PositionedNestedCaption(..) => StructureKind::Object,
             Self::SectionTabs(..) | Self::SectionPaper(..) | Self::SectionMerge(..) | Self::SectionColumns(..)
             | Self::SectionBreak(..) | Self::LineNumbers(..) | Self::SolidBackground(..) => StructureKind::Section,

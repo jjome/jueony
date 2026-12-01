@@ -151,6 +151,15 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    /// G047·G048·G049: stages a locally captured HWPX table geometry change after its dry run.
+    pub(crate) fn prepare_table_geometry(
+        &self, preview: &Preview, tab: u64, target: crate::agent_review::agent_table_geometry::TableGeometryTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_table_geometry(tab, target)
+            .map(|(review, text)| (PendingDocumentEdit::TableGeometry(tab, review), text))
+            .map_err(|error| error.to_string()))
+    }
+
     pub(crate) fn prepare_join_tables(
         &self, preview: &Preview, target: crate::agent_review::JoinTablesTarget,
         tab: Option<u64>,
@@ -714,6 +723,14 @@ impl ModelSession {
                     Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
                 } else {
                     preview.apply_agent_repeat_titles(captured, review.approve())
+                        .map(|()| true).map_err(|error| error.to_string())
+                }
+            }
+            PendingDocumentEdit::TableGeometry(captured, review) => {
+                if tab != Some(captured) {
+                    Err("확인한 표의 문서 탭이 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_table_geometry(captured, review.approve())
                         .map(|()| true).map_err(|error| error.to_string())
                 }
             }

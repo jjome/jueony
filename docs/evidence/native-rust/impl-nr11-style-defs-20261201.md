@@ -482,3 +482,28 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 | N012 | 엄격 도구·검토·적용은 있었지만, 적용 때 탭과 리비전만 다시 확인했다(업무 제외). 모델 포트를 거치는 시험이 없었다. 모듈 안의 오래된 도구 스키마와 주석이 남아 있었다. | 정의 변경 검토가 탭·업무 범위(`NextStyleScope`)를 고정한다. 요청 시작, 응답 수신, 적용 때 모두 다시 확인한다. 오래된 스키마 상수와 주석은 지웠다. | `n012_agent_definition_change_over_an_injected_strict_turn_port`: `set_character_style_definition` 엄격 도구 한 번(도구 이름·스키마·프롬프트 기록), 고른 스타일에 묶인 응답, HWP·HWPX에서 다른 업무 승인 거절, 단회 적용, 낡은 검토 거절, 연결 범위만 굵게, 저장·재열기, Undo. 기존 `n012_agent_definition_edit_…`에 다른 탭·다른 업무·탭 없음 거절을 더했다. |
 
 - **범위 밖.** 실제 공급자, WinHTTP 루프백 Win32 메뉴 시험, 한글 2024 대조. N012의 글자 스타일 *적용*·이름 변경·분리는 여전히 모델에 노출하지 않는다(정의 변경만).
+
+### A016·A017·N012 Agent 창 시험과 병합 뒤 점검(`222229d42` 기준)
+
+- **병합 뒤 점검.** 통합 브랜치(`222229d42`)를 병합한 뒤 지난 라운드 변경을 대조했다. 고칠 것은 없었다.
+  - 메뉴 1686(옵션 10·12 `없음`, 14 탭 목록)과 2133의 메뉴 ID·분기가 그대로다.
+  - `PendingDocumentEdit::{ParagraphDecoration, ParagraphTabs, CharacterStyleDefinition}`과 확인 목록이 그대로다.
+  - 적용 분기의 범위 재확인과 N012 요청 구조체의 범위 필드가 그대로다.
+  - Agent 프로토콜 문서(`agent_context.rs`, `agent_loop.rs`)는 이번 항목과 무관하다.
+- **창 시험.** 새 파일 `window_agent_nr11_window_test.rs`. 격리 데스크톱, 일반 함수 클로저, 공용 `ModalWatchdog`, OpenAI 루프백을 쓴다. 기능 `native-isolated-desktop-tests`와 `model-loopback-tests`가 필요하다. 각 사례는 HWP와 HWPX에서 다음을 거친다.
+  1. 메뉴를 구동하고 입력 대화상자에 답한다.
+  2. 동의 검토를 거친다.
+  3. 루프백 엄격 도구 응답을 받는다.
+  4. 구조 검토를 한 번 거절하고 한 번 승인한다(두 번째 전달은 무시된다).
+  5. 리비전이 하나 오르는지 확인한다.
+  6. 저장·재열기로 결과를 확인한다.
+  7. 메뉴로 한 번 Undo한 뒤 다시 저장·재열기하고, 이력이 더 없는지 확인한다.
+  8. 원본 파일 바이트가 그대로인지 확인한다.
+
+  | ID | 시험 | 확인 내용 |
+  | --- | --- | --- |
+  | A016 | `a016_agent_window_clears_background_and_border_in_both_formats` | `10 없음`·`12 없음`. 지운 쪽만 없어지고 다른 장식과 이웃 배경은 유지. 요청 본문에 본문 글자·`없음`이 없음. |
+  | A017 | `a017_agent_window_proposes_a_whole_tab_list_in_both_formats` | `14 자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0; 14400:오른쪽:1`. 탭 목록 결과와 이웃 탭 유지. 탭 값이 모델로 가지 않음. |
+  | N012 | `n012_agent_window_changes_a_character_style_definition_in_both_formats` | 메뉴 2133에서 스타일 이름 선택, 엄격 `set_character_style_definition` 한 턴. 검토에 연결 범위 표시, 연결 범위만 굵게. 요청 본문에 스타일 이름만 있고 본문 글자는 없음. |
+
+- 실행하지 않았다. G120 추적은 21차 앱 바이너리 결과를 받으면 확인한다.

@@ -44,6 +44,9 @@ mod g068_agent_render_test;
 #[cfg(test)]
 #[path = "preview/g069_agent_section_tabs_test.rs"]
 mod g069_agent_section_tabs_test;
+#[cfg(test)]
+#[path = "preview/g070_agent_terminal_owner_test.rs"]
+mod g070_agent_terminal_owner_test;
 pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]

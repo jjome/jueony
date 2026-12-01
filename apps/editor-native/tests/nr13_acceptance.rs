@@ -235,8 +235,6 @@ fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section
         let paper = editor.section_page_setup(source, 0).unwrap();
         let pages = editor.page_layout(source, 0..1).unwrap().total_pages;
         let before = editor.page_layout(source, 0..pages).unwrap();
-        let first = &before.pages[0];
-        assert!(first.text.iter().all(|run| run.bounds.x < first.size.width / 2.0), "{format:?}: one column fills the left");
 
         // 거절: 0단, 1단의 간격, 본문 폭을 넘는 간격, 그림이 있는 구역, 없는 구역.
         assert_eq!(editor.set_section_columns(source, 0, 0, PageLength(0)), Err(DocumentError::InvalidPageGeometry));

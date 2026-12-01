@@ -387,6 +387,8 @@ mod tests {
         let rect = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
             .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
         assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
+        // Tells a click that missed the deep cell apart from a refused deep proof.
+        assert!(preview.has_deep_nested_selection(), "the rightmost painted 왼쪽 at {rect:?} is not two tables deep");
         preview
     }
 

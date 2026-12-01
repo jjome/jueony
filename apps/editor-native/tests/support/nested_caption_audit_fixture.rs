@@ -30,7 +30,9 @@ pub fn isolated_captionless_nested_table() -> Vec<u8> {
     nested_caption_fixture("NONE", 283, false, true, false, "", true)
 }
 
-/// The isolated captionless nested table with a copy of itself, a third as wide, in its "오른쪽" cell.
+/// The isolated captionless nested table with a copy of itself, half as wide, in its "오른쪽" cell.
+/// At half width the copy's "왼쪽" (about 27 DIP) still fits its cell (about 36 DIP inside the margins)
+/// as one painted run, so a click on it selects the cell two tables deep.
 /// The copy is two tables deep. Caption creation refuses any change to the owner table's cell boxes,
 /// so the first nested table's top-aligned rows (6000 each) hold the copy (about 2850 with margins)
 /// plus a caption line and gap (about 1900), and the outer row (16000) holds that table.
@@ -60,7 +62,7 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
             .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc")).collect();
         let right = cells.iter().copied().find(|cell| cell.descendants().any(|node| node.text() == Some("오른쪽"))).unwrap();
         let right_paragraph = child(child(right, "subList"), "p").range();
-        // The copy of the host paragraph holds the same table, a third as wide, with a new id.
+        // The copy of the host paragraph holds the same table, half as wide, with a new id.
         let base = host.range().start;
         let mut copy = xml[host.range()].to_owned();
         let mut copy_edits: Vec<(std::ops::Range<usize>, String)> = nested.descendants()
@@ -68,7 +70,7 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
             .filter_map(|node| node.attribute_node("width"))
             .map(|width| {
                 let range = width.range_value();
-                (range.start - base..range.end - base, (width.value().parse::<u32>().unwrap() / 3).to_string())
+                (range.start - base..range.end - base, (width.value().parse::<u32>().unwrap() / 2).to_string())
             })
             .collect();
         let id = nested.attribute_node("id").unwrap().range_value();

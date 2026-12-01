@@ -1097,15 +1097,27 @@ pub(super) mod tests {
                     assert_eq!(version(), unselected);
                 }
                 click_table_cell(&window, 0, 1, false);
-                let before = version();
+                let opened = version();
                 let old_page = page();
                 assert_eq!(old_page.merged_cells.len(), 1);
                 assert_eq!(units(old_page.merged_cells[0].bounds.height), 4800);
                 assert!(!edit_menu_enabled(hwnd, delete));
                 command(hwnd, delete);
-                command(hwnd, insert);
-                assert_eq!(version(), before);
+                assert_eq!(version(), opened, "{ext}: the occupied top row stays");
                 assert_eq!(page().table_cells, old_page.table_cells);
+                // N007: a new first row above the vertical merge crosses no span. The crossing-row
+                // insertion leaves it to the merged grid edit, which adds the row with the height
+                // of the row it displaces and moves the merge down whole. One Undo restores it.
+                command(hwnd, insert);
+                assert_eq!(version().revision, opened.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+                let above = page();
+                assert_eq!(above.merged_cells.len(), 1, "{ext}");
+                assert_eq!((above.merged_cells[0].row, above.merged_cells[0].column), (1, 0), "{ext}: the merge moved down");
+                assert_eq!(units(above.merged_cells[0].bounds.height), 4800, "{ext}: the merge keeps its rows");
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(page().table_cells, old_page.table_cells, "{ext}: undone");
+                assert_eq!(page().merged_cells, old_page.merged_cells, "{ext}: undone");
+                let before = version();
 
                 click_table_cell(&window, 1, 1, false);
                 if inserting {

@@ -436,8 +436,9 @@ fn exercise_creation(provider: bool) {
                     assert_eq!(preview.body_insertion().unwrap().1, at);
                     preview.document_version()
                 };
-                for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
-                    run_unpublished_story_creation(state, owner, kind);
+                for command in [MenuCommand::ModelCreateHeader, MenuCommand::ModelCreateFooter] {
+                    // An inherited story is refused before any provider request.
+                    menu(owner, command);
                     assert!(!state.model_session.has_request() && !state.model_session.has_review());
                     assert!(state.preview.borrow().is_current_version(version));
                 }

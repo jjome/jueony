@@ -3421,6 +3421,12 @@ fn drive_single_line_dialog_steps_with(window: &Window, steps: &[DialogStep<'_>]
     assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
 }
 
+/// G003 (NR-02): the minimum Windows runner's focus case, addressable by its checklist ID.
+#[test]
+fn g003_real_window_focus_click_keys_and_f5_restore_in_both_formats() {
+    native_nested_caret_and_f5_block_restore_in_both_formats();
+}
+
 #[test]
 fn native_nested_caret_and_f5_block_restore_in_both_formats() {
     on_test_desktop("NestedCell", |_| {

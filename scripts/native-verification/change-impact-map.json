@@ -309,6 +309,13 @@
       "description": "R15 Win32 suite for bookmark approvals, body page delete, paragraph border and linked references."
     },
 
+    "desktop-g003-minimum": {
+      "layer": "app", "kind": "script", "script": "scripts/Verify-NativeWindowsMinimum.ps1",
+      "args": "-Probe <editor-app-tests.exe> -OutputDirectory <new-dir> -MingwBinDirectory <mingw-bin>",
+      "needs": ["prepared-engine", "mingw", "desktop"],
+      "description": "G003 minimum Windows runner: page break caret, focus and F5 restore, Direct2D target loss and the blank page at two DPIs."
+    },
+
     "package-prepared-engine": {
       "layer": "package", "kind": "script", "script": "scripts/test-native-prepared-engine.ps1",
       "args": "-PreparedManifest <build/rhwp-wrap/pinned-rhwp/.jueony-prepared.json> -OutputDirectory <new-dir>",
@@ -477,13 +484,13 @@
     {
       "id": "app-window-core",
       "paths": ["apps/editor-native/src/main.rs", "apps/editor-native/src/window.rs", "apps/editor-native/src/window_tabs*.rs", "apps/editor-native/src/window_document_view.rs", "apps/editor-native/src/window_document_open.rs", "apps/editor-native/src/document_tab*.rs", "apps/editor-native/src/window_*performance_test.rs"],
-      "targets": ["app-full", "desktop-r15-default"],
+      "targets": ["app-full", "desktop-r15-default", "desktop-g003-minimum"],
       "reason": "The window procedure and tab model reach every editor command."
     },
     {
       "id": "app-input-render",
       "paths": ["apps/editor-native/src/tsf*.rs", "apps/editor-native/src/accessibility.rs", "apps/editor-native/src/pointer.rs", "apps/editor-native/src/selection*.rs", "apps/editor-native/src/text_store.rs", "apps/editor-native/src/page.rs", "apps/editor-native/src/render.rs", "apps/editor-native/src/render/**", "apps/editor-native/src/clipboard*.rs", "apps/editor-native/src/window_microsoft_ime_gate.rs", "apps/editor-native/src/window_special_input.rs", "apps/editor-native/src/symbol_dialog.rs", "apps/editor-native/src/window_private_clipboard_test.rs", "apps/editor-native/src/window_selection_read.rs", "apps/editor-native/src/window_read_focus_test.rs", "apps/editor-native/src/window_prompt_keys_test.rs", "apps/editor-native/src/window_nested_tabs_test.rs", "apps/editor-native/src/window_g019_test.rs", "apps/editor-native/src/window_pointer_drag.rs", "apps/editor-native/src/window_tsf_binding.rs"],
-      "targets": ["app-unit-editing-core", "app-unit-shell", "app-unit-body", "app-it-body"],
+      "targets": ["app-unit-editing-core", "app-unit-shell", "app-unit-body", "app-it-body", "desktop-g003-minimum"],
       "reason": "Text input, selection, clipboard and rendering."
     },
     {
@@ -629,6 +636,12 @@
       "paths": ["scripts/native-verification/Test-Installed*.ps1", "scripts/Verify-NativeInstalled*.ps1"],
       "targets": ["installed-uia-keyboard-tabs", "installed-menu-escape-focus"],
       "reason": "Installed editor GUI checks."
+    },
+    {
+      "id": "g003-runner",
+      "paths": ["scripts/Verify-NativeWindowsMinimum.ps1", "apps/editor-native/src/render/target_loss_test.rs"],
+      "targets": ["desktop-g003-minimum", "impact-map-selfcheck"],
+      "reason": "The G003 minimum Windows runner and its Direct2D blank page and target loss tests."
     },
     {
       "id": "hancom-kit",

@@ -5,18 +5,45 @@ use jueony_editor_native::model_runtime::{
         GoogleAccountError, GoogleDesktopRegistration, LeasedAccess, leased_access, stored_access, unix_now,
     },
     institutional_policy::POLICY_PATH_VARIABLE,
-    model_credentials::google_account_store::GoogleAccountStore,
+    model_credentials::google_account_store::{GoogleAccountStore, GoogleRegistrationSlot},
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError, atomic::{AtomicBool, Ordering}},
+    sync::{Mutex, PoisonError},
     thread,
 };
 
-/// One renewal at a time for this process. Other windows see `Renewing` meanwhile.
-static RENEWING: AtomicBool = AtomicBool::new(false);
-/// The outcome of a failed background renewal, reported once by the next request.
-static RENEWAL_FAILURE: Mutex<Option<GoogleAccountError>> = Mutex::new(None);
+/// Background renewal state of one stored account: its key folder and registration slot. Each
+/// account renews on its own, and a failure is reported only to requests for the account it was
+/// about, so one registration's renewal never answers for another.
+struct Renewal {
+    directory: PathBuf,
+    slot: GoogleRegistrationSlot,
+    /// One renewal at a time for this account. Other windows see `Renewing` meanwhile.
+    running: bool,
+    /// The outcome of a failed background renewal, reported once by the next request.
+    failure: Option<GoogleAccountError>,
+}
+
+/// The accounts with a renewal in flight or a failure to report. Settled entries are removed.
+static RENEWALS: Mutex<Vec<Renewal>> = Mutex::new(Vec::new());
+
+/// Runs `change` on the renewal state of one account under the lock.
+fn with_renewal<T>(directory: &Path, slot: GoogleRegistrationSlot, change: impl FnOnce(&mut Renewal) -> T) -> T {
+    let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    let index = match renewals.iter().position(|renewal| renewal.slot == slot && renewal.directory.as_path() == directory) {
+        Some(index) => index,
+        None => {
+            renewals.push(Renewal { directory: directory.to_owned(), slot, running: false, failure: None });
+            renewals.len() - 1
+        }
+    };
+    let result = change(&mut renewals[index]);
+    if !renewals[index].running && renewals[index].failure.is_none() {
+        renewals.swap_remove(index);
+    }
+    result
+}
 
 /// Account connection contacts Google's sign-in servers, which an institutional transfer
 /// policy cannot list. A configured policy therefore turns the connection off.
@@ -42,17 +69,18 @@ fn access_for(
     directory: &Path, registration: GoogleDesktopRegistration,
 ) -> Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     let store = GoogleAccountStore::open(directory)?;
+    let slot = registration.slot();
     let leased = leased_access(&store, &registration, unix_now()?);
     if !matches!(leased, Ok(LeasedAccess::RenewalNeeded)) {
         // A ready lease, a removed record or a record whose refused grant was dropped answers
         // for itself, so an earlier renewal failure is no longer news.
-        RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).take();
+        with_renewal(directory, slot, |renewal| renewal.failure = None);
     }
     match leased? {
         LeasedAccess::NotConnected => Ok(None),
         LeasedAccess::Ready(key) => Ok(Some(key)),
         LeasedAccess::RenewalNeeded => {
-            if let Some(failure) = RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            if let Some(failure) = with_renewal(directory, slot, |renewal| renewal.failure.take()) {
                 return Err(Box::new(failure));
             }
             start_renewal(directory.to_owned(), registration);
@@ -62,19 +90,56 @@ fn access_for(
 }
 
 fn start_renewal(directory: PathBuf, registration: GoogleDesktopRegistration) {
-    if RENEWING.swap(true, Ordering::AcqRel) {
+    let slot = registration.slot();
+    if with_renewal(&directory, slot, |renewal| std::mem::replace(&mut renewal.running, true)) {
         return;
     }
+    let folder = directory.clone();
     let spawned = thread::Builder::new().name("jueony-google-account-renewal".into()).spawn(move || {
-        let outcome = GoogleAccountStore::open(&directory).map_err(GoogleAccountError::from)
+        let outcome = GoogleAccountStore::open(&folder).map_err(GoogleAccountError::from)
             .and_then(|store| stored_access(&store, &registration, false, &Cancellation::default()));
-        if let Err(failure) = outcome {
-            *RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
-        }
-        RENEWING.store(false, Ordering::Release);
+        with_renewal(&folder, slot, |renewal| {
+            renewal.failure = outcome.err();
+            renewal.running = false;
+        });
     });
     if spawned.is_err() {
-        RENEWING.store(false, Ordering::Release);
+        with_renewal(&directory, slot, |renewal| renewal.running = false);
+    }
+}
+
+#[cfg(test)]
+mod n024_renewal_scope_tests {
+    use super::*;
+
+    fn slot(project: &str) -> GoogleRegistrationSlot {
+        let registration = format!(r#"{{"client_id":"100-synthetic.apps.googleusercontent.com","project":"{project}"}}"#);
+        GoogleDesktopRegistration::parse(registration.as_bytes()).unwrap().slot()
+    }
+
+    fn busy(directory: &Path, slot: GoogleRegistrationSlot) -> bool {
+        with_renewal(directory, slot, |renewal| renewal.running || renewal.failure.is_some())
+    }
+
+    #[test]
+    fn n024_renewal_state_belongs_to_one_folder_and_registration() {
+        let (first, second) = (Path::new(r"C:\synthetic-n024\first"), Path::new(r"C:\synthetic-n024\second"));
+        let (account, other) = (slot("synthetic-quota"), slot("synthetic-other-quota"));
+        assert!(account != other);
+
+        // A renewal in flight and its failure for one account answer for no other account.
+        assert!(!with_renewal(first, account, |renewal| std::mem::replace(&mut renewal.running, true)));
+        assert!(with_renewal(first, account, |renewal| std::mem::replace(&mut renewal.running, true)));
+        with_renewal(first, account, |renewal| renewal.failure = Some(GoogleAccountError::ReconsentRequired));
+        assert!(!busy(second, account), "another key folder");
+        assert!(!busy(first, other), "another registration");
+
+        // The failure is reported once to its own account, and the settled entry is removed.
+        with_renewal(first, account, |renewal| renewal.running = false);
+        assert_eq!(with_renewal(first, account, |renewal| renewal.failure.take()), Some(GoogleAccountError::ReconsentRequired));
+        assert_eq!(with_renewal(first, account, |renewal| renewal.failure.take()), None);
+        assert!(RENEWALS.lock().unwrap_or_else(PoisonError::into_inner).iter()
+            .all(|renewal| renewal.directory.as_path() != first && renewal.directory.as_path() != second));
     }
 }
 
@@ -88,7 +153,7 @@ mod n024_window_renewal_tests {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, Shutdown, TcpListener},
-        sync::{Arc, atomic::AtomicUsize, mpsc},
+        sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc},
         time::{Duration, Instant},
     };
     use zeroize::Zeroizing;
@@ -108,6 +173,11 @@ mod n024_window_renewal_tests {
 
     fn account_error(result: Result<Option<ApiKey>, Box<dyn std::error::Error>>) -> Option<GoogleAccountError> {
         result.err().and_then(|error| error.downcast_ref::<GoogleAccountError>().copied())
+    }
+
+    /// Whether a renewal of this test's account is in flight.
+    fn renewing(directory: &Path) -> bool {
+        with_renewal(directory, registration().slot(), |renewal| renewal.running)
     }
 
     fn wait_until(condition: impl Fn() -> bool, what: &str) {
@@ -181,7 +251,7 @@ mod n024_window_renewal_tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(accepted.load(Ordering::Acquire), 1);
         release.send(("200 OK", r#"{"access_token":"synthetic-renewed-access","token_type":"Bearer","expires_in":3599,"refresh_token":"synthetic-refresh-2"}"#.to_owned())).unwrap();
-        wait_until(|| !RENEWING.load(Ordering::Acquire), "the renewal to finish");
+        wait_until(|| !renewing(scratch.path()), "the renewal to finish");
         let key = access_for(scratch.path(), registration()).unwrap().expect("the renewed lease is ready");
         assert!(key.is_account_access());
         let record = store.read(slot).unwrap().unwrap();
@@ -196,13 +266,13 @@ mod n024_window_renewal_tests {
         assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::Renewing));
         wait_until(|| accepted.load(Ordering::Acquire) == 2, "the second renewal request");
         release.send(("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())).unwrap();
-        wait_until(|| !RENEWING.load(Ordering::Acquire), "the failed renewal to finish");
+        wait_until(|| !renewing(scratch.path()), "the failed renewal to finish");
         server.join().unwrap();
         for _ in 0..2 {
             assert_eq!(account_error(access_for(scratch.path(), registration())), Some(GoogleAccountError::ReconsentRequired));
-            assert!(!RENEWING.load(Ordering::Acquire), "no renewal starts for a refused grant");
+            assert!(!renewing(scratch.path()), "no renewal starts for a refused grant");
         }
-        assert!(RENEWAL_FAILURE.lock().unwrap_or_else(PoisonError::into_inner).is_none());
+        assert!(with_renewal(scratch.path(), slot, |renewal| renewal.failure.is_none()), "the failure was reported once");
         assert_ne!(store.fingerprint(slot).unwrap(), withdrawn);
         let kept = store.read(slot).unwrap().unwrap();
         assert_eq!(kept.refresh_token(), None);

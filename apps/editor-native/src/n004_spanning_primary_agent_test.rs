@@ -195,10 +195,64 @@ fn n004_agent_vertical_primary_in_a_two_page_document_keeps_the_next_page_in_bot
     }
 }
 
+/// The 3×2 merged table of `paged_fixture`, breaking by cell, with every row 40000 HWPUNIT tall
+/// and the primary's text at the top. The two merged rows (80000) cross the page body.
+/// A new table must fit in one page body, so the rows are raised in the saved HWPX.
+fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, CellParagraph) {
+    use std::io::{Cursor, Read, Write};
+    const ROW: u32 = 40000;
+    fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> roxmltree::Node<'a, 'input> {
+        node.children().find(|child| child.tag_name().name() == name).unwrap()
+    }
+    let (source, version, primary) =
+        paged_fixture(DocumentFormat::Hwpx, 3, 2, 0, Some(jueony_editor_native::TablePageBreak::Cell));
+    let seed = source.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+        let mut edits = vec![(child(table, "sz").attribute_node("height").unwrap().range_value(), (3 * ROW).to_string())];
+        for cell in table.children().filter(|node| node.tag_name().name() == "tr")
+            .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc"))
+        {
+            let rows: u32 = child(cell, "cellSpan").attribute("rowSpan").unwrap().parse().unwrap();
+            edits.push((child(cell, "cellSz").attribute_node("height").unwrap().range_value(), (rows * ROW).to_string()));
+            let address = child(cell, "cellAddr");
+            let align = child(cell, "subList").attribute_node("vertAlign");
+            if let (Some("0"), Some("0"), Some(align)) = (address.attribute("rowAddr"), address.attribute("colAddr"), align) {
+                edits.push((align.range_value(), "TOP".into()));
+            }
+        }
+        edits.sort_by_key(|(range, _)| range.start);
+        for (range, value) in edits.into_iter().rev() {
+            xml.replace_range(range, &value);
+        }
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    let tall = output.finish().unwrap().into_inner();
+    let mut editor = open();
+    let mut version = editor.open_document(&tall).unwrap();
+    if format == DocumentFormat::Hwp {
+        let bytes = editor.encode_document(version, format).unwrap();
+        version = editor.open_document(&bytes).unwrap();
+    }
+    (editor, version, primary)
+}
+
 #[test]
 fn n004_agent_vertical_primary_across_a_page_break_in_both_formats() {
     for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
-        let (mut editor, version, owner) = paged_fixture(format, 60, 40, 0, Some(jueony_editor_native::TablePageBreak::Cell));
+        let (mut editor, version, owner) = page_crossing_fixture(format);
         let layout = editor.page_layout(version, 0..2).unwrap();
         assert!(layout.total_pages >= 2, "{format:?}: the table must break across pages");
         let pieces = layout.pages.iter().filter(|page| page.merged_cells.iter()
@@ -206,7 +260,7 @@ fn n004_agent_vertical_primary_across_a_page_break_in_both_formats() {
         assert_eq!(pieces, 2, "{format:?}: the merged primary must be painted on both pages");
         let (reopened, _) = approve_and_reopen(&mut editor, version, owner, format, "앞 칸");
         assert_eq!(editor.page_layout(reopened, 0..1).unwrap().total_pages, layout.total_pages, "{format:?}");
-        assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 59, column: 1, ..owner }), Ok("끝"), "{format:?}");
+        assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 2, column: 1, ..owner }), Ok("끝"), "{format:?}");
     }
 }
 

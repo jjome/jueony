@@ -73,7 +73,7 @@ fn n007_new_document_merged_table_inserts_and_deletes_rows_and_columns_as_single
         .unwrap_or_else(|error| panic!("new document: insert row under the title: {error:?}"));
     assert_eq!(size, TableDimensions { rows: 4, columns: 3 });
     assert_eq!(inserted.revision, original.revision + 1);
-    assert_cells(&editor, inserted, table, &[(0, 0, "일정표🙂"), (1, 0, ""), (2, 0, "가"), (2, 1, "나"), (3, 2, "다")], "row");
+    assert_cells(&editor, inserted, table, &[(1, 0, ""), (2, 0, "가"), (2, 1, "나"), (3, 2, "다")], "row");
     // Storing the drawn rows belongs to the same edit, so one undo restores the new table.
     let undone = editor.undo(inserted).unwrap();
     assert_eq!(encodings(&editor, undone), before);
@@ -83,7 +83,7 @@ fn n007_new_document_merged_table_inserts_and_deletes_rows_and_columns_as_single
     let (widened, size) = editor.edit_merged_table_grid(redone, table, MergedTableEdit::InsertColumn { index: top_left.1 + 1 })
         .unwrap_or_else(|error| panic!("new document: insert column under the title: {error:?}"));
     assert_eq!(size, TableDimensions { rows: 4, columns: 4 });
-    let edited = [(0, 0, "일정표🙂"), (2, 0, "가"), (2, 1, ""), (2, 2, "나"), (3, 3, "다")];
+    let edited = [(2, 0, "가"), (2, 1, ""), (2, 2, "나"), (3, 3, "다")];
     assert_cells(&editor, widened, table, &edited, "column");
     assert_eq!(shown_grid(&editor, widened, table).0, (0, 0));
     for (format, bytes) in FORMATS.into_iter().zip(encodings(&editor, widened)) {
@@ -165,7 +165,7 @@ fn n007_saved_new_document_merged_table_takes_column_edits_after_reopening_in_bo
             .unwrap_or_else(|error| panic!("{format:?} saved new document: insert column under the title: {error:?}"));
         assert_eq!(size, TableDimensions { rows: 3, columns: 4 });
         assert_eq!(widened.revision, original.revision + 1);
-        let edited = [(0, 0, "일정표🙂"), (1, 0, "가"), (1, 1, ""), (2, 1, ""), (2, 2, "나")];
+        let edited = [(1, 0, "가"), (1, 1, ""), (2, 1, ""), (2, 2, "나")];
         assert_cells(&editor, widened, table, &edited, &format!("{format:?} widened"));
         assert_eq!(shown_grid(&editor, widened, table).0, (0, 0));
         // The same-format save reopens with the widened title and every cell.

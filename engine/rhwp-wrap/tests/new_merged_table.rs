@@ -33,17 +33,33 @@ fn encodings(document: &Document) -> [Vec<u8>; 2] {
     FORMATS.map(|format| document.encode(format).unwrap_or_else(|error| panic!("{format:?} save: {error:?}")))
 }
 
+/// Unmerged cells only. `cell_paragraph_text` does not address a merged cell.
 fn assert_texts(document: &Document, table: TableAddress, expected: &[(u16, u16, &str)], label: &str) {
     for &(row, column, text) in expected {
-        assert_eq!(document.cell_paragraph_text(cell(table, row, column)).unwrap(), text, "{label}: cell {row},{column}");
+        let found = document.cell_paragraph_text(cell(table, row, column))
+            .unwrap_or_else(|error| panic!("{label}: cell {row},{column}: {error:?}"));
+        assert_eq!(found, text, "{label}: cell {row},{column}");
     }
 }
 
-fn merged_owners(document: &Document, table: TableAddress) -> Vec<(u16, u16)> {
+/// Every merged cell the page shows for `table`, with the text drawn inside it.
+fn merged_owners(document: &Document, table: TableAddress) -> Vec<(u16, u16, String)> {
     let layout = document.layout(PageRange(0..1)).unwrap();
     assert_eq!(layout.total_pages, 1);
-    layout.pages[0].merged_cells.iter().filter(|region| region.table == table)
-        .map(|region| (region.row, region.column)).collect()
+    let page = &layout.pages[0];
+    page.merged_cells.iter().filter(|region| region.table == table).map(|region| {
+        let bounds = region.bounds;
+        let text = page.text.iter().filter(|run| {
+            let x = run.bounds.x + run.bounds.width / 2.0;
+            let y = run.bounds.y + run.bounds.height / 2.0;
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+        }).map(|run| run.text.as_str()).collect();
+        (region.row, region.column, text)
+    }).collect()
+}
+
+fn title() -> Vec<(u16, u16, String)> {
+    vec![(0, 0, "일정표🙂".to_owned())]
 }
 
 #[test]
@@ -72,16 +88,16 @@ fn n007_new_document_merged_table_takes_row_and_column_edits_in_one_step() {
     assert_eq!(document.edit_span_grid(table, SpanGridEdit::InsertColumn { index: 1 })
         .unwrap_or_else(|error| panic!("insert column 1 under the title: {error:?}")), (4, 4));
     let edited = [
-        (0, 0, "일정표🙂"), (1, 0, "가"), (1, 1, ""), (1, 2, "나"), (1, 3, ""),
+        (1, 0, "가"), (1, 1, ""), (1, 2, "나"), (1, 3, ""),
         (2, 0, ""), (2, 1, ""), (2, 2, ""), (2, 3, ""), (3, 0, ""), (3, 1, ""), (3, 3, "다"),
     ];
     assert_texts(&document, table, &edited, "edited");
-    assert_eq!(merged_owners(&document, table), [(0, 0)]);
+    assert_eq!(merged_owners(&document, table), title());
     for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
         let reopened = open_document(&bytes).unwrap_or_else(|error| panic!("{format:?} reopen: {error:?}"));
         let table = reopened.tables_in_paragraph(HOST).unwrap()[0];
         assert_texts(&reopened, table, &edited, &format!("{format:?} reopened"));
-        assert_eq!(merged_owners(&reopened, table), [(0, 0)], "{format:?}");
+        assert_eq!(merged_owners(&reopened, table), title(), "{format:?}");
     }
 
     // The blank column and row come out again, and the table is drawn as it was made.
@@ -101,10 +117,10 @@ fn n007_saved_new_table_takes_merged_row_edits_after_reopening_in_both_formats()
         let page = reopened.layout(PageRange(0..1)).unwrap();
         assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::InsertRow { index: 1 })
             .unwrap_or_else(|error| panic!("{format:?} insert row 1 under the title: {error:?}")), (4, 3));
-        assert_texts(&reopened, table, &[(0, 0, "일정표🙂"), (1, 0, ""), (2, 0, "가"), (3, 1, "나")], &format!("{format:?}"));
+        assert_texts(&reopened, table, &[(1, 0, ""), (2, 0, "가"), (3, 1, "나")], &format!("{format:?}"));
         let saved = open_document(&reopened.encode(format).unwrap()).unwrap();
-        assert_texts(&saved, table, &[(0, 0, "일정표🙂"), (1, 0, ""), (2, 0, "가"), (3, 1, "나")], &format!("{format:?} saved"));
-        assert_eq!(merged_owners(&saved, table), [(0, 0)], "{format:?}");
+        assert_texts(&saved, table, &[(1, 0, ""), (2, 0, "가"), (3, 1, "나")], &format!("{format:?} saved"));
+        assert_eq!(merged_owners(&saved, table), title(), "{format:?}");
         assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::DeleteRow { row: 1, empty_only: true }), Ok((3, 3)), "{format:?}");
         assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, page.pages, "{format:?}");
         // The HWPX save of a new document is a converted package. Its column edit is proved by
@@ -112,8 +128,8 @@ fn n007_saved_new_table_takes_merged_row_edits_after_reopening_in_both_formats()
         assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::InsertColumn { index: 1 })
             .unwrap_or_else(|error| panic!("{format:?} insert column 1: {error:?}")), (3, 4));
         let widened = open_document(&reopened.encode(format).unwrap()).unwrap();
-        assert_texts(&widened, table, &[(0, 0, "일정표🙂"), (1, 0, "가"), (1, 1, ""), (2, 2, "나")], &format!("{format:?} widened"));
-        assert_eq!(merged_owners(&widened, table), [(0, 0)], "{format:?}");
+        assert_texts(&widened, table, &[(1, 0, "가"), (1, 1, ""), (2, 2, "나")], &format!("{format:?} widened"));
+        assert_eq!(merged_owners(&widened, table), title(), "{format:?}");
         assert_eq!(reopened.edit_span_grid(table, SpanGridEdit::DeleteColumn { column: 1, empty_only: true }), Ok((3, 3)), "{format:?}");
         assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, page.pages, "{format:?}");
     }

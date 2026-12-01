@@ -65,6 +65,13 @@ fn plain_cell(cell: &Cell) -> bool {
 /// Reads the track sizes of a complete rectangular tiling of plain cells.
 /// `None` means that a size is ambiguous or that the table is outside this contract.
 pub(in crate::rhwp) fn grid_tracks(table: &Table, require_span: bool) -> Option<GridTracks> {
+    stored_tracks(table, require_span, true)
+}
+
+/// The tracks every stored cell agrees on. With `exact_height`, the rows must also add up to
+/// the table height. Without it, the table height may hold more than the rows, as a table made
+/// by the editor does.
+fn stored_tracks(table: &Table, require_span: bool, exact_height: bool) -> Option<GridTracks> {
     let (rows, columns) = (usize::from(table.row_count), usize::from(table.col_count));
     let headings = repeated_headings(table)?;
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLUMNS).contains(&columns)
@@ -97,7 +104,8 @@ pub(in crate::rhwp) fn grid_tracks(table: &Table, require_span: bool) -> Option<
     let limit = i32::MAX as u64;
     if widths.contains(&0) || heights.contains(&0)
         || track_sum(&widths) != u64::from(table.common.width) || track_sum(&widths) > limit
-        || track_sum(&heights) != u64::from(table.common.height) || track_sum(&heights) * 2 > limit
+        || (exact_height && track_sum(&heights) != u64::from(table.common.height))
+        || track_sum(&heights) * 2 > limit
     {
         return None;
     }
@@ -171,12 +179,12 @@ const RAW_HEIGHT: std::ops::Range<usize> = 16..20;
 /// It is drawn on a clear grid, but its stored rows do not say which. The returned copy stores
 /// every drawn row height in its cells and their exact sum as the table height.
 /// `None` when the stored rows are already the drawn rows, when the table has no merged cell,
-/// or when the drawn rows are not one clear grid.
+/// or when the drawn rows are not one clear grid. Stored cells that disagree about a row are
+/// ambiguous, and a table without extra frame height is not such a table; both stay refused.
 pub(in crate::rhwp) fn settled_rows(core: &DocumentCore, address: TableAddress) -> Option<Table> {
     let table = body_table(core, address)?;
-    if core.page_count() != 1
-        || grid_tracks(table, true).is_some_and(|tracks| rendered_grid_frame(core, address, table, &tracks).is_ok())
-    {
+    let stored = stored_tracks(table, true, false)?;
+    if core.page_count() != 1 || u64::from(table.common.height) <= track_sum(&stored.heights) {
         return None;
     }
     let (_, bands) = title_bands(core, address, table).ok()?;

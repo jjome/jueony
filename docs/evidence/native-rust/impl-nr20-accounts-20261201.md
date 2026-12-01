@@ -177,3 +177,27 @@ N037 모델별 평가와 비교
 - 실행 명령(합본 체크아웃): `cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored n024_google_account_menu_connects_cancels_restarts_and_disconnects`
 
 상태는 그대로다. N024는 구현 완료이고 합본 빌드·시험과 실계정 검증이 남았다. 이 시험이 통과하면 메뉴 흐름의 연결·취소·거부·재실행·해제를 외부 요청 없이 확인한 것이 된다. 실제 Google 동의 화면, Google TLS 교환, 실제 철회는 여전히 실계정 절차로 확인해야 한다. N025~N028과 N037은 하네스 준비, 외부 환경 필요다.
+
+## 3차: R09·G131 이름 붙은 시험과 N024~N028 남은 범위
+
+통합 브랜치 `7b9ea39ba`를 합친 뒤 작성했다. 빌드·시험은 실행하지 않았고 구문 검사만 통과했다. 기존 시험 이름은 바꾸지 않았다.
+
+R09 (`6e8dd8c92`). 기본 실행: `model_runtime::provider_boundary_tests::{r09_chat_settings_restore_each_provider_adapter_and_bind_consent_to_it, r09_each_provider_key_lives_in_its_own_dpapi_slot, r09_transport_refuses_a_selection_for_another_provider_before_opening_winhttp}`. 루프백(`--features model-loopback-tests -- --ignored`): `model_runtime::tests::provider_boundary_wire_tests::{r09_each_provider_adapter_sends_its_slot_key_and_reads_its_own_reply, r09_adapters_refuse_another_providers_selection_and_misplaced_account_tokens}`. 업무 채팅 설정 복원, 제공자별 DPAPI 슬롯(호환 어댑터 슬롯 없음, 계정 토큰 거절), 승인 범위, 다른 제공자 선택·잘못 놓인 계정 토큰의 무연결 거절, 네 제공자와 호환 어댑터의 루프백 요청·응답을 본다.
+
+G131 (`3a749d3d1`). 기본 실행: `model_runtime::provider_boundary_tests::{g131_only_hcx005_is_tool_capable_and_every_route_is_fixed, g131_institution_policy_admits_only_the_reviewed_tool_model_and_route}`. 루프백: `model_runtime::tests::provider_boundary_wire_tests::{g131_tool_request_uses_the_slot_key_on_the_approved_route_only, g131_tool_requests_never_reach_another_origin_or_an_unapproved_model}`. 도구 지원 모델, 고정 목적지와 모델 이름 주입 거절, 기관 정책의 도구 모델·주소·자료 유형·승인 판정, DPAPI 키로 승인 경로 도구 호출, 네 제공자 도구 경로의 307·308 미추종, 다른 모델 승인·미지원 HCX 모델의 무연결 거절을 본다. 루프백 요청 기록에 `x-goog-user-project`를 담는 필드를 하나 추가했다.
+
+N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
+
+- N025~N028 하네스를 루프백에서 확인하는 `model_runtime::tests::live_harness_wire_tests::{n025_openai_harness_records_request_ids_and_classifies_failures_locally, n026_claude_…, n027_gemini_…, n028_hyperclova_…, n028_hyperclova_refusals_inside_a_successful_reply_keep_their_own_class, n028_managed_route_answers_only_inside_the_policy_and_cancels_while_waiting}`. 요청 ID·응답 ID 기록, 401·403·404·429·503과 닫힌 포트(망 차단)의 분류, 제품 요청에서 기록이 꺼져 있음, 정책 경로 응답·정책 밖 모델 거절·대기 중 취소를 본다.
+- HyperCLOVA X가 HTTP 200 안에 보내는 상태 코드를 `ResponseObservation::provider_code`로 남기고 `live_diagnostics::classify_observed`로 401xx 인증, 403xx 권한, 40080·40082·40084 모델 없음, 429xx 할당량, 5xxxx 장애로 나눈다. 공급자가 응답한 뒤의 모델·요청 거절은 로컬 입력 오류로 보지 않는다. 실계정 하네스와 N037 실행이 이 함수를 쓰고 증거 행에 `provider_code`를 남긴다. 기존 `classify_failure`는 그대로다.
+- N024 창 쪽 갱신: `model_job::google_account::n024_window_renewal_tests::n024_window_renewal_runs_once_off_thread_and_reports_a_failure_once`(bin, `native-isolated-desktop-tests`와 `model-loopback-tests`, `--ignored`). 창 호출이 바로 돌아오고 갱신은 하나만 돌며, 갱신 결과 저장과 거절된 권한의 1회 보고를 본다. 이를 위해 `saved_access`에서 등록을 받는 `access_for`를 분리했다(호출부 변경 없음).
+
+실계정·기관망이 있어야만 확인할 수 있는 것.
+
+| ID | 실계정·기관망이 필요한 것 | 로컬로 더 할 수 있는 것 |
+| --- | --- | --- |
+| N024 | 실제 Google 동의 화면, Google TLS 토큰 교환과 갱신, 실제 철회와 계정 접근 목록에서 앱 제거, 등록 프로젝트의 Gemini 권한·할당량 헤더 수용 | 없음. 메뉴 흐름·저장·갱신·철회 순서는 격리 데스크톱과 루프백 시험으로 다룬다. |
+| N025 | 실제 OpenAI 키·모델의 응답, 실제 요청 ID 헤더 이름, 실제 오류 코드(잘못된 키·없는 모델) | 없음 |
+| N026 | 실제 Claude 키·모델의 응답과 `request-id`, 실제 오류 코드 | 없음 |
+| N027 | 실제 Gemini 키 또는 연결 계정의 응답, 실제 `responseId`와 요청 ID 헤더 유무, 잘못된 키의 실제 상태(400 여부) | 없음 |
+| N028 | 기관망에서 승인 주소 호출, 기관 키의 권한 오류가 HTTP 403인지 200 안의 코드인지, 다른 공급자 주소 차단, 실제 요청 ID 헤더 이름 | 기관이 `clovastudio.stream.ntruss.com`이 아닌 승인 주소를 쓰면 어댑터 주소를 설정으로 받는 변경이 필요하다. 저장소에 기관 주소가 없어 실제 주소를 받기 전에는 구현하지 않았다. |

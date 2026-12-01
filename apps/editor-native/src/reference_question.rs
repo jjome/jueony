@@ -164,6 +164,26 @@ fn table_row(location: DocumentSourceLocation) -> Option<Row> {
     Some((cell.table.anchor.section, cell.table.anchor.index, cell.table.control, cell.row))
 }
 
+/// Whether a question asks for an earlier edition.
+fn historical(question: &str) -> bool {
+    terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"))
+}
+
+/// N036: the blocks of one attached document that passage ranking may cite for `question`. As in
+/// [`ReferenceIndex::find_question`], labelled edition lines among its first body blocks are
+/// metadata rather than passages, and a known superseded edition offers nothing unless the
+/// question asks for an earlier one. Blank blocks are not passages.
+pub(super) fn rankable_blocks(blocks: &[TextBlock], question: &str) -> Vec<usize> {
+    let mut edition = Edition::default();
+    let metadata: Vec<bool> = blocks.iter().enumerate()
+        .map(|(i, block)| i < 16 && table_row(block.location).is_none() && edition.read(&block.text))
+        .collect();
+    if edition.superseded && !historical(question) {
+        return Vec::new();
+    }
+    (0..blocks.len()).filter(|&i| !metadata[i] && !blocks[i].text.trim().is_empty()).collect()
+}
+
 fn excerpt(text: &str, query: &[String]) -> Range<usize> {
     if text.len() <= MAX_EXCERPT_BYTES {
         return 0..text.len();
@@ -189,7 +209,7 @@ impl ReferenceIndex {
         let rates = terms(question).filter_map(|(word, _)| rate_unit(word)).fold(0, |bits, unit| {
             query.iter().position(|term| term == unit).map_or(bits, |i| bits | 1 << i)
         });
-        let historical = terms(question).any(|(word, _)| matches!(word, "이전" | "구본" | "초안" | "종전"));
+        let historical = historical(question);
         let mut selected_ids = HashSet::new();
         let mut docs = Vec::new();
         let mut frequency = vec![0u32; query.len()];

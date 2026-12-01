@@ -1013,6 +1013,19 @@ impl OpenAiResponses {
             "Propose applying the locally specified paper setup to the section range at slot 0.")
     }
 
+    /// G057: the master text and its position stay local; only this prompt and slot 0 are sent.
+    pub const MASTER_POSITION_PROMPT: &str = "로컬 슬롯의 바탕쪽 가로 위치 적용을 제안하세요.";
+
+    pub fn generate_master_position(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::MASTER_POSITION_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_master_position",
+            "Propose moving the locally specified one-line master text to the position at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

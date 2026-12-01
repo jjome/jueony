@@ -95,3 +95,9 @@ fn g056_agent_section_range_paper_contract_sends_only_the_fixed_prompt_and_slot(
     check_contract(OpenAiResponses::SECTION_PAPER_RANGE_PROMPT, "set_section_paper_range",
         OpenAiResponses::generate_section_paper_range);
 }
+
+#[test]
+fn g057_agent_master_position_contract_sends_only_the_fixed_prompt_and_slot() {
+    check_contract(OpenAiResponses::MASTER_POSITION_PROMPT, "set_section_master_position",
+        OpenAiResponses::generate_master_position);
+}

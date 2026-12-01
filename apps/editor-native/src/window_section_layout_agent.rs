@@ -69,6 +69,18 @@ impl WindowState {
                     .map_err(|error| error.to_string())? else { return Ok(None) };
                 SectionLayoutChange::PaperRange(sections, setup)
             }
+            SectionLayoutKind::MasterPosition => {
+                let (_, current) = self.preview.borrow().current_master_position()
+                    .map_err(|_| "현재 구역에 편집 가능한 한 줄 바탕쪽 문구를 먼저 만드세요.".to_owned())?;
+                let Some(value) = crate::story_dialog::edit_single_line(
+                    hwnd, &format!("AI {section}구역 바탕쪽 위치"),
+                    "가로 위치 (HWPUNIT 정수) · 바탕쪽 문구와 위치는 로컬에 유지됩니다.",
+                    &current.0.to_string(),
+                ).map_err(|error| error.to_string())? else { return Ok(None) };
+                let position = value.trim().parse::<u32>()
+                    .map_err(|_| "가로 위치를 0 이상의 정수로 입력하세요.".to_owned())?;
+                SectionLayoutChange::MasterPosition(jueony_editor_native::PageLength(position))
+            }
         };
         let preview = self.preview.borrow();
         if self.active_document_tab() != tab

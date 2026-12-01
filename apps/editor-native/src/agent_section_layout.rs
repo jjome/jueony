@@ -9,7 +9,7 @@ use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use jueony_editor_native::{
     BackgroundParity, DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, PageBorderInclusion,
-    PageBorderPages, PageGradient, PageOrientation, SectionPageBorderPolicy, SectionPageSetup,
+    PageBorderPages, PageGradient, PageLength, PageOrientation, SectionPageBorderPolicy, SectionPageSetup,
     view_preferences::DocumentContentFingerprint,
 };
 
@@ -26,6 +26,9 @@ pub(crate) enum SectionLayoutKind {
     Gradient,
     /// G056: the paper, orientation and margins of a section range, the current section or all.
     PaperRange,
+    /// G057: the horizontal position of the section's basic one-line master text. The text
+    /// itself goes through the existing one-line master menu (A045).
+    MasterPosition,
 }
 
 /// The exact change the user chose locally. It is never sent to the model.
@@ -36,6 +39,7 @@ pub(crate) enum SectionLayoutChange {
     Gradient(Option<BackgroundParity>, PageGradient),
     /// Zero-based sections in document order.
     PaperRange(Range<usize>, SectionPageSetup),
+    MasterPosition(PageLength),
 }
 
 /// What a change reads back from a document.
@@ -45,6 +49,7 @@ enum SectionLayoutState {
     Gradient(Option<PageGradient>),
     /// One setup per section of the range.
     PaperRange(Vec<SectionPageSetup>),
+    MasterPosition(PageLength),
 }
 
 impl SectionLayoutChange {
@@ -53,6 +58,7 @@ impl SectionLayoutChange {
             Self::PageBorder(_) => SectionLayoutKind::PageBorder,
             Self::Gradient(..) => SectionLayoutKind::Gradient,
             Self::PaperRange(..) => SectionLayoutKind::PaperRange,
+            Self::MasterPosition(_) => SectionLayoutKind::MasterPosition,
         }
     }
 
@@ -64,6 +70,7 @@ impl SectionLayoutChange {
             Self::PaperRange(range, _) => SectionLayoutState::PaperRange(
                 range.clone().map(|index| editor.section_page_setup(version, index)).collect::<Result<_, _>>()?,
             ),
+            Self::MasterPosition(_) => SectionLayoutState::MasterPosition(editor.section_master_position(version, section)?),
         })
     }
 
@@ -72,6 +79,7 @@ impl SectionLayoutChange {
             Self::PageBorder(policy) => SectionLayoutState::PageBorder(*policy),
             Self::Gradient(_, gradient) => SectionLayoutState::Gradient(Some(*gradient)),
             Self::PaperRange(range, setup) => SectionLayoutState::PaperRange(vec![*setup; range.len()]),
+            Self::MasterPosition(position) => SectionLayoutState::MasterPosition(*position),
         }
     }
 
@@ -81,6 +89,7 @@ impl SectionLayoutChange {
             Self::PageBorder(policy) => editor.set_section_page_border_policy(version, section, *policy),
             Self::Gradient(parity, gradient) => editor.set_section_page_gradient(version, section, *parity, *gradient),
             Self::PaperRange(range, setup) => editor.set_section_range_page_setup(version, range.clone(), *setup),
+            Self::MasterPosition(position) => editor.set_section_master_position(version, section, *position),
         }
     }
 
@@ -156,6 +165,7 @@ impl SectionLayoutReview {
             SectionLayoutKind::PageBorder => OpenAiResponses::SECTION_PAGE_BORDER_PROMPT,
             SectionLayoutKind::Gradient => OpenAiResponses::SECTION_GRADIENT_PROMPT,
             SectionLayoutKind::PaperRange => OpenAiResponses::SECTION_PAPER_RANGE_PROMPT,
+            SectionLayoutKind::MasterPosition => OpenAiResponses::MASTER_POSITION_PROMPT,
         }
     }
 
@@ -178,6 +188,7 @@ impl SectionLayoutReview {
         use crate::review_structure::StructureKind;
         match self.kind() {
             SectionLayoutKind::PageBorder | SectionLayoutKind::Gradient | SectionLayoutKind::PaperRange => StructureKind::Section,
+            SectionLayoutKind::MasterPosition => StructureKind::MasterPage,
         }
     }
 
@@ -266,6 +277,9 @@ fn fields(state: &SectionLayoutState, change: &SectionLayoutChange, active: usiz
                 |gradient| format!("{} → {} · {}도", color(gradient.start), color(gradient.end), gradient.angle));
             vec![(head(active), named(active, "두 색 그러데이션"), format!("{} {value}", change.scope()))]
         }
+        SectionLayoutState::MasterPosition(position) => vec![(
+            head(active), named(active, "바탕쪽 가로 위치"), format!("바탕쪽 가로 위치 {} HWPUNIT", position.0),
+        )],
         SectionLayoutState::PaperRange(setups) => {
             let sections = match change {
                 SectionLayoutChange::PaperRange(range, _) => range.clone(),
@@ -542,5 +556,27 @@ mod tests {
             assert!(pages.pages[0].size.width > pages.pages[0].size.height);
             assert_eq!(reader.page_layout(reopened, 2..3), source.page_layout(original, 2..3));
         });
+    }
+
+    #[test]
+    fn g057_agent_master_position_runs_through_an_injected_port_and_applies_once_in_both_formats() {
+        const LINE: &str = "바탕쪽 문구";
+        fn fixture(author: &mut Jueony) -> DocumentVersion {
+            let blank = author.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph, byte: 0 };
+            let text = author.paste_body(blank, at, at, "첫째이웃").unwrap().version;
+            let split = author.insert_section_break(text, TextPosition { paragraph, byte: "첫째".len() }).unwrap().version;
+            author.set_section_master_line(split, 0, Some(LINE)).unwrap()
+        }
+        exercise("g057", fixture, "set_section_master_position", |_, _| SectionLayoutChange::MasterPosition(PageLength(2600)),
+            |reader, reopened, source, original| {
+                assert_eq!(reader.section_master_line(reopened, 0), Ok(Some(LINE.to_owned())), "the text is kept");
+                assert_eq!(reader.section_master_line(reopened, 1), source.section_master_line(original, 1));
+                let drawn_at = |editor: &Jueony, version| editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                    .find(|run| run.text == LINE).map(|run| run.bounds.x).expect("the master line is drawn");
+                assert!(drawn_at(reader, reopened) > drawn_at(source, original));
+                assert_eq!(reader.page_layout(reopened, 1..2), source.page_layout(original, 1..2));
+            });
     }
 }

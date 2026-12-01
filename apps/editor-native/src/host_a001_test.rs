@@ -1,0 +1,33 @@
+//! A001: a failed new document preparation registers no document session in the host.
+
+use super::*;
+use crate::model::{PageLength, SectionPageSetup};
+
+#[test]
+fn a001_failed_new_document_preparation_registers_no_host_session() {
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut host = Host::open();
+        let kept = host.create_document().unwrap();
+        assert_eq!(host.documents.len(), 1);
+        let a4 = host.section_page_setup(kept, 0).unwrap();
+        let before = host.encode(kept, format).unwrap();
+        let narrow = SectionPageSetup { paper_width: PageLength(1), ..a4 };
+        for (paper, fonts) in [(Some(narrow), None), (None, Some([u16::MAX; 7])), (Some(narrow), Some([u16::MAX; 7]))] {
+            assert_eq!(host.create_document_with_defaults(paper, fonts), Err(DocumentError::InvalidRange));
+            assert_eq!(host.documents.len(), 1, "{format:?}");
+            assert!(host.files.is_empty());
+        }
+        assert_eq!(host.encode(kept, format).unwrap(), before);
+
+        let next = host.create_document_with_defaults(Some(a4), None).unwrap();
+        assert_eq!(host.documents.len(), 2);
+        assert_ne!(next.document, kept.document);
+        assert_eq!(next.revision, 0);
+        let reopened = host.open_document(&host.encode(next, format).unwrap()).unwrap();
+        assert_eq!(host.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "");
+        assert_eq!(host.section_page_setup(reopened, 0).unwrap(), a4);
+        assert_eq!(host.documents.len(), 3);
+        host.close_document(reopened).unwrap();
+        assert_eq!(host.documents.len(), 2);
+    }
+}

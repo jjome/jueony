@@ -624,6 +624,215 @@ fn r11_macro_definition_forms_move_after_keeping_a_copy_of_the_definition_file()
     }
 }
 
+/// A registered practice letter with saved agency facts in a fresh workspace.
+fn registered_letter(scratch: &Path, extension: &str) -> (BusinessTemplate, std::path::PathBuf, Vec<u8>) {
+    let profile = scratch.join("templates");
+    fs::create_dir(&profile).unwrap();
+    let workspace = new_workspace(scratch, "합성 업무");
+    let source = scratch.join(format!("letter.{extension}"));
+    save_synthetic_official_letter(source.clone()).unwrap();
+    let original = fs::read(&source).unwrap();
+    let store = BusinessTemplateStore::open(&profile).unwrap();
+    let registered = store.register(workspace, &label("연습 공문"), &InspectedForm::open(source.clone()).unwrap()).unwrap();
+    (store.save_defaults(&registered, &agency_facts()).unwrap(), source, original)
+}
+
+#[test]
+fn n040_approval_block_table_form_fills_and_saves_in_both_formats() {
+    use crate::{CellParagraph, CellTextRange, ReplaceCellText};
+    const TITLE: &str = "결재 문서: {{제목}}";
+    let approval = [("기안", "{{기안자}}"), ("검토", "{{검토자}}"), ("결재", "{{결재권자}}")];
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("templates");
+        fs::create_dir(&profile).unwrap();
+        let workspace = new_workspace(scratch.path(), "합성 업무");
+        // A practice approval block: a title line and a 2×3 table with role names over signer fields.
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let titled = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: TITLE,
+        }).unwrap();
+        let mut version = editor.insert_table(titled, TextPosition { paragraph: body, byte: TITLE.len() }, 2, 3).unwrap();
+        let table = [0, 1].into_iter()
+            .find_map(|index| editor.tables(version, Paragraph { section: 0, index }).ok()?.first().copied())
+            .unwrap();
+        for (column, (role, field)) in approval.iter().enumerate() {
+            for (row, text) in [(0, *role), (1, *field)] {
+                let paragraph = CellParagraph { table, row, column: column as u16, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap().version;
+            }
+        }
+        let source = scratch.path().join(format!("approval.{extension}"));
+        editor.save_new_file(version, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+
+        let store = BusinessTemplateStore::open(&profile).unwrap();
+        let inspected = InspectedForm::open(source.clone()).unwrap();
+        assert_eq!(inspected.fields().iter().map(TemplateField::name).collect::<Vec<_>>(), ["검토자", "결재권자", "기안자", "제목"]);
+        let template = store.register(workspace, &label("결재 양식"), &inspected).unwrap();
+        let signers = BTreeMap::from([
+            ("검토자".to_owned(), "합성 팀장".to_owned()), ("결재권자".to_owned(), "합성 부서장".to_owned()),
+        ]);
+        let template = store.save_defaults(&template, &signers).unwrap();
+
+        let form = template.open_form().unwrap();
+        let lines = template.fill_lines(&form);
+        assert!(lines.contains("검토자=합성 팀장") && lines.contains("결재권자=합성 부서장") && lines.contains("기안자="));
+        let mut values = signers.clone();
+        values.insert("기안자".to_owned(), "담당자 갑".to_owned());
+        values.insert("제목".to_owned(), "연습 결재".to_owned());
+        let review = form.preview(&values).unwrap();
+        let (before, after) = review.text();
+        let sheet = TemplateReviewSheet::build(&template, format, &values, before, after);
+        assert!(sheet.blocking().is_empty(), "{:?}", sheet.blocking());
+        for expected in ["결재 문서: 연습 결재", "표 1행 1열 · 기안", "표 2행 1열 · 담당자 갑", "표 2행 2열 · 합성 팀장", "표 2행 3열 · 합성 부서장"] {
+            assert!(after.contains(expected), "{expected} in {after}");
+        }
+        assert!(sheet.rows().iter().any(|row| row.name == "결재권자" && row.source == TemplateFieldSource::SavedDefault));
+
+        let target = scratch.path().join(format!("approved.{extension}"));
+        assert_eq!(review.approve().save_new_file(target.clone()).unwrap().format, format);
+        let mut reader = crate::open();
+        let saved = reader.open_file(target).unwrap();
+        assert_eq!(reader.paragraph(saved, body).unwrap(), "결재 문서: 연습 결재");
+        assert_eq!(reader.tables(saved, table.anchor).unwrap(), [table]);
+        for (column, (role, signer)) in [("기안", "담당자 갑"), ("검토", "합성 팀장"), ("결재", "합성 부서장")].into_iter().enumerate() {
+            let cell = |row| CellParagraph { table, row, column: column as u16, paragraph: 0 };
+            assert_eq!(reader.cell_paragraph(saved, cell(0)).unwrap(), role);
+            assert_eq!(reader.cell_paragraph(saved, cell(1)).unwrap(), signer);
+        }
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+}
+
+#[test]
+fn n040_narrative_suggestion_request_carries_only_blank_names_and_the_memo() {
+    use crate::business_form::BodyFormSuggestions;
+    const MEMO: &str = "합성 메모: 검토 자료 준비 완료";
+    const SUGGESTION: &str = "준비한 합성 자료를 검토해 주시기 바랍니다.";
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let (template, source, original) = registered_letter(scratch.path(), extension);
+        let form = template.open_form().unwrap();
+        let lines = |values: &BTreeMap<String, String>| {
+            values.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("\r\n")
+        };
+        let mut manual = letter_values();
+        manual.insert("요청 내용".to_owned(), String::new());
+        // A filled narrative field, or a blank plain field, is not a suggestion request.
+        assert!(form.parse_suggestion_input(&lines(&letter_values())).is_err());
+        let mut blank_plain = manual.clone();
+        blank_plain.insert("제목".to_owned(), String::new());
+        assert!(form.parse_suggestion_input(&lines(&blank_plain)).is_err());
+
+        let input = form.parse_suggestion_input(&lines(&manual)).unwrap();
+        assert_eq!(input.names(), ["요청 내용"]);
+        for memo in ["", "  ", "줄\n바꿈", &"메".repeat(801)] {
+            assert!(input.prompt(memo).is_err(), "{memo:?}");
+        }
+        let prompt = input.prompt(MEMO).unwrap();
+        let (_, payload) = prompt.split_once("\n\n").unwrap();
+        let sent: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(sent, json!({"names": ["요청 내용"], "memo": MEMO}));
+        // No manual value, agency fact or form text leaves the computer.
+        for kept in manual.values().filter(|value| !value.is_empty()).map(String::as_str)
+            .chain(["{{", "발신:", SYNTHETIC_FORM_NOTICE, "연습 공문"])
+        {
+            assert!(!prompt.contains(kept), "{kept} must stay local");
+        }
+
+        let names = input.names().to_vec();
+        let reply = |fields: serde_json::Value| json!({"fields": fields}).to_string();
+        for rejected in [
+            reply(json!([])),
+            reply(json!([{"name": "요청 내용", "value": SUGGESTION}, {"name": "요청 내용", "value": "둘째"}])),
+            reply(json!([{"name": "제목", "value": "덮어쓰기"}])),
+            reply(json!([{"name": "요청 내용", "value": format!(" {SUGGESTION}")}])),
+            reply(json!([{"name": "요청 내용", "value": "{{요청 내용}}"}])),
+            reply(json!([{"name": "요청 내용", "value": "숨은\u{202e}문자"}])),
+            json!({"fields": [{"name": "요청 내용", "value": SUGGESTION}], "extra": true}).to_string(),
+        ] {
+            assert!(BodyFormSuggestions::parse(&names, &rejected).is_err(), "{rejected}");
+        }
+        let suggestions = BodyFormSuggestions::parse(&names, &reply(json!([{"name": "요청 내용", "value": SUGGESTION}]))).unwrap();
+        let merged = input.merge(suggestions).unwrap();
+        let mut expected_values = letter_values();
+        expected_values.insert("요청 내용".to_owned(), SUGGESTION.to_owned());
+        assert_eq!(merged, expected_values);
+
+        let review = form.preview(&merged).unwrap();
+        let mut expected = FILLED_LETTER.map(str::to_owned);
+        expected[4] = SUGGESTION.to_owned();
+        assert_eq!(review.text().1, expected.join("\r\n"));
+        let target = scratch.path().join(format!("suggested.{extension}"));
+        assert_eq!(review.approve().save_new_file(target.clone()).unwrap().format, format);
+        let mut reader = crate::open();
+        let saved = reader.open_file(target).unwrap();
+        assert_eq!(reader.paragraph(saved, Paragraph { section: 0, index: 4 }).unwrap(), SUGGESTION);
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+}
+
+#[test]
+fn n040_filled_form_and_attachments_travel_in_a_verified_review_bundle_and_archive() {
+    use crate::business_review_bundle::{BusinessReviewDocument, ReviewArchiveOutcome, VerifiedBusinessReviewBundle};
+    const MEMO: &str = "합성 검토 메모";
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let (template, source, original) = registered_letter(scratch.path(), extension);
+        let filled = scratch.path().join(format!("filled.{extension}"));
+        template.open_form().unwrap().preview(&letter_values()).unwrap().approve().save_new_file(filled.clone()).unwrap();
+        let filled_bytes = fs::read(&filled).unwrap();
+        let note = scratch.path().join("검토 의견.txt");
+        fs::write(&note, "합성 의견").unwrap();
+
+        let mut editor = crate::open();
+        let opened = editor.open_file(filled.clone()).unwrap();
+        let verified = editor.verified_view_source(opened).unwrap();
+        let document = BusinessReviewDocument::capture(&verified).unwrap();
+        let attachments = document.capture_attachments(vec![source.clone(), note.clone()]).unwrap();
+        let bundle = document.review(attachments, MEMO).unwrap();
+        assert_eq!(bundle.attachment_paths().count(), 2);
+        let zip = scratch.path().join("review.zip");
+        bundle.approve().save_new_zip(&zip).unwrap();
+        let zip_bytes = fs::read(&zip).unwrap();
+
+        let opened_bundle = || VerifiedBusinessReviewBundle::open(zip.clone()).unwrap();
+        let listed = opened_bundle();
+        assert_eq!(listed.memo(), MEMO);
+        assert_eq!(listed.document_name(), format!("filled.{extension}"));
+        assert_eq!(listed.attachment_names().collect::<Vec<_>>(), [format!("letter.{extension}").as_str(), "검토 의견.txt"]);
+        assert_eq!(listed.attachment_documents().map(|(index, _)| index).collect::<Vec<_>>(), [0]);
+        let read_rows = |bytes: &[u8], opened_format: DocumentFormat, rows: usize| {
+            assert_eq!(opened_format, format);
+            let mut reader = crate::open();
+            let version = reader.open_document(bytes).unwrap();
+            (0..rows).map(|index| reader.paragraph(version, Paragraph { section: 0, index }).unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(listed.open_body(|bytes, opened_format| read_rows(bytes, opened_format, 9)).unwrap(), FILLED_LETTER);
+        let attachment = opened_bundle().open_attachment(0, |bytes, opened_format| read_rows(bytes, opened_format, 9)).unwrap();
+        assert_eq!(attachment, SYNTHETIC_OFFICIAL_LETTER_ROWS);
+        assert!(opened_bundle().open_attachment(1, |_, _| ()).is_err());
+
+        // Archiving stores the exact bundle once under its digest and recognises the same file again.
+        let folder = scratch.path().join("archive");
+        fs::create_dir(&folder).unwrap();
+        let archive = opened_bundle().prepare_archive(&folder).unwrap();
+        let target = archive.target_path().to_owned();
+        assert_eq!(archive.approve().store().unwrap(), ReviewArchiveOutcome::Created);
+        assert_eq!(opened_bundle().prepare_archive(&folder).unwrap().approve().store().unwrap(), ReviewArchiveOutcome::Existing);
+        assert_eq!(fs::read(&target).unwrap(), zip_bytes);
+        assert!(VerifiedBusinessReviewBundle::open(target).is_ok());
+        for (path, bytes) in [(&zip, &zip_bytes), (&filled, &filled_bytes), (&source, &original)] {
+            assert_eq!(&fs::read(path).unwrap(), bytes);
+        }
+    }
+}
+
 #[test]
 fn n040_template_kinds_are_read_only_from_their_exact_labels() {
     for kind in BusinessTemplateKind::ALL {

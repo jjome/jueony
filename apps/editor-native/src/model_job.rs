@@ -63,6 +63,7 @@ pub(crate) enum ModelOutput {
     OpenAiCellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     OpenAiRectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     OpenAiRepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
+    OpenAiTableGeometry(u64, crate::agent_review::agent_table_geometry::TableGeometryTarget),
     OpenAiTablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiFormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
@@ -150,6 +151,7 @@ pub(crate) enum OpenAiEditRequest {
     CellWidth(crate::preview::table_cell_size::PreparedCellWidth),
     RectangleMerge(u64, crate::agent_review::RectangleMergeTarget),
     RepeatTitles(u64, crate::agent_review::agent_repeat_titles::RepeatTitlesTarget),
+    TableGeometry(u64, crate::agent_review::agent_table_geometry::TableGeometryTarget),
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
@@ -219,6 +221,9 @@ impl OpenAiEditRequest {
             Self::RectangleMerge(..) => OpenAiResponses::RECTANGLE_MERGE_PROMPT,
             Self::RepeatTitles(_, target) if target.is_assignment() => OpenAiResponses::ASSIGN_TITLES_PROMPT,
             Self::RepeatTitles(..) => OpenAiResponses::REPEAT_TITLES_PROMPT,
+            Self::TableGeometry(_, target) => match target.change().kind() {
+                crate::agent_review::agent_table_geometry::TableGeometryKind::EqualColumns => OpenAiResponses::EQUAL_COLUMNS_PROMPT,
+            },
             Self::TablePageBreak(..) => OpenAiResponses::TABLE_PAGE_BREAK_PROMPT,
             Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::SolidBackground(..) => OpenAiResponses::SOLID_BACKGROUND_PROMPT,
@@ -445,6 +450,10 @@ impl ModelJob {
                         .map(|()| ModelOutput::OpenAiRepeatTitles(tab, target)),
                 OpenAiEditRequest::RepeatTitles(tab, target) => provider.generate_repeat_titles(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiRepeatTitles(tab, target)),
+                OpenAiEditRequest::TableGeometry(tab, target) => match target.change().kind() {
+                    crate::agent_review::agent_table_geometry::TableGeometryKind::EqualColumns =>
+                        provider.generate_equal_columns(request, &key, cancellation, REQUEST_TIMEOUT),
+                }.map(|()| ModelOutput::OpenAiTableGeometry(tab, target)),
                 OpenAiEditRequest::TablePageBreak(tab, review, text) => provider.generate_table_page_break(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiTablePageBreak(tab, review, text)),
                 OpenAiEditRequest::JoinTables(target) => provider.generate_join_tables(request, &key, cancellation, REQUEST_TIMEOUT)

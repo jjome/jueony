@@ -238,6 +238,19 @@ impl OpenAiResponses {
             "Propose the locally verified table header repeat change at slot 0.")
     }
 
+    /// G047: the fixed request for a locally checked equal column width change.
+    pub const EQUAL_COLUMNS_PROMPT: &'static str = "로컬에서 확인한 표 열 너비 같게 변경을 제안하세요.";
+
+    pub fn generate_equal_columns(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::EQUAL_COLUMNS_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "equalize_table_columns",
+            "Propose the locally verified equal column widths of the selected full-height band at slot 0.")
+    }
+
     pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
 
     pub fn generate_join_tables(

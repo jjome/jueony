@@ -480,6 +480,10 @@ impl WindowState {
             MenuCommand::ModelRepeatTitles => self.run_model_command(hwnd, ModelCommand::RepeatTitles, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelTablePageBreak => self.run_model_command(hwnd, ModelCommand::TablePageBreak, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
+            MenuCommand::ModelEqualColumns => self.run_model_command(
+                hwnd, ModelCommand::TableGeometry(crate::agent_review::agent_table_geometry::TableGeometryKind::EqualColumns),
+                Some(ProviderId::OpenAiResponses),
+            ),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelBodyDraft => self.run_model_command(hwnd, ModelCommand::BodyDraft, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),

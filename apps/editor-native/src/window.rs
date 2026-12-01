@@ -415,6 +415,8 @@ enum ModelCommand {
     RectangleMerge,
     AssignTitles,
     RepeatTitles,
+    /// G047·G048·G049: a locally selected HWPX table geometry change.
+    TableGeometry(crate::agent_review::agent_table_geometry::TableGeometryKind),
     TablePageBreak,
     JoinTables,
     CellAlignment,

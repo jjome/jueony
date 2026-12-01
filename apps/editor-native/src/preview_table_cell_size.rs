@@ -121,6 +121,11 @@ pub(crate) struct TableCellTarget {
     text_focus: Option<CellFocus>,
 }
 
+impl TableCellTarget {
+    /// G047·G048·G049: the first selected cell, which the table geometry Agent seals.
+    pub(crate) fn cell(&self) -> CellParagraph { self.cell }
+}
+
 pub(crate) struct CellMarginTarget {
     primary: TableCellTarget,
     adjacent: Option<CellParagraph>,

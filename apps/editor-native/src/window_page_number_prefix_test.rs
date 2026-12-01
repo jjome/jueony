@@ -202,6 +202,8 @@ fn n021_page_number_prefix_native_dispatch_applies_once_in_both_formats() {
     on_worker_desktop("n021_page_number_prefix_native_dispatch_applies_once_in_both_formats", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -279,6 +281,8 @@ fn n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners() 
     on_worker_desktop("n021_page_number_prefix_native_dispatch_rejects_stale_and_cancelled_owners", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -383,6 +387,8 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
     on_worker_desktop("n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shortcut", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -467,6 +473,8 @@ fn n021_page_number_prefix_creates_first_number_in_blank_native_hwpx() {
         let path = scratch.path().join("unnumbered.hwpx");
         std::fs::write(&path, &original).unwrap();
         let window = Window::create().unwrap();
+        // A dialog or menu nothing answers for 20 s is closed and fails the test instead of hanging the binary.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N021 page number prefix steps".to_owned());
         let state = &window.state;
         state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
         state.enable_document_tabs(window.hwnd).unwrap();

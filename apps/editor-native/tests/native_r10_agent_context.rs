@@ -84,7 +84,7 @@ fn r10_context_builder_sends_only_approved_inputs() {
     }
 
     // The post-commit observation carries counts and the read-back result, never text.
-    let applied = TurnObservation::Applied { verified: true, characters_before: 4, characters_after: 9 };
+    let applied = TurnObservation::Applied { verified: true, characters_before: 4, characters_after: 9, structures: Vec::new() };
     assert_eq!(data(&builder.build(&applied, BudgetLeft { model_turns: 1, tool_calls: 0, read_characters: 0 }).unwrap()), json!({
         "instruction": "이 문장을 공문서 어조로 다듬어 주세요.",
         "scope": { "paragraph": { "section": 2, "index": 57 }, "start": 10, "end": 14 },
@@ -92,6 +92,38 @@ fn r10_context_builder_sends_only_approved_inputs() {
         "observation": { "kind": "applied", "verified": true, "characters_before": 4, "characters_after": 9 },
     }));
     println!("builder: instruction, approved address, budget and one observation; foreign addresses and text refused");
+}
+
+#[test]
+fn n029_agent_applied_structures_name_only_approved_slots_and_never_their_text() {
+    use jueony_editor_native::agent_context::AppliedStructure;
+
+    let builder = AgentContextBuilder::with_scopes(AgentInstruction::new("두 문구를 다듬어 주세요.").unwrap(), vec![
+        EditScope { paragraph: SCOPE, characters: 10..14 }, EditScope { paragraph: NEIGHBOR, characters: 0..2 },
+    ]).unwrap();
+    let structure = |slot, paragraph, changed| AppliedStructure { slot, paragraph, changed, verified: true };
+    let applied = |structures| TurnObservation::Applied { verified: true, characters_before: 6, characters_after: 7, structures };
+    let observed = data(&builder.build(&applied(vec![structure(0, SCOPE, true), structure(1, NEIGHBOR, false)]), LEFT).unwrap());
+    assert_eq!(observed["observation"], json!({
+        "kind": "applied", "verified": true, "characters_before": 6, "characters_after": 7,
+        "structures": [
+            { "slot": 0, "paragraph": { "section": 2, "index": 57 }, "changed": true, "verified": true },
+            { "slot": 1, "paragraph": { "section": 2, "index": 58 }, "changed": false, "verified": true },
+        ],
+    }));
+    // A single-range commit keeps the earlier observation shape.
+    let single = data(&builder.build(&applied(Vec::new()), LEFT).unwrap());
+    assert!(single["observation"].get("structures").is_none());
+
+    // A slot outside the approved scopes, at another paragraph, or repeated is refused.
+    for refused in [
+        vec![structure(2, NEIGHBOR, true)],
+        vec![structure(0, NEIGHBOR, true)],
+        vec![structure(1, NEIGHBOR, true), structure(0, SCOPE, true)],
+        vec![structure(0, SCOPE, true), structure(0, SCOPE, true)],
+    ] {
+        assert_eq!(builder.build(&applied(refused), LEFT), Err(ContextBuildError::OutsideScope));
+    }
 }
 
 #[test]
@@ -113,7 +145,7 @@ fn r10_wire_accepts_one_exact_action_and_refuses_everything_else() {
     }).to_string()), Ok(AgentAction::Read { paragraph: SCOPE, start: 10, count: 4 }));
     let schema = step_tool_parameters();
     assert_eq!(schema["required"].as_array().unwrap().len(), schema["properties"].as_object().unwrap().len());
-    assert_eq!(schema["properties"]["action"]["enum"], json!(["list", "read", "propose_edit", "complete"]));
+    assert_eq!(schema["properties"]["action"]["enum"], json!(["list", "read", "propose_edit", "complete", "unsupported"]));
     assert_eq!(schema["additionalProperties"], json!(false));
     assert_eq!(AGENT_STEP_TOOL, "agent_step");
 
@@ -149,7 +181,7 @@ fn r10_wire_accepts_one_exact_action_and_refuses_everything_else() {
     assert_eq!(decode_action(&padded), Ok(AgentAction::Complete { answer: None }));
     padded.push(' ');
     assert_eq!(decode_action(&padded), Err(WireError::TooLarge));
-    println!("wire: four exact actions and the strict-tool null form; prose, fences, extra fields, foreign tools and unsafe text refused");
+    println!("wire: five exact actions and the strict-tool null form; prose, fences, extra fields, foreign tools and unsafe text refused");
 }
 
 #[test]

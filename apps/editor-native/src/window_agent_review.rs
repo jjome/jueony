@@ -1327,7 +1327,7 @@ impl WindowState {
         use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1";
+        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1 · 14 탭 목록";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
@@ -1358,6 +1358,14 @@ impl WindowState {
                 return Err("사용자 탭이 없거나 채움 없는 왼쪽 탭 한 개일 때만 변경할 수 있습니다.".into());
             }
             tabs.stops = vec![jueony_editor_native::ParagraphTabStop { position, alignment: 0, leader: 0 }];
+            return preview.prepare_paragraph_tabs_review(scope, tabs)
+                .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
+        }
+        if option == Some("14") {
+            // A017: the whole tab setting in the manual paragraph-tab format, so user stops
+            // of every alignment and leader, several stops, or none (clearing) can be proposed.
+            let tabs = input.trim_start().strip_prefix("14").and_then(super::window_paragraph_tabs::parse_tabs)
+                .ok_or("탭 목록은 14 자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0 형식으로 입력하세요. 사용자 탭을 지우려면 위치 없이 자동 탭만 입력하세요.")?;
             return preview.prepare_paragraph_tabs_review(scope, tabs)
                 .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
         }

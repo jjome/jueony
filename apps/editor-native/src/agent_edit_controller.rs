@@ -21,6 +21,10 @@ mod paragraph_tabs_tests;
 #[path = "agent_edit_controller_paragraph_decoration_test.rs"]
 mod paragraph_decoration_tests;
 
+#[cfg(test)]
+#[path = "agent_edit_controller_strict_port_test.rs"]
+pub(crate) mod strict_port_tests;
+
 pub(crate) enum ReviewDecision {
     Ignored,
     Queue,
@@ -347,6 +351,20 @@ impl ModelSession {
             let tab = tab.ok_or("현재 문서 탭이 없습니다.")?;
             let (review, comparison) = preview.review_character_style_definition(tab, call).map_err(|error| error.to_string())?;
             Ok((PendingDocumentEdit::CharacterStyleDefinition(review), comparison))
+        })
+    }
+
+    /// N011: pins the chosen source style, the source bytes, this document's style list and the
+    /// tab and workspace scope, preflights the import on a same-format copy and stages it for the
+    /// regular review and single apply.
+    pub(crate) fn prepare_style_import(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        source: crate::agent_review::style_import::StyleImportSource,
+        call: &crate::agent_review::style_import::StyleImportCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_style_import(scope, source, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::StyleImport(review), comparison))
         })
     }
 
@@ -867,6 +885,9 @@ impl ModelSession {
             PendingDocumentEdit::CharacterStyleDefinition(review) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_character_style_definition(tab, review.approve()).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::StyleImport(review) => next_style_scope()
+                .and_then(|scope| preview.apply_style_import(review.approve(), scope).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

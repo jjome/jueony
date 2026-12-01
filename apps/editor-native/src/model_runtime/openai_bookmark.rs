@@ -186,7 +186,7 @@ impl OpenAiResponses {
     pub const TABLE_PAGE_BREAK_PROMPT: &'static str = "로컬에서 확인한 표 쪽 나눔 모드 변경을 제안하세요.";
 
     pub const SECTION_MERGE_PROMPT: &'static str = "로컬에서 확인한 인접 본문 구역 합치기를 제안하세요.";
-    pub const EMPTY_SECTION_REMOVAL_PROMPT: &'static str = "로컬에서 확인한 빈 중간 구역 삭제를 제안하세요.";
+    pub const EMPTY_SECTION_REMOVAL_PROMPT: &'static str = "로컬에서 확인한 빈 본문 구역 삭제를 제안하세요.";
 
     pub fn generate_empty_section_removal(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
@@ -1041,6 +1041,10 @@ impl crate::model_runtime::StrictToolPort for OpenAiResponses {
         tool: crate::model_runtime::StrictTool<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
         self.send_strict_tool(request, key, cancellation, timeout, references, tool.name, tool.description, tool.parameters)
+    }
+
+    fn supports_strict_tool(&self, selection: &crate::model_runtime::ModelSelection) -> bool {
+        crate::model_runtime::tool_support::supports_tool(selection, crate::model_runtime::tool_support::AgentTool::StrictFunction)
     }
 }
 

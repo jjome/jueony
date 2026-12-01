@@ -191,6 +191,10 @@ pub(crate) mod style_apply;
 #[cfg(windows)]
 #[path = "agent_review/style_rename.rs"]
 pub(crate) mod style_rename;
+// N011: Agent review of a paragraph style import from a source document the user chose.
+#[cfg(windows)]
+#[path = "agent_review/style_import.rs"]
+pub(crate) mod style_import;
 // N012: Agent review of a character style definition edit.
 #[cfg(windows)]
 #[path = "agent_review/character_style_definition.rs"]

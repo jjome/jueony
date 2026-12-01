@@ -185,11 +185,8 @@ fn await_story_provider(state: &WindowState, owner: HWND, command: MenuCommand, 
         }.map_err(|error| error.to_string())
     });
     with_review_driver(owner, ProviderId::OpenAiResponses, Some(model), None, None, || {
-        match command {
-            MenuCommand::ModelCreateHeader => run_unpublished_story_creation(state, owner, HeaderFooterKind::Header),
-            MenuCommand::ModelCreateFooter => run_unpublished_story_creation(state, owner, HeaderFooterKind::Footer),
-            _ => menu(owner, command),
-        }
+        // A021 creation and A022 deletion both enter through their published menu IDs.
+        menu(owner, command);
         eprintln!(
             "story provider: tool={tool} tab={} tsf_ready={tsf_ready} protection={protection:?} workspace={workspace_available} prepared={prepared:?} worker={} notice={:?}",
             tab.is_some(), state.model_session.has_request(), state.preview.borrow().notice(),
@@ -206,12 +203,6 @@ fn await_story_provider(state: &WindowState, owner: HWND, command: MenuCommand, 
     state.model_session.test_worker().unwrap().id
 }
 
-fn run_unpublished_story_creation(state: &WindowState, owner: HWND, kind: HeaderFooterKind) {
-    // A021 provider IDs are intentionally absent from the real menu. Enter the
-    // same command handler without depending on WM_COMMAND to resolve those IDs.
-    state.run_model_command(owner, ModelCommand::HeaderFooterCreation(kind), Some(ProviderId::OpenAiResponses));
-}
-
 #[test]
 fn a021_regular_ai_menu_reviews_local_story_creation() {
     window_tabs_test::on_worker_desktop("a021_regular_ai_menu_reviews_local_story_creation", || exercise_creation(false));
@@ -221,6 +212,19 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
 #[test]
 fn native_openai_a021_creates_empty_header_or_footer_both_formats() {
     window_tabs_test::on_worker_desktop("native_openai_a021_creates_empty_header_or_footer_both_formats", || exercise_creation(true));
+}
+
+/// A021 agent: the published AI menu item sends the provider request through
+/// the loopback port, the local review shows the empty header or footer, an
+/// approval rechecks the tab, page, revision and source file before one
+/// undoable apply, and the result saves and reopens, in HWP and HWPX.
+#[cfg(feature = "model-loopback-tests")]
+#[test]
+fn a021_agent_published_menu_proposes_reviews_and_applies_one_undoable_creation_both_formats() {
+    window_tabs_test::on_worker_desktop(
+        "a021_agent_published_menu_proposes_reviews_and_applies_one_undoable_creation_both_formats",
+        || exercise_creation(true),
+    );
 }
 
 #[test]
@@ -295,6 +299,8 @@ fn exercise_creation(provider: bool) {
         let state = &window.state;
         #[cfg(feature = "model-loopback-tests")]
         if provider { setup_story_provider(state, scratch.path()); }
+        // Any dialog nothing answers for 20 s is cancelled and fails the test instead of hanging it.
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "A021 story creation steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
         let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };

@@ -20,7 +20,7 @@
 use jueony_editor_native::{
     CellParagraph, DocumentVersion, HeaderFooterAddress, HeaderFooterKind, Jueony, Paragraph, TextRange,
     agent_context::{StoryKind, StoryLabel},
-    agent_ports::{EditResolution, ProposedEdit, TextStamp},
+    agent_ports::{AppliedEdit, EditResolution, ProposedEdit, TextStamp},
     agent_story::ApprovedStoryContext,
     document_context::ContextError,
 };
@@ -225,11 +225,52 @@ impl WindowState {
 impl StoryRun {
     /// The applied text of the run's range, read from the live story after the commit.
     pub(super) fn read_back(&self, preview: &Preview, range: &TextRange, approved_bytes: usize) -> Option<TextStamp> {
-        let live = match self.read_back {
-            ReadBack::Cell(cell) => preview.agent_cell_text(cell)?,
-            ReadBack::HeaderFooter(address) => preview.agent_header_footer_text(address)?,
-        };
-        let end = range.bytes.start.checked_add(approved_bytes)?;
-        live.get(range.bytes.start..end).map(TextStamp::of)
+        read_back_stamp(self.read_back, preview, range, approved_bytes)
+    }
+
+    /// The run's commit for "최근 AI 실행 기록…": the story, where to read it again and the receipts.
+    pub(super) fn receipt(&self, edits: Vec<AppliedEdit>) -> StoryReceipt {
+        StoryReceipt { label: self.context.story().clone(), read_back: self.read_back, edits }
+    }
+}
+
+fn read_back_stamp(read_back: ReadBack, preview: &Preview, range: &TextRange, approved_bytes: usize) -> Option<TextStamp> {
+    let live = match read_back {
+        ReadBack::Cell(cell) => preview.agent_cell_text(cell)?,
+        ReadBack::HeaderFooter(address) => preview.agent_header_footer_text(address)?,
+    };
+    let end = range.bytes.start.checked_add(approved_bytes)?;
+    live.get(range.bytes.start..end).map(TextStamp::of)
+}
+
+/// The latest story run's commit. Like the body receipt it needs no file: it re-reads the live
+/// cell or header/footer of the applied revision when shown.
+pub(super) struct StoryReceipt {
+    label: StoryLabel,
+    read_back: ReadBack,
+    edits: Vec<AppliedEdit>,
+}
+
+impl StoryReceipt {
+    pub(super) fn describe(&self, preview: &Preview, same_tab: bool) -> String {
+        let mut lines = vec!["최근 적용 결과".to_owned()];
+        for edit in &self.edits {
+            let current = same_tab && preview.is_current_version(edit.applied);
+            let matches = current
+                && read_back_stamp(self.read_back, preview, &edit.range, edit.approved.bytes) == Some(edit.approved);
+            let status = if matches {
+                "현재 문서에서 승인한 문구 그대로 확인됨"
+            } else if current {
+                "현재 문서에서 승인한 문구를 확인하지 못함"
+            } else {
+                "그 뒤 문서가 바뀌었거나 다른 탭이어서 확인하지 않음"
+            };
+            lines.push(format!(
+                "{} · {} · 원본 UTF-8 {}..{} · {}자 → {}자 · 리비전 {} → {} · {status}",
+                kind_name(self.label.kind()), self.label.location(), edit.range.bytes.start, edit.range.bytes.end,
+                edit.before.characters, edit.approved.characters, edit.original.revision, edit.applied.revision,
+            ));
+        }
+        lines.join("\r\n")
     }
 }

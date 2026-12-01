@@ -7,7 +7,7 @@
 //! A run owns none of the three. The document side has no provider handle and the provider side
 //! has no editor, file path, workspace or window handle.
 
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use sha2::{Digest, Sha256};
 
@@ -17,6 +17,7 @@ use crate::{
     model_runtime::{
         ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
         OpenAiCompatibleLoopback, ProviderId, ProviderPort, StrictTool, StrictToolPort,
+        institutional_policy::{check_configured_request, configured_policy_snapshot},
     },
 };
 
@@ -184,7 +185,12 @@ impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedBodyEditFacade<'a, F> {
         Self { editor, identity, version, scope, approve, committed: false }
     }
 
-    fn capture(&self, edit: &ProposedEdit) -> Result<(String, [u8; 32]), DocumentError> {
+    /// The original text, the paragraph digest and the engine replacements of one proposal.
+    /// A range may mix stored character shapes: the replacement is written run by run so every
+    /// new character keeps the shape of the run it replaces, exactly as the window's review does
+    /// (`agent_scope::ShapeRuns::split`). A proposal that cannot keep them is refused before the
+    /// reviewer is asked.
+    fn capture(&self, edit: &ProposedEdit) -> Result<(String, [u8; 32], Vec<(TextRange, String)>), DocumentError> {
         if !self.scope.contains(&edit.range) {
             return Err(DocumentError::InvalidRange);
         }
@@ -197,12 +203,15 @@ impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedBodyEditFacade<'a, F> {
         if before.chars().any(char::is_control) || edit.replacement.chars().any(char::is_control) {
             return Err(DocumentError::Unsupported);
         }
-        if !edit.range.bytes.is_empty()
-            && !self.editor.body_range_has_single_character_shape(self.version, edit.range.clone())?
-        {
-            return Err(DocumentError::Unsupported);
-        }
-        Ok((before.to_owned(), Sha256::digest(paragraph.as_bytes()).into()))
+        let runs = crate::agent_scope::ShapeRuns::capture(&*self.editor, self.version, &edit.range)
+            .map_err(|_| DocumentError::Unsupported)?;
+        let start = edit.range.bytes.start;
+        let pieces = runs.split(before, &edit.replacement).map_err(|_| DocumentError::Unsupported)?
+            .into_iter().map(|piece| (
+                TextRange { paragraph: edit.range.paragraph, bytes: start + piece.bytes.start..start + piece.bytes.end },
+                piece.replacement,
+            )).collect();
+        Ok((before.to_owned(), Sha256::digest(paragraph.as_bytes()).into(), pieces))
     }
 }
 
@@ -212,7 +221,7 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
         if self.committed || !Arc::ptr_eq(&self.identity, &self.editor.review_identity()) {
             return EditResolution::Rejected;
         }
-        let Ok((before, digest)) = self.capture(edit) else { return EditResolution::Rejected };
+        let Ok((before, digest, pieces)) = self.capture(edit) else { return EditResolution::Rejected };
         let preview = EditPreview { version: self.version, range: &edit.range, before: &before, after: &edit.replacement };
         if !(self.approve)(preview) {
             return EditResolution::Declined;
@@ -228,9 +237,11 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
         if before == edit.replacement {
             return EditResolution::Unchanged;
         }
-        let applied = match self.editor.replace_text(ReplaceText {
-            version: self.version, range: edit.range.clone(), replacement: &edit.replacement,
-        }) {
+        // The pieces are one batch: one revision and one undo unit.
+        let requests = pieces.iter().map(|(range, replacement)| ReplaceText {
+            version: self.version, range: range.clone(), replacement,
+        }).collect();
+        let applied = match self.editor.replace_text_batch(self.version, requests) {
             Ok(applied) if applied != self.version => applied,
             Ok(_) => return EditResolution::Unchanged,
             Err(_) => return EditResolution::Rejected,
@@ -268,13 +279,13 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
             captured.push(capture);
         }
         // The reviewer sees every range. Declining any one declines the batch.
-        for (edit, (before, _)) in edits.iter().zip(&captured) {
+        for (edit, (before, ..)) in edits.iter().zip(&captured) {
             let preview = EditPreview { version: self.version, range: &edit.range, before, after: &edit.replacement };
             if !(self.approve)(preview) {
                 return EditResolution::Declined;
             }
         }
-        for (edit, (before, digest)) in edits.iter().zip(&captured) {
+        for (edit, (before, digest, _)) in edits.iter().zip(&captured) {
             let unchanged = self.editor.paragraph(self.version, edit.range.paragraph).is_ok_and(|paragraph| {
                 <[u8; 32]>::from(Sha256::digest(paragraph.as_bytes())) == *digest
                     && paragraph.get(edit.range.bytes.clone()) == Some(before.as_str())
@@ -283,8 +294,10 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
                 return EditResolution::Rejected;
             }
         }
-        let requests: Vec<_> = edits.iter().zip(&captured).filter(|(edit, (before, _))| *before != edit.replacement)
-            .map(|(edit, _)| ReplaceText { version: self.version, range: edit.range.clone(), replacement: &edit.replacement })
+        let requests: Vec<_> = edits.iter().zip(&captured).filter(|(edit, (before, ..))| *before != edit.replacement)
+            .flat_map(|(_, (_, _, pieces))| pieces.iter().map(|(range, replacement)| ReplaceText {
+                version: self.version, range: range.clone(), replacement,
+            }))
             .collect();
         if requests.is_empty() {
             return EditResolution::Unchanged;
@@ -295,11 +308,11 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
             Err(_) => return EditResolution::Rejected,
         };
         self.committed = true;
-        let receipts = edits.iter().zip(&captured).map(|(edit, (before, _))| {
+        let receipts = edits.iter().zip(&captured).map(|(edit, (before, ..))| {
             // Earlier ranges of the same paragraph shift this one by their change in length.
             let shift = edits.iter().zip(&captured)
                 .filter(|(other, _)| other.range.paragraph == edit.range.paragraph && other.range.bytes.start < edit.range.bytes.start)
-                .map(|(other, (other_before, _))| other.replacement.len() as isize - other_before.len() as isize)
+                .map(|(other, (other_before, ..))| other.replacement.len() as isize - other_before.len() as isize)
                 .sum::<isize>();
             let approved = TextStamp::of(&edit.replacement);
             let read_back = edit.range.bytes.start.checked_add_signed(shift).and_then(|start| {
@@ -383,6 +396,15 @@ pub struct ApprovedModel {
     selection: ModelSelection,
     consent: NetworkConsent,
     key: Option<Arc<ApiKey>>,
+    policy: Option<TurnPolicy>,
+}
+
+/// G131: the institution transfer policy a run was reviewed under. Its rules list the allowed
+/// model addresses, so every turn is held to them, not only the first.
+struct TurnPolicy {
+    path: PathBuf,
+    digest: [u8; 32],
+    includes_selected_body: bool,
 }
 
 impl ApprovedModel {
@@ -391,7 +413,30 @@ impl ApprovedModel {
         if !consent.permits(&selection) {
             return Err(ModelFailure::ConsentRequired);
         }
-        Ok(Self { selection, consent, key })
+        Ok(Self { selection, consent, key, policy: None })
+    }
+
+    /// Binds every turn to the policy snapshot captured before the run started. `None` means no
+    /// policy was configured. Each turn rereads the file and sends only while its bytes are
+    /// unchanged and it still admits this model's address and the data the turn carries.
+    pub fn with_transmission_policy(mut self, snapshot: Option<(PathBuf, [u8; 32])>, includes_selected_body: bool) -> Self {
+        self.policy = snapshot.map(|(path, digest)| TurnPolicy { path, digest, includes_selected_body });
+        self
+    }
+
+    /// One turn's request after the allowed-address checks. A refusal happens before any send.
+    fn authorized_request<'a>(&'a self, payload: &'a str) -> Result<GenerationRequest<'a>, ModelFailure> {
+        let request = self.request(payload);
+        if let Some(policy) = &self.policy {
+            let current = configured_policy_snapshot(Some(Some(policy.path.clone().into_os_string())))
+                .map_err(|_| ModelFailure::ConsentRequired)?;
+            if current.as_ref().map(|(_, digest)| digest) != Some(&policy.digest) {
+                return Err(ModelFailure::ConsentRequired);
+            }
+            check_configured_request(Some(policy.path.as_path()), &request, policy.includes_selected_body, false)
+                .map_err(|_| ModelFailure::ConsentRequired)?;
+        }
+        Ok(request)
     }
 
     pub fn selection(&self) -> &ModelSelection {
@@ -422,7 +467,8 @@ impl<P: ProviderPort> TextTurnPort<P> {
 
 impl<P: ProviderPort> AgentModelPort for TextTurnPort<P> {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
-        let outcome = self.provider.generate(self.model.request(payload), self.model.key()?, cancellation, timeout)?;
+        let request = self.model.authorized_request(payload)?;
+        let outcome = self.provider.generate(request, self.model.key()?, cancellation, timeout)?;
         if &outcome.selection != self.model.selection() {
             return Err(ModelFailure::InvalidResponse);
         }
@@ -453,10 +499,15 @@ impl<P: StrictToolPort> StrictTurnPort<P> {
 
 impl<P: StrictToolPort> AgentModelPort for StrictTurnPort<P> {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        // G131: a model without strict tool support is refused before the request is built.
+        if !self.provider.supports_strict_tool(self.model.selection()) {
+            return Err(ModelFailure::InvalidModel);
+        }
+        let request = self.model.authorized_request(payload)?;
         let tool = StrictTool {
             name: &self.tool.name, description: &self.tool.description, parameters: self.tool.parameters.clone(),
         };
-        self.provider.call_strict_tool(self.model.request(payload), None, tool, self.model.key()?, cancellation, timeout)
+        self.provider.call_strict_tool(request, None, tool, self.model.key()?, cancellation, timeout)
     }
 }
 
@@ -476,7 +527,7 @@ impl LoopbackTurnPort {
 
 impl AgentModelPort for LoopbackTurnPort {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
-        let outcome = OpenAiCompatibleLoopback::generate(self.model.request(payload), None, cancellation, timeout)?;
+        let outcome = OpenAiCompatibleLoopback::generate(self.model.authorized_request(payload)?, None, cancellation, timeout)?;
         if &outcome.selection != self.model.selection() {
             return Err(ModelFailure::InvalidResponse);
         }

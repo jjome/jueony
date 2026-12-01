@@ -166,3 +166,35 @@ fn g131_institution_policy_admits_only_the_reviewed_tool_model_and_route() {
     let request = GenerationRequest { selection: &tool_model, prompt: "synthetic", consent: Some(&consent) };
     assert_eq!(check_configured_request(None, &request, true, false), Ok(()));
 }
+
+#[test]
+fn g131_agent_tool_support_is_decided_per_provider_and_model() {
+    use super::{OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictToolPort, tool_support::{AgentTool, require_tool, supports_tool}};
+    let openai_tool = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.to_owned()).unwrap();
+    let openai_text = ModelSelection::openai("gpt-synthetic-text".to_owned()).unwrap();
+    let local = ModelSelection::openai_compatible_loopback(
+        "synthetic-local".to_owned(), std::num::NonZeroU16::new(43210).unwrap(),
+    ).unwrap();
+    let hcx = |name: &str| ModelSelection::hyperclova(name.to_owned()).unwrap();
+    let expected = |supported: bool| if supported { Ok(()) } else { Err(ModelFailure::InvalidModel) };
+    for (chosen, strict, body) in [
+        (openai_tool.clone(), true, true),
+        (openai_text.clone(), false, true),
+        (selection(ProviderId::AnthropicMessages), false, true),
+        (selection(ProviderId::GeminiGenerateContent), false, true),
+        (hcx("HCX-005"), false, true),
+        (hcx("HCX-007"), false, false),
+        (hcx("HCX-DASH-002"), false, false),
+        (local.clone(), false, false),
+    ] {
+        assert_eq!(supports_tool(&chosen, AgentTool::StrictFunction), strict, "{chosen:?}");
+        assert_eq!(supports_tool(&chosen, AgentTool::BodyReplacement), body, "{chosen:?}");
+        assert_eq!(require_tool(&chosen, AgentTool::StrictFunction), expected(strict), "{chosen:?}");
+        assert_eq!(require_tool(&chosen, AgentTool::BodyReplacement), expected(body), "{chosen:?}");
+    }
+    // The OpenAI adapter answers from the same table, also through a shared port.
+    let adapter = std::sync::Arc::new(OpenAiResponses::new());
+    for (chosen, strict) in [(openai_tool, true), (openai_text, false), (local, false)] {
+        assert_eq!(StrictToolPort::supports_strict_tool(&adapter, &chosen), strict, "{chosen:?}");
+    }
+}

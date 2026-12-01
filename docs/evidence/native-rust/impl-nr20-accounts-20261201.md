@@ -201,3 +201,15 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 | N026 | 실제 Claude 키·모델의 응답과 `request-id`, 실제 오류 코드 | 없음 |
 | N027 | 실제 Gemini 키 또는 연결 계정의 응답, 실제 `responseId`와 요청 ID 헤더 유무, 잘못된 키의 실제 상태(400 여부) | 없음 |
 | N028 | 기관망에서 승인 주소 호출, 기관 키의 권한 오류가 HTTP 403인지 200 안의 코드인지, 다른 공급자 주소 차단, 실제 요청 ID 헤더 이름 | 기관이 `clovastudio.stream.ntruss.com`이 아닌 승인 주소를 쓰면 어댑터 주소를 설정으로 받는 변경이 필요하다. 저장소에 기관 주소가 없어 실제 주소를 받기 전에는 구현하지 않았다. |
+
+## 4차: G131 에이전트 경로의 도구 지원 확인과 허용 주소
+
+통합 브랜치 `963dd78f1`을 합친 뒤 작성했다. 빌드·시험은 실행하지 않았고 구문 검사만 통과했다.
+
+- 도구 지원 표 `model_runtime::tool_support::{AgentTool, supports_tool, require_tool}`. 엄격 함수 호출은 OpenAI `gpt-4.1-mini`, 본문 교체는 OpenAI·Claude·Gemini·HCX-005. 로컬 모델은 텍스트만.
+- `StrictToolPort`에 기본값이 있는 `supports_strict_tool`을 추가했다(기존 구현 변경 없음). OpenAI 어댑터와 `Arc` 포트가 표로 답하고, `StrictTurnPort`는 매 턴 요청을 만들기 전에 거절한다.
+- `ApprovedModel::with_transmission_policy`를 추가했다. 텍스트·엄격 도구·로컬 턴 포트가 매 턴 보내기 직전에 기관 정책을 다시 읽고 바이트 변경, 주소·모델 미허용, 자료 유형 미허용이면 연결 없이 거절한다. 에이전트 실행(`window_agent_loop.rs`)과 N012(`window_character_style_agent.rs`)가 승인 시점 스냅샷을 묶는다.
+- `model_launch::agent_turn_port`는 표로 엄격 도구 여부를 정하고, `strict_turn_port`는 지원하지 않는 모델을 `InvalidInput`으로 거절한다.
+- 시험: 기본 `model_runtime::provider_boundary_tests::g131_agent_tool_support_is_decided_per_provider_and_model`, bin `model_launch::g131_tests::g131_agent_launch_gives_strict_tool_ports_only_to_tool_capable_models`, 루프백 `model_runtime::tests::agent_tool_wire_tests::{g131_agent_strict_turn_refuses_models_without_tool_support_before_connecting, g131_agent_turns_reach_only_the_approved_route, g131_agent_turns_recheck_the_transmission_policy_before_every_send, g131_agent_local_turns_stay_on_the_approved_loopback_port}`.
+- 바꾼 공유 파일: `agent_ports.rs`, `model_launch.rs`, `model_runtime/mod.rs`, `model_runtime/openai_bookmark.rs`(재정의 4줄), `window_agent_loop.rs`·`window_character_style_agent.rs`(각 2줄), `model_runtime/tests.rs`(모듈 선언 2줄).
+- 남은 것: 실제 공급자 계정에서 도구 호출 응답과 기관망 정책 아래 실제 전송은 실계정·기관망 검증 범위다.

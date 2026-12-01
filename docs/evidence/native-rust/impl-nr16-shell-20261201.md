@@ -44,7 +44,7 @@
 
 **구현.**
 
-- [screen_fit.rs](../../../apps/editor-native/src/screen_fit.rs)에 배치 계산(`fit_frame`, `startup_frame`, `minimum_track`, `reveal_offset`)과 대화상자 뷰포트를 두었다. 문서 창이 모달 때문에 비활성화될 때(`WM_ENABLE`) 맞춤을 예약하고, 대화상자가 표시된 뒤 한 번 맞춘다. 대화상자 구분은 창 클래스와 대화상자 프로시저가 이 실행 파일 안에 있는지로 한다.
+- [screen_fit.rs](../../../apps/editor-native/src/screen_fit.rs)에 배치 계산(`fit_frame`, `startup_frame`, `minimum_track`, `reveal_offset`)과 대화상자 뷰포트를 두었다. 모달 대화상자의 루프가 처음 한가해질 때 소유 창에 보내는 `WM_ENTERIDLE`(대화상자를 보여 준 직후)에서 그 대화상자를 한 번 맞춘다. 처음 구현은 `WM_ENABLE`에서 맞춤을 예약했다. 그러나 그 시점에는 대화상자가 아직 숨어 있어 `GW_ENABLEDPOPUP`이 찾지 못했다. 18차 합본의 `n023_oversized_owned_dialog_scrolls_inside_the_work_area`가 이를 잡아 고쳤다. 대화상자 구분은 창 클래스와 대화상자 프로시저가 이 실행 파일 안에 있는지로 한다.
 - [window.rs](../../../apps/editor-native/src/window.rs)에 두 줄을 추가했다. `window_proc`의 `route_owner_message` 호출과 `Window::start`의 `fit_startup_window` 호출이다. [main.rs](../../../apps/editor-native/src/main.rs)에 모듈 선언 한 줄을 추가했다.
 - 기존 시험이 쓰는 `Window::create`의 창 크기는 바꾸지 않았다. 최소 크기 200×160은 기존 시험의 가장 좁은 창(430픽셀)이 200% 배율 장비에서도 그대로 통하도록 정한 값이다.
 

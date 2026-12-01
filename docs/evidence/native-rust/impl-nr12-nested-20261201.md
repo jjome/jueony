@@ -604,3 +604,12 @@ rhwp-wrap `rhwp::table_spans::tests`:
 
 - 네 항목 모두 빌드·시험을 실행하지 않았다. 새 Win32 메뉴(1967·1968·1969·1980)를 누르는 창 시험은 없고, 창 쪽 함수는 코드 읽기로만 확인했다.
 - 실제 OpenAI·로컬 모델 호출과 한글 2024 대조는 외부 환경 필요(12-01 결정대로 뒤로 미룸).
+
+## Agent 창 시험: 1967·1968·1969·1980 (통합 `222229d42` 위)
+
+통합 병합은 빨리 감기였고, 통합이 정리한 `model_session.rs`·`window_model_requests.rs`의 배치(변형 나열 위치, `ChosenSubdivision` 재확인 블록이 고정 문구 `if` 앞)를 다시 읽어 그대로 맞음을 확인했다. 그 밖에 이 세션 코드가 부르는 서명은 바뀌지 않았다. 창 시험은 격리 데스크톱(`on_worker_desktop`, 캡처 없는 함수 클로저)과 공용 `ModalWatchdog`를 쓰고, OpenAI 루프백 응답 → 검토 창 → 한 번 거절·한 번 승인 → 결과 확인 → 되돌리기 1회를 HWP·HWPX에서 한다. 빌드·실행은 하지 않았다.
+
+- N005 `window_n005_agent_window_test.rs`: `n005_agent_window_chosen_grid_menu_reviews_declines_applies_and_undoes_in_both_formats` — 1967 지시 입력 창, 전송 문구(고정 문구+지시)·도구 스키마·셀 문구·파일명 미전송, 검토 요약의 "2행 × 3열", 적용 뒤 조각 9개(병합 이웃 포함)·첫 조각 문구·빈 조각·1쪽 유지, 되돌리기 바이트, 원본 파일.
+- N006 `window_n006_agent_window_test.rs`: `n006_agent_window_nested_cell_line_menu_reviews_declines_applies_and_undoes_in_both_formats` — g132-nested-span의 깊이 1 "왼쪽" 셀을 창에서 클릭, 1968 바꿀 문구 입력 창, 고정 문구·슬롯 도구만 전송(셀 문구·새 문구·업무 이름·파일명 미전송), 검토 창의 "중첩 깊이 1"·전후 문구, 적용 뒤 같은 형식 재열기에서 선택 셀만 "가쪽"이고 이웃 셀·본문·옆 표 유지, 되돌리기 바이트, 원본 파일. 깊이 2 이상은 미리보기 시험(`nested_cell_agent_test.rs`)만 있다.
+- G132 `window_g132_agent_window_test.rs`: `g132_agent_window_nested_merge_and_split_menus_review_decline_apply_and_undo_in_both_formats` — g132-nested-span의 "왼쪽" 클릭 뒤 F5·오른쪽 화살표로 두 셀을 고른 1969 병합, 첫 행을 병합한 사본에서 "왼쪽" 클릭 뒤 1980 나누기. 로컬 확인 창, 고정 문구·도구 이름·슬롯 스키마만 전송, 검토 창의 "부모 셀"·결과 문구, 적용 뒤 같은 형식 재열기 쪽 배치가 실시간과 같고 같은 편집 재시도 거절·반대 편집 허용·문구 유지, 되돌리기 바이트, 원본 파일.
+- 처음 실행 때 확인될 가정: 1967의 HWP 2×3 원본(사본 시험 통과 전제), 1968의 g132 시료 HWP 사본 증명(수동 단어 바꾸기와 같은 HWP 재열기 허용), 창 클릭이 셀 보기(깊이 1)를 만든다는 것.

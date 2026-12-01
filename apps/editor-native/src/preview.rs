@@ -38,6 +38,12 @@ mod protected_conversion;
 #[cfg(test)]
 #[path = "preview/agent_port_harness_test.rs"]
 mod agent_port_harness_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    /// G068 window tests: the page of the next approved agent section tab change fails to
+    /// render after it was drawn, as an engine failure would, so the change must not be recorded.
+    pub(crate) static FAIL_NEXT_SECTION_TABS_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 #[cfg(test)]
 #[path = "preview/g068_agent_render_test.rs"]
 mod g068_agent_render_test;
@@ -1135,6 +1141,13 @@ impl Preview {
     pub(crate) fn apply_agent_section_tabs(
         &mut self, tab: Option<u64>, target: crate::agent_review::section_tabs::SectionTabsTarget,
     ) -> Result<bool, crate::agent_review::AgentEditError> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if FAIL_NEXT_SECTION_TABS_RENDER.replace(false) {
+            return self.apply_agent_section_tabs_with(tab, target, |layout, index| {
+                validate_page(layout, index)?;
+                Err(DocumentError::EngineFailure)
+            });
+        }
         self.apply_agent_section_tabs_with(tab, target, validate_page)
     }
 

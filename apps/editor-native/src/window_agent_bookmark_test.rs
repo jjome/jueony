@@ -8,6 +8,9 @@ use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 mod body_weight_test;
 #[path = "window_agent_body_paragraph_format_test.rs"]
 mod body_paragraph_format_test;
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_nr11_window_test.rs"]
+mod nr11_agent_window_test;
 #[path = "window_agent_bookmark_rename_test.rs"]
 mod rename_test;
 #[path = "window_agent_subdivision_test.rs"]
@@ -212,6 +215,11 @@ mod next_style_winhttp_test;
 #[path = "window_agent_apply_style_winhttp_test.rs"]
 mod apply_style_winhttp_test;
 
+// N011 and N013 Agent menus through their window path.
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_style_transfer_test.rs"]
+mod style_transfer_agent_test;
+
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_basic_list_winhttp_test.rs"]
 mod basic_list_winhttp_test;
@@ -232,6 +240,11 @@ mod page_hide_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_section_tabs_winhttp_test.rs"]
 mod section_tabs_winhttp_test;
+
+// NR-17 G068·G069: the section tab command through the window, one isolated process per test.
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_nr17_section_tabs_test.rs"]
+mod nr17_section_tabs_window_test;
 
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_month_fill_winhttp_test.rs"]

@@ -526,10 +526,11 @@ fn native_openai_a043_release_menu() {
     });
 }
 
-/// G058: HWPX 줄 번호의 쪽마다 재시작을 같은 메뉴 1639·엄격한 도구·승인·한 번의 적용으로 확인한다.
+/// G058: AI 메뉴 1639로 HWPX 줄 번호(쪽마다 재시작)를 요청하고, 루프백 모델 응답을 검토해 한 번 거절·한 번
+/// 승인한 뒤 결과·재열기·한 번의 되돌리기를 확인한다. HWP는 같은 메뉴에서 전송 없이 거절한다.
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
-fn g058_agent_hwpx_page_restart_line_numbers_over_the_loopback_model_port() {
+fn g058_agent_window_menu_1639_applies_hwpx_page_restart_line_numbers_with_decline_approve_and_undo() {
     on_test_desktop("G058LineNumbersRelease", |desktop| {
         exercise_line_number_release_menu(desktop, jueony_editor_native::LineNumberRestart::Page);
     });
@@ -552,6 +553,8 @@ fn exercise_line_number_release_menu(desktop: usize, restart: jueony_editor_nati
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
+        // 20초 동안 아무도 답하지 않는 대화상자·메뉴는 닫고 시험을 실패시킨다(멈추지 않게).
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "line number agent window steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();

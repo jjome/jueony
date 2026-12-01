@@ -361,3 +361,21 @@
 | G052 | `g052_agent_merge_keeps_another_table_with_words_of_the_same_length_in_both_formats` | 같은 낱말을 가진 두 표에서 첫 표 병합 뒤 다른 표의 낱말·셀 영역·병합 상태 유지. 캡처 뒤 다른 표에 같은 길이 낱말을 쓰면 거절. |
 
 도구 요청은 주입 포트로 확인했다(실제 OpenAI 계정 응답은 외부 환경). 빌드·시험은 돌리지 않았다. 시험용 `RepeatedRowWorkspace::unbound()`(test 전용)를 더했다.
+
+## 11차 작업: Agent 연결 병합 확인과 창 시험
+
+통합 222229d42를 병합한 뒤(빨리 감기) 10차에서 바꾼 것을 공유 파일과 다시 맞춰 봤다. `document_menu.rs`의 메뉴 번호는 겹치지 않고(열거 357개, 번호표 247개 중복 없음), 일곱 항목의 메뉴(`ModelInsertSimpleRow`·`ModelInsertSimpleColumn`·`ModelDeleteEmptyRow`·`ModelDeleteEmptyColumn`·`ModelStoredSum`·`ModelStoredFormulaEdit`·`ModelCopyFill`·`ModelMonthFill`·`ModelAssignTitles`·`ModelCellPadding`·`ModelRectangleMerge`)는 `window_menu_dispatch.rs`에서 그대로 `ModelCommand`로 이어진다. `window_model_requests.rs`의 셀 안 여백 요청·재확인 갈래, `model_job.rs`·`window_model_completion.rs`의 출력 갈래, `review_structure.rs`의 구조 단위 갈래도 G045 기본값 복귀(`prepare_agent_cell_padding_reset`)와 맞는다. 고칠 것은 없었다.
+
+창 시험은 편집기 `src/window_agent_nr12_window_test.rs`(`window_agent_subdivision_test.rs` 아래, `model-loopback-tests`)에 있다. 각 시험은 격리 데스크톱(`on_worker_desktop`, 일반 함수)과 공유 감시(`ModalWatchdog`)를 쓰고, 메뉴 선택 → 전송 검토 → OpenAI 루프백의 엄격 도구 응답 → 창 검토에서 한 번 거절(변화 없음) → 한 번 승인(개정 하나, 쪽 화면에서 결과 확인) → 실행 취소 한 번(이전 버전)을 HWP·HWPX에서 확인하고 원본 파일이 그대로인지 본다.
+
+| ID | 새 창 시험 | 확인 |
+|---|---|---|
+| N007 | `n007_agent_window_rows_and_columns_beside_a_merged_title_in_both_formats` | 4×4 병합 제목 표에서 아래 행 넣기, 빈 행 삭제, 오른쪽 열 넣기, 빈 열 삭제 네 메뉴. 제목은 한 병합 셀 유지. |
+| N009 | `n009_agent_window_stored_formula_refresh_and_edit_in_hwpx_and_refused_in_hwp` | HWPX 저장 합계 갱신(6.00→42.00)과 루프백이 낸 `=AVERAGE(A1:A2)`·`%.1f` 변경(21.0). HWP 제자리 편집은 전송 전에 거절. HWP 갱신은 사본 저장이라 기존 창 시험(`native_openai_n009_stored_sum_refresh_uses_a_local_plan`)에 둔다. |
+| N010 | `n010_agent_window_copy_and_month_fills_beside_a_merged_title_in_both_formats` | F5·화살표로 고른 본문 행의 같은 값 채우기와 한 달 간격 날짜 채우기. |
+| G043 | `g043_agent_window_consecutive_title_rows_with_repeat_in_both_formats` | 로컬 제목행 대화상자에 2행·반복을 넣고 표 쪽 설정으로 확인. |
+| G045 | `g045_agent_window_cell_padding_returns_to_the_table_default_in_hwpx_and_refused_in_hwp` | 여백 대화상자를 비워 HWPX 셀 지정 여백을 표 기본값으로 되돌림. HWP는 묻기 전에 거절. |
+| G051 | `g051_agent_window_rectangle_merge_in_both_formats` | 병합 시작 명령과 맞은편 셀 선택, 병합 셀 하나와 뒤 본문 유지. |
+| G052 | `g052_agent_window_merge_keeps_another_table_with_the_same_words_in_both_formats` | 같은 낱말의 두 표에서 첫 표 병합 뒤 다른 표의 셀 영역·낱말·병합 상태 유지. |
+
+빌드·시험은 돌리지 않았다. 실제 OpenAI 계정 응답은 외부 환경이다.

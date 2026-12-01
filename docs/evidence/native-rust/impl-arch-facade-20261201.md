@@ -557,7 +557,29 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
 남은 것:
 - 쪽과 함께 기록하는 적용은 구역 기본 탭에만 넣었다. 다른 구조 편집 Agent(구역 용지·단·줄 번호·쪽 감추기·배경·바탕쪽 선 등)는 여전히 적용을 기록한 뒤 `refresh_formatted_body`로 그린다. 그리기에 실패하면 새 개정은 남고 쪽 표시 실패 안내가 뜬다. 같은 방식으로 옮기려면 각 서비스 함수에 `record_projected_change` 판을 하나씩 더하면 된다.
 - G070의 끝 문단에 캐럿을 두는 조회(`caret_rect`)는 엔진이 숨김 문단의 커서 사각형을 주는지 확인하지 못해 단언하지 않았다. 쪽별 배치로만 소유 쪽을 확인한다.
-- 실제 Win32 메뉴·승인 창 흐름과 실제 모델 호출은 이번 범위 밖이다. 기존 창 시험(`native_openai_a042_section_tabs_menu`)이 메뉴 흐름을 맡는다.
+- 실제 Win32 메뉴·승인 창 흐름과 실제 모델 호출은 이번 범위 밖이다. 기존 창 시험(`native_openai_a042_section_tabs_menu`)이 메뉴 흐름을 맡는다. 창 흐름은 11차에서 추가했다.
+
+## 11차: 통합 뒤 점검과 G068·G069·G070의 Win32 창 시험
+
+통합 브랜치(`222229d42`)를 합쳤다(빠른 전진, 10차 커밋 포함). 빌드·시험은 실행하지 않았다.
+
+통합 뒤 점검: 10차에서 바꾼 함수(`record_projected_change`, `set_section_default_tab_spacing_projected`, `set_section_default_tab_spacing_for_preview` 두 곳, `ApprovedSectionTabs::apply_for_preview`·`checked`, `Preview::apply_agent_section_tabs(_with)`)와 시험이 쓰는 API를 다시 읽었다. 그대로 남아 있었다. `ModelJob::spawn_openai_edit_with`, `ModelSession::prepare_section_tabs`·`prepare_document_review`·`resolve_document_review`·`apply_document_review`, `ReviewApplication`, `OpenAiEditRequest::SectionTabs`, `ModelOutput::OpenAiSectionTabs`의 서명도 바뀌지 않았다. 통합에서 새로 들어온 구조 편집 Agent(구역 배치 `apply_agent_section_layout` 등)는 여전히 기록 뒤에 `refresh_formatted_body`로 그린다. 다른 세션의 소관이라 손대지 않았다. 고칠 것은 없었다.
+
+| 커밋 | ID | 새 창 시험 | 메뉴와 확인 내용 |
+| --- | --- | --- | --- |
+| `91f5b2d21` | G068 | `g068_agent_window_section_tabs_failed_render_keeps_the_page_then_applies_and_undoes_in_both_formats` | "OpenAI 현재 구역 기본 탭 간격 제안…"(1659). 간격 창에 6500, 네트워크 검토 승인, OpenAI 루프백 응답(전송 본문에 간격 없음), 변경 검토 문구(옛 간격 → 6500) 확인. 거절 한 번은 대기열·문서 그대로. 그리기 실패 주입 뒤 승인은 기록 없이 이전 쪽 유지, 안내 표시, Undo할 것 없음. 다시 승인하면 개정 하나(두 번째 전달은 무시), 사본 재열기 6500, Undo 한 번으로 옛 간격. 원본 파일 그대로 |
+| `53be8baae` | G069 | `g069_agent_window_section_tabs_save_corrected_tab_values_and_undo_in_both_formats` | 같은 메뉴, 미정 탭 시료. 거절 한 번, 승인 한 번 뒤 바인딩 저장. HWPX의 구역별 `tabStopVal`(HWPUNIT)·`tabStop`(두 배)·미정 탭 줄 캐시 없음, 재열기 간격. Undo 한 번 뒤 다시 저장한 옛 값과 재열기 |
+| `33102d9e0` | G070 | `g070_agent_window_rewrite_before_a_long_table_keeps_the_end_paragraph_page_in_both_formats` | AI 본문 다시 쓰기(Ctrl+Shift+R). 첫 구역·뒤 구역 긴 표 시료에서 "본문"을 골라 루프백 응답(전송 본문에 표 글자 없음). 거절 한 번은 안내와 배치 그대로. 승인 한 번은 개정 하나, 끝 문단 빈 채로 표 쪽에 남고 모든 쪽 표 틀 그대로. 사본 재열기 같은 배치, Undo 한 번으로 원래 배치 |
+
+세 시험 모두 `on_worker_desktop`(일반 함수, 시험마다 격리 데스크톱 자식 프로세스)과 공용 `ModalWatchdog`을 쓴다. 기능 `native-isolated-desktop-tests`와 `model-loopback-tests`가 모두 켜져야 빌드된다. 무시 표시는 없다. 끝에서 각 탭을 저장해 창을 닫을 때 저장 질문이 뜨지 않게 했다.
+
+G068의 그리기 실패는 시험 전용 스레드 지역 값 `preview::FAIL_NEXT_SECTION_TABS_RENDER`로 주입한다. 같은 기능 조건에서만 컴파일되며, 켜져 있으면 다음 구역 기본 탭 승인 적용 하나가 쪽을 그린 뒤 엔진 실패로 거절한다(`preview.rs`).
+
+실행 명령(실행 안 함):
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --features "native-isolated-desktop-tests model-loopback-tests" --bin jueony-editor-native -- g068_agent_window_ g069_agent_window_ g070_agent_window_
+```
 
 ## 못 끝낸 것
 

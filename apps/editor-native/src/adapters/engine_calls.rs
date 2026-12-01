@@ -464,6 +464,14 @@ impl RhwpWrap {
         rhwp_wrap::encode_blank_story_review_copy(source, engine_story_kind(kind))
             .map_err(|_| DocumentError::EngineFailure)
     }
+
+    /// N013: imports a checked package into a document created in memory. The
+    /// wrapper proves it on an HWP and an HWPX copy and prints the reason of a refusal.
+    pub(crate) fn import_portable_styles_before_first_save(
+        document: &mut Document, styles: &crate::model::PortableStyles,
+    ) -> Result<Vec<u8>, DocumentError> {
+        document.import_portable_styles_before_first_save(&engine_portable_styles(styles)).map_err(edit_error)
+    }
 }
 
 #[cfg(test)]

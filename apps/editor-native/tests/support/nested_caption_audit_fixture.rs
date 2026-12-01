@@ -31,8 +31,9 @@ pub fn isolated_captionless_nested_table() -> Vec<u8> {
 }
 
 /// The isolated captionless nested table with a copy of itself, a third as wide, in its "오른쪽" cell.
-/// The copy is two tables deep. The first nested table's rows keep fixed room at the top for the
-/// copy and a caption, so a caption edit never changes the owner rows.
+/// The copy is two tables deep. Caption creation refuses any change to the owner table's cell boxes,
+/// so the first nested table's top-aligned rows (6000 each) hold the copy (about 2850 with margins)
+/// plus a caption line and gap (about 1900), and the outer row (16000) holds that table.
 pub fn isolated_two_level_nested_table() -> Vec<u8> {
     let seed = isolated_captionless_nested_table();
     let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
@@ -49,7 +50,7 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
         entry.read_to_string(&mut xml).unwrap();
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let mut tables = tree.descendants().filter(|node| node.has_tag_name(("http://www.hancom.co.kr/hwpml/2011/paragraph", "tbl")));
-        let _outer = tables.next().unwrap();
+        let outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let host = nested.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
         fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> roxmltree::Node<'a, 'input> {
@@ -74,12 +75,19 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
         copy_edits.push((id.start - base..id.end - base, "2001".into()));
         copy_edits.sort_by_key(|(range, _)| range.start);
         for (range, value) in copy_edits.into_iter().rev() { copy.replace_range(range, &value); }
-        // The first nested table keeps fixed, top-aligned rows with room for the copy and a caption.
+        // The first nested table keeps fixed, top-aligned rows with room for the copy and a caption,
+        // and the outer row keeps room for that table.
         let mut edits = vec![(right_paragraph, copy)];
-        edits.push((child(nested, "sz").attribute_node("height").unwrap().range_value(), "6000".into()));
+        edits.push((child(nested, "sz").attribute_node("height").unwrap().range_value(), "12000".into()));
         for cell in &cells {
-            edits.push((child(*cell, "cellSz").attribute_node("height").unwrap().range_value(), "3000".into()));
+            edits.push((child(*cell, "cellSz").attribute_node("height").unwrap().range_value(), "6000".into()));
             edits.push((child(*cell, "subList").attribute_node("vertAlign").unwrap().range_value(), "TOP".into()));
+        }
+        edits.push((child(outer, "sz").attribute_node("height").unwrap().range_value(), "16000".into()));
+        for cell in outer.children().filter(|node| node.tag_name().name() == "tr")
+            .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc"))
+        {
+            edits.push((child(cell, "cellSz").attribute_node("height").unwrap().range_value(), "16000".into()));
         }
         edits.sort_by_key(|(range, _)| range.start);
         for (range, value) in edits.into_iter().rev() { xml.replace_range(range, &value); }

@@ -18,6 +18,7 @@ use jueony_editor_native::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
     OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictTool, StrictToolPort,
 };
+use jueony_editor_native::{TablePageBreak, TablePagination};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -441,5 +442,47 @@ fn n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_
         assert_eq!(preview.apply_agent_month_fill(Some(TAB), target), Err(AgentEditError::StaleRevision), "{format:?}: stale fill");
         assert_eq!(preview.version, changed, "{format:?}");
         assert_eq!(text(&preview, table, 1, 1), "", "{format:?}");
+    }
+}
+
+#[test]
+fn g043_agent_consecutive_title_rows_are_assigned_with_repeat_on_a_copy_and_applied_once_in_both_formats() {
+    check_slot_tool(OpenAiResponses::ASSIGN_TITLES_PROMPT, "set_table_header",
+        |provider, request, key, cancellation, timeout| provider.generate_assign_titles(request, key, cancellation, timeout));
+    let titles = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    let texts = [(0, 0, "제목 하나"), (1, 0, "제목 둘"), (2, 0, "본문"), (3, 0, "본문 둘")];
+    let (author, seed, table) = authored_table((4, 2), PageLength(27_000), &texts, None);
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        let untitled = preview.editor.table_pagination(original, table).unwrap();
+        assert!(untitled != titles, "{format:?}: a new table has no repeated titles");
+
+        // Two title rows that repeat on each page, checked on a copy.
+        click(&mut preview, table, 0, 0);
+        let context = preview.repeat_titles_context(TAB).unwrap_or_else(|error| panic!("{format:?} context: {error}"));
+        let target = preview.capture_agent_assign_titles(context, titles)
+            .unwrap_or_else(|error| panic!("{format:?} title capture: {error}"));
+        assert_eq!(preview.version, original, "{format:?}: the capture keeps the document");
+        let (review, comparison) = preview.propose_agent_repeat_titles(TAB, target)
+            .unwrap_or_else(|error| panic!("{format:?} title review: {error}"));
+        assert!(!review.structure_units().is_empty(), "{format:?}: title structure units");
+        assert!(comparison.after.contains("연속 제목행 2개"), "{format:?}");
+        preview.apply_agent_repeat_titles(TAB, review.approve())
+            .unwrap_or_else(|error| panic!("{format:?} title apply: {error}"));
+        assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
+        assert!(preview.editor.table_pagination(preview.version, table).unwrap() == titles, "{format:?}");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert!(preview.editor.table_pagination(original, table).unwrap() == untitled, "{format:?}");
+
+        // A change after the capture is refused before anything is written.
+        click(&mut preview, table, 0, 0);
+        let context = preview.repeat_titles_context(TAB).unwrap();
+        let target = preview.capture_agent_assign_titles(context, titles).unwrap();
+        let changed = change_document(&mut preview, CellParagraph { table, row: 3, column: 1, paragraph: 0 });
+        assert!(preview.propose_agent_repeat_titles(TAB, target).is_err(), "{format:?}: stale titles");
+        assert_eq!(preview.version, changed, "{format:?}");
+        assert!(preview.editor.table_pagination(changed, table).unwrap() == untitled, "{format:?}");
     }
 }

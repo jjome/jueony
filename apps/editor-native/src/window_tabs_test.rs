@@ -2057,7 +2057,9 @@ fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
             let original = editor.paragraph_outline(source, paragraph).unwrap();
             let style = editor.paragraph_style(source, paragraph).unwrap();
             assert!(original.supports_level(1));
-            assert_eq!(editor.paragraph_outline(source, neighbor), Err(DocumentError::Unsupported));
+            // A011: the numbered neighbor reads as having no outline level; setting one stays refused.
+            let listed = editor.paragraph_outline(source, neighbor).unwrap();
+            assert_eq!((listed.level, listed.definition_id), (None, original.definition_id));
             assert_eq!(editor.set_paragraph_outline(source, neighbor, Some(1)), Err(DocumentError::Unsupported));
             let stale = editor.open_document(&bytes).unwrap();
             let current = editor.set_paragraph_outline(stale, paragraph, Some(1)).unwrap();

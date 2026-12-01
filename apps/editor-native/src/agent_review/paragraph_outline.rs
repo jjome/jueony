@@ -28,6 +28,14 @@ impl OutlineReview {
         editor.check_body_format_source(version, at).map_err(document_error)?;
         let text = editor.paragraph(version, at.paragraph).map_err(document_error)?;
         let outline = editor.paragraph_outline(version, at.paragraph).map_err(document_error)?;
+        // A numbered or bulleted paragraph reads as having no outline level, but a level cannot
+        // be set on it, so no review is offered.
+        if outline.level.is_none()
+            && (editor.paragraph_numbering(version, at.paragraph).map_err(document_error)?.is_some()
+                || editor.paragraph_bullet(version, at.paragraph).map_err(document_error)?.is_some())
+        {
+            return Err(AgentEditError::OutsideScope);
+        }
         if text.trim().is_empty() || definition == 0 || definition != outline.definition_id
             || level.is_some() == outline.level.is_some()
             || level.is_some_and(|target| !outline.supports_level(target))

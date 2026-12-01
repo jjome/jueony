@@ -1581,7 +1581,8 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                     assert!(store.read(&draft).unwrap().unwrap().source_origin().is_some());
                     let entry = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
                         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-                    assert_eq!(&fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
+                    // A draft of a saved document records its verified origin and the original's identity.
+                    assert_eq!(&fs::read(entry).unwrap()[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.

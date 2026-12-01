@@ -137,7 +137,7 @@ pub use jueony::{BodyPagePaperPastePreview, PageHidePreview, SectionBreakPreview
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
 #[cfg(windows)]
 pub use jueony::HwpSumCopyApproval;
-pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection};
+pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection, SCOPED_DRAFT_SCHEMA};
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{

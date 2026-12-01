@@ -597,3 +597,50 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 
 - N020의 비활성 소유 창 활성화 넘김(`modal_activation::route_owner_message`의 `WM_ACTIVATE`)
 - 최소 추적 크기(`WM_GETMINMAXINFO`)
+
+## 23차 창 시험 실패 대응: 객체 대화상자 운전자와 R12 닫기 저장 (`d75217f31`, `653710ca0`)
+
+통합 `9980d451e`를 합친 뒤 고쳤고, 커밋 뒤 `926cf8438`도 합쳤다. 빌드·시험은 돌리지 않았다.
+
+### 객체 속성·크기 대화상자 운전자 (`d75217f31`)
+
+대상은 `g022_equation_properties_show_script_and_bounds_read_only_in_both_formats`, `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats`, `native_selected_png_resize_modal_recovers_both_formats`다.
+
+**확인한 것.** 라운드 20(`5be63f476`) 이후 대화상자 쪽은 바뀌지 않았다.
+
+- 대화상자 생성: `story_dialog`의 `inspect_text`와 `edit_single_line`은 그대로 `DialogBoxIndirectParamW`(소유 창 = 편집 창)를 쓰고, 편집 칸 ID도 그대로 610이다. 바뀐 것은 `EDIT`의 공개 범위뿐이다.
+- R12 이동: `run_file_command`, `begin_file_prompt`, 텍스트 서비스 바인딩은 줄 단위로 같은 순수 이동이다.
+- 화면 맞춤: `68f426999` 이후 맞는 대화상자에는 손대지 않는다.
+- 모달 루프: 소유 창 `WM_TIMER`를 가로채는 코드는 없다.
+- 운전자 조회: `GW_ENABLEDPOPUP`과 610은 대화상자와 맞는다.
+
+**진짜 원인을 가린 것.** 운전자는 `catch_unwind` 안의 확인이 하나라도 실패하면 `DELIVERED`를 거짓으로 둔다. 그래서 다음 경우가 모두 같은 4246행 문구로 보였다.
+
+- 수식 스크립트나 경계 문구가 다르다.
+- 그림 크기 초기값이 다르다.
+- 대화상자를 찾지 못했다.
+- 명령이 대화상자 없이 돌아왔다.
+
+**고친 것(시험만).**
+
+- 운전자는 편집 창이 직간접으로 소유한 보이고 켜진 최상위 창 가운데 해당 컨트롤이 있는 것을 찾는다. `GW_ENABLEDPOPUP`은 z순서 첫 팝업 하나만 돌려줘, 다른 소유 팝업이 위에 있으면 대화상자를 가린다.
+- 실패하면 단언 문구에 이유를 담는다. 이유는 셋 중 하나다.
+  - 대화상자 안에서 실패한 확인의 패닉 문구
+  - 3초 동안 본 소유 창의 클래스와 제목
+  - 대화상자 없이 돌아온 경우의 알림
+
+다음 실행에서 이 문구가 실제 원인을 가리킨다. 제품 버그는 증명하지 못해 제품은 고치지 않았다.
+
+### R12 닫기 저장 실패 (`653710ca0`)
+
+**닫기 경로.** `WM_CLOSE` → `run_file_command(Close)` → `confirm_all_documents` → 저장 확인 → `save_file` → `show_file_error` 순서다. R12 이동(`914cc0595`)은 가시성만 바뀐 순수 이동이고, 경로는 그대로다.
+
+**원인.** 시험의 응답기는 두 번째 상자를 "파일에 접근할 수 있는 권한이 없습니다."(PermissionDenied) 문구로만 찾았다. 그런데 `eb1ab46b3`(11-29) 이후 묶인 저장은 트랜잭션 이동으로 원본을 옮긴다. 삭제 공유를 막은 잠금은 이 이동을 공유 위반으로 거절할 수 있다. 공유 위반은 Rust에서 `PermissionDenied`로 분류되지 않아, `map_file_error`의 대체값인 `WriteFailed`("파일을 쓰지 못했습니다.")가 된다. 그러면 응답기가 상자를 지나치고, 15초 뒤 감시 스레드가 124로 끝낸다. 실제 문구는 실행으로 확인하지 못했다.
+
+**고친 것(시험만).**
+
+- 두 번째 단계는 편집 창이 소유한 보이는 "Jueony" 상자의 문구를 문구와 상관없이 기록하고 확인으로 닫는다.
+  - 이미 답한 상자와 숨은 상자는 건너뛴다. 끝나 가는 저장 확인 상자를 오류로 잘못 읽지 않게 하려는 것이다.
+- `WM_CLOSE`가 돌아온 뒤 기록한 문구를 확인한다. 디스크 단계 거절 셋(`PermissionDenied`, `WriteFailed`, `AtomicSaveUnavailable`)의 `file_error_message` 가운데 하나여야 한다. 셋 모두 파일과 바인딩을 그대로 둔다.
+- 공용 `ModalWatchdog`를 붙였다. 20초 동안 아무도 답하지 않은 상자는 닫고 이유를 기록하며, 시험은 `fail_on_modal_hook_failure`로 그 이유를 내고 실패한다.
+- 강제 종료는 감시보다 늦은 45초로 늘렸다. 메시지 펌프 자체가 멈춘 경우만 잡는다.

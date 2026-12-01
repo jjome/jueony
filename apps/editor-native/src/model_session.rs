@@ -104,6 +104,8 @@ pub(crate) enum PendingDocumentEdit {
     NumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     /// N012: a named character style definition change, applied to every linked range at once.
     CharacterStyleDefinition(crate::agent_review::character_style_definition::CharacterStyleDefinitionReview),
+    /// N011: one paragraph style imported from a source document the user chose.
+    StyleImport(crate::agent_review::style_import::StyleImportReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -262,7 +264,8 @@ impl ModelSession {
             | PendingDocumentEdit::HeaderFooterDeletion(_)
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::StoredSum(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PositionedNestedCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) | PendingDocumentEdit::CharacterStyleDefinition(_) => Ok(()),
+            | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::StoredSum(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PositionedNestedCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) | PendingDocumentEdit::CharacterStyleDefinition(_)
+            | PendingDocumentEdit::StyleImport(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

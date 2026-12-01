@@ -41,6 +41,9 @@ mod agent_port_harness_test;
 #[cfg(test)]
 #[path = "preview/g068_agent_render_test.rs"]
 mod g068_agent_render_test;
+#[cfg(test)]
+#[path = "preview/g069_agent_section_tabs_test.rs"]
+mod g069_agent_section_tabs_test;
 pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]

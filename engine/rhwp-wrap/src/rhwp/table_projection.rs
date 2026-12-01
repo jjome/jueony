@@ -25,6 +25,60 @@ fn path_table<'a>(paragraph: &'a Paragraph, path: &[(usize, usize, usize)]) -> O
     path_table(table.cells.get(cell)?.paragraphs.get(index)?, rest)
 }
 
+/// Reports why a nested caption creation or removal stopped, so a test run shows the stage
+/// and the engine's own message behind `EditFailed`.
+fn report(step: &str, detail: impl std::fmt::Debug) {
+    eprintln!("[rhwp-wrap N006] nested caption {step}: {detail:?}");
+}
+
+/// The section with every HWPX paragraph ID (`<hp:p id>`) cleared. A standard HWPX save numbers
+/// paragraphs in serialization order, so adding or removing a caption paragraph moves every
+/// later ID. Only body paragraphs, table cells and table captions are walked. Any other control
+/// may hold paragraphs or references to these IDs, so the comparison is refused.
+fn without_hwpx_paragraph_ids(mut section: ::rhwp::model::document::Section) -> Option<::rhwp::model::document::Section> {
+    fn clear(paragraph: &mut Paragraph) -> Option<()> {
+        let header = &mut paragraph.raw_header_extra;
+        if header.len() == 10 && header[..6] == [0; 6] {
+            header.clear();
+        }
+        for control in &mut paragraph.controls {
+            match control {
+                Control::SectionDef(_) | Control::ColumnDef(_) => {}
+                Control::Table(table) => {
+                    for cell in &mut table.cells {
+                        for paragraph in &mut cell.paragraphs { clear(paragraph)?; }
+                    }
+                    if let Some(caption) = &mut table.caption {
+                        for paragraph in &mut caption.paragraphs { clear(paragraph)?; }
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+    if !section.section_def.master_pages.is_empty() {
+        return None;
+    }
+    for paragraph in &mut section.paragraphs { clear(paragraph)?; }
+    Some(section)
+}
+
+/// A saved caption keeps the content the live caption had. Its row records and paragraph ID
+/// are rebuilt by the save, so they are not compared here.
+fn same_caption_content(saved: &::rhwp::model::shape::Caption, live: &::rhwp::model::shape::Caption) -> bool {
+    use ::rhwp::model::raw_provenance::record_digest;
+    let ([saved_paragraph], [live_paragraph]) = (saved.paragraphs.as_slice(), live.paragraphs.as_slice()) else {
+        return false;
+    };
+    saved.direction == live.direction && saved.spacing == live.spacing && saved.width == live.width
+        && saved.max_width == live.max_width && saved.include_margin == live.include_margin
+        && record_digest(&saved.vert_align) == record_digest(&live.vert_align)
+        && saved_paragraph.text == live_paragraph.text && saved_paragraph.controls.is_empty()
+        && saved_paragraph.para_shape_id == live_paragraph.para_shape_id
+        && record_digest(&saved_paragraph.char_shapes) == record_digest(&live_paragraph.char_shapes)
+}
+
 /// Binds creation to the inspected document and selected nested table.
 pub struct NestedVerticalCaptionCreation {
     direction: crate::NestedVerticalCaption,
@@ -338,9 +392,12 @@ impl EngineDocument {
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let anchor = address.anchor;
         let evidence = self.core.inspect_nested_vertical_caption_creation_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
-            .map_err(|_| UnsupportedContent)?;
+            .map_err(|error| { report("creation inspection in the engine", &error); UnsupportedContent })?;
         let token = evidence["token"].as_str().ok_or(UnsupportedContent)?.to_owned();
-        if evidence["page"] != page { return Err(UnsupportedContent); }
+        if evidence["page"] != page {
+            report("creation inspection", format!("owner page {} differs from page {page}", evidence["page"]));
+            return Err(UnsupportedContent);
+        }
         Ok(NestedVerticalCaptionCreation {
             identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token, direction,
         })
@@ -367,7 +424,21 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[anchor.section];
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
+        if !raw_section_can_rebuild(section, &expected) {
+            report("creation", "the section cannot be rebuilt from its model");
+            return Err(UnsupportedContent);
+        }
+        let hwp = approval.format == crate::DocumentFormat::Hwp;
+        // After the same-format save, the section without the caption must equal the section
+        // before the edit. HWPX renumbers paragraph IDs on every save, so they are left out.
+        let comparable = move |section: ::rhwp::model::document::Section| -> Option<[u8; 32]> {
+            let section = if hwp { section } else { without_hwpx_paragraph_ids(section)? };
+            Some(section_model_digest(&section))
+        };
+        let original = comparable(copy_section_model(section)).ok_or_else(|| {
+            report("creation", "the section holds a control whose HWPX paragraph IDs cannot be compared");
+            UnsupportedContent
+        })?;
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
         let top = approval.direction == crate::NestedVerticalCaption::Top;
@@ -381,16 +452,16 @@ impl EngineDocument {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
             let target = path_table_mut(&mut expected.paragraphs[anchor.paragraph], &path).ok_or(UnsupportedContent)?;
-            let hwp = approval.format == crate::DocumentFormat::Hwp;
             let flags = target.common.attr;
             if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
                 || target.raw_ctrl_data.get(..4) != Some(flags.to_le_bytes().as_slice())
                 || target.raw_ctrl_seal != Some(record_digest(&target.common))))
             {
+                report("creation", "the table already has a caption or its HWP header is out of sync");
                 return Err(UnsupportedContent);
             }
             self.core.create_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, top)
-                .map_err(|_| EditFailed)?;
+                .map_err(|error| { report("creation in the engine", &error); EditFailed })?;
             let live = self.core.document();
             let live_section = &live.sections[anchor.section];
             let table = path_table(&live_section.paragraphs[anchor.paragraph], &path).ok_or(EditFailed)?;
@@ -400,9 +471,11 @@ impl EngineDocument {
                 || caption.width != target.common.width || caption.max_width != target.common.width
                 || caption.include_margin || paragraph.text != text || !paragraph.controls.is_empty()
             {
+                report("created caption", "direction, spacing, width or text differs from the request");
                 return Err(EditFailed);
             }
-            target.caption = Some(caption.clone());
+            let created = caption.clone();
+            target.caption = Some(created.clone());
             target.common.attr |= FLAG;
             if hwp {
                 target.attr = target.common.attr;
@@ -410,23 +483,59 @@ impl EngineDocument {
                 target.raw_ctrl_seal = Some(record_digest(&target.common));
             }
             let digest = section_model_digest(&expected);
-            let verify = |doc: &Self| {
-                let model = doc.core.document();
-                if doc.core.page_count() != pages || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
-                    || other_section_state(model, anchor.section) != neighbors || document_resource_state(model) != resources
-                {
-                    return Err(EditFailed);
-                }
-                Ok(())
-            };
-            verify(self)?;
-            if other_pages(self)? != others_before { return Err(EditFailed); }
-            let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
-            verify(&reopened)?;
-            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
-                || self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
-                    != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+            if self.core.page_count() != pages {
+                report("live document", "the page count changed");
+                return Err(EditFailed);
+            }
+            if live.sections.get(anchor.section).map(section_model_digest) != Some(digest) {
+                report("live section", "something other than the new caption changed");
+                return Err(EditFailed);
+            }
+            if other_section_state(live, anchor.section) != neighbors || document_resource_state(live) != resources {
+                report("live document", "another section or a shared resource changed");
+                return Err(EditFailed);
+            }
+            if other_pages(self)? != others_before {
+                report("live document", "another page changed");
+                return Err(EditFailed);
+            }
+            let saved = self.encode(approval.format).map_err(|_| { report("same-format save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            let model = reopened.core.document();
+            if reopened.core.page_count() != pages || other_section_state(model, anchor.section) != neighbors
+                || document_resource_state(model) != resources
             {
+                report("reopened document", "the page count, another section or a shared resource changed");
+                return Err(EditFailed);
+            }
+            // The saved caption keeps the live content; without it the section is the one before the edit.
+            let mut kept = copy_section_model(model.sections.get(anchor.section).ok_or(EditFailed)?);
+            let host = kept.paragraphs.get_mut(anchor.paragraph).ok_or(EditFailed)?;
+            let table = path_table_mut(host, &path).ok_or(EditFailed)?;
+            let stored = table.caption.take().ok_or(EditFailed)?;
+            if !same_caption_content(&stored, &created) || table.common.attr & FLAG == 0 {
+                report("reopened caption", "its content or the caption flag differs from the live caption");
+                return Err(EditFailed);
+            }
+            table.common.attr &= !FLAG;
+            if hwp {
+                table.attr = table.common.attr;
+                let head = table.raw_ctrl_data.get_mut(..4).ok_or(EditFailed)?;
+                head.copy_from_slice(&table.common.attr.to_le_bytes());
+                table.raw_ctrl_seal = Some(record_digest(&table.common));
+            }
+            if comparable(kept) != Some(original) {
+                report("reopened section", "without the caption it differs from the section before the edit");
+                return Err(EditFailed);
+            }
+            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)? {
+                report("reopened layout", "a page differs from the live layout");
+                return Err(EditFailed);
+            }
+            if self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+            {
+                report("reopened cells", "a projected table cell differs from the live projection");
                 return Err(EditFailed);
             }
             Ok(())
@@ -447,7 +556,7 @@ impl EngineDocument {
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let anchor = address.anchor;
         let evidence = self.core.inspect_nested_vertical_caption_removal_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
-            .map_err(|_| UnsupportedContent)?;
+            .map_err(|error| { report("removal inspection in the engine", &error); UnsupportedContent })?;
         let (Some(text), Some(token)) = (evidence["text"].as_str(), evidence["token"].as_str())
             else { return Err(UnsupportedContent); };
         if evidence["page"] != page { return Err(UnsupportedContent); }
@@ -503,13 +612,17 @@ impl EngineDocument {
             table.raw_ctrl_seal = Some(record_digest(&table.common));
         }
         let live_digest = section_model_digest(&expected);
-        let reopened_digest = if canonical_hwpx_caption
-            && canonical_hwpx_caption_removal_ids(document, &mut expected, &path, anchor)
-        {
-            section_model_digest(&expected)
-        } else {
-            live_digest
+        // A standard HWPX save renumbers paragraph IDs, so outside the canonical shape below the
+        // reopened section is compared without them. Taken before that shape shifts any ID.
+        let expected_without_ids = if hwp { None } else {
+            Some(without_hwpx_paragraph_ids(expected.clone()).map(|section| section_model_digest(&section)).ok_or_else(|| {
+                report("removal", "the section holds a control whose HWPX paragraph IDs cannot be compared");
+                UnsupportedContent
+            })?)
         };
+        let canonical = canonical_hwpx_caption
+            && canonical_hwpx_caption_removal_ids(document, &mut expected, &path, anchor);
+        let reopened_digest = if canonical { section_model_digest(&expected) } else { live_digest };
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
         let request = serde_json::json!({"token": approval.token}).to_string();
@@ -521,28 +634,43 @@ impl EngineDocument {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
             self.core.remove_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, approval.direction == crate::NestedVerticalCaption::Top)
-                .map_err(|_| EditFailed)?;
-            let verify = |doc: &Self, digest| {
+                .map_err(|error| { report("removal in the engine", &error); EditFailed })?;
+            let verify = |stage: &str, doc: &Self, digest: Option<[u8; 32]>| {
                 let model = doc.core.document();
-                if doc.core.page_count() != pages
-                    || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
+                let section = model.sections.get(anchor.section);
+                let matches = match digest {
+                    Some(digest) => section.map(section_model_digest) == Some(digest),
+                    // HWPX outside the canonical shape: every paragraph ID is left out.
+                    None => section.map(copy_section_model).and_then(without_hwpx_paragraph_ids)
+                        .map(|section| section_model_digest(&section)) == expected_without_ids,
+                };
+                if doc.core.page_count() != pages || !matches
                     || other_section_state(model, anchor.section) != neighbors
                     || document_resource_state(model) != resources
                 {
+                    report(stage, "the page count, the section without the caption, another section or a shared resource differs");
                     return Err(EditFailed);
                 }
                 Ok(())
             };
-            verify(self, live_digest)?;
-            if other_pages(self)? != others_before { return Err(EditFailed); }
-            let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?)
-                .map_err(|_| EditFailed)?;
-            verify(&reopened, reopened_digest)?;
+            verify("live document", self, Some(live_digest))?;
+            if other_pages(self)? != others_before {
+                report("live document", "another page changed");
+                return Err(EditFailed);
+            }
+            let saved = self.encode(approval.format).map_err(|_| { report("same-format save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            verify("reopened document", &reopened, if hwp || canonical { Some(reopened_digest) } else { None })?;
             if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
                 != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
-                || self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
-                    != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
             {
+                report("reopened layout", "a page differs from the live layout");
+                return Err(EditFailed);
+            }
+            if self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+            {
+                report("reopened cells", "a projected table cell differs from the live projection");
                 return Err(EditFailed);
             }
             Ok(())

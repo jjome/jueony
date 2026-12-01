@@ -416,3 +416,49 @@ fn a045_master_line_reopens_on_its_section_pages_keeps_the_png_and_undoes_in_bot
         println!("{format:?}: A045 master line was set on section 0 only, reopened and was undone once");
     }
 }
+
+#[test]
+fn a046_master_line_deletion_reopens_without_the_line_keeps_the_png_and_undoes_in_both_formats() {
+    let png = png();
+    let line = "지울 바탕쪽";
+    for format in FORMATS {
+        let mut editor = open();
+        let seed = two_sections_with_png(&mut editor, &png);
+        let seed = editor.set_section_master_line(seed, 0, Some(line)).unwrap();
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let before = editor.page_layout(source, 0..2).unwrap();
+        assert_eq!(editor.section_master_line(source, 0), Ok(Some(line.to_owned())), "{format:?}");
+        assert!(shows_line(&editor, source, 0, line), "{format:?}");
+
+        // 거절: 없는 구역. 바탕쪽이 없는 구역에서 지우기는 편집이 아니다.
+        assert!(editor.set_section_master_line(source, 9, None).is_err(), "{format:?}");
+        assert_eq!(editor.set_section_master_line(source, 1, None), Ok(source), "{format:?}: nothing to delete");
+        unchanged(&editor, source, format, &baseline);
+        // 거절: 여러 줄 바탕쪽은 한 줄 삭제로 지우지 않는다.
+        let mut multiline = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+        multiline.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+            text: "두 줄\n바탕".into(), x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+            font_size: 1000, color: [0; 3], bold: false,
+        })).unwrap();
+        let wire = if format == DocumentFormat::Hwp { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+        let multiline = editor.open_document(&multiline.encode(wire).unwrap()).unwrap();
+        let multiline_bytes = editor.encode_document(multiline, format).unwrap();
+        assert_eq!(editor.set_section_master_line(multiline, 0, None), Err(DocumentError::Unsupported), "{format:?}");
+        assert_eq!(editor.encode_document(multiline, format).unwrap(), multiline_bytes);
+
+        let deleted = editor.set_section_master_line(source, 0, None).unwrap();
+        assert_eq!(deleted.revision, source.revision + 1, "{format:?}: one edit");
+        let (reopened, saved) = save_and_reopen(&mut editor, deleted, format);
+        assert_eq!(editor.section_master_line(reopened, 0), Ok(None), "{format:?}");
+        assert!(!shows_line(&editor, reopened, 0, line), "{format:?}: the master line is gone from the page");
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}");
+        assert_eq!(after.pages[1].text, before.pages[1].text, "{format:?}: the other section's page is unchanged");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the deletion and reopen");
+
+        let undone = undo_redo_round_trip(&mut editor, deleted, format, &baseline, &saved);
+        assert_eq!(editor.section_master_line(undone, 0), Ok(Some(line.to_owned())));
+        assert!(shows_line(&editor, undone, 0, line));
+        println!("{format:?}: A046 master line was deleted from section 0, reopened and restored by one Undo");
+    }
+}

@@ -8088,10 +8088,22 @@ mod tests {
                 .env(CHILD, "1")
                 .output()
                 .expect("launch the Win32 macro test process");
-            assert!(
-                child.status.success(), "Win32 macro test process failed ({}):\n{}\n{}",
-                child.status, String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr),
-            );
+            if !child.status.success() {
+                // Long child logs are truncated by the runner, so the panic comes first and only
+                // the end of each stream follows it.
+                let (stdout, stderr) = (String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+                let panic: Vec<&str> = stderr.lines().chain(stdout.lines())
+                    .skip_while(|line| !line.contains("panicked at")).take(16).collect();
+                let tail = |text: &str| {
+                    let lines: Vec<&str> = text.lines().collect();
+                    lines[lines.len().saturating_sub(40)..].join("\n")
+                };
+                panic!(
+                    "Win32 macro test process failed ({}); child panic:\n{}\n--- child stderr (last 40 lines) ---\n{}\n--- child stdout (last 40 lines) ---\n{}",
+                    child.status, if panic.is_empty() { "(no panic line)".to_owned() } else { panic.join("\n") },
+                    tail(&stderr), tail(&stdout),
+                );
+            }
             return;
         }
         #[cfg(feature = "native-isolated-desktop-tests")]

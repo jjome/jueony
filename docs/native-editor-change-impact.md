@@ -128,3 +128,15 @@ pwsh -File scripts/test-native-change-impact.ps1
 - 이 문서의 스크립트는 2026-12-01에 작성만 했다. 실제 합본 빌드에서 첫 실행 때 Cargo 필터 일부가 시험을 하나도 고르지 않으면 `NO_TESTS`로 실패한다. 그때는 대응표의 필터를 고친다.
 - 대응표는 모듈 이름과 경로 규칙에 기대는 수작업 자료다. 호출 관계를 분석하지 않으므로 넓게 잡았고, 맞는 규칙이 없으면 전체 회귀로 돌아간다.
 - 원래 R15 범위의 "가짜와 실제 adapter 계약 일치"는 기존 Cargo 시험 묶음이 다루며 이 묶음이 새로 확인하는 항목은 아니다.
+
+## Cargo 회귀 기록 (r15_)
+
+`apps/editor-native/tests/r15_regression_record.rs`는 같은 문서를 래퍼(`rhwp-wrap`)와 편집기 공개 파사드로 각각 열고, 쪽 수·같은 형식 재인코딩과 다시 열기·다른 형식 변환(편집기)의 정상 결과와 손상 사본·닫은 판의 거절을 문서 SHA-256별로 기록한다. 기록에는 위 식의 엔진 지문, 래퍼·앱 크레이트 버전과 `Cargo.lock` SHA-256이 같이 들어간다. 두 층의 쪽 수가 다르거나 기대한 거절이 일어나지 않으면 실패다. 한글 결과는 지문이 같을 때만 읽어 `hancomStatus`로 따로 적고 자동 판정에 섞지 않는다.
+
+```powershell
+$env:JUEONY_R15_RECORD = (Join-Path $out 'r15-record.json')
+$env:JUEONY_R15_CORPUS = 'build/hancom-audit/corpus'   # 선택: 추가 HWP·HWPX 폴더
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test r15_regression_record -- --test-threads=1
+```
+
+기본 코퍼스는 편집기로 만든 빈 문서·본문 한 문단·여러 문단을 HWP·HWPX로 저장한 6개다. 한글 결과는 `JUEONY_R15_HANCOM_N041`, `JUEONY_R15_HANCOM_N042`에 각 `comparison.json` 경로를 넣으면 읽는다.

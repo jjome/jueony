@@ -21,7 +21,10 @@ impl Preview {
     }
 
     /// Shows `page`. Past the first page the body caret moves to the start of the object's
-    /// anchor paragraph, or the next one, when that position is painted on `page`.
+    /// anchor paragraph, the next one or a body run painted on `page` when one of them has caret
+    /// geometry there. Otherwise the page is shown with the body caret left where it was: the
+    /// restored object selection does not depend on it, and an HWP paragraph that begins with an
+    /// anchored text box can have no caret geometry at all.
     pub(super) fn show_draft_page(&mut self, version: DocumentVersion, page: DocumentPage, anchor: Paragraph) -> bool {
         if self.version != version {
             return false;
@@ -38,9 +41,9 @@ impl Preview {
                     let (x, y) = (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0);
                     self.editor.hit_test_body(version, page.index, x, y).ok().flatten().filter(|&at| on_page(at))
                 }));
-            let Some(caret) = caret else { return false };
-            if self.set_pointer_selection(caret, caret).is_none() {
-                return false;
+            if let Some(caret) = caret {
+                // A failed caret move leaves the previous body caret; the page is still shown.
+                let _ = self.set_pointer_selection(caret, caret);
             }
         }
         self.page = Some(page);

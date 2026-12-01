@@ -442,6 +442,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SolidBackground(_, review) => review.structure_units(),
             Self::SectionColumns(review) => review.structure_units(),
             Self::TableRowSplit(review) => review.structure_units(),
+            Self::NestedCellText(review) => review.structure_units(),
             Self::StoredSum(review) => review.structure_units(),
             Self::FormulaFill(review) => review.structure_units(),
             Self::MonthFill(target) => target.structure_units(),
@@ -473,7 +474,8 @@ impl crate::model_session::PendingDocumentEdit {
             | Self::CharacterStyleDefinition(..) => StructureKind::Style,
             Self::Bookmark(..) | Self::DeleteBookmark(..) => StructureKind::Bookmark,
             Self::SplitPrimary(..) | Self::SimpleCellText(..) | Self::ReplacePrimary(..) | Self::RectangleMerge(..)
-            | Self::Subdivision(..) | Self::FormulaFill(..) | Self::StoredSum(..) | Self::MonthFill(..) => StructureKind::TableCell,
+            | Self::Subdivision(..) | Self::FormulaFill(..) | Self::StoredSum(..) | Self::MonthFill(..)
+            | Self::NestedCellText(..) => StructureKind::TableCell,
             Self::RepeatTitles(..) | Self::TablePageBreak(..) | Self::JoinTables(..) | Self::TableRowSplit(..)
             | Self::BlankTable(..) => StructureKind::Table,
             Self::PositionedNestedCaption(..) => StructureKind::Object,

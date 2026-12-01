@@ -12,7 +12,10 @@ mod nested_word_hwp_readback;
 mod nested_caption_lifecycle;
 #[path = "deep_nested_target.rs"]
 mod deep_nested_target;
+#[path = "nested_cell_agent.rs"]
+mod nested_cell_agent;
 pub(crate) use nested_caption_lifecycle::NestedCaptionCommand;
+pub(crate) use nested_cell_agent::NestedCellTextReview;
 
 use super::{DocumentError, DocumentVersion, Preview, body_style_selection};
 

@@ -101,6 +101,8 @@ mod window_section_break_review;
 mod window_agent_section_columns;
 #[path = "window_agent_table_row_split.rs"]
 mod window_agent_table_row_split;
+#[path = "window_agent_nested_cell.rs"]
+mod window_agent_nested_cell;
 #[path = "window_table_cell_size.rs"]
 mod window_table_cell_size;
 #[path = "window_table_cell_padding.rs"]
@@ -448,6 +450,7 @@ enum ModelCommand {
     SectionBreak,
     SectionColumns,
     PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand),
+    NestedCellText,
     TableRowSplit,
     LineNumbers,
     SolidBackground,

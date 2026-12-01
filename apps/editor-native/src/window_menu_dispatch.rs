@@ -427,6 +427,7 @@ impl WindowState {
             MenuCommand::ModelCreateNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Create(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteNestedTopCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Top)), Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelDeleteNestedBottomCaption => self.run_model_command(hwnd, ModelCommand::PositionedNestedCaption(crate::preview::nested_table_read::NestedCaptionCommand::Remove(jueony_editor_native::NestedVerticalCaption::Bottom)), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelNestedCellText => self.run_model_command(hwnd, ModelCommand::NestedCellText, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelTableRowSplit => self.run_model_command(hwnd, ModelCommand::TableRowSplit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionColumns => self.run_model_command(hwnd, ModelCommand::SectionColumns, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSectionPaper => self.run_model_command(hwnd, ModelCommand::SectionPaper, None),

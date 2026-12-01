@@ -584,3 +584,11 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 전송 전: 봉인한 셀이 사본에서 1×2 또는 2×1 분할을 받는지 확인한다(보호·병합 셀은 모델 호출 전에 거절). 응답 뒤에는 기존 분할 검토(사본 시험·구조 단위)·승인·`apply_agent_subdivision` 한 경로를 그대로 쓴다. 범위 밖 응답은 알림만 내고 문서를 바꾸지 않는다.
 - 시험 `src/n005_agent_test.rs`(HWPX·HWP): `n005_agent_grid_request_is_one_strict_rows_and_columns_tool`, `n005_agent_model_grid_reviews_as_one_table_cell_split_after_the_copy_dry_run`, `n005_agent_out_of_range_or_single_cell_grids_are_refused_without_a_change`, `n005_agent_approval_rechecks_the_sealed_caret_and_version`, `n005_agent_chosen_grid_applies_once_with_one_undo_and_keeps_the_source`.
 - 남은 것: 새 대화상자·메뉴의 Win32 시험은 없다. 내용 분배·행/열 참조 이관은 여전히 제품에 없다. JSON 배열 `[2,3]` 응답은 serde가 구조체로 읽어 2×3이 된다(다른 도구와 같고 관문은 그대로 적용).
+
+### N006 — 중첩 셀 한 줄 바꾸기 Agent (모든 깊이)
+
+- 빠졌던 부분: 중첩 표 Agent는 캡션(1832·1835·1840·1961–1964)만 있었다. 레거시 `set_table_cell`에 해당하는 중첩 셀 문구 Agent가 없었다(수동 1797·1966만 있음).
+- 새 메뉴 `ModelNestedCellText = 1968` "OpenAI 중첩 셀 한 줄 바꾸기 제안…" → `ModelCommand::NestedCellText` → 창에서 바꿀 문구를 이 장치에서만 입력 → `Preview::prepare_agent_nested_cell_text`가 선택 셀(깊이 1은 기존 단일 주소, 깊이 2 이상은 소유 사슬 주소)을 봉인하고 같은 형식 사본에서 바꾸기·저장·재열기로 증명(HWP는 수동 경로와 같은 제한된 재열기 이동 허용) → 엄격 도구 `replace_nested_cell_text` 고정 슬롯 0(`OpenAiResponses::generate_nested_cell_text`, 새 파일 `model_runtime/openai_nested_agent.rs`) → 검토 대기열의 TableCell 단위 1개 → 승인 시 편집기·범위·판·형식·선택 주소·그려진 쪽·원본 파일·셀 문구를 다시 확인 → 사본 증명 다시 → 원본 파일을 잡은 채 `replace_nested_cell_match` 한 번(되돌리기 1회).
+- 문구 한계는 수동 명령과 같다: 문자·숫자 단어와 공백 한 칸, 최대 64자.
+- 시험 `src/preview/nested_cell_agent_test.rs`(nested-cell-state 시료, HWPX·HWP): `n006_agent_nested_cell_text_runs_over_an_injected_port_at_depth_one_and_two_in_both_formats`(범위 밖 문구 7종 전송 전 거절, 다른 슬롯·추가 인자·깨진 응답 거절과 무변경, 구조 단위, 컨트롤러 적용·같은 형식 재열기·다른 깊이 문구 보존·Undo 바이트·원본 파일), `n006_agent_nested_cell_text_rechecks_approval_and_keeps_the_source_in_both_formats`(다른 범위·다른 셀·다른 편집기·읽기 전용 원본·사본 저장 실패·낡은 두 번째 승인 거절).
+- 처음 실행 때 확인될 가정: 깊이 1 셀(0,1)의 HWP 사본 증명 통과(깊이 2는 수동 시험에서 통과).

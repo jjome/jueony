@@ -9,6 +9,9 @@ use crate::model_runtime::{
     winhttp::post_json,
 };
 
+#[path = "openai_nested_agent.rs"]
+mod nested_agent;
+
 const TOOL: &str = "add_body_bookmark";
 pub const OPENAI_BOOKMARK_MODEL: &str = "gpt-4.1-mini";
 

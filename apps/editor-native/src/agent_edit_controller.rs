@@ -242,6 +242,18 @@ impl ModelSession {
         })
     }
 
+    /// N006: stages the confirmed nested cell line replacement after rechecking it.
+    pub(crate) fn prepare_nested_cell_text(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        review: crate::preview::nested_table_read::NestedCellTextReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_agent_nested_cell_text(scope, &review).map_err(|error| error.to_string())?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::NestedCellText(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_table_row_split(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         review: crate::preview::table_cell_size::TableRowSplitReview,
@@ -781,6 +793,9 @@ impl ModelSession {
                 .map_err(|error| error.to_string()),
             PendingDocumentEdit::PositionedNestedCaption(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string())
+            }),
+            PendingDocumentEdit::NestedCellText(review) => next_style_scope().and_then(|scope| {
+                preview.apply_agent_nested_cell_text(scope, review).map_err(|error| error.to_string())
             }),
             PendingDocumentEdit::TableRowSplit(review) => next_style_scope().and_then(|scope| {
                 preview.apply_agent_table_row_split(scope, review).map_err(|error| error.to_string())

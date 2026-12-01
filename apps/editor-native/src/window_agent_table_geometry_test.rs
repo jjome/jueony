@@ -18,6 +18,8 @@ type Sizes = Vec<Vec<(PageLength, PageLength)>>;
 
 /// G047: from the last cell, F5 and the keys that block columns 2–4 of both rows, as in the product test.
 const EQUAL_COLUMN_KEYS: [u16; 4] = [VK_F5.0, VK_LEFT.0, VK_LEFT.0, VK_UP.0];
+/// G049: from the last cell, F5 and the keys that block rows 2–4 of both columns, as in the product test.
+const EQUAL_ROW_KEYS: [u16; 4] = [VK_F5.0, VK_UP.0, VK_UP.0, VK_LEFT.0];
 
 /// One AI menu command of the table geometry Agent and what it must do to its fixture.
 struct Command {
@@ -218,4 +220,30 @@ fn g048_window() {
 #[test]
 fn g048_agent_window_column_width_decline_approve_and_undo() {
     window_tabs_test::on_worker_desktop("g048_agent_window_column_width_decline_approve_and_undo", g048_window);
+}
+
+/// G049: rows 2–4 of both columns become 5001, 5001 and 5000 high, keeping their 15002 total;
+/// the first row and every width stay.
+fn equal_rows(sizes: &mut Sizes) {
+    for (row, height) in [(1, 5001), (2, 5001), (3, 5000)] {
+        for cell in &mut sizes[row] {
+            cell.1 = PageLength(height);
+        }
+    }
+}
+
+fn g049_window() {
+    exercise(&Command {
+        id: "g049", menu: MenuCommand::ModelEqualRows, tool: "equalize_table_rows",
+        prompt: jueony_editor_native::model_runtime::OpenAiResponses::EQUAL_ROWS_PROMPT,
+        fixture: fixture::unequal_rows, shape: (4, 2), text: &fixture::ROW_TEXT,
+        click: (3, 1), keys: &EQUAL_ROW_KEYS, width: None,
+        hwp_refusal: crate::agent_review::AgentEditError::ProtectedRange.to_string(),
+        expect: equal_rows,
+    });
+}
+
+#[test]
+fn g049_agent_window_equal_rows_decline_approve_and_undo() {
+    window_tabs_test::on_worker_desktop("g049_agent_window_equal_rows_decline_approve_and_undo", g049_window);
 }

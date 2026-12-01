@@ -175,6 +175,18 @@ mod table_row_split_wire;
 #[path = "window_agent_nested_top_caption_wire_test.rs"]
 mod nested_top_caption_wire;
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_n005_agent_window_test.rs"]
+mod n005_agent_window;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_n006_agent_window_test.rs"]
+mod n006_agent_window;
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_g132_agent_window_test.rs"]
+mod g132_agent_window;
+
 #[path = "window_agent_cell_vertical_alignment_test.rs"]
 mod cell_vertical_alignment_test;
 

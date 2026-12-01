@@ -300,3 +300,8 @@
 - **정리**: 저장 증명 함수를 `verify_grid_save(core, address, format, tracks, frame)`로 바꿔 새 문서(HWP)와 변환 HWPX(HWPX)가 함께 쓴다. 쓰이지 않게 된 `span_grid_format`은 지웠다. 열 경로는 `ColumnProof`(열린 HWP, 새 문서, 변환 HWPX)로 증명 방식을 고른다.
 - **시험** (`44bac5d6d`): 래퍼 `n007_span_grid_converted_hwpx_column_is_proved_by_its_own_save`를 추가했다. 래퍼 거절 시험은 변환 패키지에 `Scripts/references.xml`을 더한 경우로 바꿨다. `tests/new_merged_table.rs`는 다시 연 HWPX의 열 넣기·빼기 성공으로 바꿨다. 편집기 `native_new_merged_table.rs`에 `n007_saved_new_document_merged_table_takes_column_edits_after_reopening_in_both_formats`를 추가했다(두 형식 저장, 재열기, 열 넣기, 같은 형식 저장·재열기, Undo 한 번, 열 빼기). `native_merged_table_grid.rs`의 열 시험은 `n007_column_insert_extends_title_merge_and_reverses_in_both_formats`로 되돌려 두 형식을 모두 편집한다. Win32 `native_n007_hwp_disjoint_column_manual_menu`는 `hwp5-origin.hwpx`의 열 넣기가 이제 한 번의 편집으로 되고 Undo로 돌아오는지 확인한다.
 - 빌드·시험은 돌리지 않았다.
+
+### 7차 추가 수정: 래퍼 16회차 실패 세 건
+
+- **`tests/new_merged_table.rs` 두 건의 `ParagraphNotFound`** (`7341e8a0c`): 제품 결함이 아니라 시험 기대가 잘못됐다. `cell_paragraph_text`(`resolve_cell_paragraph` → `unmerged_cell`)는 병합되지 않은 셀만 읽는다. 기대 목록에 병합 제목 `(0, 0)`이 들어 있었다. 목록에서 빼고, 쪽 배치에서 병합 영역과 그 안에 그려진 글자(`일정표🙂`)를 함께 확인한다. 편집기 `native_new_merged_table.rs`의 같은 기대도 뺐다(`cell_paragraph`도 같은 읽기를 쓴다).
+- **`n007_span_grid_rejections_leave_the_document_unchanged`의 `Hwp/ambiguous-height`** (`c11c07f16`): 열린 HWP 파일에서 한 셀의 저장 높이가 같은 행의 다른 셀과 1만큼 다른 경우다. 6차의 행 확정(`settled_rows`)은 그려진 높이를 믿고 그 행을 고르게 맞춘 뒤 편집을 받아들였다. 행 확정은 새 표만을 위한 것이다. 새 표는 저장된 셀들이 서로 맞고 표 틀 높이에만 여분이 있다. 그래서 행 확정을 그 경우로 좁혔다. 저장된 셀들이 모든 행·열과 병합 셀 크기에서 서로 맞아야 하고(`stored_tracks(…, exact_height: false)`), 표 높이가 행 합보다 커야 한다. 저장된 셀끼리 어긋나는 모호한 표와 여분이 없는 표는 전처럼 거절한다. 이 경우는 새 문서가 아니라 열린 파일이므로 `verify_new_document_save`와는 관계없다.

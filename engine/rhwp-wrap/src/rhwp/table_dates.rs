@@ -1,4 +1,4 @@
-use super::table_fill::resolve_fill_cell;
+use super::table_fill::{fill_area, merged_fill_plan, resolve_fill_cell};
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
 use crate::{CellParagraph, TableDateFillError, TableDateStep};
 
@@ -6,17 +6,23 @@ impl EngineDocument {
     pub(crate) fn fill_table_dates(
         &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
-        let plan = self.date_fill_plan(seed, through, step)?;
+        let plan = self.date_line_plan(seed, through, step)?;
         self.apply_table_fill(seed.table, &plan).map_err(TableDateFillError::Edit)
     }
 
     pub(crate) fn preview_table_dates(
         &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<Vec<String>, TableDateFillError> {
-        self.date_fill_plan(seed, through, step)?.into_iter().map(|(target, value)| {
-            super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableDateFillError::Edit)?;
-            Ok(value)
-        }).collect()
+        Ok(self.date_line_plan(seed, through, step)?.into_iter().map(|(_, value)| value).collect())
+    }
+
+    /// A straight date line. A merged cell on the line must lie wholly on it, and every position
+    /// it covers would need the same date, so a merged cell longer than one step refuses the line.
+    fn date_line_plan(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<(CellParagraph, String)>, TableDateFillError> {
+        let plan = self.date_fill_plan(seed, through, step)?;
+        merged_fill_plan(&self.core, seed.table, fill_area(seed, through), plan).map_err(TableDateFillError::Edit)
     }
 
     pub(crate) fn preview_table_dates_two_rows(
@@ -63,12 +69,10 @@ impl EngineDocument {
         for row in top_left.row..=bottom {
             let seed = CellParagraph { row, ..top_left };
             resolve_fill_cell(&self.core, seed).map_err(Edit)?;
-            let destinations = self.date_fill_plan(seed, (row, right), step)?;
-            for (target, _) in &destinations {
-                resolve_fill_cell(&self.core, *target).map_err(Edit)?;
-            }
-            plan.extend(destinations);
+            plan.extend(self.date_fill_plan(seed, (row, right), step)?);
         }
+        // A merged destination wholly inside the rectangle takes the date its rows share.
+        let plan = merged_fill_plan(&self.core, address, fill_area(top_left, (bottom, right)), plan).map_err(Edit)?;
         Ok((page, plan))
     }
 

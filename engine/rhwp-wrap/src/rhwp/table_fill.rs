@@ -84,7 +84,7 @@ impl EngineDocument {
             core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
             let update = (|| {
                 for (target, text) in plan {
-                    let cell = resolve_fill_cell(core, *target)?;
+                    let cell = resolve_fill_target(core, *target)?;
                     if cell.paragraph.text == *text {
                         continue;
                     }
@@ -97,7 +97,7 @@ impl EngineDocument {
                     }
                     core.insert_text_in_cell_native(section, paragraph, control, index, 0, 0, text)
                         .map_err(|_| EditDocumentError::EditFailed)?;
-                    let updated = resolve_cell_paragraph(core, *target)?;
+                    let updated = resolve_fill_target(core, *target)?;
                     if updated.index != index || updated.paragraph.text != *text {
                         return Err(EditDocumentError::EditFailed);
                     }
@@ -165,17 +165,17 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let mut plan = Vec::with_capacity(count);
+        let area = fill_area(first, through);
         if top != bottom && left != right {
             let page = self.fill_grid_page(first.table)?;
             for row in top..=bottom {
                 let text = seed_text(CellParagraph { row, column: left, ..first })?;
                 for column in left + 1..=right {
-                    let target = CellParagraph { row, column, ..first };
-                    resolve_fill_cell(&self.core, target)?;
-                    plan.push((target, text.clone()));
+                    plan.push((CellParagraph { row, column, ..first }, text.clone()));
                 }
             }
-            return Ok((Some(page), plan));
+            // A merged destination wholly inside the rectangle takes the value its rows share.
+            return Ok((Some(page), merged_fill_plan(&self.core, first.table, area, plan)?));
         }
         let text = seed_text(first)?;
         let dr = i32::from(through.0) - i32::from(first.row);
@@ -186,10 +186,9 @@ impl EngineDocument {
                 column: (i32::from(first.column) + dc.signum() * index) as u16,
                 ..first
             };
-            resolve_fill_cell(&self.core, target)?;
             plan.push((target, text.clone()));
         }
-        Ok((None, plan))
+        Ok((None, merged_fill_plan(&self.core, first.table, area, plan)?))
     }
 }
 
@@ -204,6 +203,83 @@ pub(super) fn resolve_fill_cell(
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(cell)
+}
+
+/// A fill destination. Unlike `resolve_fill_cell`, a merged cell is accepted when it is
+/// addressed at its origin. Only a plan checked by `merged_fill_plan` names such a cell.
+pub(super) fn resolve_fill_target(
+    core: &DocumentCore, target: CellParagraph,
+) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
+    use EditDocumentError::{ParagraphNotFound, UnsupportedContent};
+    let table = body_table(core, target.table).ok_or(ParagraphNotFound)?;
+    if target.row >= table.row_count || target.column >= table.col_count {
+        return Err(ParagraphNotFound);
+    }
+    let index = table.cell_index_at(target.row, target.column).ok_or(ParagraphNotFound)?;
+    let cell = table.cells.get(index).ok_or(ParagraphNotFound)?;
+    if (cell.row, cell.col) != (target.row, target.column) {
+        return Err(UnsupportedContent);
+    }
+    let paragraph = cell.paragraphs.get(target.paragraph).ok_or(ParagraphNotFound)?;
+    if !paragraph.controls.is_empty() || cell.cell_protect() || cell.paragraphs.len() != 1
+        || cell.field_name.is_some() || cell.text_direction != 0 || has_unmapped_annotations(paragraph)
+    {
+        return Err(UnsupportedContent);
+    }
+    Ok(ResolvedCellParagraph { cell, paragraph, index })
+}
+
+/// Fills are planned position by position inside `area`, given as its top-left and bottom-right.
+/// A merged cell takes one value: the whole cell must lie inside `area` and every position it
+/// covers must compute the same value. A merged cell only partly selected, or one that would get
+/// two different values, refuses the fill. Every destination is then written once, at its origin.
+pub(super) fn merged_fill_plan(
+    core: &DocumentCore, table: TableAddress, area: ((u16, u16), (u16, u16)),
+    plan: Vec<(CellParagraph, String)>,
+) -> Result<Vec<(CellParagraph, String)>, EditDocumentError> {
+    use EditDocumentError::{ParagraphNotFound, UnsupportedContent};
+    let model = body_table(core, table).ok_or(ParagraphNotFound)?;
+    let ((top, left), (bottom, right)) = area;
+    let mut merged: Vec<(usize, String)> = Vec::new();
+    let mut checked = Vec::with_capacity(plan.len());
+    for (target, value) in plan {
+        if target.table != table || target.row >= model.row_count || target.column >= model.col_count {
+            return Err(ParagraphNotFound);
+        }
+        let index = model.cell_index_at(target.row, target.column).ok_or(ParagraphNotFound)?;
+        let cell = model.cells.get(index).ok_or(ParagraphNotFound)?;
+        if (cell.row_span, cell.col_span) == (1, 1) {
+            checked.push((target, value));
+            continue;
+        }
+        let last_row = u32::from(cell.row) + u32::from(cell.row_span) - 1;
+        let last_column = u32::from(cell.col) + u32::from(cell.col_span) - 1;
+        if cell.row_span == 0 || cell.col_span == 0 || cell.row < top || cell.col < left
+            || last_row > u32::from(bottom) || last_column > u32::from(right)
+        {
+            return Err(UnsupportedContent);
+        }
+        match merged.iter().find(|(owner, _)| *owner == index) {
+            Some((_, kept)) if *kept != value => return Err(UnsupportedContent),
+            Some(_) => {}
+            None => {
+                merged.push((index, value.clone()));
+                checked.push((CellParagraph { row: cell.row, column: cell.col, ..target }, value));
+            }
+        }
+    }
+    for (target, _) in &checked {
+        resolve_fill_target(core, *target)?;
+    }
+    Ok(checked)
+}
+
+/// The top-left and bottom-right of the rectangle spanned by `first` and `through`.
+pub(super) fn fill_area(first: CellParagraph, through: (u16, u16)) -> ((u16, u16), (u16, u16)) {
+    (
+        (first.row.min(through.0), first.column.min(through.1)),
+        (first.row.max(through.0), first.column.max(through.1)),
+    )
 }
 
 #[cfg(test)]

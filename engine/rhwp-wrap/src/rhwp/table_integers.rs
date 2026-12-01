@@ -1,5 +1,5 @@
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
-use super::table_fill::resolve_fill_cell;
+use super::table_fill::{fill_area, merged_fill_plan, resolve_fill_cell, resolve_fill_target};
 use crate::{CellParagraph, EditDocumentError};
 
 const MAX_CELLS: i32 = 1000;
@@ -28,13 +28,11 @@ impl EngineDocument {
     ) -> Result<(Option<u32>, Vec<(CellParagraph, String)>), EditDocumentError> {
         if first.row != through.0 && first.column != through.1 {
             let (page, plan) = self.integer_grid_plan(first, through)?;
-            return Ok((Some(page), plan));
+            // A merged destination wholly inside the rectangle takes the number its rows share.
+            return Ok((Some(page), merged_fill_plan(&self.core, first.table, fill_area(first, through), plan)?));
         }
         let plan = self.integer_line_plan(first, through)?;
-        for (target, _) in &plan {
-            resolve_fill_cell(&self.core, *target)?;
-        }
-        Ok((None, plan))
+        Ok((None, merged_fill_plan(&self.core, first.table, fill_area(first, through), plan)?))
     }
 
     fn integer_grid_plan(
@@ -51,7 +49,15 @@ impl EngineDocument {
         let mut plan = Vec::new();
         for row in top..=bottom {
             for column in left..=right {
-                let cell = resolve_fill_cell(&self.core, CellParagraph { row, column, ..first })?;
+                // A merged cell is read at its origin. `merged_fill_plan` then requires the whole
+                // cell inside the rectangle and one value for it.
+                let owner = table.cell_index_at(row, column).and_then(|index| table.cells.get(index))
+                    .ok_or(InvalidRange)?;
+                let cell = if (owner.row_span, owner.col_span) == (1, 1) {
+                    resolve_fill_cell(&self.core, CellParagraph { row, column, ..first })?
+                } else {
+                    resolve_fill_target(&self.core, CellParagraph { row: owner.row, column: owner.col, ..first })?
+                };
                 if !cell.paragraph.controls.is_empty() || cell.paragraph.text.chars().any(char::is_control)
                     || cell.paragraph.char_shapes.windows(2).any(|run| run[0].char_shape_id != run[1].char_shape_id)
                 {

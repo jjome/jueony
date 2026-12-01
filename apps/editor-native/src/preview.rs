@@ -262,6 +262,9 @@ mod cell_search;
 #[path = "preview_agent_blank_table.rs"]
 mod agent_blank_table;
 
+#[path = "preview_agent_basic_draft.rs"]
+mod agent_basic_draft;
+
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
 mod history_restore;

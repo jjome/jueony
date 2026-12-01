@@ -17,8 +17,13 @@ fn n038_rectangle_two_axes_record_and_replay_hwp_hwpx() {
             WorkspaceCommand::CreateWorkspace { name: "사각형 합성 업무" },
         ).unwrap() else { panic!("workspace creation") };
         let store = MacroStore::open(dir.path()).unwrap();
-        let legacy = store.save(workspace, "한 축", "old", "new").unwrap();
-        let both = store.save(workspace, "두 축", "old", "new").unwrap();
+        store.save(workspace, "한 축", "old", "new").unwrap();
+        store.save(workspace, "두 축", "old", "new").unwrap();
+        // A definition handle is bound to the definitions file it was read from, so saving
+        // "두 축" makes the handle returned for "한 축" stale. Take both from the current list.
+        let listed = store.list(workspace).unwrap();
+        let reviewed = |name: &str| listed.iter().find(|definition| definition.name() == name).cloned().unwrap();
+        let (legacy, both) = (reviewed("한 축"), reviewed("두 축"));
         let source = dir.path().join(format!("source.{extension}"));
         let twin = dir.path().join(format!("twin.{extension}"));
         let bytes = editor.encode_document(seed, format).unwrap();

@@ -763,10 +763,21 @@ impl EngineDocument {
                 run.bounds.x = center;
                 run.bounds.width = 0.0;
                 projected.2.bounds = run.bounds;
+            } else if edit == CaptionEdit::EqualLength {
+                // The same glyphs summed in another order can differ in the last bit, so the
+                // blanked run is compared at the end edits' micro-DIP precision.
+                let bounds = projected.2.bounds;
+                let run = projected.0.pages[0].text.iter_mut()
+                    .find(|run| run.bounds == bounds && run.text.is_empty()).ok_or(UnsupportedContent)?;
+                let micro = |value: f64| (value * 1000000.0).round() / 1000000.0;
+                run.bounds = crate::Rect {
+                    x: micro(bounds.x), y: micro(bounds.y), width: micro(bounds.width), height: micro(bounds.height),
+                };
+                projected.2.bounds = run.bounds;
             }
             Ok(projected)
         };
-        let before = layout(self, source)?;
+        let before = layout(self, source).map_err(|error| { report("text edit layout before the edit", &error); error })?;
         let document = self.core.document();
         let section = &document.sections[address.anchor.section];
         if !raw_section_can_rebuild(section, &copy_section_model(section)) {
@@ -815,22 +826,42 @@ impl EngineDocument {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         self.core.set_document(updated);
         let result = (|| {
-            let verify = |doc: &Self| {
-                if doc.nested_table_caption_with_mode(0, address, end_edit)?.1 != replacement
-                    || layout(doc, replacement)? != before
-                    || section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected
-                {
+            let verify = |stage: &str, doc: &Self| {
+                let read = doc.nested_table_caption_with_mode(0, address, end_edit)
+                    .map_err(|error| { report(stage, format!("the caption does not read back: {error:?}")); error })?.1;
+                if read != replacement {
+                    report(stage, format!("the caption reads {read:?}"));
+                    return Err(EditFailed);
+                }
+                let after = layout(doc, replacement)
+                    .map_err(|error| { report(stage, format!("the caption layout does not project: {error:?}")); error })?;
+                if after != before {
+                    let (old, new) = (&before.0.pages[0].text, &after.0.pages[0].text);
+                    let detail = match old.iter().zip(new).position(|(left, right)| left != right) {
+                        Some(index) => format!("run {index} moved: {:?} {:?} -> {:?} {:?}",
+                            old[index].text, old[index].bounds, new[index].text, new[index].bounds),
+                        None if old.len() != new.len() => format!("run count {} -> {}", old.len(), new.len()),
+                        None if before.1 != after.1 => "a projected cell changed".to_owned(),
+                        None => format!("caption bounds {:?} -> {:?}", before.2.bounds, after.2.bounds),
+                    };
+                    report(stage, detail);
+                    return Err(EditFailed);
+                }
+                if section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected {
+                    report(stage, "the section differs from the expected text edit");
                     return Err(EditFailed);
                 }
                 Ok(())
             };
-            verify(self)?;
+            verify("text edit in the live document", self)?;
             let live = self.core.document();
             if other_section_state(live, address.anchor.section) != neighbors || document_resource_state(live) != resources {
+                report("text edit in the live document", "another section or a shared resource changed");
                 return Err(EditFailed);
             }
-            let reopened = Self::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
-            verify(&reopened)?;
+            let saved = self.encode(format).map_err(|_| { report("text edit save", "encoding failed"); EditFailed })?;
+            let reopened = Self::open(&saved).map_err(|_| { report("text edit save", "the saved bytes do not reopen"); EditFailed })?;
+            verify("text edit after the same-format save", &reopened)?;
             Ok(true)
         })();
         if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {

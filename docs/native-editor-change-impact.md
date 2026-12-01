@@ -116,6 +116,7 @@ Cargo 표적은 `build/rhwp-wrap/pinned-rhwp`의 준비 엔진 지문이 현재 
 
 - 새 소스 모듈을 만들면 해당 기능의 규칙에 경로를 더한다. 더하지 않으면 그 파일의 변경은 전체 회귀를 부른다.
 - 새 시험 파일이나 필터를 표적에 넣을 때는 실제 파일과 모듈 이름을 확인한다. 정적 자기 검사로 맞는지 본다.
+- 새 통합 시험 파일(`tests/<이름>.rs`, `tests/<이름>/main.rs`)과 단위 시험이 있는 실행 파일(`src/bin`)은 반드시 Cargo 표적 하나의 `tests`·`bins`에 넣는다. 빠지면 Cargo 시험 `r15_change_impact_map`과 정적 자기 검사가 실패한다. 통합 시험 하나는 묶음 하나에만 넣는다.
 
 ```powershell
 pwsh -File scripts/test-native-change-impact.ps1

@@ -126,6 +126,53 @@ foreach ($id in $map['targets'].Keys) {
 }
 'PASS targets checked.'
 
+# 2b. Every test target Cargo discovers is mapped: tests/<name>.rs, tests/<name>/main.rs and binaries
+# (src/bin/<name>.rs, src/bin/<name>/main.rs) that contain unit tests. An integration test belongs to one group.
+$named = @{}
+foreach ($id in $map['targets'].Keys) {
+    $target = $map['targets'][$id]
+    if ($target['kind'] -cne 'cargo-test') { continue }
+    foreach ($pair in @(@('tests', 'test'), @('bins', 'bin'))) {
+        foreach ($name in @($target[$pair[0]])) {
+            if (!$name) { continue }
+            $key = "$($target['manifest'])|$($pair[1])|$name"
+            if (!$named.ContainsKey($key)) { $named[$key] = [Collections.Generic.List[string]]::new() }
+            $named[$key].Add($id)
+        }
+    }
+}
+foreach ($key in $named.Keys) {
+    $parts = $key.Split('|')
+    if ($parts[1] -ceq 'test' -and $named[$key].Count -gt 1) {
+        $failures.Add("Integration test $($parts[2]) is listed by more than one target: $($named[$key] -join ', ')")
+    }
+}
+$discovered = 0
+foreach ($manifest in 'apps/editor-native/Cargo.toml', 'engine/rhwp-wrap/Cargo.toml') {
+    $crate = Join-Path $repo (Split-Path -Parent $manifest)
+    foreach ($pair in @(@('tests', 'test'), @('src/bin', 'bin'))) {
+        $folder = Join-Path $crate $pair[0]
+        if (!(Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        foreach ($entry in Get-ChildItem -LiteralPath $folder -Force) {
+            if ($entry.PSIsContainer) {
+                $source = Join-Path $entry.FullName 'main.rs'
+                if (!(Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+                $name = $entry.Name
+            } elseif ($entry.Extension -ceq '.rs') {
+                $source = $entry.FullName
+                $name = $entry.BaseName
+            } else { continue }
+            if ($pair[1] -ceq 'bin' -and ![IO.File]::ReadAllText($source).Contains('#[test]')) { continue }
+            $discovered++
+            if (!$named.ContainsKey("$manifest|$($pair[1])|$name")) {
+                $failures.Add("Test target on disk is missing from the map: $manifest $($pair[1]) $name")
+            }
+        }
+    }
+}
+if ($discovered -lt 100) { $failures.Add("Only $discovered test targets were discovered; the tree was not found.") }
+"PASS $discovered test targets on disk checked against the map."
+
 # 3. Source files covered only by the fallback.
 $fallbackOnly = [Collections.Generic.List[string]]::new()
 foreach ($path in $tracked) {

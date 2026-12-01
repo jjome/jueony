@@ -72,7 +72,7 @@ pub(super) struct AgentLoopSlot {
     last_applied: Option<(u64, Vec<AppliedEdit>)>,
     /// The N012 character style definition request in flight.
     style_request: Option<character_style::PendingStyleRequest>,
-    /// The N011 style import request in flight.
+    /// The N011 style import or N013 style gallery request in flight.
     transfer_request: Option<style_transfer::PendingTransferRequest>,
 }
 

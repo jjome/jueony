@@ -395,3 +395,18 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
     - `g129_docx_table_copy_keeps_paragraph_table_paragraph_order_on_landscape_letter`: 앞 문단–표(행 순서 셀)–뒤 문단 순서와 가로 Letter.
   - `src/pdf_copy.rs`: `g129_pdf_copy_keeps_page_order_on_disclosed_default_paper` — 쪽 순서와 줄 순서, 쪽마다 새 쪽, 모든 쪽이 기본 용지.
   - 남은 것: PDF 원본의 쪽 크기(MediaBox)는 옮기지 않는다. 텍스트 추출기(pdftotext)가 쪽 크기를 주지 않아서, 별도 기하 원본과 크기별 구역 나눔·계획 해시 변경이 필요하다. 지금은 손실 안내("Original geometry … are omitted")로 밝힌다.
+
+## 8차 (2026-12-01) · G083·N031 Agent 쪽 마무리
+
+통합 브랜치 `963dd78f1`를 병합한 뒤 작업했다. 빌드·시험은 하지 않았다(작성만). 모델은 스크립트 포트와 단계별 호출로 주입한다.
+
+- **G083** (커밋 `405a81355`)
+  - 구현: 라이브러리 편집 facade(`ApprovedBodyEditFacade`)가 창의 검토와 같은 규칙(`agent_scope::ShapeRuns::split`)으로 제안을 서식 구간마다 나눠 쓴다. 전에는 서식이 섞인 범위를 거절했고, 구간 시작 뒤 길이가 바뀌는 교체에서 새 글자가 앞 구간 서식을 받을 수 있었다. 나눌 수 없는 제안은 검토자에게 묻기 전에 Rejected다. 조각은 한 번의 일괄 교체라 Undo는 한 번이다.
+  - 시험: `native_g083_agent_ports::g083_agent_edit_facade_writes_mixed_format_ranges_run_by_run_in_both_formats` — 구간을 넘는 같은 글자 수 교체, 굵은 구간만의 더 긴 교체, 경계 끼워 넣기·다른 길이 거절, 글자마다 굵기·저장 재열기·Undo 한 번.
+- **N031** (커밋 `80c392263`)
+  - 구현: 표 셀·머리말 실행도 「최근 AI 실행 기록…」에 영수증을 남긴다. 표시할 때 실제 셀·머리말을 다시 읽어 승인 문구를 확인한다(`window_story_agent::StoryReceipt`).
+  - 시험:
+    - `native_n031_agent_loop::n031_agent_lists_reads_edits_and_verifies_with_only_approved_addresses_in_both_formats`: 관찰(목록은 승인 문단 주소만) → 도구(읽기 글·위치) → 편집 → 확인(`applied`·`verified`, 글 없음), 남은 예산, 진행 표시, 기록, Undo.
+    - `native_n031_agent_loop::n031_agent_story_run_lists_only_its_approved_story_paragraph`: 이야기 실행의 목록은 승인한 이야기 문단만, 본문 구역 목록은 OutsideScope.
+    - 기존 Win32 `n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in_both_formats`에 영수증 확인과 Undo 뒤 "확인하지 않음" 단언을 더했다.
+- 남은 것: 라이브러리 facade와 `drive`는 아직 제품 바이너리에서 쓰지 않는다. 창은 같은 읽기 facade와 자기 검토 경로를 쓴다. 중첩 표 셀과 본문·셀·머리말 섞은 일괄 실행은 5차에 적은 이유로 남아 있다.

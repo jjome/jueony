@@ -70,6 +70,8 @@ pub(super) struct AgentLoopSlot {
     /// The tab and receipts of the latest run's commit. It needs no file, so it also covers
     /// a new document that was never saved.
     last_applied: Option<(u64, Vec<AppliedEdit>)>,
+    /// The tab and receipt of the latest story run's commit (a table cell or header/footer).
+    last_story: Option<(u64, story::StoryReceipt)>,
     /// The N012 character style definition request in flight.
     style_request: Option<character_style::PendingStyleRequest>,
     /// The N011 style import request in flight.
@@ -697,10 +699,12 @@ impl WindowState {
         let saved = {
             let mut slot = self.agent_loop.borrow_mut();
             let applied = active.run.committed_all();
-            // The receipt re-reads body ranges. A story run's ranges are story coordinates, so it
-            // keeps no body receipt; its read-back already went into the run's record.
+            // The body receipt re-reads body ranges. A story run's ranges are story coordinates,
+            // so it keeps a story receipt that re-reads its cell or header/footer instead.
             slot.last_applied = (!applied.is_empty() && active.context.story().is_none())
                 .then(|| (active.tab, applied.to_vec()));
+            slot.last_story = active.context.story().filter(|_| !applied.is_empty())
+                .map(|story| (active.tab, story.receipt(applied.to_vec())));
             slot.records.record(&record)
         };
         let mut notice = record.summary();
@@ -811,6 +815,11 @@ impl WindowState {
     /// new documents alike: the check reads the applied revision, not the file on disk.
     fn describe_last_applied(&self) -> Option<String> {
         let slot = self.agent_loop.try_borrow().ok()?;
+        if let Some((tab, receipt)) = &slot.last_story {
+            let preview = self.preview.try_borrow().ok()?;
+            let same_tab = self.active_document_tab().map(|current| current.get()) == Some(*tab);
+            return Some(receipt.describe(&preview, same_tab));
+        }
         let (tab, applied) = slot.last_applied.as_ref()?;
         let preview = self.preview.try_borrow().ok()?;
         let same_tab = self.active_document_tab().map(|current| current.get()) == Some(*tab);

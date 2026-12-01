@@ -193,6 +193,63 @@ fn n020_multi_column_prompt_is_owned_modal_and_returns_focus_in_both_formats() {
     });
 }
 
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n023_keyboard_quick_menu_anchors_at_the_caret_with_one_device_scale_in_a_narrow_hwnd() {
+    use super::super::{TEST_WINDOW_DPI, window_quick_menu::quick_anchor_in_test};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED};
+
+    on_test_desktop("N023QuickMenuAnchor", |_| {
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("anchor.{ext}"));
+            let bytes = body_source(format);
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            if state.tsf.borrow().is_none() {
+                state.attach_tsf(hwnd);
+            }
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나".len() });
+            state.view.set(crate::page::View::fit());
+            let before = state.preview.borrow().document_version();
+            for (dpi, width) in [(96, 1100), (144, 690), (192, 600), (96, 1100)] {
+                let frame = RECT { left: 24, top: 36, right: 24 + width, bottom: 836 };
+                TEST_WINDOW_DPI.set(Some((hwnd, dpi)));
+                unsafe {
+                    SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dpi | dpi << 16) as usize)),
+                        Some(LPARAM(&frame as *const RECT as isize)));
+                }
+                let mut measured = RECT::default();
+                unsafe { GetWindowRect(hwnd, &mut measured).unwrap() };
+                assert_eq!(measured.right - measured.left, width, "{ext} {dpi} DPI");
+                window.draw_initial_frame().unwrap();
+                let (viewport, carets) = state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+                let viewport = viewport.expect("the TSF viewport is published");
+                let [caret] = carets.as_slice() else { panic!("{ext}: expected one caret at {dpi} DPI, got {}", carets.len()) };
+                assert!(!caret.clipped, "{ext} {dpi} DPI {width}px");
+
+                // Shift+F10·메뉴 키와 같은 키보드 문맥 메뉴. 시험 빌드는 메뉴를 띄우지 않고 기준점만 남긴다.
+                assert!(state.quick_context_menu(hwnd, WPARAM(hwnd.0 as usize), LPARAM(-1)), "{ext} {dpi} DPI");
+                let (owner, anchor) = quick_anchor_in_test().expect("the keyboard quick menu was not anchored");
+                assert_eq!(owner, hwnd);
+                // 메뉴는 캐럿 아래 끝에 붙는다. 배율을 두 번 곱하면 좁은 창에서 크게 어긋난다.
+                assert!((anchor.x - caret.screen.left).abs() <= 1 && (anchor.y - caret.screen.bottom).abs() <= 2,
+                    "{ext} {dpi} DPI {width}px: anchor {anchor:?}, caret {:?}", caret.screen);
+                assert!(anchor.x >= viewport.left && anchor.x < viewport.right
+                    && anchor.y >= viewport.top && anchor.y <= viewport.bottom,
+                    "{ext} {dpi} DPI: anchor {anchor:?} outside the document viewport {viewport:?}");
+                println!("{ext}: DPI {dpi}, width {width}px, quick menu anchor {anchor:?}, caret {:?}", caret.screen);
+            }
+            TEST_WINDOW_DPI.take();
+            assert_eq!(state.preview.borrow().document_version(), before, "{ext}: opening the menu changes nothing");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    });
+}
+
 /// 2×2 표의 첫 칸에 글자가 있는 문서. 정렬 대상 셀 문단을 함께 돌려준다.
 fn cell_alignment_source(format: DocumentFormat) -> (Vec<u8>, CellParagraph) {
     let mut seed = open();

@@ -176,7 +176,8 @@ impl QuickPopup {
 
     /// 시험은 모달 메뉴 대신 미리 고른 항목을 쓴다. 꺼진 항목은 고를 수 없다.
     #[cfg(test)]
-    fn track(&self, _owner: HWND, _point: POINT, items: &[QuickItem]) -> Option<MenuCommand> {
+    fn track(&self, owner: HWND, point: POINT, items: &[QuickItem]) -> Option<MenuCommand> {
+        TEST_QUICK_ANCHOR.set(Some((owner, point)));
         let choice = TEST_QUICK_CHOICE.take()?;
         items.iter().flatten().map(|(command, _)| *command).find(|command| *command == choice && self.enabled(*command))
     }
@@ -186,6 +187,8 @@ impl QuickPopup {
 thread_local! {
     static TEST_QUICK_CHOICE: Cell<Option<MenuCommand>> = const { Cell::new(None) };
     static TEST_QUICK_STATES: RefCell<Vec<(MenuCommand, bool)>> = const { RefCell::new(Vec::new()) };
+    /// 빠른 메뉴를 띄울 소유 창과 화면 좌표(N023 배율 시험).
+    static TEST_QUICK_ANCHOR: Cell<Option<(HWND, POINT)>> = const { Cell::new(None) };
 }
 
 impl WindowState {
@@ -559,6 +562,11 @@ pub(super) fn choose_quick_item_in_test(command: MenuCommand) {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(super) fn quick_states_in_test() -> Vec<(MenuCommand, bool)> {
     TEST_QUICK_STATES.take()
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(super) fn quick_anchor_in_test() -> Option<(HWND, POINT)> {
+    TEST_QUICK_ANCHOR.take()
 }
 
 #[cfg(test)]

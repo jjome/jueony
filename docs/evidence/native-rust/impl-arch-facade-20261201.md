@@ -302,6 +302,41 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-nat
 - B를 고른다면, 되돌릴 수 없는 삭제를 어떻게 확인받을지
 - 업무 작업 폴더 자체가 사용자의 Git 저장소인 경우(편집기가 관리하지 않음): 안내만 할지
 
+## 5차 뒤: 이력 복원 시험 회귀 수정
+
+통합 시험(통합 `cb8644793`)에서 `tests/native_workspace_history_restore.rs`의 `workspace_history_restores_exact_bytes_after_explicit_approval`가 66행에서 실패했다. 형식이 틀린 버전의 복원은 거절됐지만, 그 과정에서 이력에 `before-restore-…` 버전이 하나 생겼다.
+
+원인은 Codex의 `579db4325`(11-29)다. 이 커밋은 복원으로 현재 파일을 덮기 전에 현재 파일을 복원 전 버전으로 남기는 안전 장치를 넣었다. 그런데 그 기록이 `restore_bound_history`의 형식 확인보다 먼저 일어났다. 시험은 그 전(11-26)에 쓰였고 갱신되지 않았다. R05의 `872681bd6`은 복원 게시를 저장 유스케이스로 옮겼지만 순서는 그대로 두었으므로 원인은 아니다. 다만 고칠 곳이 R05의 복원 경로라 여기서 고쳤다. 이번에도 빌드·시험은 실행하지 않았다.
+
+수정 내용: `restore_bound_history`를 두 단계로 나눴다(`host_save.rs`).
+1. `prepare_bound_history_restore`: 편집 정책, 형식, 선택한 바이트가 문서로 열리는지를 확인한다. 아무것도 쓰지 않는다.
+2. 호출 측(`workspace_history_restore.rs`)이 복원 전 버전을 기록한다.
+3. `commit_bound_history_restore`: `save_to_binding`으로 게시하고 다시 바인딩한다.
+
+host의 옛 함수는 지웠다. 다른 호출자는 없었다.
+
+복원 계약:
+- 파일을 쓰기 전에 거절된 복원은 이력을 바꾸지 않는다. 다음 경우가 모두 해당한다.
+  - 오래된 선택, 업무 정책 거절
+  - 외부 변경
+  - 다른 프로필의 편집 정책
+  - 형식 불일치
+  - 열리지 않는 바이트
+- 다른 바이트로 파일을 덮는 복원은 그 전에 현재 파일을 `before-restore-…` 버전으로 한 번 남긴다. 다만 가장 최근 버전이 이미 같은 바이트면 남기지 않는다. 복원이 검증되면 `restore-…` 버전을 기록한다.
+- 복원 전 버전을 남긴 뒤 디스크가 게시를 거절하면, 파일은 그대로이고 복원 전 버전만 남는다. 이 버전은 현재 파일과 같은 바이트다.
+
+시험 변경(`tests/native_workspace_history_restore.rs`):
+- 형식이 틀린 복원이 거절된 직후 이력이 그대로인지 확인한다.
+- 성공한 복원 뒤에는 버전이 두 개 늘고, 그중 `before-restore-` 버전이 정확히 하나이며 그 바이트가 복원 전 현재 파일과 같은지 확인한다.
+- 시험이 넣는 `wrong-format` 버전을 기록하기 전에 2ms를 쉰다. 버전 시각은 ms 단위라 같은 시각이면 이름순으로 정렬되는데, 그러면 현재 파일의 자동 저장 버전이 최신이 되어 복원 전 버전이 생기지 않는다. 2ms를 쉬면 주입한 버전이 확실히 최신이 된다.
+
+다시 볼 표적:
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --test native_workspace_history_restore
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib workspace_history_restore::tests
+```
+
 ## 못 끝낸 것
 
 R04:
@@ -341,5 +376,6 @@ R05:
 - 5차에서 다른 브랜치가 주의할 것:
   - 메뉴 ID 1854를 다른 명령에 쓰면 ID 시험이 깨진다.
   - `activate_document`에 새 초기화 줄을 넣는 브랜치는 이제 `show_document`에 넣어야 한다. 그래야 전환 뒤 빈 문서에도 적용된다. 병합하면 두 함수의 경계에서 충돌이 날 수 있다.
+- 5차 뒤 수정: `Host::restore_bound_history`를 지우고 `prepare_bound_history_restore`와 `commit_bound_history_restore`(`host_save.rs`)로 나눴다. 옛 함수를 부르는 브랜치는 준비 → 복원 전 버전 기록 → 게시 순서로 바꿔야 한다.
 - 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

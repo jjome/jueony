@@ -324,3 +324,54 @@ fn a041_page_hide_flags_reopen_keep_layout_and_undo_in_hwpx_and_refuse_hwp_and_p
         println!("Hwpx: A041 page hide flags reopened, kept the layout and were undone once");
     }
 }
+
+/// 두 구역: "본문"+PNG | "다음 구역". 구역 단위 쪽 설정 시험이 함께 쓴다.
+fn two_sections_with_png(editor: &mut Jueony, png: &[u8]) -> DocumentVersion {
+    let seed = editor.create_document().unwrap();
+    let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), "본문다음 구역").unwrap().version;
+    let seed = editor.insert_section_break(seed, at(0, 0, "본문".len())).unwrap().version;
+    paste_png(editor, seed, at(0, 0, "본문".len()), png)
+}
+
+#[test]
+fn a044_solid_page_background_reopens_paints_only_its_section_keeps_the_png_and_undoes_in_both_formats() {
+    let png = png();
+    let color = [207, 229, 250];
+    for format in FORMATS {
+        let mut editor = open();
+        let seed = two_sections_with_png(&mut editor, &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let before = editor.page_layout(source, 0..2).unwrap();
+        assert_eq!(before.total_pages, 2, "{format:?}");
+        assert_eq!(editor.section_solid_background(source, 0), Ok(None), "{format:?}");
+        let neighbor = editor.section_solid_background(source, 1).unwrap();
+
+        // 거절: 없는 구역.
+        assert!(editor.set_section_solid_background(source, 9, Some(color)).is_err(), "{format:?}");
+        unchanged(&editor, source, format, &baseline);
+
+        let painted = editor.set_section_solid_background(source, 0, Some(color)).unwrap();
+        assert_eq!(painted.revision, source.revision + 1, "{format:?}: one edit");
+        assert_eq!(editor.set_section_solid_background(painted, 0, Some(color)), Ok(painted), "{format:?}: the same color is no edit");
+        let (reopened, saved) = save_and_reopen(&mut editor, painted, format);
+        assert_eq!(editor.section_solid_background(reopened, 0), Ok(Some(color)), "{format:?}");
+        assert_eq!(editor.section_solid_background(reopened, 1), Ok(neighbor), "{format:?}: the other section keeps its fill");
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}");
+        assert_eq!(after.pages[0].solid_background.map(|(_, color)| color), Some(color), "{format:?}: the page is painted");
+        assert_eq!(after.pages[1].solid_background, before.pages[1].solid_background, "{format:?}");
+        assert_eq!(after.pages[0].text, before.pages[0].text, "{format:?}: the body layout is unchanged");
+        assert_eq!(after.pages[1].text, before.pages[1].text, "{format:?}");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the background and reopen");
+
+        // 지우기도 한 번의 편집으로 다시 열린다.
+        let cleared = editor.set_section_solid_background(reopened, 0, None).unwrap();
+        let (cleared, _) = save_and_reopen(&mut editor, cleared, format);
+        assert_eq!(editor.section_solid_background(cleared, 0), Ok(None), "{format:?}");
+        assert!(keeps_png(&editor, cleared, &png));
+
+        let undone = undo_redo_round_trip(&mut editor, painted, format, &baseline, &saved);
+        assert_eq!(editor.section_solid_background(undone, 0), Ok(None));
+        println!("{format:?}: A044 solid background painted only section 0, reopened, cleared and was undone once");
+    }
+}

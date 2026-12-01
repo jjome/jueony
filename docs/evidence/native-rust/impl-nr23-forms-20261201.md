@@ -205,3 +205,11 @@ Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agen
 고친 시험: 없음. 시험 16개와 기존 시험 두 곳의 바뀐 기대를 읽었다.
 
 의심되는 제품 결함(제품 코드는 고치지 않음): `agent_recipe::decode_recipe_reply`와 `agent_context::decode_action`은 응답을 바로 serde 구조체로 읽는다. serde는 구조체를 위치 배열로도 받으므로 `["unsupported",null,null,"이유"]` 같은 배열 응답이 "JSON 객체 하나만" 받는다는 주석과 달리 통과할 수 있다(`macro_store.rs`의 내보내기 가져오기는 같은 이유로 객체인지 따로 본다). 영향은 작다. 고른 정의는 여전히 요청에 실린 것이어야 하고 검토·승인을 지난다. 고치려면 먼저 `Map<String, Value>`로 읽어 객체인지 확인한다. 이를 드러내는 시험은 아직 없다.
+
+## 6차 · G089 거절 알림이 보이지 않던 결함 수정 (2026-12-02)
+
+nr23-recipes 교차 검토(`7bfa34e25`)가 찾은 제품 결함을 통합 `5fc5af67d`를 합친 뒤 고쳤다(커밋 `843e77227`). 빌드·시험은 실행하지 않았다.
+
+`window_basic_draft_agent.rs`의 거절 세 곳이 `self.preview.borrow()`를 쥔 채 `set_notice`를 불렀다. 69행과 202행은 `match` 대상의 임시값이 갈래 끝까지 살고, 74행은 `preview` 바인딩이 살아 있었다. `set_notice`는 `try_borrow_mut`가 실패하면 아무것도 하지 않으므로(`window.rs`) 이 거절들은 알림 없이 끝났다. 세 곳 모두 결과를 먼저 `let`에 받아 빌림을 끝낸 뒤 알린다. 같은 파일의 다른 빌림(`if` 조건, `current` 클로저 꼬리, `let` 문)은 알림 전에 이미 풀려 있다.
+
+Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agent_window_refusals_before_sending_show_their_notices_in_both_formats`. HWP·HWPX마다 글이 있는 문단 처음의 캐럿과 글자 선택으로 메뉴 2310을 실행해, 각 거절 알림이 그대로 보이고 대화상자가 열리지 않으며 요청이 없고 리비전과 원본 파일이 그대로인지 본다. 응답 뒤 사본 준비가 실패하는 세 번째 거절은 응답 처리기가 바로 앞에서 같은 리비전·캐럿으로 통과시킨 대상 검사를 되풀이하므로, 보통 문서로는 창에서 일으킬 방법이 없어 읽어서만 확인했다.

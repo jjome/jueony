@@ -360,7 +360,11 @@ impl ReplacePrimaryTarget {
             let bytes = editor.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
             let mut copy = jueony_editor_native::open();
             let copied = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-            review.edit_document(&mut copy, copied).map_err(|_| AgentEditError::InvalidReplacement)?;
+            review.edit_document(&mut copy, copied).map_err(|_error| {
+                #[cfg(test)]
+                eprintln!("merged primary proposal {format:?}: the dry run on a copy failed: {_error:?}");
+                AgentEditError::InvalidReplacement
+            })?;
         }
         Ok((review, comparison))
     }

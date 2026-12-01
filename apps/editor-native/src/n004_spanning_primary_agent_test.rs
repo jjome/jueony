@@ -197,15 +197,15 @@ fn n004_agent_vertical_primary_in_a_two_page_document_keeps_the_next_page_in_bot
 
 /// The 3×2 merged table of `paged_fixture`, breaking by cell, with every row 40000 HWPUNIT tall
 /// and the primary's text at the top. The two merged rows (80000) cross the page body.
-/// A new table must fit in one page body, so the rows are raised in the saved HWPX.
+/// A new table must fit in one page body, and the page-break setter changes only flat tables,
+/// so the rows and the cell page break of this merged table are set in the saved HWPX.
 fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, CellParagraph) {
     use std::io::{Cursor, Read, Write};
     const ROW: u32 = 40000;
     fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> roxmltree::Node<'a, 'input> {
         node.children().find(|child| child.tag_name().name() == name).unwrap()
     }
-    let (source, version, primary) =
-        paged_fixture(DocumentFormat::Hwpx, 3, 2, 0, Some(jueony_editor_native::TablePageBreak::Cell));
+    let (source, version, primary) = paged_fixture(DocumentFormat::Hwpx, 3, 2, 0, None);
     let seed = source.encode_document(version, DocumentFormat::Hwpx).unwrap();
     let mut archive = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -221,7 +221,10 @@ fn page_crossing_fixture(format: DocumentFormat) -> (Jueony, DocumentVersion, Ce
         entry.read_to_string(&mut xml).unwrap();
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
-        let mut edits = vec![(child(table, "sz").attribute_node("height").unwrap().range_value(), (3 * ROW).to_string())];
+        let mut edits = vec![
+            (child(table, "sz").attribute_node("height").unwrap().range_value(), (3 * ROW).to_string()),
+            (table.attribute_node("pageBreak").unwrap().range_value(), "CELL".into()),
+        ];
         for cell in table.children().filter(|node| node.tag_name().name() == "tr")
             .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc"))
         {

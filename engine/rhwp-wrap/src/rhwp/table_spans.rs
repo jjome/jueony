@@ -259,37 +259,57 @@ impl EngineDocument {
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let anchor = address.anchor;
             core.replace_text_in_cell_native_deferred_pagination(anchor.section, anchor.paragraph,
-                address.control, index, target.paragraph, start, count, replacement).map_err(|_| EditFailed)?;
+                address.control, index, target.paragraph, start, count, replacement)
+                .map_err(|error| { report("field tail replacement in the engine", &error); EditFailed })?;
             core.flush_deferred_pagination();
-            if protected_field_tail(core, target, index, page, start, preserved_after)? != before {
+            let live_tail = protected_field_tail(core, target, index, page, start, preserved_after)
+                .map_err(|error| { report("live protected field and prefix", &error); error })?;
+            if live_tail != before {
+                report("live protected field and prefix", "the field, the protected prefix or a caret moved");
                 return Err(EditFailed);
             }
             let encoded = match format {
                 Some(DocumentFormat::Hwp) => core.export_hwp_with_adapter_snapshot_with_report(),
                 Some(DocumentFormat::Hwpx) => core.export_hwpx_native_with_report(),
                 _ => return Err(UnsupportedContent),
-            }.map_err(|_| EditFailed)?;
+            }.map_err(|error| { report("field tail same-format save", &error); EditFailed })?;
             if !encoded.content_loss().is_empty() {
+                report("field tail same-format save", "the save reported content loss");
                 return Err(EditFailed);
             }
-            let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
-            let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)?;
+            let reopened = EngineDocument::open(&encoded.into_bytes())
+                .map_err(|_| { report("field tail same-format save", "the saved bytes do not reopen"); EditFailed })?;
+            let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)
+                .map_err(|error| { report("reopened field primary", &error); error })?;
+            let reopened_tail = protected_field_tail(&reopened.core, target, reopened_index, page, start, preserved_after)
+                .map_err(|error| { report("reopened protected field and prefix", &error); error })?;
             if table.cells.len() != body_table(core, address).ok_or(EditFailed)?.cells.len()
-                || source.text != expected_text || reopened_page != page
-                || protected_field_tail(&reopened.core, target, reopened_index, page, start, preserved_after)? != before
+                || source.text != expected_text || reopened_page != page || reopened_tail != before
             {
+                report("reopened field primary", "cell count, text, page or the protected field differs");
                 return Err(EditFailed);
             }
             if let Some((saved_before, frames)) = spanning_before.as_ref() {
-                if spanning::page_frames(core, target)? != *frames || !spanning::same_pages(core, &reopened.core)?
-                    || !spanning::saved_difference_is_target_only(saved_before, &reopened, target)?
-                {
+                // A primary covering several rows uses the multi-page proof of
+                // `replace_merged_primary_paragraph` in place of the one-page split check.
+                if spanning::page_frames(core, target)? != *frames {
+                    report("field tail page frames", "a page frame outside the primary's own content changed");
                     return Err(EditFailed);
                 }
+                if !spanning::same_pages(core, &reopened.core)? {
+                    report("field tail reopened pages", "a page differs between the live and reopened documents");
+                    return Err(EditFailed);
+                }
+                if !spanning::saved_difference_is_target_only(saved_before, &reopened, target)? {
+                    report("field tail saved records", "a record other than the target paragraph changed");
+                    return Err(EditFailed);
+                }
+                return Ok(());
             }
-            super::table_rows::verify_split_page(core, &reopened)?;
+            super::table_rows::verify_split_page(core, &reopened)
+                .map_err(|error| { report("field tail one-page split check", &error); error })?;
             Ok(())
-        })
+        }).map_err(|error| { report("field tail edit", &error); error })
     }
 
     pub(crate) fn can_edit_table_span(
@@ -431,6 +451,12 @@ struct FieldRun {
     baseline: f64,
     font_family: String,
     font_size: f64,
+}
+
+/// Reports why a merged primary field-tail edit stopped, so a test run shows the stage
+/// and the engine's own message behind `EditFailed`.
+fn report(step: &str, detail: impl std::fmt::Debug) {
+    eprintln!("[rhwp-wrap N004] merged primary {step}: {detail:?}");
 }
 
 fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::CellInputField<'_>> {

@@ -301,3 +301,11 @@
 ### 5차에서 만진 공유 파일
 
 `engine/rhwp-wrap/src/lib.rs`(`DeepGroupTextHit`, `Document::deep_group_text_view`, `PageRotatedTextBox::story_runs`), `engine/rhwp-wrap/src/rhwp.rs`(모듈 선언 1줄, 회전 런 기록), `rhwp/objects.rs`(가시성 3곳, 회전 리터럴 2곳), `rhwp/cell_search_geometry.rs`(도우미 서명), `engine/patches/`(새 패치 1개), `apps/editor-native/src/domain/model.rs`(`DeepGroupTextHit`, `PageRotatedTextBox::story_runs`), `lib.rs`(내보내기), `contracts_queries.rs`(기본 메서드 1개), `adapters/rhwp_wrap.rs`, `adapters/engine_queries.rs`, `host.rs`, `jueony.rs`, `preview.rs`(필드 1개·모듈 선언·클릭 분기·초기화), `preview/rectangle_view.rs`(1줄), `preview/group_child_order.rs`(1줄), `view_preferences.rs`(모듈 선언), `document_menu.rs`(1줄), `window_document_view.rs`(모듈 선언·호출), `window_paint.rs`(선택 글상자·캐럿 입력), `render.rs`(선택 증명 조회). `PageRotatedTextBox`를 필드로 나열해 만드는 다른 코드는 `story_runs: None`을 넣어야 한다.
+
+## 6차 (깊은 그룹 편집, 회전 글상자 입력)
+
+시작 전에 통합 브랜치(`29d344a0d`)를 합쳤다. 빌드·시험은 실행하지 않았다.
+
+- **깊은 그룹 줄 편집과 미저장 복원** — `82e2cdac5`(엔진), `6471a48e2`(앱). 엔진 `replace_deep_group_text_line`은 두 단계 편집과 같은 검사(같은 UTF-16 길이, 쪽 배치, 같은 형식 재읽기)를 쓴다. 템플릿 경로는 단계마다 `GroupChild`를 하나씩 넣어 늘렸다. 앱은 `DocumentApprovals` 기본 `Unsupported`부터 `RhwpWrap`·`Editing`(실행 취소 가능)·`Host`(같은 형식 사본 미리 검사)·`Jueony`까지 잇는다. “글상자 마지막 문단 편집”은 선택된 깊은 그룹 줄에서 편집 대화상자를 열고, 승인 뒤 적용한다. 그룹 초안 기록(`capture_group`)의 경로는 1–8단계로 넓혔고, 복원하면 깊은 줄이 다시 선택된다. 다음 편집은 기록된 캐럿에서 열린다. 시험: 엔진 `rhwp::deep_group::tests::n014_deep_group_line_edit_keeps_the_path_and_reads_back_hwp`·`_hwpx`, 앱 `recovery.rs`의 `g091_group_child_selection_binds_the_child_path_and_line`(깊은 경로 추가, 세 단계 거절 단언은 아홉 단계로 바꿈). 깊은 그룹 HWPX 시료를 앱에서 만들 수 없어 미리보기·창 수준 시험은 없다.
+- **회전 한 줄 글상자 입력** — `46d97d47c`. 복원 캐럿이 보이는 회전 한 줄 글상자를 캐럿 대상으로 받는다. 그 위에서 F2를 누르거나 문자·숫자 키를 치면 그 캐럿에서 캐럿 모드가 시작된다. 입력 한 글자는 기존 글상자 캐럿 경로로 편집 하나가 되고, 캐럿 모드의 Ctrl+Z는 그 편집을 되돌린다. 되돌린 뒤에도 캐럿이 남는다. 시험: `preview::rotated_text_box::tests::n014_rotated_one_line_box_takes_typing_at_its_restored_caret_in_both_formats`.
+- 남은 제한: 회전 글상자에서 좌우 화살표 이동과 IME 조합 입력은 하지 않는다(커밋된 WM_CHAR만 받음). 그룹 줄 편집은 구역 정의가 든 첫 문단의 그룹을 엔진 템플릿 채우기가 거절하므로 그대로 거절된다. 복구 초안은 이름 없는 문서라 그룹 줄 편집은 다른 이름으로 저장한 뒤에만 할 수 있다.

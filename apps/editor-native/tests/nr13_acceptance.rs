@@ -66,7 +66,7 @@ fn undo_redo_round_trip(
 }
 
 /// 거절된 시도가 문서 바이트와 이력을 바꾸지 않았는지 본다.
-fn unchanged(editor: &Jueony, version: DocumentVersion, format: DocumentFormat, baseline: &[u8]) {
+fn unchanged(editor: &mut Jueony, version: DocumentVersion, format: DocumentFormat, baseline: &[u8]) {
     assert_eq!(editor.encode_document(version, format).unwrap(), baseline, "{format:?}: a refusal keeps the bytes");
     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: a refusal adds no history");
 }
@@ -91,7 +91,7 @@ fn a026_section_merge_reopens_keeps_the_neighbor_png_and_undoes_in_both_formats(
         // 거절: 앞 구역이 없는 첫 구역, 없는 구역.
         assert!(editor.merge_section_boundary(source, 0).is_err(), "{format:?}");
         assert!(editor.merge_section_boundary(source, 9).is_err(), "{format:?}");
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
         // 거절: 다단인 왼쪽 구역(한 단 본문만 합친다).
         let multi = editor.open_document(&baseline).unwrap();
         let multi = editor.set_section_columns(multi, 0, 2, PageLength(1200)).unwrap();
@@ -149,7 +149,7 @@ fn a027_empty_section_removal_reopens_keeps_the_previous_png_and_undoes_in_both_
             assert_eq!(editor.remove_empty_section(source, boundary), Err(DocumentError::Unsupported), "{format:?}");
         }
         assert!(!editor.can_remove_empty_section(source, at(1, 0, 1)), "{format:?}");
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
         // 거절: 다단 설정이 있는 빈 구역(이웃과 구역 정의가 다르다).
         let multi = editor.open_document(&baseline).unwrap();
         let multi = editor.set_section_columns(multi, 1, 2, PageLength(1200)).unwrap();
@@ -197,7 +197,7 @@ fn a028_section_break_reopens_inherits_paper_keeps_the_png_section_and_undoes_in
         for position in [at(0, 0, "그림".len()), at(1, 0, 0), at(1, 0, 1), at(1, 4, 0)] {
             assert!(editor.insert_section_break(source, position).is_err(), "{format:?}: {position:?}");
         }
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
 
         let broken = editor.insert_section_break(source, split).unwrap();
         assert_eq!(broken.version.revision, source.revision + 1, "{format:?}: one edit");
@@ -246,7 +246,7 @@ fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section
         assert_eq!(editor.set_section_columns(source, 0, 3, PageLength(32_767)), Err(DocumentError::InvalidPageGeometry));
         assert_eq!(editor.set_section_columns(source, 1, 2, PageLength(1200)), Err(DocumentError::Unsupported), "{format:?}");
         assert!(editor.set_section_columns(source, 9, 2, PageLength(1200)).is_err());
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
 
         let columns = editor.set_section_columns(source, 0, 2, PageLength(1200)).unwrap();
         assert_eq!(columns.revision, source.revision + 1, "{format:?}: one edit");
@@ -291,7 +291,7 @@ fn a041_page_hide_flags_reopen_keep_layout_and_undo_in_hwpx_and_refuse_hwp_and_p
         if format == DocumentFormat::Hwp {
             // HWP 원본은 HWPX 재열기 증명이 없어 쪽 감추기를 받지 않는다.
             assert!(editor.preview_page_hide(source, 1).is_err(), "HWP page hide is refused");
-            unchanged(&editor, source, format, &baseline);
+            unchanged(&mut editor, source, format, &baseline);
             println!("Hwp: A041 page hide was refused without changing the document");
             continue;
         }
@@ -303,7 +303,7 @@ fn a041_page_hide_flags_reopen_keep_layout_and_undo_in_hwpx_and_refuse_hwp_and_p
         assert_eq!(preview.flags(), PageHideFlags::default());
         assert_eq!(preview.paragraph(), Paragraph { section: 0, index: 1 });
         assert_eq!(editor.set_page_hide_flags(source, 2, preview, flags), Err(DocumentError::InvalidRange));
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
         let pictured = editor.open_document(&baseline).unwrap();
         let pictured = paste_png(&mut editor, pictured, at(0, 2, "three".len()), &png);
         let pictured_bytes = editor.encode_document(pictured, format).unwrap();
@@ -348,7 +348,7 @@ fn a044_solid_page_background_reopens_paints_only_its_section_keeps_the_png_and_
 
         // 거절: 없는 구역.
         assert!(editor.set_section_solid_background(source, 9, Some(color)).is_err(), "{format:?}");
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
 
         let painted = editor.set_section_solid_background(source, 0, Some(color)).unwrap();
         assert_eq!(painted.revision, source.revision + 1, "{format:?}: one edit");
@@ -396,7 +396,7 @@ fn a045_master_line_reopens_on_its_section_pages_keeps_the_png_and_undoes_in_bot
         assert_eq!(editor.set_section_master_line(source, 0, Some("")), Err(DocumentError::InvalidRange));
         assert_eq!(editor.set_section_master_line(source, 0, Some("두\n줄")), Err(DocumentError::InvalidRange));
         assert!(editor.set_section_master_line(source, 9, Some(line)).is_err(), "{format:?}");
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
 
         let set = editor.set_section_master_line(source, 0, Some(line)).unwrap();
         assert_eq!(set.revision, source.revision + 1, "{format:?}: one edit");
@@ -433,7 +433,7 @@ fn a046_master_line_deletion_reopens_without_the_line_keeps_the_png_and_undoes_i
         // 거절: 없는 구역. 바탕쪽이 없는 구역에서 지우기는 편집이 아니다.
         assert!(editor.set_section_master_line(source, 9, None).is_err(), "{format:?}");
         assert_eq!(editor.set_section_master_line(source, 1, None), Ok(source), "{format:?}: nothing to delete");
-        unchanged(&editor, source, format, &baseline);
+        unchanged(&mut editor, source, format, &baseline);
         // 거절: 여러 줄 바탕쪽은 한 줄 삭제로 지우지 않는다.
         let mut multiline = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
         multiline.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {

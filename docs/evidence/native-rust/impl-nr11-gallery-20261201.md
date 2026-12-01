@@ -805,3 +805,35 @@ HWPX로 저장·재열기하면 이 레코드가 0으로 바뀌어 통과한다.
   - 실행 취소 한 번이 연 직후의 바이트로 되돌리고, 두 번째 실행 취소는 아무것도 바꾸지 않는다.
   - 다시 실행과 다른 이름 저장을 거친 파일도 이동한 참조를 지닌다. 연 파일은 다시 쓰지 않는다.
   - 캡션 문단 참조는 새 보조 함수 `g038_caption_styles`로 HWPX 검사본에서 읽는다.
+
+## A008·A011–A015 · ID 이름의 확인 시험 (통합 `7b9ea39ba` 뒤)
+
+구현은 끝났지만 ID 이름의 시험이 없어 통합 실행으로 확인되지 않던 여섯 항목에 시험을 더했다. 모두 `apps/editor-native/tests/nr11_style_list_acceptance.rs`에 있다. 퍼사드(`jueony_editor_native`) 수준의 시험이며 창이나 데스크톱이 필요 없다. 빌드·시험은 실행하지 않았다.
+
+| ID | 시험 | 커밋 |
+|---|---|---|
+| A008 다음 문단 스타일 | `a008_next_paragraph_style_continues_on_enter_after_reopen_and_undoes_once_in_both_formats` | `bce4bc41f` |
+| A011 구역 개요 수준 적용·해제 | `a011_section_outline_level_applies_and_clears_after_reopen_and_undoes_once_in_both_formats` | `9ae130d53` |
+| A012 새 기본 문단 번호 | `a012_basic_numbering_creation_reopens_undoes_once_and_refuses_invalid_plans_in_both_formats` | `9dd2f9bc1` |
+| A013 문단 번호 모양 복제 | `a013_basic_numbering_clone_is_a_separate_definition_with_one_undo_in_both_formats` | `1e42fa121` |
+| A014 기본 글머리표 생성 | `a014_basic_bullet_creation_reopens_undoes_once_and_refuses_invalid_characters_in_both_formats` | `722b9c606` |
+| A015 저장된 번호·글머리표 적용·해제 | `a015_stored_numbering_and_bullet_apply_and_clear_keep_shared_definitions_in_both_formats` | `c29c3a2d9` |
+
+**공통 흐름**
+
+- HWP와 HWPX 각각으로 저장한 뒤 다시 연 문서에서 편집한다.
+- 잘못된 입력은 저장 바이트를 바꾸지 않고 거부된다: 없는 정의·문단·수준, 기본 집합 밖 문자, 이미 목록이 있는 문단, 이전 판.
+- 같은 편집을 다시 하면 판이 바뀌지 않는다.
+- 저장하고 다시 열어 참조와 본문, 이웃 문단을 확인한다.
+- 실행 취소 한 번이 편집 전 바이트로 되돌리고, 다시 실행이 편집을 되살린다.
+
+**항목별 확인**
+
+- A008: 문단 끝에서 Enter를 누르면 다음 스타일로 이어진다. 다시 연 뒤에도 같다. 본문 중간에서 나누면 스타일을 유지한다.
+- A013: 복제본은 원본 정의와 원본 문단을 건드리지 않는 별도 정의다.
+- A015: 한 문단을 해제해도 공유 정의와 이웃의 번호는 남는다. 한 문단은 번호와 글머리표 중 하나만 가진다.
+
+**제품 공백과 외부 확인**
+
+- 수용 기준 중 제품에서 빠진 부분은 찾지 못해 제품 코드는 바꾸지 않았다.
+- 한글 2024의 단축키·서식 결과와의 대조는 외부 환경 확인으로 남긴다.

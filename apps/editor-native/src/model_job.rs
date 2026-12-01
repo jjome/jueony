@@ -1703,7 +1703,8 @@ mod tests {
             ModelSelection::openai("synthetic-model".into()).unwrap(),
             ModelSelection::anthropic("synthetic-model".into()).unwrap(),
             ModelSelection::gemini("synthetic-model".into()).unwrap(),
-            ModelSelection::hyperclova("synthetic-model".into()).unwrap(),
+            // HyperCLOVA accepts only its exact built-in model IDs.
+            ModelSelection::hyperclova("HCX-005".into()).unwrap(),
         ] {
             // The router has an official text port for every hosted provider.
             assert!(ports::provider_text(model.provider()).is_ok(), "{:?}", model.provider());

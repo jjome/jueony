@@ -375,6 +375,13 @@ fn group_with_two_text_children() -> Vec<u8> {
             let end = xml.find("</hp:drawText>").unwrap() + "</hp:drawText>".len();
             let story = xml[start..end].replace("그룹 표시", "둘째 칸");
             let second = xml.find(r#"<hp:rect id="2112246928""#).unwrap();
+            // The engine places a group child by its rendering matrix, not by <hp:offset>
+            // (pinned renderer/layout/shape_layout.rs, serializer/control.rs). Both children have
+            // the identity matrix, so without this the two text runs paint on top of each other
+            // and neither click resolves to one child. Move the second child to its offset.
+            let identity = r#"<hc:transMatrix e1="1" e2="0" e3="0""#;
+            let matrix = second + xml[second..].find(identity).unwrap();
+            xml.replace_range(matrix..matrix + identity.len(), r#"<hc:transMatrix e1="1" e2="0" e3="13000""#);
             let at = second + xml[second..].find("<hc:pt0").unwrap();
             xml.insert_str(at, &story);
             output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();

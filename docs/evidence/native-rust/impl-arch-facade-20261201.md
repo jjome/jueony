@@ -615,6 +615,14 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --features "native-isol
 
 고친 것: 없음. 제품 결함 의심: 없음.
 
+## 통합 23차 실패 수정: 복구 초안 스키마 6
+
+통합 `59f256250`의 Win32 기능 단계에서 창 시험 8개가 공용 자식 `draft_text_box_crash_writer`의 스키마 단언(`window_table_caption_test.rs:6019`, 5를 기대)에서 실패했다. 원인은 4차(`1a6e076fe`)다. 저장된 문서의 초안은 원본 지문과 원본 식별을 함께 기록해 스키마 6으로 저장되는데, 시험은 그 전의 5를 기대했다. 제품 동작이 맞으므로 시험을 고쳤다. 통합 `9980d451e`를 합친 뒤 작업했고, 빌드·시험은 실행하지 않았다.
+
+- `5e07d4e37`: 저장소 상수를 `pub(crate)`로 열고 `jueony_editor_native::SCOPED_DRAFT_SCHEMA`(`#[doc(hidden)]`)로 내보냈다. 작성 자식의 단언과, 같은 실행의 복원 탐침이 부르는 `assert_recovery_rejects_swapped_owner`의 단언이 숫자 대신 이 상수를 쓴다. 스키마 6에서도 글상자 선택은 본문 바로 뒤에 있으므로(원본 지문과 식별은 그 뒤) 소유자 바꿔치기 위치 계산은 그대로 맞다.
+- `be890fcb9`: `recovery_process_test.rs`의 복구 작성 과정도 저장된 문서의 초안을 스키마 5로 단언하고 있어 같은 상수로 바꿨다.
+- 바꾸지 않은 것: `recovery_process_test.rs:123`의 다른 업무 동반 기록 위조는 원본 지문·식별을 남긴 채 스키마 4로 바꿔 형식이 맞지 않는다. 스키마 5에서도 32바이트가 남아 같았다. 저장소는 동반 기록을 초안 ID와 메타데이터로 먼저 거르므로 시험의 기대(선택 없음)는 형식과 상관없이 성립한다. `window_table_caption_test.rs`의 v4 위조는 미연결 초안(스키마 3)에서 만들어 영향이 없다.
+
 덧붙임: 다른 세션의 교차 검토(`f1d8505fe`)가 이 세션의 `g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_both_formats`에서 적용 개정을 제안 시점 개정과 비교하도록 고쳤다. 앞선 되돌리기·다시 하기가 각각 새 개정을 만들기 때문이며, 고친 것이 맞다.
 
 ## 못 끝낸 것

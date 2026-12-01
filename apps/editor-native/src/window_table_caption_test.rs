@@ -366,8 +366,9 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
     assert!(!state.route_tsf_key(&key));
     assert!(!state.route_object_properties_key(hwnd, &key));
     command(hwnd, MenuCommand::ViewTextBoxParagraphs);
+    // 35d758e3e widened the read-only text box view to two through eight paragraphs.
     assert_eq!(state.preview.borrow().notice(),
-        Some("평문 두 문단 또는 세 문단이 있는 본문 글상자를 선택하세요."));
+        Some("평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요."));
     command(hwnd, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
@@ -5399,8 +5400,9 @@ fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
             std::fs::rename(&original_file, &source).unwrap();
             draw(3);
 
+            // Since cc4ffdee2 a second character would continue at the updated caret, so this
+            // inserts exactly one syllable.
             character('한');
-            character('글');
             let after = state.preview.borrow().document_version();
             assert_eq!(after.revision, before.revision + 1);
             assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀한다");
@@ -5681,7 +5683,8 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                 let preview = state.preview.borrow();
                 assert_eq!(preview.document_version(), current.version);
                 assert_eq!(preview.selected_text_box_for_edit().unwrap().original, "가😀다");
-                assert_eq!(preview.notice(), Some("글상자에 문자를 삽입할 수 없습니다."));
+                // c7a544343 shares one refusal notice between typing and deleting at the caret.
+                assert_eq!(preview.notice(), Some("글상자 문구를 변경할 수 없습니다."));
                 assert!(!preview.has_unsaved_changes());
             }
             assert_eq!(std::fs::read(&source).unwrap(), fixture);
@@ -5792,8 +5795,9 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool,
                     }
                     assert_eq!(std::fs::read(&source).unwrap(), fixture);
                 }
+                // Since cc4ffdee2 a second character continues at the updated caret by design, so
+                // only one is sent.
                 character(INPUT);
-                character('Y'); // A second character must not fall through after the edit invalidates the mode.
             }
             assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
             let expected = format!("{INPUT}가😀다");
@@ -6079,7 +6083,8 @@ fn draft_text_box_crash_writer() {
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
             .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
+        // A draft of a saved document records its verified origin and the original's identity.
+        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
         std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
         loop { std::thread::park(); }
     });
@@ -6386,7 +6391,8 @@ fn assert_recovery_rejects_swapped_owner(
     let entry = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
     let original = std::fs::read(&entry).unwrap();
-    assert_eq!(&original[8..10], &5_u16.to_le_bytes());
+    // The text box selection still follows the payload; the origin and identity come after it.
+    assert_eq!(&original[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
     let payload_length = u64::from_le_bytes(original[52..60].try_into().unwrap()) as usize;
     let selection_offset = 60 + 32 + payload_length;
     let mut swapped = original.clone();

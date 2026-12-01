@@ -153,7 +153,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::EditLocalReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
                 | ModelCommand::LocalLayoutAudit | ModelCommand::LocalCombinedLayoutAudit | ModelCommand::LocalCellRead | ModelCommand::LocalBodyRead | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionLayout(_) | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::TableGeometry(_) => None,
+                | ModelCommand::NestedCellText | ModelCommand::NestedSpan(_) | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionLayout(_) | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::TableGeometry(_) | ModelCommand::ChosenSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -278,11 +278,11 @@ impl WindowState {
         let repeat_titles = command == ModelCommand::RepeatTitles;
         let table_geometry = matches!(command, ModelCommand::TableGeometry(_));
         let table_page_break = command == ModelCommand::TablePageBreak;
-        let subdivision = matches!(command, ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision);
+        let subdivision = matches!(command, ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::ChosenSubdivision);
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
-        let mut openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionLayout(_) | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::TableGeometry(_))
+        let mut openai_edit = if matches!(command, ModelCommand::NestedCellText | ModelCommand::NestedSpan(_) | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionLayout(_) | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::TableGeometry(_) | ModelCommand::ChosenSubdivision)
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -416,6 +416,12 @@ impl WindowState {
             } else if command == ModelCommand::BoundedSubdivision {
                 match self.capture_agent_bounded_subdivision_request(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::Subdivision(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if command == ModelCommand::ChosenSubdivision {
+                match self.capture_agent_chosen_subdivision_request(hwnd) {
+                    Ok(Some((selection, prompt))) => Ok(OpenAiEditRequest::ChosenSubdivision(selection, prompt)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -568,6 +574,18 @@ impl WindowState {
             } else if let ModelCommand::PositionedNestedCaption(direction) = command {
                 match self.capture_agent_positioned_nested_caption_request(hwnd, direction) {
                     Ok(Some(review)) => Ok(OpenAiEditRequest::PositionedNestedCaption(review)),
+                    Ok(None) => return,
+                    Err(error) => Err(error),
+                }
+            } else if command == ModelCommand::NestedCellText {
+                match self.capture_agent_nested_cell_text_request(hwnd) {
+                    Ok(Some(review)) => Ok(OpenAiEditRequest::NestedCellText(review)),
+                    Ok(None) => return,
+                    Err(error) => Err(error),
+                }
+            } else if let ModelCommand::NestedSpan(split) = command {
+                match self.capture_agent_nested_span_request(hwnd, split) {
+                    Ok(Some(review)) => Ok(OpenAiEditRequest::NestedSpan(review)),
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
@@ -1026,6 +1044,24 @@ impl WindowState {
             });
             if let Err(error) = current { return self.set_notice(hwnd, error); }
         }
+        if let Some(OpenAiEditRequest::NestedCellText(review)) = &openai_edit {
+            if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+                return self.set_notice(hwnd, "편집 상태가 바뀌어 전송하지 않았습니다.");
+            }
+            let current = self.next_style_scope().and_then(|scope| {
+                self.preview.borrow().check_agent_nested_cell_text(scope, review).map_err(|error| error.to_string())
+            });
+            if let Err(error) = current { return self.set_notice(hwnd, error); }
+        }
+        if let Some(OpenAiEditRequest::NestedSpan(review)) = &openai_edit {
+            if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+                return self.set_notice(hwnd, "편집 상태가 바뀌어 전송하지 않았습니다.");
+            }
+            let current = self.next_style_scope().and_then(|scope| {
+                self.preview.borrow().check_agent_nested_span(scope, review).map_err(|error| error.to_string())
+            });
+            if let Err(error) = current { return self.set_notice(hwnd, error); }
+        }
         if let Some(OpenAiEditRequest::TableRowSplit(review)) = &openai_edit {
             let current = self.next_style_scope().and_then(|scope| {
                 self.preview.borrow().check_agent_table_row_split(scope, review).map_err(|error| error.to_string())
@@ -1170,6 +1206,13 @@ impl WindowState {
         if let Some(OpenAiEditRequest::Subdivision(target)) = &openai_edit {
             if target.scope().is_some_and(|scope| self.subdivision_thirds_scope().as_ref() != Some(scope)
                 || self.preview.borrow().verify_agent_subdivision_target(target).is_err())
+            {
+                return self.set_notice(hwnd, "확인한 셀이나 업무가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::ChosenSubdivision(selection, _)) = &openai_edit {
+            if selection.scope() != self.subdivision_thirds_scope().as_ref()
+                || self.preview.borrow().verify_agent_subdivision_selection(selection).is_err()
             {
                 return self.set_notice(hwnd, "확인한 셀이나 업무가 바뀌어 전송하지 않았습니다.");
             }

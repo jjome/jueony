@@ -9,6 +9,9 @@ use crate::model_runtime::{
     winhttp::post_json,
 };
 
+#[path = "openai_nested_agent.rs"]
+mod nested_agent;
+
 const TOOL: &str = "add_body_bookmark";
 pub const OPENAI_BOOKMARK_MODEL: &str = "gpt-4.1-mini";
 
@@ -490,6 +493,48 @@ impl OpenAiResponses {
             request, key, cancellation, timeout, "split_table_cell_into",
             "Propose applying the locally selected subdivision to slot 0.",
         )
+    }
+
+    /// N005: the fixed start of a chosen-grid request. The approved request continues with the
+    /// user's short instruction only; the selected cell's text, address and file are not sent.
+    pub const SUBDIVISION_GRID_PROMPT: &'static str = "로컬에서 선택한 비병합 셀 하나를 사용자 지시에 맞게 나눌 행 수와 열 수를 제안하세요. 각 축은 1~8이며 1행 × 1열은 제안하지 마세요.";
+    /// The longest approved chosen-grid request, in bytes.
+    pub const SUBDIVISION_GRID_PROMPT_BYTES: usize = 1024;
+
+    /// N005: the model chooses the grid of the locally sealed cell. Returns rows and columns that
+    /// pass the shared body cell gate (1..=8 per axis, not 1×1); anything else is refused here.
+    /// The caller still binds the grid to the sealed cell and dry-runs it on a copy before review.
+    pub fn generate_subdivision_grid(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(u16, u16), ModelFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            rows: u16,
+            columns: u16,
+        }
+        if !request.prompt.starts_with(Self::SUBDIVISION_GRID_PROMPT)
+            || request.prompt.len() > Self::SUBDIVISION_GRID_PROMPT_BYTES
+        {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        let arguments = self.send_strict_tool(
+            request, key, cancellation, timeout, None, "split_table_cell_into",
+            "Propose the number of rows and columns into which the locally selected unmerged table cell is split.",
+            json!({
+                "type":"object",
+                "properties":{
+                    "rows":{"type":"integer","enum":[1,2,3,4,5,6,7,8]},
+                    "columns":{"type":"integer","enum":[1,2,3,4,5,6,7,8]}
+                },
+                "required":["rows","columns"],"additionalProperties":false
+            }),
+        )?;
+        let Arguments { rows, columns } = serde_json::from_str(&arguments).map_err(|_| ModelFailure::InvalidResponse)?;
+        if !crate::supports_body_cell_subdivision_dimensions(rows, columns) {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok((rows, columns))
     }
 
     #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]

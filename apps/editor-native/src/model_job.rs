@@ -71,6 +71,8 @@ pub(crate) enum ModelOutput {
     OpenAiMonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     OpenAiPositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
+    OpenAiNestedCellText(crate::preview::nested_table_read::NestedCellTextReview),
+    OpenAiNestedSpan(crate::preview::nested_table_read::NestedSpanReview),
     OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
     OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
@@ -98,6 +100,8 @@ pub(crate) enum ModelOutput {
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
     OpenAiNumberingClone(crate::agent_review::numbering_clone::NumberingCloneReview),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
+    /// N005: the sealed cell and the grid the model chose for it, checked only against the shared gate.
+    OpenAiChosenSubdivision(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, u16, u16),
     OpenAiSimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -155,6 +159,8 @@ pub(crate) enum OpenAiEditRequest {
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview, crate::agent_review::AgentReviewText),
     JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
+    /// N005: a cell sealed without a grid and the approved request with the user's instruction.
+    ChosenSubdivision(crate::agent_review::agent_cell_subdivision::SubdivisionSelection, String),
     FormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
     StoredSum(crate::preview::table_calculation::StoredSumReview),
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
@@ -164,6 +170,10 @@ pub(crate) enum OpenAiEditRequest {
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
     PositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
+    /// N006: a one-line nested cell replacement typed locally and proven on a copy; the model confirms slot 0.
+    NestedCellText(crate::preview::nested_table_read::NestedCellTextReview),
+    /// G132: a nested merge or split sealed and proven on a copy; the model confirms slot 0.
+    NestedSpan(crate::preview::nested_table_read::NestedSpanReview),
     TableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
@@ -243,6 +253,8 @@ impl OpenAiEditRequest {
                 jueony_editor_native::NestedCaptionDirection::Left => OpenAiResponses::NESTED_LEFT_CAPTION_PROMPT,
                 jueony_editor_native::NestedCaptionDirection::Right => OpenAiResponses::NESTED_RIGHT_CAPTION_PROMPT,
             },
+            Self::NestedCellText(_) => OpenAiResponses::NESTED_CELL_TEXT_PROMPT,
+            Self::NestedSpan(review) => OpenAiResponses::nested_span_wire(review.splits()).0,
             Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
             Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
@@ -270,6 +282,7 @@ impl OpenAiEditRequest {
             Self::Outline(_) => OpenAiResponses::OUTLINE_PROMPT,
             Self::NumberingClone(_) => OpenAiResponses::NUMBERING_CLONE_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
+            Self::ChosenSubdivision(_, prompt) => prompt,
             Self::SimpleCellText(_, prompt) | Self::ReplacePrimaryChar(_, prompt) => prompt,
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
@@ -511,6 +524,13 @@ impl ModelJob {
                     };
                     result.map(|()| ModelOutput::OpenAiPositionedNestedCaption(review))
                 },
+                OpenAiEditRequest::NestedCellText(review) => provider.generate_nested_cell_text(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiNestedCellText(review)),
+                OpenAiEditRequest::NestedSpan(review) => {
+                    let split = review.splits();
+                    provider.generate_nested_span(request, &key, cancellation, REQUEST_TIMEOUT, split)
+                        .map(|()| ModelOutput::OpenAiNestedSpan(review))
+                }
                 OpenAiEditRequest::TableRowSplit(review) => provider.generate_table_row_split(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiTableRowSplit(review)),
                 OpenAiEditRequest::SectionColumns(target) => provider.generate_section_columns(request, &key, cancellation, REQUEST_TIMEOUT)
@@ -567,6 +587,11 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiNumberingClone(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
+                OpenAiEditRequest::ChosenSubdivision(selection, expected) => {
+                    if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
+                    provider.generate_subdivision_grid(request, &key, cancellation, REQUEST_TIMEOUT)
+                        .map(|(rows, columns)| ModelOutput::OpenAiChosenSubdivision(selection, rows, columns))
+                }
                 OpenAiEditRequest::SimpleCellText(target, expected) => {
                     if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
                     match (target.citation(), references.as_ref()) {

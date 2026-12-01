@@ -256,6 +256,26 @@ impl WindowState {
                     self.confirm_staged_agent_review(hwnd, staged);
                 }
             }
+            Ok(Ok(ModelOutput::OpenAiNestedCellText(review))) => {
+                if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+                    self.set_notice(hwnd, "편집 상태가 바뀌어 중첩 셀 검토를 중단했습니다.");
+                } else {
+                    let staged = self.next_style_scope().and_then(|scope| {
+                        self.model_session.prepare_nested_cell_text(&self.preview.borrow(), scope, review)
+                    });
+                    self.confirm_staged_agent_review(hwnd, staged);
+                }
+            }
+            Ok(Ok(ModelOutput::OpenAiNestedSpan(review))) => {
+                if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+                    self.set_notice(hwnd, "편집 상태가 바뀌어 중첩 표 셀 검토를 중단했습니다.");
+                } else {
+                    let staged = self.next_style_scope().and_then(|scope| {
+                        self.model_session.prepare_nested_span(&self.preview.borrow(), scope, review)
+                    });
+                    self.confirm_staged_agent_review(hwnd, staged);
+                }
+            }
             Ok(Ok(ModelOutput::OpenAiTableRowSplit(review))) => {
                 let staged = self.next_style_scope().and_then(|scope| {
                     self.model_session.prepare_table_row_split(&self.preview.borrow(), scope, review)
@@ -335,6 +355,9 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiSubdivision(target))) => {
                 self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }]));
+            }
+            Ok(Ok(ModelOutput::OpenAiChosenSubdivision(selection, rows, columns))) => {
+                self.review_agent_chosen_subdivision(hwnd, selection, rows, columns);
             }
             Ok(Ok(ModelOutput::OpenAiSimpleCellText(target, replacement))) => {
                 let tab = target.tab();

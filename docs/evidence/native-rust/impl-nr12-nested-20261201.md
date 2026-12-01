@@ -564,3 +564,43 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - G042: HWP 행 균등 후 그려진 높이의 0.05 DIP 일치, 같은 균등 재실행의 무변경 버전.
 - A047: HWP로 저장한 세로 병합 분할, HWP에서 `protect`·`lock`·`pageBreak` 유지.
 - G044: 크기 보호 표의 HWP 저장·재열기, 같은 경로의 동일 사본 교체가 `StaleVersion`이 되는 것.
+
+## Agent 연결: A047·N005·N006·G132 (통합 `963dd78f1` 위)
+
+빌드·시험은 실행하지 않았다. 네 항목 모두 CONNECTED NR-12 항목(N003 등)과 같은 네 단계로 잇는다: 모델 포트 라우터를 지나는 엄격 도구 요청 1건, 사본에서의 로컬 확인과 구조 단위가 있는 검토 대기열, 다시 확인하는 승인, 낡은 판을 거절하고 실패하면 원본을 지키는 되돌릴 수 있는 적용 1회. 시험은 `<id>_agent_…` 이름으로, 합성 `StrictToolPort`를 `ModelJob::spawn_openai_edit_with`에 주입한다.
+
+### A047 — 병합 셀 증거 격자 분할 Agent
+
+- 경로: 기존 N003 `ModelSplitPrimary`(1614) → `split_primary_merged_cell` 고정 슬롯 0.
+- 빠졌던 부분과 수정(`agent_split_primary.rs`): 검토 전 사본 분할이 없었다(승인 때만 있었다). 이제 `SplitPrimaryTarget::propose`가 같은 형식 사본을 나누고 저장·재열기해 배치를 비교한 뒤에만 검토를 만든다. HWP의 세로 병합을 검토에서 "가로 병합 셀"로 적던 것을 두 형식 모두 "세로 병합 셀"로 고쳤다(HWPX만 병합 주 셀 문단 검사를 건너뛰는 규칙은 그대로).
+- 시험 `src/a047_agent_test.rs`: `a047_agent_split_of_merged_lower_row_restores_unequal_columns_in_both_formats`(narrow-table 아래 행), `a047_agent_split_of_vertical_merge_restores_unequal_rows_in_both_formats`(g098 세로 병합). 도구 이름·스키마·동의·모델, 다른 슬롯·추가 인자·문자열 슬롯·깨진 응답 거절, 사본 분할 저장 실패 시 무변경·이력 없음, 구조 단위 1개(TableCell·Replace), 승인 뒤 선택 변경·판 변경 거절, 판 +1 적용·같은 형식 재열기·Undo/Redo 바이트·원본 파일 보존.
+- 처음 실행 때 확인될 가정: HWP 세로 병합 주 셀이 `merged_primary_paragraph`를 통과하고 HWP 사본이 `verify_copy`를 통과하는 것(이 경로의 HWP 세로 실행은 처음이다).
+
+### N005 — 모델이 격자를 고르는 임의 N×M 셀 분할 Agent
+
+- 빠졌던 부분: 기존 AI 메뉴는 격자를 메뉴나 수동 입력이 정하고 모델은 슬롯 0만 확인했다. 레거시 `split_table_cell_into`처럼 모델이 행·열을 고르는 경로가 없었다.
+- 새 메뉴 `ModelSubdivideChosenGrid = 1967` "OpenAI 셀 격자 분할 제안…" → `ModelCommand::ChosenSubdivision` → `OpenAiEditRequest::ChosenSubdivision(셀 봉인, 승인 문구)`.
+- 엄격 도구 `generate_subdivision_grid`(`split_table_cell_into`, 정수 `rows`·`columns` 각 1~8, 추가 속성 금지). 응답은 공용 관문 `supports_body_cell_subdivision_dimensions`(1×1 거절)를 다시 지난다. 전송 문구는 고정 문구와 사용자 한 줄 지시(최대 120자)뿐이고 셀 문구·주소·파일명은 보내지 않는다.
+- 전송 전: 봉인한 셀이 사본에서 1×2 또는 2×1 분할을 받는지 확인한다(보호·병합 셀은 모델 호출 전에 거절). 응답 뒤에는 기존 분할 검토(사본 시험·구조 단위)·승인·`apply_agent_subdivision` 한 경로를 그대로 쓴다. 범위 밖 응답은 알림만 내고 문서를 바꾸지 않는다.
+- 시험 `src/n005_agent_test.rs`(HWPX·HWP): `n005_agent_grid_request_is_one_strict_rows_and_columns_tool`, `n005_agent_model_grid_reviews_as_one_table_cell_split_after_the_copy_dry_run`, `n005_agent_out_of_range_or_single_cell_grids_are_refused_without_a_change`, `n005_agent_approval_rechecks_the_sealed_caret_and_version`, `n005_agent_chosen_grid_applies_once_with_one_undo_and_keeps_the_source`.
+- 남은 것: 새 대화상자·메뉴의 Win32 시험은 없다. 내용 분배·행/열 참조 이관은 여전히 제품에 없다. JSON 배열 `[2,3]` 응답은 serde가 구조체로 읽어 2×3이 된다(다른 도구와 같고 관문은 그대로 적용).
+
+### N006 — 중첩 셀 한 줄 바꾸기 Agent (모든 깊이)
+
+- 빠졌던 부분: 중첩 표 Agent는 캡션(1832·1835·1840·1961–1964)만 있었다. 레거시 `set_table_cell`에 해당하는 중첩 셀 문구 Agent가 없었다(수동 1797·1966만 있음).
+- 새 메뉴 `ModelNestedCellText = 1968` "OpenAI 중첩 셀 한 줄 바꾸기 제안…" → `ModelCommand::NestedCellText` → 창에서 바꿀 문구를 이 장치에서만 입력 → `Preview::prepare_agent_nested_cell_text`가 선택 셀(깊이 1은 기존 단일 주소, 깊이 2 이상은 소유 사슬 주소)을 봉인하고 같은 형식 사본에서 바꾸기·저장·재열기로 증명(HWP는 수동 경로와 같은 제한된 재열기 이동 허용) → 엄격 도구 `replace_nested_cell_text` 고정 슬롯 0(`OpenAiResponses::generate_nested_cell_text`, 새 파일 `model_runtime/openai_nested_agent.rs`) → 검토 대기열의 TableCell 단위 1개 → 승인 시 편집기·범위·판·형식·선택 주소·그려진 쪽·원본 파일·셀 문구를 다시 확인 → 사본 증명 다시 → 원본 파일을 잡은 채 `replace_nested_cell_match` 한 번(되돌리기 1회).
+- 문구 한계는 수동 명령과 같다: 문자·숫자 단어와 공백 한 칸, 최대 64자.
+- 시험 `src/preview/nested_cell_agent_test.rs`(nested-cell-state 시료, HWPX·HWP): `n006_agent_nested_cell_text_runs_over_an_injected_port_at_depth_one_and_two_in_both_formats`(범위 밖 문구 7종 전송 전 거절, 다른 슬롯·추가 인자·깨진 응답 거절과 무변경, 구조 단위, 컨트롤러 적용·같은 형식 재열기·다른 깊이 문구 보존·Undo 바이트·원본 파일), `n006_agent_nested_cell_text_rechecks_approval_and_keeps_the_source_in_both_formats`(다른 범위·다른 셀·다른 편집기·읽기 전용 원본·사본 저장 실패·낡은 두 번째 승인 거절).
+- 처음 실행 때 확인될 가정: 깊이 1 셀(0,1)의 HWP 사본 증명 통과(깊이 2는 수동 시험에서 통과).
+
+### G132 — 중첩 표 한 행 셀 병합·병합 셀 나누기 Agent
+
+- 빠졌던 부분: 수동 메뉴(병합·나누기)만 있고 Agent 경로가 없었다(PLANNED).
+- 새 메뉴 `ModelNestedSpanMerge = 1969` "OpenAI 중첩 표 한 행 셀 병합 제안…", `ModelNestedSpanSplit = 1980` "OpenAI 중첩 표 병합 셀 나누기 제안…"(1970–1979는 nr18 세션 대역이라 1980 사용) → `ModelCommand::NestedSpan(split)`. 수동 메뉴와 같은 선택(깊이 1 중첩 표의 한 행 블록 또는 병합 셀 캐럿)을 `Preview::prepare_agent_nested_span`이 봉인하고, 같은 형식 사본에서 병합·나누기 → 같은 편집의 재시도 거절 확인 → 저장·재열기 전체 쪽 배치 비교로 증명한다. 확인 창 뒤 엄격 도구 `merge_nested_table_cells`/`split_nested_table_cell` 고정 슬롯 0(`generate_nested_span`) → 검토 대기열 TableCell 단위 1개 → 승인 시 편집기·범위·판·형식·선택·편집·그려진 쪽·원본 파일 재확인 → 사본 증명 다시 → 원본 파일을 잡은 채 `edit_nested_table_span` 한 번(되돌리기 1회, 편집한 셀 선택 유지).
+- 저장된 쓰기 가능 HWP·HWPX 파일만 받는다(원본 보존 확인을 위해). 세로 병합·필드·복합 셀은 기존 엔진 범위 밖이라 그대로 거절된다.
+- 시험 `src/preview/nested_span_agent_test.rs`(g132-nested-span 시료, HWPX·HWP): `g132_agent_nested_merge_and_split_run_over_an_injected_port_in_both_formats`(다른 편집 거절, 다른 슬롯·추가 인자·깨진 응답 거절과 무변경, 구조 단위, 컨트롤러 적용·같은 형식 재열기 배치 일치·재시도 거절·Undo 바이트·원본 파일), `g132_agent_nested_span_rechecks_approval_and_keeps_the_source_in_both_formats`(다른 범위·다른 선택·다른 편집기·읽기 전용 원본·사본 저장 실패·낡은 두 번째 승인 거절).
+
+### 공통 남은 것
+
+- 네 항목 모두 빌드·시험을 실행하지 않았다. 새 Win32 메뉴(1967·1968·1969·1980)를 누르는 창 시험은 없고, 창 쪽 함수는 코드 읽기로만 확인했다.
+- 실제 OpenAI·로컬 모델 호출과 한글 2024 대조는 외부 환경 필요(12-01 결정대로 뒤로 미룸).

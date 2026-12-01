@@ -231,10 +231,12 @@ impl SplitPrimaryTarget {
         if regions.next().is_some() || (region.row, region.column, cell.paragraph) != (cell.row, cell.column, 0) {
             return Err(AgentEditError::ProtectedRange);
         }
-        let vertical = format == DocumentFormat::Hwpx && (cell.row, cell.column) == (0, 0)
+        // A047: the review names the merge direction in both formats. Only the HWPX vertical
+        // primary skips the merged paragraph check, as before.
+        let vertical = (cell.row, cell.column) == (0, 0)
             && shown.table_cells.iter().filter(|region| region.table == cell.table)
                 .map(|region| (region.row, region.column)).eq([(0, 1), (1, 1)]);
-        if !vertical {
+        if !(vertical && format == DocumentFormat::Hwpx) {
             editor.merged_primary_paragraph(version, cell).map_err(document_error)?;
         }
         let edit = TableSpanEdit::Split { cell: (cell.row, cell.column) };
@@ -277,6 +279,14 @@ impl SplitPrimaryTarget {
             return Err(AgentEditError::InvalidRange);
         }
         self.verify(editor, version, page, cell, format)?;
+        // A047: split a same-format copy, save and reopen it before the review is shown, so a split
+        // that the saved file cannot keep never reaches approval. The approval proves it again.
+        let (table, edit) = (self.cell.table, TableSpanEdit::Split { cell: (self.cell.row, self.cell.column) });
+        preflight_document(editor, version, format, |copy, before| {
+            copy.edit_table_span(before, table, edit).map_err(document_error)
+        }, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, verify_copy)?;
         let written = structure_units::split_text(page, self.cell, self.vertical);
         let comparison = AgentReviewText { before: written.before, after: written.after, changed: 1 };
         Ok((SplitPrimaryReview(self), comparison))
@@ -1011,3 +1021,7 @@ fn a032_simple_cell_local_review_round_trip() {
 #[cfg(test)]
 #[path = "n004_spanning_primary_agent_test.rs"]
 mod spanning_primary_agent_test;
+
+#[cfg(test)]
+#[path = "a047_agent_test.rs"]
+mod a047_agent_test;

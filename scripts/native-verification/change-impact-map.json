@@ -608,6 +608,12 @@
       "reason": "Business forms, review bundles and approved copies."
     },
     {
+      "id": "app-form-agent",
+      "paths": ["apps/editor-native/src/business_form_agent.rs", "apps/editor-native/src/domain/services/form_fill_edits.rs", "apps/editor-native/src/host_form_fill.rs", "apps/editor-native/src/jueony_form_fill.rs", "apps/editor-native/src/preview_agent_form_fill.rs", "apps/editor-native/src/window_form_agent.rs", "apps/editor-native/src/window_form_agent_window_test.rs"],
+      "targets": ["app-unit-business-forms", "app-unit-agent-review", "app-unit-editing-core", "app-it-agent-context"],
+      "reason": "N040 form fill Agent: the single-checkpoint engine fill and its read-back, the reviewed copy, the window menu and the n040_ unit and integration tests."
+    },
+    {
       "id": "app-macros",
       "paths": ["apps/editor-native/**/*macro*.rs", "apps/editor-native/src/macro_library_dialog/**", "apps/editor-native/src/*recipe_extension.rs", "apps/editor-native/src/nested_object_recipes.rs"],
       "targets": ["app-unit-macros", "app-it-macros"],

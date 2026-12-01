@@ -14,8 +14,10 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::*;
+use crate::DocumentError;
+use crate::adapters::form_projection::{StoryFormProjection, TableFormProjection};
 use crate::agent_ports::{AgentModelPort, OwnedStrictTool};
-use crate::editing::form_fill_edits::{FormFillEdits, FormStoryEdit};
+use crate::editing::form_fill_edits::{FormFillEdits, FormReadBack, FormReadBackRefused, FormReadKind, FormStoryEdit};
 use crate::model_runtime::{Cancellation, ModelFailure};
 
 /// The strict tool the model calls with one string per field.
@@ -107,9 +109,10 @@ pub struct FormAgentTarget {
 }
 
 impl FormAgentTarget {
-    /// Reads the fields of the open document at `version`. A locked document is refused first.
+    /// Reads the fields of the open document at `version`. A locked document is refused as a
+    /// lock and an earlier revision as a changed document, before anything is read.
     pub fn capture(editor: &Jueony, version: DocumentVersion, format: DocumentFormat) -> Result<Self, FormAgentError> {
-        editor.check_document_edit_policy(version).map_err(|_| FormAgentError::Locked)?;
+        editor.check_document_edit_policy(version).map_err(refusal)?;
         let found = discover(editor, version).map_err(|error| FormAgentError::Form(error.to_string()))?;
         Ok(Self { version, format, found })
     }
@@ -194,11 +197,14 @@ impl FormAgentTarget {
         if reread.rows != self.found.rows || reread.fields != self.found.fields {
             return Err(FormAgentError::Readback);
         }
-        let staged = copy.fill_form_markers(opened, &edits).map_err(|_| FormAgentError::Readback)?;
+        // The copy reads the form back inside the fill, as the live document will.
+        let filled = copy.fill_form_markers(opened, &edits, read_kind(&reread.scope),
+            |readback| accepts(&reread.scope, readback, &expected));
+        let Ok(Ok(staged)) = filled else { return Err(FormAgentError::Readback) };
         let saved = copy.encode_document(staged, self.format).map_err(|_| FormAgentError::Readback)?;
         let mut reader = crate::open();
         let reopened = reader.open_document(&saved).map_err(|_| FormAgentError::Readback)?;
-        if !reads_back(&reread.scope, &copy, staged, &expected) || !reads_back(&reread.scope, &reader, reopened, &expected)
+        if !reads_back(&reread.scope, &reader, reopened, &expected)
             || !same_owners(&reread.scope, (&copy, staged), (&reader, reopened))
         {
             return Err(FormAgentError::Readback);
@@ -252,30 +258,62 @@ impl FormAgentReview {
 pub struct ApprovedFormFill(FormAgentReview);
 
 impl ApprovedFormFill {
-    /// Commits the reviewed fill at `version` as one revision and one Undo step, then reads it
-    /// back. A changed revision or form, or a lock, is refused before anything is written; a
-    /// read-back mismatch is undone at once.
+    /// Commits the reviewed fill at `version` as one revision and one Undo step. A changed
+    /// revision or form, or a lock, is refused before anything is written. The engine reads the
+    /// filled form back before it records the fill: a mismatch restores its checkpoint, so the
+    /// document keeps its revision and bytes and neither Undo nor Redo gains a step.
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, FormAgentError> {
         let review = self.0;
         if version != review.version {
             return Err(FormAgentError::ChangedContext);
         }
-        editor.check_document_edit_policy(version).map_err(|_| FormAgentError::Locked)?;
+        editor.check_document_edit_policy(version).map_err(refusal)?;
         let live = discover(editor, version).map_err(|_| FormAgentError::ChangedContext)?;
         if live.rows != review.rows {
             return Err(FormAgentError::ChangedContext);
         }
-        let applied = match editor.fill_form_markers(version, &review.edits) {
-            Ok(applied) => applied,
-            // The checkpoint was restored: no new revision and no history entry.
-            Err(_) if editor.check_document_edit_policy(version).is_err() => return Err(FormAgentError::Locked),
-            Err(_) => return Err(FormAgentError::Readback),
-        };
-        if !reads_back(&live.scope, editor, applied, &review.expected) {
-            let _ = editor.undo(applied);
-            return Err(FormAgentError::Readback);
+        let read = read_kind(&live.scope);
+        let filled = editor.fill_form_markers(version, &review.edits, read,
+            |readback| accepts(&live.scope, readback, &review.expected));
+        match filled {
+            Ok(Ok(applied)) => Ok(applied),
+            Ok(Err(FormReadBackRefused)) => Err(FormAgentError::Readback),
+            // A failed replacement also restored the checkpoint.
+            Err(error) => Err(refusal(error)),
         }
-        Ok(applied)
+    }
+}
+
+/// What a failed policy check or fill reports: a lock as a lock, an earlier revision or a closed
+/// document as a changed document, anything else as a result that could not be confirmed.
+fn refusal(error: DocumentError) -> FormAgentError {
+    match error {
+        DocumentError::ProtectedDocument => FormAgentError::Locked,
+        DocumentError::StaleVersion | DocumentError::DocumentNotFound => FormAgentError::ChangedContext,
+        _ => FormAgentError::Readback,
+    }
+}
+
+fn read_kind(scope: &FormScope) -> FormReadKind {
+    match scope {
+        FormScope::Plain => FormReadKind::Plain,
+        FormScope::Table(_) => FormReadKind::Table,
+        FormScope::Stories(_) => FormReadKind::Stories,
+    }
+}
+
+/// Whether the engine's read-back shows the expected rows in the same form structure as `scope`.
+fn accepts(
+    scope: &FormScope, readback: FormReadBack<TableFormProjection, StoryFormProjection>, expected: &[FormParagraph],
+) -> bool {
+    match (scope, readback) {
+        (FormScope::Table(original), FormReadBack::Table(now)) =>
+            original.preserves_structure(&now) && table_rows(&now) == expected,
+        (FormScope::Stories(original), FormReadBack::Stories(now)) =>
+            original.preserves_structure(&now) && story_rows(&now) == expected,
+        (FormScope::Plain, FormReadBack::Plain(rows)) =>
+            rows.iter().map(String::as_str).eq(expected.iter().map(|row| row.text.as_str())),
+        _ => false,
     }
 }
 
@@ -376,4 +414,59 @@ fn change(before: &FormParagraph, after: &FormParagraph) -> FormAgentChange {
         FormLocation::Document(_) => (FormPlace::Body, "본문".to_owned()),
     };
     FormAgentChange { place, location, before: before.text.clone(), after: after.text.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DocumentError, TextPosition};
+
+    fn body_form(format: DocumentFormat) -> Vec<u8> {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = "수신 {{부서}}\n제목 합성 회의 안내\n안내 {{본문:안내}} · 담당 {{부서}}";
+        let version = editor.paste_body(blank, start, start, text).unwrap().version;
+        editor.encode_document(version, format).unwrap()
+    }
+
+    /// N040: when the engine's read-back does not show the reviewed form, the fill restores its
+    /// checkpoint before recording anything. The document keeps its revision and its bytes, Undo
+    /// and Redo have no step, and the same untouched review still commits once afterwards.
+    #[test]
+    fn n040_agent_read_back_mismatch_keeps_the_revision_history_and_bytes_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut editor = crate::open();
+            let version = editor.open_document(&body_form(format)).unwrap();
+            let original = editor.encode_document(version, format).unwrap();
+            let target = FormAgentTarget::capture(&editor, version, format).unwrap();
+            let values = target.parse(r#"{"부서":"합성 협력과","안내":"다음 주 월요일 회의"}"#).unwrap();
+
+            // The engine writes the reviewed replacements, but this review expects other text.
+            let mut review = target.stage(&editor, &values).unwrap();
+            review.expected[0].text.push_str(" 다른 문구");
+            assert_eq!(review.approve().apply(&mut editor, version), Err(FormAgentError::Readback), "{format:?}");
+            assert_eq!(editor.history_availability(version), (false, false), "{format:?}: no Undo or Redo step");
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}");
+            assert_eq!(editor.redo(version), Err(DocumentError::HistoryUnavailable), "{format:?}");
+            assert_eq!(editor.encode_document(version, format).unwrap(), original, "{format:?}: the bytes changed");
+            assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }), Ok("수신 {{부서}}"), "{format:?}");
+
+            // The kept revision still takes the reviewed fill as one Undo step.
+            let applied = target.stage(&editor, &values).unwrap().approve().apply(&mut editor, version).unwrap();
+            assert_eq!(applied.revision, version.revision + 1, "{format:?}");
+            assert_eq!(editor.paragraph(applied, Paragraph { section: 0, index: 0 }), Ok("수신 합성 협력과"), "{format:?}");
+            assert_eq!(editor.history_availability(applied), (true, false), "{format:?}");
+        }
+    }
+
+    /// N040: a policy check on an earlier revision reports a changed document, not a lock.
+    #[test]
+    fn n040_agent_stale_policy_check_reports_a_changed_document_not_a_lock() {
+        assert_eq!(refusal(DocumentError::StaleVersion), FormAgentError::ChangedContext);
+        assert_eq!(refusal(DocumentError::DocumentNotFound), FormAgentError::ChangedContext);
+        assert_eq!(refusal(DocumentError::ProtectedDocument), FormAgentError::Locked);
+        assert!(FormAgentError::ChangedContext.to_string().contains("바뀌어"));
+        assert!(!FormAgentError::ChangedContext.to_string().contains("잠금"));
+    }
 }

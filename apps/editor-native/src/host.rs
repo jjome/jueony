@@ -2841,6 +2841,22 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_section_default_tab_spacing(document, version, section, spacing)
     }
 
+    /// G068: the section tab change of an approved agent edit, recorded only after the page at
+    /// `caret` (or the first page) of the changed document passed `validate`.
+    pub(crate) fn set_section_default_tab_spacing_for_preview(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        // Borrow only the engine field: the document map is mutably borrowed here.
+        let engine = self.editing.engine();
+        self.editing.set_section_default_tab_spacing_projected(doc, version, section, spacing, |candidate| {
+            engine.page_after_caret(candidate, caret, displayed)
+                .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                .or_else(|_| validate(engine.layout(candidate, 0..1)?, 0))
+        })
+    }
+
     pub(crate) fn project_table_cells(
         &self, version: DocumentVersion, pages: Range<u32>,
     ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {

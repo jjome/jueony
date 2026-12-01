@@ -29,3 +29,7 @@
 ## 로컬 IPR · G063 승인과 Undo
 
 [Jueony의 미리 보기와 적용](../../../src/jueony.rs#L725)이 인스턴스·리비전, 원본 쪽과 PNG 소유자 및 마지막 문단 끝 위치를 캡처한다. 다른 인스턴스 또는 오래된 문서는 적용 전에 거절한다. [특화 서비스](../../../src/domain/services/editing.rs#L2347)는 래퍼가 성공한 경우에만 버전과 캐럿을 반환하고 Undo 한 건을 기록한다. [양형식 저장·재열기와 실패 검증](../../../../../docs/evidence/native-rust/nr-13-g063-png-body-page-append.md)
+
+## 로컬 IPR · G068 쪽과 함께 기록하는 변경
+
+[`record_projected_change`](../../../src/domain/services/editing.rs)는 수동 편집과 같이 문서의 편집 정책을 잡고 체크포인트를 만든 뒤 변경을 실행한다. 바뀐 문서로 투영(승인된 Agent 편집이 보일 쪽)을 만든 다음에만 이력 한 건과 새 개정을 기록한다. 변경이나 투영이 실패하면 체크포인트로 되돌린다. 그러면 새 개정도 이력 항목도 생기지 않고 두 이력 더미가 그대로라, 이전에 보이던 쪽을 거절된 변경과 대조하지 않는다. 구역 기본 탭은 `set_section_default_tab_spacing_projected`가 이를 쓴다.

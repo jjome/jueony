@@ -2639,6 +2639,56 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// G068: sets the section's default tab spacing and projects the changed document (the page
+    /// an approved agent edit shows) before the change is recorded. See `record_projected_change`.
+    pub(crate) fn set_section_default_tab_spacing_projected<T>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
+        self.record_projected_change(document, version, |engine, document| {
+            engine.set_section_default_tab_spacing(document, section, spacing)
+        }, project)
+    }
+
+    /// G068: one change whose result must be projected before it is recorded. Like a manual edit,
+    /// it holds the document's edit policy and records one Undo step. When the change or the
+    /// projection fails, the checkpoint is restored: no new revision, no history entry, and both
+    /// history stacks stay as they were, so the view shown before is never checked against the
+    /// refused change. An unchanged document returns its version and no projection.
+    pub(crate) fn record_projected_change<T>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        change: impl FnOnce(&E, &mut E::Document) -> Result<bool, DocumentError>,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        let changed = match change(&self.engine, &mut document.document) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
+        if !changed {
+            return Ok((version, None));
+        }
+        let projection = match project(&document.document) {
+            Ok(projection) => projection,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok((next, Some(projection)))
+    }
+
     pub(crate) fn project_table_cells(
         &self, document: &EngineDocument<E>, pages: Range<u32>,
     ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {

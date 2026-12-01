@@ -918,3 +918,68 @@ fn g060_page_text_paste_survives_file_reopen_and_pastes_again_in_both_formats() 
         assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
     }
 }
+
+/// G061: a body page pasted with its original paper into a file of a different paper reads back
+/// from the saved file as its own section, every page keeps the size of its own paper, and a
+/// later paste into the new section and another save keep all three papers.
+#[test]
+fn g061_original_paper_page_keeps_every_page_size_through_reopen_and_a_later_paste_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (wire, format, extension) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
+    ] {
+        let mut editor = open();
+        let mut target_doc = fixture("처음가운데마지막", &["처음".len(), "가운데".len()]);
+        let mut target_paper = target_doc.section_page_setup(0).unwrap();
+        target_paper.orientation = rhwp_wrap::PageOrientation::Landscape;
+        target_paper.paper_height = rhwp_wrap::PageLength(target_paper.paper_height.0 + 8000);
+        target_doc.set_section_page_setup(0, target_paper).unwrap();
+        let source_path = scratch.path().join(format!("g061-source.{extension}"));
+        let target_path = scratch.path().join(format!("g061-target.{extension}"));
+        let source_bytes = fixture("앞붙일 문단뒤", &["앞".len(), "붙일 문단".len()]).encode(wire).unwrap();
+        let target_bytes = target_doc.encode(wire).unwrap();
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let target = editor.open_file(target_path.clone()).unwrap();
+        let source_paper = editor.section_page_setup(source, 0);
+        let destination_paper = editor.section_page_setup(target, 0);
+        let source_size = editor.page_layout(source, 1..2).unwrap().pages[0].size;
+        let target_size = editor.page_layout(target, 0..1).unwrap().pages[0].size;
+        assert_ne!(source_size, target_size, "{format:?}: the papers differ");
+
+        let approval = editor.preview_body_page_paper_paste(source, 1, target, 1).unwrap();
+        assert!(approval.restores_target_paper(), "{format:?}");
+        let applied = editor.apply_body_page_paper_paste(approval).unwrap();
+        assert_eq!(applied.version.revision, target.revision + 1, "{format:?}");
+        let output = scratch.path().join(format!("g061-pasted.{extension}"));
+        editor.save_new_file(applied.version, output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        let papers = |editor: &jueony_editor_native::Jueony, version, label: &str| {
+            assert_eq!(editor.section_page_setup(version, 0), destination_paper, "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(version, 1), source_paper, "{format:?} {label}");
+            assert_eq!(editor.section_page_setup(version, 2), destination_paper, "{format:?} {label}");
+            assert!(editor.section_page_setup(version, 3).is_err(), "{format:?} {label}");
+            let layout = editor.page_layout(version, 0..4).unwrap();
+            assert_eq!(layout.total_pages, 4, "{format:?} {label}");
+            for (index, size) in [target_size, target_size, source_size, target_size].into_iter().enumerate() {
+                assert_eq!(layout.pages[index].size, size, "{format:?} {label} page {index}");
+            }
+        };
+        papers(&editor, reopened, "reopened");
+        for (section, index, text) in [(0, 0, "처음"), (0, 1, "가운데"), (1, 0, "붙일 문단"), (2, 0, "마지막")] {
+            assert_eq!(editor.paragraph(reopened, Paragraph { section, index }), Ok(text), "{format:?}");
+        }
+
+        let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: "붙일 문단".len() };
+        let edited = editor.paste_body(reopened, at, at, " 추가").unwrap().version;
+        let output = scratch.path().join(format!("g061-edited.{extension}"));
+        editor.save_new_file(edited, output.clone()).unwrap();
+        let again = editor.open_file(output).unwrap();
+        assert_eq!(editor.paragraph(again, at.paragraph), Ok("붙일 문단 추가"), "{format:?}");
+        papers(&editor, again, "after paste");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes, "{format:?}: the source file is untouched");
+        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes, "{format:?}: the target file is untouched");
+    }
+}

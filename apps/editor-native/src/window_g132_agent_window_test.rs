@@ -180,7 +180,8 @@ fn run_nested_span() {
                 // One revision; the saved copy keeps the edit, which cannot be made twice.
                 assert_eq!(stamp().revision, before.revision + 1, "{label}: {:?}", state.preview.borrow().notice());
                 let live_layout = state.preview.borrow().page().unwrap().clone();
-                let output = scratch.path().join(format!("g132-applied.{extension}"));
+                // One output per edit: a new file save refuses an existing target.
+                let output = scratch.path().join(format!("g132-{}-applied.{extension}", if split { "split" } else { "merge" }));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let saved = reader.open_file(output).unwrap();
                 let saved_layout = reader.page_layout(saved, 0..1).unwrap();

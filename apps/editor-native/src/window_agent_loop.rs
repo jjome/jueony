@@ -315,7 +315,9 @@ impl WindowState {
         if !current {
             return self.set_notice(hwnd, "확인한 문서, 선택 범위, 업무 또는 전송 정책이 바뀌어 전송하지 않았습니다.");
         }
-        let model = match ApprovedModel::new(selection.clone(), consent, key.clone()) {
+        let model = match ApprovedModel::new(selection.clone(), consent, key.clone())
+            .map(|model| model.with_transmission_policy(policy.clone(), true))
+        {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };

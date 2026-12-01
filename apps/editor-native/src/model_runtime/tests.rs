@@ -23,6 +23,8 @@ mod openai_chat_wire_test;
 mod provider_boundary_wire_tests;
 #[path = "live_harness_wire_tests.rs"]
 mod live_harness_wire_tests;
+#[path = "agent_tool_wire_tests.rs"]
+mod agent_tool_wire_tests;
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
 const TIMEOUT: Duration = Duration::from_secs(4);

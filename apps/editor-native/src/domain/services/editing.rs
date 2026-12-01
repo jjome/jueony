@@ -26,6 +26,9 @@ pub(crate) mod cell_find;
 pub(crate) mod nested_cell_find;
 #[path = "recipe_extension_edits.rs"]
 mod recipe_extension_edits;
+// N040: one undoable form fill across the body, cells and header/footer paragraphs.
+#[path = "form_fill_edits.rs"]
+pub(crate) mod form_fill_edits;
 // N012: undoable character style definition edits.
 #[path = "character_style_definition.rs"]
 mod character_style_definition;

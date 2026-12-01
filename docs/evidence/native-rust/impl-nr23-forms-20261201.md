@@ -154,3 +154,15 @@
 ### 2차 공유 파일
 
 `macro_dialog.rs`(가져오기 줄과 `BasicDraft` 경로 5곳), `macro_library_dialog.rs`(`MacroLibraryAction::BasicDraft` 변형의 타입 경로, 초안 단추 분기의 `use` 한 줄). 그 밖의 변경은 이 세션의 새 파일 안에 있다.
+
+## 3차 · A001·A031 검증 표적과 N040 로컬 범위
+
+2026-12-01 · 통합 브랜치 `7b9ea39ba`를 합친 뒤 작성했다. 빌드·시험은 실행하지 않았다. 기존 표적(`a001_openai_menu_…`, `a001_approved_body_draft_…`, `a031_a032_new_table_and_cell_roundtrip_from_the_win32_menu`, `native_openai_a031_blank_table_menu`)은 모두 격리 Win32 데스크톱이 있어야 돌아서, 통합 실행이 확인할 수 있는 비GUI 표적을 ID 이름으로 추가했다. 기존 시험 이름은 바꾸지 않았다.
+
+| ID | 커밋 | 시험(합본 빌드 표적) | 확인하는 완료 기준 |
+| --- | --- | --- | --- |
+| A001 | `d242ed18f` | `tests/a001_new_document.rs`의 `a001_new_document_is_blank_at_its_first_revision_and_reopens_in_both_formats`, `a001_new_document_defaults_set_paper_and_fonts_and_reopen_in_both_formats`, `a001_failed_new_document_preparation_returns_no_document_and_keeps_others`; `host::a001_tests::a001_failed_new_document_preparation_registers_no_host_session` | 새 문서의 리비전 0·빈 본문·A4·Undo 없음, 첫 편집 리비전과 낡은 버전, 용지·글꼴 기본값과 각각 따로 쓰기, HWP·HWPX 인코딩·새 파일 저장·재열기, 준비 실패 시 호스트 문서·파일 목록 불변과 다음 새 문서 정상 |
+| A031 | `7492ff1dc` | `tests/a031_new_table.rs`의 `a031_new_table_keeps_its_structure_and_page_in_both_formats`, `a031_new_table_cell_ranges_take_only_exact_in_cell_text_in_both_formats`, `a031_default_width_table_on_the_first_page_reopens_in_both_formats` | 자연 쪽 경계 뒤 2×3·80mm 표가 둘째 쪽에만 있고 셀 영역이 표 안에서 행·열 순서를 지킴, 열 너비 합, 낡은 리비전·셀 밖·문자 중간·표 밖 범위 거절과 정확한 셀 교체, 두 형식 저장·재열기, Undo/Redo, 기본 너비 표 |
+| N040 | `41729ebcf` | `business_template::tests::n040_approval_block_table_form_fills_and_saves_in_both_formats`, `n040_narrative_suggestion_request_carries_only_blank_names_and_the_memo`, `n040_filled_form_and_attachments_travel_in_a_verified_review_bundle_and_archive` | 결재란(기안·검토·결재) 표 양식의 기본값 채우기·검토·사본, 서술형 제안 요청에 항목 이름과 메모만 담기와 응답 검사, 채운 사본·붙임의 검토 묶음 저장·검증·열기·해시 보관 |
+
+N040 가운데 실제 기관 양식이 있어야 하는 것: 기관이 배포한 공문·결재 양식 원본과 사용 조건, 그 양식의 실제 항목·서식으로 한 등록·채우기·검토, 기관 전자결재 연동과 공식 보존소 제출, 한글 2024 비교. 위 결재란 시험은 이 저장소에서 만든 연습용 양식이다.

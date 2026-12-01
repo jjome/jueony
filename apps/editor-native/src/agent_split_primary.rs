@@ -962,6 +962,8 @@ fn a032_simple_cell_local_review_round_trip() {
         };
         let mut editor = open();
         let version = editor.open_file(source.clone()).unwrap();
+        // Document versions are unique across editors, so capture against this editor's version.
+        let capture = |editor: &Jueony| SimpleCellTextTarget::capture(editor, version, 0, 1, selection.clone(), format);
         let profile = scratch.path().join("profile");
         std::fs::create_dir(&profile).unwrap();
         let mut store = WorkspaceStore::open(&profile).unwrap();

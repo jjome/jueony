@@ -201,3 +201,82 @@ fn g084_agent_wire_accepts_one_exact_action_and_refuses_everything_else() {
     }
     assert_eq!(decode_reference_action(&format!(r#"{{"action":"no_answer","pad":"{}"}}"#, "가".repeat(6_000))), None);
 }
+
+fn editions(chat: &mut Chat) -> (TemporaryReferences, [jueony_editor_native::temporary_references::TemporaryReferenceId; 2]) {
+    let mut references = TemporaryReferences::new(&mut chat.store).unwrap();
+    let mut ids = Vec::new();
+    for (name, metadata, body) in EDITIONS {
+        let path = chat.directory.join(name);
+        std::fs::write(&path, format!("{metadata}\n{body}")).unwrap();
+        ids.push(references.attach(&mut chat.store, &path).unwrap());
+    }
+    (references, [ids[0], ids[1]])
+}
+
+const EDITIONS: [(&str, &str, &str); 2] = [
+    ("현행.md", "발행일: 2026-11-01 | 버전: 2", "본관 승강기 교체 공사 완료 예정일은 2026-12-08이다."),
+    ("구본.md", "발행일: 2026-11-01 | 버전: 1 | 상태: 구본", "본관 승강기 교체 공사 완료 예정일은 2026-12-01이다."),
+];
+
+#[test]
+fn n033_agent_no_answer_is_decided_locally_before_any_model_turn() {
+    let mut chat = chat();
+    let (references, ids) = editions(&mut chat);
+    let model = ScriptedModel::new(Vec::<Value>::new());
+    let shown = RefCell::new(Vec::new());
+    let outcome = {
+        let mut port = AttachedReferences::new(&mut chat.store, Some(&references));
+        port.attach(EDITIONS[0].0, AttachedSource::Native(ids[0])).unwrap();
+        port.attach(EDITIONS[1].0, AttachedSource::Native(ids[1])).unwrap();
+        run(&mut port, &model, "수장고 소방 공사 최신 완료 예정일", true, &shown)
+    };
+    assert_eq!(outcome.end, ReferenceRunEnd::NoAnswer);
+    assert_eq!((outcome.model_turns, model.turns(), shown.borrow().len()), (0, 0, 0), "nothing left the computer");
+
+    // Word and Excel sources cannot be ranked, so the model is asked and may say there is no answer.
+    let path = chat.directory.join("예산.docx");
+    std::fs::write(&path, word_fixture::package(word_fixture::XML)).unwrap();
+    let word = WordReference::attach(&mut chat.store, &path).unwrap();
+    let model = ScriptedModel::new([json!({ "action": "no_answer" })]);
+    let mut port = AttachedReferences::new(&mut chat.store, None);
+    port.attach("예산.docx", AttachedSource::Word(&word)).unwrap();
+    let outcome = run(&mut port, &model, "수장고 소방 공사 최신 완료 예정일", true, &shown);
+    assert_eq!((outcome.end, outcome.model_turns), (ReferenceRunEnd::NoAnswer, 1));
+}
+
+#[test]
+fn n033_agent_question_search_cites_the_current_edition_and_refuses_uncited_answers() {
+    let mut chat = chat();
+    let (references, ids) = editions(&mut chat);
+    let question = "본관 승강기 교체 공사 완료 예정일";
+    // The body line of an edition, below its labelled metadata line.
+    let line = |source| Evidence {
+        source, location: EvidenceLocation::Body { section: 0, paragraph: 1 },
+        bytes: 0..EDITIONS[source].2.len(), excerpt: EDITIONS[source].2.to_owned(),
+    };
+    for (replies, current_only, expected) in [
+        (vec![search("question", None, question), answer("12월 8일입니다.", &[1])], true,
+            ReferenceRunEnd::Answered { answer: "12월 8일입니다.".into(), citations: vec![line(0)] }),
+        // An answer without a citation, or with evidence that was never approved, is refused.
+        (vec![search("question", None, question), answer("12월 8일입니다.", &[])], true, ReferenceRunEnd::Uncited),
+        (vec![search("question", None, question), answer("12월 8일입니다.", &[1, 3])], true, ReferenceRunEnd::Uncited),
+        (vec![answer("12월 8일입니다.", &[1])], true, ReferenceRunEnd::Uncited),
+        // The old edition is offered first only when the question asks for it.
+        (vec![search("question", None, "본관 승강기 교체 공사 이전 완료 예정일"), answer("이전 예정일은 12월 1일입니다.", &[1])],
+            false, ReferenceRunEnd::Answered { answer: "이전 예정일은 12월 1일입니다.".into(), citations: vec![line(1)] }),
+    ] {
+        let model = ScriptedModel::new(replies);
+        let shown = RefCell::new(Vec::new());
+        let outcome = {
+            let mut port = AttachedReferences::new(&mut chat.store, Some(&references));
+            port.attach(EDITIONS[0].0, AttachedSource::Native(ids[0])).unwrap();
+            port.attach(EDITIONS[1].0, AttachedSource::Native(ids[1])).unwrap();
+            run(&mut port, &model, question, true, &shown)
+        };
+        assert_eq!(outcome.end, expected);
+        if current_only && outcome.searches == 1 {
+            // A current-edition question never offers the superseded edition.
+            assert!(shown.borrow()[0].iter().all(|evidence| evidence.source == 0), "{:?}", shown.borrow());
+        }
+    }
+}

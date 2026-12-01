@@ -46,6 +46,7 @@ mod cell_text_box;
 mod nested_group_edit;
 mod group_shape_hit;
 mod deep_group;
+mod deep_group_edit;
 mod rectangle_fill;
 pub(super) mod page_number_position;
 pub(super) mod rectangle_fragment;

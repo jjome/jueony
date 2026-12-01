@@ -959,3 +959,86 @@ fn n032_tool_failures_and_revision_races_stop_the_run_without_retry_or_change() 
         println!("{format:?}: tool failure and revision race stopped the run with nothing changed or retried");
     }
 }
+
+/// The data half of one turn's payload, after the fixed protocol text.
+fn turn_data(payload: &str) -> serde_json::Value {
+    serde_json::from_str(payload.rsplit_once("\n\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn n031_agent_lists_reads_edits_and_verifies_with_only_approved_addresses_in_both_formats() {
+    let list = Ok(json!({ "action": "list", "section": 0, "offset": 0 }).to_string());
+    for format in FORMATS {
+        let mut fixture = open_fixture(format);
+        let model = ScriptedModel::new([list.clone(), read_target(), propose(REPLACEMENT), complete("목록과 읽기 뒤 고쳤습니다.")]);
+        let mut run = new_run(RunLimits::DEFAULT);
+        let end = {
+            let mut session = ApprovedDocumentSession::new(&mut fixture.editor, fixture.version, vec![target()], |_| true).unwrap();
+            drive(&mut run, &mut session, &model, &Cancellation::default(), TIMEOUT, TAB, || true)
+        };
+        assert_eq!((end, model.unused()), (RunEnd::Completed, 0));
+
+        // Observe: the listing names only the approved paragraph; the other one's address stays local.
+        let payloads = model.payloads.borrow();
+        let observed: Vec<_> = payloads.iter().map(|payload| turn_data(payload)["observation"].clone()).collect();
+        assert_eq!(observed[0]["kind"], "start");
+        assert_eq!((&observed[1]["kind"], &observed[1]["paragraphs"]), (&json!("list"), &json!([FIRST])));
+        // Tool: the read returns the approved text with its character offsets.
+        assert_eq!(observed[2]["kind"], "read");
+        assert_eq!(observed[2]["text"], TARGET);
+        assert_eq!(observed[2]["start"], first_character());
+        // Verify: the commit is reported as read back, without its text.
+        assert_eq!((&observed[3]["kind"], &observed[3]["verified"]), (&json!("applied"), &json!(true)));
+        assert!(!payloads[3].contains(REPLACEMENT) && !payloads.iter().any(|payload| payload.contains("PRIVATE_NEIGHBOR")));
+        // Every turn discloses the remaining budget.
+        assert_eq!(turn_data(&payloads[3])["budget"]["tool_calls"], RunLimits::DEFAULT.tool_calls - 2);
+
+        let record = run.record().unwrap();
+        assert!(record.is_consistent());
+        assert_eq!(record.tools, [ToolKind::List, ToolKind::Read, ToolKind::ProposeEdit]);
+        assert_eq!((record.edit, record.read_characters, record.model_turns), (RunEdit::AppliedVerified, TARGET.chars().count(), 4));
+        let progress = run.progress();
+        assert_eq!((progress.model_turns, progress.tool_calls, progress.read_characters, progress.committed), (4, 2, 3, true));
+        assert!(progress.describe().contains("모델 요청 4/6회") && progress.describe().contains("편집 적용됨"), "{}", progress.describe());
+
+        let applied = run.committed().unwrap().applied;
+        let undone = fixture.editor.undo(applied).unwrap();
+        assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: list, read, edit and verify each observed once with only approved addresses");
+    }
+}
+
+#[test]
+fn n031_agent_story_run_lists_only_its_approved_story_paragraph() {
+    use jueony_editor_native::{
+        agent_context::{StoryKind, StoryLabel},
+        agent_story::{ApprovedStoryContext, StoryReadFacade},
+    };
+    let story_first = Paragraph { section: 0, index: 0 };
+    let range = TextRange { paragraph: story_first, bytes: 0.."머리".len() };
+    let label = StoryLabel::new(StoryKind::Header, "1쪽 · 구역 1 · 전체 쪽 머리말").unwrap();
+    let (editor, version) = pasted("본문");
+    let mut context = ApprovedStoryContext::from_user_approval(
+        &editor, version, label.clone(), vec!["머리말 줄".to_owned(), "PRIVATE 둘째".to_owned()], vec![range.clone()],
+    ).unwrap();
+    let mut run = AgentLoop::with_story(
+        AgentInstruction::new("머리말을 다듬어 주세요.").unwrap(), label, &[("머리말 줄", range)], RunLimits::DEFAULT, TAB,
+    ).unwrap();
+    let elapsed = Duration::from_secs(1);
+    run.begin_turn(&StoryReadFacade::new(&editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial).unwrap();
+    let list = json!({ "action": "list", "section": 0, "offset": 0 }).to_string();
+    let step = run.receive_reply(&mut StoryReadFacade::new(&editor, &mut context), false, TAB, Ok(list.as_str()));
+    assert_eq!(step, LoopStep::Observed(ToolKind::List));
+    let payload = run.begin_turn(&StoryReadFacade::new(&editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial).unwrap();
+    let data = turn_data(&payload);
+    assert_eq!(data["observation"]["paragraphs"], json!([story_first]));
+    assert_eq!(data["story"]["kind"], "header");
+    assert!(!payload.contains("PRIVATE") && !payload.contains("머리말 줄"));
+    // A body section is not this story's: listing it is outside the run.
+    let body = json!({ "action": "list", "section": 1, "offset": 0 }).to_string();
+    let step = run.receive_reply(&mut StoryReadFacade::new(&editor, &mut context), false, TAB, Ok(body.as_str()));
+    assert_eq!(step, LoopStep::Finished(RunEnd::OutsideScope));
+    assert_eq!(context.characters_read(), 0);
+}

@@ -294,6 +294,28 @@ impl WindowState {
         preview.prepare_agent_cell_width(width).map(Some).map_err(|error| error.to_string())
     }
 
+    /// G048: the new width of the selected cell's column is entered locally, parsed as the size
+    /// dialog parses it, and the cell is captured only afterwards; nothing is sent before both pass.
+    pub(super) fn capture_agent_column_width_geometry(&self, hwnd: HWND) -> Result<Option<crate::model_job::OpenAiEditRequest>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        if !self.active_document_allows_cell_edit() {
+            return Err("현재 문서의 편집 잠금을 확인하세요.".into());
+        }
+        let (target, _) = self.preview.borrow().table_cell_size_target().ok_or("본문 표 셀 하나를 선택하세요.")?;
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 열 너비(mm) 제안", "선택한 열의 새 너비(mm)를 입력하세요.", "");
+        let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
+        let width = crate::page_setup_dialog::parse_mm(&value).filter(|width| width.0 > 0)
+            .ok_or("유효한 열 너비(mm)를 입력하세요.")?;
+        if self.active_document_tab() != Some(tab) || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return Err("검토하던 셀 또는 문서가 바뀌었습니다.".into());
+        }
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        preview.capture_agent_column_width(tab.get(), width)
+            .map(|captured| Some(crate::model_job::OpenAiEditRequest::TableGeometry(tab.get(), captured)))
+            .map_err(|error| error.to_string())
+    }
+
     pub(super) fn capture_agent_row_height_request(&self, hwnd: HWND) -> Result<Option<crate::preview::table_cell_size::PreparedRowHeight>, String> {
         let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
         if !self.active_document_allows_cell_edit() {

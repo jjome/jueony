@@ -308,3 +308,48 @@ fn g047_agent_equal_columns_from_router_to_one_undoable_apply() {
         }
     });
 }
+
+#[test]
+fn g048_agent_column_width_tool_is_one_strict_slot() {
+    check_contract("set_table_column_width", OpenAiResponses::CELL_WIDTH_PROMPT,
+        |contracts, request, key, cancel, timeout| contracts.generate_cell_width(request, key, cancel, timeout));
+}
+
+#[test]
+fn g048_agent_column_width_from_router_to_one_undoable_apply() {
+    // The local entry is parsed as the size dialog parses it: 40.125 mm is 11374 HWPUNIT.
+    let width = crate::page_setup_dialog::parse_mm("40.125").unwrap();
+    assert_eq!(width, PageLength(11374));
+    let scratch = tempfile::tempdir().unwrap();
+    let bytes = unequal_columns();
+    let source = scratch.path().join("width.hwpx");
+    std::fs::write(&source, &bytes).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(source.clone()).unwrap();
+    let base = CellParagraph { table: editor.tables(version, BODY).unwrap()[0], row: 0, column: 0, paragraph: 0 };
+    // The single cell of the size dialog, in the third column.
+    let context = TableGeometryContext {
+        tab: 1, version, page: 0, cell: CellParagraph { row: 1, column: 2, ..base }, format: DocumentFormat::Hwpx,
+    };
+    let sizes = |editor: &Jueony, version| {
+        [0, 1].map(|row| [0, 1, 2, 3].map(|column| editor.table_cell_size(version, CellParagraph { row, column, ..base }).unwrap()))
+    };
+    let before = sizes(&editor, version);
+    let mut expected = before;
+    for row in &mut expected {
+        row[2].0 = width;
+    }
+    // The current width changes nothing; a width past the body fails the dry run before any review.
+    let current = TableGeometryChange::ColumnWidth { width: before[1][2].0 };
+    assert_eq!(TableGeometryTarget::capture(&editor, context, current).err(), Some(AgentEditError::InvalidRange));
+    let too_wide = TableGeometryChange::ColumnWidth { width: crate::page_setup_dialog::parse_mm("200").unwrap() };
+    let target = TableGeometryTarget::capture(&editor, context, too_wide).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(target.propose(&editor, context).err(), Some(AgentEditError::InvalidRange));
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    let case = Case {
+        id: "g048", source: &source, bytes: &bytes, context, change: TableGeometryChange::ColumnWidth { width },
+        tool: "set_table_column_width", units: 2, text: &COLUMN_TEXT,
+    };
+    // Only the selected column changes, in every row; the other columns and the row heights stay.
+    check_agent_flow(&mut editor, case, |editor, version| assert_eq!(sizes(editor, version), expected));
+}

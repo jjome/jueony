@@ -441,6 +441,12 @@ impl WindowState {
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
+            } else if command == ModelCommand::TableGeometry(crate::agent_review::agent_table_geometry::TableGeometryKind::ColumnWidth) {
+                match self.capture_agent_column_width_geometry(hwnd) {
+                    Ok(Some(request)) => Ok(request),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
             } else if outline {
                 match self.capture_agent_outline(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::Outline(target)),

@@ -11,6 +11,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) enum TableGeometryKind {
     /// G047: equal column widths over a block that spans every row.
     EqualColumns,
+    /// G048: the width of the selected cell's column, entered locally in millimetres.
+    ColumnWidth,
 }
 
 /// One locally selected geometry change and the band it covers.
@@ -18,20 +20,25 @@ pub(crate) enum TableGeometryKind {
 pub(crate) enum TableGeometryChange {
     /// `rows` is the full row count of the block, `columns` its first and last column.
     EqualColumns { rows: u16, columns: (u16, u16) },
+    /// The new width of the column of the context cell; its row keeps its height.
+    ColumnWidth { width: PageLength },
 }
 
 impl TableGeometryChange {
     pub(crate) fn kind(self) -> TableGeometryKind {
         match self {
             Self::EqualColumns { .. } => TableGeometryKind::EqualColumns,
+            Self::ColumnWidth { .. } => TableGeometryKind::ColumnWidth,
         }
     }
 
     /// Whether the change would alter the table described by `before`.
-    fn pending(self, editor: &Jueony, version: DocumentVersion, cell: CellParagraph, _before: &Sizes) -> Result<bool, AgentEditError> {
+    fn pending(self, editor: &Jueony, version: DocumentVersion, cell: CellParagraph, before: &Sizes) -> Result<bool, AgentEditError> {
         match self {
             Self::EqualColumns { rows, columns } => editor.equal_columns_pending(version, cell.table, rows, columns)
                 .map_err(document_error),
+            Self::ColumnWidth { width } => before.iter().find(|(at, _)| *at == (cell.row, cell.column))
+                .map(|&(_, (current, _))| current != width).ok_or(AgentEditError::ProtectedRange),
         }
     }
 
@@ -39,6 +46,11 @@ impl TableGeometryChange {
         match self {
             Self::EqualColumns { rows, columns } => editor.equalize_columns(version, cell.table, rows, columns)
                 .map_err(document_error),
+            // The engine keeps the width inside the body and refuses it otherwise.
+            Self::ColumnWidth { width } => {
+                let (_, height) = editor.table_cell_size(version, cell).map_err(document_error)?;
+                editor.set_table_cell_size(version, cell, (width, height)).map_err(document_error)
+            }
         }
     }
 
@@ -47,6 +59,7 @@ impl TableGeometryChange {
             Self::EqualColumns { rows, columns } => format!(
                 "{}–{}열의 너비를 같게 · {}개 행 전체 · 총너비 유지", columns.0 + 1, columns.1 + 1, rows,
             ),
+            Self::ColumnWidth { width } => format!("선택한 열 너비 {} · 다른 열과 행 높이 유지", millimetres(width)),
         }
     }
 }
@@ -57,7 +70,7 @@ pub(crate) struct TableGeometryContext {
     pub(crate) tab: u64,
     pub(crate) version: DocumentVersion,
     pub(crate) page: u32,
-    /// The first cell of the block.
+    /// The first cell of the block, or the selected cell.
     pub(crate) cell: CellParagraph,
     pub(crate) format: DocumentFormat,
 }
@@ -165,7 +178,7 @@ impl TableGeometryTarget {
         }
         let cell = self.context.cell;
         text.sides(
-            &format!("{}쪽 표 · {}행 {}열부터", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
+            &format!("{}쪽 표 · {}행 {}열 선택", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
             &self.change.describe(),
         );
         text.finish()

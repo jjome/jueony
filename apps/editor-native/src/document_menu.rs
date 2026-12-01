@@ -247,6 +247,10 @@ pub(crate) enum MenuCommand {
     ModelJoinTables = 1798,
     /// G047: equal column widths over a full-height block through the Agent.
     ModelEqualColumns = 1976,
+    /// G048: the width of the selected column in millimetres through the Agent.
+    ModelColumnWidthMm = 1977,
+    /// G049: equal row heights over a full-width block through the Agent.
+    ModelEqualRows = 1978,
     ImportDocxCopy = 1801,
     SavePasswordCopy = 1851,
     // R05: 열린 평문 원본을 같은 경로의 암호 원본으로 바꾼다.
@@ -847,6 +851,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelTablePageBreak, w!("OpenAI 표 쪽 나눔 모드 변경 제안…")),
         (MenuCommand::ModelJoinTables, w!("OpenAI 다음 표 붙이기 제안…")),
         (MenuCommand::ModelEqualColumns, w!("OpenAI 표 열 너비 같게 제안…")),
+        (MenuCommand::ModelColumnWidthMm, w!("OpenAI 표 열 너비(mm) 지정 제안…")),
+        (MenuCommand::ModelEqualRows, w!("OpenAI 표 행 높이 같게 제안…")),
         (MenuCommand::ModelFormulaFill, w!("OpenAI 선택 표의 수식 채우기 제안…")),
         (MenuCommand::ModelStoredSum, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식 갱신 제안…")),
         (MenuCommand::ModelStoredFormulaEdit, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식·표시 형식 변경 제안…")),
@@ -1310,6 +1316,8 @@ mod tests {
             (1674, MenuCommand::AgentCreateBasicBullet),
             (1798, MenuCommand::ModelJoinTables),
             (1976, MenuCommand::ModelEqualColumns),
+            (1977, MenuCommand::ModelColumnWidthMm),
+            (1978, MenuCommand::ModelEqualRows),
             (1801, MenuCommand::ImportDocxCopy),
             (1851, MenuCommand::SavePasswordCopy),
             (1854, MenuCommand::ProtectOriginal),

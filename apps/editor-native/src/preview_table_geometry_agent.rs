@@ -18,19 +18,43 @@ impl Preview {
                 }
                 target.cell()
             }
+            // The single cell of the size dialog.
+            TableGeometryChange::ColumnWidth { .. } => self.table_cell_size_target().ok_or(AgentEditError::ChangedContext)?.0.cell(),
+            TableGeometryChange::EqualRows { columns, rows } => {
+                let (target, live_columns, live_rows) = self.equal_rows_target().ok_or(AgentEditError::ChangedContext)?;
+                if (live_columns, live_rows) != (columns, rows) {
+                    return Err(AgentEditError::ChangedContext);
+                }
+                target.cell()
+            }
         };
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
         Ok(TableGeometryContext { tab, version: self.version, page, cell, format: self.preferred_format() })
     }
 
     /// Captures the selected change of `kind`, when the selection allows it and it changes the table.
+    /// A column width is captured with its locally entered value instead.
     pub(crate) fn capture_agent_table_geometry(&self, tab: u64, kind: TableGeometryKind) -> Result<TableGeometryTarget, AgentEditError> {
         let change = match kind {
             TableGeometryKind::EqualColumns => {
                 let (_, rows, columns) = self.equal_columns_target().ok_or(AgentEditError::ProtectedRange)?;
                 TableGeometryChange::EqualColumns { rows, columns }
             }
+            TableGeometryKind::ColumnWidth => return Err(AgentEditError::InvalidRange),
+            TableGeometryKind::EqualRows => {
+                let (_, columns, rows) = self.equal_rows_target().ok_or(AgentEditError::ProtectedRange)?;
+                TableGeometryChange::EqualRows { columns, rows }
+            }
         };
+        self.capture_agent_table_geometry_change(tab, change)
+    }
+
+    /// G048: the selected cell's column at the width entered locally.
+    pub(crate) fn capture_agent_column_width(&self, tab: u64, width: PageLength) -> Result<TableGeometryTarget, AgentEditError> {
+        self.capture_agent_table_geometry_change(tab, TableGeometryChange::ColumnWidth { width })
+    }
+
+    fn capture_agent_table_geometry_change(&self, tab: u64, change: TableGeometryChange) -> Result<TableGeometryTarget, AgentEditError> {
         TableGeometryTarget::capture(&self.editor, self.table_geometry_context(tab, change)?, change)
     }
 
@@ -45,12 +69,11 @@ impl Preview {
         target.propose(&self.editor, live)
     }
 
-    /// Applies the approved change as one undoable edit and leaves the body caret at the table.
+    /// Applies the approved change as one undoable edit and leaves the caret in the selected cell.
     pub(crate) fn apply_agent_table_geometry(&mut self, tab: u64, approved: ApprovedTableGeometry) -> Result<(), AgentEditError> {
         let context = self.table_geometry_context(tab, approved.change())?;
         let version = approved.apply(&mut self.editor, context)?;
-        let caret = TextPosition { paragraph: context.cell.table.anchor, byte: 0 };
-        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.publish_cell_caret(version, CellTextPosition { paragraph: context.cell, byte: 0 });
         Ok(())
     }
 }

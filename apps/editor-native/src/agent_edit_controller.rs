@@ -419,6 +419,27 @@ impl ModelSession {
         })
     }
 
+    /// N013: pins the style, its neighbor, this document's style list and the tab and workspace
+    /// scope, preflights the move on a same-format copy and stages it for the regular review and
+    /// single apply.
+    pub(crate) fn prepare_style_order(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        call: &crate::agent_review::style_order::StyleOrderCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, comparison) = preview.review_style_order(scope, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::StyleOrder(review), comparison))
+        })
+    }
+
+    /// N013: stages a number key reassignment the window already checked on a copy of its keys.
+    /// It is not a document edit; the window applies it after the approval.
+    pub(crate) fn prepare_style_shortcut(
+        &self, review: crate::agent_review::style_shortcut::StyleShortcutReview, comparison: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| Ok((PendingDocumentEdit::StyleShortcut(review), comparison)))
+    }
+
     pub(crate) fn prepare_style_rename(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::agent_review::style_rename::RenameReview, comparison: AgentReviewText,
@@ -960,6 +981,11 @@ impl ModelSession {
                     })
                 })
                 .map(|()| true),
+            PendingDocumentEdit::StyleOrder(review) => next_style_scope()
+                .and_then(|scope| preview.apply_style_order(review.approve(), scope).map_err(|error| error.to_string()))
+                .map(|()| true),
+            // The window takes a confirmed reassignment before this point; nothing here edits.
+            PendingDocumentEdit::StyleShortcut(_) => Err("번호키 재할당은 문서 편집이 아니어서 창에서 적용합니다.".to_owned()),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::SimpleCellText(review) => tab.ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())

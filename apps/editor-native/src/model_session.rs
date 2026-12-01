@@ -112,6 +112,10 @@ pub(crate) enum PendingDocumentEdit {
     StyleImport(crate::agent_review::style_import::StyleImportReview),
     /// N013: one entry of an institution style gallery profile imported into this document.
     GalleryImport(crate::agent_review::gallery_import::GalleryImportReview),
+    /// N013: one paragraph style moved one place up or down in this document's style list.
+    StyleOrder(crate::agent_review::style_order::StyleOrderReview),
+    /// N013: one user style number key reassigned. Not a document edit: the window applies it.
+    StyleShortcut(crate::agent_review::style_shortcut::StyleShortcutReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -272,7 +276,8 @@ impl ModelSession {
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
             | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::StoredSum(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionLayout(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::PositionedNestedCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) | PendingDocumentEdit::CharacterStyleDefinition(_)
-            | PendingDocumentEdit::NestedCellText(_) | PendingDocumentEdit::NestedSpan(_) | PendingDocumentEdit::StyleImport(_) | PendingDocumentEdit::GalleryImport(_) => Ok(()),
+            | PendingDocumentEdit::NestedCellText(_) | PendingDocumentEdit::NestedSpan(_) | PendingDocumentEdit::StyleImport(_) | PendingDocumentEdit::GalleryImport(_)
+            | PendingDocumentEdit::StyleOrder(_) | PendingDocumentEdit::StyleShortcut(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }
@@ -317,6 +322,17 @@ impl ModelSession {
             return None;
         }
         let PendingDocumentEdit::StoredSum(review) = slot.take()?.review else { return None };
+        Some(review)
+    }
+
+    /// N013: a confirmed number key reassignment, which the window applies to its keys.
+    pub(crate) fn take_confirmed_style_shortcut(&self, id: usize) -> Option<crate::agent_review::style_shortcut::StyleShortcutReview> {
+        let mut slot = self.review.borrow_mut();
+        let pending = slot.as_ref().filter(|pending| pending.id == id && pending.confirmed)?;
+        if !matches!(&pending.review, PendingDocumentEdit::StyleShortcut(_)) {
+            return None;
+        }
+        let PendingDocumentEdit::StyleShortcut(review) = slot.take()?.review else { return None };
         Some(review)
     }
 

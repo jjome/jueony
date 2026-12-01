@@ -290,3 +290,13 @@
 - **원인(코드 읽기)**: 새 문서의 증명 형식을 HWP로 두면서 열린 HWP와 같은 증명을 썼다. `reopen_hwp_table_geometry`는 메모리의 구역 모델 전체를 HWP 저장·재열기 모델과 다이제스트로 비교한다. 한 번도 저장하지 않은 새 문서의 모델은 저장본이 읽어 들이는 정규화된 모델이 아니다. 그래서 이 비교는 늘 실패해 `UnsupportedContent`를 냈다. 래퍼 병합 격자 시험은 시료를 먼저 저장·재열기해 이 차이를 만나지 않았다. 열 경로의 HWP 재열기 비교(`record_digest(saved)`, 표 밖 구역 다이제스트)도 같은 이유로 실패했을 것이다.
 - **수정** (`d67848ae9`): `opened_format`이 없는 새 문서는 `verify_new_document_save`로 증명한다. HWP로 저장해 다시 열고 다음을 확인한다. 내용 손실 없음, 한 쪽, 모든 셀의 위치·병합·문단 글자가 같음, 저장 격자(`grid_tracks`)가 계획과 같음, 그려진 표 틀이 같음. 열 경로는 다시 연 저장본에서 열 배치 검사(`verify_column_layout`)도 한다. 열린 HWP·HWPX 파일의 증명은 바뀌지 않았다.
 - 이 진단은 실행 없이 코드로만 내렸다. 행 확정 단계의 배치 동일성 판정에서 거절되는 경우는 이 수정으로 풀리지 않는다. 다음 실행에서 같은 메시지가 나오면 그 단계를 보면 된다.
+
+## 7차 작업: 변환 HWPX의 병합 열 편집
+
+새 문서를 HWPX로 저장해 다시 연 파일처럼 HWP5 출처 표시(`META-INF/rhwp-hwp5-origin`)가 있는 변환 HWPX에서 병합 열 넣기·빼기를 연다(`78fbf8f9c`).
+
+- **근거**: 변환 패키지는 저장할 때마다 문단 번호를 새로 매긴다. 그래서 ID 보존 열 저장기가 지킬 문단 ID가 없다. 증명은 행 경로처럼 자기 형식 저장과 재열기로 한다. 해당 파일은 HWPX로 저장해 다시 열고 다음을 확인한다: 내용 손실 없음, 한 쪽, 모든 셀의 위치·병합·글자, 저장 격자, 그려진 표 틀, 열 배치. 메모리 쪽 검사(계획한 표와 같음, 표 밖 구역·자원 유지)는 HWP 경로와 같다. HWPX 표에는 HWP 머리가 없어서 너비 재봉인은 건너뛴다.
+- **거절 유지**: 출처 표시 말고도 문단을 가리킬 수 있는 패키지 부분이 있으면 거절한다. 예를 들어 `Scripts/*`가 있거나 `settings.xml`·`content.hpf`가 순수 패키지 규칙에 맞지 않는 경우다. ID 결속(`bound_hwpx_body_ids`·`bound_hwpx_column_ids`)이 있는 문서, HWP3 출처 표시도 거절한다. 순수 HWPX는 기존 ID 보존 경로를 그대로 쓴다.
+- **정리**: 저장 증명 함수를 `verify_grid_save(core, address, format, tracks, frame)`로 바꿔 새 문서(HWP)와 변환 HWPX(HWPX)가 함께 쓴다. 쓰이지 않게 된 `span_grid_format`은 지웠다. 열 경로는 `ColumnProof`(열린 HWP, 새 문서, 변환 HWPX)로 증명 방식을 고른다.
+- **시험** (`44bac5d6d`): 래퍼 `n007_span_grid_converted_hwpx_column_is_proved_by_its_own_save`를 추가했다. 래퍼 거절 시험은 변환 패키지에 `Scripts/references.xml`을 더한 경우로 바꿨다. `tests/new_merged_table.rs`는 다시 연 HWPX의 열 넣기·빼기 성공으로 바꿨다. 편집기 `native_new_merged_table.rs`에 `n007_saved_new_document_merged_table_takes_column_edits_after_reopening_in_both_formats`를 추가했다(두 형식 저장, 재열기, 열 넣기, 같은 형식 저장·재열기, Undo 한 번, 열 빼기). `native_merged_table_grid.rs`의 열 시험은 `n007_column_insert_extends_title_merge_and_reverses_in_both_formats`로 되돌려 두 형식을 모두 편집한다. Win32 `native_n007_hwp_disjoint_column_manual_menu`는 `hwp5-origin.hwpx`의 열 넣기가 이제 한 번의 편집으로 되고 Undo로 돌아오는지 확인한다.
+- 빌드·시험은 돌리지 않았다.

@@ -72,6 +72,8 @@ fn exercise_cell_footnote_view(root: &std::path::Path, restarted: bool) {
     }
     let window = Window::create().unwrap();
     let (state, hwnd) = (&window.state, window.hwnd);
+    // Any dialog nothing answers for 20 s is cancelled and fails the test instead of hanging it.
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "G099 cell footnote view steps".to_owned());
     state.enable_document_tabs(hwnd).unwrap();
     state.load_view_profile(profile);
     unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }

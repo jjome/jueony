@@ -29,7 +29,7 @@ use jueony_editor_native::{
         AgentModelPort, AppliedEdit, ApprovedModel, ApprovedReadFacade, DocumentReadFacade, EditResolution, ProposedEdit,
         TextStamp,
     },
-    agent_run_record::{AgentRunRecord, RunEdit, RunEnd, RunRecordPort, SessionRunRecords, ToolKind},
+    agent_run_record::{AgentRunRecord, RunEdit, RunRecordPort, SessionRunRecords, ToolKind},
     agent_story::StoryReadFacade,
     document_context::ApprovedDocumentContext,
     document_read_loop::ModelPlanApproval,
@@ -699,8 +699,9 @@ impl WindowState {
             notice = format!("{message} {notice}");
         }
         let guarded = !self.file_prompt.replace(true);
-        if let (RunEnd::Completed, Some(answer)) = (record.end, active.run.answer()) {
-            self.present_model_response(hwnd, active.model.selection(), answer, None);
+        // G018: the model's words read as a result only when the run committed an edit.
+        if let Some(answer) = active.run.presented_answer() {
+            self.present_model_response(hwnd, active.model.selection(), &answer, None);
         }
         // R10: the workspace keeps a run only after its own recording approval.
         if let Some(scope) = active.activity.take().filter(|_| record.model_turns > 0) {

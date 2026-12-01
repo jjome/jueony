@@ -18,7 +18,7 @@ use crate::{
     TextRange,
     agent_context::{
         AgentAction, AgentContextBuilder, AgentInstruction, BudgetLeft, EditScope, RunLimits, StoryLabel,
-        TurnObservation, decode_action,
+        TurnObservation, WireError, decode_action,
     },
     agent_ports::{AgentModelPort, AppliedEdit, DocumentEditFacade, DocumentReadFacade, EditResolution, ProposedEdit},
     agent_run_record::{AgentRunRecord, RunEdit, RunEnd, ToolKind},
@@ -26,6 +26,9 @@ use crate::{
     document_read_loop::{ModelPlanApproval, PlannerFailure},
     model_runtime::{Cancellation, ModelFailure},
 };
+
+/// G018: how a completion without a committed edit is introduced.
+pub const UNCHANGED_ANSWER: &str = "AI 실행이 문서를 바꾸지 않았습니다.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartError {
@@ -178,6 +181,19 @@ impl AgentLoop {
         self.answer.as_deref()
     }
 
+    /// G018: the model's closing words as a window may show them. They read as a result only
+    /// when the run committed an edit. A completion without one says the document is unchanged,
+    /// and a refusal gives the model's reason after the refusal itself.
+    pub fn presented_answer(&self) -> Option<String> {
+        let answer = self.answer.as_deref()?;
+        match self.end? {
+            RunEnd::Completed if !self.committed.is_empty() => Some(answer.to_owned()),
+            RunEnd::Completed => Some(format!("{UNCHANGED_ANSWER} 모델 답변: {answer}")),
+            RunEnd::Unsupported => Some(format!("{} 모델이 밝힌 이유: {answer}", RunEnd::Unsupported.describe())),
+            _ => None,
+        }
+    }
+
     /// The first edit this run committed, with its read-back result.
     pub fn committed(&self) -> Option<&AppliedEdit> {
         self.committed.first()
@@ -289,8 +305,14 @@ impl AgentLoop {
                 return LoopStep::Finished(self.finish(end));
             }
         };
-        let Ok(action) = decode_action(text) else {
-            return LoopStep::Finished(self.finish(RunEnd::InvalidResponse));
+        let action = match decode_action(text) {
+            Ok(action) => action,
+            // G018: a step outside the protocol asks for a command this run cannot carry out.
+            // Before any commit that is a refusal, never a completion.
+            Err(WireError::UnknownAction) if self.committed.is_empty() => {
+                return LoopStep::Finished(self.finish(RunEnd::Unsupported));
+            }
+            Err(_) => return LoopStep::Finished(self.finish(RunEnd::InvalidResponse)),
         };
         if !self.committed.is_empty() {
             // The edit is in the document. The model may describe the result and nothing else.
@@ -306,6 +328,10 @@ impl AgentLoop {
             AgentAction::Complete { answer } => {
                 self.answer = answer;
                 LoopStep::Finished(self.finish(RunEnd::Completed))
+            }
+            AgentAction::Unsupported { reason } => {
+                self.answer = reason;
+                LoopStep::Finished(self.finish(RunEnd::Unsupported))
             }
             // The single form names no slot, so it is only unambiguous for a single-range run.
             AgentAction::ProposeEdit { .. } if self.ranges.len() != 1 => {

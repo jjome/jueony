@@ -868,3 +868,94 @@ fn g080_revision_race_after_the_proposal_rejects_the_edit_and_keeps_the_users_ch
         println!("{format:?}: a revision race after the proposal rejected it without asking or changing anything");
     }
 }
+
+#[test]
+fn n032_replan_once_then_a_failure_after_the_commit_is_never_retried_and_the_partial_state_is_kept() {
+    for format in FORMATS {
+        let mut fixture = open_fixture(format);
+        // 503 before any change: one explicitly approved replan. 503 after the commit: the run stops.
+        let model = ScriptedModel::new([Err(UNAVAILABLE), read_target(), propose(REPLACEMENT), Err(UNAVAILABLE)]);
+        let mut run = new_run(RunLimits::DEFAULT);
+        let replans = Cell::new(0);
+        let end = {
+            let mut session = ApprovedDocumentSession::new(&mut fixture.editor, fixture.version, vec![target()], |_| true).unwrap();
+            drive(&mut run, &mut session, &model, &Cancellation::default(), TIMEOUT, TAB, || {
+                replans.set(replans.get() + 1);
+                true
+            })
+        };
+        assert_eq!((end, replans.get(), model.turns(), model.unused()), (RunEnd::RequestFailed, 1, 4, 0));
+
+        // The partial state is recorded: the one verified commit stays, with the replan and the failure.
+        let record = run.record().unwrap();
+        assert!(record.is_consistent(), "{record:?}");
+        assert_eq!((record.replanned, record.model_turns, record.edit), (true, 4, RunEdit::AppliedVerified));
+        assert_eq!(record.tools, [ToolKind::Read, ToolKind::ProposeEdit]);
+        assert!(record.edit.changed_document() && run.progress().committed);
+        assert!(record.summary().contains("편집 적용·확인"), "{}", record.summary());
+        assert!(SessionRunRecords::default().record(&record).is_ok());
+        let applied = run.committed().unwrap().applied;
+        assert_eq!(fixture.editor.paragraph(applied, FIRST), Ok(BODY.replace(TARGET, REPLACEMENT).as_str()));
+
+        // Nothing restarts a run that has changed the document: no replan, no reply, no resolution.
+        let mut context = ApprovedDocumentContext::from_user_approval(&fixture.editor, applied, Vec::new()).unwrap();
+        let retried = run.begin_turn(
+            &ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, Duration::from_secs(1), ModelPlanApproval::Replan,
+        );
+        assert_eq!(retried, Err(TurnRefusal::Ended(RunEnd::RequestFailed)));
+        let late = run.receive_reply(&mut ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, Ok(complete("늦은 답").unwrap().as_str()));
+        assert_eq!(late, LoopStep::Finished(RunEnd::RequestFailed));
+        assert_eq!(run.edit_resolved(EditResolution::Unchanged), LoopStep::Finished(RunEnd::RequestFailed));
+        assert_eq!(run.committed_all().len(), 1);
+
+        // The one change is one undo step; the disk is untouched.
+        let undone = fixture.editor.undo(applied).unwrap();
+        assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: one replan before the change, no retry after it, partial state recorded");
+    }
+}
+
+#[test]
+fn n032_tool_failures_and_revision_races_stop_the_run_without_retry_or_change() {
+    let elapsed = Duration::from_secs(1);
+    for format in FORMATS {
+        // A tool call outside the approved range ends the run before any text is read.
+        let mut fixture = open_fixture(format);
+        let mut context = ApprovedDocumentContext::from_user_approval(&fixture.editor, fixture.version, vec![target()]).unwrap();
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial).unwrap();
+        let outside = json!({ "action": "read", "paragraph": SECOND, "start": 0, "count": 4 }).to_string();
+        let step = run.receive_reply(&mut ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, Ok(outside.as_str()));
+        assert_eq!(step, LoopStep::Finished(RunEnd::OutsideScope));
+        assert_eq!(context.characters_read(), 0);
+        let record = run.record().unwrap();
+        assert!(record.is_consistent() && record.tools.is_empty() && record.edit == RunEdit::None);
+        let again = run.begin_turn(&ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Replan);
+        assert_eq!(again, Err(TurnRefusal::Ended(RunEnd::OutsideScope)), "a failed tool call is not retried");
+        assert_eq!(fixture.editor.undo(fixture.version), Err(DocumentError::HistoryUnavailable));
+
+        // The user edits while a reply is pending: the reply is not acted on and nothing is retried.
+        let mut context = ApprovedDocumentContext::from_user_approval(&fixture.editor, fixture.version, vec![target()]).unwrap();
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial).unwrap();
+        let raced = fixture.editor.replace_text(ReplaceText {
+            version: fixture.version, range: TextRange { paragraph: SECOND, bytes: 0..0 }, replacement: "!",
+        }).unwrap();
+        let step = run.receive_reply(&mut ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, Ok(read_target().unwrap().as_str()));
+        assert_eq!(step, LoopStep::Finished(RunEnd::Stale));
+        assert_eq!(context.characters_read(), 0);
+        let again = run.begin_turn(&ApprovedReadFacade::new(&fixture.editor, &mut context), false, TAB, elapsed, ModelPlanApproval::Initial);
+        assert_eq!(again, Err(TurnRefusal::Ended(RunEnd::Stale)));
+        assert!(run.record().unwrap().is_consistent() && run.committed().is_none());
+
+        // Only the user's own edit is in the history.
+        let undone = fixture.editor.undo(raced).unwrap();
+        assert_eq!(fixture.editor.paragraph(undone, SECOND), Ok(NEIGHBOR));
+        assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: tool failure and revision race stopped the run with nothing changed or retried");
+    }
+}

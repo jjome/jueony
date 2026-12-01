@@ -1,5 +1,9 @@
 use super::*;
 
+// Each OpenAI-only command's action for its notices (no fall-through to another command).
+#[path = "window_model_command_labels.rs"]
+mod command_labels;
+
 impl WindowState {
     pub(super) fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let reading = command.is_document_read();
@@ -281,55 +285,11 @@ impl WindowState {
         let subdivision = matches!(command, ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::ChosenSubdivision);
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
-        let mut openai_edit = if matches!(command, ModelCommand::NestedCellText | ModelCommand::NestedSpan(_) | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::StoredFormulaEdit | ModelCommand::CopyFill | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionLayout(_) | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision | ModelCommand::TableGeometry(_) | ModelCommand::ChosenSubdivision)
+        let mut openai_edit = if command.openai_only_action().is_some()
         {
             if provider != ProviderId::OpenAiResponses {
-                let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
-                    else if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
-                    else if header_footer_text { "머리말·꼬리말 치환 제안에는 OpenAI 모델을 선택하세요." }
-                    else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI 모델을 선택하세요." }
-                    else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI 모델을 선택하세요." }
-                    else if master_line { "바탕쪽 제안에는 OpenAI 모델을 선택하세요." }
-                    else if solid_background { "단색 배경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if stored_sum { "저장 합계 갱신 제안에는 OpenAI 모델을 선택하세요." }
-                    else if formula_fill { "수식 채우기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if date_fill { "날짜 채우기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if section_tabs { "구역 기본 탭 제안에는 OpenAI 모델을 선택하세요." }
-                    else if section_layout { "구역 쪽 설정 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::SectionBreak { "구역 나누기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::RemoveEmptySection { "빈 구역 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if section_merge { "구역 합치기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if page_hide { "쪽 감추기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
-                    else if next_style { "다음 문단 스타일 제안에는 OpenAI 모델을 선택하세요." }
-                    else if body_weight { "본문 글자 서식 제안에는 OpenAI 모델을 선택하세요." }
-                    else if body_paragraph_format { "본문 문단 서식 제안에는 OpenAI 모델을 선택하세요." }
-                    else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI 모델을 선택하세요." }
-                    else if basic_list_create { "문단 목록 제안에는 OpenAI 모델을 선택하세요." }
-                    else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI 모델을 선택하세요." }
-                    else if style_create { "문단 스타일 생성 제안에는 OpenAI 모델을 선택하세요." }
-                    else if style_rename { "스타일 이름 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if split { "병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
-                    else if simple_row { "빈 행 추가 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::DeleteEmptyFirstTitleRow { "첫 빈 제목 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::DeleteEmptyLastTitleRow { "마지막 빈 제목 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::DeleteVerticalMergeRow { "세로 병합 표의 빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-                    else if command == ModelCommand::DeleteRepeatedBodyRow { "첫 본문 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI 모델을 선택하세요." }
-                    else if simple_column { "빈 열 추가 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::CellBold { "셀 글자 서식 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
-                    else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
-                    else if repeat_titles { "제목행 반복 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if table_geometry { "표 열 너비·행 높이 제안에는 OpenAI 모델을 선택하세요." }
-                    else if table_page_break { "표 쪽 나눔 변경 제안에는 OpenAI 모델을 선택하세요." }
-                    else if subdivision { "비병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
-                    else { "점 책갈피 제안에는 OpenAI 모델을 선택하세요." };
+                // Each command names its own action; none can fall into another command's notice.
+                let notice = command.openai_provider_notice();
                 return self.set_notice(hwnd, notice);
             }
             let captured = if command == ModelCommand::SimpleCellText {
@@ -751,51 +711,7 @@ impl WindowState {
         } else {
             None
         };
-        let unsupported_openai_model = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if header_footer_text { "머리말·꼬리말 치환 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if header_footer_bold { "머리말·꼬리말 굵게 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if header_footer_alignment { "머리말·꼬리말 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if master_line { "바탕쪽 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if solid_background { "단색 배경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if stored_sum { "저장 합계 갱신 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if formula_fill { "수식 채우기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if date_fill { "날짜 채우기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if section_tabs { "구역 기본 탭 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if section_layout { "구역 쪽 설정 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::SectionBreak { "구역 나누기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::RemoveEmptySection { "빈 구역 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if section_merge { "구역 합치기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if page_hide { "쪽 감추기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if next_style { "다음 문단 스타일 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if body_weight { "본문 글자 서식 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if body_paragraph_format { "본문 문단 서식 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if apply_style { "기존 문단 스타일 적용 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if basic_list_create { "문단 목록 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if body_insert { "본문 여러 문단 삽입 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if style_create { "문단 스타일 생성 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if style_rename { "스타일 이름 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if split { "병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if simple_row { "빈 행 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::DeleteEmptyFirstTitleRow { "첫 빈 제목 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::DeleteEmptyLastTitleRow { "마지막 빈 제목 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::DeleteVerticalMergeRow { "세로 병합 표의 빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::DeleteRepeatedBodyRow { "첫 본문 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if empty_row_delete { "빈 행 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if empty_column_delete { "빈 열 삭제 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if simple_column { "빈 열 추가 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::CellAlignment { "셀 문단 가로 정렬 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::CellBold { "셀 글자 서식 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::CellPadding { "셀 안 여백 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if command == ModelCommand::RowHeight { "행 높이 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if repeat_titles { "제목행 반복 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if table_geometry { "표 열 너비·행 높이 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if table_page_break { "표 쪽 나눔 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else if subdivision { "비병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
-            else { "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." };
+        let unsupported_openai_model = command.openai_strict_model_notice();
         let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(

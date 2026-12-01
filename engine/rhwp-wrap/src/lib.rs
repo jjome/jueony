@@ -2417,6 +2417,17 @@ impl Document {
         self.import_portable_styles_with_validation_format(package, None)
     }
 
+    /// N013: imports a portable package into a document created in memory and
+    /// never opened from a file, as one edit. The package is proved on an HWP and
+    /// an HWPX copy of this revision, which must append the same style records
+    /// and nothing else; the live document then appends them and both of its
+    /// saves must read them back. Refusals print the step and the engine error.
+    pub fn import_portable_styles_before_first_save(
+        &mut self, package: &PortableStylePackage,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.import_portable_styles_in_memory(package)
+    }
+
     /// Uses the saved file's format for preflight when the live document was created in memory.
     pub fn import_portable_styles_with_validation_format(
         &mut self, package: &PortableStylePackage, saved_format: Option<DocumentFormat>,

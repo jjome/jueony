@@ -1560,9 +1560,14 @@ impl EngineDocument {
         let saved = crate::open_document(&staged.encode(format).map_err(|_| unsupported)?)
             .map_err(|_| unsupported)?;
         let reopened = saved.inner.core.document();
-        if document_resource_state(reopened) != saved_resources
-            || !reopened.sections.iter().map(section_model_digest).eq(section_models)
-        {
+        let resources_kept = document_resource_state(reopened) == saved_resources;
+        let sections_kept = reopened.sections.iter().map(section_model_digest).eq(section_models);
+        if !resources_kept || !sections_kept {
+            // The mapped error carries no text; say which comparison failed.
+            eprintln!(
+                "[rhwp-wrap] style import: the {format:?} save and reopen differ from the plan \
+                 (DocInfo and streams kept: {resources_kept}, sections kept: {sections_kept})",
+            );
             return Err(failed);
         }
 
@@ -1574,6 +1579,7 @@ impl EngineDocument {
                 || actual.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
                 || actual.doc_info.raw_provenance != seal
             {
+                eprintln!("[rhwp-wrap] style import: the installed document differs from the plan");
                 return Err(failed);
             }
             Ok(())

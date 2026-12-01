@@ -222,3 +222,132 @@ fn caret_utf16_at(paragraph: &Paragraph, character: usize) -> u32 {
         (paragraph.controls.len() as u32) * 8
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        BodyParagraph, Document, DocumentEdit, DocumentFormat, EditDocumentError, NewDocument, Page, PageLength,
+        PageRange, TextPosition, TextRange, new_document, open_document,
+    };
+
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    fn at(section: usize, byte: usize) -> TextPosition {
+        TextPosition { paragraph: BodyParagraph { section, paragraph: 0 }, byte }
+    }
+
+    /// 2×1 RGB PNG.
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    /// 세 구역 "앞" | 빈 구역 | "뒤". 빈 구역은 기본 문단·글자 모양이어야 하므로 가운데 글자를
+    /// 지워 만든다(편집기 `native_remove_empty_section.rs`와 같은 구성).
+    fn three_sections() -> Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞임뒤" }).unwrap();
+        document.insert_section_break(at(0, "앞".len())).unwrap();
+        document.insert_section_break(at(1, "임".len())).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: BodyParagraph { section: 1, paragraph: 0 }, bytes: 0.."임".len() },
+            replacement: "",
+        }).unwrap();
+        document
+    }
+
+    fn paste_png(document: &mut Document, position: TextPosition, png: &[u8]) {
+        document.insert_inline_png(position, PageLength(1800), PageLength(2400), png).unwrap();
+    }
+
+    fn reopen(document: &Document, format: DocumentFormat) -> Document {
+        open_document(&document.encode(format).unwrap()).unwrap()
+    }
+
+    fn pngs(page: &Page) -> Vec<Vec<u8>> {
+        page.pictures.iter().map(|picture| picture.png.clone()).collect()
+    }
+
+    /// The page of the section after the removed one, as it should look one page earlier: its
+    /// pictures now belong to the section one lower.
+    fn moved_up(page: &Page) -> Page {
+        let mut moved = page.clone();
+        moved.index -= 1;
+        for picture in &mut moved.pictures {
+            picture.address.anchor.section -= 1;
+        }
+        moved
+    }
+
+    /// A027: a PNG in the previous and in the following section no longer blocks removing the empty
+    /// section between them. The removal, and the saved and reopened copy, keep both sections'
+    /// text, paper, PNG bytes and page layout, with the following section one page earlier.
+    #[test]
+    fn a027_empty_section_between_png_sections_is_removed_and_reopens_with_the_same_pictures_and_layout() {
+        let png = png();
+        for format in FORMATS {
+            let mut seed = three_sections();
+            paste_png(&mut seed, at(0, "앞".len()), &png);
+            paste_png(&mut seed, at(2, "뒤".len()), &png);
+            let mut source = reopen(&seed, format);
+            let baseline = source.encode(format).unwrap();
+            let empty = at(1, 0);
+            let before = source.layout(PageRange(0..3)).unwrap();
+            assert_eq!(before.total_pages, 3, "{format:?}");
+            assert_eq!(pngs(&before.pages[0]), [png.clone()], "{format:?}");
+            assert!(pngs(&before.pages[1]).is_empty(), "{format:?}");
+            assert_eq!(pngs(&before.pages[2]), [png.clone()], "{format:?}");
+            let papers = [source.section_page_setup(0).unwrap(), source.section_page_setup(2).unwrap()];
+
+            assert!(source.can_remove_empty_section(empty), "{format:?}: pictures in other sections do not block removal");
+            let removed = source.remove_empty_section(empty).unwrap();
+            assert!(removed.changed, "{format:?}");
+            assert_eq!(removed.insertion_end, Some(empty), "{format:?}: the caret moves to the following section's start");
+            let saved = source.encode(format).unwrap();
+            assert_ne!(saved, baseline, "{format:?}");
+            let reopened = open_document(&saved).unwrap();
+            for (label, document) in [("edited", &source), ("reopened", &reopened)] {
+                let after = document.layout(PageRange(0..2)).unwrap();
+                assert_eq!(after.total_pages, 2, "{format:?} {label}: the empty section's page is gone");
+                assert_eq!(after.pages[0], before.pages[0], "{format:?} {label}: the previous section is unchanged");
+                assert_eq!(after.pages[1], moved_up(&before.pages[2]), "{format:?} {label}: the following section moves up unchanged");
+                assert_eq!(pngs(&after.pages[0]), [png.clone()], "{format:?} {label}");
+                assert_eq!(pngs(&after.pages[1]), [png.clone()], "{format:?} {label}");
+                assert_eq!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "앞", "{format:?} {label}");
+                assert_eq!(document.paragraph_text(BodyParagraph { section: 1, paragraph: 0 }).unwrap(), "뒤", "{format:?} {label}");
+                assert_eq!(document.pictures_in_paragraph(BodyParagraph { section: 1, paragraph: 0 }).unwrap().len(), 1, "{format:?} {label}");
+                assert_eq!([document.section_page_setup(0).unwrap(), document.section_page_setup(1).unwrap()], papers, "{format:?} {label}");
+                assert!(document.section_page_setup(2).is_err(), "{format:?} {label}: two sections remain");
+            }
+        }
+    }
+
+    /// A027: the removed section must hold nothing but its section and column definitions, so a
+    /// picture inside it is refused; an object other than a picture elsewhere keeps the engine's
+    /// refusal. A refusal leaves the document's bytes as they were.
+    #[test]
+    fn a027_empty_section_holding_a_picture_or_beside_a_table_is_refused_in_both_formats() {
+        let png = png();
+        for format in FORMATS {
+            let mut holding = three_sections();
+            paste_png(&mut holding, at(0, "앞".len()), &png);
+            holding.inner.core.insert_picture_native(1, 0, 0, &[], &png, 1_800, 2_400, 2, 1, "png", "", None, None).unwrap();
+            let mut tabled = three_sections();
+            paste_png(&mut tabled, at(2, "뒤".len()), &png);
+            tabled.inner.core.create_table_native(0, 0, 0, 1, 2).unwrap();
+            for (label, seed) in [("picture in the removed section", &holding), ("table in another section", &tabled)] {
+                let mut document = reopen(seed, format);
+                let bytes = document.encode(format).unwrap();
+                assert!(!document.can_remove_empty_section(at(1, 0)), "{format:?}: {label}");
+                assert_eq!(document.remove_empty_section(at(1, 0)), Err(EditDocumentError::UnsupportedContent), "{format:?}: {label}");
+                assert_eq!(document.encode(format).unwrap(), bytes, "{format:?}: {label}");
+            }
+        }
+    }
+}

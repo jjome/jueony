@@ -155,18 +155,47 @@ mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftSnapshot};
 
+    /// `grouped-textbox.hwpx` with its group moved out of the first paragraph into a new last
+    /// paragraph. Group line edits refuse the first paragraph, which carries the section and
+    /// column definitions.
+    fn group_in_second_paragraph() -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let fixture = include_bytes!("../../tests/fixtures/grouped-textbox.hwpx");
+        let mut input = zip::ZipArchive::new(Cursor::new(fixture.as_slice())).unwrap();
+        let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let start = xml.find("<hp:container ").unwrap();
+                let end = xml[start..].find("</hp:container>").unwrap() + start + "</hp:container>".len();
+                let group: String = xml.drain(start..end).collect();
+                let close = xml.rfind("</hs:sec>").unwrap();
+                xml.insert_str(close, &format!(
+                    r#"<hp:p id="9" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{group}<hp:t>그룹 문단</hp:t></hp:run></hp:p>"#,
+                ));
+                output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+                output.write_all(xml.as_bytes()).unwrap();
+            } else {
+                output.raw_copy_file(entry).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
+    }
+
     #[test]
     fn g091_edited_group_child_is_recovered_after_an_unsaved_restart_in_both_formats() {
         const LINE: &str = "그룹 표시";
         const EDITED: &str = "그룹 변경";
-        let fixture = include_bytes!("../../tests/fixtures/grouped-textbox.hwpx");
+        let fixture = group_in_second_paragraph();
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let scratch = tempfile::tempdir().unwrap();
             let source = scratch.path().join(format!("grouped.{extension}"));
             let drafts = scratch.path().join("drafts");
             std::fs::create_dir(&drafts).unwrap();
             let mut writer = jueony_editor_native::open();
-            let seed = writer.open_document(fixture).unwrap();
+            let seed = writer.open_document(&fixture).unwrap();
             let bytes = writer.encode_document(seed, format).unwrap();
             std::fs::write(&source, &bytes).unwrap();
             let mut preview = Preview::new().unwrap();

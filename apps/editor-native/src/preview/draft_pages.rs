@@ -27,10 +27,17 @@ impl Preview {
             return false;
         }
         if page.index != 0 {
+            let on_page = |at: TextPosition| self.editor.caret_rect(version, at).is_ok_and(|rect| rect.page_index == page.index);
             let following = anchor.index.checked_add(1).map(|index| Paragraph { index, ..anchor });
+            // The start of a paragraph that holds an anchored object may have no caret geometry,
+            // as in the last paragraph of a document; any body run painted on the page will do.
             let caret = [Some(anchor), following].into_iter().flatten()
                 .map(|paragraph| TextPosition { paragraph, byte: 0 })
-                .find(|&at| self.editor.caret_rect(version, at).is_ok_and(|rect| rect.page_index == page.index));
+                .find(|&at| on_page(at))
+                .or_else(|| page.text.iter().find_map(|run| {
+                    let (x, y) = (run.bounds.x + run.bounds.width / 2.0, run.bounds.y + run.bounds.height / 2.0);
+                    self.editor.hit_test_body(version, page.index, x, y).ok().flatten().filter(|&at| on_page(at))
+                }));
             let Some(caret) = caret else { return false };
             if self.set_pointer_selection(caret, caret).is_none() {
                 return false;

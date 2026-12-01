@@ -368,3 +368,12 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
 - `src/preview/agent_multi_range.rs`
 - `src/window_agent_loop.rs`: `start_agent_loop` 재구성, `RunContext`·`RunScope`, `confirm_agent_loop_review`.
 - `src/window_story_agent.rs`(새)
+
+## 6차 (2026-12-01) · G083 마무리
+
+통합 브랜치 `3594763d3`를 병합한 뒤 작업했다. 빌드·시험은 하지 않았다.
+
+- 일반 질문 `ModelJob::spawn_request`(참고 자료 유무 모두)는 이제 포트 라우터의 `ports::provider_text(provider)`가 고른 공식 텍스트 포트로 보낸다. 창·작업 코드가 공급자 어댑터를 직접 만드는 곳은 이것으로 남지 않는다(`model_job.rs`·창 파일 검색 기준).
+- 보내는 바이트는 같다. 같은 공식 어댑터(`OpenAiResponses::new()` 등)를 `Arc` 포트로 감쌌을 뿐이고, `Arc` 위임 구현이 `generate`와 `generate_with_references`를 그대로 넘긴다. 격리 시험의 OpenAI 루프백 교체(`openai_text`)는 여기에 쓰지 않아 기존 시험 동작도 같다. 로컬 모델은 지금처럼 `InvalidModel`로 거절하고 자기 경로를 쓴다.
+- 시험(작성만): `model_job::tests::g083_general_questions_run_over_an_injected_text_port` — 네 공급자 라우팅, 주입 포트로 답변, 다른 모델 동의는 포트에 닿지 않음, 다른 모델 이름의 답변 거절, 로컬 모델은 라우터 밖.
+- 겹칠 수 있는 파일: `src/model_port_router.rs`(함수 1개), `src/model_job.rs`(`spawn_request`, 시험 1건).

@@ -1,0 +1,118 @@
+//! NR-13 구역·단·용지·바탕쪽 항목의 완료 조건 시험(A026·A027·A028·A040·A041·A044·A045·A046).
+//!
+//! 각 시험은 공개 편집기 API로 HWP·HWPX 두 형식에서 거절(바이트·이력 무변경), 한 번의 편집,
+//! 다시 열기, 쪽·단 배치, 붙여 넣은 PNG 자산의 보존, 되돌리기·다시 실행을 확인한다.
+//! 기존 기능별 시험(`native_section_merge.rs` 등)의 고정 문서 구성을 따른다. 한글 2024와의
+//! 쪽·단 조판 대조는 외부 환경 검증으로 남긴다.
+
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentVersion, Jueony, PageLength, Paragraph, TextPosition, open,
+};
+
+const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+fn at(section: usize, index: usize, byte: usize) -> TextPosition {
+    TextPosition { paragraph: Paragraph { section, index }, byte }
+}
+
+/// 붙여 넣을 2×1 RGB PNG.
+fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// 문단 끝에 PNG 자산을 붙여 넣는다.
+fn paste_png(editor: &mut Jueony, version: DocumentVersion, position: TextPosition, png: &[u8]) -> DocumentVersion {
+    editor.insert_inline_png(version, position, PageLength(1800), PageLength(2400), png).unwrap()
+}
+
+/// 문서의 어느 쪽에든 같은 바이트의 PNG가 그려지는지 본다.
+fn keeps_png(editor: &Jueony, version: DocumentVersion, png: &[u8]) -> bool {
+    let total = editor.page_layout(version, 0..1).unwrap().total_pages;
+    editor.page_layout(version, 0..total).unwrap().pages.iter()
+        .flat_map(|page| &page.pictures)
+        .any(|picture| picture.png == png)
+}
+
+/// 고정 문서를 `format`으로 저장해 다시 열고, 다시 연 문서와 그 저장 바이트를 돌려준다.
+fn open_as(editor: &mut Jueony, seed: DocumentVersion, format: DocumentFormat) -> (DocumentVersion, Vec<u8>) {
+    let bytes = editor.encode_document(seed, format).unwrap();
+    let opened = editor.open_document(&bytes).unwrap();
+    let baseline = editor.encode_document(opened, format).unwrap();
+    (opened, baseline)
+}
+
+/// 편집 결과를 저장해 다시 연다. 저장 바이트(다시 실행 비교용)와 다시 연 문서를 돌려준다.
+fn save_and_reopen(editor: &mut Jueony, edited: DocumentVersion, format: DocumentFormat) -> (DocumentVersion, Vec<u8>) {
+    let saved = editor.encode_document(edited, format).unwrap();
+    (editor.open_document(&saved).unwrap(), saved)
+}
+
+/// 되돌리면 원래 바이트로, 다시 실행하면 저장 바이트로 돌아가는지 본다.
+fn undo_redo_round_trip(
+    editor: &mut Jueony, edited: DocumentVersion, format: DocumentFormat, baseline: &[u8], saved: &[u8],
+) -> DocumentVersion {
+    let undone = editor.undo(edited).unwrap();
+    assert_eq!(editor.encode_document(undone, format).unwrap(), baseline, "{format:?}: one Undo restores the bytes");
+    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable), "{format:?}: the edit was one history step");
+    let redone = editor.redo(undone).unwrap();
+    assert_eq!(editor.encode_document(redone, format).unwrap(), saved, "{format:?}: Redo repeats the edit");
+    undone
+}
+
+/// 거절된 시도가 문서 바이트와 이력을 바꾸지 않았는지 본다.
+fn unchanged(editor: &Jueony, version: DocumentVersion, format: DocumentFormat, baseline: &[u8]) {
+    assert_eq!(editor.encode_document(version, format).unwrap(), baseline, "{format:?}: a refusal keeps the bytes");
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: a refusal adds no history");
+}
+
+#[test]
+fn a026_section_merge_reopens_keeps_the_neighbor_png_and_undoes_in_both_formats() {
+    let png = png();
+    for format in FORMATS {
+        let mut editor = open();
+        // 세 구역: "왼쪽" | "오른쪽" | "이웃"+PNG. 1·2구역 경계를 합친다.
+        let seed = editor.create_document().unwrap();
+        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), "왼쪽오른쪽이웃").unwrap().version;
+        let seed = editor.insert_section_break(seed, at(0, 0, "왼쪽".len())).unwrap().version;
+        let seed = editor.insert_section_break(seed, at(1, 0, "오른쪽".len())).unwrap().version;
+        let seed = paste_png(&mut editor, seed, at(2, 0, "이웃".len()), &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        let before = editor.page_layout(source, 0..3).unwrap();
+        assert_eq!(before.total_pages, 3, "{format:?}: each section starts a page");
+        assert!(keeps_png(&editor, source, &png), "{format:?}: the pasted PNG is in the third section");
+        let left = editor.section_page_setup(source, 0).unwrap();
+
+        // 거절: 앞 구역이 없는 첫 구역, 없는 구역.
+        assert!(editor.merge_section_boundary(source, 0).is_err(), "{format:?}");
+        assert!(editor.merge_section_boundary(source, 9).is_err(), "{format:?}");
+        unchanged(&editor, source, format, &baseline);
+        // 거절: 다단인 왼쪽 구역(한 단 본문만 합친다).
+        let multi = editor.open_document(&baseline).unwrap();
+        let multi = editor.set_section_columns(multi, 0, 2, PageLength(1200)).unwrap();
+        let multi_bytes = editor.encode_document(multi, format).unwrap();
+        assert_eq!(editor.merge_section_boundary(multi, 1), Err(DocumentError::Unsupported), "{format:?}");
+        assert_eq!(editor.encode_document(multi, format).unwrap(), multi_bytes);
+
+        let merged = editor.merge_section_boundary(source, 1).unwrap();
+        assert_eq!(merged.version.revision, source.revision + 1, "{format:?}: one edit");
+        assert_eq!(merged.caret, at(0, 0, "왼쪽".len()), "{format:?}: the caret is at the join");
+        let (reopened, saved) = save_and_reopen(&mut editor, merged.version, format);
+        assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "왼쪽오른쪽");
+        assert_eq!(editor.section_page_setup(reopened, 0).unwrap(), left, "{format:?}: the left settings are kept");
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2, "{format:?}: the joined sections share one page");
+        assert_eq!(after.pages[1].text, before.pages[2].text, "{format:?}: the neighbor page keeps its text layout");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the neighbor's PNG asset survives merge and reopen");
+
+        let undone = undo_redo_round_trip(&mut editor, merged.version, format, &baseline, &saved);
+        assert_eq!(editor.page_layout(undone, 0..3).unwrap().total_pages, 3);
+        assert!(keeps_png(&editor, undone, &png));
+        println!("{format:?}: A026 merge refused the first, missing and multi-column sections and kept the PNG");
+    }
+}

@@ -37,3 +37,5 @@ ff477bdc 기준의 일반 검수는 선택 읽기·스타일의 소스 매핑과
 ### R05 원본에 암호 걸기
 
 파일 메뉴의 "원본에 암호 걸기…"는 `ProtectOriginal = 1854`를 쓴다. 암호 사본(1851) 바로 아래에 두고, [Win32 ID 회귀](../src/document_menu.rs)의 확인 목록에 넣었다. 구역 선택 보기에서도 암호 사본처럼 선택을 풀고 실행한다. 흐름은 [원본에 암호 걸기 창 명령](window_protected_original.md)에 있다.
+
+파일 메뉴의 "중단된 암호 전환 기록 정리…"는 `ResolveInterruptedConversions = 1855`를 쓴다. 자동 복구 저장 설정 아래에 두고 같은 확인 목록에 넣었다. [중단된 암호 전환 기록 정리](window_interrupted_conversions.md)

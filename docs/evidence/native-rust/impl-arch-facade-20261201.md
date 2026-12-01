@@ -337,6 +337,63 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --test native_workspace
 cargo test --manifest-path apps/editor-native/Cargo.toml --lib workspace_history_restore::tests
 ```
 
+## 6차: 판정하지 못한 전환 기록을 사용자가 정리
+
+4차에서 남긴 것을 구현했다. 재시작 정리가 원본을 식별하지 못한 기록(`Unresolved`)은 손으로 정리할 명령이 없었다. 시작 전에 통합 브랜치를 합쳤다(`3594763d3`, 빨리 감기). 빌드·시험은 실행하지 않았다.
+
+- 파일 메뉴 "중단된 암호 전환 기록 정리…"(`ResolveInterruptedConversions = 1855`):
+  1. 먼저 재시작과 같은 정리를 한다.
+  2. 이 창의 자동 복구 저장소에서 아직 원본을 식별할 수 없는 기록을 경로, 이유, 보관 복구본 수와 함께 보여 준다.
+  3. 기록마다 확인을 받아 버리거나 그대로 둔다.
+- 버리기는 원본 파일과 자동 복구본을 건드리지 않는다.
+  - 기록은 새 단계 `Abandoned`가 된다(고정 기록 단계 바이트 3).
+  - 재시작 정리와 안내에서는 빠진다.
+  - 그 원본의 작성기는 계속 거절된다(`RecoveryScopeError::Abandoned`). 그래서 같은 원본을 연 문서가 있어도 평문 초안을 다시 쓰지 않는다.
+  - 새 전환은 `Abandoned`에서도 시작할 수 있다.
+  - 원본을 다시 식별할 수 있게 됐으면 버리지 않고 재시작과 같이 정리한다.
+- 실행 중 잠금: `begin_conversion`이 키별 `.live` 파일을 잠근다. 잠금은 완료·되돌림·포기 또는 고정이 사라질 때까지 유지된다. 재시작 정리, 목록, 버리기는 이 잠금을 잡지 못하면 그 기록을 건너뛰거나 거절한다. 그래서 다른 창이나 프로세스에서 실행 중인 전환을 건드리지 않는다. 이 동작은 재시작 정리에도 새로 적용된다.
+
+새 공개 API(Windows):
+- `unresolved_conversions`
+- `discard_unresolved_conversion`
+- `UnresolvedConversion`
+- `ConversionResume::Discarded`
+- `RecoveryScopePin::abandon_conversion`
+
+`RecoveryStore::drafts_with_scope`(crate 내부)를 추가했다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `ee82f2813` | 범위 고정: `Abandoned`, 실행 중 잠금, 목록·버리기, 재시작 정리 분리, 저장소 `drafts_with_scope`, 시험 3건 |
+| `8313be94f` | 메뉴 1855, 창 명령, 시작 안내 문구에 명령 이름 추가, 작성기 거절 안내 |
+
+시험(실행 안 함):
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_scope::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_store::tests::drafts_are_attributed_to_an_original_only_by_their_verified_identity
+cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native document_menu::tests::win32_menu_ids_match_only_genuine_menu_commands
+```
+
+| 시험 | 확인 내용 |
+| --- | --- |
+| `an_abandoned_conversion_keeps_writers_refused_and_may_begin_again` (신규) | 실행 중인 전환은 다른 고정이 포기하지 못한다. 포기하면 원본·초안은 그대로이고, 작성기는 `Abandoned`, 진행 중 목록에서 빠진다. 다시 전환을 시작하고 되돌리면 게시가 재개된다 |
+| `the_user_lists_and_discards_only_unresolved_conversions_of_its_store` (Windows, 신규) | 목록은 이 저장소의 식별 불가 기록만 이유와 초안 수와 함께 보여 준다. 실행 중인 기록은 빠지고 버리기가 거절된다. 다른 저장소의 기록은 `Moved`다. 버린 기록은 재시작 정리에서 빠진다. 원본이 돌아온 기록은 버리지 않고 되돌린다 |
+| `drafts_are_attributed_to_an_original_only_by_their_verified_identity` (신규), `scope_schema_…` (보강) | 저장소가 검증된 원본 식별로만 초안을 고른다 |
+
+통합 때 볼 것:
+- `ConversionResume`에 `Discarded` 갈래, `RecoveryScopePhase`·`RecoveryScopeError`에 `Abandoned` 갈래가 생겼다. 빠짐없는 `match`는 갈래를 추가해야 한다. 현재 저장소 안에는 그런 `match`가 없다.
+- 공유 파일:
+  - `document_menu.rs`: 3줄
+  - `window_menu_dispatch.rs`: 1줄
+  - `window_recovery_session.rs`: 모듈 선언 2줄
+  - `auto_recovery.rs`: 안내 2곳
+  - `lib.rs`: 재공개
+  - `adapters/recovery_store.rs`: 함수 1개와 시험
+- 남은 한계:
+  - 버린 원본이 나중에 평문으로 돌아와도 자동 복구는 계속 거절된다. 그 원본에 다시 암호를 걸었다가 되돌리기 전까지 그렇다. 기록을 `Open`으로 되돌리는 명령은 없다.
+  - 창 단위 데스크톱 시험은 없다.
+
 ## 못 끝낸 것
 
 R04:
@@ -354,7 +411,7 @@ R05:
   - 식별 없는 초안(스키마 5 이하 기록, 제목 없는 문서, 원본 확인에 실패한 캡처)이 하나라도 있으면 전환을 막는다. 의도한 보수적 규칙이다. 5차부터 막는 이유와 개수, 정리할 곳을 안내하지만, 어떤 초안이 막는지 목록으로 보여 주는 화면은 없다. 다른 업무 저장소의 초안은 그 업무 창에서만 보인다.
   - 창 단위 데스크톱 시험. 세 대화상자를 대신 눌러 줄 구동기가 필요하다(5차 절).
   - 다른 프로세스가 복원하려고 점유한 초안도 정리 대상이면 지운다. 점유 확인을 하지 않는다.
-  - 재시작 정리가 판정하지 못한 기록(`Unresolved`)은 원본을 되찾을 때까지 남고, 그 원본의 자동 복구 게시는 계속 거절된다. 기록을 손으로 정리하는 명령은 없다.
+  - 재시작 정리가 판정하지 못한 기록(`Unresolved`)은 6차에 파일 메뉴에서 버릴 수 있게 했다. 버린 원본의 자동 복구 게시는 계속 거절되고, 이를 다시 여는 명령은 없다.
 - 웹 편집기와 범위 고정 이전 네이티브 바이너리는 고정 기록을 모르므로 [기존 판정](nr-17-r05-recovery-fence-product-scope.md)의 한계가 그대로다.
 
 ## 통합 때 볼 것

@@ -17,7 +17,8 @@ pub(crate) fn settle_protected_conversions(location: &ProfileDirectory) -> Optio
     match jueony_editor_native::resume_protected_conversions(&root) {
         Ok(outcomes) if outcomes.iter().any(|outcome| {
             matches!(outcome, jueony_editor_native::ConversionResume::Unresolved { .. })
-        }) => Some("암호 원본 전환을 마치지 못한 문서가 있습니다. 원본을 확인할 수 있을 때까지 그 자동 복구본을 그대로 둡니다."),
+        }) => Some("암호 원본 전환을 마치지 못한 문서가 있습니다. 원본을 확인할 수 있을 때까지 그 자동 복구본을 그대로 둡니다. \
+            파일 > 중단된 암호 전환 기록 정리에서 기록을 버릴 수 있습니다."),
         Ok(_) => None,
         Err(error) => {
             eprintln!("jueony-auto-recovery phase=ConversionResume error={error:?}");
@@ -73,6 +74,8 @@ impl RecoveryUpdate {
                 "이 원본의 자동 복구본은 다른 업무 창에서 저장합니다. 이 창에서는 자동 복구본을 저장하지 않습니다.",
             RecoveryScopeError::Converting | RecoveryScopeError::Protected =>
                 "이 원본은 암호 원본으로 바뀌어 평문 자동 복구본을 저장하지 않습니다.",
+            RecoveryScopeError::Abandoned =>
+                "이 원본의 중단된 암호 전환 기록을 버려, 평문 자동 복구본을 계속 저장하지 않습니다.",
             _ => "이 원본의 자동 복구 범위를 확인하지 못해 자동 복구본을 저장하지 않았습니다.",
         }
     }

@@ -239,6 +239,7 @@ impl WindowState {
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::ResolveInterruptedConversions => self.resolve_interrupted_conversions(hwnd),
             MenuCommand::CurrentDocumentHistory => self.open_current_document_history(hwnd),
             MenuCommand::AutoRecoverySettings => self.run_file_command(hwnd, FileCommand::AutoRecoverySettings),
             MenuCommand::AuditCells => self.show_cell_audit(hwnd),

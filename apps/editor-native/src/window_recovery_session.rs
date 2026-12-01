@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "window_interrupted_conversions.rs"]
+mod interrupted_conversions;
+
 impl WindowState {
     pub(super) fn restore_on_startup(&self, hwnd: HWND) {
         let location = ProfileDirectory::for_current_user(ProfileArea::Recovery)

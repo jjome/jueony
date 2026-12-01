@@ -377,3 +377,21 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
 - 보내는 바이트는 같다. 같은 공식 어댑터(`OpenAiResponses::new()` 등)를 `Arc` 포트로 감쌌을 뿐이고, `Arc` 위임 구현이 `generate`와 `generate_with_references`를 그대로 넘긴다. 격리 시험의 OpenAI 루프백 교체(`openai_text`)는 여기에 쓰지 않아 기존 시험 동작도 같다. 로컬 모델은 지금처럼 `InvalidModel`로 거절하고 자기 경로를 쓴다.
 - 시험(작성만): `model_job::tests::g083_general_questions_run_over_an_injected_text_port` — 네 공급자 라우팅, 주입 포트로 답변, 다른 모델 동의는 포트에 닿지 않음, 다른 모델 이름의 답변 거절, 로컬 모델은 라우터 밖.
 - 겹칠 수 있는 파일: `src/model_port_router.rs`(함수 1개), `src/model_job.rs`(`spawn_request`, 시험 1건).
+
+## 7차 (2026-12-01) · G080·N032·G129 검증 시험
+
+통합 브랜치 `7b9ea39ba`를 병합한 뒤 작업했다. 빌드·시험은 하지 않았다(작성만). 모델은 모두 스크립트 포트(`ScriptedModel`)나 단계별 호출로 주입하고 실계정은 쓰지 않는다.
+
+- **G080** (`tests/native_n031_agent_loop.rs`, 커밋 `536c79998`)
+  - `g080_agent_run_reads_and_edits_the_unsaved_snapshot_while_the_disk_stays_untouched`: 저장하지 않은 편집 위에서 실행. 저장본 승인은 StaleVersion. 원본 파일을 잠근 채 읽기·제안·승인·적용이 끝나고, 전송에는 미저장 글만 간다. Undo 두 번이 Agent 편집과 사용자 편집을 차례로 되돌린다. 디스크 바이트는 그대로다.
+  - `g080_revision_race_after_the_proposal_rejects_the_edit_and_keeps_the_users_change`: 제안 뒤 사용자가 다른 문단을 고치면 검토자에게 묻지 않고 Rejected → EditRejected, 기록 일치. Undo는 사용자 편집만 되돌린다.
+- **N032** (같은 파일, 커밋 `d932537b1`)
+  - `n032_replan_once_then_a_failure_after_the_commit_is_never_retried_and_the_partial_state_is_kept`: 변경 전 503은 승인된 재계획 한 번, 커밋 뒤 503은 RequestFailed로 끝나고 다시 시작·응답·해결을 받지 않는다. 부분 상태(검증된 커밋 1건, 재계획, 4턴)가 일관된 기록·요약·세션 기록으로 남고 Undo는 한 번이다.
+  - `n032_tool_failures_and_revision_races_stop_the_run_without_retry_or_change`: 범위 밖 도구 호출은 OutsideScope, 응답 대기 중 사용자 편집은 Stale. 둘 다 글을 읽지 않고, 재시도하지 않고, 문서에 Agent 변경이 없다.
+- **G129** (커밋 `0da32730e`, `ed8662648`)
+  - 구현: DOCX 본문 마지막 구역의 `w:pgSz` 용지 크기와 방향을 HWPX 사본에 옮긴다. 엔진이 받는 크기만 쓰고, 여백은 기본값이다(DOCX와 HWP의 머리말 여백 기준이 달라서 옮기지 않는다). 검토에 "Section paper size and orientation are retained; …" 안내와 보고서 `preserved_paper`를 더했다. 기존 손실 문구는 그대로다.
+  - `tests/g129_word_pdf_hwpx_copy.rs`(영향 지도에 등록):
+    - `g129_docx_copy_keeps_source_paper_orientation_and_reading_order`: Letter·A4 가로·용지 없음·너무 작은 용지. 구역 하나, 모든 쪽 크기, 문단 순서, 낡은 승인 거절, 기존 대상 거절, 원본 바이트 보존.
+    - `g129_docx_table_copy_keeps_paragraph_table_paragraph_order_on_landscape_letter`: 앞 문단–표(행 순서 셀)–뒤 문단 순서와 가로 Letter.
+  - `src/pdf_copy.rs`: `g129_pdf_copy_keeps_page_order_on_disclosed_default_paper` — 쪽 순서와 줄 순서, 쪽마다 새 쪽, 모든 쪽이 기본 용지.
+  - 남은 것: PDF 원본의 쪽 크기(MediaBox)는 옮기지 않는다. 텍스트 추출기(pdftotext)가 쪽 크기를 주지 않아서, 별도 기하 원본과 크기별 구역 나눔·계획 해시 변경이 필요하다. 지금은 손실 안내("Original geometry … are omitted")로 밝힌다.

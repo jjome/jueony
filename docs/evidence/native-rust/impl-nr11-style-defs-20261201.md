@@ -403,3 +403,19 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 - **수정.** `apply_character_style`의 중첩 셀 분기에서, 주소가 가리키는 셀 문단이 다른 표를 담고 있으면 먼저 `InvalidRange`를 돌려준다(`names_table_container`).
   - 직속 셀 문단(경로 1단계)과 중첩 잎 문단은 지금처럼 적용된다.
   - 보호 셀, 잘못된 경로 같은 나머지 판정은 `resolve_leaf_model`이 그대로 맡는다.
+
+### 글꼴 자원 시험 계약 변경(`cb8644793` 편집기 통합 시험)
+
+- **증상.** `native_paragraph_style_import.rs`의 11-24 시험 `style_copy_rejects_different_font_resources_with_the_same_ids`(107행)가 거절을 기대했는데, 스타일 사본 저장이 성공했다.
+  - 원본은 '함초롬바탕' 자리(같은 ID 1)에 'Private Font Definition'을 둔 문서다.
+- **판단: 의도한 계약 변경이다.** 스타일 사본은 앱 어댑터에서 N011 `import_paragraph_style_with_resources`를 쓴다. 그 글꼴 처리(`copy_character_shape`)는 글꼴을 ID로 맞추지 않는다.
+  - 대상 글꼴과 레코드 전체가 같아야 재사용한다.
+  - 대상에 없는 글꼴은 그 언어 칸의 끝에 새 ID로 한 번 선언한다.
+  - 다음 경우는 계속 거절한다: 내장·연결 글꼴, 이름이 비었거나 제어 문자가 든 글꼴, 이름은 같고 레코드가 다른 글꼴.
+  - 저장 후 다시 열어 글꼴 지문을 비교한다.
+  - 따라서 같은 ID의 다른 글꼴을 엉뚱하게 재사용하지 않는다. 대상 글꼴은 그대로 두고 원본 글꼴을 새 ID로 옮긴다.
+- **시험 변경.** 이름을 `style_copy_declares_a_different_font_with_the_same_id_under_a_new_id`로 바꾸고, 저장된 사본의 `header.xml`로 다음을 단언한다.
+  - 새 문서의 모든 글꼴은 ID와 이름이 그대로다('함초롬바탕'은 일곱 언어 칸 모두 ID 1).
+  - 추가된 글꼴은 일곱 칸 각각의 ID 2에 놓인 'Private Font Definition'뿐이다.
+  - 복사한 스타일은 보고된 ID로 선언된다. 그 글자 모양의 `fontRef`는 일곱 칸 모두 2다.
+  - 원본 문서에는 편집 기록이 생기지 않는다.

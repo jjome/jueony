@@ -76,13 +76,36 @@ fn style_copy_uses_new_hwpx_file_and_roundtrips_without_source_content() {
 }
 
 #[test]
-fn style_copy_rejects_different_font_resources_with_the_same_ids() {
+fn style_copy_declares_a_different_font_with_the_same_id_under_a_new_id() {
     use std::io::{Cursor, Read, Write};
     use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    const PRIVATE: &str = "Private Font Definition";
+    fn header(bytes: Vec<u8>) -> String {
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut header = String::new();
+        archive.by_name("Contents/header.xml").unwrap().read_to_string(&mut header).unwrap();
+        header
+    }
+    /// The start tags of one element, without the closing `>`.
+    fn tags<'a>(xml: &'a str, element: &str) -> Vec<&'a str> {
+        let opening = format!("<{element} ");
+        xml.match_indices(&opening).map(|(at, _)| &xml[at..at + xml[at..].find('>').unwrap()]).collect()
+    }
+    fn attribute<'a>(tag: &'a str, name: &str) -> &'a str {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key).unwrap_or_else(|| panic!("{name} in {tag}")) + key.len();
+        tag[start..].split('"').next().unwrap()
+    }
+    /// (ID, face) of every declared font in every language slot.
+    fn faces(header: &str) -> Vec<(&str, &str)> {
+        tags(header, "hh:font").into_iter().map(|tag| (attribute(tag, "id"), attribute(tag, "face"))).collect()
+    }
 
     let mut editor = open();
     let blank = editor.create_document().unwrap();
     let bytes = editor.encode_document(blank, DocumentFormat::Hwpx).unwrap();
+    let blank_header = header(bytes.clone());
     let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut altered = ZipWriter::new(Cursor::new(Vec::new()));
     let mut replaced = false;
@@ -92,7 +115,7 @@ fn style_copy_rejects_different_font_resources_with_the_same_ids() {
         if entry.name() == "Contents/header.xml" {
             let mut header = String::new();
             entry.read_to_string(&mut header).unwrap();
-            let new_header = header.replace("face=\"함초롬바탕\"", "face=\"Private Font Definition\"");
+            let new_header = header.replace("face=\"함초롬바탕\"", &format!("face=\"{PRIVATE}\""));
             replaced = new_header != header;
             altered.write_all(new_header.as_bytes()).unwrap();
         } else {
@@ -102,11 +125,37 @@ fn style_copy_rejects_different_font_resources_with_the_same_ids() {
     assert!(replaced);
     let source = editor.open_document(&altered.finish().unwrap().into_inner()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let path = scratch.path().join("unavailable.hwpx");
+    let path = scratch.path().join("private-font.hwpx");
     let style = editor.paragraph_style(source, Paragraph { section: 0, index: 0 }).unwrap();
-    assert_eq!(editor.export_paragraph_style_copy(source, style, "호환되지 않는 글꼴", path.clone()),
-        Err(FileError::Document(DocumentError::Unsupported)));
-    assert!(!path.exists());
+    let name = "다른 글꼴";
+
+    // N011 contract: a face the new document lacks is declared, never matched
+    // by ID. The source face sits at the ID the new document gives 함초롬바탕.
+    let (receipt, id) = editor.export_paragraph_style_copy(source, style, name, path.clone()).unwrap();
+    assert_eq!((receipt.format, &receipt.path), (DocumentFormat::Hwpx, &path));
+    let copy = header(std::fs::read(&path).unwrap());
+    let original = faces(&blank_header);
+    let declared = faces(&copy);
+    let same_id: Vec<_> = original.iter().filter(|(_, face)| *face == "함초롬바탕").map(|(id, _)| *id).collect();
+    assert_eq!(same_id, vec!["1"; 7]);
+    // Every face of the new document keeps its ID. Each language slot holds
+    // IDs 0 and 1, so the source face is added once per slot as ID 2.
+    assert!(original.iter().all(|font| declared.contains(font)));
+    let added: Vec<(&str, &str)> = declared.iter().copied().filter(|font| !original.contains(font)).collect();
+    assert_eq!(added, vec![("2", PRIVATE); 7]);
+
+    // The copied style's character shape refers to the added face in every slot.
+    let declaration = tags(&copy, "hh:style").into_iter().find(|tag| attribute(tag, "name") == name).unwrap();
+    assert_eq!(attribute(declaration, "id"), id.to_string());
+    let shape = attribute(declaration, "charPrIDRef");
+    let opening = tags(&copy, "hh:charPr").into_iter().find(|tag| attribute(tag, "id") == shape).unwrap();
+    let at = copy.find(opening).unwrap();
+    let body = &copy[at..at + copy[at..].find("</hh:charPr>").unwrap()];
+    let fonts = tags(body, "hh:fontRef")[0];
+    for language in ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"] {
+        assert_eq!(attribute(fonts, language), "2", "{language}");
+    }
+    assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
 }
 
 #[test]

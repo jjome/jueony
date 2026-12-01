@@ -461,3 +461,18 @@
   - 글상자 각주: 공개 쪽 조회가 글상자(도형 컨트롤)만 알려 주고 안의 문단·컨트롤은 알려 주지 않는다. 그래서 각주가 하나뿐인 글상자만 읽는다(`Document::page_text_box_footnote_views`, `TextBoxFootnoteView`). 셀 각주와 같은 쪽 대조를 거친다. 앱 메뉴 연결은 하지 않았다.
   - 시험(두 형식): `g099_root_footnote_continued_on_the_next_page_in_both_formats`는 각주 크기를 여러 가지로 바꿔 정확히 두 쪽에 걸치는 경우를 찾고, 하나도 없으면 실패한다. `g099_text_box_footnote_is_read_with_its_text_box_in_both_formats`는 각주 둘인 글상자의 거절도 확인한다.
 - 남은 것: 글상자 각주의 앱 보기·기록, 세 쪽 이상 이어지는 각주, 한 글상자의 각주 여럿(쪽 조회가 문단을 알려 주는 엔진 패치가 필요).
+
+## 10차(글상자 각주 앱 연결)
+
+통합 `ae83b3e6a`를 합친 뒤 구현했다(`b50fd6326`). 빌드·테스트는 실행하지 않았다.
+
+- 읽기 경로: `DocumentReads::page_text_box_footnote_views` → 어댑터 → `Host` → `Jueony::page_text_box_footnote_views` → `Preview::text_box_footnote_view`. 미리보기는 클릭으로 고른(또는 캐럿이 든) 본문 글상자의 각주만 고른다. 앱 값은 `note_editing::TextBoxFootnoteView`다.
+- 여는 길: 새 메뉴 "글상자 각주 보기"(`MenuCommand::ViewTextBoxFootnote = 1975`). 기존 각주 명령(`EditFootnote`)도 글상자가 골라져 있으면 그 글상자 각주를 먼저 연다. 메뉴 활성 조건에 이 경우를 더했다. 대화상자는 표 셀 각주와 같은 읽기 전용 창이다(`story_dialog::view_text_box_footnote`).
+- 기록·재시작 복원: `TextBoxFootnoteSelection`. 글상자 소유자(구역·문단·도형 컨트롤·글상자 문단·각주 컨트롤)마다 `…text-box-footnote.s…-p…-o…-q…-n….json`에 저장한다. 쪽·번호·원문·문단 서식·파일이 같을 때만 복원한다.
+- 이어지는 각주: 엔진의 각주 보기가 두 쪽 증명 뒤 전체 원문을 돌려주므로, 앱의 기존 각주 보기가 두 부분을 한 창에 보여 준다. 앱 쪽 변경은 없다.
+- 시험(두 형식):
+  - 단위 `g099_text_box_footnote_selection_is_kept_per_text_box_and_restored_only_for_the_same_note`
+  - Win32 `#[ignore]` `g099_text_box_and_continued_footnotes_restore_after_restart_in_both_formats`(자식 `g099_footnote_page_restart_probe`). 글상자 각주를 메뉴와 각주 명령으로 열고 범위를 저장·재시작 복원하며, 이어지는 각주를 표시 위치에서 한 창으로 열어 다음 쪽 부분까지 걸친 범위를 저장·복원한다.
+  - 원본은 엔진 시험이 `JUEONY_G099_FOOTNOTE_PAGE_FIXTURES`(빈 절대 경로 폴더)에 `text-box-footnote`·`continued-root-footnote`(hwp·hwpx)로 내보낸다. 이어지는 각주 원본은 정확히 두 쪽에 걸침이 증명된 경우에만 나온다.
+  - 시험용 훅 `Preview::select_text_box_for_test`는 `#[cfg(all(test, feature = "native-isolated-desktop-tests"))]`이며, 클릭과 같은 선택 상태를 만든다.
+- 남은 것: 각주가 둘 이상인 글상자(엔진 쪽 조회가 글상자 안 문단을 알려 주지 않음), 표 셀·글상자 각주의 쪽 넘김.

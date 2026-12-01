@@ -158,7 +158,7 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
         let binary = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let click = |column, merged| window_tabs_test::click_table_cell(&window, 0, column, merged);
-        for (name, bytes) in [("hwp5-origin.hwpx", &xml), ("protected.hwp", &protected)] {
+        for (name, bytes) in [("protected.hwp", &protected)] {
             let path = folder.path().join(name);
             fs::write(&path, bytes).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -169,6 +169,22 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), before, "{name}");
             assert_eq!(&fs::read(path).unwrap(), bytes);
+        }
+        // A converted HWPX package numbers its paragraphs again on every save. Its merged column
+        // insertion falls back to the verified grid edit, proved by its own HWPX save.
+        {
+            let path = folder.path().join("hwp5-origin.hwpx");
+            fs::write(&path, &xml).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let original_page = state.preview.borrow().page().unwrap().clone();
+            click(1, false);
+            let before = stamp();
+            menu(owner, MenuCommand::InsertColumnLeft);
+            assert_eq!(stamp().revision, before.revision + 1, "hwp5-origin.hwpx: {:?}", state.preview.borrow().notice());
+            assert_eq!(state.preview.borrow().page().unwrap().merged_cells.len(), original_page.merged_cells.len());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            assert_eq!(fs::read(path).unwrap(), xml);
         }
 
         let ordinary = {

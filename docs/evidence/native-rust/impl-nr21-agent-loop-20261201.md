@@ -436,3 +436,21 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
   - `pdf_reference_tests.rs:56` 주석은 손으로 만든 쪽 글이다(pdftotext 출력과 줄 끝이 다르다).
   - `g084_selected_search_cites_only_the_chosen_source_and_reports_no_answer`의 마지막 `reads` 단언은 실패할 수 없다. 실제 보호는 읽기 클로저의 panic이다.
   - Win32 세 시험은 메시지 상자 글 컨트롤 ID 0xFFFF, 임시 폴더의 셸 파일 대화상자, WinHTTP 루프백 시간 같은 실행 조건에 기댄다.
+
+## 교차 검토 2 (2026-12-02) · nr23-recipes 자정 이후
+
+통합 `8d35ffcbf` 기준으로 nr23-recipes가 12-02 0시 이후 올린 커밋(`54bb303d6`, `9faee0ab7`)을 제품 코드와 대조해 읽었다. 빌드·실행은 하지 않았다.
+
+- 대상(시험 3개·제품 수정 1건)
+  - `g087_agent_window_menu_reruns_a_saved_recipe_through_its_review_and_undo_in_both_formats`
+  - `g018_agent_window_refusals_show_no_success_and_change_nothing`(`src/window_agent_recipe_test.rs`)
+  - `agent_recipe::decode_recipe_reply`의 JSON 객체 검사와 `tests/native_g087_agent_recipe.rs`의 `g087_agent_wire_refuses_every_reply_that_is_not_one_json_object`
+- 결과: 고칠 시험 0개, 의심되는 제품 결함 0개.
+  - 확인한 항목:
+    - 메뉴 2134·`ModelAgentRecipe`, 대화상자 제목 3개와 `story_dialog::EDIT`
+    - 반복 명령 검토 승인이 완료 처리 안에서 동기로 적용되는 점(`apply_reviewed_macro`)
+    - 거절 때 남는 알림(`NOT_RUN`), `RecipeAgentEnd::describe` 문구, 실행 기록 요약의 첫머리(`RunEnd::describe`)
+    - 테스트 전용 루프백 포트(`take_openai_loopback_port`), 데스크톱 클로저가 아무것도 잡지 않는 점, 공유 감시기
+    - 승인한 수정은 리비전 비교 없이 본문으로 확인한다.
+  - `RecipeRunProposal`은 `Debug`를 손으로 구현해서 `unwrap_err`가 컴파일된다.
+  - 객체 검사는 이 세션의 `decode_action` 수정(`d8dcac810`)과 같은 방식이다. 모양을 먼저 보고, 필드는 원문에서 읽어 중복 키도 거절한다.

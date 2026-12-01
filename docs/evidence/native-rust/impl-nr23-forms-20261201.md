@@ -213,3 +213,16 @@ nr23-recipes 교차 검토(`7bfa34e25`)가 찾은 제품 결함을 통합 `5fc5a
 `window_basic_draft_agent.rs`의 거절 세 곳이 `self.preview.borrow()`를 쥔 채 `set_notice`를 불렀다. 69행과 202행은 `match` 대상의 임시값이 갈래 끝까지 살고, 74행은 `preview` 바인딩이 살아 있었다. `set_notice`는 `try_borrow_mut`가 실패하면 아무것도 하지 않으므로(`window.rs`) 이 거절들은 알림 없이 끝났다. 세 곳 모두 결과를 먼저 `let`에 받아 빌림을 끝낸 뒤 알린다. 같은 파일의 다른 빌림(`if` 조건, `current` 클로저 꼬리, `let` 문)은 알림 전에 이미 풀려 있다.
 
 Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agent_window_refusals_before_sending_show_their_notices_in_both_formats`. HWP·HWPX마다 글이 있는 문단 처음의 캐럿과 글자 선택으로 메뉴 2310을 실행해, 각 거절 알림이 그대로 보이고 대화상자가 열리지 않으며 요청이 없고 리비전과 원본 파일이 그대로인지 본다. 응답 뒤 사본 준비가 실패하는 세 번째 거절은 응답 처리기가 바로 앞에서 같은 리비전·캐럿으로 통과시킨 대상 검사를 되풀이하므로, 보통 문서로는 창에서 일으킬 방법이 없어 읽어서만 확인했다.
+
+## 교차 검토 2 · nr18-selection 12-02 커밋 (2026-12-02)
+
+통합 `8d35ffcbf`를 합친 뒤(빨리감기) nr18-selection이 12-02 0시 이후 올린 커밋을 합친 코드와 맞춰 읽었다. 빌드·시험은 실행하지 않았다. 이름·시그니처, 오류 변형, `set_notice`·모달 호출을 가로지르는 빌림, 변수를 잡는 Win32 클로저, 감시기, 실행 취소 뒤 `DocumentVersion`(새 리비전), 메뉴 ID를 봤다.
+
+| 대상 | 판단 |
+| --- | --- |
+| `window_agent_table_geometry_test.rs`의 `g047_…`, `g048_…`, `g049_agent_window_…_decline_approve_and_undo` (`1d8799669`, `734810808`, `b0b548002`) | 맞음. 메뉴 1976–1978과 ID 표, 도구 이름, 세 고정 요청 문구, `OpenAI 열 너비(mm) 제안` 제목, HWP 거절 문장(`ProtectedRange`, `AGENT_COLUMN_WIDTH_HWPX_ONLY`)이 제품과 같다. 선택 키는 `equal_table_sizes_target`의 조건(교차 축이 0부터)에 맞는다. 사본 저장은 `saved_version`만 바꾸므로 승인 뒤 리비전 +1이 맞고, 실행 취소 뒤에는 리비전 대신 저장한 크기를 비교한다. 데스크톱 함수는 일반 함수이고 감시기를 쓴다. 모듈은 `model-loopback-tests`로 막혀 있다. |
+| `agent_review/table_geometry_tests.rs`의 G047·G048·G049 도구 계약 3개와 흐름 3개 (`322bbe5e1`, `1d8799669`에서 공용 고정물로 옮김) | 맞음. 실행 취소는 돌려받은 버전으로 읽고, `PageLayout`에는 버전이 없어 되돌린 배치 비교가 성립한다. `a781418b9`의 `supports_strict_tool` 기본값 변경은 `StrictTurnPort`만 묻기 때문에 이 시험의 주입 포트에는 닿지 않는다. 고정물(`tests/support/table_geometry_fixture.rs`)의 엔진 호출과 `zip`·`roxmltree` 의존성도 있다. |
+| `tests/g044_table_protection.rs` 고침 (`62c94ac5a`) | 맞음. `rhwp.rs`의 `collect_table_cells`가 `cell_protect()`인 병합 셀을 건너뛰므로 병합 영역이 비고 일반 셀 6개만 남는다. 보호 없는 대조 문서는 그대로 `[(0, 0)]`이다. |
+| 제품 변경: G049 연결(`322bbe5e1`), G048 HWP 입력 전 거절(`734810808`) | 메뉴·분기·라우터·도구가 이어져 있고, 거절은 빌림을 끝낸 뒤 알린다. |
+
+시험 9개, 시험 고침 1개, 제품 변경 2개를 읽었다. 고친 시험: 없음. 의심되는 제품 결함: 없음.

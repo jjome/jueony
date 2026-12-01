@@ -303,3 +303,22 @@ R15 기록은 `JUEONY_R15_RECORD`에 새 파일 경로를 주면 JSON으로 남�
 | nr11 `tests/nr11_style_list_acceptance.rs` (A008, A011~A015) | 6 | 통과 예상. 20개 파사드 메서드 서명, 오류 변형(없는 문단 `ParagraphNotFound`→`InvalidRange`, 기본 스타일 0·번호 있는 문단·글머리 있는 문단 `Unsupported`, 범위 밖 수준·시작 0 `InvalidRange`), 새 스타일의 다음 스타일=자기 자신, 정의 ID=개수+1, 같은 값 재적용 시 같은 판, Undo 순서를 래퍼 구현과 대조 |
 
 고친 시험 0건, 의심되는 제품 결함 0건. 정적으로 확인할 수 없어 첫 실행에서 볼 가정은 다음과 같다: A008의 다시 연 HWP 스타일에서 `raw_data`와 다시 직렬화한 값이 같아야 다음 스타일을 바꿀 수 있다. A014는 다시 연 HWP의 `bullet_count`가 글머리 정의 수와 같아야 한다. G003은 빈 쪽 내부 픽셀이 정확히 흰색이어야 한다. R15는 앞 512바이트만 남긴 HWP를 래퍼와 편집기가 모두 오류로 거절해야 한다(공황이면 기록에 `panicked`로 남고 실패한다).
+
+## 통합 충돌 해결 검토 (통합 8d35ffcbf 기준, 읽기만)
+
+통합 `8d35ffcbf`를 합친 뒤(빨리 감기) 2026-12-01T23:00 이후 손으로 푼 병합 10건(`e2145e712` `41b601f5a` `d796717d2` `46c8bb8f6` `6f9f3317b` `fbd3b482e` `53597465a` `48b07d721` `8aa040aa7` `541258514`)의 `git show --cc` 덩어리와 현재 파일 전체를 함께 대조했다.
+
+| 파일 | 확인한 것 | 결과 |
+| --- | --- | --- |
+| `document_menu.rs` | `MenuCommand` 435개의 이름·ID 중복, 표(`MENUS`·정렬·글꼴)에 빠진 변형, 팝업 안 라벨 중복, ID 시험 표의 `(id, 변형)`과 열거값·설치 여부, A021 순서(1865·1866·1669) | 이상 없음 |
+| `window_menu_dispatch.rs` | `match command`(`_` 없음) 435갈래의 중복·누락·없는 변형, 부르는 `self.` 함수가 모두 정의됐는지 | 이상 없음 |
+| `window_model_requests.rs` | `ModelCommand` 92개가 `let mut edit = match command`에 모두 있음, `openai_edit` 목록 = 그 `None` 갈래의 편집 변형(양쪽 차이는 읽기·초안 21개뿐), 요청 생성 사슬이 목록의 모든 변형을 자기 갈래로 받는지(머리말 생성·삭제, 중첩 3종, `TableGeometry(ColumnWidth)`가 일반 `TableGeometry`보다 앞), 고정 문구 `if`에 `table_geometry`, 구역 쪽·개요·번호·빈 표·본문 삽입은 각자 문구 검사 | 이상 없음 |
+| `model_session.rs` | 확인 편집 `match`가 `PendingDocumentEdit` 51개를 한 번씩만 나열 | 이상 없음 |
+| `window_agent_loop.rs` | 슬롯 필드와 `mod` 선언(`story`·`style_transfer`·`character_style`·`basic_draft`·`reference_question`), 바쁨 검사, `is_agent_loop_turn`과 `continue_agent_loop`이 같은 네 종류를 같은 순서로 라우팅, `window_model_completion.rs`에서 에이전트 갈래보다 앞서 끝나는 갈래 없음 | 이상 없음. `transfer_request` 필드가 없는 것은 병합 실수가 아니라 뒤 커밋 `49fd60154`가 N011·N013 요청을 `style_transfer`의 스레드 기록으로 옮긴 것(바쁨 검사에 이유 주석 있음) |
+| `agent_context.rs` | 프로토콜 문구에 `unsupported` 줄과 `structures` 설명이 함께 있고, 디코더·`PROTOCOL_ACTIONS`(5개)와 일치 | 이상 없음 |
+| `agent_loop.rs` | 가져오기 `AppliedStructure`·`WireError`가 정의돼 있고 둘 다 쓰임 | 이상 없음 |
+| `window_model_agent_test.rs` | `#[path]` 27개 파일이 모두 있고 모듈 이름 중복 없음. `g070_`·`g089_` 두 모듈 모두 남음 | 이상 없음. `../tests/support/word_fixture.rs`는 네 곳에서 따로 포함하는 픽스처라 의도된 것 |
+
+고친 것 0건. 의심 항목(병합 전부터 있던 것, 고치지 않음):
+
+- `window_model_requests.rs`의 OpenAI가 아닌 모델 안내 두 사슬(`notice`, `unsupported_openai_model`)은 마지막 `else`가 "점 책갈피" 문구다. 그래서 중첩 표 3종, `TableRowSplit`, `SectionPaper`, `SectionColumns`, `ParagraphOutline`, `NumberingClone`, `BlankTable`, `HeaderFooterCreation`·`HeaderFooterDeletion`, `RectangleMerge`, `AssignTitles`를 OpenAI 외 모델로 요청하면 책갈피 안내가 뜬다. 두 병합 부모의 사슬을 비교하면 결과는 합집합(`section_layout`, `table_geometry` 줄 보존)이므로 병합이 만든 문제는 아니다. 문구만 틀리고 전송은 막힌다.

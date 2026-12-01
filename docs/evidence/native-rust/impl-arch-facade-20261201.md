@@ -600,6 +600,23 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --features "native-isol
 
 제품 결함 의심: 없음.
 
+## 교차 검토 2 (nr20-accounts 12-02 0시 이후, 통합 `8d35ffcbf` 기준)
+
+통합 `8d35ffcbf`를 합친 뒤 nr20-accounts가 12-02 0시 이후 넣은 제품 수정 다섯 건과 시험 22개를 합본 코드와 대조했다. 읽기만 했고 빌드·시험은 실행하지 않았다. 확인한 것: 이름·서명, 바뀐 기본값 뒤의 모든 `StrictToolPort` 구현, 실제 오류 갈래, `set_notice`·모달 호출을 가로지르는 빌림, 변수를 잡는 Win32 클로저, 공용 감시, 기능 조건.
+
+| 대상 | 판정 |
+| --- | --- |
+| `22091ec53` 기관 정책 한 번 읽기(`check_reviewed_request`)와 시험 `agent_ports::g131_policy_read_tests::g131_agent_policy_fingerprint_and_verdict_come_from_one_read_of_the_file` | 맞음. 지문과 판정이 같은 버퍼를 쓰고, 시험용 훅은 읽기 뒤·판정 앞에서 한 번 돈다. 공급자 이름 `anthropic`, 올림 종류 `prompt`·`selected_body`가 직렬화 이름과 같다. 두 경우(옛 바이트로 거절, 옛 바이트로 허용한 뒤 다음 차례 거절)가 실제 반환값과 맞는다 |
+| `a781418b9` `supports_strict_tool` 기본값 `false`와 시험 `g131_agent_strict_port_that_does_not_answer_is_refused_before_any_call` | 맞음. 이 값을 묻는 곳은 `StrictTurnPort::turn`(`agent_ports.rs:499`) 하나다. `StrictTurnPort`로 도는 시험 포트(`ScriptedStrictPort`·`SharedScriptedPort`, 스타일 가져오기, `g089`, `g083` 기록기)는 모두 직접 `true`로 답한다. 답하지 않는 포트 열 개(`a047`, `n005`, 표 기하, 구역 배치, 중첩 셀·범위, `nr12` 주입 포트, `nr13` 구역 배치, `g083` 각본 포트, 이 세션의 `agent_port_harness_test`)는 `over_strict_port`의 `generate_*`로만 돌고 묻지 않으므로 영향이 없다. `Arc` 포트는 안쪽에 전달하고, OpenAI 어댑터는 도구 표로 답한다 |
+| `e46447214` 거절된 Google grant 빼기와 시험 `n024_refused_grant_stops_renewal_until_the_user_connects_again`, `withdrawn_grant_keeps_the_record_and_asks_for_the_browser_again`, `n024_window_renewal_runs_once_off_thread_and_reports_a_failure_once` | 맞음. `invalid_grant`는 `ReconsentRequired`이고, 기록은 grant만 뺀 판으로 바뀐다. 그 사이 다른 창이 새로 연결했으면 `Changed`다. grant가 없는 기록은 요청을 보내기 전에 거절된다(`refresh_at`). 상태는 `Expired { renewable: false }`. 세 시험은 `#[ignore]` 루프백이다. 창 갱신 시험의 주석("한 번 알림")은 실제 경로(지난 실패를 지우고 `ReconsentRequired`로 답함)와 표현이 다르지만 단언은 성립한다 |
+| `bf58c459e` 키 폴더·등록 슬롯별 갱신 상태와 시험 `n024_renewal_state_belongs_to_one_folder_and_registration` | 맞음. 전역 `RENEWING`·`RENEWAL_FAILURE`를 쓰는 곳이 남지 않았다. 잠금은 작업 스레드를 띄우거나 화면을 부를 때 쥐고 있지 않고, 끝난 항목은 지운다. 시험의 두 프로젝트 ID는 모두 유효해 슬롯이 다르다 |
+| `386288f4e` 기본 초안(2310)·스타일·갤러리 가져오기(2141·2142)의 전송 정책 묶기와 도구 표 판정, 시험 `g131_agent_basic_draft_refuses_a_model_without_tool_support_before_any_send`, `g131_agent_style_and_gallery_import_refuse_a_model_without_tool_support_before_any_send` | 맞음. 정책 스냅숏 형식이 `with_transmission_policy`와 같다. 두 시험은 두 기능이 모두 켜진 실행 파일에서 `#[ignore]`로 돌고, 창이나 대화상자를 열지 않는다. 시작 경계(`InvalidInput`)와 엄격 차례(`InvalidModel`) 모두 연결 전에 거절한다 |
+| `d7beced75`·`a28a8094b` NR-12 시험 수정(창 시험 7개 `{n007, n009, n010, g043, g045, g051, g052}_agent_window_*`, 단위 시험 7개 `preview::nr12_agent_tests::*`) | 맞음. 되돌리기는 같은 문서의 다음 리비전이고(`EditingService::restore`), 옛 버전으로 읽으면 `StaleVersion`이다. 적용·되돌리기 수(+1, +2, N007 +4)가 실제 기록 수와 같다. 창 시험은 일반 함수와 공용 감시를 쓰고, 미리 보기 빌림을 `menu`·`DispatchMessageW`에 걸쳐 쥐지 않는다 |
+
+고친 것: 없음. 제품 결함 의심: 없음.
+
+덧붙임: 다른 세션의 교차 검토(`f1d8505fe`)가 이 세션의 `g068_agent_render_failure_keeps_the_shown_page_and_both_history_stacks_in_both_formats`에서 적용 개정을 제안 시점 개정과 비교하도록 고쳤다. 앞선 되돌리기·다시 하기가 각각 새 개정을 만들기 때문이며, 고친 것이 맞다.
+
 ## 못 끝낸 것
 
 R04:

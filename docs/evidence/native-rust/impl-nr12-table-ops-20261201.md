@@ -343,3 +343,21 @@
 | G123 | `g123_cell_size_target_refuses_stale_selection_and_version_and_round_trips_both_formats` | 편집기 `src/preview.rs` 단위 시험 | 같은 크기 확인은 이력 없음. 대상을 잡은 뒤 다른 셀 선택이나 문서 변경이 있으면 쓰기 전에 `StaleVersion`. 원본 파일 보존. 정상 크기(약 40mm)는 열 전체에 한 번의 편집으로 적용되고, 다른 열과 행 높이는 그대로이며, 한 쪽 유지, Undo·Redo, 같은 형식 재열기. |
 
 빌드·시험은 돌리지 않았다. 실제 Win32 모달·메뉴 시험(`native_table_cell_size_modal_*`, `native_g122_calculation_menu_*`, `native_g098_vertical_rows_*`, `native_openai_a051_*`)은 기존 이름 그대로 남는다.
+
+## 10차 작업: N007·N009·N010·G043·G045·G051·G052 Agent 연결
+
+일곱 항목의 Agent 경로를 연결된 NR-12 항목과 같은 네 단계로 맞췄다. ① 모델 포트 라우터가 넘기는 `StrictToolPort`로 엄격 도구 요청을 보내고 계약 밖 응답(다른 슬롯, 직접 SUM·AVERAGE가 아닌 식)과 다른 요청문을 거절, ② 로컬 캡처와 같은 형식 사본 드라이런(원본 그대로)과 검토 대기열의 구조 단위, ③ 승인 때 재확인(캡처 뒤 문서가 바뀌면 거절하고 바뀐 문서 유지), ④ 한 번의 개정으로 적용하고 Undo 한 번으로 되돌림.
+
+제품 변경은 G045 하나다. Agent 셀 안 여백 요청에서 값을 비우면 선택한 HWPX 셀을 표 기본값으로 되돌리는 검토를 만든다(`prepare_agent_cell_padding_reset`, `CellPaddingReview::prepare_reset`). 사본에서 다른 셀 여백·셀 크기를 확인하고, 여백 방식(셀 지정→표 기본값 상속)과 바뀌는 방향을 구조 단위로 남긴다. 이미 표를 따르는 셀은 거절한다. 나머지 여섯 항목은 경로가 이미 있어 시험만 더했다. 시험은 모두 편집기 `src/preview/nr12_agent_tests.rs`에 있고, 제품 명령으로 만든 문서를 형식별로 저장한 뒤 파일로 열어 쓴다.
+
+| ID | 새 시험 | 확인 |
+|---|---|---|
+| N007 | `n007_agent_rows_and_columns_beside_a_merged_title_are_reviewed_on_a_copy_and_applied_once_in_both_formats` | 행·열 넣기, 빈 행·열 삭제 도구 네 개. 병합 제목이 있는 표에서 본문 셀 아래 행·오른쪽 열을 넣고 빈 행·열을 다시 지움. 제목 병합 유지, 네 번 Undo로 원래 버전. |
+| N009 | `n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied_once` | 저장 합계 갱신 도구와 수식 편집 도구. HWPX에서 원본 값이 바뀐 SUM 갱신(6.00→42.00), 모델 제안으로 `=AVERAGE(A1:A2)`·`%.1f` 변경(21.0). HWP는 기존 사본 저장 흐름이라 이 시험에 넣지 않았다. |
+| N010 | `n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_and_applied_once_in_both_formats` | 같은 값 채우기와 한 달 간격 날짜 채우기 도구. 병합 제목 아래 본문 행을 따라 채우고 제목 병합 유지. |
+| G043 | `g043_agent_consecutive_title_rows_are_assigned_with_repeat_on_a_copy_and_applied_once_in_both_formats` | 제목행 지정 도구. 새 표에 연속 제목행 2개·반복·행 단위 나눔 지정. |
+| G045 | `g045_agent_cell_padding_sets_four_sides_and_returns_to_the_table_default` | 셀 안 여백 도구. HWPX 네 방향 지정 뒤 표 기본값 복귀, 저장 뒤에도 기본값, HWP 거절. |
+| G051 | `g051_agent_rectangle_merge_is_reviewed_on_a_copy_and_applied_once_in_both_formats` | 사각 병합 도구. 창처럼 첫 셀 표시 뒤 맞은편 셀 선택, 네 문단 행 순서, 뒤 본문 유지. |
+| G052 | `g052_agent_merge_keeps_another_table_with_words_of_the_same_length_in_both_formats` | 같은 낱말을 가진 두 표에서 첫 표 병합 뒤 다른 표의 낱말·셀 영역·병합 상태 유지. 캡처 뒤 다른 표에 같은 길이 낱말을 쓰면 거절. |
+
+도구 요청은 주입 포트로 확인했다(실제 OpenAI 계정 응답은 외부 환경). 빌드·시험은 돌리지 않았다. 시험용 `RepeatedRowWorkspace::unbound()`(test 전용)를 더했다.

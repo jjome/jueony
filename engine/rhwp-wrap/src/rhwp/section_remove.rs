@@ -79,7 +79,7 @@ impl EngineDocument {
             return Err(unsupported);
         }
         if plan["supported"].as_bool() == Some(false) {
-            return if self.only_other_section_pictures_block_the_plan(index) && self.removed_section_is_one_page(caret, index) {
+            return if self.only_other_section_pictures_block_the_plan(index) && self.removed_section_is_one_page(index) {
                 Ok((Removal::Staged, destination, offset))
             } else {
                 Err(unsupported)
@@ -140,16 +140,24 @@ impl EngineDocument {
         pictures
     }
 
-    /// The engine plan also asks that the removed section lays out as exactly one page: the
-    /// following section starts on the next page, or the removed section holds the last page.
-    fn removed_section_is_one_page(&self, caret: TextPosition, index: usize) -> bool {
-        let Ok(page) = self.caret_rect(caret).map(|rect| rect.page_index) else { return false };
-        if index + 1 < self.core.document().sections.len() {
-            let next = TextPosition { paragraph: BodyParagraph { section: index + 1, paragraph: 0 }, byte: 0 };
-            self.caret_rect(next).is_ok_and(|rect| page.checked_add(1) == Some(rect.page_index))
-        } else {
-            page.checked_add(1) == Some(self.core.page_count())
+    /// The engine plan also asks that the removed section lays out as exactly one page. The
+    /// pagination names each physical page's section; pages come in section order. A caret
+    /// probe of the neighbouring sections would refuse here, because `caret_rect` does not
+    /// accept a paragraph that holds a picture.
+    fn removed_section_is_one_page(&self, index: usize) -> bool {
+        let mut pages = 0usize;
+        for page in 0..self.core.page_count() {
+            let Ok(info) = self.core.get_page_info_native(page) else { return false };
+            let Ok(info) = serde_json::from_str::<serde_json::Value>(&info) else { return false };
+            let Some(section) = info["sectionIndex"].as_u64() else { return false };
+            if section > index as u64 {
+                break;
+            }
+            if section == index as u64 {
+                pages += 1;
+            }
         }
+        pages == 1
     }
 
     pub(crate) fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {

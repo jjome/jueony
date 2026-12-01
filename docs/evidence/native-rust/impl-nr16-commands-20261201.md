@@ -406,3 +406,12 @@ nr12-table-ops의 교차 검토(`7d455a52b`)가 찾은 제한을 고쳤다. 엔�
 - 남은 구역의 `section_model_digest` 비교는 재조판으로 바뀌지 않는다는 엔진 경로의 성질에 기댄다. 그림 문단에서도 같은지 확인이 필요하다.
 - HWP에서 PNG가 든 문서를 저장·재열기한 뒤 `doc_info_can_rebuild`가 받는지. 받지 않으면 래퍼 검사 앞단에서 거절된다.
 - 편집기 A027의 거절 문서는 빈 문단(바이트 0)에 `insert_inline_png`로 PNG를 넣는다. 빈 문단은 `character_shapes` 조건(글자 0개 = 오프셋 0개)을 만족하므로 받을 것으로 본다.
+
+### 22차 래퍼 시험 실패 고침 (통합 `9c0784a0a`)
+
+`a027_empty_section_between_png_sections_is_removed_and_reopens_with_the_same_pictures_and_layout`가 "Hwp: pictures in other sections do not block removal"에서 실패했다.
+
+- 원인은 HWP가 아니라 `42860f9dc`의 쪽 확인이었다. `removed_section_is_one_page`는 다음 구역 첫 문단에 `caret_rect`를 물었다. 그런데 `caret_rect`는 그림이 든 문단을 받지 않는다(`notes::supports_body_caret`). 시험의 뒤 구역은 "뒤"+PNG로 시작하므로 늘 거절됐다. 형식 순서가 HWP, HWPX라서 HWP에서 먼저 멈췄을 뿐이고, HWPX도 같은 자리에서 거절됐을 것이다.
+- 고침 `05953c65b`: 쪽마다 `get_page_info_native`의 `sectionIndex`(머리말·쪽 배경 PNG 코드가 이미 쓰는 값)를 읽어, 지울 구역의 쪽이 정확히 하나인지 센다. 문단 내용과 상관이 없다.
+- 고정 문서는 맞았다. 그림은 지울 구역이 아니라 앞·뒤 구역에 있다. 지울 구역 안의 그림 거절은 그대로다(지울 문단 검사에서 먼저 거절).
+- 빌드·시험은 돌리지 않았다.

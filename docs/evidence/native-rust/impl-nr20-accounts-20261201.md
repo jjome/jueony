@@ -226,3 +226,30 @@ N024~N028 로컬로 더 한 것 (`72fc2d168`, `54b5b28be`).
 | 2134 반복 명령 고르기 | `chat_or_rewrite`의 텍스트 요청 | 도구를 보내지 않음 | 보내기 직전 확인 한 번(단일 요청) |
 
 1970·1979는 메뉴가 없고 1971~1975는 모델 요청이 아니다. 새 시험 `window::window_basic_draft_agent::g131_tests::g131_agent_basic_draft_refuses_a_model_without_tool_support_before_any_send`, `window::window_style_transfer_agent::g131_tests::g131_agent_style_and_gallery_import_refuse_a_model_without_tool_support_before_any_send`(bin, `native-isolated-desktop-tests`와 `model-loopback-tests`, `--ignored`). 각 경로의 실제 도구로 엄격 도구 미지원 모델(OpenAI 다른 모델, Claude, Gemini, HCX-005)이 launch에서 포트를 받지 못하고, 루프백 OpenAI 어댑터 위 엄격 턴도 연결 없이 거절됨을 본다.
+
+## 교차 검토: nr12-table-ops 시험 (통합 `0d1c87e2d` 합친 뒤)
+
+빌드·시험은 실행하지 않았다. 코드 대조와 구문 검사만 했다. 반복 제목행 와이어 시험(A006)은 nr12-table-ops가 고치는 중이라 손대지 않았다.
+
+검토 19개, 시험 쪽 수정 14개, 제품 버그 의심 1개.
+
+| 시험 | 판정 | 조치 |
+| --- | --- | --- |
+| A051 `native_cell_subdivision::a051_division_keeps_addresses_spans_row_height_page_and_source_in_both_formats` | 컴파일·통과 예상 | 없음 |
+| G098 `table_rows::g098_crossing_row_edits_follow_the_independent_row_heights_in_both_formats`, `g098_unknown_merged_height_is_refused_and_keeps_the_source_in_both_formats` | 컴파일·통과 예상 | 없음 |
+| G123 `preview::g123_cell_size_target_refuses_stale_selection_and_version_and_round_trips_both_formats` | 컴파일·통과 예상 | 없음 |
+| G122 `native_table_values::g122_display_settings_real_addresses_and_failures_keep_the_source_in_both_formats` | 컴파일, **실패 예상** | 시험은 그대로 둠. 아래 제품 버그 의심 |
+| 창 시험 7개 `window_agent_nr12_window_test::{n007, n009, n010, g043, g045, g051, g052}_agent_window_*` | 컴파일, 모두 공용 `step`의 되돌리기 판정에서 실패 예상 | `d7beced75`: 되돌리기는 같은 문서의 새 리비전(`before.revision + 2`)으로 판정 |
+| 단위 시험 7개 `preview::nr12_agent_tests::{g045, n007, n009, n010, g043, g051, g052}_agent_*` | 컴파일, 되돌리기 뒤 버전 동일 비교 12곳에서 실패 예상. G043은 되돌리기 전 버전으로 읽어 `StaleVersion` | `a28a8094b`: 되돌리기 전 버전을 기억해 리비전 +1(N007 네 번은 +4)을 보고, 버전 대신 내용(셀 글자, 여백, 저장 수식 값, 병합, 쪽 나눔 설정)을 확인. G043은 현재 버전으로 읽음 |
+
+수정 근거: `Preview::restore_history`는 `editor.undo`가 돌려준 버전으로 옮기고, `EditingService::restore`는 옛 `DocumentVersion`을 되살리지 않고 `version.next()`로 같은 문서의 다음 리비전을 만든다. 현재가 아닌 버전으로 읽으면 `StaleVersion`이다. 그래서 "되돌리기 뒤 버전이 처음과 같다"는 단정은 제품 동작과 맞지 않는 시험 실수다.
+
+### 제품 버그 의심 (제품 코드는 바꾸지 않음)
+
+- **G122 빈 합계가 `-0.00`으로 표시된다.** 시험은 위쪽에 숫자가 없는 (2,0)의 `=SUM(ABOVE)`를 `Ok("0.00")`으로 기대한다. 고정된 rhwp 평가기(`build/rhwp-wrap/pinned-rhwp/src/document_core/table_calc/evaluator.rs`의 `"SUM"`)는 `vals.iter().sum()`을 쓰는데, Rust 1.83부터 `f64`의 빈 `Sum`은 `-0.0`이다(이 PC 도구 사슬 1.93.1). `engine/rhwp-wrap/src/rhwp/table_calculation.rs`의 `format_table_number`가 `format!("{value:.digits$}")`로 그대로 찍어 `"-0.00"`이 된다. 고칠 곳은 래퍼의 표시 함수에서 `-0.0`을 `0.0`으로 바꾸는 한 줄(`value + 0.0` 또는 `if value == 0.0 { 0.0 }`)로 보인다. 음수에 0을 곱한 결과(`-0.0`)도 같은 경로로 `-0.00`이 된다.
+
+### 실행해야 확인되는 것
+
+- 창 시험의 병합 격자 편집, 월 단위 날짜 진행(`2024.01.31` → `2024.02.29` → `2024.03.31`), G052의 다른 표 셀 위치 정확 일치는 엔진 결과에 달려 있어 코드 대조로는 판정하지 못했다.
+- A051·G098·G123은 엔진의 부동소수 누적(행 높이·셀 크기 합)에 걸린 비교가 있어 실제 실행에서 1 HWPUNIT 차이가 날 위험이 남는다.
+- 실제 판정은 `cargo test -p jueony-editor-native`(창 시험은 `native-isolated-desktop-tests`·`model-loopback-tests`, `--ignored`)를 돌리는 환경에서 한다.

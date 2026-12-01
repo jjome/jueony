@@ -165,7 +165,8 @@ fn step(
         window.state.preview.borrow().notice());
     check(observed);
     menu(window.hwnd, MenuCommand::Undo);
-    assert_eq!(stamp(window), before, "{tool}: one undo returns to the document before");
+    // Undo restores the content as a new revision of the same document (`restore_history`).
+    assert_eq!(stamp(window), DocumentVersion { revision: before.revision + 2, ..before }, "{tool}: one undo is one more revision");
     assert!(std::fs::read(source.0).unwrap() == source.1, "{tool}: the source file is kept");
 }
 

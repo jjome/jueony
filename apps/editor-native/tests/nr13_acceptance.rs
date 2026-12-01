@@ -218,3 +218,50 @@ fn a028_section_break_reopens_inherits_paper_keeps_the_png_section_and_undoes_in
         println!("{format:?}: A028 split only the plain section, inherited its paper and kept the PNG");
     }
 }
+
+#[test]
+fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section_and_undo_in_both_formats() {
+    let png = png();
+    let text = "본문 조판 ".repeat(400);
+    for format in FORMATS {
+        let mut editor = open();
+        // 두 구역: 긴 본문 | "다음 구역"+PNG. 첫 구역을 두 단으로 바꾼다.
+        let seed = editor.create_document().unwrap();
+        let seed = editor.paste_body(seed, at(0, 0, 0), at(0, 0, 0), &format!("{text}다음 구역")).unwrap().version;
+        let seed = editor.insert_section_break(seed, at(0, 0, text.len())).unwrap().version;
+        let seed = paste_png(&mut editor, seed, at(1, 0, "다음 구역".len()), &png);
+        let (source, baseline) = open_as(&mut editor, seed, format);
+        assert_eq!(editor.section_columns(source, 0), Ok((1, PageLength(0))), "{format:?}");
+        let paper = editor.section_page_setup(source, 0).unwrap();
+        let pages = editor.page_layout(source, 0..1).unwrap().total_pages;
+        let before = editor.page_layout(source, 0..pages).unwrap();
+        let first = &before.pages[0];
+        assert!(first.text.iter().all(|run| run.bounds.x < first.size.width / 2.0), "{format:?}: one column fills the left");
+
+        // 거절: 0단, 1단의 간격, 본문 폭을 넘는 간격, 그림이 있는 구역, 없는 구역.
+        assert_eq!(editor.set_section_columns(source, 0, 0, PageLength(0)), Err(DocumentError::InvalidPageGeometry));
+        assert_eq!(editor.set_section_columns(source, 0, 1, PageLength(1200)), Err(DocumentError::InvalidPageGeometry));
+        assert_eq!(editor.set_section_columns(source, 0, 3, PageLength(32_767)), Err(DocumentError::InvalidPageGeometry));
+        assert_eq!(editor.set_section_columns(source, 1, 2, PageLength(1200)), Err(DocumentError::Unsupported), "{format:?}");
+        assert!(editor.set_section_columns(source, 9, 2, PageLength(1200)).is_err());
+        unchanged(&editor, source, format, &baseline);
+
+        let columns = editor.set_section_columns(source, 0, 2, PageLength(1200)).unwrap();
+        assert_eq!(columns.revision, source.revision + 1, "{format:?}: one edit");
+        let (reopened, saved) = save_and_reopen(&mut editor, columns, format);
+        assert_eq!(editor.section_columns(reopened, 0), Ok((2, PageLength(1200))), "{format:?}");
+        assert_eq!(editor.section_columns(reopened, 1), Ok((1, PageLength(0))), "{format:?}: the neighbor stays one column");
+        assert_eq!(editor.section_page_setup(reopened, 0).unwrap(), paper, "{format:?}");
+        let total = editor.page_layout(reopened, 0..1).unwrap().total_pages;
+        let after = editor.page_layout(reopened, 0..total).unwrap();
+        let page = &after.pages[0];
+        assert!(page.text.iter().any(|run| run.bounds.x > page.size.width / 2.0), "{format:?}: text flows into the second column");
+        assert!(total <= pages, "{format:?}: two columns do not add pages");
+        assert_eq!(after.pages.last().unwrap().text, before.pages.last().unwrap().text, "{format:?}: the neighbor page keeps its layout");
+        assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives and reopens");
+
+        let undone = undo_redo_round_trip(&mut editor, columns, format, &baseline, &saved);
+        assert_eq!(editor.section_columns(undone, 0), Ok((1, PageLength(0))));
+        println!("{format:?}: A040 set two columns only on the plain section, showed the second column and kept the PNG");
+    }
+}

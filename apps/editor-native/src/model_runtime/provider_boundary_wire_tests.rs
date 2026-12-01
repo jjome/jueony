@@ -1,7 +1,7 @@
-//! R09 over real WinHTTP to 127.0.0.1: keys from DPAPI slots reach only their own
+//! R09 and G131 over real WinHTTP to 127.0.0.1: keys from DPAPI slots reach only their own
 //! adapter's header, tool requests stay on the approved route, and refused requests never connect.
 use super::*;
-use crate::model_runtime::model_credentials::CredentialStore;
+use crate::model_runtime::{REPLACE_BODY_TOOL, model_credentials::CredentialStore};
 use zeroize::Zeroizing;
 
 const PROMPT: &str = "합성 경계 요청";
@@ -38,6 +38,30 @@ fn slot_secret(provider: ProviderId) -> String {
     })
 }
 
+fn tool_request(
+    selection: &ModelSelection, port: u16, consent: Option<&NetworkConsent>, key: &ApiKey,
+) -> Result<Vec<u8>, ModelFailure> {
+    let request = GenerationRequest { selection, prompt: PROMPT, consent };
+    let cancellation = Cancellation::default();
+    match selection.provider() {
+        ProviderId::OpenAiResponses => OpenAiResponses::loopback(port).generate_body_tools(request, key, &cancellation, TIMEOUT),
+        ProviderId::AnthropicMessages => AnthropicMessages::loopback(port).generate_body_tools(request, key, &cancellation, TIMEOUT),
+        ProviderId::GeminiGenerateContent => GeminiGenerateContent::loopback(port).generate_body_tools(request, key, &cancellation, TIMEOUT),
+        ProviderId::HyperClovaChatCompletions => HyperClovaChatCompletions::loopback(port).generate_body_tools(request, key, &cancellation, TIMEOUT),
+        ProviderId::OpenAiCompatibleLoopback(_) => unreachable!("the local adapter has no tool route"),
+    }
+}
+
+/// The same provider with another model, for consent that does not cover the selection.
+fn other_model(model: &ModelSelection) -> ModelSelection {
+    match model.provider() {
+        ProviderId::OpenAiResponses => ModelSelection::openai(format!("{}-other", model.name())),
+        ProviderId::AnthropicMessages => ModelSelection::anthropic(format!("{}-other", model.name())),
+        ProviderId::GeminiGenerateContent => ModelSelection::gemini(format!("{}-other", model.name())),
+        ProviderId::HyperClovaChatCompletions => ModelSelection::hyperclova("HCX-007".to_owned()),
+        ProviderId::OpenAiCompatibleLoopback(_) => unreachable!("not compared here"),
+    }.unwrap()
+}
 
 #[test]
 #[ignore = "requires Windows loopback access"]
@@ -146,3 +170,68 @@ fn r09_adapters_refuse_another_providers_selection_and_misplaced_account_tokens(
     assert_released();
 }
 
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn g131_tool_request_uses_the_slot_key_on_the_approved_route_only() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let scratch = tempfile::tempdir().unwrap();
+    let store = CredentialStore::open(scratch.path()).unwrap();
+    let provider = ProviderId::HyperClovaChatCompletions;
+    store.set(provider, &ApiKey::new("synthetic-g131-clova-key".to_owned()).unwrap()).unwrap();
+    let stored = store.get(provider).unwrap().unwrap();
+    let model = ModelSelection::hyperclova("HCX-005".to_owned()).unwrap();
+    assert!(HyperClovaChatCompletions::supports_body_tools(&model));
+    let line = format!("POST {} HTTP/1.1", approved_path(&model));
+    let (port, server) = mock(move |request, mut stream| {
+        assert_eq!(request.line, line);
+        assert_eq!(request.authorization.as_deref(), Some("Bearer synthetic-g131-clova-key"));
+        assert!(request.google_key.is_none() && request.anthropic_key.is_none() && !request.legacy_clova_auth);
+        let tools = request.body["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["function"]["name"], REPLACE_BODY_TOOL);
+        assert_eq!(request.body["toolChoice"]["function"]["name"], REPLACE_BODY_TOOL);
+        let body = json!({"status":{"code":"20000"},"result":{"finishReason":"tool_calls",
+            "message":{"role":"assistant","toolCalls":[{"id":"synthetic-g131","type":"function",
+                "function":{"name":REPLACE_BODY_TOOL,"arguments":{"slot":0,"replacement":"G131 교체"}}}]}}});
+        reply(&mut stream, "200 OK", "", body.to_string().as_bytes()).unwrap();
+    });
+    let consent = NetworkConsent::from_user_approval(&model);
+    let bytes = tool_request(&model, port, Some(&consent), &stored).unwrap();
+    server.join().unwrap();
+    let call = HyperClovaChatCompletions::decode_body_tool_response(&bytes, &Cancellation::default()).unwrap();
+    assert_eq!((call.slot, call.replacement.as_str()), (0, "G131 교체"));
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn g131_tool_requests_never_reach_another_origin_or_an_unapproved_model() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let elsewhere = listener();
+    elsewhere.set_nonblocking(true).unwrap();
+    let elsewhere_port = elsewhere.local_addr().unwrap().port();
+    for model in test_models() {
+        // A redirect is returned as a status. The other origin is never contacted.
+        for (status, code) in [("307 Temporary Redirect", 307), ("308 Permanent Redirect", 308)] {
+            let (port, server) = mock(move |_, mut stream| {
+                let header = format!("Location: http://127.0.0.1:{elsewhere_port}/elsewhere\r\n");
+                reply(&mut stream, status, &header, b"").unwrap();
+            });
+            let consent = NetworkConsent::from_user_approval(&model);
+            assert_eq!(tool_request(&model, port, Some(&consent), &key()).unwrap_err(), ModelFailure::HttpStatus(code));
+            server.join().unwrap();
+        }
+        // Consent for another model, or none, stops the tool request before it connects.
+        let other_consent = NetworkConsent::from_user_approval(&other_model(&model));
+        for consent in [None, Some(&other_consent)] {
+            assert_eq!(tool_request(&model, elsewhere_port, consent, &key()).unwrap_err(), ModelFailure::ConsentRequired);
+        }
+    }
+    for name in ["HCX-007", "HCX-DASH-002"] {
+        let unsupported = ModelSelection::hyperclova(name.to_owned()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&unsupported);
+        assert_eq!(tool_request(&unsupported, elsewhere_port, Some(&consent), &key()).unwrap_err(), ModelFailure::InvalidModel);
+    }
+    assert!(matches!(elsewhere.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    assert_released();
+}

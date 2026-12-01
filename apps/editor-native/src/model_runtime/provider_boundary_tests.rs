@@ -1,8 +1,10 @@
-//! R09 checks that need no network: chat settings, consent, DPAPI provider slots,
+//! R09 and G131 checks that need no network: chat settings, consent, DPAPI provider slots,
 //! the transport's provider check, tool capability, fixed routes and the institution policy.
 //! The loopback half is `provider_boundary_wire_tests.rs` under `model-loopback-tests`.
 use super::{
-    ApiKey, ChatModelApproval, ChatModelSettings, GenerationRequest, ModelFailure, ModelSelection, ProviderId,
+    ApiKey, ChatModelApproval, ChatModelSettings, GenerationRequest, HyperClovaChatCompletions, ModelFailure,
+    ModelSelection, NetworkConsent, ProviderId, REPLACE_BODY_TOOL,
+    institutional_policy::{InstitutionalPolicy, PolicyError, UploadClass, check_configured_request},
     model_credentials::{CredentialError, CredentialStore},
     winhttp::{Endpoint, post_json},
 };
@@ -109,3 +111,58 @@ fn r09_transport_refuses_a_selection_for_another_provider_before_opening_winhttp
     }
 }
 
+#[test]
+fn g131_only_hcx005_is_tool_capable_and_every_route_is_fixed() {
+    for (model, tools) in [("HCX-005", true), ("HCX-007", false), ("HCX-DASH-002", false)] {
+        let chosen = ModelSelection::hyperclova(model.to_owned()).unwrap();
+        assert_eq!(HyperClovaChatCompletions::supports_body_tools(&chosen), tools, "{model}");
+    }
+    for provider in PROVIDERS.into_iter().filter(|provider| *provider != ProviderId::HyperClovaChatCompletions) {
+        assert!(!HyperClovaChatCompletions::supports_body_tools(&selection(provider)));
+    }
+    assert!(ModelSelection::hyperclova("HCX-999".to_owned()).is_err());
+    assert_eq!(REPLACE_BODY_TOOL, "replace_body_text");
+    // A model name cannot name a server, a path or a header.
+    for injected in ["https://other.invalid/x", "model/../tools", "model?tool=x", "model\r\nHost: other.invalid"] {
+        for constructor in [ModelSelection::openai, ModelSelection::anthropic, ModelSelection::gemini, ModelSelection::hyperclova] {
+            assert_eq!(constructor(injected.to_owned()), Err(ModelFailure::InvalidModel));
+        }
+    }
+    for provider in PROVIDERS {
+        assert!(selection(provider).destination().starts_with("https://"));
+    }
+}
+
+#[test]
+fn g131_institution_policy_admits_only_the_reviewed_tool_model_and_route() {
+    let tool_model = ModelSelection::hyperclova("HCX-005".to_owned()).unwrap();
+    let route = tool_model.destination();
+    let policy = InstitutionalPolicy::read(serde_json::json!({"version":1,"rules":[{
+        "provider":"hyper_clova","model":"HCX-005","destination":route,"uploads":["prompt","selected_body"],
+    }]}).to_string().as_bytes()).unwrap();
+    let consent = NetworkConsent::from_user_approval(&tool_model);
+    let uploads = [UploadClass::Prompt, UploadClass::SelectedBody];
+    assert!(policy.authorize(&tool_model, &route, &uploads, "synthetic", Some(&consent)).is_ok());
+
+    let other_model = ModelSelection::hyperclova("HCX-007".to_owned()).unwrap();
+    let other_consent = NetworkConsent::from_user_approval(&other_model);
+    assert_eq!(policy.authorize(&other_model, &other_model.destination(), &uploads, "synthetic", Some(&other_consent)).err(),
+        Some(PolicyError::DestinationDenied));
+    for reviewed in ["http://127.0.0.1:9/v3/chat-completions/HCX-005", "https://clovastudio.stream.ntruss.com/v3/chat-completions/HCX-007"] {
+        assert_eq!(policy.authorize(&tool_model, reviewed, &uploads, "synthetic", Some(&consent)).err(),
+            Some(PolicyError::DestinationDenied));
+    }
+    assert_eq!(policy.authorize(&tool_model, &route, &[UploadClass::ReferenceExcerpt], "synthetic", Some(&consent)).err(),
+        Some(PolicyError::UploadDenied));
+    for approval in [None, Some(&other_consent)] {
+        assert_eq!(policy.authorize(&tool_model, &route, &uploads, "synthetic", approval).err(),
+            Some(PolicyError::ApprovalRequired));
+    }
+    let openai = selection(ProviderId::OpenAiResponses);
+    let openai_consent = NetworkConsent::from_user_approval(&openai);
+    assert_eq!(policy.authorize(&openai, &openai.destination(), &[UploadClass::Prompt], "synthetic", Some(&openai_consent)).err(),
+        Some(PolicyError::DestinationDenied));
+    // Without a configured policy file the ordinary path stays available.
+    let request = GenerationRequest { selection: &tool_model, prompt: "synthetic", consent: Some(&consent) };
+    assert_eq!(check_configured_request(None, &request, true, false), Ok(()));
+}

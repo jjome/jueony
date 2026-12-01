@@ -18,6 +18,7 @@ use jueony_editor_native::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent,
     OPENAI_BOOKMARK_MODEL, OpenAiResponses, StrictTool, StrictToolPort,
 };
+use jueony_editor_native::{TablePageBreak, TablePagination};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -441,5 +442,111 @@ fn n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_
         assert_eq!(preview.apply_agent_month_fill(Some(TAB), target), Err(AgentEditError::StaleRevision), "{format:?}: stale fill");
         assert_eq!(preview.version, changed, "{format:?}");
         assert_eq!(text(&preview, table, 1, 1), "", "{format:?}");
+    }
+}
+
+#[test]
+fn g043_agent_consecutive_title_rows_are_assigned_with_repeat_on_a_copy_and_applied_once_in_both_formats() {
+    check_slot_tool(OpenAiResponses::ASSIGN_TITLES_PROMPT, "set_table_header",
+        |provider, request, key, cancellation, timeout| provider.generate_assign_titles(request, key, cancellation, timeout));
+    let titles = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    let texts = [(0, 0, "제목 하나"), (1, 0, "제목 둘"), (2, 0, "본문"), (3, 0, "본문 둘")];
+    let (author, seed, table) = authored_table((4, 2), PageLength(27_000), &texts, None);
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        let untitled = preview.editor.table_pagination(original, table).unwrap();
+        assert!(untitled != titles, "{format:?}: a new table has no repeated titles");
+
+        // Two title rows that repeat on each page, checked on a copy.
+        click(&mut preview, table, 0, 0);
+        let context = preview.repeat_titles_context(TAB).unwrap_or_else(|error| panic!("{format:?} context: {error}"));
+        let target = preview.capture_agent_assign_titles(context, titles)
+            .unwrap_or_else(|error| panic!("{format:?} title capture: {error}"));
+        assert_eq!(preview.version, original, "{format:?}: the capture keeps the document");
+        let (review, comparison) = preview.propose_agent_repeat_titles(TAB, target)
+            .unwrap_or_else(|error| panic!("{format:?} title review: {error}"));
+        assert!(!review.structure_units().is_empty(), "{format:?}: title structure units");
+        assert!(comparison.after.contains("연속 제목행 2개"), "{format:?}");
+        preview.apply_agent_repeat_titles(TAB, review.approve())
+            .unwrap_or_else(|error| panic!("{format:?} title apply: {error}"));
+        assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
+        assert!(preview.editor.table_pagination(preview.version, table).unwrap() == titles, "{format:?}");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert!(preview.editor.table_pagination(original, table).unwrap() == untitled, "{format:?}");
+
+        // A change after the capture is refused before anything is written.
+        click(&mut preview, table, 0, 0);
+        let context = preview.repeat_titles_context(TAB).unwrap();
+        let target = preview.capture_agent_assign_titles(context, titles).unwrap();
+        let changed = change_document(&mut preview, CellParagraph { table, row: 3, column: 1, paragraph: 0 });
+        assert!(preview.propose_agent_repeat_titles(TAB, target).is_err(), "{format:?}: stale titles");
+        assert_eq!(preview.version, changed, "{format:?}");
+        assert!(preview.editor.table_pagination(changed, table).unwrap() == untitled, "{format:?}");
+    }
+}
+
+/// Adds a 2×2 table with `words` at the empty paragraph `at`. Its rows are 5000 HWPUNIT high,
+/// as in the rectangle merge review test, so the merged cell keeps the rectangle drawn before.
+fn word_table(author: &mut Jueony, version: DocumentVersion, at: Paragraph, words: [&str; 4]) -> (DocumentVersion, TableAddress) {
+    let created = author.insert_table_with_width(version, TextPosition { paragraph: at, byte: 0 }, 2, 2, PageLength(24_000))
+        .unwrap_or_else(|error| panic!("fixture table: {error:?}"));
+    let table = created.table;
+    let texts = [(0, 0, words[0]), (0, 1, words[1]), (1, 0, words[2]), (1, 1, words[3])];
+    let mut version = write_cells(author, created.version, table, &texts);
+    for row in 0..2 {
+        let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+        let (width, _) = author.table_cell_size(version, cell).unwrap();
+        version = author.set_table_cell_size(version, cell, (width, PageLength(5000)))
+            .unwrap_or_else(|error| panic!("fixture row height: {error:?}"));
+    }
+    (version, table)
+}
+
+/// Marks the first cell as the merge start and selects the opposite corner, as the window does.
+fn select_rectangle(preview: &mut Preview, table: TableAddress) {
+    click(preview, table, 0, 0);
+    preview.mark_table_merge_start();
+    click(preview, table, 1, 1);
+}
+
+#[test]
+fn g051_agent_rectangle_merge_is_reviewed_on_a_copy_and_applied_once_in_both_formats() {
+    check_slot_tool(OpenAiResponses::RECTANGLE_MERGE_PROMPT, "merge_table_cells",
+        |provider, request, key, cancellation, timeout| provider.generate_rectangle_merge(request, key, cancellation, timeout));
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let at = TextPosition { paragraph: HOST, byte: 0 };
+    let body = author.paste_body(blank, at, at, "\n후속 본문").unwrap().version;
+    let (seed, table) = word_table(&mut author, body, HOST, ["AA", "AB", "BA", "BB"]);
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = open_saved(&author, seed, format, table);
+        let original = preview.version;
+        select_rectangle(&mut preview, table);
+        let target = preview.capture_agent_rectangle_merge(TAB)
+            .unwrap_or_else(|error| panic!("{format:?} merge capture: {error}"));
+        let (review, comparison) = preview.propose_agent_rectangle_merge(TAB, target)
+            .unwrap_or_else(|error| panic!("{format:?} merge dry run: {error}"));
+        assert!(!review.structure_units().is_empty(), "{format:?}: merge structure units");
+        assert!(comparison.before.ends_with("AA\nAB\nBA\nBB"), "{format:?}: the four paragraphs in row order");
+        assert_eq!(preview.version, original, "{format:?}: the dry run is on a copy");
+        preview.apply_agent_rectangle_merge(TAB, review.approve())
+            .unwrap_or_else(|error| panic!("{format:?} merge apply: {error}"));
+        assert_eq!(preview.version.revision, original.revision + 1, "{format:?}");
+        assert_eq!(merged_origins(&preview, table), [(0, 0)], "{format:?}: one merged cell");
+        assert!(preview.page().unwrap().text.iter().any(|run| run.text == "후속 본문"), "{format:?}: the body stays");
+        preview.restore_history(false);
+        assert_eq!(preview.version, original, "{format:?}: one undo");
+        assert!(merged_origins(&preview, table).is_empty(), "{format:?}");
+
+        // A change after the capture is refused.
+        select_rectangle(&mut preview, table);
+        let target = preview.capture_agent_rectangle_merge(TAB).unwrap();
+        let changed = change_document(&mut preview, CellParagraph { table, row: 1, column: 1, paragraph: 0 });
+        assert_eq!(preview.propose_agent_rectangle_merge(TAB, target).err(), Some(AgentEditError::ChangedContext),
+            "{format:?}: stale merge");
+        assert_eq!(preview.version, changed, "{format:?}");
+        assert!(merged_origins(&preview, table).is_empty(), "{format:?}");
     }
 }

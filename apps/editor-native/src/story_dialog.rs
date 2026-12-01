@@ -724,7 +724,13 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
     });
 }
 
-fn visible_paragraph_endpoints(edit: HWND, start: usize, end: usize, lines: u8) -> Option<(POINT, POINT)> {
+/// The visible points of a paragraph selection's two endpoints, or `None` when either is off the
+/// shown lines. A standard EDIT answers `EM_POSFROMCHAR` with -1 just after its last unit, as the
+/// single-line capture above also allows for; an endpoint at the end of the text is checked
+/// through the last unit, whose line it shares, and given back unmeasured (`Some(None)`).
+fn visible_paragraph_endpoints(
+    edit: HWND, start: usize, end: usize, lines: u8,
+) -> Option<(Option<POINT>, Option<POINT>)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_GETRECT};
     if unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0 != isize::from(lines) {
@@ -732,11 +738,13 @@ fn visible_paragraph_endpoints(edit: HWND, start: usize, end: usize, lines: u8) 
     }
     let mut bounds = RECT::default();
     unsafe { SendMessageW(edit, EM_GETRECT, None, Some(LPARAM((&raw mut bounds) as isize))) };
-    let position = |index| {
-        let value = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(index)), None) }.0;
+    let units = unsafe { GetWindowTextLengthW(edit) } as usize;
+    let position = |index: usize| -> Option<Option<POINT>> {
+        let measured = if index == units && index > 0 { index - 1 } else { index };
+        let value = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(measured)), None) }.0;
         let point = POINT { x: i32::from(value as i16), y: i32::from((value >> 16) as i16) };
         (value != -1 && point.x >= bounds.left && point.x < bounds.right
-            && point.y >= bounds.top && point.y < bounds.bottom).then_some(point)
+            && point.y >= bounds.top && point.y < bounds.bottom).then_some((measured == index).then_some(point))
     };
     Some((position(start)?, position(end)?))
 }
@@ -745,11 +753,12 @@ pub(super) fn paragraph_selection_direction(edit: HWND, start: usize, end: usize
     let (first, last) = visible_paragraph_endpoints(edit, start, end, lines)?;
     let mut caret = POINT::default();
     unsafe { GetCaretPos(&mut caret) }.ok()?;
-    let same = |point: POINT| (point.x, point.y) == (caret.x, caret.y);
+    let same = |point: Option<POINT>| point.map(|point| (point.x, point.y) == (caret.x, caret.y));
     match (same(first), same(last)) {
-        (true, true) if start == end => Some((start, end)),
-        (true, false) => Some((end, start)),
-        (false, true) => Some((start, end)),
+        (Some(true), Some(true)) | (None, None) if start == end => Some((start, end)),
+        (Some(true), Some(false) | None) if start != end => Some((end, start)),
+        // With the end of the text unmeasured, a caret away from the start sits at that end.
+        (Some(false), Some(true) | None) => Some((start, end)),
         _ => None,
     }
 }

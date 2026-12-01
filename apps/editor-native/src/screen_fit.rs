@@ -18,22 +18,24 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GW_CHILD, GW_ENABLEDPOPUP, GW_HWNDNEXT, GW_OWNER,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GW_CHILD, GW_HWNDNEXT, GW_OWNER,
     GWL_STYLE, GetClassNameW, GetClientRect, GetScrollInfo, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsChild, MINMAXINFO, MapDialogRect, PostMessageW, RegisterWindowMessageW,
+    GetWindowThreadProcessId, IsChild, MINMAXINFO, MapDialogRect,
     SB_BOTTOM, SB_HORZ, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
     SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_HSCROLL, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_TIMER, WM_VSCROLL, WS_HSCROLL, WS_THICKFRAME,
     WS_VSCROLL,
 };
-use windows::core::{BOOL, w};
+use windows::core::BOOL;
 
 /// Editor frame at 96 DPI, and the smallest frame that still shows a document.
 const STARTUP_DIP: (i32, i32) = (1050, 820);
 const MINIMUM_DIP: (i32, i32) = (200, 160);
-const WM_ENABLE: u32 = 0x000A;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
+// Sent to a modal dialog's owner whenever the dialog's loop goes idle, with the dialog's handle.
+const WM_ENTERIDLE: u32 = 0x0121;
+const MSGF_DIALOGBOX: usize = 0;
 const SUBCLASS_ID: usize = 0x4E023;
 const FOCUS_TIMER: usize = 0x4E023;
 const FOCUS_INTERVAL_MS: u32 = 120;
@@ -46,7 +48,6 @@ thread_local! {
 }
 
 thread_local! {
-    static FIT_MESSAGE: Cell<u32> = const { Cell::new(0) };
     static ADOPTED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -141,29 +142,13 @@ pub(crate) fn fit_startup_window(window: HWND, dpi: u32) {
     }
 }
 
-fn fit_message() -> Option<u32> {
-    let known = FIT_MESSAGE.get();
-    if known != 0 {
-        return Some(known);
-    }
-    // A registered message cannot collide with a dialog's own WM_APP range.
-    let registered = unsafe { RegisterWindowMessageW(w!("Jueony.OwnedDialogFit")) };
-    FIT_MESSAGE.set(registered);
-    (registered != 0).then_some(registered)
-}
-
-fn request_modal_fit(owner: HWND) {
-    if let Some(message) = fit_message() {
-        let _ = unsafe { PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0)) };
-    }
+/// The dialog that a `WM_ENTERIDLE` names in its parameter.
+fn idle_dialog(parameter: LPARAM) -> HWND {
+    HWND(std::ptr::without_provenance_mut(parameter.0 as usize))
 }
 
 /// Owner window procedure hook. Returns true for a message it fully handled.
 pub(crate) fn route_owner_message(owner: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> bool {
-    if fit_message() == Some(message) {
-        adopt_modal_of(owner);
-        return true;
-    }
     match message {
         WM_GETMINMAXINFO => {
             let Some(info) = (unsafe { (parameter.0 as *mut MINMAXINFO).as_mut() }) else { return false };
@@ -171,9 +156,10 @@ pub(crate) fn route_owner_message(owner: HWND, message: u32, word: WPARAM, param
             info.ptMinTrackSize = minimum_track(area, window_dpi(owner));
             true
         }
-        // A modal dialog disables its owner just before it is shown. Fit it once it is visible.
-        WM_ENABLE if word.0 == 0 => {
-            request_modal_fit(owner);
+        // A modal dialog is still hidden when it disables its owner. Its loop shows it when the queue
+        // first goes empty and then sends this, so the dialog is fitted once it is on screen.
+        WM_ENTERIDLE if word.0 == MSGF_DIALOGBOX => {
+            adopt(idle_dialog(parameter));
             false
         }
         _ => false,
@@ -204,13 +190,6 @@ fn own_dialog(window: HWND) -> bool {
     procedure != 0
         && unsafe { GetModuleHandleExW(FROM_ADDRESS, procedure as *const c_void, &mut module) }.as_bool()
         && unsafe { GetModuleHandleW(None) }.is_ok_and(|own| own.0 == module)
-}
-
-fn adopt_modal_of(owner: HWND) {
-    let Ok(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
-    if popup != owner && unsafe { GetWindow(popup, GW_OWNER) }.ok() == Some(owner) {
-        adopt(popup);
-    }
 }
 
 #[derive(Default)]
@@ -455,13 +434,9 @@ unsafe extern "system" fn fit_proc(
         return result;
     }
     let state = unsafe { &*(data as *const DialogFit) };
-    if fit_message() == Some(message) {
-        // This dialog disabled itself for a nested modal of its own.
-        adopt_modal_of(window);
-        return LRESULT(0);
-    }
     match message {
-        WM_ENABLE if word.0 == 0 => request_modal_fit(window),
+        // A nested modal of this dialog idles with this dialog as its owner.
+        WM_ENTERIDLE if word.0 == MSGF_DIALOGBOX => adopt(idle_dialog(parameter)),
         // A zero parameter marks the dialog's own bars, not a scroll bar control.
         WM_VSCROLL | WM_HSCROLL if parameter.0 == 0 => {
             if let Ok(mut slot) = state.viewport.try_borrow_mut() && let Some(viewport) = slot.as_mut() {
@@ -577,7 +552,7 @@ mod tests {
 mod desktop_tests {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, SetActiveWindow, SetFocus};
-    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDCANCEL, KillTimer, SendMessageW, WM_CLOSE};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetDlgItem, IDCANCEL, KillTimer, SendMessageW, WM_CLOSE};
 
     const AREA: RECT = RECT { left: 20, top: 20, right: 260, bottom: 170 };
 

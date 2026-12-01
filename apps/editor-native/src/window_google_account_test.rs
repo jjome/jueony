@@ -28,8 +28,8 @@ use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
-        GetWindowThreadProcessId, IDNO, IsWindow, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_CLOSE,
-        WM_COMMAND,
+        GetWindowThreadProcessId, IDNO, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        ShowWindow, WM_CLOSE, WM_COMMAND, WM_QUIT,
     },
 };
 use windows::core::BOOL;
@@ -465,6 +465,10 @@ fn run() {
     // 7. Restart: a new window uses the stored connection without connecting again.
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None) };
     assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+    // Closing the window posts WM_QUIT (WM_DESTROY of a window that is not being dropped). Left in
+    // the queue, it would end the next message box's modal loop before the driver answers it.
+    let mut quit = MSG::default();
+    assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
     drop(window);
     let window = open_window(&profile);
     let (hwnd, state) = (window.hwnd, &window.state);

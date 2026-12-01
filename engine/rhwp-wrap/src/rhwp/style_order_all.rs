@@ -656,6 +656,30 @@ mod tests {
         assert_eq!(saved.inner.check_style_reference_resources(), Err(EditDocumentError::UnsupportedContent));
     }
 
+    /// The master page seal of the engine patch `g038-hwp-master` is absent from a
+    /// document without master pages, such as a new document with a table saved as
+    /// HWPX and converted to HWP (the input of `native_cell_subdivision`). For such
+    /// a document the HWP writer takes exactly its earlier path.
+    #[test]
+    fn g038_master_page_seal_is_absent_without_master_pages() {
+        use crate::{new_document, open_document, BodyParagraph, DocumentEdit, NewDocument, TextPosition};
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 }, rows: 2, columns: 2,
+        }).unwrap();
+        let hwpx = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let hwp = open_document(&hwpx.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        for (format, document) in [(DocumentFormat::Hwpx, &hwpx), (DocumentFormat::Hwp, &hwp)] {
+            let mut section = document.inner.core.document().sections[0].clone();
+            for definition in section_definitions_mut(&mut section) {
+                assert!(definition.master_pages.is_empty(), "{format:?}");
+                assert_eq!(definition.raw_master_pages_start(), None, "{format:?}");
+                assert_eq!(definition.raw_master_pages_seal, None, "{format:?}");
+                assert_eq!(definition.stale_raw_master_pages_start(), None, "{format:?}");
+            }
+        }
+    }
+
     /// A master page read from an HWP file is a raw list in its section definition.
     /// With the engine patch `g038-hwp-master` the renumbered reference reaches the
     /// file, a second move works on the rewritten list, and moving back gives the

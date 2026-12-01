@@ -171,13 +171,15 @@ impl Preview {
             }
             frames.push(*bounds);
         }
-        // The address must project back to the selected caret, inside its own painted cell.
+        // The address must project back to the selected caret, whose top-left lies in its own painted
+        // cell, as the depth-one cell view requires. A line taller than a fixed row may run past the
+        // cell's bottom edge, so the caret's height is not bound to the frame.
         let projected = resolver.caret(&focus.path, focus.location).ok_or_else(|| refuse("no projected caret"))?;
         let leaf = frames[frames.len() - 1];
         let near = |left: f64, right: f64| (left - right).abs() <= PAINT_SLACK;
         if projected.page_index != caret.page_index || !near(projected.x, caret.x) || !near(projected.y, caret.y)
             || caret.x < leaf.x - PAINT_SLACK || caret.x > leaf.x + leaf.width + PAINT_SLACK
-            || caret.y < leaf.y - PAINT_SLACK || caret.y + caret.height > leaf.y + leaf.height + PAINT_SLACK
+            || caret.y < leaf.y - PAINT_SLACK || caret.y > leaf.y + leaf.height + PAINT_SLACK
         {
             return Err(refuse(&format!(
                 "projected caret ({}, {}) against selected ({}, {}, height {}) in cell ({}, {}, {}, {})",

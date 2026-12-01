@@ -96,8 +96,10 @@ fn n010_fixed_value_line_and_rectangle_copies_are_single_edits_in_both_formats()
 fn n010_fixed_value_copy_beside_a_merged_title_refuses_the_title_in_both_formats() {
     let mut editor = open();
     let texts = [(0, 0, "일정표"), (1, 0, "가"), (2, 0, "나")];
-    for input in fixture(&mut editor, &texts, true) {
-        let original = editor.open_document(&input).unwrap();
+    // The fixture is a new table whose rows were resized, so it keeps the extra display height
+    // of a new table. The rectangle fill reads it through its drawn rows.
+    for (format, input) in FORMATS.into_iter().zip(fixture(&mut editor, &texts, true)) {
+        let original = editor.open_document(&input).unwrap_or_else(|error| panic!("{format:?} open input: {error:?}"));
         let table = editor.tables(original, HOST).unwrap()[0];
         let before = encodings(&editor, original);
         // The merged title can be neither the seed of a rectangle nor the destination of a line.
@@ -110,7 +112,7 @@ fn n010_fixed_value_copy_beside_a_merged_title_refuses_the_title_in_both_formats
         }
         let receipt = editor.edit_table_values(original, TableValueEdit::FillCopies {
             first: cell(table, 1, 0), through: (2, 2),
-        }).unwrap();
+        }).unwrap_or_else(|error| panic!("{format:?} copy rectangle under the title: {error:?}"));
         assert_eq!(receipt.outcome, TableValueOutcome::CopiesFilled(4));
         let filled = [(1, 0, "가"), (1, 1, "가"), (1, 2, "가"), (2, 0, "나"), (2, 1, "나"), (2, 2, "나")];
         for bytes in encodings(&editor, receipt.version) {

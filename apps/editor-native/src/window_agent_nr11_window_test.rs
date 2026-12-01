@@ -27,6 +27,12 @@ fn a016_agent_window_clears_background_and_border_in_both_formats() {
     });
 }
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn a017_agent_window_proposes_a_whole_tab_list_in_both_formats() {
+    on_test_desktop("A017AgentWindow", |desktop| exercise_paragraph(desktop, &[ParagraphCase::TabList]));
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ParagraphCase {
     ClearBackground,

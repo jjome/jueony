@@ -121,13 +121,17 @@ fn run(hwnd: HWND, command: MenuCommand, profile: &Path, steps: &[Step]) {
 
 /// An institution profile whose single definition is exported from a stored style of `format`.
 fn author_profile(scratch: &Path, format: DocumentFormat, ext: &str) -> serde_json::Value {
+    // Each call writes into its own folder: the export refuses an existing package (TargetExists),
+    // and a test may author the same format twice, for a profile and for its replacement. The
+    // folder is declared first so the author closes its files before the folder is removed.
+    let own = tempfile::tempdir_in(scratch).unwrap();
     let mut author = jueony_editor_native::open();
     let blank = author.create_document().unwrap();
     let (styled, style) = author.create_paragraph_style(blank, 0, "기관 제목").unwrap();
-    let seed = scratch.join(format!("seed.{ext}"));
+    let seed = own.path().join(format!("seed.{ext}"));
     std::fs::write(&seed, author.encode_document(styled, format).unwrap()).unwrap();
     let seeded = author.open_file(seed).unwrap();
-    let package = scratch.join(format!("package-{ext}.json"));
+    let package = own.path().join(format!("package-{ext}.json"));
     author.export_portable_paragraph_styles(seeded, style, &package).unwrap();
     let package: serde_json::Value = serde_json::from_slice(&std::fs::read(package).unwrap()).unwrap();
     serde_json::json!({

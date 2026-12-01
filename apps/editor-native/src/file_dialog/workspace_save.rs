@@ -226,6 +226,8 @@ mod tests {
             super::super::modal_test::WORKSPACE_FIRST_SAVE_REQUEST.set(Some((target.clone(), true)));
             assert!(save_first_workspace_document(owner, format, Some(&profile), |_| panic!("cancel must not write"))
                 .unwrap().is_none());
+            // A failed hook check also reads as a cancel; it must not pass as one.
+            assert_eq!(super::super::modal_test::take_hook_failure(), None);
             let bytes = editor.encode_document(blank, format).unwrap();
             super::super::modal_test::WORKSPACE_FIRST_SAVE_REQUEST.set(Some((target.clone(), false)));
             let saved = save_first_workspace_document(owner, format, Some(&profile), |path| {
@@ -233,6 +235,7 @@ mod tests {
                 fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap().write_all(&bytes).unwrap();
                 path
             }).unwrap().unwrap();
+            assert_eq!(super::super::modal_test::take_hook_failure(), None);
             assert_eq!(fs::canonicalize(saved).unwrap(), fs::canonicalize(&target).unwrap());
             assert_eq!(fs::read(&target).unwrap(), bytes);
             editor.open_document(&bytes).unwrap();

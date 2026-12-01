@@ -4409,6 +4409,16 @@ pub(super) fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     state & MF_GRAYED.0 == 0
 }
 
+/// Fails the test with a check that failed inside a modal file dialog hook. Such a hook runs under
+/// the window procedure, where a panic would abort the test binary, so it records the failure and
+/// reads as a cancelled dialog instead (`file_dialog::modal_test::HOOK_FAILURE`). A test that went
+/// on and failed because of that cancel has the hook's message in its output already.
+pub(crate) fn fail_on_modal_hook_failure() {
+    if let Some(failure) = crate::file_dialog::modal_test::take_hook_failure() {
+        panic!("modal test hook failed: {failure}");
+    }
+}
+
 pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
@@ -4421,7 +4431,11 @@ pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
         // Read and write desktop objects and allow test windows and menus.
         let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        (desktop.0.addr(), unsafe { GetCurrentThreadId() }, std::panic::catch_unwind(|| exercise(desktop.0.addr())))
+        (desktop.0.addr(), unsafe { GetCurrentThreadId() }, std::panic::catch_unwind(|| {
+            crate::file_dialog::modal_test::take_hook_failure();
+            exercise(desktop.0.addr());
+            fail_on_modal_hook_failure();
+        }))
     }).join().unwrap();
     let desktop = HANDLE(address as *mut c_void);
     let close = unsafe { CloseDesktop(desktop) }.ok();

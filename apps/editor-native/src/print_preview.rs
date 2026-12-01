@@ -1212,6 +1212,7 @@ mod tests {
             send_command(dialog, SAVE_COPY);
             driver.phase.set(phase);
             if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some()
+                || crate::file_dialog::modal_test::take_hook_failure().is_some()
                 || path.exists() || state.export.borrow().is_some()
                 || state.stock.get() != OutputSheet::LetterLandscape
                 || state.margin.get() != OutputMargin::HalfInch
@@ -1227,7 +1228,9 @@ mod tests {
             driver.phase.set(u8::MAX);
             send_command(dialog, SAVE_COPY);
             driver.phase.set(phase);
-            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some() || state.export.borrow().is_none() {
+            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some() || state.export.borrow().is_none()
+                || crate::file_dialog::modal_test::take_hook_failure().is_some()
+            {
                 return Err("accepted PDF copy did not start an export");
             }
             driver.saved_copy.replace(Some(scratch));

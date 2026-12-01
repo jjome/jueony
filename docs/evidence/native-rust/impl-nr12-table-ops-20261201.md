@@ -408,3 +408,25 @@ nr20-accounts 교차 검토(`impl-nr20-accounts-20261201.md` 249행)가 찾은 �
 | N009 | 편집기 `tests/native_stored_formula_refresh.rs::n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero` | 빈 열의 저장 SUM 필드가 `0.00`·`0`으로 저장되고 두 형식 재열기에서 유지, 값이 -0.1·-0.2·0.3이 된 뒤 저장 SUM 갱신이 `6.30 → 0.00`, 적용·저장·재열기에서 필드 명령의 마지막 결과도 `0.00`. |
 
 빌드·시험은 돌리지 않았다.
+
+## 교차 검토 2: nr16-shell의 12-02 커밋 (통합 8d35ffcbf 병합 뒤)
+
+`claude/nr16-shell-2224b3`는 지금 통합 머리를 가리키므로, 통합에 들어온 nr16-shell 병합(`fbf62e81e`, `343fdc18d`, `b5c53beee`)의 두 번째 부모 범위로 그 세션이 12-02 0시 뒤에 만든 커밋을 골랐다. 코드 커밋 일곱 개를 읽었고(나머지 `fed9eac0c`, `bb93fda7c`, `b2939a539`는 기록), 빌드·시험은 돌리지 않았다.
+
+| 커밋 | 시험·수정 | 판정 |
+|---|---|---|
+| `48030ea2d` | `g053_agent_window_page_border_declines_approves_and_undoes_in_both_formats`, 공용 `run`·`propose` | 컴파일·통과 예상. 메뉴 1694·디스패치·`SECTION_PAGE_BORDER_PROMPT`·`set_section_page_border`가 맞고, 대화상자 제목 `AI 1구역 쪽 테두리 범위`와 입력 `1, 3, 1, 2`가 `parse_policy`의 순서(표시, 양쪽, 홀수, 짝수)와 맞는다. 감시(`ModalWatchdog`), 일반 함수 클로저, 모달 전에 놓는 미리보기 빌림, 되돌리기 뒤 버전 대신 내용 비교와 `HistoryUnavailable` 확인 모두 맞다. |
+| `73cc99626` | `g054_agent_window_gradient_declines_approves_and_undoes_in_both_formats` | 컴파일·통과 예상. `AI 1구역 두 색 그러데이션`, `0, #12AB34, #3490E5, 90`, 검토 글자의 대문자 색 표기. |
+| `57cccb057` | `g056_agent_window_section_range_paper_declines_approves_and_undoes_in_both_formats` | 컴파일·통과 예상. 두 대화상자(`AI 용지 적용 구역 범위` → `AI 1–2 구역 용지 설정`)와 용지 대화상자 조작(562에 200, `apply_landscape_in_test`)이 이미 통과하는 구역 용지 창 시험과 같다. `apply_landscape_in_test`가 응답 타이머를 끄지만 용지가 마지막 응답이라 문제없다. |
+| `965315ebd` | `g057_agent_window_master_position_declines_approves_and_undoes_in_both_formats` | 컴파일·통과 예상. 메뉴 1697, `AI 1구역 바탕쪽 위치`, `2600`. 바탕쪽 문구가 오른쪽으로 옮겨 그려진다는 단정은 기본 위치가 2600보다 작다는 전제에 기대며, 코드 대조로는 확인하지 못했다. |
+| `5f821c4c9` | `nr13_acceptance.rs`의 `undo_redo_round_trip`이 다시 실행 뒤 한 번 더 되돌린 현재 판을 돌려줌 | 맞는 수정. 되돌리기는 새 리비전이 되고, 다시 실행하면 앞 판은 지난 판이 된다. |
+| `12c16ffb0` | A027 빈 구역 삭제를 그림 없는 문서로 하고, 그림이 있으면 거절됨을 따로 확인, PNG는 삭제·재열기 뒤 붙여 넣어 확인 | 컴파일·통과 예상(변수 가림과 버전 흐름 맞음). 아래 제품 의심 참고. 시험 이름의 `keeps_the_previous_png`는 이제 삭제 뒤 붙인 PNG를 뜻한다. |
+| `b84c8b60a` | `nr13_acceptance.rs`에 `#![cfg(windows)]` | 맞는 수정. 내부 속성은 `//!` 문서 주석보다 앞에 와도 된다. |
+
+공용 `propose`는 루프백 서버를 메뉴보다 먼저 띄우지만, 11차에서 공유 서버의 연결 대기를 60초로 늘렸으므로(`d45bebf59`) 메뉴 안 사본 검사로 연결 창을 놓치지 않는다. 승인한 적용 메시지를 두 번 보내는 것은 의도이고, 두 번째는 이미 처리한 검토 번호라 아무것도 하지 않는다.
+
+고친 시험은 없다.
+
+### 제품 의심 (제품 코드는 바꾸지 않음)
+
+- **A027 빈 구역 삭제가 문서의 어느 구역에든 그림이 있으면 거절된다.** `12c16ffb0`이 원래 기대(앞 구역의 PNG는 삭제를 막지 않는다)를 거절 기대로 바꿨다. 근거는 엔진의 빈 구역 삭제 계획(`get_empty_section_removal_plan_native`)이 모든 구역의 조판 부호를 보고 `supported: false`를 돌려준다는 것이다. 래퍼 `empty_section_token`은 그 계획을 그대로 따른다. 빈 구역과 이웃 구역 정의만 보면 되는 삭제에서 다른 구역의 그림까지 거절하는 것은 A027이 처음 약속한 범위보다 좁다. 계획의 그림 검사를 삭제 구역과 맞닿은 구역으로 좁힐 수 있는지는 엔진 쪽 확인이 필요하다.

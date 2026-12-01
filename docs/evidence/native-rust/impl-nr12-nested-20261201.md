@@ -459,3 +459,21 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - HWP 중첩 분할 간격 보존 확장: 위 판정대로 프로브 결과를 기다린다.
 - 2쪽 이후에 있는 표를 쓰는 여러 쪽 시료.
 - 한글 2024 비교: 외부 환경 필요.
+
+## 시험 실패 수정 2: 편집기 기본 기능 12건 (통합 `cb8644793`)
+
+빌드·시험은 실행하지 않았다. 시작 전에 통합 브랜치를 합쳤다(`4be9eee13`). 원인은 코드·이력 판독으로 정했다.
+
+| 커밋 | 대상 | 원인 | 수정 |
+| --- | --- | --- | --- |
+| `f1309372b` | `deep_nested_target::…n006_deep_word_replacement_changes_only_the_selected_level_in_both_formats` | 시험 가정 오류. 이모지는 별도 런으로 그려지는데(캡션 끝 편집 코드도 "Nested 🍎proof"를 세 런으로 다룸) 시험이 "중첩 셀🙂" 한 런을 요구했다. | 쪽 글자를 그린 순서로 이어 붙여 포함 여부를 본다. |
+| `437bedcfb` | `nested_caption_lifecycle` AI 추가·삭제 시험들, `n006_caption_difference_requires_every_other_run_and_cell` | 구현 결함. 호스트는 2026-11-29(`ecded29da`)부터 캡션 추가·삭제를 쓰기 가능한 연결 원본 파일에서만 허용한다(`files.get(..).ok_or(StaleVersion)`). AI 사전 증명(`prepare_agent_nested_caption_lifecycle`)과 단위 시험이 바이트로 연 사본에 편집했다. `StaleVersion`이 `StaleRevision`으로 바뀌어 보고됐다. | 사전 증명을 임시 폴더의 파일 사본(`open_file`)에서 한다. 단위 시험과 창 배선 시험의 삭제용 씨앗도 파일로 연다. |
+| `112e6d25a` | 2단계 시료를 쓰는 깊은 캡션 시험(수동 대상·AI 수명·문구 바꾸기) | 시료 결함(추정, 실행 확인 전). 아래쪽 캡션 추가는 소유 표 셀 상자가 조금이라도 바뀌면 거절한다(`before.fixed != after.fixed`). 1단계 표 행이 3000이라, 사본(여백 포함 약 2850)을 넣고 남는 높이가 약 150뿐이다. 캡션(줄과 간격 약 1900)이 들어가면 행이 자라 거절된다. | 1단계 표 행 6000(표 12000), 바깥 행 16000으로 늘렸다. |
+| `0634f252d` | `n004_agent_field_tail_in_a_vertical_primary_keeps_the_field_in_both_formats` | 시험이 계약 밖 범위를 골랐다. 엔진은 "가😀기존나다"에서 필드 뒤 첫 글자 "나"를 보호하고 "다"만 꼬리로 허용한다(`field_edit_bounds`, 래퍼 시험 `n004_replaces_only_equal_length_plain_field_tail`). | "다"→"마"로 바꾸고, "기존"·"나다" 거절을 고정했다. 길이 변경 거절은 "다라"로 본다. |
+| `8802f367a` | `n004_agent_vertical_primary_across_a_page_break_in_both_formats` | 시료 구성 오류. 새 표는 한 쪽 본문 안에 다 들어가야 만들 수 있다(`TableCreationError::WouldChangeLayout`). 60행 표는 만들 수 없다. | 3×2 표를 만들어 첫 열 두 행을 병합하고 셀 단위 쪽 나눔을 둔다. 저장한 HWPX에서 행 높이를 40000씩(병합 80000) 올린다. 주 셀 문단은 위 정렬로 1쪽에 둔다. 마지막 확인 셀은 (3행 2열) "끝"이다. |
+| `6d9691acd` | `agent_split_primary::a032_simple_cell_local_review_round_trip` | 잠재 회귀. 내 병합 원본 변경(`c94d03903`)과는 무관하다. 그 변경은 `ReplacePrimaryTarget::propose`만 고쳤고, 이 시험은 `SimpleCellTextTarget`을 쓴다. 시험 후반(2026-11-26, `5d8908381`)이 새 편집기를 열고도 앞의 `capture` 클로저를 다시 썼다. 그 클로저는 첫 편집기의 버전을 잡고 있다. 2026-11-27 `9711cdf4c`부터 문서 ID가 편집기 사이에서 겹치지 않으므로, 새 편집기에서 `DocumentNotFound`→`StaleDocument`가 된다. | 새 편집기의 버전으로 `capture`를 다시 묶었다. |
+
+**통합 담당 확인 사항**
+
+- 깊은 캡션 시험 세 건의 원인(시료 높이)은 코드 판독 추정이다. 다시 실패하면 패닉 문구(형식·오류)를 전해 주기 바란다. 엔진의 깊은 경로(z 220·221 패치) 문제와 구분하겠다.
+- 창 배선 시험 `window_agent_nested_caption_lifecycle_wire_test.rs`도 같은 파일 원본 조건으로 고쳤다(데스크톱 기능 시험이라 이번 실행 범위 밖).

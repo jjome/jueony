@@ -69,6 +69,10 @@ const CELL_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::Copy, w!("복사\tCtrl+C"))),
     Some((MenuCommand::Paste, w!("붙여넣기\tCtrl+V"))),
     None,
+    Some((MenuCommand::ParagraphLeft, w!("왼쪽 정렬\tCtrl+Shift+L"))),
+    Some((MenuCommand::ParagraphCenter, w!("가운데 정렬\tCtrl+Shift+C"))),
+    Some((MenuCommand::ParagraphRight, w!("오른쪽 정렬"))),
+    None,
     Some((MenuCommand::TableCellSize, w!("표·셀 크기…"))),
     Some((MenuCommand::TableCellPadding, w!("셀 안 여백…"))),
     Some((MenuCommand::TableOuterMargin, w!("표 바깥 여백…"))),
@@ -206,6 +210,7 @@ impl WindowState {
             body_text: !table_cell && !object_selected,
             body_selection: preview.has_ctrl_t_body_selection(),
             table_cell,
+            cell_caret: preview.cell_has_focus(),
             cell_block: preview.direct_cell_block_for_size_shortcut(),
             object_selected,
         }
@@ -529,6 +534,18 @@ impl WindowState {
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
+        }
+        if preview.cell_has_focus() {
+            // 셀 캐럿의 정렬은 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(N021).
+            let target = preview.editable_cell_margin_target().is_some();
+            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
+                if !target {
+                    command.set_available(popup.0, false);
+                }
+            }
+            for command in [MenuCommand::ParagraphJustify, MenuCommand::ParagraphDistribute, MenuCommand::ParagraphSplit] {
+                command.set_available(popup.0, false);
+            }
         }
         for (command, available) in self.hangul_edit_item_states(Some(&*preview)) {
             if !available {

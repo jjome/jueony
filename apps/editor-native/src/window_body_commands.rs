@@ -33,14 +33,16 @@ impl WindowState {
     }
 
     pub(super) fn align_body_paragraph(&self, hwnd: HWND, alignment: ParagraphAlignment) {
-        if self.cell_view_active() {
+        // 글자를 받는 셀 캐럿은 셀 문단을 정렬한다. 캐럿 없는 셀 보기·셀 블록은 받지 않는다.
+        let cell_caret = self.cell_has_focus();
+        if self.cell_view_active() && !cell_caret {
             return;
         }
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 문단을 정렬하세요.");
         }
         self.cancel_text_drag(hwnd);
-        if self.cell_has_focus() {
+        if cell_caret {
             return self.apply_cell_alignment_shortcut(hwnd, alignment);
         }
         self.run_edit_key(hwnd, |preview| preview.align_body_paragraph(alignment));

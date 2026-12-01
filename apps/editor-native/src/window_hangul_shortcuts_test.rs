@@ -289,6 +289,21 @@ fn n021_alignment_keys_align_the_focused_cell_paragraph_in_both_formats() {
             let version = || state.preview.borrow().document_version();
             let start = version();
 
+            // N019: 같은 셀 상태에서 빠른 메뉴와 도구 상자는 셀에서 되는 정렬만 켠다.
+            let sender = WPARAM(hwnd.0 as usize);
+            assert!(state.quick_context_menu(hwnd, sender, LPARAM(-1)), "{ext}");
+            let quick = quick_states_in_test();
+            let enabled = |command| quick.iter().find(|(item, _)| *item == command).map(|(_, enabled)| *enabled);
+            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
+                assert_eq!(enabled(command), Some(true), "{ext}: {command:?} in the cell quick menu");
+            }
+            assert_eq!(enabled(MenuCommand::ParagraphJustify), None, "{ext}: the cell quick menu has no justify item");
+            assert_eq!(
+                state.command_states(&[MenuCommand::ParagraphCenter, MenuCommand::ParagraphJustify]),
+                Some(vec![true, false]), "{ext}: toolbar buttons follow the same cell state",
+            );
+            assert_eq!(version(), start, "{ext}: reading the states changes nothing");
+
             // 가운데 정렬은 셀 편집 한 번이다. 이미 가운데면 바꾸지 않는다.
             let center = u64::from(initial != ParagraphAlignment::Center);
             press(&window, VK_C.0, (true, false, true));
@@ -302,18 +317,22 @@ fn n021_alignment_keys_align_the_focused_cell_paragraph_in_both_formats() {
             press(&window, VK_T.0, (true, false, true));
             assert_eq!(version(), left, "{ext}: distributed alignment is refused in a cell");
             assert!(state.preview.borrow().cell_has_focus(), "{ext}: the caret stays in the cell");
+            // 빠른 메뉴로 고른 오른쪽 정렬도 같은 처리기로 한 번 적용한다.
+            choose_quick_item_in_test(MenuCommand::ParagraphRight);
+            assert!(state.quick_context_menu(hwnd, sender, LPARAM(-1)), "{ext}");
+            assert_eq!(version().revision, left.revision + 1, "{ext}: quick menu right alignment");
 
             save(&window);
             let (reader, saved) = reopen(&path);
-            assert_eq!(reader.cell_alignment(saved, cell), Ok(ParagraphAlignment::Left), "{ext}");
+            assert_eq!(reader.cell_alignment(saved, cell), Ok(ParagraphAlignment::Right), "{ext}");
             assert_eq!(reader.cell_alignment(saved, neighbor), Ok(neighbor_initial), "{ext}: the neighbor keeps its alignment");
             assert_eq!(reader.cell_paragraph(saved, cell), Ok(CELL_TEXT), "{ext}");
 
             unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             save(&window);
             let (reader, undone) = reopen(&path);
-            assert_eq!(reader.cell_alignment(undone, cell), Ok(ParagraphAlignment::Center), "{ext}: one Undo per key");
-            println!("{ext}: Ctrl+Shift+C/L aligned the focused cell paragraph once each and Ctrl+Shift+T was refused");
+            assert_eq!(reader.cell_alignment(undone, cell), Ok(ParagraphAlignment::Left), "{ext}: one Undo per edit");
+            println!("{ext}: Ctrl+Shift+C/L and the quick menu aligned the focused cell paragraph once each; Ctrl+Shift+T was refused");
         }
     });
 }

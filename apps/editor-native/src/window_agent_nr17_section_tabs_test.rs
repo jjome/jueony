@@ -172,3 +172,100 @@ fn g068_agent_window_section_tabs_failed_render_keeps_the_page_then_applies_and_
         clear_model_fixture();
     });
 }
+
+/// Two sections, the first with an unresolved tab, as the G069 storage test uses.
+const UNRESOLVED_TAB: &[u8] = include_bytes!("../tests/fixtures/section-default-tabs.hwpx");
+
+/// Checks each section's saved default tab (`tabStopVal` in HWPUNIT, `tabStop` twice that) and
+/// that no unresolved tab keeps a line cache. Returns how many unresolved tabs were found.
+fn hwpx_tabs(bytes: &[u8], expected: &[u32]) -> usize {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut unresolved = 0;
+    for (index, spacing) in expected.iter().enumerate() {
+        let mut xml = String::new();
+        archive.by_name(&format!("Contents/section{index}.xml")).unwrap().read_to_string(&mut xml).unwrap();
+        let section = roxmltree::Document::parse(&xml).unwrap();
+        let definition = section.descendants().find(|node| node.has_tag_name("secPr")).unwrap();
+        assert_eq!(definition.attribute("tabStopVal").unwrap().parse::<u32>().unwrap(), *spacing);
+        assert_eq!(definition.attribute("tabStop").unwrap().parse::<u32>().unwrap(), 2 * spacing);
+        assert_eq!(definition.attribute("tabStopUnit"), Some("HWPUNIT"));
+        for tab in section.descendants().filter(|node| node.has_tag_name("tab")
+            && node.attribute("width") == Some("0") && node.attribute("leader") == Some("0")
+            && node.attribute("type") == Some("1"))
+        {
+            let paragraph = tab.ancestors().find(|node| node.has_tag_name("p")).unwrap();
+            assert!(!paragraph.descendants().any(|node| node.has_tag_name("linesegarray")));
+            unresolved += 1;
+        }
+    }
+    unresolved
+}
+
+/// G069: an approved section tab change is saved to the bound file with the corrected tab
+/// values, reopens with them, and one Undo saves and reopens with the old values again.
+#[test]
+fn g069_agent_window_section_tabs_save_corrected_tab_values_and_undo_in_both_formats() {
+    window_tabs_test::on_worker_desktop(
+        "g069_agent_window_section_tabs_save_corrected_tab_values_and_undo_in_both_formats", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let (state, owner) = (&window.state, window.hwnd);
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(
+            owner, || "G069 agent section tab window steps".to_owned(),
+        );
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        model_fixture(state, scratch.path());
+        for (format, ext) in FORMATS {
+            let bytes = {
+                let mut seed = jueony_editor_native::open();
+                let fixture = seed.open_document(UNRESOLVED_TAB).unwrap();
+                seed.encode_document(fixture, format).unwrap()
+            };
+            let path = scratch.path().join(format!("g069.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            let neighbor = {
+                let mut reader = jueony_editor_native::open();
+                let opened = reader.open_file(path.clone()).unwrap();
+                reader.section_default_tab_spacing(opened, 1).unwrap()
+            };
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            let (before, section, spacing) = state.preview.borrow().current_section_tabs().unwrap();
+            assert_eq!(section, 0);
+            assert_ne!(spacing, GOAL);
+
+            // Declined once, then approved once and saved to the bound file.
+            assert!(propose(state, owner, spacing, false).is_none());
+            assert_eq!(state.preview.borrow().current_section_tabs(), Ok((before, 0, spacing)));
+            let queued = propose(state, owner, spacing, true).unwrap();
+            unsafe { DispatchMessageW(&queued); }
+            let (applied, _, current) = state.preview.borrow().current_section_tabs().unwrap();
+            assert_eq!((applied.revision, current), (before.revision + 1, GOAL), "{ext}");
+            state.preview.borrow_mut().save_file().unwrap();
+            let saved = std::fs::read(&path).unwrap();
+            if format == DocumentFormat::Hwpx {
+                assert!(hwpx_tabs(&saved, &[GOAL.0, neighbor.0]) > 0, "the fixture keeps its unresolved tab");
+            }
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(path.clone()).unwrap();
+            assert_eq!(reader.section_default_tab_spacing(reopened, 0), Ok(GOAL), "{ext}");
+            assert_eq!(reader.section_default_tab_spacing(reopened, 1), Ok(neighbor), "{ext}");
+            drop(reader);
+
+            // One Undo returns to the old spacing, which saves and reopens as well.
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().current_section_tabs().unwrap().2, spacing, "{ext}");
+            state.preview.borrow_mut().save_file().unwrap();
+            let restored = std::fs::read(&path).unwrap();
+            if format == DocumentFormat::Hwpx {
+                hwpx_tabs(&restored, &[spacing.0, neighbor.0]);
+            }
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(path.clone()).unwrap();
+            assert_eq!(reader.section_default_tab_spacing(reopened, 0), Ok(spacing), "{ext}");
+        }
+        clear_model_fixture();
+    });
+}

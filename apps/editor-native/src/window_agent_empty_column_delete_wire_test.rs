@@ -107,6 +107,8 @@ fn run_empty_column_delete_menu(reverse: bool) {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
+        let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(
+            owner, || "A038 empty column delete menu: consent, review and apply steps".to_owned());
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOW); }
         let scratch = tempfile::tempdir().unwrap();

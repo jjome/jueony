@@ -351,8 +351,9 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     let original = preview.version;
     assert_eq!(original, receipt.version);
 
-    // The refresh is captured from the formula cell and checked on a copy.
-    click(&mut preview, table, 0, 1);
+    // The refresh is captured from the cell right of the stored formula, as the menu asks (a click
+    // on the formula cell selects its field, not a cell caret), and checked on a copy.
+    click(&mut preview, table, 0, 2);
     let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound())
         .unwrap_or_else(|error| panic!("refresh capture: {error}"));
     assert!(!review.structure_units().is_empty(), "refresh structure units");
@@ -368,7 +369,7 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     let original = preview.version;
 
     // The model proposes a new expression and number format for the same stored formula.
-    click(&mut preview, table, 0, 1);
+    click(&mut preview, table, 0, 2);
     let review = preview.capture_agent_stored_formula_edit(Some(TAB), RepeatedRowWorkspace::unbound())
         .unwrap_or_else(|error| panic!("edit capture: {error}"));
     let prompt = review.edit_prompt().unwrap().to_owned();
@@ -394,7 +395,7 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     assert_eq!(parts(&preview), expect("=SUM(A1:A2)", "%.2f", "6.00"));
 
     // A change after the capture refuses the approval and keeps the document.
-    click(&mut preview, table, 0, 1);
+    click(&mut preview, table, 0, 2);
     let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound()).unwrap();
     let changed = change_document(&mut preview, CellParagraph { row: 2, column: 1, ..formula });
     assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Err(AgentEditError::ChangedContext), "stale refresh");

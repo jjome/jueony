@@ -3,6 +3,12 @@ use crate::{BodyObjectAddress, Paragraph, DocumentError, DocumentFormat, Documen
 use std::fmt;
 use std::path::Path;
 
+/// The record schema a draft is stored with when it records its verified original and that
+/// original's identity, as every draft of a saved document does. Tests that read a stored header
+/// compare against this rather than a number.
+#[doc(hidden)]
+pub const SCOPED_DRAFT_SCHEMA: u16 = crate::recovery_store::SCOPE_SCHEMA;
+
 pub struct DraftRecovery {
     store: RecoveryStore,
 }

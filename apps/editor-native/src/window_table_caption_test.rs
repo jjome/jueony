@@ -6016,7 +6016,8 @@ fn draft_text_box_crash_writer() {
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
             .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
+        // A draft of a saved document records its verified origin and the original's identity.
+        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
         std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
         loop { std::thread::park(); }
     });
@@ -6323,7 +6324,8 @@ fn assert_recovery_rejects_swapped_owner(
     let entry = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
     let original = std::fs::read(&entry).unwrap();
-    assert_eq!(&original[8..10], &5_u16.to_le_bytes());
+    // The text box selection still follows the payload; the origin and identity come after it.
+    assert_eq!(&original[8..10], &jueony_editor_native::SCOPED_DRAFT_SCHEMA.to_le_bytes());
     let payload_length = u64::from_le_bytes(original[52..60].try_into().unwrap()) as usize;
     let selection_offset = 60 + 32 + payload_length;
     let mut swapped = original.clone();

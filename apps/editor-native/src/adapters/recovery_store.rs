@@ -26,7 +26,7 @@ const CAPTURED_PAGE_SCHEMA: u16 = 4;
 const ORIGIN_SCHEMA: u16 = 5;
 const ORIGIN_LENGTH: usize = 32;
 // Schema 6 adds the identity of the original file, so a protected conversion can find its plain drafts.
-const SCOPE_SCHEMA: u16 = 6;
+pub(crate) const SCOPE_SCHEMA: u16 = 6;
 const SCOPE_LENGTH: usize = 32;
 const CAPTURED_PAGE_LENGTH: usize = 4;
 const HAS_TEXT_BOX: u8 = 1;

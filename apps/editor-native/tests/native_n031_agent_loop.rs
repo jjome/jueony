@@ -1044,12 +1044,6 @@ fn n031_agent_story_run_lists_only_its_approved_story_paragraph() {
     assert_eq!(context.characters_read(), 0);
 }
 
-/// The observation of the payload a model turn received.
-fn observation(payload: &str) -> serde_json::Value {
-    let (_, data) = payload.rsplit_once("\n\n").unwrap();
-    serde_json::from_str::<serde_json::Value>(data).unwrap()["observation"].clone()
-}
-
 #[test]
 fn n029_agent_batch_commit_reports_each_structure_and_keeps_one_undo_in_both_formats() {
     for format in FORMATS {
@@ -1070,7 +1064,7 @@ fn n029_agent_batch_commit_reports_each_structure_and_keeps_one_undo_in_both_for
         assert_eq!((end, reviews.get(), model.unused()), (RunEnd::Completed, 2, 0));
 
         let payloads = model.payloads.borrow();
-        assert_eq!(observation(&payloads[3]), json!({
+        assert_eq!(turn_data(&payloads[3])["observation"], json!({
             "kind": "applied", "verified": true, "characters_before": 5, "characters_after": 6,
             "structures": [
                 { "slot": 0, "paragraph": FIRST, "changed": true, "verified": true },
@@ -1078,7 +1072,7 @@ fn n029_agent_batch_commit_reports_each_structure_and_keeps_one_undo_in_both_for
             ],
         }));
         assert!(!payloads[3].contains(REPLACEMENT), "the result names structures, not text");
-        assert!(payloads[..3].iter().all(|payload| observation(payload).get("structures").is_none()));
+        assert!(payloads[..3].iter().all(|payload| turn_data(payload)["observation"].get("structures").is_none()));
 
         let applied = run.committed_all()[0].applied;
         assert_eq!(fixture.editor.paragraph(applied, FIRST), Ok(BODY.replace(TARGET, REPLACEMENT).as_str()));
@@ -1104,7 +1098,7 @@ fn n029_agent_declined_batch_reports_no_structures_and_changes_nothing_in_both_f
         assert_eq!((end, model.unused()), (RunEnd::EditDeclined, 0));
         assert_eq!(run.record().unwrap().edit, RunEdit::Declined);
         assert!(run.committed_all().is_empty());
-        assert!(model.payloads.borrow().iter().all(|payload| observation(payload).get("structures").is_none()));
+        assert!(model.payloads.borrow().iter().all(|payload| turn_data(payload)["observation"].get("structures").is_none()));
         assert_unchanged(&mut fixture);
     }
 }

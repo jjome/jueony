@@ -581,6 +581,25 @@ G068의 그리기 실패는 시험 전용 스레드 지역 값 `preview::FAIL_NE
 cargo test --manifest-path apps/editor-native/Cargo.toml --features "native-isolated-desktop-tests model-loopback-tests" --bin jueony-editor-native -- g068_agent_window_ g069_agent_window_ g070_agent_window_
 ```
 
+## 교차 검토 (nr18-state 시험, 통합 `0d1c87e2d` 기준)
+
+통합 `0d1c87e2d`를 합친 뒤, nr18-state 세션이 12-01 20시 이후 쓴 시험을 현재 제품 코드·시료와 대조했다. 빌드·시험은 실행하지 않았다. 확인한 것: 없는 메서드·서명, 잘못된 오류 갈래, 시료가 주장한 배치를 담을 수 있는지, 서로 다른 편집기 사이의 `DocumentVersion` 비교, 변수를 잡는 Win32 데스크톱 클로저, 공용 감시 누락, 기능 조건, 자식 프로세스 필터.
+
+| 묶음 | 시험 | 판정 |
+| --- | --- | --- |
+| R06·G006 (`workspaces/store_state_tests.rs`, 라이브러리) | `r06_another_process_updates_one_workspace_without_overwriting_the_others`, `r06_damaged_snapshot_is_refused_and_the_store_recovers_once_the_file_is_restored`, `g006_chats_are_kept_per_workspace_and_reopen_in_a_new_process`, `g006_a_stale_chat_rename_is_refused_and_lands_after_refresh_without_losing_messages` | 통과 예상. `StaleState`·`CorruptSnapshot`·`UnsupportedSchema`·`ThreadNotInWorkspace`가 실제 반환 갈래와 같다. 자식 프로세스의 `--exact` 경로가 모듈 위치와 맞는다 |
+| G116 (`view_preferences_representative_fonts_g116_tests.rs`, 라이브러리) | `g116_representative_fonts_reopen_in_a_new_process_and_stay_out_of_document_stores`, `g116_damaged_representative_fonts_are_set_aside_for_a_new_choice_and_a_newer_schema_is_kept` | 통과 예상. 문서 저장소는 읽기·쓰기·옮기기 모두 `InvalidEntry`다. 손상 파일은 한 번 옮기고 같은 손상은 같은 경로를 돌려준다. 새 판은 그대로 둔다 |
+| A021 (`document_menu.rs`, `window_agent_story_creation_test.rs`) | `a021_agent_creation_menu_items_are_installed_beside_the_local_review`, `a021_agent_published_menu_proposes_reviews_and_applies_one_undoable_creation_both_formats`, `a021_agent_window_menu_declines_then_approves_and_undoes_one_creation_both_formats` | 통과 예상. 메뉴 ID·문구·순서(1865, 1866, 1669)가 표와 같다. 창 시험은 일반 함수, 공용 감시, `model-loopback-tests` 조건을 갖췄다. 열기는 더러운 탭에도 묻지 않으므로 반복 열기가 멈추지 않는다 |
+| G035 (`window_agent_g035_restore_test.rs`) | `g035_agent_pending_apply_is_refused_after_a_restored_draft_replaces_the_tab`, `g035_agent_applied_edit_returns_from_its_draft_unsaved_and_without_history` | 통과 예상. 다른 편집기에서 만든 초안은 바이트로만 넘기고 버전은 같은 미리 보기 안에서만 비교한다. `recovery_snapshot`이 dirty를 기록한다. 창을 닫기 전에 사본으로 저장한다 |
+| 각주 (래퍼·라이브러리·Win32) | `g099_root_footnote_continued_on_the_next_page_in_both_formats`, `g099_text_box_footnote_is_read_with_its_text_box_in_both_formats`, `g099_two_footnotes_in_one_cell_paragraph_are_read_in_order_in_both_formats`, `g099_next_cell_footnote_steps_through_one_cell_and_wraps`, `g099_text_box_footnote_selection_is_kept_per_text_box_and_restored_only_for_the_same_note`, `g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats`(+ 탐침), `g099_text_box_and_continued_footnotes_restore_after_restart_in_both_formats`(+ 탐침), Ctrl+G,N 연속키 시험 | 통과 예상. 시험 원본은 19·20차(`f45c110a3`, `5be63f476`)에서 그대로 통과했고 그 뒤 바뀌지 않았다. 두 재시작 시험은 `#[ignore]`라 22차에서는 돌지 않는다 |
+| R14 (`window_legacy_model_keys.rs`) | `r14_legacy_model_keys_menu_previews_cancels_and_imports_without_replacing`(운전자 수정 `edc096f22`) | 통과 예상. 운전자는 제목·클래스·스레드가 같은 상자를 보이기 전에도 찾아 답한다. 기다림의 상한은 공용 감시가 맡는다. 남은 가져오기는 모두 미리 보기에 응답한 뒤의 경로다 |
+
+고친 것(시험만, 커밋마다 한 건):
+- `a666091ee`: `g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats`의 창에 공용 감시를 붙였다. 각주 선택 운전자에 기한이 없어, 답하지 않은 대화상자가 시험을 실패시키지 않고 멈추게 할 수 있었다.
+- `778ee1b61`: `g099_text_box_and_continued_footnotes_restore_after_restart_in_both_formats`의 창에 같은 이유로 공용 감시를 붙였다.
+
+제품 결함 의심: 없음.
+
 ## 못 끝낸 것
 
 R04:

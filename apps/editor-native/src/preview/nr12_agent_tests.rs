@@ -351,8 +351,8 @@ fn n009_agent_stored_formula_refresh_and_edit_are_reviewed_on_a_copy_and_applied
     let original = preview.version;
     assert_eq!(original, receipt.version);
 
-    // The refresh is captured from the cell right of the stored formula, as the menu asks (a click
-    // on the formula cell selects its field, not a cell caret), and checked on a copy.
+    // The refresh is captured from the cell right of the stored formula, which names the formula on
+    // its left; selecting the formula cell itself is n009_agent_stored_formula_cell_selected_directly_….
     click(&mut preview, table, 0, 2);
     let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound())
         .unwrap_or_else(|error| panic!("refresh capture: {error}"));
@@ -638,5 +638,90 @@ fn g052_agent_merge_keeps_another_table_with_words_of_the_same_length_in_both_fo
         assert_eq!(preview.version, replaced.version, "{format:?}");
         assert_eq!(text(&preview, other, 0, 0), "하하", "{format:?}");
         assert!(merged_origins(&preview, table).is_empty(), "{format:?}: nothing merged");
+    }
+}
+
+/// A stored SUM in B1 over A1:A2 saved after A2 changed from 4 to 40, so its stored 6.00 is out
+/// of date, opened from a file in `format`.
+fn stale_stored_sum(format: DocumentFormat) -> (Preview, tempfile::TempDir, TableAddress) {
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let inserted = author.insert_table(blank, TextPosition { paragraph: HOST, byte: 0 }, 3, 3).unwrap();
+    let table = (0..3).find_map(|index| {
+        author.tables(inserted, Paragraph { section: 0, index }).ok()?.first().copied()
+    }).unwrap();
+    let mut version = write_cells(&mut author, inserted, table, &[(0, 0, "2"), (1, 0, "4"), (2, 2, "이웃")]);
+    version = author.fill_table_formulas(version, jueony_editor_native::TableFormulaFill {
+        first: CellParagraph { table, row: 0, column: 1, paragraph: 0 }, through: (0, 1), template: "=SUM(A1:A2)",
+        precision: jueony_editor_native::TablePrecision::TwoDecimals, group_thousands: false,
+    }).unwrap();
+    version = author.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 }, bytes: 0..1 },
+        replacement: "40",
+    }).unwrap().version;
+    open_saved(&author, version, format, table)
+}
+
+/// N009: the stored formula cell itself, clicked, is the selection the Agent refresh and edit
+/// start from; its field takes no caret. HWPX refreshes and edits once each and undoes once,
+/// another click drops the selection and refuses an earlier capture, and the HWP table, which
+/// has no verified copy shape, is refused unchanged.
+#[test]
+fn n009_agent_stored_formula_cell_selected_directly_refreshes_and_edits_once() {
+    for format in FORMATS {
+        let (mut preview, _scratch, table) = stale_stored_sum(format);
+        let formula = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        let value = |preview: &Preview| preview.editor.stored_formula_parts(preview.version, formula)
+            .map(|(expression, number_format, value)| format!("{expression} {number_format} {value}"));
+        assert_eq!(value(&preview).as_deref(), Some("=SUM(A1:A2) %.2f 6.00"), "{format:?}");
+
+        click(&mut preview, table, 0, 1);
+        assert_eq!(preview.selected_stored_formula_cell(), Some(formula), "{format:?}: the cell is selected");
+        assert!(preview.cell_focus.is_none(), "{format:?}: no caret in the field");
+        let original = preview.version;
+        if format == DocumentFormat::Hwp {
+            assert_eq!(preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound()).err(),
+                Some(AgentEditError::ProtectedRange), "HWP");
+            assert!(preview.capture_agent_stored_formula_edit(Some(TAB), RepeatedRowWorkspace::unbound()).is_err(), "HWP");
+            assert_eq!(preview.version, original, "HWP");
+            continue;
+        }
+
+        let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound())
+            .unwrap_or_else(|error| panic!("refresh capture from the formula cell: {error}"));
+        assert!(!review.structure_units().is_empty(), "refresh structure units");
+        assert_eq!(preview.version, original, "the dry run is on a copy");
+        assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "refresh");
+        assert_eq!(preview.version.revision, original.revision + 1);
+        assert_eq!(value(&preview).as_deref(), Some("=SUM(A1:A2) %.2f 42.00"));
+        preview.restore_history(false);
+        assert_eq!(value(&preview).as_deref(), Some("=SUM(A1:A2) %.2f 6.00"), "one undo");
+
+        click(&mut preview, table, 0, 1);
+        let review = preview.capture_agent_stored_formula_edit(Some(TAB), RepeatedRowWorkspace::unbound())
+            .unwrap_or_else(|error| panic!("edit capture from the formula cell: {error}"));
+        let prompt = review.edit_prompt().unwrap().to_owned();
+        let (proposal, calls) = strict_request(r#"{"slot":0,"expression":"=AVERAGE(A1:A2)","format":"%.1f"}"#, &prompt,
+            |provider, request, key, cancellation, timeout| provider.generate_stored_formula_edit(request, key, cancellation, timeout));
+        assert_eq!(calls, [("edit_stored_table_formula".to_owned(), prompt.clone())]);
+        let (expression, number_format) = proposal.unwrap();
+        let review = preview.bind_agent_formula_proposal(review.with_model_proposal(expression, number_format))
+            .unwrap_or_else(|error| panic!("bind the proposal: {error}"));
+        let before = preview.version;
+        assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Ok(true), "edit");
+        assert_eq!(preview.version.revision, before.revision + 1);
+        assert_eq!(value(&preview).as_deref(), Some("=AVERAGE(A1:A2) %.1f 21.0"));
+        preview.restore_history(false);
+        assert_eq!(value(&preview).as_deref(), Some("=SUM(A1:A2) %.2f 6.00"), "one undo");
+
+        // Selecting another cell drops the formula cell, so the earlier capture is refused.
+        click(&mut preview, table, 0, 1);
+        let review = preview.capture_agent_stored_sum(Some(TAB), RepeatedRowWorkspace::unbound()).unwrap();
+        click(&mut preview, table, 2, 2);
+        assert!(preview.selected_stored_formula_cell().is_none());
+        let unchanged = preview.version;
+        assert_eq!(preview.apply_agent_stored_sum(Some(TAB), review), Err(AgentEditError::ChangedContext));
+        assert_eq!(preview.version, unchanged);
+        assert_eq!(value(&preview).as_deref(), Some("=SUM(A1:A2) %.2f 6.00"));
     }
 }

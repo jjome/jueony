@@ -558,3 +558,76 @@ fn exercise_g052() {
     }
     FIXTURE.take();
 }
+
+/// A stored SUM in B1 over A1:A2 saved after A2 changed from 4 to 40, so its stored 6.00 is out of date.
+fn stale_sum_seed() -> (Jueony, DocumentVersion, TableAddress) {
+    let mut author = jueony_editor_native::open();
+    let blank = author.create_document().unwrap();
+    let inserted = author.insert_table(blank, TextPosition { paragraph: HOST, byte: 0 }, 3, 3).unwrap();
+    let table = (0..3).find_map(|index| {
+        author.tables(inserted, Paragraph { section: 0, index }).ok()?.first().copied()
+    }).unwrap();
+    let mut seed = write_cells(&mut author, inserted, table, &[(0, 0, "2"), (1, 0, "4"), (2, 2, "이웃")]);
+    seed = author.fill_table_formulas(seed, TableFormulaFill {
+        first: CellParagraph { table, row: 0, column: 1, paragraph: 0 }, through: (0, 1), template: "=SUM(A1:A2)",
+        precision: TablePrecision::TwoDecimals, group_thousands: false,
+    }).unwrap();
+    seed = author.replace_cell_text(ReplaceCellText {
+        version: seed, range: CellTextRange { paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 }, bytes: 0..1 },
+        replacement: "40",
+    }).unwrap().version;
+    (author, seed, table)
+}
+
+#[test]
+fn n009_agent_window_stored_formula_cell_selected_directly_in_hwpx_and_refused_in_hwp() {
+    window_tabs_test::on_worker_desktop(
+        "n009_agent_window_stored_formula_cell_selected_directly_in_hwpx_and_refused_in_hwp", exercise_n009_formula_cell,
+    );
+}
+
+/// N009: clicking the stored formula cell itself selects it (its field takes no caret), and the
+/// AI stored sum and formula edit menus start from that selection.
+fn exercise_n009_formula_cell() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "N009 formula cell window steps".to_owned());
+    let policy = connect_loopback(&window, scratch.path());
+    let (author, seed, table) = stale_sum_seed();
+    let formula = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    let (owner, state) = (window.hwnd, &window.state);
+    for (format, ext) in FORMATS {
+        let path = scratch.path().join(format!("n009-formula-cell.{ext}"));
+        let original = open_tab(&window, &author, seed, format, &path);
+        let source = (path.as_path(), original.as_slice());
+        let select = || window_tabs_test::click_table_cell(&window, 0, 1, false);
+        select();
+        assert_eq!(state.preview.borrow().selected_stored_formula_cell(), Some(formula), "{ext}: the formula cell is selected");
+        if format == DocumentFormat::Hwp {
+            // This HWP table has no verified copy shape: refused before anything is sent.
+            let before = stamp(&window);
+            menu(owner, MenuCommand::ModelStoredSum);
+            assert!(!state.model_session.has_request(), "{ext}");
+            assert_eq!(state.preview.borrow().notice(),
+                Some("지원되는 HWP·HWPX 표에서 갱신할 저장 합계 셀이나 그 바로 오른쪽 셀을 선택하세요."), "{ext}");
+            assert_eq!(stamp(&window), before, "{ext}");
+            assert!(std::fs::read(&path).unwrap() == original, "{ext}");
+            continue;
+        }
+        step(&window, &policy, source, "refresh_stored_sum", OpenAiResponses::STORED_SUM_PROMPT, json!({"slot":0}),
+            select, || menu(owner, MenuCommand::ModelStoredSum), |observed| {
+                let [_, before, after] = observed.expect("the refresh review");
+                assert!(before.contains("6.00") && after.contains("42.00"), "{before} → {after}");
+                assert_eq!(cell_words(&window, table, 0, 1), "42.00", "{ext}: refreshed");
+            });
+        step(&window, &policy, source, "edit_stored_table_formula", OpenAiResponses::STORED_FORMULA_EDIT_PROMPT,
+            json!({"slot":0,"expression":"=AVERAGE(A1:A2)","format":"%.1f"}),
+            select, || menu(owner, MenuCommand::ModelStoredFormulaEdit), |observed| {
+                let [_, _, after] = observed.expect("the formula edit review");
+                assert!(after.contains("=AVERAGE(A1:A2)") && after.contains("21.0"), "{after}");
+                assert_eq!(cell_words(&window, table, 0, 1), "21.0", "{ext}: the new formula and format");
+            });
+        assert_eq!(cell_words(&window, table, 0, 1), "6.00", "{ext}: both undone");
+    }
+    FIXTURE.take();
+}

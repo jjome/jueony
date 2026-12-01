@@ -1025,17 +1025,14 @@ impl ModelJob {
     fn spawn_request(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
-        match selection.provider() {
-            ProviderId::OpenAiResponses => Self::spawn_with(OpenAiResponses::new(), selection, prompt, consent, key, references),
-            ProviderId::AnthropicMessages => Self::spawn_with(AnthropicMessages::new(), selection, prompt, consent, key, references),
-            ProviderId::GeminiGenerateContent => Self::spawn_with(GeminiGenerateContent::new(), selection, prompt, consent, key, references),
-            ProviderId::HyperClovaChatCompletions => {
-                Self::spawn_with(HyperClovaChatCompletions::new(), selection, prompt, consent, key, references)
-            }
+        // G083: the port router picks the provider's official text port; the job builds no adapter.
+        let port = match selection.provider() {
             ProviderId::OpenAiCompatibleLoopback(_) => {
-                Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel))
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
             }
-        }
+            provider => ports::provider_text(provider)?,
+        };
+        Self::spawn_with(port, selection, prompt, consent, key, references)
     }
 
     pub(crate) fn spawn_with(
@@ -1681,6 +1678,63 @@ mod tests {
         let outcome = shaped.generate_shaped(request, &key(), &Cancellation::default(), REQUEST_TIMEOUT, TextShape::LayoutObservation)
             .unwrap();
         assert_eq!((outcome.selection, outcome.text.as_str()), (model, "합성 초안"));
+    }
+
+    #[test]
+    fn g083_general_questions_run_over_an_injected_text_port() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// Answers as the approved model, or as `answer_as` when set, and counts its calls.
+        struct SyntheticText { calls: Arc<AtomicUsize>, answer_as: Option<ModelSelection> }
+        impl ProviderPort for SyntheticText {
+            fn generate(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, timeout: Duration,
+            ) -> Result<GenerationOutcome, ModelFailure> {
+                assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+                assert_eq!((request.prompt, timeout), ("합성 일반 질문", REQUEST_TIMEOUT));
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let selection = self.answer_as.clone().unwrap_or_else(|| request.selection.clone());
+                Ok(GenerationOutcome { selection, text: "합성 답변".into() })
+            }
+        }
+
+        let key = || Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+        for model in [
+            ModelSelection::openai("synthetic-model".into()).unwrap(),
+            ModelSelection::anthropic("synthetic-model".into()).unwrap(),
+            ModelSelection::gemini("synthetic-model".into()).unwrap(),
+            ModelSelection::hyperclova("synthetic-model".into()).unwrap(),
+        ] {
+            // The router has an official text port for every hosted provider.
+            assert!(ports::provider_text(model.provider()).is_ok(), "{:?}", model.provider());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let port: ports::TextPort = Arc::new(SyntheticText { calls: Arc::clone(&calls), answer_as: None });
+            let job = ModelJob::spawn_with(
+                port, model.clone(), "합성 일반 질문".into(), NetworkConsent::from_user_approval(&model), key(), None,
+            ).unwrap();
+            let ModelOutput::Text(outcome) = job.finish().unwrap().unwrap() else { panic!("expected a text answer") };
+            assert_eq!((outcome.selection, outcome.text.as_str(), calls.load(Ordering::Relaxed)), (model.clone(), "합성 답변", 1));
+
+            // Consent for another model never reaches the port.
+            let other = ModelSelection::openai("other-model".into()).unwrap();
+            let port: ports::TextPort = Arc::new(SyntheticText { calls: Arc::clone(&calls), answer_as: None });
+            let job = ModelJob::spawn_with(
+                port, model.clone(), "합성 일반 질문".into(), NetworkConsent::from_user_approval(&other), key(), None,
+            ).unwrap();
+            assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+            // An answer that names another model is refused.
+            let port: ports::TextPort = Arc::new(SyntheticText { calls: Arc::clone(&calls), answer_as: Some(other) });
+            let job = ModelJob::spawn_with(
+                port, model.clone(), "합성 일반 질문".into(), NetworkConsent::from_user_approval(&model), key(), None,
+            ).unwrap();
+            assert!(matches!(job.finish().unwrap(), Err(ModelFailure::InvalidResponse)));
+        }
+
+        // The local model has no hosted text port; it runs through its own path.
+        let local = ProviderId::OpenAiCompatibleLoopback(std::num::NonZeroU16::new(11434).unwrap());
+        assert!(ports::provider_text(local).is_err());
     }
 
     #[test]

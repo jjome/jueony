@@ -64,6 +64,17 @@ pub(crate) fn body_tools(provider: ProviderId) -> io::Result<BodyToolsPort> {
     })
 }
 
+/// Plain text over the official adapter of any hosted provider (general questions, with or
+/// without approved reference data). Unlike `openai_text`, the isolated tests' loopback is not
+/// swapped in here, so the bytes sent are those the adapters always sent. The local model runs
+/// through `ModelJob::spawn_local_text` instead.
+pub(crate) fn provider_text(provider: ProviderId) -> io::Result<TextPort> {
+    match provider {
+        ProviderId::OpenAiResponses => Ok(Arc::new(OpenAiResponses::new()) as TextPort),
+        provider => hosted_text(provider),
+    }
+}
+
 /// Plain text over the hosted providers other than OpenAI (agent loop turns). OpenAI text goes
 /// through `openai_text`, and the local model through its own loopback port.
 pub(crate) fn hosted_text(provider: ProviderId) -> io::Result<TextPort> {

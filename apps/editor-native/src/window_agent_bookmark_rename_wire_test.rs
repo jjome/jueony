@@ -68,11 +68,11 @@ fn native_openai_bookmark_rename_release_menu() {
                         }
                         "other-provider" => {
                             state.last_provider.set(ProviderId::GeminiGenerateContent);
-                            "점 책갈피 제안에는 OpenAI 모델을 선택하세요.".into()
+                            "점 책갈피 이름 변경 제안에는 OpenAI 모델을 선택하세요.".into()
                         }
                         _ => {
                             state.model_preferences.borrow_mut()[0].model = "unsupported-model".into();
-                            "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.".into()
+                            "점 책갈피 이름 변경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.".into()
                         }
                     };
                     menu(owner, MenuCommand::ModelBookmarkRename);

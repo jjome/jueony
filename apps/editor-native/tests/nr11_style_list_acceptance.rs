@@ -5,8 +5,8 @@
 //! external check.
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, ParagraphNumbering, ReplaceText, TextPosition,
-    TextRange, open,
+    BasicNumbering, BasicNumberingPattern, DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph,
+    ParagraphNumbering, ReplaceText, TextPosition, TextRange, open,
 };
 
 const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
@@ -144,5 +144,61 @@ fn a011_section_outline_level_applies_and_clears_after_reopen_and_undoes_once_in
         assert_eq!(editor.encode_document(undone, format).unwrap(), before, "{format:?}: one Undo removes the level");
         let redone = editor.redo(undone).unwrap();
         assert_eq!(editor.encode_document(redone, format).unwrap(), applied_bytes, "{format:?} Redo");
+    }
+}
+
+/// A012: a new basic numbering definition created and applied in one edit. Invalid plans and a
+/// numbered paragraph are refused unchanged, the definition and its start survive a reopen, and
+/// one Undo removes both.
+#[test]
+fn a012_basic_numbering_creation_reopens_undoes_once_and_refuses_invalid_plans_in_both_formats() {
+    let missing = Paragraph { index: 9, ..BODY };
+    let plan = BasicNumbering { pattern: BasicNumberingPattern::Parenthesized, level: 0, start: 23 };
+    for format in FORMATS {
+        let mut editor = open();
+        let text = written(&mut editor, "한🙂글");
+        let opened = reopen(&mut editor, text, format);
+        let count = editor.paragraph_numbering_definition_count(opened).unwrap();
+        let style = editor.paragraph_style(opened, BODY).unwrap();
+        let before = editor.encode_document(opened, format).unwrap();
+
+        assert_eq!(editor.create_basic_numbering(opened, BODY, BasicNumbering { start: 0, ..plan }),
+            Err(DocumentError::InvalidRange), "{format:?}: numbering starts at 1");
+        assert_eq!(editor.create_basic_numbering(opened, BODY, BasicNumbering { level: 7, ..plan }),
+            Err(DocumentError::InvalidRange), "{format:?}: seven levels");
+        assert_eq!(editor.create_basic_numbering(opened, missing, plan), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.encode_document(opened, format).unwrap(), before, "{format:?}");
+        assert_eq!(editor.paragraph_numbering_definition_count(opened), Ok(count), "{format:?}");
+
+        let (created, id) = editor.create_basic_numbering(opened, BODY, plan).unwrap();
+        assert_eq!(id, count + 1, "{format:?}: the definition is appended");
+        assert_eq!(editor.create_basic_numbering(opened, BODY, plan), Err(DocumentError::StaleVersion), "{format:?}");
+        assert_eq!(editor.create_basic_numbering(created, BODY, plan), Err(DocumentError::Unsupported),
+            "{format:?}: a numbered paragraph gets no second definition");
+        let numbered = Some(ParagraphNumbering { definition_id: id, level: 0 });
+        assert_eq!(editor.paragraph_numbering(created, BODY), Ok(numbered), "{format:?}");
+        let created_bytes = editor.encode_document(created, format).unwrap();
+
+        let reopened = reopen(&mut editor, created, format);
+        assert_eq!(editor.paragraph_numbering(reopened, BODY), Ok(numbered), "{format:?} reopened");
+        assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(count + 1), "{format:?} reopened");
+        assert_eq!(editor.paragraph_style(reopened, BODY), Ok(style), "{format:?} reopened");
+        assert_eq!(editor.paragraph(reopened, BODY), Ok("한🙂글"), "{format:?} reopened");
+
+        let undone = editor.undo(created).unwrap();
+        assert_eq!(editor.paragraph_numbering(undone, BODY), Ok(None), "{format:?} Undo");
+        assert_eq!(editor.paragraph_numbering_definition_count(undone), Ok(count), "{format:?}: Undo removes the definition");
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before, "{format:?}: one Undo");
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), created_bytes, "{format:?} Redo");
+
+        // Another pattern at a deeper level takes the identifier the undone definition left.
+        let undone = editor.undo(redone).unwrap();
+        let deeper = BasicNumbering { pattern: BasicNumberingPattern::ClosingParenthesis, level: 2, start: 5 };
+        let (nested, nested_id) = editor.create_basic_numbering(undone, BODY, deeper).unwrap();
+        assert_eq!(nested_id, count + 1, "{format:?}");
+        let reopened = reopen(&mut editor, nested, format);
+        assert_eq!(editor.paragraph_numbering(reopened, BODY),
+            Ok(Some(ParagraphNumbering { definition_id: nested_id, level: 2 })), "{format:?} deeper level reopened");
     }
 }

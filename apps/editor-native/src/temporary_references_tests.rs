@@ -195,6 +195,7 @@ fn g009_folderless_hwp_hwpx_txt_and_md_attachments_cite_the_exact_excerpt() {
         let found = references.find(&mut fixture.store, &[id], query).unwrap().citations;
         let [citation] = found.as_slice() else { panic!("{name}: {} citations", found.len()) };
         assert_eq!(references.read_citation(&mut fixture.store, citation).unwrap(), (name, query));
+        assert_eq!(references.read_original_location(&mut fixture.store, citation).unwrap(), format!("{query} · 보일러 교체"));
         assert_eq!(citation.location(),
             crate::DocumentSourceLocation::Body(crate::Paragraph { section: 0, index: paragraph }), "{name}");
         assert_eq!(citation.bytes(), 0..query.len(), "{name}");
@@ -225,6 +226,7 @@ fn g009_folderless_attachment_refuses_a_changed_file_and_its_old_citation() {
         g009_file(&directory, name, "승강기 점검 주기 3개월");
         assert!(matches!(references.find(&mut fixture.store, &[id], "6개월"), Err(TemporaryReferenceError::SourceChanged)), "{name}");
         assert!(matches!(references.read_citation(&mut fixture.store, &citation), Err(TemporaryReferenceError::SourceChanged)), "{name}");
+        assert!(matches!(references.read_original_location(&mut fixture.store, &citation), Err(TemporaryReferenceError::SourceChanged)), "{name}");
         assert!(matches!(references.consume_approval(&mut fixture.store, &fixture.model, approval),
             Err(TemporaryReferenceError::SourceChanged)), "{name}");
 
@@ -275,6 +277,7 @@ fn g009_folderless_hwp_and_hwpx_cite_the_table_cell_of_a_whole_number() {
         assert_eq!(citation.location(), DocumentSourceLocation::Cell(cell(1, 1)), "{name}");
         assert_eq!(citation.bytes(), start..start + number.len(), "{name}");
         assert_eq!(references.read_citation(&mut fixture.store, citation).unwrap(), (name, number));
+        assert_eq!(references.read_original_location(&mut fixture.store, citation).unwrap(), total, "{name}");
     }
 }
 

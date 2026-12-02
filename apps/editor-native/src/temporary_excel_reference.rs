@@ -260,6 +260,14 @@ impl ExcelReference {
         Ok(excerpt)
     }
 
+    /// The surrounding cell text stays local. Transfers still use the selected byte range.
+    pub fn read_original_cell(
+        &self, store: &mut WorkspaceStore, citation: &ExcelCitation,
+    ) -> Result<&str, TemporaryReferenceError> {
+        self.read_citation(store, citation)?;
+        self.cell_text(citation)
+    }
+
     pub fn load_citation(
         &self, store: &mut WorkspaceStore, citation: &ExcelCitation,
     ) -> Result<Vec<u8>, TemporaryReferenceError> {
@@ -333,8 +341,12 @@ impl ExcelReference {
         if citation.scope != scope {
             return Err(stale());
         }
-        self.sheets.get(&citation.sheet).and_then(|sheet| sheet.get(&citation.cell))
-            .and_then(|value| value.get(citation.bytes.clone())).ok_or_else(stale)
+        self.cell_text(citation)?.get(citation.bytes.clone()).ok_or_else(stale)
+    }
+
+    fn cell_text(&self, citation: &ExcelCitation) -> Result<&str, TemporaryReferenceError> {
+        self.sheets.get(&citation.sheet).and_then(|sheet| sheet.get(&citation.cell)).map(String::as_str)
+            .ok_or(TemporaryReferenceError::Index(ReferenceError::StaleCitation))
     }
 
     fn verified_bytes(&self, store: &mut WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {

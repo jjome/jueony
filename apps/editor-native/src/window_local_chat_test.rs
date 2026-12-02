@@ -1408,33 +1408,40 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
 }
 
 thread_local! {
-    static EXPECT_SOURCE: Cell<Option<(&'static str, &'static str, Instant)>> = const { Cell::new(None) };
+    static EXPECT_SOURCE: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SOURCE_TEXT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
 pub(super) fn inspecting_response_source() -> bool { EXPECT_SOURCE.get().is_some() }
 
 pub(super) fn inspect_response_source(dialog: HWND, title: &'static str, contents: &'static str, deadline: Instant) -> bool {
-    EXPECT_SOURCE.set(Some((title, contents, deadline)));
+    response_source_dialog_text(dialog, deadline).is_some_and(|(shown, text)| shown == title && text.contains(contents))
+}
+
+pub(super) fn response_source_dialog_text(dialog: HWND, deadline: Instant) -> Option<(String, String)> {
+    SOURCE_TEXT.take();
+    EXPECT_SOURCE.set(Some(deadline));
     unsafe {
-        SetTimer(Some(dialog), 651, 20, Some(drive_response_source));
+        if SetTimer(Some(dialog), 651, 20, Some(drive_response_source)) == 0 {
+            EXPECT_SOURCE.take();
+            return None;
+        }
         let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(crate::model_dialog::OPEN_RESPONSE_SOURCE as usize)), None);
         let _ = KillTimer(Some(dialog), 651);
     }
     EXPECT_SOURCE.take();
-    SOURCE_DIALOG.take().is_some_and(|(_, _, matched)| matched)
+    SOURCE_TEXT.take()
 }
 
 unsafe extern "system" fn drive_response_source(response: HWND, _: u32, timer: usize, _: u32) {
-    let Some((expected, contents, deadline)) = EXPECT_SOURCE.get() else { return };
+    let Some(deadline) = EXPECT_SOURCE.get() else { return };
     if let Some(dialog) = owned_popup(response) {
         let mut title = [0u16; 96];
         let count = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
         let mut text = [0u16; 2048];
         let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
-        let shown = String::from_utf16_lossy(&title[..count]) == expected
-            && String::from_utf16_lossy(&text[..length]).contains(contents);
+        SOURCE_TEXT.set(Some((String::from_utf16_lossy(&title[..count]), String::from_utf16_lossy(&text[..length]))));
         EXPECT_SOURCE.take();
-        SOURCE_DIALOG.set(shown.then_some((expected, contents, true)));
         unsafe {
             let _ = KillTimer(Some(response), timer);
             let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);

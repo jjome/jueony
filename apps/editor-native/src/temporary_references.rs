@@ -260,6 +260,16 @@ impl TemporaryReferences {
         Ok((label, excerpt))
     }
 
+    /// Returns only the current citation's body paragraph, cell paragraph, or text line for local display.
+    pub fn read_original_location(
+        &self, store: &mut WorkspaceStore, citation: &Citation,
+    ) -> Result<&str, TemporaryReferenceError> {
+        let text = self.checked_index(store)?.read_original_location(self.workspace, citation)
+            .map_err(TemporaryReferenceError::Index)?;
+        self.verified_bytes(citation.reference())?;
+        Ok(text)
+    }
+
     pub fn capture_review(
         &self, store: &mut WorkspaceStore, model: &ModelSelection, selected: &[Citation],
     ) -> Result<TemporaryReferenceReview, TemporaryReferenceError> {

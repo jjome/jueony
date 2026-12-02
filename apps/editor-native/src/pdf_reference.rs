@@ -185,6 +185,10 @@ impl PdfReferenceIndex {
         self.pages.len()
     }
 
+    pub(crate) fn page_text(&self, page: usize) -> Option<&str> {
+        self.pages.get(page.checked_sub(1)?).map(String::as_str)
+    }
+
     /// Replace this snapshot only after successful extraction of changed bytes.
     pub fn refresh(&mut self, source: &[u8], extractor: &PopplerPdfExtractor) -> Result<bool, PdfReferenceError> {
         let fingerprint = pdf_fingerprint(source)?;
@@ -219,7 +223,7 @@ impl PdfReferenceIndex {
         if citation.fingerprint != self.fingerprint || pdf_fingerprint(current_source).ok() != Some(self.fingerprint) {
             return Err(PdfReferenceError::StaleCitation);
         }
-        self.pages.get(citation.page - 1).and_then(|page| page.get(citation.bytes.clone()))
+        self.page_text(citation.page).and_then(|page| page.get(citation.bytes.clone()))
             .ok_or(PdfReferenceError::StaleCitation)
     }
 }

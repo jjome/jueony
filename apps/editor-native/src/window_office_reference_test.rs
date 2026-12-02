@@ -6,6 +6,66 @@ mod corpus;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Case { Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedPdf, ReplacedWord, ReplacedExcel }
 
+thread_local! {
+    static READ_ANSWER: RefCell<Option<Box<dyn FnOnce(HWND)>>> = const { RefCell::new(None) };
+    static ANSWER_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+unsafe extern "system" fn drive_office_answer(owner: HWND, _: u32, _: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IDYES};
+    if window_local_chat_test::inspecting_response_source() { return; }
+    let Some(deadline) = ANSWER_DEADLINE.get() else { return };
+    let Some(dialog) = owned_popup(owner) else { return };
+    let mut title = [0u16; 128];
+    let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+    match String::from_utf16_lossy(&title[..len]).as_str() {
+        "OpenAI 응답" => {
+            let Some(read) = READ_ANSWER.take() else { return };
+            read(dialog);
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+        }
+        "업무 채팅에 저장" => unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None); },
+        _ if Instant::now() >= deadline => unsafe { SendMessageW(dialog, WM_CLOSE, None, None); },
+        _ => {}
+    }
+}
+
+fn review_office_answer(owner: HWND, state: &WindowState, path: PathBuf, replacement: Vec<u8>, expected: &str) {
+    let observation = std::rc::Rc::new(RefCell::new(None));
+    let seen = observation.clone();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    READ_ANSWER.set(Some(Box::new(move |dialog| {
+        let mut text = [0u16; 128];
+        let len = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
+        let read = || window_local_chat_test::response_source_dialog_text(dialog, deadline);
+        let open = unsafe { GetDlgItem(Some(dialog), i32::from(crate::model_dialog::OPEN_RESPONSE_SOURCE)) }.is_ok();
+        let navigate = unsafe { GetDlgItem(Some(dialog), i32::from(crate::model_dialog::NAVIGATE_RESPONSE_SOURCE)) }.is_ok();
+        let original = read();
+        let refused = std::fs::write(path, replacement).ok().and_then(|_| read());
+        seen.replace(Some((String::from_utf16_lossy(&text[..len]), open, navigate, original, refused)));
+    })));
+    ANSWER_DEADLINE.set(Some(deadline));
+    wait_for_worker(state);
+    unsafe {
+        let timer = SetTimer(Some(owner), 173, 25, Some(drive_office_answer));
+        assert_ne!(timer, 0);
+        SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+        let _ = KillTimer(Some(owner), timer);
+    }
+    ANSWER_DEADLINE.take();
+    READ_ANSWER.take();
+    let (answer, open, navigate, original, refused) = observation.take().expect("actual model response window");
+    assert_eq!(answer, "합성 참고 응답");
+    assert!(open && !navigate, "Office excerpts are read locally without opening an editor tab");
+    let (title, contents) = original.expect("approved original in a nested dialog");
+    assert_eq!(title, "승인 자료 원문");
+    assert_eq!(contents.replace("\r\n", "\n").trim_end_matches('\n'), expected);
+    let (title, reason) = refused.expect("source replacement rejected in the same response window");
+    assert_eq!(title, "승인 자료를 열 수 없습니다");
+    assert!(reason.contains("바뀌"), "{reason}");
+    assert!(!reason.contains(corpus::QUERY) && !reason.contains("REPLACED") && !reason.contains("NEW-PDF"));
+}
+
 #[test]
 #[ignore = "requires an isolated Win32 desktop and trusted local pdftotext"]
 fn native_ranked_office_reference_dispatch() {
@@ -60,6 +120,10 @@ fn exercise_dispatch() {
     store.attach_folder(foreign, &foreign_root).unwrap();
 
     store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    state.enable_document_tabs(owner).unwrap();
+    let active = state.active_document_tab();
+    let version = state.preview.borrow().document_version();
+    let tab_count = state.tabs.borrow().as_ref().unwrap().session.entries().len();
     std::fs::write(&path, &word).unwrap();
     std::fs::write(&pdf_path, &pdf).unwrap();
     std::fs::write(&workbook_path, &workbook).unwrap();
@@ -132,14 +196,9 @@ fn exercise_dispatch() {
         assert_eq!(visited, 3, "{case:?}");
         assert!(decision.get(), "{case:?}");
         if matches!(case, Pdf | Word | Excel) {
-            let (id, worker) = state.model_session.take_test_worker().expect("approved mixed source worker");
-            unsafe { let _ = KillTimer(Some(owner), id); }
             let (request, server) = wire.take().expect("loopback endpoint for an approved citation");
             let request: Value = serde_json::from_slice(&request.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             server.join().unwrap();
-            let crate::model_job::ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
-            else { panic!("expected reference text response") };
-            assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(request["model"], model.name());
             assert_eq!(request["input"][0]["role"], "user");
             let content = request["input"][0]["content"].as_array().unwrap();
@@ -161,15 +220,29 @@ fn exercise_dispatch() {
             }));
             assert!(OPENAI_WIRE.get().is_none());
             assert!(observed.try_recv().is_err());
+            let (selected, replacement, text) = match case {
+                Pdf => (&pdf_path, &updated_pdf, "b.pdf · 3쪽 · UTF-8 0..10\n\nCITE-48000 PDF-LAST"),
+                Word => (&path, &replaced, "c.docx · 3번째 문단 · UTF-8 22..32\n\n앞 예산 & 😀\t뒤\nCITE-48000 WORD-LAST"),
+                Excel => (&workbook_path, &updated_workbook, "a.xlsx · 현행 시트 C10 셀 · UTF-8 7..17\n\n열째 CITE-48000"),
+                _ => unreachable!(),
+            };
+            let before = store.state().thread(workspace, first).unwrap().messages().len();
+            review_office_answer(owner, state, selected.clone(), replacement.clone(), text);
+            assert_eq!(state.active_document_tab(), active);
+            assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tab_count);
+            assert!(state.preview.borrow().is_current_version(version));
+            store.refresh().unwrap();
+            let messages = store.state().thread(workspace, first).unwrap().messages();
+            assert_eq!(messages[before..].iter().map(|entry| entry.text()).collect::<Vec<_>>(), ["합성 질문", "합성 참고 응답"]);
         } else {
             assert!(wire.take().is_none());
             assert!(!state.model_session.has_request(), "{case:?}");
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
-        assert_eq!(&std::fs::read(&path).unwrap(), if case == ReplacedWord { &replaced } else { &word });
-        assert_eq!(&std::fs::read(&pdf_path).unwrap(), if case == ReplacedPdf { &updated_pdf } else { &pdf });
+        assert_eq!(&std::fs::read(&path).unwrap(), if matches!(case, Word | ReplacedWord) { &replaced } else { &word });
+        assert_eq!(&std::fs::read(&pdf_path).unwrap(), if matches!(case, Pdf | ReplacedPdf) { &updated_pdf } else { &pdf });
         assert_eq!(&std::fs::read(&workbook_path).unwrap(),
-            if case == ReplacedExcel { &updated_workbook } else { &workbook });
+            if matches!(case, Excel | ReplacedExcel) { &updated_workbook } else { &workbook });
     }
     FIXTURE.take();
 }

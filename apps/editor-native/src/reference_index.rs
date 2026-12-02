@@ -262,6 +262,14 @@ impl ReferenceIndex {
 
     /// Resolves a citation to its display label and exact original match.
     pub fn read(&self, workspace: WorkspaceId, citation: &Citation) -> Result<(&str, &str), ReferenceError> {
+        self.citation_text(workspace, citation).map(|(label, _, excerpt)| (label, excerpt))
+    }
+
+    pub(crate) fn read_original_location(&self, workspace: WorkspaceId, citation: &Citation) -> Result<&str, ReferenceError> {
+        self.citation_text(workspace, citation).map(|(_, original, _)| original)
+    }
+
+    fn citation_text(&self, workspace: WorkspaceId, citation: &Citation) -> Result<(&str, &str, &str), ReferenceError> {
         self.require_workspace(workspace)?;
         if citation.workspace != workspace {
             return Err(ReferenceError::WrongWorkspace);
@@ -276,7 +284,7 @@ impl ReferenceIndex {
         let entry = item.blocks.get(citation.block).filter(|entry| entry.location == citation.location)
             .ok_or(ReferenceError::StaleCitation)?;
         let text = entry.text.get(citation.bytes.clone()).ok_or(ReferenceError::StaleCitation)?;
-        Ok((&item.label, text))
+        Ok((&item.label, &entry.text, text))
     }
 
     fn require_workspace(&self, workspace: WorkspaceId) -> Result<(), ReferenceError> {

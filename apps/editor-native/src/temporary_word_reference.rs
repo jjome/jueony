@@ -153,6 +153,14 @@ impl WordReference {
         Ok(excerpt)
     }
 
+    /// The surrounding paragraph stays local. Transfers still use the selected byte range.
+    pub fn read_original_paragraph(
+        &self, store: &mut WorkspaceStore, citation: &WordCitation,
+    ) -> Result<&str, TemporaryReferenceError> {
+        self.read_citation(store, citation)?;
+        self.paragraph_text(citation)
+    }
+
     pub fn capture_review(
         &self, store: &mut WorkspaceStore, model: &ModelSelection, selected: &[WordCitation],
     ) -> Result<WordReferenceReview, TemporaryReferenceError> {
@@ -216,8 +224,12 @@ impl WordReference {
         if citation.scope != scope {
             return Err(stale());
         }
-        self.paragraphs.get(citation.paragraph - 1)
-            .and_then(|text| text.get(citation.bytes.clone())).ok_or_else(stale)
+        self.paragraph_text(citation)?.get(citation.bytes.clone()).ok_or_else(stale)
+    }
+
+    fn paragraph_text(&self, citation: &WordCitation) -> Result<&str, TemporaryReferenceError> {
+        citation.paragraph.checked_sub(1).and_then(|index| self.paragraphs.get(index)).map(String::as_str)
+            .ok_or(TemporaryReferenceError::Index(ReferenceError::StaleCitation))
     }
 
     fn verified_bytes(&self, store: &WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {

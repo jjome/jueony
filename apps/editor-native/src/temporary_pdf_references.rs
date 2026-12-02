@@ -302,6 +302,17 @@ impl TemporaryReferences {
         }
     }
 
+    /// Locally display the approved PDF page after rechecking its binding and original bytes.
+    pub fn read_original_pdf_page(
+        &self, store: &mut WorkspaceStore, hit: &MixedReferenceCitation,
+    ) -> Result<&str, TemporaryReferenceError> {
+        self.read_mixed(store, hit)?;
+        let (AttachmentKind::Pdf(id), CitationKind::Pdf(citation)) = (&hit.id.kind, &hit.citation) else {
+            return Err(stale_citation());
+        };
+        self.pdfs.documents.get(id).and_then(|(_, pdf, _)| pdf.page_text(citation.page())).ok_or_else(stale_citation)
+    }
+
     pub fn load_mixed_source(
         &self, store: &mut WorkspaceStore, hit: &MixedReferenceCitation,
     ) -> Result<Vec<u8>, TemporaryReferenceError> {

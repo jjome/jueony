@@ -59,11 +59,11 @@ impl WindowState {
                 }
             }
             SelectedReference::Temporary { references, citation, .. } => {
-                references.read_citation(&mut store, citation)?.1.to_owned()
+                references.read_original_location(&mut store, citation)?.to_owned()
             }
-            SelectedReference::Pdf { references, citation } => references.read_mixed(&mut store, citation)?.to_owned(),
-            SelectedReference::Excel { reference, citation } => reference.read_citation(&mut store, citation)?.to_owned(),
-            SelectedReference::Word { reference, citation } => reference.read_citation(&mut store, citation)?.to_owned(),
+            SelectedReference::Pdf { references, citation } => references.read_original_pdf_page(&mut store, citation)?.to_owned(),
+            SelectedReference::Excel { reference, citation } => reference.read_original_cell(&mut store, citation)?.to_owned(),
+            SelectedReference::Word { reference, citation } => reference.read_original_paragraph(&mut store, citation)?.to_owned(),
         };
         check(&mut store)?;
         Ok(text)

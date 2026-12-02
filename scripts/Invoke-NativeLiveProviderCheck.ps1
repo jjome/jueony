@@ -223,11 +223,13 @@ function Read-LiveEvidence {
 $leaks = @(Get-CredentialLeakLocations)
 $rows = @(Read-LiveEvidence)
 # Operates only on the freshly-created ledger. Grounding and local fixture rows cannot verify an account.
-function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $ExpectedReportedModelSha256, $BlockedProbe) {
+function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $ExpectedReportedModelSha256, $BlockedProbe,
+        [bool]$RequireLifecycle = $false, [bool]$RequireRevocation = $false, [string]$ToolModel) {
     $task = @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider]
     $source = if ($Credential -eq 'google-account') { 'google-account' } else { 'api-key' }
     if ($source -eq 'google-account') { $task = 'N024/N027' }
     $account = @($Rows | Where-Object { $_.id -ceq $task -and $_.provider -ceq $Provider -and $_.credential -ceq $source })
+    if (@($Rows | Where-Object { $_.id -cne 'N037' }).Count -ne $account.Count) { 'foreign_account_evidence' }
     $required = [ordered]@{
         minimal_reply = @('ok')
         structured_reply = @('ok')
@@ -239,30 +241,56 @@ function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $Expecte
         time_limit = @('timed_out')
     }
     if ($Provider -eq 'gemini') { $required.invalid_key += 'request_rejected' }
+    if ($RequireLifecycle) {
+        $required.account_status = @('connected', 'expired')
+        $required.account_request = @('ok')
+        $required.account_token_replacement = @('ok')
+        $required.account_request_after_reopen = @('ok')
+    }
+    if ($RequireRevocation) { $required.account_revocation = @('ok') }
     if ($Provider -eq 'hyperclova') {
         $required.unknown_model = @('local_configuration')
         $required.institution_approved_route = @('ok')
-        $required.institution_route_outside_policy = @('policy_denied')
+        # One row per policy-denied model, which can legitimately include multiple models.
+        $denied = @($account | Where-Object { $_.case -ceq 'institution_route_outside_policy' })
+        $deniedModels = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if (!$denied.Count) { 'institution_route_outside_policy' }
+        foreach ($item in $denied) {
+            if ($item.model -cnotin 'HCX-005', 'HCX-007', 'HCX-DASH-002' -or $item.model -ceq $Model -or
+                !$deniedModels.Add($item.model) -or $item.outcome -cne 'policy_denied' -or ![object]::Equals($item.network_used, $false)) {
+                'institution_route_outside_policy'; break
+            }
+        }
         $required.institution_unauthorized_model = @('permission_denied', 'authentication_failed', 'model_not_found')
         $required.institution_cancel_while_waiting = @('cancelled')
         if (!$BlockedProbe) { 'institution_blocked_destination' }
         foreach ($probe in $BlockedProbe) {
-            if (!($account | Where-Object { $_.case -eq 'institution_blocked_destination' -and
-                    $_.probe -eq $probe -and $_.outcome -in 'network_blocked', 'timed_out' })) {
+            $attempts = @($account | Where-Object { $_.case -ceq 'institution_blocked_destination' -and $_.probe -ceq $probe })
+            if ($attempts.Count -ne 1 -or $attempts[0].outcome -cnotin 'network_blocked', 'timed_out') {
                 "institution_blocked_destination/$probe"
             }
         }
     }
     foreach ($case in $required.Keys) {
-        if (!($account | Where-Object { $_.case -ceq $case -and $_.outcome -in $required[$case] })) { $case }
+        $attempts = @($account | Where-Object { $_.case -ceq $case })
+        if ($attempts.Count -ne 1 -or $attempts[0].outcome -cnotin $required[$case]) { $case }
     }
     $minimal = @($account | Where-Object { $_.case -ceq 'minimal_reply' })
     if ($minimal.Count -ne 1) { 'one_minimal_reply'; return }
     $reply = $minimal[0]
-    if (![object]::Equals($reply.official_tls, $true) -or $reply.http_status -lt 200 -or $reply.http_status -ge 300) {
+    $ordinary = @($account | Where-Object { $_.case -cnotlike 'account_*' })
+    if (($reply.run -isnot [long] -and $reply.run -isnot [int]) -or
+            @($ordinary | Where-Object { ![object]::Equals($_.run, $reply.run) }).Count) { 'mixed_account_runs' }
+    $structured = $account | Where-Object { $_.case -ceq 'structured_reply' } | Select-Object -First 1
+    $expectedToolModel = if ($ToolModel) { $ToolModel } else { $Model }
+    if ($structured.model -cne $expectedToolModel) { 'selected_tool_model' }
+    if (![object]::Equals($reply.official_tls, $true) -or ($reply.http_status -isnot [long] -and $reply.http_status -isnot [int]) -or
+            $reply.http_status -lt 200 -or $reply.http_status -ge 300) {
         'official_tls_response'
     }
-    if (![object]::Equals($reply.selection_matches, $true) -or $reply.model -cne $Model -or $reply.reply_chars -le 0) {
+    if (![object]::Equals($reply.selection_matches, $true) -or $reply.model -cne $Model -or
+            ($reply.reply_chars -isnot [long] -and $reply.reply_chars -isnot [int]) -or $reply.reply_chars -le 0 -or
+            $reply.reply_sha256 -notmatch '^[a-f0-9]{64}$') {
         'selected_model_reply'
     }
     if ($reply.request_id_sha256 -notmatch '^[a-f0-9]{64}$' -and $reply.response_id_sha256 -notmatch '^[a-f0-9]{64}$') {
@@ -274,15 +302,35 @@ function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $Expecte
                 [object]::Equals($_.official_tls, $true) -and $_.destination -ceq $route -and $_.policy_sha256 -match '^[a-f0-9]{64}$' })) {
             'approved_model_url'
         }
-    } elseif ($reply.reported_model_sha256 -notmatch '^[a-f0-9]{64}$' -or
-            ($ExpectedReportedModelSha256 -and $reply.reported_model_sha256 -ne $ExpectedReportedModelSha256) -or
-            (!$ExpectedReportedModelSha256 -and ![object]::Equals($reply.reported_model_matches_selection, $true))) {
-        'reported_model'
+    } else {
+        $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Model))
+        try { $selectionSha = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant() }
+        finally { $stream.Dispose() }
+        $expectedSha = if ($ExpectedReportedModelSha256) { $ExpectedReportedModelSha256 } else { $selectionSha }
+        if ($reply.reported_model_sha256 -notmatch '^[a-f0-9]{64}$' -or $reply.reported_model_sha256 -ine $expectedSha -or
+                ![object]::Equals($reply.reported_model_matches_selection, ($expectedSha -ieq $selectionSha))) { 'reported_model' }
+    }
+    if ($RequireLifecycle) {
+        $lifecycle = @($account | Where-Object { $_.case -clike 'account_*' })
+        $status = $lifecycle | Where-Object { $_.case -ceq 'account_status' } | Select-Object -First 1
+        $replacement = $lifecycle | Where-Object { $_.case -ceq 'account_token_replacement' } | Select-Object -First 1
+        if (($status.run -isnot [long] -and $status.run -isnot [int]) -or
+                @($lifecycle | Where-Object { ![object]::Equals($_.run, $status.run) }).Count) { 'mixed_lifecycle_runs' }
+        if (![object]::Equals($status.renewable, $true) -or ![object]::Equals($replacement.access_replaced, $true) -or
+                ($replacement.lease_seconds -isnot [long] -and $replacement.lease_seconds -isnot [int]) -or
+                $replacement.lease_seconds -le 0) { 'account_token_replacement_proof' }
+        foreach ($row in $lifecycle | Where-Object { $_.case -cin 'account_request', 'account_request_after_reopen' }) {
+            if (![object]::Equals($row.official_tls, $true) -or ($row.http_status -isnot [long] -and $row.http_status -isnot [int]) -or
+                    $row.http_status -lt 200 -or $row.http_status -ge 300 -or $row.reported_model_sha256 -ine $expectedSha -or
+                    ($row.request_id_sha256 -notmatch '^[a-f0-9]{64}$' -and $row.response_id_sha256 -notmatch '^[a-f0-9]{64}$')) {
+                "account_request_proof/$($row.case)"
+            }
+        }
     }
 }
 
 $accountEvidenceGaps = @(if ($runAccounts) {
-    Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe
+    Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe ($Credential -eq 'google-account' -and !$Revoke) $false $ToolModel
 })
 $groundingEvidenceGaps = @(if ($runGrounding) {
     Get-GroundingEvidenceGaps $rows $Provider $Model $corpusPath $GroundingStyle $GroundingCase
@@ -305,6 +353,7 @@ if ($Revoke -and $exitCode -eq 0 -and !$leaks -and !$accountEvidenceGaps -and
     $exitCode = Invoke-LiveCargo ($accountArguments + @('--exact', 'n024_google_account_lease_replacement_reopen_and_revocation')) -FinalRevocation
     $rows = @(Read-LiveEvidence)
     $leaks = @(Get-CredentialLeakLocations)
+    $accountEvidenceGaps = @(Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe $true $true $ToolModel)
     $confirmation = @($rows | Where-Object { $_.id -ceq 'N024/N027' -and $_.provider -ceq 'gemini' -and
             $_.credential -ceq 'google-account' -and $_.case -ceq 'account_revocation' -and $_.outcome -ceq 'ok' -and
             [object]::Equals($_.record_removed, $true) -and $_.renewal_after_revocation -ceq 'ReconsentRequired' })
@@ -330,7 +379,9 @@ $receipt = [ordered]@{
     groundingCorpusSha256 = $(if ($runGrounding) { (Get-FileHash -Algorithm SHA256 -LiteralPath $corpusPath).Hash.ToLowerInvariant() })
     groundingComparison = $comparison
     groundingEvidenceGaps = $groundingEvidenceGaps
-    accountEvidenceScope = $(if ($runAccounts) { @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider] })
+    accountEvidenceScope = $(if ($runAccounts) {
+        if ($Credential -eq 'google-account') { 'N024/N027' } else { @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider] }
+    })
     accountEvidenceGaps = $accountEvidenceGaps
     expectedReportedModelSha256 = $(if ($runAccounts) { $ExpectedReportedModelSha256 })
     testExitCode = $exitCode

@@ -2,7 +2,7 @@
 
 [NR-25 작업 계획](149-native-rust-work-plan.md) · [휴대 패키지 만들기](native-editor-portable-package.md) · [끝점 분류 데이터](../scripts/native-offline/endpoint-classification.json) · [N045 원래 범위](features/16-architecture-and-validation.md#n045)
 
-기관 PC에는 키트 폴더 하나와, 키트와 따로 전달한 기관 선언 파일·SHA-256만 가져간다. 키트 안의 도구가 자산 지문, 고지, 실행 파일 경로, 들어 있는 네트워크 주소, 정책 규칙을 검사하고 정책을 물린 채 편집기를 연다. 모든 검사는 하나라도 어긋나면 중단한다. 이 문서의 명령은 PowerShell 7에서 실행한다.
+기관 PC에는 키트 폴더와 별도로 전달한 기관 선언 파일·SHA-256, 기관에서 승인한 Windows x64용 PowerShell 7 실행 환경이 필요하다. 키트에는 PowerShell 런타임이 들어 있지 않다. 키트 안의 도구가 자산 지문, 고지, 실행 파일 경로, 들어 있는 네트워크 주소, 정책 규칙을 검사하고 정책을 적용한 편집기를 연다.
 
 ## 검사 계약
 
@@ -48,6 +48,10 @@ $kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
 
 ## 기관 PC: 검사, 오프라인 실행, 허용 서버 확인
 
+Windows PowerShell 5.1만 있는 PC에서는 기관 시작 스크립트와 설치기를 실행할 수 없다. 배포 담당자는 사전 검수한 PowerShell 7 x64를 기관 이미지에 설치하거나, 기관 승인 오프라인 설치 파일과 별도 경로로 받은 SHA-256을 준비한다. 5.1에서도 `Get-FileHash -LiteralPath $approvedInstaller -Algorithm SHA256`로 설치 파일을 대조할 수 있다. 일치하는 설치 파일로 기관 절차에 따라 로컬에 설치한 뒤 해당 위치의 `pwsh.exe`로 아래 명령을 실행한다. 런타임은 기관 키트의 감사 대상과 구분해서 배포한다.
+
+예를 들어 기본 설치 위치는 `C:\Program Files\PowerShell\7\pwsh.exe`다. 승인한 런타임을 다른 폴더에 설치했다면 그 절대 경로를 사용한다. 아래에서 `$kit`은 대상 PC의 키트 디렉터리 경로이고, `$installRoot`는 미리 만든 설치 상위 폴더다. 선언은 키트 바깥의 로컬 파일로 유지한다.
+
 ```powershell
 # 1. 끝점과 자산 정적 검사. 실행 파일을 시작하지 않는다.
 & $kit/Test-NativeEditorOfflineEndpoints.ps1 -KitDirectory $kit `
@@ -79,11 +83,23 @@ $kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
 
 시작할 때마다 키트를 다시 감사하고, 검증된 설치본을 정책 파일 경로와 SHA-256과 함께 연다. Poppler를 동봉한 키트에서는 매니페스트와 파일 지문을 확인한 뒤 편집기에 `pdftotext.exe` 경로를 전달한다. 기관 바로 가기로 시작해 PDF 텍스트 사본을 가져올 수 있다. `-CheckOnly`는 편집기를 열지 않고 같은 검사를 한다.
 
+### 관리용 바로 가기 만들기
+
+대상 PC에서 승인한 `pwsh.exe`를 열고 다음 명령을 실행한다. `$shortcutPath`는 키트와 설치본 바깥에 있는 기존 관리 폴더의 새 `.lnk` 경로다. 사전 검사가 통과하면 현재 PowerShell 실행 파일, 검증한 키트의 시작 스크립트, 선언 경로·SHA-256, 설치 상위 폴더를 절대 경로로 저장한다. 키트 생성 시 명시적으로 승인한 정책 밖 끝점이 있었다면 같은 `-AcknowledgedEndpointId` 목록을 전달한다. 이 단계는 편집기를 열거나 설치 파일을 복사하지 않는다.
+
+```powershell
+$launcher = Join-Path $kit 'Start-NativeEditorInstitution.ps1'
+& $launcher -Declaration $declarationPath -ExpectedDeclarationSha256 $declarationSha256 `
+  -InstallRoot $installRoot -CreateShortcutAt $shortcutPath
+```
+
+다음부터 사용자는 이 바로 가기를 열면 된다. 런타임·키트·선언을 옮기거나 승인 지문을 바꿀 때는 해당 PC의 새 경로와 지문으로 바로 가기를 다시 만든다.
+
 ## 한계
 
 - 편집기 EXE를 직접 실행하면 정책 환경 변수가 없어 일반 경로로 동작한다. 기관에서는 위 시작 스크립트만 바로 가기로 배포한다. EXE 단독 실행까지 막으려면 앱이 설치 폴더의 기관 표식을 읽도록 고쳐야 하며 이 작업 범위 밖이다.
 - 정적 검사는 실행 중에 조립되는 호스트 이름을 볼 수 없다. 오프라인 실행 검사의 TCP 표집으로 보완하지만 표집 간격보다 짧은 연결과 Windows DNS 서비스가 대신 수행한 이름 풀이는 잡지 못한다. 방화벽 로그가 있으면 함께 남긴다.
-- 분류표의 참고 호스트 목록은 소스와 고지 문서를 읽고 만든 초기값이다. 실제 릴리스 EXE에 대한 첫 목록 조사와 깨끗한 기관 Windows에서의 실행은 아직 하지 않았다.
+- 37차에 공식 릴리스와 실제 Poppler를 포함한 51개 파일을 조사했다. 미분류 호스트 17개가 남아 키트 게시가 거절됐다. 깨끗한 기관 Windows에서의 오프라인 실행은 미검수다. [37차 기관용 PDF 도구 검수 기록](evidence/native-rust/integration-round35-37-20261203.md#기관용-pdf-도구)
 
 ## 회귀 시험
 

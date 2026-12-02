@@ -276,9 +276,37 @@ if (($result.Hosts | Where-Object { $_.host -ceq 'www.w3.org' }).class -cne 'ref
 $oauth = New-SyntheticPackage 'oauth' "https://accounts.google.com/o/oauth2/v2/auth?client_id="
 Assert-KitRejected { New-Kit $oauth 'h-undeclared' (New-Policy 'h-undeclared' @()) } `
     'neither declared nor acknowledged: google-desktop-oauth-authorize' 'h-undeclared'
-$h = New-Kit $oauth 'h-acknowledged' (New-Policy 'h-acknowledged' @()) -Acknowledged @('google-desktop-oauth-authorize')
+$h = New-Kit $oauth 'h-기관 승인' (New-Policy 'h-acknowledged' @()) -Acknowledged @('google-desktop-oauth-authorize')
 if (!(Test-Path -LiteralPath $h.Kit.Directory)) { throw 'The acknowledged kit was not published.' }
 'PASS endpoint outside the policy required an explicit acknowledgement.'
+
+$installRoot = (New-Item -ItemType Directory -Path (Join-Path $scratch '검증 설치 폴더')).FullName
+$shortcut = Join-Path $scratch '기관 편집기.lnk'
+$options = @{
+    Declaration=$h.Declaration;ExpectedDeclarationSha256=$h.Sha256;InstallRoot=$installRoot
+    AcknowledgedEndpointId=@('google-desktop-oauth-authorize');CreateShortcutAt=$shortcut
+}
+$created = & $h.Kit.InstitutionLauncher @options
+$saved = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+$expectedArgs = '-NoProfile -NonInteractive -File "{0}" -Declaration "{1}" -ExpectedDeclarationSha256 {2} -InstallRoot "{3}" -ShortcutEndpointIds google-desktop-oauth-authorize' -f
+    $h.Kit.InstitutionLauncher, $h.Declaration, $h.Sha256.ToLowerInvariant(), $installRoot
+if ($created.Status -cne 'InstitutionShortcutCreated' -or $saved.TargetPath -ine (Join-Path $PSHOME 'pwsh.exe') -or
+    $saved.Arguments -cne $expectedArgs -or $saved.WorkingDirectory -ine $h.Kit.Directory) {
+    throw 'The shell link did not preserve the approved target, paths, digest and endpoint ID.'
+}
+$start = [Diagnostics.ProcessStartInfo]::new($saved.TargetPath, ($saved.Arguments + ' -CheckOnly'))
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardOutput = $true
+$start.WorkingDirectory = $saved.WorkingDirectory
+$child = [Diagnostics.Process]::Start($start)
+try {
+    $output = $child.StandardOutput.ReadToEnd()
+    $child.WaitForExit()
+    if ($child.ExitCode -ne 0 -or !$output.Contains('InstitutionStartVerified') -or
+        @(Get-ChildItem -LiteralPath $installRoot -Force).Count) { throw 'Shortcut preflight failed or published an installation.' }
+} finally { $child.Dispose() }
+'PASS the saved institution shortcut resolves the approved paths and runs its preflight without installing or launching the editor.'
 
 # I. Adjacent host literals are split only into known hosts.
 $adjacent = New-SyntheticPackage 'adjacent' "https://api.openai.comapi.anthropic.com"

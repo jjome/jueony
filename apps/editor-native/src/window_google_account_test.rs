@@ -27,8 +27,8 @@ use std::{
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
-        GetWindowThreadProcessId, IDNO, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IDCANCEL, IDNO, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
         ShowWindow, WM_CLOSE, WM_COMMAND, WM_QUIT,
     },
 };
@@ -49,6 +49,7 @@ const WAIT: Duration = Duration::from_secs(10);
 enum Reply {
     Yes,
     No,
+    CancelModelInput,
 }
 
 thread_local! {
@@ -84,12 +85,21 @@ unsafe extern "system" fn answer_dialog(owner: HWND, _: u32, timer: usize, _: u3
         return;
     };
     if let Some(dialog) = owned_dialog(owner, Some(title)) {
-        SHOWN.with_borrow_mut(|shown| shown.push((title.to_owned(), message_text(dialog))));
+        let (text_id, command) = match reply {
+            Reply::Yes => (0xFFFF, IDYES),
+            Reply::No => (0xFFFF, IDNO),
+            Reply::CancelModelInput => {
+                let empty = unsafe { GetDlgItem(Some(dialog), i32::from(crate::model_dialog::KEY)) }
+                    .is_ok_and(|field| unsafe { GetWindowTextLengthW(field) } == 0);
+                if !empty { UNEXPECTED.set(true); }
+                (i32::from(crate::model_dialog::KEY_HINT), IDCANCEL)
+            }
+        };
+        SHOWN.with_borrow_mut(|shown| shown.push((title.to_owned(), control_text(dialog, text_id))));
         SCRIPT.with_borrow_mut(VecDeque::pop_front);
         if CHANGE_DURING_REVIEW.with_borrow_mut(Option::take).is_some_and(|change| !change()) {
             UNEXPECTED.set(true);
         }
-        let command = if reply == Reply::Yes { IDYES } else { IDNO };
         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
     } else if DEADLINE.get().is_some_and(|deadline| Instant::now() >= deadline) {
         // A different box is up. Close it so the test fails instead of waiting forever.
@@ -136,9 +146,8 @@ fn owned_dialog(owner: HWND, title: Option<&str>) -> Option<HWND> {
     search.found
 }
 
-/// The message text of a standard message box, which uses control ID 0xFFFF.
-fn message_text(dialog: HWND) -> String {
-    let Ok(text) = (unsafe { GetDlgItem(Some(dialog), 0xFFFF) }) else { return String::new() };
+fn control_text(dialog: HWND, id: i32) -> String {
+    let Ok(text) = (unsafe { GetDlgItem(Some(dialog), id) }) else { return String::new() };
     let mut buffer = vec![0_u16; 4096];
     let count = unsafe { GetWindowTextW(text, &mut buffer) }.max(0) as usize;
     String::from_utf16_lossy(&buffer[..count])
@@ -534,6 +543,15 @@ fn run() {
     let (hwnd, state) = (window.hwnd, &window.state);
     let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, || "N024 Google account steps after the restart".to_owned());
     assert!(load_saved_key(gemini).unwrap().is_some_and(|key| key.is_account_access()));
+    assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
+
+    let requests_before = oauth.requests().len();
+    answer(hwnd, &[("Gemini 요청", Reply::CancelModelInput)]);
+    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(crate::document_menu::MenuCommand::ModelGemini as usize)), None); }
+    answered(hwnd);
+    assert_eq!(last_shown().1, "연결한 Google 계정을 사용하려면 비워 두세요. 이번 요청에 API 키를 쓸 때 입력하세요.");
+    assert!(!state.model_session.has_request());
+    assert_eq!(oauth.requests().len(), requests_before);
     assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
 
     // The local fixture accepts a refresh using the record actually read back after restart.

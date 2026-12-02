@@ -434,7 +434,7 @@ fn exercise_single_slot(rename: bool) {
             "provider":"open_ai","model":MODEL,"destination":selection.destination(),"uploads":["prompt"],
         }]}).to_string()).unwrap();
 
-        let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(prompt)).unwrap();
+        let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), crate::model_dialog::RequestCredential::ApiKey, Some(prompt)).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         assert!(decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, dialog).is_none());

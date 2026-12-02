@@ -138,7 +138,7 @@ impl WindowState {
             limits.model_turns, limits.searches,
         );
         let approved = confirm_scoped_model_request(
-            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), None, Some(&disclosure),
+            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.as_deref().into(), None, Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

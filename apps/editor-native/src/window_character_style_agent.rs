@@ -134,7 +134,7 @@ impl WindowState {
              모델은 바꿀 속성(굵게·기울임·밑줄·취소선·크기·글자색)만 제안합니다. 적용 전에 이 스타일을 쓰는 모든 범위를 보여 주고 따로 승인받습니다.",
         );
         let approved = confirm_scoped_model_request(
-            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&initial), Some(&disclosure),
+            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.as_deref().into(), Some(&initial), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

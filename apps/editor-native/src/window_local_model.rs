@@ -82,7 +82,7 @@ impl WindowState {
             return;
         };
         let approved = match crate::model_dialog::confirm_scoped_model_request(
-            hwnd, selection.provider(), Some(selection.name()), false, None,
+            hwnd, selection.provider(), Some(selection.name()), crate::model_dialog::RequestCredential::Missing, None,
             source.as_ref().map(|_| "다음 창에서 선택한 발췌의 본문과 주소를 추가로 확인합니다."),
         ) {
             Ok(Some(approved)) if approved.selection == selection => approved,

@@ -134,7 +134,7 @@ impl WindowState {
             names.join(", "),
         );
         let approved = confirm_scoped_model_request(
-            hwnd, provider, preferred.as_deref(), existing_key.is_some(), Some(&initial), Some(&disclosure),
+            hwnd, provider, preferred.as_deref(), existing_key.as_deref().into(), Some(&initial), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

@@ -15,7 +15,7 @@ enum RequestError {
 }
 
 fn request_bookmark(owner: HWND, port: u16, policy: Option<&Path>) -> std::result::Result<Option<AddBookmarkCall>, RequestError> {
-    let Some(approved) = confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT))
+    let Some(approved) = confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), crate::model_dialog::RequestCredential::ApiKey, Some(PROMPT))
         .expect("isolated synthetic request dialog")
     else { return Ok(None) };
     assert!(approved.replacement_key.is_none());

@@ -483,7 +483,7 @@ impl WindowState {
             .filter(|key| !key.is_account_access())
             .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new));
         let approved = confirm_scoped_model_request(
-            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&initial), Some(&disclosure),
+            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.as_deref().into(), Some(&initial), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

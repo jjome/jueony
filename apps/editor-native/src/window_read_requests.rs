@@ -288,7 +288,7 @@ impl WindowState {
                 edit.selected_text(),
             );
             let approved = crate::model_dialog::confirm_scoped_model_request(
-                hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&fixed_prompt),
+                hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.as_deref().into(), Some(&fixed_prompt),
                 Some("읽은 문단의 선택 구간만 전송합니다. 편집 적용은 따로 확인합니다."),
             );
             let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {

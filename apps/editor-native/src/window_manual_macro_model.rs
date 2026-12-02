@@ -85,7 +85,7 @@ impl WindowState {
                 .map_or((None, None), |entry| (Some(entry.model.clone()),
                     Some(Arc::clone(&entry.key)).filter(|key| !key.is_account_access())));
             let key = match key { Some(key) => Some(key), None => load_window_model_key(provider)?.map(Arc::new) };
-            let Some(approved) = confirm_model_request(hwnd, provider, model.as_deref(), key.is_some(), Some(&fixed_prompt))? else {
+            let Some(approved) = confirm_model_request(hwnd, provider, model.as_deref(), key.as_deref().into(), Some(&fixed_prompt))? else {
                 return Ok(());
             };
             if self.manual_model_tab_epoch.get() != tab_epoch { return Err(CHANGED.into()); }

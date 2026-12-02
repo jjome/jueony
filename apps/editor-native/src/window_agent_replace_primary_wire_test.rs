@@ -718,7 +718,7 @@ fn native_openai_replace_primary_loopback() {
                 let target = state.preview.borrow().capture_agent_replace_primary(1, 0..3).unwrap();
                 let version = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = version();
-                let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT)).unwrap();
+                let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), crate::model_dialog::RequestCredential::ApiKey, Some(PROMPT)).unwrap();
                 let approved = if scenario == "deny-send" {
                     decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, dialog)
                 } else {

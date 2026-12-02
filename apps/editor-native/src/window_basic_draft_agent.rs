@@ -112,7 +112,7 @@ impl WindowState {
             draft_agent::kind_label(kind), required.iter().chain(optional).copied().collect::<Vec<_>>().join(", "),
         );
         let approved = confirm_scoped_model_request(
-            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(initial), Some(&disclosure),
+            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.as_deref().into(), Some(initial), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

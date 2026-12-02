@@ -296,7 +296,7 @@ impl WindowState {
             limits.model_turns, limits.tool_calls, limits.input_characters, limits.seconds,
         );
         let approved = confirm_scoped_model_request(
-            hwnd, provider, preferred.as_deref(), existing_key.is_some(), Some(DEFAULT_INSTRUCTION), Some(&disclosure),
+            hwnd, provider, preferred.as_deref(), existing_key.as_deref().into(), Some(DEFAULT_INSTRUCTION), Some(&disclosure),
         );
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
             Ok(Some(request)) => request,

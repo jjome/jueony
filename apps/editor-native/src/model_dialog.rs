@@ -40,7 +40,7 @@ mod change_outline;
 const MODEL: u16 = 100;
 pub(crate) const KEY: u16 = 101;
 const PROMPT: u16 = 102;
-const KEY_HINT: u16 = 103;
+pub(crate) const KEY_HINT: u16 = 103;
 const INPUT_ERROR: u16 = 104;
 const DISPLAY_MODEL: u16 = 105;
 const DISPLAY_TEXT: u16 = 106;
@@ -228,22 +228,40 @@ pub(crate) fn choose_local_model(
     state.local_selection.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
 }
 
+/// Only the credential kind is needed to explain what leaving the API key field blank will do.
+#[derive(Clone, Copy)]
+pub(crate) enum RequestCredential {
+    Missing,
+    ApiKey,
+    GoogleAccount,
+}
+
+impl From<Option<&ApiKey>> for RequestCredential {
+    fn from(key: Option<&ApiKey>) -> Self {
+        match key {
+            Some(key) if key.is_account_access() => Self::GoogleAccount,
+            Some(_) => Self::ApiKey,
+            None => Self::Missing,
+        }
+    }
+}
+
 /// Opens the request and consent stages on the owning editor window's UI thread.
 pub(crate) fn confirm_model_request(
     owner: HWND,
     provider: ProviderId,
     preferred_model: Option<&str>,
-    stored_key_available: bool,
+    credential: RequestCredential,
     initial_prompt: Option<&str>,
 ) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
-    confirm_scoped_model_request(owner, provider, preferred_model, stored_key_available, initial_prompt, None)
+    confirm_scoped_model_request(owner, provider, preferred_model, credential, initial_prompt, None)
 }
 
 pub(crate) fn confirm_scoped_model_request(
     owner: HWND,
     provider: ProviderId,
     preferred_model: Option<&str>,
-    stored_key_available: bool,
+    credential: RequestCredential,
     initial_prompt: Option<&str>,
     local_scope: Option<&str>,
 ) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
@@ -260,7 +278,7 @@ pub(crate) fn confirm_scoped_model_request(
     let input = DialogState::new(Stage::Input {
         provider,
         preferred_model: preferred_model.as_ref().map(ModelSelection::name),
-        stored_key_available,
+        credential,
         initial_prompt,
     });
     let local = matches!(provider, ProviderId::OpenAiCompatibleLoopback(_));
@@ -1200,7 +1218,7 @@ enum Stage<'a> {
     Input {
         provider: ProviderId,
         preferred_model: Option<&'a str>,
-        stored_key_available: bool,
+        credential: RequestCredential,
         initial_prompt: Option<&'a str>,
     },
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
@@ -1469,7 +1487,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         },
-        Stage::Input { provider, stored_key_available, .. } => match read_draft(window, provider, stored_key_available) {
+        Stage::Input { provider, credential, .. } => match read_draft(window, provider, !matches!(credential, RequestCredential::Missing)) {
             Ok(draft) => *state.request.borrow_mut() = Some(draft),
             Err(error) => {
                 show_input_failure(window, state, error);
@@ -1684,7 +1702,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
                 set_text(window, LOCAL_PORT, &port.to_string())?;
             }
         }
-        Stage::Input { provider, preferred_model, stored_key_available, initial_prompt } => {
+        Stage::Input { provider, preferred_model, credential, initial_prompt } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
             limit(window, PROMPT, MAX_PROMPT_UNITS);
             if let Some(model) = preferred_model {
@@ -1698,10 +1716,10 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
                 return Ok(());
             }
             limit(window, KEY, MAX_KEY_UNITS);
-            let hint = if stored_key_available {
-                "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요."
-            } else {
-                "이번 요청에 사용할 API 키를 입력하세요."
+            let hint = match credential {
+                RequestCredential::GoogleAccount => "연결한 Google 계정을 사용하려면 비워 두세요. 이번 요청에 API 키를 쓸 때 입력하세요.",
+                RequestCredential::ApiKey => "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요.",
+                RequestCredential::Missing => "이번 요청에 사용할 API 키를 입력하세요.",
             };
             set_text(window, KEY_HINT, hint)?;
         }

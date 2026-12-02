@@ -145,7 +145,7 @@ fn review(
     review_edit: Option<ReviewEdit>,
 ) -> ApprovedModelRequest {
     with_review_driver(owner, provider, preferred, chosen, review_edit, || {
-        confirm_model_request(owner, provider, preferred, true, Some("합성 질문"))
+        confirm_model_request(owner, provider, preferred, crate::model_dialog::RequestCredential::ApiKey, Some("합성 질문"))
     }).unwrap().unwrap()
 }
 

@@ -15,3 +15,4 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $int = Join-Path $repo '.claude\worktrees\integration'
 $ver = Join-Path $repo '.claude\worktrees\verify'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scratch 'check-then-test.ps1') -Integration $int -Verify $ver -Label $Label -TestSteps $TestSteps
+exit $LASTEXITCODE

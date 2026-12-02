@@ -4,19 +4,11 @@
 
 ## 1. 지금 상태
 
-- **저장소:** `github.com/jjome/jueony`(공개). 기준 브랜치는 `main`이다. 2026-12-02에 병렬 작업 결과를 모두 합쳐 push했다(`626cf7c4d`).
-- **만드는 것:** HWP·HWPX 문서를 여는 Windows 네이티브 Rust 편집기다. 이전 편집기를 대체하며, 기능 이관 체크리스트 246개 작업 행을 따른다.
-- **진행률:** [진행 체크리스트](native-rust-progress.md) 기준이다.
+기본 브랜치는 `main`이다. Jueony는 HWP·HWPX 문서를 편집하는 Windows 네이티브 Rust 프로그램이다. 기능별 구현율과 검증·Agent 연결 수는 진행표 상단에서 확인한다. [진행 체크리스트](native-rust-progress.md)
 
-  | 열 | 완료 | 전체 |
-  | --- | ---: | ---: |
-  | 구현 | 236 | 246 |
-  | 검증 | 232 | 246 |
-  | Agent 연결 | 115 | 121 |
+28차에서 G022와 NR-15의 Windows 검증을 완료했다. 본문 수식과 인라인 PNG의 내부 전송, 양형식 사본 재열기와 실행 취소를 확인했다. 편집기 Win32 시험 본체는 1,099건 통과를 출력한 뒤 AMD 드라이버에서 비정상 종료했다. 기능 결과와 프로세스 종료 상태를 각각 기록했다. [28차 검증 기록](evidence/native-rust/integration-round28-20261203.md)
 
-- **남은 일:**
-  - 코드와 시험으로 끝낼 수 있는 것은 G022 검증 하나다(4.1절).
-  - 나머지는 외부 환경이 필요한 확인이다. 실제 계정, 실제 기관 양식, 한글 2024, 스크린리더 같은 것들이다(4.2절).
+29차는 제품 후보 `f83ae8af5`에서 세 가지 Rust 구성과 로컬 계정·양식 시험을 통과했다. N040과 NR-23의 등록 양식 검증을 마쳤다. N037의 실제 모델 평가와 Agent 연결을 완료했고 답변 품질은 부분 검증 상태다. 실제 공급자 계정과 기관망 검증은 남아 있다. [29차 Windows 검증 기록](evidence/native-rust/integration-round29-20261203.md)
 
 ## 2. 저장소 구조와 기준 문서
 
@@ -31,7 +23,7 @@
 | `docs/native-rust-work-status.csv` | 작업 묶음 NR-01~NR-26의 상태 |
 | `docs/native-rust-progress.md` | 위 두 CSV에서 다시 그린 진행표. 손으로 고치지 않는다 |
 | `docs/native-rust-work/nr-XX.md` | 작업 묶음별 노트. 진행표 스크립트가 일부를 다시 쓴다 |
-| `docs/evidence/native-rust/` | 회차별 시험 근거. 최근 기록은 `integration-round19~26-*.md` |
+| `docs/evidence/native-rust/` | 회차별 시험 근거. [28차 Windows 검증](evidence/native-rust/integration-round28-20261203.md) |
 | `scripts/native-verification/change-impact-map.json` | 모든 시험 대상을 모듈 묶음에 배정한 지도. 빠지면 R15 시험이 실패한다 |
 | `scripts/native-verification/windows-local/` | 이 PC에서 체크·시험을 돌리는 보조 스크립트(5절) |
 
@@ -52,7 +44,7 @@
    - 이름이 다른 관련 시험이 있으면 그것도 본다. G022의 경우 `native_equation_inspector_...`, `native_selected_png_resize_...`가 그렇다.
 3. **한글 2024 설치본 대조는 완료 기준에서 뺐다.** 사용자가 2026-12-01에 결정했고, 나중에 전체를 한 번에 확인한다.
    - 근거에는 "한글 2024 대조 후속"이라고 적는다.
-4. 실제 계정, 기관 양식 원본, 기관 PC, 실제 스크린리더, 실제 임베딩 모델이 필요한 확인도 후속이다. 그 부분 때문에 `PARTIAL`로 남은 항목은 억지로 `DONE`으로 바꾸지 않는다.
+4. 실제 계정·기관 장비·스크린리더·모델에서 확인할 범위는 로컬 시험과 구분해 기록한다. 기관 공개 양식은 로컬 원본의 지문과 시험한 동작을 근거로 판단한다.
 5. 결과를 기록할 때 할 일:
    - 근거 문서 `docs/evidence/native-rust/integration-roundNN-YYYYMMDD.md`를 쓴다.
    - CSV 해당 행만 바꾼다.
@@ -60,38 +52,31 @@
 
 ## 4. 남은 일
 
-### 4.1 바로 할 일
+### 4.1 다음 회차를 이어받을 때
 
-1. **main 끝에서 전체 회차를 한 번 돌린다.** 순서는 체크 → 래퍼 → 편집기 Win32 → 편집기 기본이다(5절).
-   - 마지막 제품 수정 `b35ac1e0d`는 아직 타입 체크도 시험도 하지 않았다. 다른 문서를 열면 이전 문서의 수식·그림·글상자·사각형 선택을 해제하는 수정이다.
-2. 다음 두 시험은 27차에서 붙여넣기 단계에서 실패했다. `b35ac1e0d`가 그 원인을 고친 것으로 본다.
-   - `window::window_tabs_test::window_table_caption_test::g022_equation_properties_show_script_and_bounds_read_only_in_both_formats`
-   - `...::native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats`
+먼저 회차별 근거와 진행표에서 검증이 남은 행을 확인한다. 28차를 실행한 커밋은 `f01c5c4f7`이며 G022 세 시험은 HWP와 HWPX에서 모두 통과했다. 한글 2024 설치본 대조와 종이 인쇄는 후속 환경 검증이다. [28차의 시험별 결과](evidence/native-rust/integration-round28-20261203.md) · [사용자 동작별 완료 기록](149-native-rust-work-plan.md#사용자-동작별-완료-기록)
 
-   G022의 세 시험이 모두 통과하면 G022 검증과 NR-15 검증을 `DONE`으로 바꾼다. 셋째 시험 `native_selected_png_resize_modal_recovers_both_formats`는 27차에서 이미 통과했다.
-3. 선택 사항: `claude/main-uncommitted-20261202` 브랜치에만 남은 두 문장이 있다. 넣을지는 사용자에게 묻는다.
-   - `docs/native-rust-work/nr-07.md`: "현재 완료 범위는 가상 프린터 출력까지이며, 물리 인쇄는 후속 환경 검증으로 이관했다."
-   - `docs/native-rust-work/nr-09.md`: "레거시 편집기 성능 비교는 후속 환경 검증으로 이관했다."
+N040은 문체부 HWP와 권익위 HWPX 양식을 등록하고 두 사본을 다시 열었다. 권익위 지원서의 빈 셀에 수기로 입력한 뒤 저장·재열기·실행 취소와 두 기관 원본 보존을 확인했다. Agent 채우기·승인·실행 취소는 별도의 합성 HWP·HWPX 양식에서 통과했다. [29차 양식 검증](evidence/native-rust/integration-round29-20261203.md)
 
-   같은 뜻은 `149-native-rust-work-plan.md`의 "후속 환경 검증" 절에 이미 있다. 그 브랜치의 나머지 내용은 main보다 오래된 것이다.
+N024는 실제 Win32 메뉴에서 로컬 Google OAuth 대역으로 연결·취소·재실행·해제를 확인했다. N025~N028은 공급자 4곳의 루프백 6건과 합성 영수증 검사를 통과했다. N045는 활성 인터페이스·TCP 관측 오류와 키트 허용 주소 판정을 확인했다. [29차 계정·기관 정책 검증](evidence/native-rust/integration-round29-20261203.md)
+
+N037은 두 로컬 Qwen이 고정 합성 자료 68회와 권익위 공고 12회에 모두 응답했고 전송 실패 없이 채점했다. 모든 정답 조건을 충족한 응답은 합성에서 Qwen 3.5가 12/34, Qwen 2.5가 3/34였고, 공개 공고에서는 각 1/6이었다. 다음 회차에는 틀린 인용, 자료에 없는 질문에 대한 답변, 다른 업무 자료를 구분하지 못한 사례를 비교한다. [29차 실제 모델·기관 공고 평가](evidence/native-rust/integration-round29-20261203.md)
 
 ### 4.2 외부 환경이 필요한 일
 
-| ID | 작업 | 상태 | 필요한 것 |
-| --- | --- | --- | --- |
-| N020 | NR-16 | 검증 부분 | 실제 한글 대화상자 활성화 오류 재현 환경, 스크린리더 |
-| N021 | NR-16 | 검증 부분 | 본문·표·특수 영역 전체 단축키의 실제 스크린리더 확인 |
-| N023 | NR-16 | 검증 부분 | 실제 큰 DPI·배율·좁은 화면 장비와 스크린리더 |
-| N024 | NR-20 | 구현 계획 | 브라우저 인증 링크 기반 실제 계정 연결 |
-| N025 | NR-20 | 구현 계획 | 실제 GPT 계정·모델 호출 |
-| N026 | NR-20 | 구현 계획 | 실제 Claude 계정 회귀·오류 |
-| N027 | NR-20 | 구현 계획 | 실제 Gemini 계정·모델 호출 |
-| N028 | NR-20 | 구현 계획 | 기관 HyperCLOVA endpoint·권한·망 |
-| N037 | NR-22 | 부분 | 실제 모델로 근거·인용·prompt injection 평가 |
-| N040 | NR-23 | 구현·검증 부분, Agent 연결됨 | 실제 기관 양식·공문 원본 |
-| N041 | NR-26 | 부분, 미실행 | 독립 한글에서 복합 코퍼스 일괄 검수 |
-| N042 | NR-07 | 부분 | 한글·Jueony 인쇄·PDF 조판 비교 |
-| N045 | NR-25 | 부분 | 깨끗한 기관 Windows에서 완전 오프라인 실행과 허용 서버 |
+| ID | 작업 | 외부 환경에서 확인할 범위 |
+| --- | --- | --- |
+| N020 | NR-16 | 실제 한글 대화상자 활성화 오류 재현 환경, 스크린리더 |
+| N021 | NR-16 | 본문·표·특수 영역 전체 단축키의 실제 스크린리더 확인 |
+| N023 | NR-16 | 실제 큰 DPI·배율·좁은 화면 장비와 스크린리더 |
+| N024 | NR-20 | 공식 Google 데스크톱 앱 등록과 실제 계정의 승인·만료·연결 해제 |
+| N025 | NR-20 | 실제 GPT 계정·모델 호출 |
+| N026 | NR-20 | 실제 Claude 계정 회귀·오류 |
+| N027 | NR-20 | 실제 Gemini 계정·모델 호출 |
+| N028 | NR-20 | 기관 HyperCLOVA endpoint·권한·망 |
+| N041 | NR-26 | 독립 한글에서 복합 코퍼스 일괄 검수 |
+| N042 | NR-07 | 한글·Jueony 인쇄·PDF 조판 비교 |
+| N045 | NR-25 | 깨끗한 기관 Windows에서 완전 오프라인 실행과 허용 서버 |
 
 이미 `DONE`인 항목에도 외부 확인이 후속으로 남은 것이 있다.
 
@@ -108,9 +93,17 @@
   - llvm-mingw 링커
   - Node `node-v24.22.3-win-x64`
 - **빌드 옵션:** 항상 `--offline --locked --target x86_64-pc-windows-gnu`로 빌드한다.
-- **없는 것:**
-  - **PowerShell 7(`pwsh`)이 없다.** Windows PowerShell 5.1만 있다. 그래서 `scripts/Build-RhwpWrap.ps1`·`Build-DocumentEngine.ps1`(pwsh 필요)을 쓸 수 없고, 5.1에 없는 API(덮어쓰는 `File.Move` 등)도 쓰지 않는다. 시험 코드가 `pwsh.exe`를 띄우면 실패한다.
-  - **Python이 없다.** `scripts/render_native_rust_progress.py` 대신 Node 이식판 `windows-local/render-progress.mjs`를 쓴다.
+- **Codex 번들 도구**. 이 세션에서 PowerShell 7.6.9와 Python 3.12.14를 확인했다. 새 Codex PowerShell 7 세션에서 아래 경로를 설정하면 자식 프로세스도 같은 도구를 사용한다. PATH 변경은 현재 세션에 적용된다.
+
+  ```powershell
+  $bundlePwsh = Join-Path $PSHOME 'pwsh.exe'
+  $bundleDeps = Split-Path (Split-Path $PSHOME -Parent) -Parent
+  $bundlePython = Join-Path $bundleDeps 'python/python.exe'
+  $env:PATH = "$PSHOME;$(Split-Path $bundlePython -Parent);$env:PATH"
+  & $bundlePwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+  & $bundlePython --version
+  ```
+
 - **SSD 재설정 위험:** 빌드 중에 NVMe SSD가 재설정될 수 있다. 시스템 로그에 `stornvme` 이벤트 129가 남는다.
   - 빌드와 시험은 **한 번에 하나만** 돌린다.
   - `--jobs 2`로 돌리고, 증분 캐시와 디버그 정보를 끈다.
@@ -124,11 +117,11 @@
 
 | 폴더 | 상태 |
 | --- | --- |
-| 기본 작업 폴더 `build/rhwp-wrap/pinned-rhwp` | **오래됐다**(266개 패치). 여기서 빌드하려면 아래 준비본으로 바꿔야 한다 |
-| `.claude/worktrees/integration` | 브랜치 `claude/native-integration-20261201`, main보다 merge 커밋 하나 뒤. `build/rhwp-wrap/pinned-rhwp`가 패치 281개 전부 적용된 현재 준비본이다. `build/target-check`에 체크 캐시가 있다 |
-| `.claude/worktrees/verify` | 분리 HEAD. 시험을 돌리는 곳이다. `build/target-test`에 시험 빌드 캐시가 있고, `build/tests/roundNN/`에 회차 기록이 있다 |
+| 기본 작업 폴더 `build/rhwp-wrap/pinned-rhwp` | 28차 인계 시 준비 기록은 266개, `sourceId=31bb19ac601ef355`였다. 28차 실행에 사용한 준비본과 구분한다. |
+| `.claude/worktrees/integration` | 중앙 타입 검사 작업트리. 28차 시점의 준비 기록은 281개, `sourceId=505aae47041c092e`였다. 캐시는 `build/target-check`에 있다. |
+| `.claude/worktrees/verify` | 중앙 시험 작업트리. 28차의 준비 기록은 integration과 일치했다. `build/target-test`에 시험 캐시, `build/tests/roundNN/`에 회차 로그가 있다. |
 
-가장 쉬운 방법은 integration worktree를 main으로 당겨(`git -C .claude/worktrees/integration merge --ff-only main`) 거기서 체크하는 것이다. 시험은 verify worktree를 그 커밋으로 옮겨(`git -C .claude/worktrees/verify checkout --detach <커밋>`) 돌린다.
+먼저 `git worktree list --porcelain`과 각 폴더의 `git status --short --branch`, `git rev-parse HEAD`를 확인한다. 진행 중인 중앙 검증은 시작 시 기록한 커밋과 준비본으로 마친다.
 
 ### 5.3 보조 스크립트 (`scripts/native-verification/windows-local/`)
 
@@ -142,12 +135,12 @@
 | `item-results.sh "g022 n040" <로그...>` | 항목 ID별 통과·실패 수 |
 | `mark-value.mjs <csv> <키 열> <ID들> <근거 링크> <열들> [근거 열] [값]` | CSV에서 해당 행만 바꾼다 |
 | `render-progress.mjs <docs 폴더 절대 경로>` | 진행표와 NR 노트를 다시 그린다 |
-| `stamp-prepared.mjs <저장소 절대 경로>` | 준비 기록을 실제 적용된 패치에 맞춘다(6절) |
+| `stamp-prepared.mjs` | 25차에서 준비본 파일 대조 후 사용한 기록 보수 도구(6절) |
 
 예를 들어 integration 폴더에서 한 회차를 돌리려면 다음처럼 한다.
 
 ```powershell
-Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "<저장소>\scripts\native-verification\windows-local\check-then-test.ps1" -Integration "<저장소>\.claude\worktrees\integration" -Verify "<저장소>\.claude\worktrees\verify" -Label round28 -TestSteps "Wrapper,EditorFeatures,EditorDefault"'
+Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "<저장소>\scripts\native-verification\windows-local\check-then-test.ps1" -Integration "<저장소>\.claude\worktrees\integration" -Verify "<저장소>\.claude\worktrees\verify" -Label <새회차이름> -TestSteps "Wrapper,EditorFeatures,EditorDefault"'
 ```
 
 이 PC에서 걸리는 시간은 대략 다음과 같다.
@@ -167,21 +160,15 @@ Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -Exec
 
 ## 6. 엔진 패치와 준비 기록
 
-새 엔진 패치는 `engine/patches/`에 추가한다. 이름 순서로 적용되므로 기존 관례대로 `z` 접두를 더 길게 붙여 맨 뒤에 둔다. 공식 준비 스크립트를 쓸 수 없어서 준비본에 손으로 얹는다.
+준비 입력은 고정한 upstream 커밋, `engine/patches/*.patch`, 준비 스크립트다. 이 세션에서는 저장소의 패치 파일 281개와 5.2절에 적은 작업트리별 준비 기록을 읽었다. 25차에는 별도로 `src`·`crates`·`vendor`·`Cargo.toml`을 대조한 뒤 기록을 보정했다. 이 대조 및 28차의 기존 준비본 사용과 새 작업트리에서의 재생성은 각각 별도 근거다. [25차 준비본 대조](evidence/native-rust/integration-round25-20261202.md)
+
+새 작업트리에서 준비본을 만들 때는 5.1절의 PowerShell 7으로 해당 작업트리 루트에서 다음 명령을 사용한다. 준비 스크립트는 일치하는 기존 캐시를 재사용할 수 있다. 새 재현 결과를 남길 때는 사용한 기준 커밋, 패치 수와 해시, 준비본 `sourceId`, 재사용 여부 또는 처음 실패한 패치와 오류를 기록한다.
 
 ```powershell
-git apply --directory=build/rhwp-wrap/pinned-rhwp engine/patches/<새 패치>.patch
+& $bundlePwsh -NoProfile -File ./scripts/Build-RhwpWrap.ps1 -Action Prepare -Offline
 ```
 
-이 명령은 준비본이 있는 worktree 폴더에서 실행한다.
-
-손으로 얹고 나면 **준비 기록 `build/rhwp-wrap/pinned-rhwp/.jueony-prepared.json`도 맞춰야 한다.** 그러지 않으면 R15 시험이 "prepared engine was built from another patch set"으로 실패한다. 순서는 다음과 같다.
-
-1. 준비본이 기준 커밋에 모든 패치를 얹은 것과 같은지 확인한다.
-   - `git -C upstream/rhwp-source archive 1a76570e <패치가 건드리는 최상위 폴더들>`를 빈 임시 폴더에 푼다.
-   - 모든 패치를 이름 순서로 `git apply`한다.
-   - `diff -rq`로 `src`, `crates`, `vendor`, `Cargo.toml`을 비교한다. `tests` 폴더는 원래 다르다.
-2. 같으면 `node scripts/native-verification/windows-local/stamp-prepared.mjs <저장소 절대 경로>`를 실행한다. 기록에 모든 패치를 적고 `sourceId`를 `Build-DocumentEngine.ps1`과 같은 공식으로 다시 계산한다. 이 공식은 이전 값 `d92435920afca0e9`를 그대로 재현했다.
+독립 기준본과 준비본의 파일·Cargo 경로를 대조하는 도구는 `scripts/Test-NativePreparedEngine.ps1`이다. 준비 기록의 숫자나 지문을 손수 바꾸는 것만으로 재현 성공을 판정할 수 없다.
 
 ## 7. 코드 규칙과 자주 걸린 함정
 
@@ -200,27 +187,33 @@ git apply --directory=build/rhwp-wrap/pinned-rhwp engine/patches/<새 패치>.pa
 
 통합 브랜치나 main에서 다음 순서로 한다.
 
-1. 근거 문서 `docs/evidence/native-rust/integration-roundNN-YYYYMMDD.md`를 쓴다. 최근 예는 `integration-round25-20261202.md`, `integration-round26-20261202.md`다. 담을 내용:
+1. 회차별 근거 문서를 쓴다. 단계별 Cargo 종료 코드와 타깃별 마지막 libtest 집계를 함께 기록한다. [28차 기록 예시](evidence/native-rust/integration-round28-20261203.md)
    - 커밋
    - 단계별 통과·실패·무시 수
    - 실패의 원인과 고친 커밋
    - 기록한 항목과 남은 외부 확인
-2. CSV를 고친다.
-   ```
-   node scripts/native-verification/windows-local/mark-value.mjs docs/native-rust-migration.csv legacy_id G022 "[통합 NN차 세 시험 통과(한글 2024 대조 후속)](evidence/native-rust/integration-roundNN-YYYYMMDD.md)" native_verification native_evidence DONE
-   ```
-   작업 묶음의 모든 행이 끝났으면 `docs/native-rust-work-status.csv`도 같은 방식으로 고친다. 키 열은 `work_id`, 근거 열은 `evidence`다.
-3. 진행표를 다시 그린다: `node scripts/native-verification/windows-local/render-progress.mjs <저장소 절대 경로>/docs`.
-4. 바뀐 CSV, 진행표, NR 노트, 근거 문서를 함께 커밋한다.
+2. 검증한 ID의 `native-rust-migration.csv` 행을 갱신한다. 작업 묶음까지 완료했다면 `native-rust-work-status.csv`의 상태·근거와 단계별 표에 표시할 `result_summary`도 갱신한다.
+3. 저장소 루트에서 5.1절의 Python으로 진행표와 NR별 상세 문서를 생성하고 일치 여부를 확인한다.
 
-## 9. 브랜치 현황
+   ```powershell
+   & $bundlePython scripts/render_native_rust_progress.py
+   & $bundlePython scripts/render_native_rust_progress.py --check
+   git diff --check
+   ```
 
-- **`main`:** 기준이다. 모든 결과가 들어 있다.
-- **`claude/native-integration-20261201`:** 병렬 작업을 모으던 통합 브랜치다. main의 마지막 merge 커밋만 빠져 있다.
-- **`claude/native-integration-checked`:** 마지막으로 타입 체크를 통과한 커밋이다(`8e9ae2cb0`).
-- **`claude/main-uncommitted-20261202`:** 합치기 전 main 작업 폴더에 커밋 안 된 채 있던 편집의 보존본이다. 4.1절 3번 외에는 쓸 것이 없다.
-- **`codex/native-implementation-first`:** 다른 도구로 하던 이전 구현 브랜치다(worktree `C:/Users/jjome/.codex/worktrees/jueony-nr10-validation/jueony`). main과 갈라져 있으며 합치지 않았다. 손대지 않는다.
-- **`.claude/worktrees/`의 작업 worktree들:** 병렬 세션 15개가 쓰던 것으로, 작업은 모두 main에 들어 있다. 지워도 된다.
+4. 근거와 실제로 바뀐 CSV·진행표·상세 문서를 함께 검토한 뒤 로컬에 커밋한다.
+
+## 9. 브랜치 확인
+
+기본 체크아웃은 `main`, 중앙 통합·검증 폴더는 5.2절에 있다. `claude/native-integration-checked`는 마지막으로 타입 검사를 통과한 커밋을 가리킨다. 실제 시험 완료 여부는 그 커밋의 회차별 로그에서 확인한다.
+
+```powershell
+git worktree list --porcelain
+git branch -vv
+git status --short --branch
+```
+
+`codex/native-implementation-first`는 이전 구현 브랜치다. 로컬 커밋과 원격 반영을 구분한다. 원격 push는 사용자가 요청할 때 수행한다.
 
 ## 10. 하지 말 것
 

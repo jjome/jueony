@@ -4550,18 +4550,94 @@ pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
         }))
     }).join().unwrap();
     let desktop = HANDLE(address as *mut c_void);
-    let close = unsafe { CloseDesktop(desktop) }.ok();
-    if let Err(error) = &close {
+    // Threads that touched the desktop during the exercise, such as the input method or rendering
+    // helpers, can still be leaving it after the worker has joined. CloseDesktop answers
+    // ERROR_BUSY until the last one has left, so a busy desktop is retried for a short while
+    // before the threads still attached are reported.
+    //
+    // Text services are the exception. The first isolated desktop on which text services start in
+    // this process keeps their system threads, started in MSCTF.dll and msctfmonitor.dll, until the
+    // process ends: they are not the test's, cannot be joined, and which test meets them depends on
+    // the order the tests run in. When those are the only threads left, waiting cannot help, so the
+    // handle is retained until the process exits, as the dedicated child process tests do. Any other
+    // thread still attached, a test or std thread or one whose start module is unknown, still fails.
+    let busy = windows::core::HRESULT::from_win32(170);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut waited = 0_u32;
+    let mut text_services_only = false;
+    let close = loop {
+        let close = unsafe { CloseDesktop(desktop) }.ok();
+        if !matches!(&close, Err(error) if error.code() == busy) {
+            break close;
+        }
+        let snapshot = same_process_desktop_threads(desktop);
+        if waited == 0 {
+            eprintln!("CloseDesktop {label} busy, first snapshot: {snapshot:?}");
+        }
+        text_services_only = snapshot.as_ref().is_some_and(|(_, attached, _)| only_text_services(attached));
+        if text_services_only || std::time::Instant::now() >= deadline {
+            break close;
+        }
+        waited += 1;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    if close.is_ok() && waited > 0 {
+        eprintln!("CloseDesktop {label} succeeded after {waited} busy retries");
+    }
+    let retained = close.is_err() && text_services_only;
+    if retained {
+        eprintln!("CloseDesktop {label}: isolated desktop handle retained until the process exits; only system \
+            text-services threads (MSCTF.dll, msctfmonitor.dll, unnamed) hold it after {waited} busy retries");
+    } else if let Err(error) = &close {
         eprintln!("CloseDesktop label={label} caller={} joined_worker={worker_id} exercise_ok={} error={error}",
             unsafe { GetCurrentThreadId() }, result.is_ok());
-        eprintln!("CloseDesktop {label} snapshot (desktop, attached thread and same-handle flag, unqueryable threads): {:?}",
+        eprintln!("CloseDesktop {label} snapshot (desktop, attached thread with same-handle flag and name@start module, unqueryable threads): {:?}",
             same_process_desktop_threads(desktop));
     }
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-    close.expect("CloseDesktop must release the isolated test handle");
+    if !retained {
+        close.expect("CloseDesktop must release the isolated test handle");
+    }
 }
 
-fn same_process_desktop_threads(target: HANDLE) -> Option<(String, Vec<(u32, bool)>, Vec<u32>)> {
+/// A thread of this process attached to the desktop being closed.
+struct AttachedThread {
+    id: u32,
+    /// Whether the thread's desktop handle is the handle being closed rather than another handle
+    /// to the same desktop.
+    same_handle: bool,
+    /// The thread description. std and the test harness name the threads they start; the system
+    /// text-services threads have none.
+    name: String,
+    /// The file name of the module the thread's Win32 start address is in, or `?` when unknown.
+    module: String,
+    start: usize,
+}
+
+impl std::fmt::Debug for AttachedThread {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.start == 0 {
+            write!(formatter, "({}, {}, \"{}@{}\")", self.id, self.same_handle, self.name, self.module)
+        } else {
+            write!(formatter, "({}, {}, \"{}@{}+{:#x}\")", self.id, self.same_handle, self.name, self.module, self.start)
+        }
+    }
+}
+
+/// Whether every thread still holding a busy test desktop is a system text-services thread: it
+/// has no thread name and its Win32 start address is in MSCTF.dll or msctfmonitor.dll. TSF keeps
+/// these threads on the desktop where text services first started in this process until the
+/// process ends. A thread the test or std started is named or starts in the test binary, and a
+/// thread whose start module could not be read reports `?`, so neither passes.
+fn only_text_services(attached: &[AttachedThread]) -> bool {
+    !attached.is_empty() && attached.iter().all(|thread| thread.name.is_empty()
+        && ["msctf.dll", "msctfmonitor.dll"].iter().any(|module| thread.module.eq_ignore_ascii_case(module)))
+}
+
+/// The threads of this process attached to `target`: each thread ID, whether its desktop handle is
+/// `target` itself, and its name (std names its threads) with the module its start address is in,
+/// so a busy desktop names the component that still holds it.
+fn same_process_desktop_threads(target: HANDLE) -> Option<(String, Vec<AttachedThread>, Vec<u32>)> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::CloseHandle;
     const UOI_NAME: i32 = 2;
@@ -4577,6 +4653,52 @@ fn same_process_desktop_threads(target: HANDLE) -> Option<(String, Vec<(u32, boo
     windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
     windows::core::link!("user32.dll" "system" fn GetUserObjectInformationW(object: HANDLE, index: i32,
         info: *mut c_void, length: u32, needed: *mut u32) -> BOOL);
+    windows::core::link!("kernel32.dll" "system" fn OpenThread(access: u32, inherit: BOOL, thread: u32) -> HANDLE);
+    windows::core::link!("kernel32.dll" "system" fn GetThreadDescription(thread: HANDLE, description: *mut *mut u16)
+        -> windows::core::HRESULT);
+    windows::core::link!("kernel32.dll" "system" fn LocalFree(memory: *mut c_void) -> *mut c_void);
+    windows::core::link!("ntdll.dll" "system" fn NtQueryInformationThread(thread: HANDLE, class: u32,
+        information: *mut c_void, length: u32, returned: *mut u32) -> i32);
+    windows::core::link!("kernel32.dll" "system" fn GetModuleHandleExW(flags: u32, address: *const c_void,
+        module: *mut *mut c_void) -> BOOL);
+    windows::core::link!("kernel32.dll" "system" fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32);
+    // The thread's name, the file name of its start module (`?` when unknown) and its start address.
+    let describe = |thread: u32| -> (String, String, usize) {
+        const QUERY_INFORMATION: u32 = 0x0040;
+        const QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+        const WIN32_START_ADDRESS: u32 = 9;
+        const FROM_ADDRESS_UNCHANGED_REFCOUNT: u32 = 0x4 | 0x2;
+        let handle = unsafe { OpenThread(QUERY_INFORMATION | QUERY_LIMITED_INFORMATION, BOOL(0), thread) };
+        if handle.0.is_null() || handle.is_invalid() {
+            return (String::new(), "?".to_owned(), 0);
+        }
+        let mut name = String::new();
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if unsafe { GetThreadDescription(handle, &mut text) }.is_ok() && !text.is_null() {
+            let length = (0_usize..).take_while(|&index| unsafe { *text.add(index) } != 0).count();
+            name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+            unsafe { LocalFree(text.cast()); }
+        }
+        let mut start = 0_usize;
+        let status = unsafe {
+            NtQueryInformationThread(handle, WIN32_START_ADDRESS, (&mut start as *mut usize).cast(),
+                std::mem::size_of::<usize>() as u32, std::ptr::null_mut())
+        };
+        let mut module_name = "?".to_owned();
+        if status >= 0 && start != 0 {
+            let mut module: *mut c_void = std::ptr::null_mut();
+            if unsafe { GetModuleHandleExW(FROM_ADDRESS_UNCHANGED_REFCOUNT, start as *const c_void, &mut module) }.as_bool() {
+                let mut path = [0_u16; 260];
+                let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+                let path = String::from_utf16_lossy(&path[..length.min(path.len())]);
+                module_name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
+            }
+        } else {
+            start = 0;
+        }
+        unsafe { let _ = CloseHandle(handle); }
+        (name, module_name, start)
+    };
     let name = |desktop: HANDLE| {
         let mut value = [0_u16; 256];
         let mut needed = 0;
@@ -4598,7 +4720,10 @@ fn same_process_desktop_threads(target: HANDLE) -> Option<(String, Vec<(u32, boo
         if entry.size >= 16 && entry.process == std::process::id() {
             let desktop = unsafe { GetThreadDesktop(entry.thread) };
             match name(desktop) {
-                Some(name) if name == target_name => attached.push((entry.thread, desktop.0 == target.0)),
+                Some(name) if name == target_name => {
+                    let (name, module, start) = describe(entry.thread);
+                    attached.push(AttachedThread { id: entry.thread, same_handle: desktop.0 == target.0, name, module, start });
+                }
                 Some(_) => (),
                 None => unavailable.push(entry.thread),
             }

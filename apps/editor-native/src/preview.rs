@@ -273,6 +273,9 @@ pub struct Preview {
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
+    /// N009: a clicked cell that holds one stored table formula. Its field takes no caret, so the
+    /// cell itself is the selection the stored formula refresh and edit menus start from.
+    stored_formula_cell: Option<(DocumentVersion, u32, CellParagraph)>,
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
     recovery_claim: Option<jueony_editor_native::DraftRestoreClaim>,
@@ -292,6 +295,8 @@ mod agent_blank_table;
 
 #[path = "preview_agent_basic_draft.rs"]
 mod agent_basic_draft;
+#[path = "preview_agent_form_fill.rs"]
+mod agent_form_fill;
 
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
@@ -525,6 +530,7 @@ impl Preview {
             cell_view: None,
             merge_start: None,
             merged_cell: None,
+            stored_formula_cell: None,
             file: None,
             recovered_format: None,
             recovery_claim: None,
@@ -3753,6 +3759,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn clear_pointer_object_focus(&mut self) {
         self.clear_rectangle_focus();
+        self.stored_formula_cell = None;
         self.block_selection = None;
         self.text_box_focus = None;
         self.equation_focus = None;
@@ -3840,6 +3847,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
+        } else if let Some((page, cell)) = self.stored_formula_cell_at(x, y) {
+            // N009: a stored formula's field takes no caret, so the cell itself is selected for the
+            // stored formula refresh and edit menus, local and Agent.
+            let caret = TextPosition { paragraph: cell.table.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.stored_formula_cell = Some((version, page, cell));
+            self.show_notice("저장 수식 셀을 선택했습니다.");
+            PointerPosition::Picture
         } else if let Some(focus) = self.nested_cell_input_field_at(x, y) {
             self.publish_cell_view(focus)?;
             PointerPosition::CellView
@@ -4024,6 +4039,35 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.hit_test_body(self.version, page_index, x, y).ok().flatten()
     }
 
+    /// N009: the one direct table cell under (x, y) on the shown page whose paragraph holds a
+    /// stored table formula, with the page index.
+    fn stored_formula_cell_at(&self, x: f64, y: f64) -> Option<(u32, CellParagraph)> {
+        let page = self.page()?;
+        let mut regions = page.table_cells.iter().filter(|region| {
+            let bounds = region.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+        });
+        let region = regions.next()?;
+        if regions.next().is_some() {
+            return None;
+        }
+        let cell = CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 };
+        self.editor.stored_formula_parts(self.version, cell)?;
+        Some((page.index, cell))
+    }
+
+    /// N009: the stored formula cell a click selected, while that selection is still the current
+    /// one: the same revision and page, no cell caret or cell view, and the body caret parked at
+    /// the table where the click put it.
+    pub(crate) fn selected_stored_formula_cell(&self) -> Option<CellParagraph> {
+        let (version, page, cell) = self.stored_formula_cell?;
+        let parked = TextPosition { paragraph: cell.table.anchor, byte: 0 };
+        (version == self.version && self.page()?.index == page && self.cell_focus.is_none()
+            && self.active_cell_view().is_none() && self.caret == parked
+            && self.editor.stored_formula_parts(version, cell).is_some())
+            .then_some(cell)
+    }
+
     fn cell_hit(&self, x: f64, y: f64) -> Option<CellTextPosition> {
         let page = self.page.as_ref()?;
         page.table_cell_at(x, y)?;
@@ -4075,6 +4119,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.stored_formula_cell = None;
         self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
@@ -4137,6 +4182,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.stored_formula_cell = None;
         self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
@@ -7361,6 +7407,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();
         self.cell_focus = None;
+        // An equation, picture, text box or rectangle selected in the document shown before
+        // belongs to that document. `selected_equation` and its kin already ignore it because
+        // its version is gone, but paste eligibility reads the raw focus and would refuse.
+        self.clear_pointer_object_focus();
         self.page = Some(page);
         self.cancel_pending_input();
     }

@@ -88,6 +88,9 @@ impl super::WindowState {
 mod gallery_style_shortcuts;
 #[path = "window_character_style_definition.rs"]
 mod character_style_definition;
+// N013 Agent: the number keys a reassignment proposal reads, its review copy and its apply.
+#[path = "window_style_shortcut_agent.rs"]
+mod style_shortcut_agent;
 
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";

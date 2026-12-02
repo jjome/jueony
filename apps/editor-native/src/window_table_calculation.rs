@@ -17,7 +17,7 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
         let Some(target) = self.preview.borrow().calculation_target() else {
-            return self.set_notice(hwnd, "저장 수식 바로 오른쪽의 일반 셀을 선택하세요.");
+            return self.set_notice(hwnd, "저장 수식 셀이나 그 바로 오른쪽의 일반 셀을 선택하세요.");
         };
         let approval = self.preview.borrow().preview_hwp_sum_copy(&target);
         let Ok(approval) = approval else {
@@ -195,8 +195,10 @@ impl WindowState {
         let refresh = self.preview.borrow().adjacent_sum_refresh(&target);
         let initial_formula = refresh.as_ref().map(|(_, approval)| approval.expression().to_owned())
             .or_else(|| self.preview.borrow().adjacent_stored_sum(&target));
+        // N009: the stored formula cell itself may be the selection, not its right neighbour.
+        let place = if target.is_stored_formula_cell() { "선택한 저장 수식" } else { "왼쪽 저장 수식" };
         let summary = refresh.as_ref().map(|(cell, approval)| format!(
-            "왼쪽 저장 수식 · {}행 {}열 · 필드 {}\r\n{}   저장 {} → 계산 {}",
+            "{place} · {}행 {}열 · 필드 {}\r\n{}   저장 {} → 계산 {}",
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, approval.field_id(),
             approval.expression(), approval.stored(), approval.calculated(),
         ));
@@ -217,7 +219,7 @@ impl WindowState {
             }
             if let Some((_, approval)) = refresh {
                 self.run_edit_key(hwnd, |preview| match preview.apply_adjacent_sum_refresh(&target, approval) {
-                    Ok(true) => preview.show_notice("왼쪽 저장 수식 결과를 갱신했습니다."),
+                    Ok(true) => preview.show_notice(&format!("{place} 결과를 갱신했습니다.")),
                     Ok(false) => preview.show_notice("저장된 수식 결과가 이미 같습니다."),
                     Err(DocumentError::StaleVersion) => preview.show_notice(CALCULATION_STALE),
                     Err(_) => preview.show_notice("저장 수식 결과를 갱신할 수 없습니다."),

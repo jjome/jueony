@@ -11,6 +11,9 @@ use crate::{
 mod fields;
 pub use fields::{BodyFormError, BodyFormFieldReview, BodyFormFields, BodyFormSuggestionInput, BodyFormSuggestions};
 pub use fields::{valid_form_field_name, valid_form_field_value};
+// N040 Agent: `business_form::agent` fills the open document's markers through a reviewed copy.
+#[cfg(windows)]
+pub use fields::agent;
 
 #[cfg(windows)]
 #[path = "business_form_template_binding.rs"]

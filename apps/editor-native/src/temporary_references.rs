@@ -215,6 +215,22 @@ impl TemporaryReferences {
             index.find_question(workspace, selected, question))
     }
 
+    /// N036: BM25 or hybrid passage ranking over the selected attachments, cited like
+    /// [`Self::find_question`]. `Ok(None)` when the embedding model of a hybrid ranking could not run.
+    pub fn find_ranked(
+        &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId], query: &str,
+        ranking: crate::reference_ranking::Ranking<'_>,
+    ) -> Result<Option<ReferenceMatches>, TemporaryReferenceError> {
+        let mut ranked = true;
+        let matches = self.search_selected(store, selected, |index, workspace, selected| {
+            Ok(index.find_ranked(workspace, selected, query, ranking)?.unwrap_or_else(|| {
+                ranked = false;
+                ReferenceMatches { citations: Vec::new(), has_more: false }
+            }))
+        })?;
+        Ok(ranked.then_some(matches))
+    }
+
     fn search_selected(
         &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId],
         search: impl FnOnce(&ReferenceIndex, WorkspaceId, &[ReferenceId]) -> Result<ReferenceMatches, ReferenceError>,

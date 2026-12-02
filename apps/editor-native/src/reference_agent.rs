@@ -5,7 +5,8 @@
 //!    model turn (N033), so neither the question nor any source text leaves the computer.
 //! 2. *Ask.* Each model turn is one JSON action. `search` names one attached source for an exact
 //!    string search (G084), in any attached format (G126), or asks a ranked question of the
-//!    attached sources. Unknown sources and invalid queries are refused in the observation.
+//!    attached sources. Where the port offers them, BM25 and hybrid passage ranking (N036) are
+//!    two more search modes. Unknown sources and invalid queries are refused in the observation.
 //! 3. *Cite.* Every hit is read again from its current original and shown to the user. Only the
 //!    excerpts the user approves reach the next turn, numbered for citation.
 //! 4. *Check.* An answer must cite approved evidence. Each cited excerpt is read again before the
@@ -25,6 +26,7 @@ use crate::{
     model_runtime::{Cancellation, ModelFailure},
     pdf_reference::PdfReferenceError,
     reference_index::{Citation, ReferenceError},
+    reference_ranking::{PassageEmbedder, Ranking, RankingMethod},
     temporary_references::{
         ExcelCitation, ExcelReference, MixedReferenceCitation, MixedReferenceId, TemporaryReferenceError,
         TemporaryReferenceId, TemporaryReferences, WordCitation, WordReference,
@@ -138,6 +140,19 @@ pub trait ReferenceSearchPort {
 
     /// Reads a citation again from its current original.
     fn read(&mut self, citation: &Self::Citation) -> Result<Evidence, ReferenceToolError>;
+
+    /// The passage rankings (N036) [`Self::rank`] offers for these sources. None by default.
+    fn ranking_methods(&self) -> Vec<RankingMethod> {
+        Vec::new()
+    }
+
+    /// Passage ranking (N036) over the given sources, best first. `None` when `method` is not
+    /// offered for these sources, and an empty list when no passage shares a word with the query.
+    fn rank(
+        &mut self, _sources: &[usize], _query: &str, _method: RankingMethod,
+    ) -> Result<Option<Vec<Self::Citation>>, ReferenceToolError> {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +198,8 @@ impl ReferenceRunOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReferenceAction {
     Search { query: String, source: Option<String>, question: bool },
+    /// A `bm25` or `hybrid` search (N036).
+    Ranked { query: String, source: Option<String>, method: RankingMethod },
     Answer { answer: String, citations: Vec<usize> },
     NoAnswer,
 }
@@ -214,7 +231,11 @@ pub fn decode_reference_action(reply: &str) -> Option<ReferenceAction> {
             let question = match wire.mode.as_deref() {
                 Some("literal") => false,
                 Some("question") => true,
-                _ => return None,
+                Some(mode) => {
+                    let method = RankingMethod::from_mode(mode)?;
+                    return Some(ReferenceAction::Ranked { query: wire.query?, source: wire.source, method });
+                }
+                None => return None,
             };
             Some(ReferenceAction::Search { query: wire.query?, source: wire.source, question })
         }
@@ -240,7 +261,27 @@ fn valid_text(text: &str, limit: usize) -> bool {
     !text.is_empty() && text.chars().count() <= limit && !text.chars().any(char::is_control)
 }
 
-fn payload(question: &str, names: &[String], sent: &[Evidence], observation: &Value, turns: usize, searches: usize) -> String {
+/// How the model asks for each passage ranking the port offers (N036). Empty when it offers none,
+/// so a run without them sends the protocol unchanged.
+fn ranking_protocol(methods: &[RankingMethod]) -> String {
+    if methods.is_empty() {
+        return String::new();
+    }
+    let mut lines = String::from("\n다음 순위 검색도 쓸 수 있습니다. 첨부한 자료의 문단과 표 셀을 순위대로 찾고, source를 주면 그 자료만 찾습니다.");
+    for method in methods {
+        let how = match method {
+            RankingMethod::Bm25 => "질의와 낱말이 겹치는 정도(BM25)",
+            RankingMethod::Hybrid => "낱말이 겹치는 정도와 의미가 가까운 정도를 함께 본 순위(BM25와 임베딩 결합)",
+        };
+        lines.push_str(&format!("\n{{\"action\":\"search\",\"mode\":\"{}\",\"query\":\"찾을 낱말\"}} : {how}로 찾습니다.", method.mode()));
+    }
+    lines
+}
+
+fn payload(
+    question: &str, names: &[String], methods: &[RankingMethod], sent: &[Evidence], observation: &Value,
+    turns: usize, searches: usize,
+) -> String {
     let data = json!({
         "question": question,
         "sources": names.iter().enumerate().map(|(index, name)| json!({ "index": index, "name": name })).collect::<Vec<_>>(),
@@ -250,7 +291,7 @@ fn payload(question: &str, names: &[String], sent: &[Evidence], observation: &Va
         "budget": { "model_turns": turns, "searches": searches },
         "observation": observation,
     });
-    format!("{PROTOCOL}\n\n{data}")
+    format!("{PROTOCOL}{}\n\n{data}", ranking_protocol(methods))
 }
 
 /// Name of the strict function a tool-capable provider must call for each turn.
@@ -276,6 +317,14 @@ pub fn reference_tool_parameters() -> Value {
     })
 }
 
+/// The search a model step asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchKind {
+    Literal,
+    Question,
+    Ranked(RankingMethod),
+}
+
 /// What the host does next with a [`ReferenceRun`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReferenceStep {
@@ -291,6 +340,8 @@ pub enum ReferenceStep {
 pub struct ReferenceRun<C> {
     question: String,
     names: Vec<String>,
+    /// Passage rankings the port offered when the run started (N036).
+    methods: Vec<RankingMethod>,
     limits: ReferenceRunLimits,
     model_turns: usize,
     searches: usize,
@@ -324,7 +375,7 @@ impl<C: Clone> ReferenceRun<C> {
             Err(error) => return Err(ended(ended_by(error))),
         }
         Ok(Self {
-            question: question.to_owned(), names, limits, model_turns: 0, searches: 0, sent: Vec::new(),
+            question: question.to_owned(), names, methods: port.ranking_methods(), limits, model_turns: 0, searches: 0, sent: Vec::new(),
             cited: Vec::new(), observation: json!({ "kind": "start" }), review: None, finished: false,
         })
     }
@@ -361,7 +412,7 @@ impl<C: Clone> ReferenceRun<C> {
         if self.model_turns == self.limits.model_turns {
             return Err(self.finish(ReferenceRunEnd::TurnLimit));
         }
-        let text = payload(&self.question, &self.names, &self.sent, &self.observation,
+        let text = payload(&self.question, &self.names, &self.methods, &self.sent, &self.observation,
             self.limits.model_turns - self.model_turns, self.limits.searches - self.searches);
         self.model_turns += 1;
         Ok(text)
@@ -391,13 +442,16 @@ impl<C: Clone> ReferenceRun<C> {
         let Some(action) = decode_reference_action(reply) else {
             return ReferenceStep::Finished(self.finish(ReferenceRunEnd::InvalidReply));
         };
-        let (query, source, ranked) = match action {
+        let (query, source, kind) = match action {
             ReferenceAction::NoAnswer => return ReferenceStep::Finished(self.finish(ReferenceRunEnd::NoAnswer)),
             ReferenceAction::Answer { answer, citations } => {
                 let end = self.check_answer(port, answer, citations);
                 return ReferenceStep::Finished(self.finish(end));
             }
-            ReferenceAction::Search { query, source, question: ranked } => (query, source, ranked),
+            ReferenceAction::Search { query, source, question } => {
+                (query, source, if question { SearchKind::Question } else { SearchKind::Literal })
+            }
+            ReferenceAction::Ranked { query, source, method } => (query, source, SearchKind::Ranked(method)),
         };
         if self.searches == self.limits.searches {
             return ReferenceStep::Finished(self.finish(ReferenceRunEnd::SearchLimit));
@@ -412,12 +466,19 @@ impl<C: Clone> ReferenceRun<C> {
                 Some(index) => vec![index],
                 None => return self.refused("unknown_source"),
             },
-            None if ranked => (0..self.names.len()).collect(),
+            None if kind != SearchKind::Literal => (0..self.names.len()).collect(),
             None => return self.refused("source_required"),
         };
-        let found = if ranked { port.ask(&scope, &query) } else { port.find(scope[0], &query).map(Some) };
+        let found = match kind {
+            SearchKind::Literal => port.find(scope[0], &query).map(Some),
+            SearchKind::Question => port.ask(&scope, &query),
+            // A ranking the run did not offer is refused like one the port cannot run.
+            SearchKind::Ranked(method) if !self.methods.contains(&method) => Ok(None),
+            SearchKind::Ranked(method) => port.rank(&scope, &query, method),
+        };
         let hits = match found {
             Ok(Some(hits)) => hits,
+            Ok(None) if matches!(kind, SearchKind::Ranked(_)) => return self.refused("ranking_unsupported"),
             Ok(None) => return self.refused("question_unsupported"),
             Err(ReferenceToolError::InvalidQuery) => return self.refused("invalid_query"),
             Err(error) => return ReferenceStep::Finished(self.finish(ended_by(error))),
@@ -558,12 +619,32 @@ pub struct AttachedReferences<'a> {
     store: &'a mut WorkspaceStore,
     temporary: Option<&'a TemporaryReferences>,
     sources: Vec<(String, AttachedSource<'a>)>,
+    /// The embedding model of hybrid ranking (N036). The app ships none, so only a host that
+    /// provides one offers hybrid ranking.
+    embedder: Option<&'a dyn PassageEmbedder>,
 }
 
 impl<'a> AttachedReferences<'a> {
     /// `temporary` holds the chat's HWP, HWPX, TXT, MD and PDF attachments, when there are any.
     pub fn new(store: &'a mut WorkspaceStore, temporary: Option<&'a TemporaryReferences>) -> Self {
-        Self { store, temporary, sources: Vec::new() }
+        Self { store, temporary, sources: Vec::new(), embedder: None }
+    }
+
+    /// Offers hybrid ranking with `embedder` next to BM25 (N036).
+    pub fn with_embedder(mut self, embedder: &'a dyn PassageEmbedder) -> Self {
+        self.embedder = Some(embedder);
+        self
+    }
+
+    /// The HWP, HWPX, TXT and MD attachments among `sources`, the ones passage ranking reads.
+    fn native(&self, sources: &[usize]) -> Result<Vec<(usize, TemporaryReferenceId)>, ReferenceToolError> {
+        let mut ids = Vec::with_capacity(sources.len());
+        for &source in sources {
+            if let AttachedSource::Native(id) = self.source(source)? {
+                ids.push((source, id));
+            }
+        }
+        Ok(ids)
     }
 
     /// Adds one source under a unique, single-line name the model may use.
@@ -623,6 +704,34 @@ impl ReferenceSearchPort for AttachedReferences<'_> {
         let Some(temporary) = self.temporary.filter(|_| !ids.is_empty()) else { return Ok(None) };
         let selected: Vec<TemporaryReferenceId> = ids.iter().map(|(_, id)| *id).collect();
         let found = temporary.find_question(&mut *self.store, &selected, question)?;
+        Ok(Some(found.citations.into_iter().filter_map(|citation| {
+            let (source, _) = ids.iter().find(|(_, id)| id.reference() == citation.reference())?;
+            Some(AttachedCitation::Native(*source, citation))
+        }).collect()))
+    }
+
+    fn ranking_methods(&self) -> Vec<RankingMethod> {
+        let native = self.sources.iter().any(|(_, source)| matches!(source, AttachedSource::Native(_)));
+        if !native || self.temporary.is_none() {
+            return Vec::new();
+        }
+        if self.embedder.is_some() { RankingMethod::ALL.to_vec() } else { vec![RankingMethod::Bm25] }
+    }
+
+    fn rank(
+        &mut self, sources: &[usize], query: &str, method: RankingMethod,
+    ) -> Result<Option<Vec<AttachedCitation>>, ReferenceToolError> {
+        let ranking = match (method, self.embedder) {
+            (RankingMethod::Bm25, _) => Ranking::Bm25,
+            (RankingMethod::Hybrid, Some(embedder)) => Ranking::Hybrid(embedder),
+            (RankingMethod::Hybrid, None) => return Ok(None),
+        };
+        // Passages are ranked in the HWP, HWPX, TXT and MD attachments; PDF, Word and Excel are
+        // searched literally.
+        let ids = self.native(sources)?;
+        let Some(temporary) = self.temporary.filter(|_| !ids.is_empty()) else { return Ok(None) };
+        let selected: Vec<TemporaryReferenceId> = ids.iter().map(|(_, id)| *id).collect();
+        let Some(found) = temporary.find_ranked(&mut *self.store, &selected, query, ranking)? else { return Ok(None) };
         Ok(Some(found.citations.into_iter().filter_map(|citation| {
             let (source, _) = ids.iter().find(|(_, id)| id.reference() == citation.reference())?;
             Some(AttachedCitation::Native(*source, citation))

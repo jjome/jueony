@@ -78,6 +78,12 @@
       "needs": ["prepared-engine", "mingw"],
       "description": "Wrapper page setup, picture and rectangle integration tests."
     },
+    "wrapper-it-r15-record": {
+      "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
+      "lib": false, "bins": [], "tests": ["r15_wrapper_record"], "filters": [], "ignored": false,
+      "needs": ["prepared-engine", "mingw"],
+      "description": "R15 wrapper-only record: the prepared engine's fingerprint and pinned patch-set hash against engine/patches, and the shared documents. Set JUEONY_R15_WRAPPER_RECORD to a new file, then run app-it-document-facade with the same variable to compare it with the editor's real file path."
+    },
 
     "app-full": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
@@ -228,7 +234,7 @@
     "app-it-body": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n012_character_style_separation", "n013_style_gallery_preview", "g113_hwpx_saved_other_font", "n046_paragraph_direction_files", "nr11_style_list_acceptance"],
+      "tests": ["native_body_fonts", "native_body_input_field_refill", "native_body_page_removal", "native_body_page_text_copy", "native_body_search", "native_caret_flow", "native_character_format", "native_paragraph_flow", "native_paragraph_geometry", "native_paragraph_numbering", "native_paragraph_style_creation", "native_paragraph_style_import", "native_paragraph_tabs", "native_single_line_overlap", "native_line_numbers", "n011_style_copy_next_link", "n012_character_style_definition", "n012_character_style_separation", "n013_style_gallery_preview", "g113_hwpx_saved_other_font", "n046_paragraph_direction_files", "nr11_style_list_acceptance", "nr11_list_id_validation"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Editor body text, paragraph, style and font integration tests."
@@ -266,10 +272,10 @@
     "app-it-agent-context": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": false, "bins": [],
-      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts", "g089_agent_basic_draft", "native_g018_agent_refusal", "native_reference_agent"],
+      "tests": ["native_n030_document_context", "native_n031_read_loop", "native_r10_context_boundary", "native_rag_corpus", "n036_retrieval_comparison", "reference_dirty_pair", "reference_open_snapshot", "reference_transfer_workspace", "native_g083_agent_ports", "native_n031_agent_loop", "native_r10_agent_context", "live_provider_accounts", "g089_agent_basic_draft", "n040_agent_form_fill", "native_g018_agent_refusal", "native_reference_agent", "n036_reference_agent_ranking"],
       "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
-      "description": "Editor document context, read loop, agent ports and loop, agent drafts, refusals and references, provider accounts and reference transfer integration tests."
+      "description": "Editor document context, read loop, agent ports and loop, agent drafts and form fills, refusals and references, provider accounts and reference transfer integration tests."
     },
     "app-it-macros": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
@@ -470,6 +476,12 @@
       "reason": "Wrapper PDF export feeds editor PDF, preview and print."
     },
     {
+      "id": "r15-records",
+      "paths": ["engine/rhwp-wrap/tests/r15_wrapper_record.rs", "engine/rhwp-wrap/tests/r15_support/**"],
+      "targets": ["wrapper-it-r15-record", "app-it-document-facade", "impact-map-selfcheck"],
+      "reason": "The R15 engine identity and layer records are shared by the wrapper-only record and the editor regression record, which includes the support file with #[path]."
+    },
+    {
       "id": "app-cargo",
       "paths": ["apps/editor-native/Cargo.toml", "apps/editor-native/Cargo.lock"],
       "targets": ["app-full", "desktop-r15-default", "package-layout", "package-release-check"],
@@ -594,6 +606,12 @@
       "paths": ["apps/editor-native/**/*business*.rs", "apps/editor-native/**/*form_copy*.rs", "apps/editor-native/src/final_two_line_*.rs", "apps/editor-native/**/*docx*.rs", "apps/editor-native/src/bin/jueony_docx_copy/**"],
       "targets": ["app-unit-business-forms", "desktop-r15-default", "desktop-r15-approved-copies"],
       "reason": "Business forms, review bundles and approved copies."
+    },
+    {
+      "id": "app-form-agent",
+      "paths": ["apps/editor-native/src/business_form_agent.rs", "apps/editor-native/src/domain/services/form_fill_edits.rs", "apps/editor-native/src/host_form_fill.rs", "apps/editor-native/src/jueony_form_fill.rs", "apps/editor-native/src/preview_agent_form_fill.rs", "apps/editor-native/src/window_form_agent.rs", "apps/editor-native/src/window_form_agent_window_test.rs"],
+      "targets": ["app-unit-business-forms", "app-unit-agent-review", "app-unit-editing-core", "app-it-agent-context"],
+      "reason": "N040 form fill Agent: the single-checkpoint engine fill and its read-back, the reviewed copy, the window menu and the n040_ unit and integration tests."
     },
     {
       "id": "app-macros",

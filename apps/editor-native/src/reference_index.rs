@@ -1,5 +1,8 @@
 #[path = "reference_question.rs"]
 mod question;
+// N036: BM25 and hybrid passage ranking for the reference tool.
+#[path = "reference_ranked.rs"]
+mod ranked;
 
 use crate::workspaces::WorkspaceId;
 use crate::{DocumentError, DocumentSourceLocation, DocumentVersion, Jueony};

@@ -1,6 +1,7 @@
-//! N011 and N013 Agent paths: the live-document side of a paragraph style import and of an
-//! institution style gallery import. The reviews, preflights and single applies come from
-//! `agent_review::style_import` and `agent_review::gallery_import`.
+//! N011 and N013 Agent paths: the live-document side of a paragraph style import, of an
+//! institution style gallery import (with its optional direct application) and of a paragraph
+//! style order move. The reviews, preflights and applies come from `agent_review::style_import`,
+//! `agent_review::gallery_import` and `agent_review::style_order`.
 
 use super::Preview;
 use crate::agent_review::{
@@ -8,6 +9,7 @@ use crate::agent_review::{
     gallery_import::{ApprovedGalleryImport, GalleryImportCall, GalleryImportReview, GalleryImportSource},
     next_paragraph_style::NextStyleScope,
     style_import::{ApprovedStyleImport, StyleImportCall, StyleImportReview, StyleImportSource},
+    style_order::{ApprovedStyleOrder, StyleOrderCall, StyleOrderReview, movable_styles},
 };
 
 impl Preview {
@@ -44,13 +46,38 @@ impl Preview {
         &self, scope: NextStyleScope, source: GalleryImportSource, call: &GalleryImportCall,
     ) -> Result<(GalleryImportReview, AgentReviewText), AgentEditError> {
         let bound = self.gallery_import_ready()?;
-        GalleryImportReview::capture(&self.editor, self.version, scope, self.preferred_format(), bound, source, call)
+        GalleryImportReview::capture(
+            &self.editor, self.version, scope, self.preferred_format(), bound, self.caret.paragraph, source, call,
+        )
     }
 
     pub(crate) fn apply_gallery_import(
         &mut self, approval: ApprovedGalleryImport, scope: NextStyleScope,
     ) -> Result<(), AgentEditError> {
         self.gallery_import_ready()?;
+        // A failed direct application still leaves the import, which is shown before the error.
+        let applied = approval.apply(&mut self.editor, self.version, scope)?;
+        self.refresh_formatted_body(applied.version);
+        applied.application
+    }
+
+    /// N013: the paragraph style names a style order request may move, read from this revision.
+    pub(crate) fn movable_paragraph_styles(&self) -> Result<Vec<String>, jueony_editor_native::DocumentError> {
+        Ok(movable_styles(&self.editor.paragraph_style_declarations(self.version)?))
+    }
+
+    pub(crate) fn review_style_order(
+        &self, scope: NextStyleScope, call: &StyleOrderCall,
+    ) -> Result<(StyleOrderReview, AgentReviewText), AgentEditError> {
+        if self.cell_view_active() {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        StyleOrderReview::capture(&self.editor, self.version, scope, self.preferred_format(), call)
+    }
+
+    pub(crate) fn apply_style_order(
+        &mut self, approval: ApprovedStyleOrder, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
         let version = approval.apply(&mut self.editor, self.version, scope)?;
         self.refresh_formatted_body(version);
         Ok(())

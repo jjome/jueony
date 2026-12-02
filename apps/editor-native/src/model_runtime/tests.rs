@@ -25,6 +25,8 @@ mod provider_boundary_wire_tests;
 mod live_harness_wire_tests;
 #[path = "agent_tool_wire_tests.rs"]
 mod agent_tool_wire_tests;
+#[path = "n036_reference_ranking_wire_tests.rs"]
+mod n036_reference_ranking_wire_tests;
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
 const TIMEOUT: Duration = Duration::from_secs(4);

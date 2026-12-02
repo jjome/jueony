@@ -226,3 +226,45 @@ Win32 시험(작성만): `window_basic_draft_agent_window_test.rs`의 `g089_agen
 | 제품 변경: G049 연결(`322bbe5e1`), G048 HWP 입력 전 거절(`734810808`) | 메뉴·분기·라우터·도구가 이어져 있고, 거절은 빌림을 끝낸 뒤 알린다. |
 
 시험 9개, 시험 고침 1개, 제품 변경 2개를 읽었다. 고친 시험: 없음. 의심되는 제품 결함: 없음.
+
+## 7차 · N040 기관 양식 채우기의 AI Agent 연결 (2026-12-02)
+
+통합 `eab55fb02`를 합친 뒤 구현했다(커밋 `fb56f99c0` 라이브러리·통합 시험, `2f9368772` 창 메뉴·창 시험). 빌드·시험은 실행하지 않았다. 양식은 모두 이 저장소에서 만든 합성 양식이고, 실제 기관 양식 원본 수집·대조는 외부 자료가 필요한 후속으로 남긴다.
+
+**AI → AI로 열린 문서의 기관 양식 항목 채우기(OpenAI·로컬)…**(메뉴 ID 2320)는 열린 문서의 `{{항목}}`·`{{본문:항목}}` 자리표식을 기존 양식 규칙 그대로 찾는다(본문, 직접 평면 표, 병합 셀, 두 문단 셀, 직접 머리말·꼬리말). 찾기 코드는 `business_form_fields.rs`의 `discover`로 떼어 템플릿 파일 경로와 함께 쓴다(동작은 같다). 편집 잠금이 있으면 읽기 전에 거절한다. 전송 확인 창에서 사람이 사실을 입력·검토하고, 모델에는 항목 이름·단답/서술 구분·그 사실만 보낸다. OpenAI는 항목마다 문자열 하나인 엄격 도구 `fill_form_fields`로, 로컬 모델(127.0.0.1)은 같은 JSON 객체를 글로 답한다. 응답은 항목과 정확히 같은 키의 JSON 객체 하나여야 하며(위치 배열 거절), 값은 한 줄 180자·자리표식 없음·방향 제어 문자 없음이어야 한다. 같은 형식 사본에 채우고 저장·재열기한 뒤 모든 양식 문단과 표 격자·머리말 소유를 다시 확인하고, 바뀌는 문단마다 구조 단위(본문 문단·표 셀·머리말/꼬리말 변경)로 승인 창에 보인다. 승인 뒤 탭·리비전·캐럿·업무(디렉터리, 활성 업무, 리비전)를 다시 확인하고, 엔진의 새 묶음 편집 `fill_form_markers`로 본문·셀·병합 셀·머리말 치환을 체크포인트 하나에서 한 리비전·한 실행 취소로 넣는다. 치환 하나라도 실패하면 체크포인트로 되돌려 리비전·기록이 그대로이고, 넣은 뒤 다시 읽은 결과가 다르면 바로 실행 취소한다.
+
+| 구분 | 파일 |
+| --- | --- |
+| 엔진 묶음 편집 | `domain/services/form_fill_edits.rs`(편집 서비스 하위 모듈), `host_form_fill.rs`, `jueony_form_fill.rs`(각 허브에 모듈 선언 2–3줄) |
+| 라이브러리 Agent | `business_form_agent.rs`(`business_form::agent`, Windows 전용) |
+| 창 흐름 | `window_form_agent.rs`(`window_agent_loop.rs` 하위 모듈, 대기 요청 칸·바쁨·차례·완료 분기 각 1–2줄), `preview_agent_form_fill.rs`, `document_menu.rs`·`window_menu_dispatch.rs` 각 1–3줄 |
+
+시험(작성만):
+- `tests/n040_agent_form_fill.rs`: `n040_agent_tool_payload_and_reply_keep_to_the_form_fields`, `n040_agent_fills_body_table_merged_two_paragraph_and_story_forms_through_one_undo_in_both_formats`, `n040_agent_refuses_failed_turns_stale_reviews_and_locks_and_keeps_the_original_in_both_formats`(주입한 엄격 도구 포트), `n040_agent_local_loopback_model_fills_the_form_over_127_0_0_1_in_both_formats`(127.0.0.1 합성 chat completions 서버, `#[ignore]`).
+- `src/window_form_agent_window_test.rs`(`window_model_agent_test.rs`에 선언 3줄, `model-loopback-tests`): `n040_agent_window_fills_declines_approves_and_undoes_a_form_in_both_formats`, `n040_agent_window_refuses_a_locked_form_and_a_workspace_change_in_both_formats`(OpenAI 루프백, 공용 감시기, 일반 함수 데스크톱 클로저). 검토 창 구동 도우미는 G089 창 시험의 것을 `pub(super)`로 열어 같이 쓴다.
+
+```powershell
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --test n040_agent_form_fill -- --include-ignored
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --features "native-isolated-desktop-tests model-loopback-tests" --bin jueony-editor-native n040_agent_window -- --ignored --test-threads=1
+```
+
+남은 것: 실행은 캐럿이 본문에 있을 때만 한다(선택·표 셀·머리말 편집 중이면 안내만). 로컬 모델 경로는 창 시험이 없고 통합 시험 하나만 있다. 실제 기관 공문·결재 양식 원본과 그 항목으로 한 채우기·한글 2024 비교는 외부 자료가 필요하다.
+
+## 8차 · N040 교차 검토 결함 두 가지 수정 (2026-12-02)
+
+nr23-recipes 교차 검토가 찾은 제품 결함 두 가지를 통합 `08778d679`를 합친 뒤 고쳤다(커밋 `0c1cb5560`, 대응표 `562a60bf4`). 빌드·시험은 실행하지 않았다.
+
+1. **정책 확인 오류 구분.** `check_document_edit_policy`는 오래된 버전이면 `StaleVersion`, 편집 잠금이면 `ProtectedDocument`를 돌려준다. 전에는 어떤 오류든 잠금 안내를 냈다. 이제 `ProtectedDocument`만 잠금, `StaleVersion`·`DocumentNotFound`는 "문서가 바뀌었다"(`ChangedContext`), 그 밖의 채우기 실패는 확인 실패(`Readback`)로 알린다. 양식 읽기(`capture`)와 적용(`apply`)이 같은 구분을 쓴다.
+2. **다시 읽기 확인을 체크포인트 안으로.** 전에는 적용 뒤 다시 읽어 다르면 `undo`를 불러, 호출자가 받은 적 없는 리비전으로 가고 채운 내용이 다시 실행 기록에 남았다. 이제 엔진 묶음 편집 `fill_form_markers`가 치환 뒤 기록하기 전에 같은 체크포인트 안에서 양식을 다시 읽고(본문 문단 전체, 직접 평면 표 양식, 직접 머리말·꼬리말 양식 중 하나), 승인 쪽 확인이 거절하면 체크포인트로 되돌린다. 그러면 새 리비전·기록 항목이 생기지 않고 실행 취소·다시 실행 기록도 그대로다(`record_projected_change`와 같은 계약). 검토 사본도 같은 경로로 채운다.
+
+시험(작성만): 단위 시험 `business_form::fields::agent::tests::n040_agent_read_back_mismatch_keeps_the_revision_history_and_bytes_in_both_formats`(검토가 다른 글을 기대하게 바꿔 적용 → `Readback`, 리비전·인코딩 바이트 그대로, 실행 취소·다시 실행 없음, 같은 검토로는 한 번 적용), `n040_agent_stale_policy_check_reports_a_changed_document_not_a_lock`. 통합 시험 `n040_agent_refuses_failed_turns_stale_reviews_and_locks_and_keeps_the_original_in_both_formats`에 오래된 리비전의 `capture`·`apply`가 잠금이 아니라 `ChangedContext`이고 안내에 "잠금"이 없음을 더했다.
+
+대응표: 새 규칙 `app-form-agent`가 N040 Agent 원본(`business_form_agent.rs`, `domain/services/form_fill_edits.rs`, `host_form_fill.rs`, `jueony_form_fill.rs`, `preview_agent_form_fill.rs`, `window_form_agent.rs`, `window_form_agent_window_test.rs`)을 `app-unit-business-forms`·`app-unit-agent-review`·`app-unit-editing-core`·`app-it-agent-context`에 연결한다. 이 가운데 `host_form_fill.rs`·`jueony_form_fill.rs`는 전에는 어느 규칙에도 맞지 않았다. 새 시험 파일은 없고 `n040_agent_form_fill`은 이미 `app-it-agent-context`에 있다. JSON은 PowerShell로 읽어 형식만 확인했다.
+
+## 9차 · N040 병합 셀 양식 검토 사본 실패 수정 (2026-12-02)
+
+25차 통합 회귀(`f44063f2a`)에서 `n040_agent_fills_body_table_merged_two_paragraph_and_story_forms_through_one_undo_in_both_formats`가 본문 두 형식 뒤 `merged hwp`의 `stage`(시험 321행)에서 `Readback`으로 실패했다. 통합 `9fb808af2`를 합친 뒤 제품 코드를 고쳤다(커밋 `eb0f42f9f`). 빌드·시험은 실행하지 않았다.
+
+원인: 검토 사본을 저장·재열기한 문서를 채우기 전 사본의 표·머리말 양식과 `preserves_structure`로 비교했다. 이 비교에는 자원 상태(HWP 추가 스트림, HWPX 보조 항목, DocInfo)가 들어가는데, 글이 바뀐 문서를 저장하면 미리보기 글 같은 스트림을 다시 쓰므로 표·머리말 양식에서는 늘 달라진다. 본문만 있는 양식은 글만 비교해 통과했고, 첫 표 양식인 병합 셀 HWP에서 처음 실패한 것과 맞는다. 셀 주소·병합 스팬·문단 수 쪽의 차이는 아니었다. 템플릿 경로(`BodyFormFields::preview`)는 저장본을 `same_grid`·`same_story_owners`와 행으로만 확인하고, 구조 전체 비교는 같은 문서의 편집 전후에만 쓴다.
+
+수정: 저장·재열기본은 행과 표 격자·머리말 소유만 비교한다(`persisted_rows`, 기존 `same_owners`). 같은 문서 안의 구조 비교는 그대로다. `0c1cb5560`의 체크포인트 안 다시 읽기도 같은 문서 안에서 비교하므로 템플릿 경로와 같은 판정을 한다. 시험은 고치지 않았다. 같은 시험이 병합 셀·두 문단 셀·머리말 양식을 두 형식으로 다시 확인한다.

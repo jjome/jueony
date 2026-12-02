@@ -63,8 +63,8 @@
 | 작업 | 선행 | 구현 | 검증 | Agent | 확인 결과 |
 | --- | --- | --- | --- | --- | --- |
 | [NR-10](native-rust-work/nr-10.md) 찾기·바꾸기·본문 편집 확장 | [NR-03](native-rust-work/nr-03.md) · [NR-04](native-rust-work/nr-04.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현 9/9 · Windows 편집 검증 9/9 · 외부 HTML 굵기 재열기 통과 · 한글 2024 직접 비교는 후속 |
-| [NR-11](native-rust-work/nr-11.md) 글자·문단 서식과 스타일 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현 20/25. HWP·HWPX 스타일 테두리 참조 · 글자 스타일 가져오기·이름 변경·저장 · BOM 기관 프로필 · 미사용 스타일 삭제 · 사용자 번호키 검증. 정의 변경의 기존 범위 자동 반영은 남음. |
-| [NR-12](native-rust-work/nr-12.md) 표 병합·분할·계산·쪽 나눔 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현 36/41. 반복 제목 행 · 병합 표 열 삽입·역삭제 · 파일 교체 시 크기·여백 보호 · 날짜 채우기 · 기존 HWPX 수식 편집 검증. 한글의 표 쪽 경계·간격·계산 비교는 남음. |
+| [NR-11](native-rust-work/nr-11.md) 글자·문단 서식과 스타일 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현·검증 25/25. HWP·HWPX 스타일 테두리 참조와 글자 스타일 가져오기·이름 변경·저장, BOM 기관 프로필, 미사용 스타일 삭제와 번호키를 검증했다. 전용 글자 스타일의 정의를 바꾸면 기존 적용 범위에 반영되며, 공유 모양은 선택한 범위만 분리한다. |
+| [NR-12](native-rust-work/nr-12.md) 표 병합·분할·계산·쪽 나눔 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현·검증 41/41. 반복 제목 행, 병합 표의 열 추가·삭제, 파일 교체 시 크기·여백 보호, 날짜 채우기와 기존 HWPX 수식 편집을 검증했다. 실제 한글에서 표의 쪽 경계·간격·계산 결과를 대조하는 검수는 남았다. |
 | [NR-13](native-rust-work/nr-13.md) 구역·다단·용지·바탕쪽 | [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | — |
 | [NR-14](native-rust-work/nr-14.md) 머리말·각주·책갈피·필드·메모 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | — |
 | [NR-15](native-rust-work/nr-15.md) 그림·도형·글상자·개체 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | G022 Windows 3/3 · 본문 수식 속성·PNG 크기, 내부 개체 사본 양형식 재열기 · 한글 2024 대조 후속 |

@@ -1438,7 +1438,10 @@ unsafe extern "system" fn drive_response_source(response: HWND, _: u32, timer: u
     if let Some(dialog) = owned_popup(response) {
         let mut title = [0u16; 96];
         let count = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
-        let mut text = [0u16; 2048];
+        let units = unsafe { GetDlgItem(Some(dialog), 106) }.ok().map_or(0, |edit| {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(edit) }.max(0) as usize
+        });
+        let mut text = vec![0; units + 1];
         let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
         SOURCE_TEXT.set(Some((String::from_utf16_lossy(&title[..count]), String::from_utf16_lossy(&text[..length]))));
         EXPECT_SOURCE.take();

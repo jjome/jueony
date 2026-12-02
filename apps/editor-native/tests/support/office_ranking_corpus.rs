@@ -37,9 +37,13 @@ pub fn replaced_pdf() -> Vec<u8> {
 }
 
 pub fn document() -> Vec<u8> {
+    document_with_tail("")
+}
+
+pub fn document_with_tail(tail: &str) -> Vec<u8> {
     word::package(&word::XML
         .replace("미선택 예산 &amp; 😀", "CITE-48000 WORD-FIRST")
-        .replace("다음 줄", "CITE-48000 WORD-LAST"))
+        .replace("다음 줄", &format!("CITE-48000 WORD-LAST{tail}")))
 }
 
 pub fn replaced_document() -> Vec<u8> {

@@ -31,6 +31,7 @@ unsafe extern "system" fn drive_office_answer(owner: HWND, _: u32, _: usize, _: 
 }
 
 fn review_office_answer(owner: HWND, state: &WindowState, path: PathBuf, replacement: Vec<u8>, expected: &str) {
+    use sha2::{Digest, Sha256};
     let observation = std::rc::Rc::new(RefCell::new(None));
     let seen = observation.clone();
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -59,7 +60,11 @@ fn review_office_answer(owner: HWND, state: &WindowState, path: PathBuf, replace
     assert!(open && !navigate, "Office excerpts are read locally without opening an editor tab");
     let (title, contents) = original.expect("approved original in a nested dialog");
     assert_eq!(title, "승인 자료 원문");
-    assert_eq!(contents.replace("\r\n", "\n").trim_end_matches('\n'), expected);
+    let contents = contents.trim_end_matches("\r\n");
+    let expected = expected.replace('\n', "\r\n");
+    assert_eq!(contents.encode_utf16().count(), expected.encode_utf16().count());
+    assert!(contents.ends_with(expected.rsplit("\r\n").next().unwrap()));
+    assert_eq!(Sha256::digest(contents.as_bytes()), Sha256::digest(expected.as_bytes()));
     let (title, reason) = refused.expect("source replacement rejected in the same response window");
     assert_eq!(title, "승인 자료를 열 수 없습니다");
     assert!(reason.contains("바뀌"), "{reason}");
@@ -85,6 +90,17 @@ fn exercise_dispatch() {
     let pdf = corpus::pdf();
     let updated_pdf = corpus::replaced_pdf();
     let word = corpus::document();
+    let paragraph = "앞 예산 & 😀\t뒤\nCITE-48000 WORD-LAST";
+    let last_line = "\n원문 마지막 🧭";
+    let line = "Only shown locally. 해당 문단에서만 읽을 수 있는 자료입니다.\n";
+    let source_bytes = 2 * 1024 * 1024 + 1;
+    let padding = source_bytes - paragraph.len() - last_line.len();
+    let mut tail = line.repeat(padding / line.len());
+    tail.push_str(&" ".repeat(padding - tail.len()));
+    tail.push_str(last_line);
+    assert_eq!(paragraph.len() + tail.len(), source_bytes);
+    let large_word = corpus::document_with_tail(&tail);
+    let word_view = format!("c.docx · 3번째 문단 · UTF-8 22..32\n\n{paragraph}{tail}");
     let replaced = corpus::replaced_document();
     let workbook = corpus::workbook();
     let updated_workbook = corpus::replaced_workbook();
@@ -147,7 +163,7 @@ fn exercise_dispatch() {
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
         store.set_chat_model(workspace, first, store.state().revision(), Some(model.clone())).unwrap();
-        std::fs::write(&path, &word).unwrap();
+        std::fs::write(&path, if case == Word { &large_word } else { &word }).unwrap();
         std::fs::write(&pdf_path, &pdf).unwrap();
         std::fs::write(&workbook_path, &workbook).unwrap();
         let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
@@ -222,7 +238,7 @@ fn exercise_dispatch() {
             assert!(observed.try_recv().is_err());
             let (selected, replacement, text) = match case {
                 Pdf => (&pdf_path, &updated_pdf, "b.pdf · 3쪽 · UTF-8 0..10\n\nCITE-48000 PDF-LAST"),
-                Word => (&path, &replaced, "c.docx · 3번째 문단 · UTF-8 22..32\n\n앞 예산 & 😀\t뒤\nCITE-48000 WORD-LAST"),
+                Word => (&path, &replaced, word_view.as_str()),
                 Excel => (&workbook_path, &updated_workbook, "a.xlsx · 현행 시트 C10 셀 · UTF-8 7..17\n\n열째 CITE-48000"),
                 _ => unreachable!(),
             };

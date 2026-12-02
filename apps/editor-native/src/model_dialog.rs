@@ -1187,10 +1187,17 @@ pub(crate) fn choose_response_source_navigation(
 }
 
 fn response_lines(text: &str) -> Result<String, ModelDialogError> {
-    if text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0) {
+    if text.len() > MAX_RESPONSE_BYTES {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let mut output = String::with_capacity(text.len());
+    append_display_lines(String::new(), text)
+}
+
+fn append_display_lines(mut output: String, text: &str) -> Result<String, ModelDialogError> {
+    if text.as_bytes().contains(&0) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    output.reserve(text.len());
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
@@ -1438,8 +1445,9 @@ unsafe extern "system" fn dialog_proc(
             return 1;
         }
         let original = read(i).and_then(|text| {
-            let contents = format!("{}\r\n\r\n{text}", crate::reference_selection_dialog::visible_text(label));
-            response_lines(&contents).map_err(|error| error.to_string())
+            let mut heading = crate::reference_selection_dialog::visible_text(label);
+            heading.push_str("\r\n\r\n");
+            append_display_lines(heading, &text).map_err(|error| error.to_string())
         });
         let (title, description) = match original {
             Ok(text) => ("승인 자료 원문", text),
@@ -1475,7 +1483,7 @@ unsafe extern "system" fn dialog_proc(
     }
     match state.stage {
         Stage::ReadSeedScope { description } => {
-            if let Err(error) = verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, description) {
+            if let Err(error) = verify_display(window, DISPLAY_TEXT, description.encode_utf16().count(), description) {
                 fail_dialog(window, state, error);
                 return 1;
             }
@@ -1686,9 +1694,10 @@ unsafe extern "system" fn prompt_keys_proc(
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
     match stage {
         Stage::ReadSeedScope { description } => {
-            limit(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS);
+            let units = description.encode_utf16().count();
+            limit(window, DISPLAY_TEXT, units.max(1));
             set_text(window, DISPLAY_TEXT, description)?;
-            verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, description)?;
+            verify_display(window, DISPLAY_TEXT, units, description)?;
         }
         Stage::LocalSelection { previous } => {
             limit(window, MODEL, MAX_MODEL_UNITS);

@@ -4,7 +4,8 @@
 //! failed replacement or a refused read-back restores the checkpoint, so there is no new
 //! revision, no history entry, and the Undo and Redo stacks stay as they were.
 use super::*;
-use crate::contracts::DocumentReads;
+// The form projections and their types are approval reads; the body edge is a plain read.
+use crate::contracts::{DocumentApprovals, DocumentReads};
 
 /// Every replacement of one reviewed form fill.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,7 +57,7 @@ pub(crate) enum FormReadBack<T, S> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FormReadBackRefused;
 
-impl<E: DocumentReads> Editing<E> {
+impl<E: DocumentReads + DocumentApprovals> Editing<E> {
     /// Applies every replacement of `edits` at `version`, reads the form back through `read` and
     /// records one revision with one history entry only when `accept` approves the read-back.
     pub(crate) fn fill_form_markers(

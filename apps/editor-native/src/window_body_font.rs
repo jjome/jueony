@@ -170,7 +170,7 @@ pub(super) mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
+            Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
             WindowsAndMessaging::{
                 EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, GetWindowLongPtrW, GWLP_USERDATA, KillTimer, PostMessageW,
                 SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND, WM_KEYDOWN,
@@ -186,8 +186,8 @@ pub(super) mod tests {
     enum PopupInput {
         Mnemonic(u8),
         Last,
-        /// Home selects the first item whatever is highlighted, then Enter chooses it.
-        First,
+        /// The item with this command ID, found in the open menu by ID rather than by position.
+        Command(u32),
     }
 
     thread_local! {
@@ -198,6 +198,48 @@ pub(super) mod tests {
         static FORMAT_CHANGE: std::cell::RefCell<Option<(&'static str, std::path::PathBuf)>> = const { std::cell::RefCell::new(None) };
         static OPTIONS_RESIZE: Cell<Option<u32>> = const { Cell::new(None) };
         static OPTIONS_FRESH_ANCHOR: Cell<Option<POINT>> = const { Cell::new(None) };
+        /// Ticks spent looking for the open menu or its command item.
+        static POPUP_ATTEMPTS: Cell<u8> = const { Cell::new(0) };
+        /// Why a command item could not be chosen, reported once the menu has closed.
+        static POPUP_FAILURE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// The Down presses that move the open context menu of `owner`'s thread to the item with
+    /// command `id`, from the item it highlights now or from no highlight.
+    fn command_presses(owner: HWND, id: u32) -> std::result::Result<usize, String> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowExW, GetMenuState, GetWindowThreadProcessId, HMENU, IsWindowVisible, MF_BYPOSITION,
+        };
+        const MN_GETHMENU: u32 = 0x01E1;
+        const HILITE: u32 = 0x80;
+        let thread = unsafe { GetWindowThreadProcessId(owner, None) };
+        let mut after = None;
+        while let Ok(window) = unsafe {
+            FindWindowExW(None, after, windows::core::w!("#32768"), windows::core::PCWSTR::null())
+        } {
+            after = Some(window);
+            if unsafe { GetWindowThreadProcessId(window, None) } != thread || !unsafe { IsWindowVisible(window) }.as_bool() {
+                continue;
+            }
+            let menu = HMENU(unsafe { SendMessageW(window, MN_GETHMENU, None, None) }.0 as *mut std::ffi::c_void);
+            if menu.0.is_null() {
+                continue;
+            }
+            let count = unsafe { GetMenuItemCount(Some(menu)) }.max(0);
+            let items: Vec<u32> = (0..count).map(|position| unsafe { GetMenuItemID(menu, position) }).collect();
+            let Some(target) = items.iter().position(|&item| item == id) else {
+                return Err(format!("the open context menu has no item {id}; its item IDs are {items:?}"));
+            };
+            let highlighted = (0..count).map(|position| position as usize).find(|&position| {
+                (unsafe { GetMenuState(menu, position as u32, MF_BYPOSITION) } & HILITE) != 0
+            });
+            // Down from no highlight selects the first item; from a highlight it moves one item and wraps.
+            return Ok(match highlighted {
+                Some(current) => (target + items.len() - current) % items.len(),
+                None => target + 1,
+            });
+        }
+        Err("no open context menu on the editor thread".to_owned())
     }
 
     unsafe extern "system" fn drive_popup(hwnd: HWND, _: u32, timer: usize, _: u32) {
@@ -215,9 +257,19 @@ pub(super) mod tests {
                             let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
                         }
                     },
-                    Some(PopupInput::First) => unsafe {
-                        for key in [VK_HOME, VK_RETURN] {
-                            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
+                    Some(PopupInput::Command(id)) => match command_presses(hwnd, id) {
+                        Ok(downs) => unsafe {
+                            for key in std::iter::repeat_n(VK_DOWN, downs).chain([VK_RETURN]) {
+                                let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
+                            }
+                        },
+                        Err(reason) => {
+                            if POPUP_ATTEMPTS.replace(POPUP_ATTEMPTS.get() + 1) < 10 {
+                                // Look again on the next tick; the menu may not be shown yet.
+                                ACTION.set(1);
+                            } else {
+                                POPUP_FAILURE.set(Some(reason));
+                            }
                         }
                     },
                     None => {}
@@ -261,13 +313,13 @@ pub(super) mod tests {
         drive_popup_with(hwnd, select.then_some(PopupInput::Last), before_key, trigger);
     }
 
-    /// Opens a context menu through `trigger` and chooses its first item. Object menus list the
-    /// read-only or property action first and add change or delete actions after it for a
-    /// selected, editable object, so the last item is not the property action there.
-    pub(in crate::window) fn choose_first_popup_item(
-        hwnd: HWND, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
+    /// Opens a context menu through `trigger` and chooses the item with `command`, found by its
+    /// ID. Object menus add change or delete items for a selected, editable object, so neither
+    /// the first nor the last position names the property item reliably.
+    pub(in crate::window) fn choose_popup_command(
+        hwnd: HWND, command: MenuCommand, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
     ) {
-        drive_popup_with(hwnd, Some(PopupInput::First), before_key, trigger);
+        drive_popup_with(hwnd, Some(PopupInput::Command(command as u32)), before_key, trigger);
     }
 
     fn drive_popup_with(
@@ -277,10 +329,15 @@ pub(super) mod tests {
         BEFORE_KEY.with(|callback| callback.set(before_key));
         let start = if input.is_some() { 1 } else { 3 };
         ACTION.with(|action| action.set(start));
+        POPUP_ATTEMPTS.set(0);
+        POPUP_FAILURE.set(None);
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
         trigger();
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
         BEFORE_KEY.with(Cell::take);
+        if let Some(failure) = POPUP_FAILURE.take() {
+            panic!("context menu command not chosen: {failure}");
+        }
         assert!(ACTION.with(Cell::get) > start, "popup timer ran: {:?}",
             unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }
                 .and_then(|state| state.preview.borrow().notice().map(str::to_owned)));

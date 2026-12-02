@@ -2571,7 +2571,7 @@ fn g022_equation_properties() {
 }
 
 fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
-    use super::window_body_font::tests::{choose_first_popup_item, drive_single_item_popup};
+    use super::window_body_font::tests::{choose_popup_command, drive_single_item_popup};
 
     fn change_equation_selection(hwnd: HWND) {
         let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
@@ -2666,7 +2666,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
         script: primary.script.clone(),
         bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
     }, None, || {
-        choose_first_popup_item(hwnd, None, || { keyboard_context(); });
+        choose_popup_command(hwnd, MenuCommand::InspectEquation, None, || { keyboard_context(); });
     });
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caret(), before);
@@ -2679,14 +2679,14 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
         script: neighbor.script.clone(),
         bounds: format!("너비 {:.2}  높이 {:.2}", neighbor.bounds.width, neighbor.bounds.height),
     }, None, || {
-        choose_first_popup_item(hwnd, None, || { show_context(); });
+        choose_popup_command(hwnd, MenuCommand::InspectEquation, None, || { show_context(); });
     });
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caret(), before);
     assert!(state.preview.borrow().is_current_version(version));
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
     window.draw_initial_frame().unwrap();
-    choose_first_popup_item(hwnd, Some(change_equation_selection), || { keyboard_context(); });
+    choose_popup_command(hwnd, MenuCommand::InspectEquation, Some(change_equation_selection), || { keyboard_context(); });
     assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다."));
     assert!(state.preview.borrow().selected_equation().is_none());
     assert_eq!(caret(), before);
@@ -3790,7 +3790,7 @@ fn native_inline_png_cut_in_untitled_document_has_one_undo() {
 }
 
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
-    use super::window_body_font::tests::{choose_first_popup_item, drive_single_item_popup};
+    use super::window_body_font::tests::{choose_popup_command, drive_single_item_popup};
     use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange};
 
     fn clear_picture_selection(hwnd: HWND) {
@@ -3888,13 +3888,13 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     drive_single_item_popup(hwnd, false, None, show_keyboard_context);
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
     drive_object_modal(&window, Action::InspectEditableText { initial: "1500, 900" }, None, || {
-        choose_first_popup_item(hwnd, None, show_keyboard_context);
+        choose_popup_command(hwnd, MenuCommand::ResizePicture, None, show_keyboard_context);
     });
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
     assert!(state.preview.borrow().is_current_version(version));
     window.draw_initial_frame().unwrap();
-    choose_first_popup_item(hwnd, Some(clear_picture_selection), show_keyboard_context);
+    choose_popup_command(hwnd, MenuCommand::ResizePicture, Some(clear_picture_selection), show_keyboard_context);
     assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."));
     assert!(state.preview.borrow().picture_selection_bounds().is_none());
     click(hwnd, point_for_bounds(&window, other.1).0);
@@ -3903,7 +3903,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
     window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::InspectEditableText { initial: "6000, 3500" }, None, || {
-        choose_first_popup_item(hwnd, None, show_size_context);
+        choose_popup_command(hwnd, MenuCommand::ResizePicture, None, show_size_context);
     });
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
@@ -3914,7 +3914,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     drive_object_modal(&window, Action::PictureSize {
         initial: "6000, 3500", switch_to: Some((other.0, other.1.x + 1.0, other.1.y + 1.0)),
     }, Some("4500, 2250"), || {
-        choose_first_popup_item(hwnd, None, show_size_context);
+        choose_popup_command(hwnd, MenuCommand::ResizePicture, None, show_size_context);
     });
     assert!(state.preview.borrow().is_current_version(version));
     assert_eq!(size(), (PageLength(1500), PageLength(900)));
@@ -3924,7 +3924,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
-        choose_first_popup_item(hwnd, None, show_keyboard_context);
+        choose_popup_command(hwnd, MenuCommand::ResizePicture, None, show_keyboard_context);
     });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);

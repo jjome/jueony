@@ -40,6 +40,7 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
@@ -50,6 +51,14 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
             key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
 
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "요청 소유 업무".into() }).unwrap()
+        else { panic!("workspace") };
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        let selection = crate::model_job::select_model(ProviderId::AnthropicMessages, "claude-synthetic".into()).unwrap();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(selection)).unwrap();
+
         let blocked = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         blocked.set_nonblocking(true).unwrap();
         let blocked_port = blocked.local_addr().unwrap().port();
@@ -59,38 +68,51 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
         assert!(matches!(blocked.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
         assert!(!state.model_session.has_request());
 
-        let (port, received, server) = window_claude_agent_test::serve_wire_status(
-            "POST /v1/messages HTTP/1.1", "503 Unavailable", "request-id: synthetic-only\r\n".to_owned(),
-            json!({"error":"synthetic private details"}),
-        );
-        CLAUDE_PORT.set(Some(port));
-        drive(owner, true);
-        assert!(state.preview.borrow().notice().is_some_and(|notice| notice.contains("응답을 기다립니다")));
-        let request = received.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(request["messages"][0]["content"], TEXT);
-        server.join().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let id = loop {
-            let worker = state.model_session.test_worker().unwrap();
-            if worker.finished { break worker.id; }
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
-        let error = ModelFailure::HttpStatus(503);
-        let expected = format!("{error}\r\n요청 지문 (SHA-256) {:x}", Sha256::digest(b"synthetic-only"));
-        assert_eq!(state.preview.borrow().notice(), Some(format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.").as_str()));
-        assert!(!state.model_session.has_request());
-        assert!(owned_popup(owner).is_none());
-        unsafe { SetWindowPos(owner, None, 0, 0, 320, 250, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
         let open = || menu(owner, MenuCommand::ModelShowRequestFailure);
-        let observed = inspect_details(owner, open).expect("focused read-only error details");
-        assert_eq!(observed.shown, expected);
-        assert_eq!(observed.selection, (0, expected.encode_utf16().count() as u32));
-        assert!(observed.clipboard.is_none());
+        let error = ModelFailure::HttpStatus(503);
+        unsafe { SetWindowPos(owner, None, 0, 0, 320, 250, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
+        for (headers, expected) in [
+            ("request-id: synthetic-only\r\n", format!("{error}\r\n요청 지문 (SHA-256) {:x}", Sha256::digest(b"synthetic-only"))),
+            ("", error.to_string()),
+        ] {
+            let (port, received, server) = window_claude_agent_test::serve_wire_status(
+                "POST /v1/messages HTTP/1.1", "503 Unavailable", headers.to_owned(),
+                json!({"error":"synthetic private details"}),
+            );
+            CLAUDE_PORT.set(Some(port));
+            drive(owner, true);
+            assert!(state.preview.borrow().notice().is_some_and(|notice| notice.contains("응답을 기다립니다")));
+            let request = received.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(request["messages"][0]["content"], TEXT);
+            server.join().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let id = loop {
+                let worker = state.model_session.test_worker().unwrap();
+                if worker.finished { break worker.id; }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+            let notice = if headers.is_empty() { error.to_string() } else { format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.") };
+            assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()));
+            assert!(!state.model_session.has_request());
+            assert!(owned_popup(owner).is_none());
+            let observed = inspect_details(owner, open).expect("focused read-only error details");
+            assert_eq!(observed.shown, expected);
+            assert_eq!(observed.selection, (0, expected.encode_utf16().count() as u32));
+            assert!(observed.clipboard.is_none());
+        }
 
-        let mut other = WorkspaceStore::open(scratch.path()).unwrap();
-        other.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무".into() }).unwrap();
+        let source_tab = state.active_document_tab().unwrap();
+        assert!(state.create_document_tab(owner, None));
+        assert_ne!(state.active_document_tab(), Some(source_tab));
+        assert!(inspect_details(owner, open).is_none(), "another document showed the headerless failure");
+        state.activate_document_tab(owner, source_tab).unwrap();
+        assert_eq!(state.current_provider_failure().as_deref(), Some(error.to_string().as_str()));
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap();
+        assert!(inspect_details(owner, open).is_none(), "another chat showed the headerless failure");
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무".into() }).unwrap();
         assert!(inspect_details(owner, open).is_none(), "old provider error opened in another workspace");
         assert_eq!(state.preview.borrow().notice(), Some("현재 문서와 업무에서 확인할 요청 오류 상세가 없습니다."));
         FIXTURE.take();

@@ -1102,7 +1102,7 @@ impl WindowState {
     }
 
     pub(super) fn review_agent_response(
-        &self, hwnd: HWND, review: WindowAgentReview, request_fingerprint: Option<(usize, &str)>,
+        &self, hwnd: HWND, review: WindowAgentReview, receipt: Option<(usize, &crate::model_job::ProviderCallReceipt)>,
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
         let staged = if review.rewrite_scope().is_some() && self.next_style_scope().ok() != review.rewrite_scope() {
@@ -1111,7 +1111,7 @@ impl WindowState {
             self.model_session.prepare_document_review(&self.preview.borrow(), review, |review| {
                 receive(review).map_err(|error| match error {
                     AgentToolPortError::ProviderResponse(failure) =>
-                        self.provider_failure_notice(failure, request_fingerprint),
+                        self.provider_failure_notice(failure, receipt),
                     other => other.to_string(),
                 })
             })

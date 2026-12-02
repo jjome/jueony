@@ -2,6 +2,7 @@ use super::*;
 
 use crate::chat_record::ChatActivationScope;
 use crate::document_tabs::DocumentTabId;
+use crate::model_job::ProviderCallReceipt;
 use jueony_editor_native::model_runtime::ModelFailure;
 
 pub(super) struct ProviderFailureDetails {
@@ -23,8 +24,8 @@ impl ProviderFailureDetails {
 }
 
 impl WindowState {
-    pub(super) fn provider_failure_notice(&self, error: ModelFailure, receipt: Option<(usize, &str)>) -> String {
-        let Some((id, fingerprint)) = receipt else { return error.to_string() };
+    pub(super) fn provider_failure_notice(&self, error: ModelFailure, receipt: Option<(usize, &ProviderCallReceipt)>) -> String {
+        let Some((id, receipt)) = receipt else { return error.to_string() };
         if error == ModelFailure::Cancelled { return error.to_string(); }
         let mut slot = self.provider_failure.borrow_mut();
         let Some(failure) = slot.as_mut().filter(|failure| failure.request == id) else {
@@ -34,8 +35,14 @@ impl WindowState {
             slot.take();
             return "요청을 보낸 문서나 업무가 바뀌어 오류 상세를 표시하지 않았습니다.".into();
         }
-        failure.details = Some(format!("{error}\r\n요청 지문 (SHA-256) {fingerprint}"));
-        format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.")
+        let notice = error.to_string();
+        if let Some(fingerprint) = &receipt.request_id_sha256 {
+            failure.details = Some(format!("{notice}\r\n요청 지문 (SHA-256) {fingerprint}"));
+            format!("{notice} AI 메뉴에서 요청 오류 상세 보기를 여세요.")
+        } else {
+            failure.details = Some(notice.clone());
+            notice
+        }
     }
 
     pub(super) fn current_provider_failure(&self) -> Option<String> {
@@ -48,7 +55,7 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 문서와 업무에서 확인할 요청 오류 상세가 없습니다.");
         };
         self.file_prompt.set(true);
-        let shown = crate::story_dialog::inspect_selected_text(hwnd, "요청 오류 상세 보기", "Ctrl+C로 오류 유형과 요청 지문 복사", &details);
+        let shown = crate::story_dialog::inspect_selected_text(hwnd, "요청 오류 상세 보기", "Ctrl+C로 오류 상세 복사", &details);
         self.end_file_prompt(hwnd);
         if let Err(error) = shown { self.set_notice(hwnd, error.to_string()); }
     }
@@ -70,8 +77,8 @@ impl WindowState {
         }
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
-        let Some(ModelCompletion { result, request_fingerprint, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
-        let fingerprint = request_fingerprint.as_deref().map(|value| (id, value));
+        let Some(ModelCompletion { result, provider_receipt, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let receipt = provider_receipt.as_ref().map(|receipt| (id, receipt));
         let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             self.candidate_activity.take();
@@ -438,19 +445,19 @@ impl WindowState {
                 }
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
-                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_openai_response(&bytes, &cancellation)),
+                Some(edit) => self.review_agent_response(hwnd, edit, receipt, |review| review.receive_openai_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
-                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_anthropic_response(&bytes, &cancellation)),
+                Some(edit) => self.review_agent_response(hwnd, edit, receipt, |review| review.receive_anthropic_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
-                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_gemini_response(&bytes, &cancellation)),
+                Some(edit) => self.review_agent_response(hwnd, edit, receipt, |review| review.receive_gemini_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::HyperClovaRewrite(bytes))) => match edit {
-                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_hyperclova_response(&bytes, &cancellation)),
+                Some(edit) => self.review_agent_response(hwnd, edit, receipt, |review| review.receive_hyperclova_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::LocalReadRangeProposal(replacement))) => match edit {
@@ -473,7 +480,7 @@ impl WindowState {
                 }]),
                 None => self.present_response_with_source(hwnd, &result.selection, &result.text, recording, source.as_ref()),
             },
-            Ok(Err(error)) => self.set_notice(hwnd, self.provider_failure_notice(error, fingerprint)),
+            Ok(Err(error)) => self.set_notice(hwnd, self.provider_failure_notice(error, receipt)),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         if reading {

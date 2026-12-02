@@ -5,7 +5,7 @@ use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
 
 use crate::agent_review::{AgentToolPortError, BookmarkReview, DeleteBookmarkReview, ReplacePrimaryReview, SplitPrimaryReview, WindowAgentReview};
 use crate::chat_record::ChatRecording;
-use crate::model_job::{CandidateReviewEnd, CandidateRunSummary, ModelJob, ModelOutput};
+use crate::model_job::{CandidateReviewEnd, CandidateRunSummary, ModelJob, ModelOutput, ProviderCallReceipt};
 
 // Window-local timers use low, fixed IDs. Request and review IDs are never reused.
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0x1_0000);
@@ -120,7 +120,7 @@ pub(crate) enum PendingDocumentEdit {
 }
 
 pub(crate) struct ModelCompletion {
-    pub(crate) request_fingerprint: Option<String>,
+    pub(crate) provider_receipt: Option<ProviderCallReceipt>,
     pub(crate) source: Option<crate::reference_approval::ResponseSource>,
     pub(crate) candidate_invalidated: bool,
     pub(crate) result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
@@ -190,8 +190,8 @@ impl ModelSession {
         let cancellation = worker.cancellation();
         let candidate_invalidated = worker.candidate_invalidated();
         self.last_candidate_summary.replace(worker.candidate_summary().map(|summary| (id, summary)));
-        let (result, request_fingerprint) = worker.finish_with_fingerprint();
-        Some(ModelCompletion { result, request_fingerprint, cancellation, edit, recording, source, candidate_invalidated })
+        let (result, provider_receipt) = worker.finish_with_provider_receipt();
+        Some(ModelCompletion { result, provider_receipt, cancellation, edit, recording, source, candidate_invalidated })
     }
 
     pub(crate) fn candidate_summary(&self, id: usize) -> Option<CandidateRunSummary> {

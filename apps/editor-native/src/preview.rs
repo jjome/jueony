@@ -718,10 +718,14 @@ impl Preview {
         {
             return None;
         }
-        self.publish_cell_view(CellViewFocus {
-            version, path, location, text_anchor: None, page, caret: Some(rendered),
-            block: Vec::new(), input_field: None,
-        })?;
+        if self.content_read_only() {
+            self.publish_cell_view(CellViewFocus {
+                version, path, location, text_anchor: None, page, caret: Some(rendered),
+                block: Vec::new(), input_field: None,
+            })?;
+        } else {
+            self.set_cell_view(path, location)?;
+        }
         Some(caret)
     }
 

@@ -2115,8 +2115,13 @@ fn native_local_two_dirty_and_one_saved_reference_require_all_originals() {
 }
 
 fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: bool) {
+    use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, DocumentSourceLocation, ReplaceCellText};
     use serde_json::{Value, json};
 
+    const SAVED_CELL: &str = "OLD-CELL";
+    const LIVE_CELL: &str = "84207";
+    const NEIGHBOR: &str = "PRIVATE-CELL";
+    let check_parked_cell = open_dirty && !three;
     let scratch = tempfile::tempdir().unwrap();
     let linked = scratch.path().join("linked");
     std::fs::create_dir(&linked).unwrap();
@@ -2131,7 +2136,17 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         let mut editor = jueony_editor_native::open();
         let blank = editor.create_document().unwrap();
         let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-        let doc = editor.paste_body(blank, at, at, text).unwrap().version;
+        let mut doc = editor.paste_body(blank, at, at, text).unwrap().version;
+        if check_parked_cell && path == closed_path {
+            doc = editor.insert_table(doc, jueony_editor_native::TextPosition { byte: text.len(), ..at }, 1, 2).unwrap();
+            let table = editor.tables(doc, Paragraph { section: 0, index: 1 }).unwrap()[0];
+            for (column, replacement) in [(0, NEIGHBOR), (1, SAVED_CELL)] {
+                let paragraph = CellParagraph { table, row: 0, column, paragraph: 0 };
+                doc = editor.replace_cell_text(ReplaceCellText {
+                    version: doc, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+        }
         let bytes = editor.encode_document(doc, format).unwrap();
         std::fs::write(path, &bytes).unwrap();
         bytes
@@ -2156,12 +2171,30 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         assert!(state.create_document_tab(owner, Some(first_path.clone())));
         assert!(state.preview.borrow().dirty_version().is_none());
     }
+    let mut parked_cell = None;
     if open_dirty {
         assert!(state.create_document_tab(owner, Some(closed_path.clone())));
         let mut preview = state.preview.borrow_mut();
         preview.replace_all_search_matches("ARCHIVE COMMON", "PARKED COMMON");
         assert!(preview.dirty_version().is_some());
         state.sync_active_tsf(&mut preview);
+        if check_parked_cell {
+            let table = preview.reference_editor().tables(preview.document_version(), Paragraph { section: 0, index: 1 }).unwrap()[0];
+            let target = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+            let neighbor = CellParagraph { column: 0, ..target };
+            preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: target, byte: SAVED_CELL.len() }, 0);
+            state.sync_active_tsf(&mut preview);
+            drop(preview);
+            for unit in LIVE_CELL.encode_utf16() {
+                unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM(usize::from(unit))), Some(LPARAM(1))); }
+            }
+            let mut preview = state.preview.borrow_mut();
+            assert_eq!(preview.tsf_text_snapshot().unwrap().text, LIVE_CELL);
+            preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: neighbor, byte: 0 }, 0);
+            state.sync_active_tsf(&mut preview);
+            parked_cell = Some((state.active_document_tab().unwrap(), preview.dirty_version().unwrap(),
+                preview.reference_editor().review_identity(), target, neighbor));
+        }
     }
     assert!(state.create_document_tab(owner, Some(live_path.clone())));
     state.preview.borrow_mut().replace_all_search_matches("SAVED-101", "LIVE-COMMON");
@@ -2214,6 +2247,63 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         let (id, worker) = state.model_session.take_test_worker().unwrap();
         unsafe { let _ = KillTimer(Some(owner), id); }
         assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
+    }
+
+    if let Some((parked_tab, dirty, identity, target, neighbor)) = parked_cell {
+        let request_tab = state.active_document_tab().unwrap();
+        let tab_count = state.tabs.borrow().as_ref().unwrap().session.entries().len();
+        let review = pdf_driver::Scenario {
+            files: 2, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
+            needle: LIVE_CELL, label: closed_name, location: "1구역 2번째 문단의 표 1 · 행 1 · 열 2 · 셀 문단 1",
+            excluded: &[SAVED_CELL, NEIGHBOR, "PARKED COMMON", "LIVE-COMMON"],
+        };
+        let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic cell answer"}}]});
+        let (port, observed, server) = synthetic_model_server(vec![("200 OK", reply.to_string().into_bytes())], false, None, true);
+        let (_, visited) = pdf_driver::with_background_search(|| pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
+            pdf_driver::drive_reference(owner, pdf_driver::Scenario { label: closed_label, ..review }, || true,
+                || invoke_with_reference(owner, port, true, true))
+        }));
+        assert_eq!(visited, 3);
+        let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        let reference: Value = serde_json::from_str(wire["messages"][0]["content"][1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(reference["citations"], json!([{"label":closed_name,
+            "location":{"kind":"cell","section":0,"anchor_paragraph":1,"table_control":0,"row":0,"column":1,"paragraph":0},
+            "bytes":{"start":0,"end":LIVE_CELL.len()},"excerpt":LIVE_CELL}]));
+        server.join().unwrap();
+        wait_for_worker(state);
+        assert_eq!(state.active_document_tab(), Some(request_tab));
+        CHAT_SAVE_DECISION.set(Some(false));
+        SOURCE_DIALOG.set(Some(("승인 자료 원문", LIVE_CELL, false)));
+        NAVIGATE_AFTER_SOURCE.set(true);
+        SAVE.set(Some(("synthetic cell answer", false, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+        assert_ne!(timer, 0);
+        unsafe {
+            SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        CHAT_SAVE_DECISION.take();
+        assert!(SAVE.take().is_none() && SOURCE_DIALOG.take().is_some_and(|(_, _, shown)| shown));
+        assert_eq!(state.active_document_tab(), Some(parked_tab));
+        assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tab_count);
+        {
+            let preview = state.preview.borrow();
+            assert_eq!(preview.dirty_version(), Some(dirty));
+            assert!(!preview.content_read_only());
+            assert!(std::sync::Arc::ptr_eq(&identity, &preview.reference_editor().review_identity()));
+            assert!(preview.cell_has_focus() && !preview.cell_view_active());
+            let caret = preview.tsf_text_snapshot().unwrap();
+            assert_eq!((caret.paragraph, caret.text, caret.caret, caret.anchor),
+                (DocumentSourceLocation::Cell(target), LIVE_CELL, 0, None));
+            let editor = preview.reference_editor();
+            assert_eq!(editor.cell_paragraph(dirty, neighbor).unwrap(), NEIGHBOR);
+            assert_eq!(editor.paragraph(dirty, Paragraph { section: 0, index: 0 }).unwrap(), "PARKED COMMON");
+        }
+        state.activate_document_tab(owner, request_tab).unwrap();
+        assert_eq!(state.preview.borrow().dirty_version(), Some(live));
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "LIVE-COMMON NEIGHBOR");
+        assert_eq!(std::fs::read(&closed_path).unwrap(), closed_bytes);
+        assert_eq!(std::fs::read(&live_path).unwrap(), live_bytes);
     }
 
     let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

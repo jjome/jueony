@@ -304,12 +304,11 @@ fn same_name_word_reference_sends_only_the_approved_workspace_excerpt() {
     let (port, server) = mock(move |observed, mut stream| {
         assert_eq!(observed.line, "POST /v1/chat/completions HTTP/1.1");
         assert!(observed.authorization.is_none());
-        let reference_json = observed.body["messages"][1]["content"][0]["text"].as_str().unwrap();
+        let reference_json = observed.body["messages"][0]["content"][1]["text"].as_str().unwrap();
         assert_eq!(observed.body, json!({
-            "model":"synthetic-local", "stream":false, "max_tokens":2048, "messages":[
-                {"role":"system","content":super::openai_compatible::REFERENCE_GUIDANCE},
-                {"role":"user","content":[{"type":"text","text":reference_json}, {"type":"text","text":"\n"}, {"type":"text","text":PROMPT}]}
-            ]
+            "model":"synthetic-local", "stream":false, "max_tokens":2048, "messages":[{"role":"user","content":[
+                {"type":"text","text":PROMPT},{"type":"text","text":reference_json}
+            ]}]
         }));
         assert_eq!(serde_json::from_str::<Value>(reference_json).unwrap(), json!({
             "type":"jueony_reference_data","citations":[{
@@ -355,14 +354,13 @@ fn openai_compatible_loopback_binds_port_and_sends_only_approved_references() {
         let (port, server) = mock(move |observed, mut stream| {
             assert_eq!(observed.line, "POST /v1/chat/completions HTTP/1.1");
             assert!(observed.authorization.is_none());
-            let content = &observed.body["messages"][1]["content"];
-            let reference_json = content[0]["text"].as_str().unwrap();
+            let content = &observed.body["messages"][0]["content"];
+            let reference_json = content[1]["text"].as_str().unwrap();
             assert_eq!(observed.body, json!({
                 "model":"synthetic-local", "stream":false, "max_tokens":2048,
-                "messages":[
-                    {"role":"system","content":super::openai_compatible::REFERENCE_GUIDANCE},
-                    {"role":"user","content":[{"type":"text","text":reference_json}, {"type":"text","text":"\n"}, {"type":"text","text":"합성 질문"}]}
-                ],
+                "messages":[{"role":"user","content":[
+                    {"type":"text","text":"합성 질문"}, {"type":"text","text":reference_json}
+                ]}],
             }));
             assert_eq!(serde_json::from_str::<Value>(reference_json).unwrap(), json!({
                 "type":"jueony_reference_data",

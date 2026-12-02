@@ -2,6 +2,7 @@ use super::*;
 use super::window_claude_agent_test::serve_wire_bytes;
 use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 #[test]
 #[ignore = "requires Windows loopback and permission to create an inactive desktop"]
@@ -83,6 +84,11 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 ("http", "503 Unavailable", "application/json", completed.clone(), Some(ModelFailure::HttpStatus(503))),
                 ("json", "200 OK", "application/json", completed[..completed.len() / 2].to_vec(), Some(ModelFailure::InvalidResponse)),
             ];
+            if provider == ProviderId::HyperClovaChatCompletions {
+                cases.push(("provider", "200 OK", "application/json",
+                    br#"{"status":{"code":"40300","message":"synthetic-private-provider-detail"}}"#.to_vec(),
+                    Some(ModelFailure::Authentication)));
+            }
             // Task 10 covers the separate OpenAI response-size regression.
             if provider != ProviderId::OpenAiResponses {
                 let mut oversized = completed;
@@ -90,7 +96,20 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 cases.push(("size", "200 OK", "application/json", oversized, Some(ModelFailure::ResponseTooLarge)));
             }
             for (case, status, media, bytes, failure) in cases {
-                let (port, observed, server) = serve_wire_bytes(path, status, media, String::new(), bytes);
+                let id_header = match provider {
+                    ProviderId::OpenAiResponses => "x-request-id",
+                    ProviderId::AnthropicMessages => "request-id",
+                    ProviderId::GeminiGenerateContent => "x-goog-request-id",
+                    ProviderId::HyperClovaChatCompletions => "x-ncp-clovastudio-request-id",
+                    _ => unreachable!(),
+                };
+                let raw = format!("sk-synthetic-private-{model}-{case}");
+                let headers = match case {
+                    "size" => String::new(),
+                    "media" => format!("{id_header}: private free text\r\n"),
+                    _ => format!("{id_header}: {raw}\r\n"),
+                };
+                let (port, observed, server) = serve_wire_bytes(path, status, media, headers, bytes);
                 fixture_port.set(Some(port));
                 with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelRewrite));
                 let request = observed.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -109,7 +128,12 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert_eq!(REVIEW_ACTION.take().is_none(), failure.is_none(), "{provider:?}/{case}: review visibility");
-                let notice = failure.map_or_else(|| "AI 제안 적용을 취소했습니다.".to_owned(), |error| error.to_string());
+                let notice = match failure {
+                    None => "AI 제안 적용을 취소했습니다.".to_owned(),
+                    Some(error) if matches!(case, "http" | "json" | "provider") =>
+                        format!("{error} 요청 지문 (SHA-256) {:x}", Sha256::digest(raw.as_bytes())),
+                    Some(error) => error.to_string(),
+                };
                 assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()), "{provider:?}/{case}");
                 assert!(!state.model_session.has_review());
                 let mut message = MSG::default();

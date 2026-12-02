@@ -120,6 +120,7 @@ pub(crate) enum PendingDocumentEdit {
 }
 
 pub(crate) struct ModelCompletion {
+    pub(crate) request_fingerprint: Option<String>,
     pub(crate) source: Option<crate::reference_approval::ResponseSource>,
     pub(crate) candidate_invalidated: bool,
     pub(crate) result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
@@ -189,8 +190,8 @@ impl ModelSession {
         let cancellation = worker.cancellation();
         let candidate_invalidated = worker.candidate_invalidated();
         self.last_candidate_summary.replace(worker.candidate_summary().map(|summary| (id, summary)));
-        let result = worker.finish();
-        Some(ModelCompletion { result, cancellation, edit, recording, source, candidate_invalidated })
+        let (result, request_fingerprint) = worker.finish_with_fingerprint();
+        Some(ModelCompletion { result, request_fingerprint, cancellation, edit, recording, source, candidate_invalidated })
     }
 
     pub(crate) fn candidate_summary(&self, id: usize) -> Option<CandidateRunSummary> {

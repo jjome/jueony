@@ -73,7 +73,7 @@ fn records_request_ids_and_classifies_failures(
     assert!(observation.is_none());
     assert_eq!(classify_observed(failure, None), FailureClass::NetworkBlocked);
 
-    // Product requests never switch the capture on.
+    // Direct adapter callers do not capture metadata unless they ask for it.
     let body = success_reply(provider, "확인");
     let (port, server) = mock(move |_, mut stream| {
         reply(&mut stream, "200 OK", &format!("{header}: req-synthetic-off\r\n"), body.as_bytes()).unwrap();

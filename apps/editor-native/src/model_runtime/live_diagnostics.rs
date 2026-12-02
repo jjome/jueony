@@ -1,12 +1,12 @@
 //! Failure classes and response metadata for account verification runs.
 //!
-//! A product request reports a typed `ModelFailure` and nothing else. A person verifying a
+//! A product request reports a typed `ModelFailure`. A person verifying a
 //! real account needs one more level: was the key refused, is the account not allowed to use
 //! this model, did the quota run out, is the model name wrong, or did the network never reach
 //! the provider. This module answers that from the failure and the observed HTTP status.
 use super::ModelFailure;
 pub use super::winhttp::response_observation::{
-    ResponseObservation, observe_responses, take_response_observation,
+    ResponseObservation, observe_request_headers, observe_responses, take_response_observation,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -345,7 +345,7 @@ pub(crate) fn delete_saved_key(provider: ProviderId) -> Result<bool, Box<dyn std
 
 pub(crate) struct ModelJob {
     cancellation: Cancellation,
-    thread: JoinHandle<ModelResult>,
+    thread: JoinHandle<(ModelResult, Option<String>)>,
     candidate_dispatch: Option<CandidateDispatch>,
 }
 
@@ -826,7 +826,7 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
         complete: impl FnOnce(GenerationRequest<'_>, &Cancellation) -> Result<Vec<u8>, ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
-        Self::start(move |cancellation| {
+        Self::start_with_fingerprint(true, move |cancellation| {
             let output = match selection.provider() {
                 ProviderId::OpenAiResponses => ModelOutput::OpenAiRewrite,
                 ProviderId::AnthropicMessages => ModelOutput::AnthropicRewrite,
@@ -1096,7 +1096,7 @@ impl ModelJob {
         key: Arc<ApiKey>,
         references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
-        Self::start(move |cancellation| {
+        Self::start_with_fingerprint(true, move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
             match references {
                 Some(data) => provider.generate_with_references(request, data, &key, cancellation, REQUEST_TIMEOUT),
@@ -1122,9 +1122,23 @@ impl ModelJob {
     }
 
     fn start(job: impl FnOnce(&Cancellation) -> ModelResult + Send + 'static) -> io::Result<Self> {
+        Self::start_with_fingerprint(false, job)
+    }
+
+    fn start_with_fingerprint(
+        single_provider_call: bool, job: impl FnOnce(&Cancellation) -> ModelResult + Send + 'static,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::live_diagnostics::{observe_request_headers, take_response_observation};
         let cancellation = Cancellation::default();
         let interrupt = cancellation.clone();
-        let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || job(&interrupt))?;
+        let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || {
+            if single_provider_call { observe_request_headers(); }
+            let result = job(&interrupt);
+            let fingerprint = if single_provider_call {
+                take_response_observation().and_then(|observation| observation.request_id_sha256())
+            } else { None };
+            (result, fingerprint)
+        })?;
         Ok(Self { cancellation, thread, candidate_dispatch: None })
     }
 
@@ -1145,8 +1159,16 @@ impl ModelJob {
         self.thread.is_finished()
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(self) -> thread::Result<ModelResult> {
-        self.thread.join()
+        self.thread.join().map(|(result, _)| result)
+    }
+
+    pub(crate) fn finish_with_fingerprint(self) -> (thread::Result<ModelResult>, Option<String>) {
+        match self.thread.join() {
+            Ok((result, fingerprint)) => (Ok(result), fingerprint),
+            Err(panic) => (Err(panic), None),
+        }
     }
 }
 

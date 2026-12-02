@@ -209,7 +209,7 @@ fn describe(failure: Option<ModelFailure>, observation: Option<&ResponseObservat
     if let Some(observed) = observation {
         row["official_tls"] = json!(observed.official_tls);
         row["http_status"] = json!(observed.http_status);
-        row["request_id_sha256"] = json!(observed.request_id.as_ref().map(|id| hex(Sha256::digest(id.as_bytes()))));
+        row["request_id_sha256"] = json!(observed.request_id_sha256());
         row["request_id_header"] = json!(observed.request_id_header);
         row["response_id_sha256"] = json!(observed.response_id.as_ref().map(|id| hex(Sha256::digest(id.as_bytes()))));
         row["provider_code"] = json!(observed.provider_code);

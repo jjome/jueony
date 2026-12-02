@@ -7,7 +7,6 @@ use crate::agent_review::{
 };
 use crate::model_dialog::confirm_structured_agent_edit;
 use jueony_editor_native::TableDateStep;
-use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus,
@@ -1099,41 +1098,23 @@ impl WindowState {
     pub(super) fn review_agent_tools(
         &self, hwnd: HWND, review: WindowAgentReview, calls: Vec<AgentToolCall>,
     ) {
-        self.review_agent_response(hwnd, review, |review| review.receive(calls));
+        self.review_agent_response(hwnd, review, None, |review| review.receive(calls));
     }
 
-    pub(super) fn review_openai_tools(
-        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
-    ) {
-        self.review_agent_response(hwnd, review, |review| review.receive_openai_response(bytes, cancellation));
-    }
-
-    pub(super) fn review_anthropic_tools(
-        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
-    ) {
-        self.review_agent_response(hwnd, review, |review| review.receive_anthropic_response(bytes, cancellation));
-    }
-
-    pub(super) fn review_gemini_tools(
-        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
-    ) {
-        self.review_agent_response(hwnd, review, |review| review.receive_gemini_response(bytes, cancellation));
-    }
-
-    pub(super) fn review_hyperclova_tools(
-        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
-    ) {
-        self.review_agent_response(hwnd, review, |review| review.receive_hyperclova_response(bytes, cancellation));
-    }
-
-    fn review_agent_response(
-        &self, hwnd: HWND, review: WindowAgentReview,
+    pub(super) fn review_agent_response(
+        &self, hwnd: HWND, review: WindowAgentReview, request_fingerprint: Option<&str>,
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
         let staged = if review.rewrite_scope().is_some() && self.next_style_scope().ok() != review.rewrite_scope() {
             Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
         } else {
-            self.model_session.prepare_document_review(&self.preview.borrow(), review, receive)
+            self.model_session.prepare_document_review(&self.preview.borrow(), review, |review| {
+                receive(review).map_err(|error| match error {
+                    AgentToolPortError::ProviderResponse(failure) =>
+                        super::window_model_completion::provider_failure_notice(failure, request_fingerprint),
+                    other => other.to_string(),
+                })
+            })
         };
         self.confirm_staged_agent_review(hwnd, staged);
     }

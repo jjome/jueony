@@ -1,7 +1,4 @@
-//! Opt-in capture of non-secret response metadata for account verification runs.
-//!
-//! Nothing is recorded unless the calling thread asked for it. The product request path never
-//! enables this, so ordinary requests keep returning only a typed outcome.
+//! Per-thread response metadata for verification receipts and request fingerprints.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -30,14 +27,29 @@ pub struct ResponseObservation {
     pub provider_code: Option<String>,
 }
 
+impl ResponseObservation {
+    pub fn request_id_sha256(&self) -> Option<String> {
+        self.request_id.as_ref().map(|id| format!("{:x}", Sha256::digest(id.as_bytes())))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Capture { Off, Headers, Verification }
+
 thread_local! {
-    static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static CAPTURE: Cell<Capture> = const { Cell::new(Capture::Off) };
     static LAST: RefCell<Option<ResponseObservation>> = const { RefCell::new(None) };
 }
 
 /// Turns capture on or off for the calling thread and clears the previous capture.
 pub fn observe_responses(enabled: bool) {
-    ENABLED.set(enabled);
+    CAPTURE.set(if enabled { Capture::Verification } else { Capture::Off });
+    LAST.set(None);
+}
+
+/// Enables only header capture on the worker dedicated to one approved provider call.
+pub fn observe_request_headers() {
+    CAPTURE.set(Capture::Headers);
     LAST.set(None);
 }
 
@@ -58,7 +70,7 @@ fn request_id_headers(provider: ProviderId) -> &'static [&'static str] {
 }
 
 pub(super) fn record_headers(request: &Handle, endpoint: Endpoint, status: u16) {
-    if !ENABLED.get() {
+    if CAPTURE.get() == Capture::Off {
         return;
     }
     let mut observation = ResponseObservation {
@@ -77,7 +89,7 @@ pub(super) fn record_headers(request: &Handle, endpoint: Endpoint, status: u16) 
 }
 
 pub(super) fn record_body(selection: &ModelSelection, body: &[u8]) {
-    if !ENABLED.get() {
+    if CAPTURE.get() != Capture::Verification {
         return;
     }
     let (response_id, model) = body_identity(selection.provider(), body);
@@ -176,6 +188,16 @@ mod tests {
         observe_responses(false);
         record_body(&selection, br#"{"id":"resp_synthetic","model":"server-snapshot"}"#);
         assert_eq!(take_response_observation(), None);
+
+        observe_request_headers();
+        LAST.set(Some(ResponseObservation {
+            request_id: Some("req_synthetic".into()), ..ResponseObservation::default()
+        }));
+        record_body(&selection, br#"{"id":"response","model":"private-model"}"#);
+        let header_only = take_response_observation().unwrap();
+        assert_eq!(header_only.response_id, None);
+        assert_eq!(header_only.reported_model_sha256, None);
+        assert_eq!(header_only.request_id_sha256(), Some(format!("{:x}", Sha256::digest(b"req_synthetic"))));
 
         observe_responses(true);
         LAST.set(Some(ResponseObservation { http_status: Some(200), ..ResponseObservation::default() }));

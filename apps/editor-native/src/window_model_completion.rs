@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn provider_failure_notice(
+    error: jueony_editor_native::model_runtime::ModelFailure, request_fingerprint: Option<&str>,
+) -> String {
+    match request_fingerprint {
+        Some(id) if error != jueony_editor_native::model_runtime::ModelFailure::Cancelled =>
+            format!("{error} 요청 지문 (SHA-256) {id}"),
+        _ => error.to_string(),
+    }
+}
+
 impl WindowState {
     pub(super) fn check_candidate_dispatch_target(&self, id: Option<usize>) {
         self.model_session.check_candidate_dispatch(id, |tab, edit| {
@@ -18,7 +28,8 @@ impl WindowState {
         }
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
-        let Some(ModelCompletion { result, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let Some(ModelCompletion { result, request_fingerprint, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let fingerprint = request_fingerprint.as_deref();
         let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             self.candidate_activity.take();
@@ -385,19 +396,19 @@ impl WindowState {
                 }
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
-                Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_openai_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
-                Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
+                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_anthropic_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
-                Some(edit) => self.review_gemini_tools(hwnd, edit, &bytes, &cancellation),
+                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_gemini_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::HyperClovaRewrite(bytes))) => match edit {
-                Some(edit) => self.review_hyperclova_tools(hwnd, edit, &bytes, &cancellation),
+                Some(edit) => self.review_agent_response(hwnd, edit, fingerprint, |review| review.receive_hyperclova_response(&bytes, &cancellation)),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::LocalReadRangeProposal(replacement))) => match edit {
@@ -420,7 +431,7 @@ impl WindowState {
                 }]),
                 None => self.present_response_with_source(hwnd, &result.selection, &result.text, recording, source.as_ref()),
             },
-            Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
+            Ok(Err(error)) => self.set_notice(hwnd, provider_failure_notice(error, fingerprint)),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         if reading {

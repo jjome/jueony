@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use crate::agent_review::{
-    AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
+    AddBookmarkCall, AgentReviewText, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, ReplacePrimaryCall, ReplacePrimaryTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
 use crate::model_session::{ModelSession, PendingDocumentEdit, ReadRangeReceipt, ReadRangeStamp};
@@ -50,9 +50,9 @@ fn story_creation_error(error: jueony_editor_native::DocumentError) -> String {
 }
 
 impl ModelSession {
-    pub(crate) fn prepare_document_review(
+    pub(crate) fn prepare_document_review<E: std::fmt::Display>(
         &self, preview: &Preview, mut review: WindowAgentReview,
-        receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
+        receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, E>,
     ) -> Result<(usize, AgentReviewText), String> {
         if self.has_review() {
             return Err("이미 검토 중인 AI 제안이 있습니다.".into());

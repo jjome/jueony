@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_RETURN},
     WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYUP},
@@ -48,7 +49,8 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
         assert!(!state.model_session.has_request());
 
         let (port, received, server) = window_claude_agent_test::serve_wire_status(
-            "POST /v1/messages HTTP/1.1", "503 Unavailable", String::new(), json!({}),
+            "POST /v1/messages HTTP/1.1", "503 Unavailable", "request-id: synthetic-only\r\n".to_owned(),
+            json!({"error":"synthetic private details"}),
         );
         CLAUDE_PORT.set(Some(port));
         drive(owner, true);
@@ -64,7 +66,8 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
             std::thread::sleep(Duration::from_millis(10));
         };
         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
-        assert_eq!(state.preview.borrow().notice().unwrap(), ModelFailure::HttpStatus(503).to_string());
+        let expected = format!("{} 요청 지문 (SHA-256) {:x}", ModelFailure::HttpStatus(503), Sha256::digest(b"synthetic-only"));
+        assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
         assert!(!state.model_session.has_request());
         FIXTURE.take();
     });

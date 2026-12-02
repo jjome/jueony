@@ -290,8 +290,9 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
             assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
             assert!(!enabled(), "{ext}: hidden marker");
             assert!(!view_enabled(), "{ext}: hidden marker");
-            state.preview.borrow_mut().return_from_story(marker);
-            assert!(enabled());
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+            assert!(enabled(), "{ext}: returned to editable owner");
+            assert!(view_enabled(), "{ext}: returned to readable owner");
 
             let note_tab = state.active_document_tab().unwrap();
             assert!(state.create_document_tab(hwnd, None));

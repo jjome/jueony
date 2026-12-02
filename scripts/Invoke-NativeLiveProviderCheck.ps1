@@ -201,14 +201,15 @@ function Invoke-LiveCargo([string[]]$TestArguments, [switch]$FinalRevocation) {
         foreach ($name in $variables.Keys) {
             $previous[$name] = [Environment]::GetEnvironmentVariable($name)
             $value = $variables[$name]
-            [Environment]::SetEnvironmentVariable($name, $(if ($value) { [string]$value } else { $null }))
+            [Environment]::SetEnvironmentVariable($name, ($value ? [string]$value : [NullString]::Value))
         }
         if ($FinalRevocation) { $env:JUEONY_LIVE_REVOKE = '1' }
         & $cargo.Path @TestArguments 2>&1 | Tee-Object -FilePath $log -Append | Out-Host
         return $LASTEXITCODE
     } finally {
         foreach ($name in $previous.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+            # Preserve an inherited empty value separately from a missing entry.
+            [Environment]::SetEnvironmentVariable($name, ($previous[$name] ?? [NullString]::Value))
         }
     }
 }

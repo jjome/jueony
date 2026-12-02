@@ -106,18 +106,22 @@ try {
     $rejected = $false
     try { $null = Get-LivePolicyEnvironment } catch { $rejected = $true }
     if (!$rejected) { throw 'An inherited pin accepted changed policy bytes.' }
-    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', $null)
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', [NullString]::Value)
     $rejected = $false
     try { $null = Get-LivePolicyEnvironment } catch { $rejected = $true }
     if (!$rejected) { throw 'An inherited pin without a path was ignored.' }
-    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', $null)
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', [NullString]::Value)
+    $unset = Get-LivePolicyEnvironment
+    if ($null -ne $unset.JUEONY_INSTITUTION_POLICY -or $null -ne $unset.JUEONY_INSTITUTION_POLICY_SHA256) {
+        throw 'An unconfigured policy unexpectedly supplied a path or pin.'
+    }
     $fresh = Get-LivePolicyEnvironment $policyPath
     if ($fresh.JUEONY_INSTITUTION_POLICY_SHA256 -eq $expected -or !$fresh.JUEONY_INSTITUTION_POLICY_SHA256) {
         throw 'The explicit policy did not capture its new fingerprint.'
     }
 } finally {
-    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', $priorPath)
-    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', $priorPin)
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', ($priorPath ?? [NullString]::Value))
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', ($priorPin ?? [NullString]::Value))
     [IO.File]::Delete($policyPath)
 }
 

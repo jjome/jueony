@@ -146,7 +146,7 @@ impl OpenReferenceSelection {
         let (tab, editor, version) = view;
         let _hold = self.snapshot.verify(store, tab, editor, version)?;
         self.snapshot.preview(&self.citation)?;
-        editor.source_text(version, self.citation.location()).map(str::to_owned).map_err(io::Error::other)
+        editor.source_text(version, self.citation.location()).map(str::to_owned).map_err(|_| changed())
     }
 
     pub fn review(&self, model: &ModelSelection) -> io::Result<ReferenceTransferReview> {
@@ -181,7 +181,7 @@ impl OpenReferencePair {
         let source = self.source(citation)?;
         source.preview(citation)?;
         let (_, editor, version) = if source.tab == active.0 { active } else { parked };
-        editor.source_text(version, citation.location()).map(str::to_owned).map_err(io::Error::other)
+        editor.source_text(version, citation.location()).map(str::to_owned).map_err(|_| changed())
     }
 
     pub fn new(active: OpenReferenceSnapshot, parked: OpenReferenceSnapshot, active_first: bool) -> io::Result<Self> {

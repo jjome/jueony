@@ -5981,7 +5981,7 @@ fn g105_captioned_overlap_shell_save_keeps_origins_and_one_undo() {
 #[test]
 #[ignore = "requires N001_MATRIX_DIR from the pinned overlap_tail_storage regression"]
 fn n001_captioned_overlap_shell_save_both_formats() {
-    on_worker_desktop("n001_captioned_overlap_shell_save_both_formats", || {
+    on_ignored_worker_desktop("n001_captioned_overlap_shell_save_both_formats", || {
         check_captioned_overlap_shell_save(true);
     });
 }

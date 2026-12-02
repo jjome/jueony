@@ -2,7 +2,7 @@ use super::{PAGE_NUMBER_PREFIX_TIMER, PrefixAction, tests::{fixture, hwpx_settin
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use crate::window::{FileCommand, MenuCommand, NUpMode, Window, WindowState, file_shortcut,
     window_tabs_test::{drive_single_line_dialog, drive_single_line_dialog_with, on_worker_desktop,
-        new_table_flow::drive_table_dialog}};
+        new_table_flow::drive_table_dialog, on_ignored_worker_desktop}};
 use jueony_editor_native::{PageNumberLocation, TextPosition};
 use rhwp_wrap::DocumentFormat;
 use std::{cell::Cell, path::Path, time::{Duration, Instant}};
@@ -465,7 +465,7 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
 #[test]
 #[ignore = "requires the disposable unmarked blank HWPX used in the N021 wrapper preflight"]
 fn n021_page_number_prefix_creates_first_number_in_blank_native_hwpx() {
-    on_worker_desktop("n021_page_number_prefix_creates_first_number_in_blank_native_hwpx", || {
+    on_ignored_worker_desktop("n021_page_number_prefix_creates_first_number_in_blank_native_hwpx", || {
         let fixture = std::env::var_os("JUEONY_N021_BLANK_HWPX_FIXTURE").unwrap();
         let original = std::fs::read(fixture).unwrap();
         let original_settings = hwpx_settings(&original);

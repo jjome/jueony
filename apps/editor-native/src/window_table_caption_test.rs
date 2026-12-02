@@ -4010,11 +4010,18 @@ fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
             let output = child.arg("--ignored").output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            let mut lines = stdout.lines().filter(|line| !line.trim().is_empty());
+            let label = format!("test {name} ...");
+            let passed = lines.next() == Some("running 1 test")
+                && lines.next().is_some_and(|line| line.starts_with(&label))
+                && lines.next_back().is_some_and(|line| {
+                    line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; ")
+                });
+            assert!(output.status.success() && passed, "{stdout}\n{stderr}");
             print!("{stdout}");
             eprint!("{stderr}");
         } else {
-            let status = child.status().unwrap();
+            let status = child.arg("--include-ignored").status().unwrap();
             assert!(status.success(), "isolated caption test process: {status}");
         }
         return;

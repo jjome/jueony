@@ -26,14 +26,14 @@ Jueony(rhwp-wrap)로 저장한 HWP·HWPX를 독립 한글 2024에서 열고, 문
 | `blank` | 빈 A4 한 쪽 | `release_fixture_assets` 예제의 `blank.*` |
 | `picture` | 글자처럼 취급한 PNG 그림 | `release_fixture_assets` 예제의 `picture.*` |
 | `indent` | 첫 줄 들여쓰기 24pt | `New-NativeIndentFixture.ps1`의 `indent.hwpx`, HWP는 예제 또는 묶음 스크립트의 `convert` |
-| `mixed-paper-sections` | A4 세로 구역과 Letter 가로 구역 | **생성기 없음.** [증거 문서의 절차](evidence/native-rust/nr-07-cli-pdf-poppler.md)로 `sections.*`를 다시 만들어 넣는다 |
+| `mixed-paper-sections` | A4 세로와 Letter 가로, 네 문단 | 저장소의 `scripts/hancom-audit/fixtures/sections.hwp`와 `sections.hwpx`. [원본 생성 근거와 지문](evidence/native-rust/nr-07-cli-pdf-poppler.md) |
 | `field-click-here` | 누름틀 한 개 | 저장소 시험 원본 `win32-input-field.*` (자동 사용) |
 | `picture-caption` | 캡션이 붙은 그림 | 저장소 시험 원본 `picture-caption.*` (자동 사용) |
 | `nested-table-pictures` | 두 쪽 중첩 표와 그림, 선언 글꼴 | 저장소 `nr17-multipage-nested.hwpx`, HWP는 묶음 스크립트의 `convert` |
-| `explicit-font-runs` | 글자 런마다 명시한 글꼴 | **생성기 없음.** 통합 빌드에서 `explicit-fonts.*`를 만들어 넣는다 |
-| `composite-body-field-table-picture` | 두 쪽에 본문·누름틀·표·그림 | **생성기 없음.** 통합 빌드에서 `composite.*`를 만들어 넣는다 |
+| `explicit-font-runs` | 한 문단의 한글·라틴 글꼴 두 런 | `explicit-fonts.hwpx`의 함초롬바탕·함초롬돋움 두 런. 봉인된 CLI로 HWP를 만든다. |
+| `composite-body-field-table-picture` | 두 쪽 본문, 누름틀·표·그림 | 기존 N016 합성 HWPX와 이 파일을 CLI로 변환한 HWP. 본문 마커, 표 3개, 누름틀 8개, 내장 PNG 2개를 대조한다. |
 
-생성기가 없는 세 사례를 채우지 않으면 묶음의 `missingCases`에 남고 비교 결과에서 `NOT_RUN`으로 나온다. 이 경우 전체 상태는 `HANCOM_AUDIT_PASS`가 되지 않는다. 시험 원본을 그대로 쓰는 사례는 `wrapperSaved`가 `fixture-as-is`다. 래퍼 저장 경로를 거친 근거가 저장소에 없다는 뜻이다.
+묶음을 만들 때 위 세 사례의 실제 구조를 확인하고 각 형식의 `syntheticStructure`에 기록한다. HWP는 봉인된 CLI로 다시 열어 HWPX로 내보낸 뒤 구조를 검사한다. 구조가 다르면 묶음 만들기가 실패한다. `wrapperSaved`의 `fixture-as-is`는 저장소의 원본 파일을 그대로 사용했음을 뜻한다.
 
 ## 1단계 · 묶음 만들기 (빌드 PC)
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -File scripts/New-NativeIndentFixture.ps1 -SourceHwpx build/hanc
 cargo run --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --example release_fixture_assets -- build/hancom-audit/assets build/hancom-audit/indent.hwpx
 ```
 
-`a4.*`, `blank.*`, `picture.*`, `indent.*`와 직접 만든 `sections.*`, `explicit-fonts.*`, `composite.*`를 `build/hancom-audit/corpus`에 모은 뒤 묶음을 만든다. `$trustedManifestSha256`은 패키지와 따로 보관한 값이다.
+`a4.*`, `blank.*`, `picture.*`, `indent.*`를 `build/hancom-audit/corpus`에 모은다. 나머지 여섯 사례는 저장소에 포함된 합성 파일에서 읽는다. `$trustedManifestSha256`은 패키지와 따로 보관한 값이다.
 
 ```powershell
 powershell -NoProfile -File scripts/hancom-audit/New-HancomAuditBundle.ps1 -PackageDirectory build/rhwp-wrap/Jueony-0.1.0-win-x64 -ExpectedManifestSha256 $trustedManifestSha256 -CorpusDirectory build/hancom-audit/corpus -OutputDirectory build/hancom-audit/bundle
@@ -202,7 +202,7 @@ DIFF는 자동으로 허용하지 않는다. 사람이 원인을 확인해 결�
 N041은 다음을 모두 만족해야 완료다.
 
 1. `Get-HancomEnvironment.ps1`이 한글 2024를 확인하고 판본·실행 파일 SHA-256·글꼴 지문을 남겼다.
-2. 생성기가 없는 세 사례를 포함해 코퍼스 열 사례의 HWP·HWPX 스무 문서가 묶음에 들어갔다.
+2. 코퍼스 열 사례의 HWP·HWPX 스무 문서가 묶음에 들어갔고, 세 구조 측정 사례의 `syntheticStructure`가 두 형식에 모두 기록됐다.
 3. `comparison.json`의 `status`가 `HANCOM_AUDIT_PASS`이거나, `HANCOM_AUDIT_DIFF`의 모든 차이에 허용 사유 또는 결함 번호가 붙었다.
 4. `engineFingerprintId`와 패키지 매니페스트 SHA-256이 같은 통합 빌드의 래퍼·앱 검수 기록과 일치한다.
 

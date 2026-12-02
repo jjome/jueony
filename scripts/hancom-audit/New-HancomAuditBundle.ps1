@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'HancomAutomation.psm1') -Force
+. (Join-Path $PSScriptRoot 'Get-SyntheticCaseProof.ps1')
 
 function Get-Prop($Object, [string]$Name) {
     if ($null -eq $Object) { return $null }
@@ -238,6 +239,25 @@ try {
                 }
             }
             if ($pages.Count -ne $pageCount) { throw "jueony-doc inspect returned an incomplete page list for $id.$format" }
+            $structure = $null
+            $savedBy = [string](Get-Prop (Get-Prop $case 'wrapperSaved') $format)
+            if ($id -cin @('mixed-paper-sections','explicit-font-runs','composite-body-field-table-picture')) {
+                if ($source.Kind -ceq 'corpus-directory') {
+                    $fallback = Get-Prop (Get-Prop $case 'repoFallback') $format
+                    if (!$fallback -or !(Test-Path -LiteralPath (Join-Path $repository $fallback) -PathType Leaf) -or
+                        (Get-HancomFileSha256 -Path (Join-Path $repository $fallback)) -cne $documentSha) { $savedBy = 'unknown' }
+                }
+                if ($format -ceq 'hwp') {
+                    # Inspect a fresh HWPX serialization after reopening the binary HWP.
+                    $probe = Join-Path $stage "$id-hwp-proof.hwpx"
+                    try {
+                        $null = Invoke-Cli @('convert', $target, $probe)
+                        $structure = Get-SyntheticCaseProof $case $probe $pages
+                    } finally { [IO.File]::Delete($probe) }
+                } else {
+                    $structure = Get-SyntheticCaseProof $case $target $pages
+                }
+            }
             $tableCounts = @($pages | ForEach-Object { $_.tableCount })
             $cellCounts = @($pages | ForEach-Object { $_.tableCellCount })
 
@@ -276,7 +296,7 @@ try {
                 sha256 = $documentSha
                 bytes = (Get-Item -LiteralPath $target).Length
                 sourceKind = $source.Kind
-                wrapperSaved = [string](Get-Prop (Get-Prop $case 'wrapperSaved') $format)
+                wrapperSaved = $savedBy
                 expectedSource = $expectedSource
                 inspect = [pscustomobject]@{ pageCount = $pageCount; pages = @($pages) }
                 audit = [pscustomobject]@{
@@ -287,6 +307,7 @@ try {
                 jueonyPdf = "jueony-pdf/$id-$format.pdf"
                 jueonyPdfSha256 = Get-HancomFileSha256 -Path $pdfTarget
             }
+            if ($null -ne $structure) { $records[-1] | Add-Member -NotePropertyName syntheticStructure -NotePropertyValue $structure }
         }
         if ($perFormat.ContainsKey('hwp') -and $perFormat.ContainsKey('hwpx')) {
             $crossFormat += [pscustomobject]@{

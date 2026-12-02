@@ -6,7 +6,7 @@
   "toleranceDefaultsRef": "tolerances.json",
   "notes": [
     "expected 값은 저장소의 생성기·검수 스크립트·증거 문서에서 확인한 숫자만 적었다. null 항목은 묶음을 만들 때 jueony-doc inspect 관측값으로 봉인한다(expectedSource = sealed-at-bundle).",
-    "generator.kind 가 MISSING_GENERATOR 인 사례는 저장소에 재현 가능한 생성기가 없다. 해당 파일을 -CorpusDirectory 에 직접 넣지 않으면 묶음에서 빠지고 bundle.json 의 missingCases 에 남는다.",
+    "기본 합성 입력은 버전 관리된 파일을 사용한다. corpusDirectory에 이름이 같은 입력을 제공해도 세 구조 사례에는 같은 재열기 검사가 적용된다.",
     "wrapperSaved 는 그 형식의 파일이 Jueony/rhwp-wrap 저장 경로를 거쳤는지 나타낸다. fixture-as-is 는 저장 경로를 거친 근거가 저장소에 없다는 뜻이다."
   ],
   "fonts": [
@@ -170,13 +170,13 @@
       "formats": ["hwp", "hwpx"],
       "features": ["section-break", "mixed-paper-size", "landscape", "page-boundary"],
       "generator": {
-        "kind": "MISSING_GENERATOR",
+        "kind": "existing-fixture",
         "command": null,
-        "path": null,
-        "note": "생성 절차와 원본 SHA-256 은 docs/evidence/native-rust/nr-07-cli-pdf-poppler.md 에 있으나 생성기 소스는 gitignore 된 build/rhwp-wrap/native-cli-pdf-poppler-probe 에만 있었다. 그 절차로 다시 만든 sections.hwp, sections.hwpx 를 -CorpusDirectory 에 넣어야 한다."
+        "path": "scripts/hancom-audit/fixtures/sections.hwpx",
+        "note": "기존 2쪽 PDF 검사의 같은 합성 HWP·HWPX 원본이다. 크기와 지문은 출처 문서에서 확인할 수 있다."
       },
       "fileNames": { "hwp": "sections.hwp", "hwpx": "sections.hwpx" },
-      "repoFallback": { "hwp": null, "hwpx": null },
+      "repoFallback": { "hwp": "scripts/hancom-audit/fixtures/sections.hwp", "hwpx": "scripts/hancom-audit/fixtures/sections.hwpx" },
       "convertFallback": { "hwp": null, "hwpx": null },
       "wrapperSaved": { "hwp": "engine-export", "hwpx": "engine-export" },
       "expected": {
@@ -301,22 +301,23 @@
       "formats": ["hwp", "hwpx"],
       "features": ["explicit-fonts"],
       "generator": {
-        "kind": "MISSING_GENERATOR",
-        "command": null,
-        "path": null,
-        "note": "저장소의 합성 문서는 기본 선언 글꼴(함초롬돋움·함초롬바탕)만 쓴다. 서로 다른 글꼴을 런에 지정해 저장하는 생성기가 없다. 통합 빌드에서 글꼴 지정 API 로 explicit-fonts.hwp/.hwpx 를 만들어 넣고, 쓴 글꼴을 이 파일의 fonts 에 추가해야 한다."
+        "kind": "existing-fixture",
+        "command": "python scripts/hancom-audit/make-synthetic-inputs.py --repo . --out scripts/hancom-audit/fixtures",
+        "path": "scripts/hancom-audit/fixtures/explicit-fonts.hwpx",
+        "note": "한 문단의 두 한글·라틴 런에 함초롬바탕과 함초롬돋움을 명시했다. HWP는 봉인된 CLI로 변환한다."
       },
       "fileNames": { "hwp": "explicit-fonts.hwp", "hwpx": "explicit-fonts.hwpx" },
-      "repoFallback": { "hwp": null, "hwpx": null },
-      "convertFallback": { "hwp": null, "hwpx": null },
-      "wrapperSaved": { "hwp": "unknown", "hwpx": "unknown" },
+      "repoFallback": { "hwp": null, "hwpx": "scripts/hancom-audit/fixtures/explicit-fonts.hwpx" },
+      "convertFallback": { "hwp": "hwpx", "hwpx": null },
+      "wrapperSaved": { "hwp": "jueony-doc-convert", "hwpx": "fixture-as-is" },
       "expected": {
-        "pageCount": null,
-        "tableCounts": null,
-        "cellCounts": null,
-        "textMarkers": [],
-        "toBeSealedAtBundleTime": true,
-        "source": null
+        "pageCount": 1,
+        "tableCounts": [0],
+        "cellCounts": [0],
+        "textMarkers": ["감사 바탕 Batang", "감사 돋움 Dotum"],
+        "runFonts": [{"text":"감사 바탕 Batang","family":"함초롬바탕"}, {"text":"감사 돋움 Dotum","family":"함초롬돋움"}],
+        "toBeSealedAtBundleTime": false,
+        "source": "scripts/hancom-audit/fixtures/explicit-fonts.hwpx"
       },
       "hancomEdit": {
         "endMarker": "HANCOM-N041-explicit-font-runs 한글검수",
@@ -330,22 +331,24 @@
       "formats": ["hwp", "hwpx"],
       "features": ["synthetic-body", "page-boundary", "table", "picture", "field"],
       "generator": {
-        "kind": "MISSING_GENERATOR",
+        "kind": "existing-fixture",
         "command": null,
-        "path": null,
-        "note": "예전 WebView 엔진 코퍼스(docs/evidence/parallel-implementation-2026-11-22/combined-engine-corpus-236.json)의 복합 원본에 대응하는 네이티브 생성기가 없다. 통합 빌드에서 composite.hwp/.hwpx 를 만들어 넣어야 한다."
+        "path": "apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx",
+        "note": "두 쪽 본문·표·누름틀·그림이 포함된 기존 N016 합성 문서다. HWP는 봉인된 CLI로 변환한다."
       },
       "fileNames": { "hwp": "composite.hwp", "hwpx": "composite.hwpx" },
-      "repoFallback": { "hwp": null, "hwpx": null },
-      "convertFallback": { "hwp": null, "hwpx": null },
-      "wrapperSaved": { "hwp": "unknown", "hwpx": "unknown" },
+      "repoFallback": { "hwp": null, "hwpx": "apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx" },
+      "convertFallback": { "hwp": "hwpx", "hwpx": null },
+      "wrapperSaved": { "hwp": "jueony-doc-convert", "hwpx": "fixture-as-is" },
       "expected": {
-        "pageCount": null,
+        "pageCount": 2,
         "tableCounts": null,
         "cellCounts": null,
-        "textMarkers": [],
+        "textMarkers": ["본문 구조 검사용 줄 02"],
+        "structuralCounts": {"tables":3,"clickHereFields":8,"embeddedPngs":2},
+        "embeddedPngSha256": ["1c5ce851caad0d2f81ca59ff120c6486ba3f93014be26ebf4096049ce035fc47", "0dc089d4ebde14232f29767d642e9a619f2ef6dc8d4d1b23d7ff1342aa5c87fb"],
         "toBeSealedAtBundleTime": true,
-        "source": null
+        "source": "apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx"
       },
       "hancomEdit": {
         "endMarker": "HANCOM-N041-composite-body-field-table-picture 한글검수",

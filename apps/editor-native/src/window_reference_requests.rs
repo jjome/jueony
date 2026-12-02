@@ -3,13 +3,13 @@ use super::*;
 impl WindowState {
     /// Read the selected location locally using the same identity checks as the selection window.
     pub(super) fn read_response_source(&self, proof: &crate::reference_approval::ResponseSource, index: usize)
-        -> Result<String, Box<dyn std::error::Error>>
+        -> std::result::Result<String, Box<dyn std::error::Error>>
     {
         use crate::reference_approval::{OpenPairCitation, SelectedWorkspaceCitation, WorkspaceCitationOrigin, read_reference_source};
         // Each WithReference selection currently approves exactly one typed hit, including paired-tab searches.
         if index != 0 || proof.labels.len() != 1 { return Err("이 요청에서 승인한 자료 위치를 선택하세요.".into()); }
         let mut store = crate::workspace_session::WorkspaceSession::store_at(&proof.profile)?;
-        let check = |store: &mut WorkspaceStore| -> Result<(), Box<dyn std::error::Error>> {
+        let check = |store: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
             store.refresh()?;
             if store.directory() != proof.profile.as_path() || proof.workspace.is_none()
                 || store.state().active_workspace() != proof.workspace || store.state().revision() != proof.revision {
@@ -18,7 +18,7 @@ impl WindowState {
             Ok(())
         };
         check(&mut store)?;
-        let native = |store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation| -> Result<String, Box<dyn std::error::Error>> {
+        let native = |store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation| -> std::result::Result<String, Box<dyn std::error::Error>> {
             let (bytes, _hold) = read_reference_source(store, source)?;
             Ok(crate::reference_selection_dialog::original_text(&bytes, source.citation.location())?)
         };
@@ -32,7 +32,7 @@ impl WindowState {
             SelectedReference::OpenTab(selected) => {
                 let (id, _, _) = selected.navigation_target();
                 let tab = crate::document_tabs::DocumentTabId::new(id).ok_or("자료를 열었던 탭을 찾을 수 없습니다.")?;
-                let mut read = |preview: &Preview| -> Result<String, Box<dyn std::error::Error>> {
+                let mut read = |preview: &Preview| -> std::result::Result<String, Box<dyn std::error::Error>> {
                     if !proof.workspace.is_some_and(|ws| self.reference_tab_is_owned(tab, preview, &store, ws)) {
                         return Err("자료를 열었던 업무 또는 문서 탭이 바뀌었습니다.".into());
                     }

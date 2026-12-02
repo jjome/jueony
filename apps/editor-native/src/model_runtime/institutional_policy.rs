@@ -257,6 +257,13 @@ impl InstitutionalPolicy {
         }))
     }
 
+    /// Returns the configured rules and the SHA-256 of the exact bytes decoded, checking any provisioned pin.
+    pub fn configured_with_sha256() -> Result<Option<(Self, [u8; 32])>, PolicyError> {
+        let path = std::env::var_os(POLICY_PATH_VARIABLE).map(PathBuf::from);
+        let Some(bytes) = read_configured_policy(path.as_deref())? else { return Ok(None) };
+        Ok(Some((Self::decode(&bytes)?, Sha256::digest(&bytes).into())))
+    }
+
     /// Reads a locally provisioned policy snapshot. An empty rules list denies all.
     pub fn read(reader: impl Read) -> Result<Self, PolicyError> {
         Self::decode(&read_policy_bytes(reader)?)
@@ -353,6 +360,41 @@ mod tests {
         let changed = snapshot().unwrap().unwrap();
         assert_eq!(changed.0, path);
         assert_ne!(changed.1, first.1);
+    }
+
+    #[test]
+    fn configured_rules_and_fingerprint_use_the_same_pinned_bytes() {
+        use std::{fs::File, io::Write, process::Command};
+        const CHILD_DIR: &str = "JUEONY_N028_SYNTHETIC_POLICY_CHILD_DIR";
+        const CASE: &str = "model_runtime::institutional_policy::tests::configured_rules_and_fingerprint_use_the_same_pinned_bytes";
+        let model = ModelSelection::hyperclova("HCX-005".into()).unwrap();
+        let body = json!({"version": 1, "rules": [{"provider": "hyper_clova", "model": model.name(),
+            "destination": model.destination(), "uploads": ["prompt"]}]}).to_string();
+        let digest = Sha256::digest(body.as_bytes());
+        if let Some(directory) = std::env::var_os(CHILD_DIR) {
+            let path = PathBuf::from(directory).join("n028-synthetic-policy.json");
+            assert_eq!(std::env::var_os(POLICY_PATH_VARIABLE).as_deref(), Some(path.as_os_str()));
+            File::create_new(&path).unwrap().write_all(body.as_bytes()).unwrap();
+            let (policy, actual) = InstitutionalPolicy::configured_with_sha256().unwrap().unwrap();
+            assert_eq!(actual.as_slice(), &digest[..]);
+            let grant = NetworkConsent::from_user_approval(&model);
+            assert!(policy.authorize(&model, &model.destination(), &[UploadClass::Prompt], "synthetic", Some(&grant)).is_ok());
+            assert!(matches!(policy.authorize(&model, &model.destination(), &[UploadClass::SelectedBody], "synthetic", Some(&grant)),
+                Err(PolicyError::UploadDenied)));
+            // Same valid rules, different exact bytes; the child's provisioned pin remains fixed.
+            File::options().append(true).open(path).unwrap().write_all(b"\n").unwrap();
+            assert!(matches!(InstitutionalPolicy::configured_with_sha256(), Err(PolicyError::InvalidConfiguration)));
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", CASE, "--test-threads=1"])
+            .env(CHILD_DIR, directory.path()).env(POLICY_PATH_VARIABLE, directory.path().join("n028-synthetic-policy.json"))
+            .env(POLICY_SHA256_VARIABLE, format!("{digest:x}")).output().unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        let label = format!("test {CASE} ... ok");
+        assert!(child.status.success() && stdout.lines().any(|line| line == label)
+            && stdout.lines().any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+            "{stdout}\n{}", String::from_utf8_lossy(&child.stderr));
     }
 
     #[test]

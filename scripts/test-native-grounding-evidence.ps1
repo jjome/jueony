@@ -85,3 +85,64 @@ $otherTool = $tool.Clone()
 $otherTool.model = 'other'
 Assert-AccountReceipt (@($reply, $otherTool) + $cases[2..($cases.Count - 1)]) $false $false
 'PASS account receipts require unique consistent cases, the selected and reported model, official TLS and IDs, and Google lifecycle proof.'
+
+# Use the same environment builder as the runner and a temporary synthetic policy.
+$definition = $runner.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -ceq 'Get-LivePolicyEnvironment' }, $true)
+. ([scriptblock]::Create($definition.Extent.Text))
+$policyPath = [IO.Path]::GetTempFileName()
+$priorPath = [Environment]::GetEnvironmentVariable('JUEONY_INSTITUTION_POLICY')
+$priorPin = [Environment]::GetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256')
+try {
+    [IO.File]::WriteAllText($policyPath, '{"version":1,"rules":[]}')
+    $expected = (Get-FileHash -LiteralPath $policyPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', $policyPath)
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', $expected.ToUpperInvariant())
+    $settings = Get-LivePolicyEnvironment
+    if ($settings.JUEONY_INSTITUTION_POLICY -cne $policyPath -or $settings.JUEONY_INSTITUTION_POLICY_SHA256 -cne $expected) {
+        throw 'Inherited path or pin was not preserved.'
+    }
+    [IO.File]::AppendAllText($policyPath, ' ')
+    $rejected = $false
+    try { $null = Get-LivePolicyEnvironment } catch { $rejected = $true }
+    if (!$rejected) { throw 'An inherited pin accepted changed policy bytes.' }
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', $null)
+    $rejected = $false
+    try { $null = Get-LivePolicyEnvironment } catch { $rejected = $true }
+    if (!$rejected) { throw 'An inherited pin without a path was ignored.' }
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', $null)
+    $fresh = Get-LivePolicyEnvironment $policyPath
+    if ($fresh.JUEONY_INSTITUTION_POLICY_SHA256 -eq $expected -or !$fresh.JUEONY_INSTITUTION_POLICY_SHA256) {
+        throw 'The explicit policy did not capture its new fingerprint.'
+    }
+} finally {
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY', $priorPath)
+    [Environment]::SetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256', $priorPin)
+    [IO.File]::Delete($policyPath)
+}
+
+$hcx = @{ id='N028'; provider='hyperclova'; credential='api-key'; run=1 }
+$route = 'https://clovastudio.stream.ntruss.com/v3/chat-completions/HCX-005'
+$hcxRows = @(foreach ($item in $cases) {
+    $copy = $item.Clone()
+    foreach ($key in $hcx.Keys) { $copy[$key] = $hcx[$key] }
+    if ($copy.Contains('model')) { $copy.model = 'HCX-005' }
+    if ($copy.case -eq 'minimal_reply') { $copy.destination = $route }
+    if ($copy.case -eq 'unknown_model') { $copy.outcome = 'local_configuration' }
+    $copy
+})
+$hcxRows += @(($hcx + @{case='institution_route_outside_policy'; outcome='policy_denied'; model='HCX-007'; network_used=$false}),
+    ($hcx + @{case='institution_unauthorized_model'; outcome='permission_denied'}),
+    ($hcx + @{case='institution_cancel_while_waiting'; outcome='cancelled'}),
+    ($hcx + @{case='institution_blocked_destination'; outcome='network_blocked'; probe='openai'}))
+foreach ($pins in @(@($expected,$expected), @($expected,('a' * 64)), @($expected,$null), @($null,$expected))) {
+    $approved = $hcx + @{case='institution_approved_route'; outcome='ok'; official_tls=$true; destination=$route; policy_sha256=$pins[1]}
+    $decoded = @(($hcxRows + @($approved)) | ForEach-Object { $_ | ConvertTo-Json -Compress | ConvertFrom-Json })
+    $gaps = @(Get-AccountEvidenceGaps $decoded 'hyperclova' 'key' 'HCX-005' $null @('openai') $false $false $null $pins[0])
+    if ($pins[0] -ceq $expected -and $pins[1] -ceq $expected) {
+        if ($gaps.Count) { throw "Valid approved institution policy failed: $gaps" }
+    } elseif ($gaps.Count -ne 1 -or $gaps[0] -cne 'institution_policy_sha256') {
+        throw "Incorrect missing or mismatched institution policy verdict: $gaps"
+    }
+}
+'PASS N028 receipts match the reviewed policy bytes and respect inherited policy settings.'

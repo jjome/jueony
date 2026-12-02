@@ -91,6 +91,26 @@ foreach ($path in @($GoogleRegistration, $InstitutionPolicy, $CredentialDirector
     }
 }
 
+# Capture the reviewed fingerprint before confirmation. Children inherit the same path and pin.
+function Get-LivePolicyEnvironment([string]$ExplicitPath) {
+    $path = if ($ExplicitPath) { $ExplicitPath } else { [Environment]::GetEnvironmentVariable('JUEONY_INSTITUTION_POLICY') }
+    $pin = [Environment]::GetEnvironmentVariable('JUEONY_INSTITUTION_POLICY_SHA256')
+    $settings = @{ JUEONY_INSTITUTION_POLICY = $path; JUEONY_INSTITUTION_POLICY_SHA256 = $null }
+    if ($null -eq $path) {
+        if ($null -ne $pin) { throw 'Institution policy fingerprint has no configured policy path.' }
+        return $settings
+    }
+    if (![IO.Path]::IsPathFullyQualified($path) -or !(Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw 'Institution policy must be an existing file at an absolute path.'
+    }
+    $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    if ($null -ne $pin -and $pin -ine $digest) { throw 'Institution policy differs from its configured fingerprint.' }
+    $settings.JUEONY_INSTITUTION_POLICY_SHA256 = $digest
+    return $settings
+}
+$policyEnvironment = Get-LivePolicyEnvironment $InstitutionPolicy
+$reviewedPolicySha256 = $policyEnvironment.JUEONY_INSTITUTION_POLICY_SHA256
+
 function Find-Cargo {
     $onPath = Get-Command cargo -ErrorAction SilentlyContinue
     if ($onPath) { return @{ Path = $onPath.Source; Home = $null } }
@@ -143,6 +163,7 @@ $requests = if ($runGrounding) {
 } else { '' }
 $identity = if ($Provider -eq 'local') { "local model $Model without credentials" } else { "saved $Provider credential" }
 $summary = "Contact $($destinations -join ', ') using $identity$requests"
+if ($reviewedPolicySha256) { $summary += "; institution policy SHA-256 $reviewedPolicySha256" }
 if ($Revoke) { $summary += '; revoke the verified Google grant once, only after preceding checks pass' }
 if (!$PSCmdlet.ShouldProcess($summary, 'Run real-account checks')) { return }
 
@@ -164,12 +185,11 @@ $variables = [ordered]@{
     JUEONY_LIVE_BLOCKED_PROBES = ($BlockedProbe -join ',')
     JUEONY_LIVE_REVOKE = ''
     JUEONY_GOOGLE_DESKTOP_REGISTRATION = $(if ($GoogleRegistration) { $GoogleRegistration } else { $env:JUEONY_GOOGLE_DESKTOP_REGISTRATION })
-    JUEONY_INSTITUTION_POLICY = $(if ($InstitutionPolicy) { $InstitutionPolicy } else { '' })
     JUEONY_LIVE_LOCAL_PORT = $LocalPort
     JUEONY_LIVE_GROUNDING_CORPUS = $(if ($GroundingCorpus) { $corpusPath })
     JUEONY_LIVE_GROUNDING_STYLE = $GroundingStyle
     JUEONY_LIVE_GROUNDING_CASES = ($GroundingCase -join ',')
-}
+} + $policyEnvironment
 $cargo = Find-Cargo
 if ($cargo.Home) {
     $variables.RUSTUP_HOME = Join-Path $cargo.Home 'rustup'
@@ -224,7 +244,7 @@ $leaks = @(Get-CredentialLeakLocations)
 $rows = @(Read-LiveEvidence)
 # Operates only on the freshly-created ledger. Grounding and local fixture rows cannot verify an account.
 function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $ExpectedReportedModelSha256, $BlockedProbe,
-        [bool]$RequireLifecycle = $false, [bool]$RequireRevocation = $false, [string]$ToolModel) {
+        [bool]$RequireLifecycle = $false, [bool]$RequireRevocation = $false, [string]$ToolModel, [string]$ExpectedPolicySha256) {
     $task = @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider]
     $source = if ($Credential -eq 'google-account') { 'google-account' } else { 'api-key' }
     if ($source -eq 'google-account') { $task = 'N024/N027' }
@@ -251,6 +271,11 @@ function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $Expecte
     if ($Provider -eq 'hyperclova') {
         $required.unknown_model = @('local_configuration')
         $required.institution_approved_route = @('ok')
+        $approved = @($account | Where-Object { $_.case -ceq 'institution_approved_route' })
+        if ($ExpectedPolicySha256 -notmatch '^[a-f0-9]{64}$' -or $approved.Count -ne 1 -or
+            $approved[0].policy_sha256 -isnot [string] -or $approved[0].policy_sha256 -ine $ExpectedPolicySha256) {
+            'institution_policy_sha256'
+        }
         # One row per policy-denied model, which can legitimately include multiple models.
         $denied = @($account | Where-Object { $_.case -ceq 'institution_route_outside_policy' })
         $deniedModels = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -299,7 +324,7 @@ function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $Expecte
     if ($Provider -eq 'hyperclova') {
         $route = "https://clovastudio.stream.ntruss.com/v3/chat-completions/$Model"
         if ($reply.destination -cne $route -or !($account | Where-Object { $_.case -eq 'institution_approved_route' -and
-                [object]::Equals($_.official_tls, $true) -and $_.destination -ceq $route -and $_.policy_sha256 -match '^[a-f0-9]{64}$' })) {
+                [object]::Equals($_.official_tls, $true) -and $_.destination -ceq $route })) {
             'approved_model_url'
         }
     } else {
@@ -330,7 +355,7 @@ function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $Expecte
 }
 
 $accountEvidenceGaps = @(if ($runAccounts) {
-    Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe ($Credential -eq 'google-account' -and !$Revoke) $false $ToolModel
+    Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe ($Credential -eq 'google-account' -and !$Revoke) $false $ToolModel $reviewedPolicySha256
 })
 $groundingEvidenceGaps = @(if ($runGrounding) {
     Get-GroundingEvidenceGaps $rows $Provider $Model $corpusPath $GroundingStyle $GroundingCase
@@ -353,7 +378,7 @@ if ($Revoke -and $exitCode -eq 0 -and !$leaks -and !$accountEvidenceGaps -and
     $exitCode = Invoke-LiveCargo ($accountArguments + @('--exact', 'n024_google_account_lease_replacement_reopen_and_revocation')) -FinalRevocation
     $rows = @(Read-LiveEvidence)
     $leaks = @(Get-CredentialLeakLocations)
-    $accountEvidenceGaps = @(Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe $true $true $ToolModel)
+    $accountEvidenceGaps = @(Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe $true $true $ToolModel $reviewedPolicySha256)
     $confirmation = @($rows | Where-Object { $_.id -ceq 'N024/N027' -and $_.provider -ceq 'gemini' -and
             $_.credential -ceq 'google-account' -and $_.case -ceq 'account_revocation' -and $_.outcome -ceq 'ok' -and
             [object]::Equals($_.record_removed, $true) -and $_.renewal_after_revocation -ceq 'ReconsentRequired' })
@@ -368,7 +393,7 @@ $receipt = [ordered]@{
     model = $Model
     toolModel = $ToolModel
     credential = $(if ($Provider -ne 'local') { $Credential })
-    institutionPolicySha256 = $(if ($InstitutionPolicy) { (Get-FileHash -Algorithm SHA256 -LiteralPath $InstitutionPolicy).Hash.ToLowerInvariant() } else { $null })
+    institutionPolicySha256 = $reviewedPolicySha256
     blockedProbes = $BlockedProbe
     revoke = [bool]$Revoke
     revocationStatus = $revocationStatus

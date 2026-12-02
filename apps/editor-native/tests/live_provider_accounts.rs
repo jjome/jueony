@@ -29,7 +29,7 @@ use jueony_editor_native::model_runtime::{
         revoke_account, stored_access, unix_now,
     },
     institutional_policy::{
-        DispatchError, InstitutionalPolicy, InstitutionalRequest, POLICY_PATH_VARIABLE, PolicyError, UploadClass,
+        DispatchError, InstitutionalPolicy, InstitutionalRequest, PolicyError, UploadClass,
     },
     live_diagnostics::{
         FailureClass, ResponseObservation, classify_observed, observe_responses, take_response_observation,
@@ -557,14 +557,12 @@ fn describe_dispatch(
 #[ignore = "institution network; run scripts/Invoke-NativeLiveProviderCheck.ps1 -InstitutionPolicy"]
 fn n028_institution_route_permission_and_blocked_destinations() {
     let Some(live) = live(ProviderId::HyperClovaChatCompletions) else { return };
-    let Some(policy_path) = env::var_os(POLICY_PATH_VARIABLE).map(PathBuf::from) else {
+    let Some((policy, policy_sha256)) = InstitutionalPolicy::configured_with_sha256()
+        .expect("institution policy must match the reviewed fingerprint and decode") else {
         record(&live, "institution_route", json!({"outcome": "not_applicable",
             "reason": "JUEONY_INSTITUTION_POLICY is not set"}));
         return;
     };
-    let policy = InstitutionalPolicy::read(fs::File::open(&policy_path).expect("open the institution policy"))
-        .expect("the institution policy decodes");
-    let policy_sha256 = hex(Sha256::digest(fs::read(&policy_path).expect("read the institution policy")));
     let key = saved_credential(&live);
 
     // 1. The approved model and address through the managed dispatch.
@@ -573,7 +571,7 @@ fn n028_institution_route_permission_and_blocked_destinations() {
     let mut row = describe_dispatch(&result, observation.as_ref(), elapsed);
     row["model"] = json!(live.model);
     row["destination"] = json!(selection.destination());
-    row["policy_sha256"] = json!(policy_sha256);
+    row["policy_sha256"] = json!(hex(policy_sha256));
     if let Ok(outcome) = &result {
         row = with_reply(row, outcome, &selection);
     }

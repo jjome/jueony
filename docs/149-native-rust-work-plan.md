@@ -1,6 +1,6 @@
 # Jueony Rust 네이티브 구현·검증 계획
 
-최종 갱신 2026-12-01 · [진행 체크리스트](native-rust-progress.md) · [아키텍처](148-native-rust-architecture.md) · [rhwp-wrap 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) · [기존 기능 이관 작업표](native-rust-migration.csv) · [2026-12-01 NR-11·NR-12 세션 인계](nr-11-12-handoff-20261201.md)
+최종 갱신 2026-12-03 · [진행 체크리스트](native-rust-progress.md) · [아키텍처](148-native-rust-architecture.md) · [rhwp-wrap 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) · [기존 기능 이관 작업표](native-rust-migration.csv) · [2026-12-01 NR-11·NR-12 세션 인계](nr-11-12-handoff-20261201.md)
 
 ## 진행 기준
 
@@ -26,7 +26,7 @@
 | 업무 트리에서 다른 폴더에 저장본 복사 | 확인 완료 · HWP·HWPX | 사본과 원본 바이트 일치, 원래 탭의 미저장 편집 유지, 취소·보호·이름 충돌 거절. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#작업-폴더-간-저장본-복사) |
 | 기존 중첩 표의 위쪽 캡션 삭제 | 확인 완료 · HWP·HWPX | 승인·취소 → 삭제 → 저장 및 재열기 → Undo, 원본과 이웃 배치 보존. [Windows 242차 증거](evidence/native-rust/nr-26-b242-windows.md) |
 | 반복 제목 행 추가·입력·빈 제목 행 삭제 | 확인 완료 · Windows | 두 형식에서 추가·입력·빈 제목 행 삭제와 저장본 재열기 확인. [Windows 동작 검증](evidence/native-rust/nr-12-windows-20261201.md) |
-| 그림·수식 선택·복사·붙여넣기·저장 | 구현 반영 · 검증 대기 | PNG 인라인 왕복과 편집 가능한 수식 개체 왕복을 각각 저장 및 재열기까지 확인 |
+| 그림·수식 선택·복사·붙여넣기·저장 | 확인 완료 · Windows 내부 개체 전송 | 본문 수식과 인라인 PNG를 복사·붙여넣은 뒤 HWP·HWPX 사본 재열기, 한 번의 실행 취소와 원본 보존을 확인했다. 한글 2024 대조는 후속이다. [28차 Windows 개체 속성·사본 재열기](evidence/native-rust/integration-round28-20261203.md) |
 | 참고 자료 검색·원본 탐색·인용 승인 | 구현 반영 · 검증 대기 | 검색 → 읽기 전용 원본 탭 탐색 → 동일 요청 탭으로 복귀 → 새 검색·승인 → 최신 출처 확인 후 선택한 인용만 전송 |
 | 저장본 비교·선택·복원 | 구현 반영 · 검증 대기 | 기준을 바꾼 뒤 표시된 정확한 저장본 선택 → 복원 확인 → 파일 및 이력 확인, 수정 금지 대조 |
 | 스타일 가져오기·적용·이름 변경 | 확인 완료 · Windows | 두 형식에서 본문 글자 스타일을 가져와 선택에 적용하고 이름을 바꾼 뒤 일반 저장·재열기·실행 취소 확인. [Windows 동작 검증](evidence/native-rust/nr-11-windows-20261201.md) |
@@ -41,7 +41,7 @@
 | 사용자 동작 | 기존 표적 이름 |
 | --- | --- |
 | 반복 제목 추가·편집·삭제 | `native_openai_n007_append_title_binary`, `native_openai_n007_append_title_xml` |
-| 그림·수식 복사·붙여넣기·저장 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats` |
+| 그림·수식 복사·붙여넣기·저장 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats`에서 내부 개체 전송과 양형식 재열기 통과. [28차 Windows 개체 속성·사본 재열기](evidence/native-rust/integration-round28-20261203.md) |
 | 참고 원본 탐색 후 요청에 복귀해 인용 | `native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate` |
 | 저장본 비교에서 복원 | `history_picker_restores_both_formats_and_rechecks_late_protection` |
 | 글자 스타일 가져오기·적용·이름 변경·저장 | `n012_imported_character_style_ordinary_save_preserves_definition_and_range` |
@@ -204,7 +204,7 @@
 | 두 저장본 열기·비교·선택한 비교본 복원 | 양형식 이력 비교에서 기준 교환→비교본 복원 승인·취소→원본 보호 |
 | 저장 글자 스타일 가져오기·적용·이름 변경 | 양형식 실제 적용 참조, 이름 변경·저장·재열기·Undo |
 | 참고 자료 검색 중 원본 변경 오류 뒤 다시 검색 | 기존 본문·셀 원본 교체 거절과 검색란 포커스 |
-| N015 그림·수식 선택에서 편집 가능한 개체 붙여넣기 및 형식별 저장 | 기존 PNG 및 수식 정보 표적에 복사·붙여넣기·Undo·재열기 대조 |
+| N015 그림·수식 선택에서 편집 가능한 개체 붙여넣기 및 형식별 저장 | 28차에서 본문 수식·인라인 PNG의 내부 복사·붙여넣기, HWP·HWPX 재열기와 실행 취소를 확인했다. [28차 Windows 개체 속성·사본 재열기](evidence/native-rust/integration-round28-20261203.md) |
 | N021 Ctrl+Shift+←/→ 일반 본문에서 단어 범위 선택 | 한글·영문·이모지, 역방향 앵커와 일반 편집·IME |
 | NR-22 원본 탭에서 요청 탭으로 복귀해 참고 검색과 인용 승인 재개 | 기존 로컬 참고 발췌와 최신 업무·탭·원본 및 자동 전송 없음 |
 | 현재 문서와 저장본 비교 결과에서 저장본 복원 | 기존 저장본 복원 표적의 화면 이름·원문과 늦은 수정 금지 |

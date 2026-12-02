@@ -45,6 +45,19 @@ function Get-NetworkState {
     }
 }
 
+function Get-RunNetworkAssessment($Samples, [bool]$Required) {
+    if (!$Samples.Count) { throw 'No network observation was recorded.' }
+    $firstOnline = $Samples | Where-Object { $_.networkAvailable -or $_.nonLoopbackInterfacesUp.Count } | Select-Object -First 1
+    $offline = $null -eq $firstOnline
+    [ordered]@{
+        required = $Required
+        passed = !$Required -or $offline
+        assurance = if ($offline) { 'no-network-interface-up' } else { 'network-presence-observed' }
+        samples = $Samples.Count
+        firstNetworkPresentUtc = if (!$offline) { $firstOnline.observedUtc } else { $null }
+    }
+}
+
 function Start-KitProcess([string]$Executable, [string[]]$Arguments, [string]$Directory, [hashtable]$Environment, [switch]$Capture) {
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
     $start.UseShellExecute = $false
@@ -66,6 +79,7 @@ function Start-KitProcess([string]$Executable, [string[]]$Arguments, [string]$Di
 }
 
 function Invoke-KitTool([string]$Executable, [string[]]$Arguments, [string]$Directory) {
+    $networkSamples.Add((Get-NetworkState))
     $child = Start-KitProcess $Executable $Arguments $Directory $null -Capture
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
@@ -78,7 +92,10 @@ function Invoke-KitTool([string]$Executable, [string[]]$Arguments, [string]$Dire
             stdout = $stdout.GetAwaiter().GetResult()
             stderr = $stderr.GetAwaiter().GetResult()
         }
-    } finally { $child.Dispose() }
+    } finally {
+        $child.Dispose()
+        $networkSamples.Add((Get-NetworkState))
+    }
 }
 
 function Get-ProcessTreeIds([int]$RootId) {
@@ -127,7 +144,9 @@ $sources = foreach ($path in $HwpFile, $HwpxFile) {
 if ([IO.Path]::GetExtension($sources[0].name) -ine '.hwp' -or [IO.Path]::GetExtension($sources[1].name) -ine '.hwpx') {
     throw 'Supply one .hwp file and one .hwpx file.'
 }
+$networkSamples = [Collections.Generic.List[Collections.IDictionary]]::new()
 $networkBefore = Get-NetworkState
+$networkSamples.Add($networkBefore)
 if ($RequireNoNetwork -and ($networkBefore.networkAvailable -or $networkBefore.nonLoopbackInterfacesUp.Count)) {
     throw 'A network interface is up. Disconnect every adapter or omit -RequireNoNetwork.'
 }
@@ -234,6 +253,7 @@ try {
                 $deadline = [DateTime]::UtcNow.AddSeconds(20)
                 while ([DateTime]::UtcNow -lt $deadline -and !$editor.HasExited) {
                     $editor.Refresh()
+                    $networkSamples.Add((Get-NetworkState))
                     foreach ($peer in Get-RemotePeers $editor.Id) { $null = $peers.Add($peer) }
                     if ($editor.MainWindowHandle -ne [IntPtr]::Zero -and $editor.MainWindowTitle -ceq $title) { $shown = $true; break }
                     Start-Sleep -Milliseconds 100
@@ -241,6 +261,7 @@ try {
                 if ($shown) {
                     $until = [DateTime]::UtcNow.AddSeconds($GuiObservationSeconds)
                     while ([DateTime]::UtcNow -lt $until -and !$editor.HasExited) {
+                        $networkSamples.Add((Get-NetworkState))
                         foreach ($peer in Get-RemotePeers $editor.Id) { $null = $peers.Add($peer) }
                         Start-Sleep -Milliseconds 250
                     }
@@ -284,15 +305,19 @@ try {
 } catch { $preservedError = $_.Exception.Message }
 Add-Check 'kit-and-install-preserved' $preserved @{ error = $preservedError }
 $networkAfter = Get-NetworkState
-$offline = !$networkBefore.networkAvailable -and !$networkAfter.networkAvailable -and
-    !$networkBefore.nonLoopbackInterfacesUp.Count -and !$networkAfter.nonLoopbackInterfacesUp.Count
+$networkSamples.Add($networkAfter)
+$networkAssessment = Get-RunNetworkAssessment $networkSamples $RequireNoNetwork.IsPresent
+if ($RequireNoNetwork) {
+    Add-Check 'required-offline-network' $networkAssessment.passed $networkAssessment
+}
 
 $report = [ordered]@{
     schema = 1
     kind = 'n045-offline-run'
     createdUtc = [DateTime]::UtcNow.ToString('o')
     status = if ($failures.Count) { 'OFFLINE_RUN_FAIL' } else { 'OFFLINE_RUN_PASS' }
-    assurance = if ($offline) { 'no-network-interface-up' } else { 'network-present-no-remote-peer-observed' }
+    assurance = $networkAssessment.assurance
+    networkAssessment = $networkAssessment
     engineFingerprintId = $engineFingerprintId
     engine = $engine
     package = [ordered]@{ manifestSha256 = $endpointAudit.PackageManifestSha256; version = $install.Version }
@@ -317,7 +342,7 @@ $report = [ordered]@{
     limits = @(
         'TCP peers are sampled while the editor is open. A connection shorter than the sampling interval can be missed.'
         'Name lookups made through the Windows DNS client service are not attributed to the editor process.'
-        'With a network present this run shows that no peer was observed. Only a run with no interface up shows offline execution.'
+        'Network availability and non-loopback interfaces are sampled before and after the run, around CLI commands, and alongside GUI peer observations. A link change between samples can be missed.'
     )
 }
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'offline-run.json') -Encoding utf8NoBOM

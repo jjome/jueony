@@ -64,7 +64,7 @@ $kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
   -Probe -OutputPath $evidence/allowed-servers.json
 ```
 
-2번은 설치 사전 검사와 설치, `jueony-doc.exe`의 도움말·검사·형식 변환·PDF 내보내기, `jueony-workspace.exe`의 정책 해석, 두 문서의 편집기 열기·닫기를 실행한다. 편집기가 열려 있는 동안 편집기와 자식 프로세스의 TCP 상대 주소를 표집해 루프백이 아닌 상대가 하나라도 있으면 실패로 기록한다. 결과 `offline-run.json`의 `assurance`가 `no-network-interface-up`일 때만 오프라인 실행 증거로 쓴다. 네트워크가 켜진 채 실행하면 `network-present-no-remote-peer-observed`로 남고 이는 관찰 기록이다. 현재 Windows 사용자 프로필을 쓰므로 출시 증거는 새 계정에서 만든다.
+2번은 설치 사전 검사와 설치, `jueony-doc.exe`의 도움말·검사·형식 변환·PDF 내보내기, `jueony-workspace.exe`의 정책 해석, 두 문서의 편집기 열기·닫기를 실행한다. 편집기가 열려 있는 동안 편집기와 자식 프로세스의 TCP 상대 주소를 표집해 루프백이 아닌 상대가 하나라도 있으면 실패로 기록한다. 결과 `offline-run.json`의 `assurance`가 `no-network-interface-up`일 때만 오프라인 실행 증거로 쓴다. 네트워크가 켜진 채 실행하면 `network-presence-observed`로 남는다. 편집기의 원격 TCP 연결 관측 결과는 실행된 문서별 `gui-no-remote-peer-*` 검사에서 확인한다. 현재 Windows 사용자 프로필을 쓰므로 출시 증거는 새 계정에서 만든다.
 
 3번의 `-Probe`는 허용된 호스트마다 이름 풀이, TCP 443 연결, Windows 신뢰 저장소로 검증한 TLS 협상만 한다. HTTP 요청·키·문서 내용은 보내지 않는다. `-Probe`를 빼면 허용 목록만 출력한다. 허용 목록 밖 주소를 제품이 전송 전에 거절하는 동작은 제품 시험 `native_institution_policy_guards_model_menu_dispatch`가 다룬다.
 

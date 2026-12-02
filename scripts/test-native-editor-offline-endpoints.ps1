@@ -113,6 +113,28 @@ function Assert-KitRejected([scriptblock]$Action, [string]$Expected, [string]$Na
     throw "Expected rejection for ${Name}: $Expected"
 }
 
+# Exercise the same verdict used by the installed-kit verifier without changing a network interface.
+$offlineRun = Join-Path $PSScriptRoot 'Test-NativeEditorOfflineRun.ps1'
+$ast = [scriptblock]::Create((Get-Content -LiteralPath $offlineRun -Raw)).Ast
+$assessment = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -ceq 'Get-RunNetworkAssessment' }, $true)
+if (!$assessment) { throw 'Missing offline run network assessment.' }
+. ([scriptblock]::Create($assessment.Extent.Text))
+$down = @{ observedUtc = '00:00'; networkAvailable = $false; nonLoopbackInterfacesUp = @() }
+$link = @{ observedUtc = '00:01'; networkAvailable = $false; nonLoopbackInterfacesUp = @('test-link') }
+$up = @{ observedUtc = '00:02'; networkAvailable = $true; nonLoopbackInterfacesUp = @() }
+$disconnected = Get-RunNetworkAssessment @($down, $down) $true
+$reconnected = Get-RunNetworkAssessment @($down, $up) $true
+$transient = Get-RunNetworkAssessment @($down, $link, $down) $true
+$observe = Get-RunNetworkAssessment @($down, $link, $down) $false
+if (!$disconnected.passed -or $disconnected.assurance -cne 'no-network-interface-up' -or
+    $reconnected.passed -or $reconnected.firstNetworkPresentUtc -cne $up.observedUtc -or
+    $transient.passed -or $transient.samples -ne 3 -or $transient.firstNetworkPresentUtc -cne $link.observedUtc -or
+    !$observe.passed -or $observe.assurance -cne 'network-presence-observed') {
+    throw 'Network observations did not distinguish strict offline evidence from an online observation.'
+}
+'PASS required offline evidence uses every network sample.'
+
 $openAi = 'https://api.openai.com/v1/responses'
 $openAiRule = @{ provider = 'open_ai'; model = 'synthetic'; destination = $openAi; uploads = @('prompt') }
 

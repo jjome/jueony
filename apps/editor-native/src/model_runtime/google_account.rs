@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 use super::{
     ApiKey, Cancellation, ModelFailure, RequestBudget,
     google_desktop_oauth::{self, Pending},
+    institutional_policy::has_policy_setting,
     google_desktop_registration::{GEMINI_OAUTH_DESTINATION, check_desktop_registration},
     model_credentials::{
         CredentialError,
@@ -329,6 +330,10 @@ fn send(
     endpoint: OAuthEndpoint, form: Form, cancellation: &Cancellation, timeout: Duration,
 ) -> Result<FormReply, GoogleAccountError> {
     let budget = RequestBudget::new(cancellation, timeout).map_err(network)?;
+    // An account approval can outlive a policy change while the browser or worker is waiting.
+    if has_policy_setting() {
+        return Err(GoogleAccountError::PolicyBlocked);
+    }
     post_form(endpoint, form.into_bytes(), &budget, MAX_REPLY_BYTES).map_err(network)
 }
 
@@ -409,7 +414,7 @@ impl GoogleConnection {
     pub fn begin(
         registration: &GoogleDesktopRegistration, institution_policy_configured: bool, approved: bool,
     ) -> Result<Self, GoogleAccountError> {
-        if institution_policy_configured {
+        if institution_policy_configured || has_policy_setting() {
             return Err(GoogleAccountError::PolicyBlocked);
         }
         let (pending, authorization_url) = Pending::start_registered(

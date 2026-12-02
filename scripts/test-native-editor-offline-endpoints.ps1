@@ -135,6 +135,21 @@ if (!$disconnected.passed -or $disconnected.assurance -cne 'no-network-interface
 }
 'PASS required offline evidence uses every network sample.'
 
+$verdict = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -ceq 'Get-OfflineRunStatus' }, $true)
+. ([scriptblock]::Create($verdict.Extent.Text))
+$pass = @{ name = 'cli-help'; status = 'PASS' }
+$skip = @{ name = 'gui'; status = 'NOT_RUN' }
+$missing = @{ name = 'gui-no-remote-peer-hwp'; status = 'UNVERIFIED' }
+$fail = @{ name = 'required-offline-network'; status = 'FAIL' }
+if ((Get-OfflineRunStatus @($pass)) -cne 'OFFLINE_RUN_PASS' -or
+    (Get-OfflineRunStatus @($pass, $skip)) -cne 'OFFLINE_RUN_PARTIAL' -or
+    (Get-OfflineRunStatus @($pass, $missing)) -cne 'OFFLINE_RUN_PARTIAL' -or
+    (Get-OfflineRunStatus @($skip, $fail)) -cne 'OFFLINE_RUN_FAIL') {
+    throw 'A skipped or unobserved check cannot be reported as a full offline run.'
+}
+'PASS offline result reflects skipped or incomplete checks and gives failures precedence.'
+
 # Use the same reader with a synthetic local CIM provider; these cases never inspect the host's connections.
 & {
     foreach ($name in 'Get-ProcessTreeIds', 'Get-EditorPeerSample', 'Get-EditorPeerAssessment') {

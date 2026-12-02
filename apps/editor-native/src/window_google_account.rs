@@ -403,6 +403,7 @@ impl WindowState {
                     // invalidate existing grants for the same user and project on other clients.
                     // Only the explicit Disconnect command should withdraw those grants.
                     Ok(_) if cancellation.is_cancelled() => GoogleAccountError::Cancelled.to_string(),
+                    Ok(_) if institution_policy_configured() => GoogleAccountError::PolicyBlocked.to_string(),
                     Ok(_) if self.google_account_scope(hwnd).as_ref() != Some(&scope) => {
                         "연결을 시작한 탭이나 업무가 바뀌어 Google 계정 연결을 저장하지 않았습니다. 다시 연결하세요.".to_owned()
                     }

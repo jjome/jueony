@@ -40,7 +40,13 @@ impl fmt::Display for PolicyError {
 }
 
 pub const POLICY_PATH_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY";
-const POLICY_SHA256_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY_SHA256";
+pub const POLICY_SHA256_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY_SHA256";
+
+/// A partial policy configuration is still managed. Account operations can make this check
+/// without opening a policy file, since no policy rule authorizes a Google sign-in endpoint.
+pub fn has_policy_setting() -> bool {
+    std::env::var_os(POLICY_PATH_VARIABLE).is_some() || std::env::var_os(POLICY_SHA256_VARIABLE).is_some()
+}
 
 /// Captures the configured path and exact bytes for later approval revalidation.
 /// An explicit override can supply a path or suppress environment lookup.

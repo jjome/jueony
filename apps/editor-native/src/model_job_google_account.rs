@@ -4,7 +4,6 @@ use jueony_editor_native::model_runtime::{
     google_account::{
         GoogleAccountError, GoogleDesktopRegistration, LeasedAccess, leased_access, stored_access, unix_now,
     },
-    institutional_policy::POLICY_PATH_VARIABLE,
     model_credentials::google_account_store::{GoogleAccountStore, GoogleRegistrationSlot},
 };
 use std::{
@@ -45,11 +44,7 @@ fn with_renewal<T>(directory: &Path, slot: GoogleRegistrationSlot, change: impl 
     result
 }
 
-/// Account connection contacts Google's sign-in servers, which an institutional transfer
-/// policy cannot list. A configured policy therefore turns the connection off.
-pub(crate) fn institution_policy_configured() -> bool {
-    std::env::var_os(POLICY_PATH_VARIABLE).is_some()
-}
+pub(crate) use jueony_editor_native::model_runtime::institutional_policy::has_policy_setting as institution_policy_configured;
 
 /// The bearer credential of the connected account for a Gemini request, when one is stored
 /// for the configured desktop registration.
@@ -97,7 +92,7 @@ fn start_renewal(directory: PathBuf, registration: GoogleDesktopRegistration) {
     let folder = directory.clone();
     let spawned = thread::Builder::new().name("jueony-google-account-renewal".into()).spawn(move || {
         let outcome = GoogleAccountStore::open(&folder).map_err(GoogleAccountError::from)
-            .and_then(|store| stored_access(&store, &registration, false, &Cancellation::default()));
+            .and_then(|store| stored_access(&store, &registration, institution_policy_configured(), &Cancellation::default()));
         with_renewal(&folder, slot, |renewal| {
             renewal.failure = outcome.err();
             renewal.running = false;

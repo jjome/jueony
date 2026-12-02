@@ -147,6 +147,12 @@ function Get-EditorPeerAssessment($Samples, [bool]$Required) {
     [ordered]@{ status = $status; samples = $Samples.Count; errors = $errors; remotePeers = $remote }
 }
 
+function Get-OfflineRunStatus($Checks) {
+    if ($Checks | Where-Object { $_.status -ceq 'FAIL' }) { return 'OFFLINE_RUN_FAIL' }
+    if (!$Checks.Count -or ($Checks | Where-Object { $_.status -cne 'PASS' })) { return 'OFFLINE_RUN_PARTIAL' }
+    return 'OFFLINE_RUN_PASS'
+}
+
 $checks = [Collections.Generic.List[Collections.IDictionary]]::new()
 $failures = [Collections.Generic.List[string]]::new()
 function Add-Check([string]$Name, [bool]$Passed, $Detail) {
@@ -338,9 +344,7 @@ $report = [ordered]@{
     schema = 1
     kind = 'n045-offline-run'
     createdUtc = [DateTime]::UtcNow.ToString('o')
-    status = if ($failures.Count) { 'OFFLINE_RUN_FAIL' }
-        elseif ($checks | Where-Object { $_.status -eq 'UNVERIFIED' }) { 'OFFLINE_RUN_PARTIAL' }
-        else { 'OFFLINE_RUN_PASS' }
+    status = Get-OfflineRunStatus $checks
     assurance = $networkAssessment.assurance
     networkAssessment = $networkAssessment
     engineFingerprintId = $engineFingerprintId

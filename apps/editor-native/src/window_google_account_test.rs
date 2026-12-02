@@ -8,7 +8,7 @@ use jueony_editor_native::{
     model_runtime::{
         ProviderId,
         google_account::{refresh_account, route_to_loopback_for_desktop_tests, unix_now},
-        institutional_policy::POLICY_PATH_VARIABLE,
+        institutional_policy::{POLICY_PATH_VARIABLE, POLICY_SHA256_VARIABLE},
         model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
     },
     workspaces::{WorkspaceCommand, WorkspaceStore},
@@ -381,6 +381,7 @@ fn run() {
     unsafe {
         std::env::set_var(REGISTRATION_PATH_VARIABLE, &registration_path);
         std::env::remove_var(POLICY_PATH_VARIABLE);
+        std::env::remove_var(POLICY_SHA256_VARIABLE);
     }
     let oauth = OAuthStandIn::start();
     route_to_loopback_for_desktop_tests(Some((oauth.port, oauth.port)));
@@ -409,6 +410,21 @@ fn run() {
     assert!(!review.contains(SECRET));
     assert!(!has_pending_link(hwnd) && BROWSER_OPENED.with_borrow(Vec::is_empty));
     assert_eq!(notice(state), "Google 계정 연결을 시작하지 않았습니다.");
+
+    // A pin arriving while the browser is open stops the pending exchange. With only the
+    // pin set, another connect must also stop before opening a browser or loopback receiver.
+    let url = approve_connection(state, hwnd);
+    unsafe { std::env::set_var(POLICY_SHA256_VARIABLE, "ab".repeat(32)) };
+    let page = browser_returns(&url, &format!("state={}&code=synthetic-managed", query_value(&url, "state")));
+    assert!(page.starts_with("HTTP/1.1 200 "));
+    settle(state, hwnd);
+    assert_eq!(notice(state), GoogleAccountError::PolicyBlocked.to_string());
+    state.connect_google_account(hwnd);
+    assert_eq!(notice(state), GoogleAccountError::PolicyBlocked.to_string());
+    assert!(!has_pending_link(hwnd) && BROWSER_OPENED.with_borrow(Vec::is_empty));
+    assert_eq!(accounts.fingerprint(slot).unwrap(), None);
+    assert!(oauth.requests().is_empty());
+    unsafe { std::env::remove_var(POLICY_SHA256_VARIABLE) };
 
     // 2. Cancelling from the editor while the browser is open closes the receiver.
     let url = approve_connection(state, hwnd);
@@ -522,6 +538,16 @@ fn run() {
 
     // The local fixture accepts a refresh using the record actually read back after restart.
     let stored = accounts.read(slot).unwrap().unwrap();
+    unsafe { std::env::set_var(POLICY_SHA256_VARIABLE, "ab".repeat(32)) };
+    assert!(load_saved_key(gemini).unwrap().is_none());
+    assert!(matches!(refresh_account(&registration, &stored, &Cancellation::default()), Err(GoogleAccountError::PolicyBlocked)));
+    answer(hwnd, &[(DISCONNECT, Reply::No)]);
+    state.disconnect_google_account(hwnd);
+    answered(hwnd);
+    assert!(last_shown().1.contains("이 PC에 저장된 Google 계정 연결만 삭제"));
+    assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
+    assert_eq!(oauth.requests().len(), 4);
+    unsafe { std::env::remove_var(POLICY_SHA256_VARIABLE) };
     let renewed = refresh_account(&registration, &stored, &Cancellation::default()).unwrap();
     assert_eq!(renewed.access_at(renewed.issued_at()), Some("synthetic-refreshed-access"));
 

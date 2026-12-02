@@ -106,7 +106,7 @@
     "app-unit-model-runtime": {
       "layer": "app", "kind": "cargo-test", "crate": "jueony-editor-native", "manifest": "apps/editor-native/Cargo.toml",
       "lib": true, "bins": ["jueony-editor-native"], "tests": [],
-      "filters": ["model_runtime::", "model_credentials", "model_job::", "model_dialog::", "chat_record::", "window_google_account::"], "ignored": false,
+      "filters": ["model_runtime::", "model_credentials", "model_job::", "model_dialog::", "chat_record::", "window_google_account::", "r12_boundary_test::"], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Model providers, credentials, model job and chat record unit tests."
     },

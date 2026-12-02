@@ -260,3 +260,11 @@ nr23-recipes 교차 검토가 찾은 제품 결함 두 가지를 통합 `08778d6
 시험(작성만): 단위 시험 `business_form::fields::agent::tests::n040_agent_read_back_mismatch_keeps_the_revision_history_and_bytes_in_both_formats`(검토가 다른 글을 기대하게 바꿔 적용 → `Readback`, 리비전·인코딩 바이트 그대로, 실행 취소·다시 실행 없음, 같은 검토로는 한 번 적용), `n040_agent_stale_policy_check_reports_a_changed_document_not_a_lock`. 통합 시험 `n040_agent_refuses_failed_turns_stale_reviews_and_locks_and_keeps_the_original_in_both_formats`에 오래된 리비전의 `capture`·`apply`가 잠금이 아니라 `ChangedContext`이고 안내에 "잠금"이 없음을 더했다.
 
 대응표: 새 규칙 `app-form-agent`가 N040 Agent 원본(`business_form_agent.rs`, `domain/services/form_fill_edits.rs`, `host_form_fill.rs`, `jueony_form_fill.rs`, `preview_agent_form_fill.rs`, `window_form_agent.rs`, `window_form_agent_window_test.rs`)을 `app-unit-business-forms`·`app-unit-agent-review`·`app-unit-editing-core`·`app-it-agent-context`에 연결한다. 이 가운데 `host_form_fill.rs`·`jueony_form_fill.rs`는 전에는 어느 규칙에도 맞지 않았다. 새 시험 파일은 없고 `n040_agent_form_fill`은 이미 `app-it-agent-context`에 있다. JSON은 PowerShell로 읽어 형식만 확인했다.
+
+## 9차 · N040 병합 셀 양식 검토 사본 실패 수정 (2026-12-02)
+
+25차 통합 회귀(`f44063f2a`)에서 `n040_agent_fills_body_table_merged_two_paragraph_and_story_forms_through_one_undo_in_both_formats`가 본문 두 형식 뒤 `merged hwp`의 `stage`(시험 321행)에서 `Readback`으로 실패했다. 통합 `9fb808af2`를 합친 뒤 제품 코드를 고쳤다(커밋 `eb0f42f9f`). 빌드·시험은 실행하지 않았다.
+
+원인: 검토 사본을 저장·재열기한 문서를 채우기 전 사본의 표·머리말 양식과 `preserves_structure`로 비교했다. 이 비교에는 자원 상태(HWP 추가 스트림, HWPX 보조 항목, DocInfo)가 들어가는데, 글이 바뀐 문서를 저장하면 미리보기 글 같은 스트림을 다시 쓰므로 표·머리말 양식에서는 늘 달라진다. 본문만 있는 양식은 글만 비교해 통과했고, 첫 표 양식인 병합 셀 HWP에서 처음 실패한 것과 맞는다. 셀 주소·병합 스팬·문단 수 쪽의 차이는 아니었다. 템플릿 경로(`BodyFormFields::preview`)는 저장본을 `same_grid`·`same_story_owners`와 행으로만 확인하고, 구조 전체 비교는 같은 문서의 편집 전후에만 쓴다.
+
+수정: 저장·재열기본은 행과 표 격자·머리말 소유만 비교한다(`persisted_rows`, 기존 `same_owners`). 같은 문서 안의 구조 비교는 그대로다. `0c1cb5560`의 체크포인트 안 다시 읽기도 같은 문서 안에서 비교하므로 템플릿 경로와 같은 판정을 한다. 시험은 고치지 않았다. 같은 시험이 병합 셀·두 문단 셀·머리말 양식을 두 형식으로 다시 확인한다.

@@ -230,7 +230,7 @@ pub(crate) mod tests {
     #[ignore = "requires an interactive Windows desktop"]
     fn native_picker_filters_png_cancels_and_returns_an_existing_local_file() {
         if let Some(directory) = env::var_os(CHILD_DIR) {
-            exercise_dialogs(Path::new(&directory));
+            exercise_dialogs(Path::new(&directory), |_| {});
             return;
         }
         let scratch = tempfile::tempdir().unwrap();
@@ -257,14 +257,14 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]
-    pub(crate) fn exercise_synthetic_png_picker() {
+    pub(crate) fn exercise_synthetic_png_picker(verified: impl FnMut(bool)) {
         let scratch = tempfile::tempdir().unwrap();
         fs::write(scratch.path().join(IMAGE), PNG).unwrap();
         fs::write(scratch.path().join(OTHER), b"synthetic non-PNG file").unwrap();
-        exercise_dialogs(scratch.path());
+        exercise_dialogs(scratch.path(), verified);
     }
 
-    fn exercise_dialogs(directory: &Path) {
+    fn exercise_dialogs(directory: &Path, mut verified: impl FnMut(bool)) {
         let _apartment = DialogApartment::enter().unwrap();
         let owner = Owner::new().unwrap();
         let initial_directory = env::current_dir().unwrap();
@@ -304,6 +304,7 @@ pub(crate) mod tests {
                 let returned = fs::canonicalize(result.unwrap()).unwrap();
                 assert_eq!(returned, fs::canonicalize(directory.join(IMAGE)).unwrap());
             }
+            verified(cancel);
         }
     }
 

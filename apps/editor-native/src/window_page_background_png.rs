@@ -77,15 +77,35 @@ mod tests {
 
     #[test]
     fn native_background_png_picker_selects_and_cancels_on_private_desktop() {
+        use crate::window::body_span_paste_test::private_clipboard::{desktop_path, run_exact_on_startup_desktop};
+        use std::{fs, io::{ErrorKind, Write}};
+
+        const TEST: &str = "window::window_page_background_png::tests::native_background_png_picker_selects_and_cancels_on_private_desktop";
+        const EXPECTED_DESKTOP: &str = "jueony-png-picker-startup-desktop";
+        const CANCELLED: &str = "verified-png-cancellation";
+        const SELECTED: &str = "verified-png-selection";
+
+        // The parent gives only this child a fresh working directory with the expected desktop name.
+        match fs::read_to_string(EXPECTED_DESKTOP) {
+            Ok(expected) => {
+                assert_eq!(desktop_path(None), expected, "the picker did not start on its private desktop");
+                crate::image_file_dialog::tests::exercise_synthetic_png_picker(|cancelled| {
+                    fs::write(if cancelled { CANCELLED } else { SELECTED }, std::process::id().to_string()).unwrap();
+                });
+                return;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => panic!("cannot read the picker fixture: {error}"),
+        }
         on_test_desktop("PageBackgroundPngPicker", |desktop| {
-            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
-            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
-            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
-            let result = std::panic::catch_unwind(crate::image_file_dialog::tests::exercise_synthetic_png_picker);
-            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
-            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            let fixture = tempfile::tempdir().unwrap();
+            let desktop = desktop_path(Some(HANDLE(desktop as *mut _)));
+            fs::write(fixture.path().join(EXPECTED_DESKTOP), &desktop).unwrap();
+            let child_pid = run_exact_on_startup_desktop(&desktop, TEST, fixture.path());
+            for mark in [CANCELLED, SELECTED] {
+                assert_eq!(fs::read_to_string(fixture.path().join(mark)).unwrap(), child_pid.to_string(), "{mark}");
+            }
+            writeln!(std::io::stderr().lock(), "png-picker-private-child pid={child_pid} cancelled=true selected=true exit=0").unwrap();
         });
     }
 

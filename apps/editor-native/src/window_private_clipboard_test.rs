@@ -1,6 +1,7 @@
 use super::*;
 use crate::clipboard::{PasteInput, WindowsClipboard};
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -90,35 +91,66 @@ fn wait_for(path: &Path) {
     }
 }
 
-struct PeerProcess(HANDLE);
+struct PeerProcess(HANDLE, u32);
+
+impl PeerProcess {
+    fn wait_success(&self, timeout_ms: u32) {
+        assert_eq!(unsafe { WaitForSingleObject(self.0, timeout_ms) }, 0, "child {} did not finish", self.1);
+        let mut code = 1;
+        assert!(unsafe { GetExitCodeProcess(self.0, &mut code) }.as_bool());
+        assert_eq!(code, 0, "child {} failed", self.1);
+    }
+}
 
 impl Drop for PeerProcess {
     fn drop(&mut self) {
         unsafe {
             if WaitForSingleObject(self.0, 0) != 0 {
-                let _ = TerminateProcess(self.0, 1);
+                if TerminateProcess(self.0, 1).as_bool() {
+                    let _ = WaitForSingleObject(self.0, 5_000);
+                }
             }
             let _ = CloseHandle(self.0);
         }
     }
 }
 
-fn start_peer(station: &str) -> PeerProcess {
+fn start_desktop_test(desktop: &str, arguments: &str, directory: Option<&Path>, flags: u32) -> PeerProcess {
     let exe = std::env::current_exe().unwrap();
     let path = wide(exe.to_str().unwrap());
-    let mut command = wide(&format!("\"{}\" --exact {PEER} --ignored --nocapture --test-threads=1", exe.display()));
-    let mut desktop = wide(&format!("{station}\\Exchange"));
+    let mut command = wide(&format!("\"{}\" {arguments}", exe.display()));
+    let directory = directory.map(|path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
+    let mut desktop = wide(desktop);
     let startup = StartupInfo {
         size: size_of::<StartupInfo>() as u32, desktop: PWSTR(desktop.as_mut_ptr()), ..Default::default()
     };
     let mut process = ProcessInfo::default();
     unsafe {
         assert!(CreateProcessW(PCWSTR(path.as_ptr()), PWSTR(command.as_mut_ptr()), std::ptr::null(),
-            std::ptr::null(), BOOL(0), 0, std::ptr::null(), PCWSTR::null(), &startup, &mut process).as_bool(),
+            std::ptr::null(), BOOL(0), flags, std::ptr::null(),
+            directory.as_ref().map_or(PCWSTR::null(), |path| PCWSTR(path.as_ptr())), &startup, &mut process).as_bool(),
             "{}", Error::from_thread());
         CloseHandle(process.thread).unwrap();
     }
-    PeerProcess(process.process)
+    PeerProcess(process.process, process.process_id)
+}
+
+fn start_peer(station: &str) -> PeerProcess {
+    start_desktop_test(&format!("{station}\\Exchange"), &format!("--exact {PEER} --ignored --nocapture --test-threads=1"), None, 0)
+}
+
+/// The full startup-desktop name, or the name used by this thread when checking a child.
+pub(in crate::window) fn desktop_path(desktop: Option<HANDLE>) -> String {
+    let desktop = desktop.unwrap_or_else(|| unsafe { GetThreadDesktop(GetCurrentThreadId()) });
+    format!("{}\\{}", object_name(unsafe { GetProcessWindowStation() }), object_name(desktop))
+}
+
+/// Starts libtest on this desktop before Shell initialization. No console output or handles are inherited.
+pub(in crate::window) fn run_exact_on_startup_desktop(desktop: &str, test: &str, directory: &Path) -> u32 {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let child = start_desktop_test(desktop, &format!("--exact {test} --test-threads=1"), Some(directory), CREATE_NO_WINDOW);
+    child.wait_success(35_000);
+    child.1
 }
 
 #[test]
@@ -327,10 +359,7 @@ fn exercise_text_clipboard(station: &str, folder: &Path) {
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         println!("{extension}: independent clipboard peer, body span and direct cell paste, Unicode copy, Unicode/HTML cut, independent Undo and original file protection");
     }
-    assert_eq!(unsafe { WaitForSingleObject(peer.0, 5_000) }, 0);
-    let mut code = 1;
-    assert!(unsafe { GetExitCodeProcess(peer.0, &mut code) }.as_bool());
-    assert_eq!(code, 0);
+    peer.wait_success(5_000);
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 

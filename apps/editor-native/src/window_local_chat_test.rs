@@ -1,23 +1,6 @@
 use super::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 
-// All approved-reference chat scenarios send the same synthetic question through the local adapter.
-fn local_chat_reference_json(request: &serde_json::Value) -> &str {
-    use serde_json::json;
-    let messages = &request["messages"];
-    let guidance = messages[0]["content"].as_str().unwrap();
-    let reference = messages[1]["content"][1]["text"].as_str().unwrap();
-    assert!(guidance.contains("excerpt") && guidance.contains("label"));
-    assert_eq!(*request, json!({
-        "model":"synthetic-local", "stream":false, "max_tokens":2048,
-        "messages":[
-            {"role":"system","content":guidance},
-            {"role":"user","content":[{"type":"text","text":"합성 질문"}, {"type":"text","text":reference}]}
-        ]
-    }));
-    reference
-}
-
 thread_local! {
     static DRIVER: Cell<Option<(u16, u8, bool, bool, Instant)>> = const { Cell::new(None) };
     static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -1799,7 +1782,10 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             let (_, observed, server) = synthetic_model_server_on(listener,
                 vec![("200 OK", response.to_string().into_bytes())], false, None, true, String::new());
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-            let reference = local_chat_reference_json(&request);
+            let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+            assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
+                {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+            ]}]}));
             assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
                 "type":"jueony_reference_data","citations":[{
                     "label":label, "location":{"kind":"body","section":0,"paragraph":0},
@@ -1946,7 +1932,10 @@ fn native_local_linked_open_reference_sends_only_the_approved_dirty_revision() {
         let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
         invoke_live(port, Box::new(|| true));
         let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        let reference = local_chat_reference_json(&request);
+        let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
+            {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+        ]}]}));
         assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
             "type":"jueony_reference_data","citations":[{
                 "label":name, "location":{"kind":"body","section":0,"paragraph":0},
@@ -2114,7 +2103,7 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
         invoke(port, row, label, search_label, Box::new(|| true));
         let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        let reference: Value = serde_json::from_str(wire["messages"][1]["content"][1]["text"].as_str().unwrap()).unwrap();
+        let reference: Value = serde_json::from_str(wire["messages"][0]["content"][1]["text"].as_str().unwrap()).unwrap();
         assert_eq!(reference, json!({"type":"jueony_reference_data","citations":[{
             "label":label,"location":{"kind":"body","section":0,"paragraph":0},
             "bytes":{"start":start,"end":start+6},"excerpt":"COMMON"
@@ -2332,7 +2321,10 @@ fn native_local_mixed_pdf_approval_holds_tool_like_reply_as_text_offline() {
             assert_eq!(visited, 3);
             assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
             let request: Value = serde_json::from_slice(&request_observed.recv_timeout(Duration::from_secs(4)).unwrap()).unwrap();
-            let reference = local_chat_reference_json(&request);
+            let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+            assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
+                {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+            ]}]}));
             assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
                 "type":"jueony_reference_data","citations":[{"label":label,"location":address,
                     "bytes":{"start":start,"end":start+NEEDLE.len()}, "excerpt":NEEDLE}]
@@ -2491,7 +2483,10 @@ fn native_local_observer_citation_sends_only_refreshed_excel_cell() {
         let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap() else { panic!("text only") };
         assert_eq!(outcome.text, ANSWER);
         let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        let reference = local_chat_reference_json(&request);
+        let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
+            {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+        ]}]}));
         assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
             "type":"jueony_reference_data","citations":[{
                 "label":"c.xlsx", "location":{"kind":"excel_cell","sheet":"현행","cell":"C1"},

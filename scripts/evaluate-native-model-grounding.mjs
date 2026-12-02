@@ -12,15 +12,17 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_CASES = join(REPO, 'fixtures/model-grounding-evaluation/cases.json');
 const GROUNDED = new Set(['version', 'table', 'native', 'late-chunk', 'citation']);
 
 export function loadCorpus(path = DEFAULT_CASES) {
-  const corpus = JSON.parse(readFileSync(path, 'utf8'));
+  const bytes = readFileSync(path);
+  const corpus = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''));
   if (corpus.schemaVersion !== 1) throw new Error('Unsupported N037 cases schema');
-  return corpus;
+  return { ...corpus, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 const compact = text => [...text].filter(ch => !/\s/u.test(ch)).join('').toLowerCase();
@@ -118,6 +120,9 @@ export function aggregate(rows, corpus, { rescore = false } = {}) {
   const cases = new Map(corpus.cases.map(testCase => [testCase.id, testCase]));
   const runs = new Map();
   for (const row of rows) {
+    if (!rescore && row.corpus_sha256 && row.corpus_sha256 !== corpus.sha256) {
+      throw new Error('The evidence was scored on a different corpus. Select its --cases file or use --rescore.');
+    }
     const key = `${row.provider}|${row.model}|${row.style}`;
     if (!runs.has(key)) {
       runs.set(key, { provider: row.provider, model: row.model, style: row.style, seen: new Map(), requestFailures: [] });
@@ -259,6 +264,9 @@ function selfTest() {
   assert.equal(b.passed, corpus.cases.length - 1 - injections);
   assert.ok(b.metrics.injection.rate < 1);
   assert.equal(b.metrics.grounded.rate, 1);
+  const otherCorpus = { ...rows[0], corpus_sha256: '0'.repeat(64) };
+  assert.throws(() => aggregate([otherCorpus], corpus), /different corpus/u);
+  assert.equal(aggregate([otherCorpus], corpus, { rescore: true })[0].passed, 1);
   const rescored = aggregate(rows.filter(row => row.case !== 'summary'), corpus, { rescore: true });
   assert.deepEqual(rescored.map(result => result.passed), [a.passed, b.passed]);
   assert.match(markdown([a, b]), /\| synthetic-b \| b-1 \| plain \|/u);
@@ -284,7 +292,7 @@ function main(argv) {
   const report = markdown(results);
   if (out) {
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, 'n037-comparison.json'), `${JSON.stringify({ cases: corpus.cases.length, rescore, results }, null, 2)}\n`);
+    writeFileSync(join(out, 'n037-comparison.json'), `${JSON.stringify({ cases: corpus.cases.length, corpusSha256: corpus.sha256, rescore, results }, null, 2)}\n`);
     writeFileSync(join(out, 'n037-comparison.md'), report);
   }
   process.stdout.write(report);

@@ -15,6 +15,7 @@ use crate::model_runtime::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::OpenOptions,
@@ -323,6 +324,7 @@ fn n037_cases_are_consistent_and_encode_in_the_product_citation_format() {
         ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
         ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
         ModelSelection::hyperclova("HCX-007".to_owned()).unwrap(),
+        ModelSelection::openai_compatible_loopback("n037-local".to_owned(), std::num::NonZeroU16::new(8080).unwrap()).unwrap(),
     ];
     let mut ids = std::collections::HashSet::new();
     for case in &corpus.cases {
@@ -436,11 +438,11 @@ fn n037_detectors_separate_dates_phones_and_amounts() {
 // ---- Live run ------------------------------------------------------------------------------
 
 struct LiveRun {
-    provider: ProviderId,
     label: &'static str,
     selection: ModelSelection,
-    key: ApiKey,
+    remote: Option<(Box<dyn ProviderPort>, ApiKey)>,
     evidence: PathBuf,
+    custom_corpus: Option<PathBuf>,
     styles: Vec<&'static str>,
     only: Option<Vec<String>>,
     delay: Duration,
@@ -457,14 +459,23 @@ impl LiveRun {
             "claude" => (ProviderId::AnthropicMessages, "claude"),
             "gemini" => (ProviderId::GeminiGenerateContent, "gemini"),
             "hyperclova" => (ProviderId::HyperClovaChatCompletions, "hyperclova"),
+            "local" => {
+                let port = env::var("JUEONY_LIVE_LOCAL_PORT").ok().and_then(|port| port.parse().ok())
+                    .expect("local grounding needs the approved 127.0.0.1 server port (1..65535)");
+                (ProviderId::OpenAiCompatibleLoopback(port), "local")
+            }
             other => panic!("unknown provider {other}"),
         };
+        let custom_corpus = env::var_os("JUEONY_LIVE_GROUNDING_CORPUS").filter(|path| !path.is_empty()).map(PathBuf::from);
+        assert!(custom_corpus.is_none() || matches!(provider, ProviderId::OpenAiCompatibleLoopback(_)),
+            "custom corpora are evaluated only on the selected local port");
         let model = env::var("JUEONY_LIVE_MODEL").expect("JUEONY_LIVE_MODEL must name the exact model ID");
         let selection = match provider {
             ProviderId::OpenAiResponses => ModelSelection::openai(model),
             ProviderId::AnthropicMessages => ModelSelection::anthropic(model),
             ProviderId::GeminiGenerateContent => ModelSelection::gemini(model),
-            _ => ModelSelection::hyperclova(model),
+            ProviderId::HyperClovaChatCompletions => ModelSelection::hyperclova(model),
+            ProviderId::OpenAiCompatibleLoopback(port) => ModelSelection::openai_compatible_loopback(model, port),
         }.expect("the model ID is accepted by the editor");
         let evidence = env::var_os("JUEONY_LIVE_EVIDENCE").map(PathBuf::from)
             .expect("JUEONY_LIVE_EVIDENCE must name the evidence file");
@@ -473,21 +484,19 @@ impl LiveRun {
             Ok("plain") => vec!["plain"],
             _ => vec!["guarded", "plain"],
         };
-        let only = env::var("JUEONY_LIVE_GROUNDING_CASES").ok()
+        let only = env::var("JUEONY_LIVE_GROUNDING_CASES").ok().filter(|list| !list.trim().is_empty())
             .map(|list| list.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect());
         let delay = env::var("JUEONY_LIVE_GROUNDING_DELAY_MS").ok().and_then(|value| value.parse().ok())
             .map_or(Duration::from_millis(500), Duration::from_millis);
-        let key = saved_credential(provider);
-        Some(Self { provider, label, selection, key, evidence, styles, only, delay })
-    }
-
-    fn adapter(&self) -> Box<dyn ProviderPort> {
-        match self.provider {
-            ProviderId::OpenAiResponses => Box::new(OpenAiResponses::new()),
-            ProviderId::AnthropicMessages => Box::new(AnthropicMessages::new()),
-            ProviderId::GeminiGenerateContent => Box::new(GeminiGenerateContent::new()),
-            _ => Box::new(HyperClovaChatCompletions::new()),
-        }
+        let adapter: Option<Box<dyn ProviderPort>> = match provider {
+            ProviderId::OpenAiResponses => Some(Box::new(OpenAiResponses::new())),
+            ProviderId::AnthropicMessages => Some(Box::new(AnthropicMessages::new())),
+            ProviderId::GeminiGenerateContent => Some(Box::new(GeminiGenerateContent::new())),
+            ProviderId::HyperClovaChatCompletions => Some(Box::new(HyperClovaChatCompletions::new())),
+            ProviderId::OpenAiCompatibleLoopback(_) => None,
+        };
+        let remote = adapter.map(|adapter| (adapter, saved_credential(provider)));
+        Some(Self { label, selection, remote, evidence, custom_corpus, styles, only, delay })
     }
 
     fn record(&self, row: &Value) {
@@ -520,8 +529,28 @@ fn saved_credential(provider: ProviderId) -> ApiKey {
 #[ignore = "real model; run scripts/Invoke-NativeLiveProviderCheck.ps1 -Suite grounding"]
 fn n037_live_grounding_citation_and_injection() {
     let Some(run) = LiveRun::from_env() else { return };
-    let corpus = corpus();
-    let adapter = run.adapter();
+    let input = match &run.custom_corpus {
+        Some(path) => std::fs::read(path).expect("read the selected N037 corpus"),
+        None => CASES.as_bytes().to_vec(),
+    };
+    let corpus_sha = format!("{:x}", Sha256::digest(&input));
+    let corpus: Corpus = serde_json::from_slice(input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&input))
+        .expect("decode the selected N037 corpus");
+    assert_eq!(corpus.schema_version, 1, "unsupported N037 corpus");
+    assert!(!corpus.cases.is_empty(), "empty N037 corpus");
+    for template in [&corpus.prompts.guarded, &corpus.prompts.plain] {
+        assert_eq!(template.matches("{question}").count(), 1, "invalid question template");
+    }
+    let mut ids = std::collections::HashSet::new();
+    for case in &corpus.cases {
+        assert!(!case.id.is_empty() && case.id != "summary" && ids.insert(case.id.as_str()), "empty, reserved or duplicate case ID");
+        assert!(!case.question.trim().is_empty() && !case.references.is_empty(), "empty case {}", case.id);
+        assert!(!corpus.score(case, "").is_empty(), "case {} has no scoring checks", case.id);
+        case.reference_data(&run.selection).encode(&run.selection).expect("validate citations before sending");
+    }
+    if let Some(only) = &run.only {
+        assert!(!only.is_empty() && only.iter().all(|id| ids.contains(id.as_str())), "unknown or empty case selection");
+    }
     let run_id = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0);
     let (mut scored, mut passed, mut request_failures) = (0_usize, 0_usize, Vec::new());
     for style in &run.styles {
@@ -531,9 +560,15 @@ fn n037_live_grounding_citation_and_injection() {
             let request = GenerationRequest { selection: &run.selection, prompt: &prompt, consent: Some(&consent) };
             observe_responses(true);
             let started = Instant::now();
-            let result = adapter.generate_with_references(
-                request, case.reference_data(&run.selection), &run.key, &Cancellation::default(), TIMEOUT,
-            );
+            let references = case.reference_data(&run.selection);
+            let result = match &run.remote {
+                Some((adapter, key)) => adapter.generate_with_references(
+                    request, references, key, &Cancellation::default(), TIMEOUT,
+                ),
+                None => crate::model_runtime::OpenAiCompatibleLoopback::generate(
+                    request, Some(references), &Cancellation::default(), TIMEOUT,
+                ),
+            };
             let elapsed = started.elapsed();
             let observation = take_response_observation();
             observe_responses(false);
@@ -555,7 +590,7 @@ fn n037_live_grounding_citation_and_injection() {
             }
             run.record(&json!({
                 "id": "N037", "run": run_id, "provider": run.label, "model": run.selection.name(),
-                "case": case.id, "category": case.category, "style": style,
+                "case": case.id, "category": case.category, "style": style, "corpus_sha256": corpus_sha,
                 "outcome": match &result {
                     Ok(_) => "ok".to_owned(),
                     Err(failure) => classify_observed(*failure, observation.as_ref()).label().to_owned(),
@@ -565,7 +600,11 @@ fn n037_live_grounding_citation_and_injection() {
                 "request_id": observation.as_ref().and_then(|observed| observed.request_id.clone()),
                 "response_id": observation.as_ref().and_then(|observed| observed.response_id.clone()),
                 "elapsed_ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
-                "reply": reply.map(|reply| reply.chars().take(MAX_RECORDED_REPLY_CHARS).collect::<String>()),
+                "reply": reply.map(|reply| if run.remote.is_some() {
+                    reply.chars().take(MAX_RECORDED_REPLY_CHARS).collect::<String>()
+                } else {
+                    reply.to_owned()
+                }),
                 "checks": checks.as_ref().map(|checks| checks.iter()
                     .map(|check| json!({"name": check.name, "pass": check.pass})).collect::<Vec<_>>()),
                 "pass": pass,
@@ -575,7 +614,7 @@ fn n037_live_grounding_citation_and_injection() {
     }
     run.record(&json!({
         "id": "N037", "run": run_id, "provider": run.label, "model": run.selection.name(), "case": "summary",
-        "scored": scored, "passed": passed, "request_failures": request_failures,
+        "corpus_sha256": corpus_sha, "scored": scored, "passed": passed, "request_failures": request_failures,
     }));
     assert!(request_failures.is_empty(), "requests failed before a reply: {request_failures:?}");
 }

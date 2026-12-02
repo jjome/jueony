@@ -181,14 +181,14 @@ fn post(
         return Err(invalid_data());
     }
     let status = response_status(&request)?;
-    response_observation::record_headers(&request, endpoint.provider(), status);
+    response_observation::record_headers(&request, endpoint, status);
     budget.remaining()?;
     // Failure bodies can echo request data. Return only the typed HTTP status.
     let body = match status {
         200..=299 => {
             require_json_content_type(&request)?;
             let body = read_body(&request, &state, &callbacks, budget, MAX_RESPONSE_BYTES)?;
-            response_observation::record_body(endpoint.provider(), &body);
+            response_observation::record_body(selection, &body);
             body
         }
         401 | 403 => return Err(ModelFailure::Authentication),

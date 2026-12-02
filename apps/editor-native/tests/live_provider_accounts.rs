@@ -4,7 +4,7 @@
 //! names its provider. This file holds no credential. Keys are read from the editor's DPAPI
 //! folder for the current Windows account, and a Google account from its registration-bound
 //! record. Results go to the JSON-lines file named by `JUEONY_LIVE_EVIDENCE`, with request
-//! identifiers and failure classes but never a key or token.
+//! identifier digests and failure classes. Reply text and credentials stay out of these records.
 //!
 //! Run through `scripts/Invoke-NativeLiveProviderCheck.ps1`, which sets the variables, runs one
 //! test at a time and checks the output for credential-shaped text.
@@ -156,7 +156,7 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
     bytes.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Appends one evidence row. Rows never carry a key, a token or a request body.
+/// Appends one evidence row. Provider text and raw request/response identifiers stay out of the log.
 fn record(live: &Live, case: &str, mut row: Value) {
     row["run"] = json!(run_id());
     row["id"] = json!(test_id(live.provider));
@@ -205,13 +205,16 @@ fn describe(failure: Option<ModelFailure>, observation: Option<&ResponseObservat
             }
         }
     }
-    row["network_used"] = json!(observation.is_some());
+    row["http_response_observed"] = json!(observation.is_some());
     if let Some(observed) = observation {
+        row["official_tls"] = json!(observed.official_tls);
         row["http_status"] = json!(observed.http_status);
-        row["request_id"] = json!(observed.request_id);
+        row["request_id_sha256"] = json!(observed.request_id.as_ref().map(|id| hex(Sha256::digest(id.as_bytes()))));
         row["request_id_header"] = json!(observed.request_id_header);
-        row["response_id"] = json!(observed.response_id);
+        row["response_id_sha256"] = json!(observed.response_id.as_ref().map(|id| hex(Sha256::digest(id.as_bytes()))));
         row["provider_code"] = json!(observed.provider_code);
+        row["reported_model_sha256"] = json!(observed.reported_model_sha256);
+        row["reported_model_matches_selection"] = json!(observed.reported_model_matches_selection);
     }
     row
 }
@@ -223,7 +226,6 @@ fn class_of(failure: Option<ModelFailure>, observation: Option<&ResponseObservat
 fn with_reply(mut row: Value, outcome: &GenerationOutcome, selection: &ModelSelection) -> Value {
     row["reply_chars"] = json!(outcome.text.chars().count());
     row["reply_sha256"] = json!(hex(Sha256::digest(outcome.text.as_bytes())));
-    row["reply_preview"] = json!(outcome.text.chars().take(80).collect::<String>());
     row["selection_matches"] = json!(outcome.selection == *selection);
     row
 }
@@ -239,7 +241,7 @@ fn generate(
 
 // ---- Shared checks, one set per provider -------------------------------------------------
 
-/// The selected model answers a minimal synthetic prompt, and the reply names that model.
+/// Captures a minimal reply, the selected route and any model identity reported by the server.
 fn minimal_reply(provider: ProviderId) {
     let Some(live) = live(provider) else { return };
     let key = saved_credential(&live);
@@ -693,9 +695,10 @@ fn n024_google_account_lease_replacement_reopen_and_revocation() {
     assert!(result.is_ok(), "the connected account did not answer");
 
     // 2. Replace the token with the stored grant, then reopen the folder as a restart would.
+    let mut verified_slot = None;
+    let seen = store.fingerprint(slot).expect("fingerprint");
     if let Some(current) = store.read(slot).expect("read the record") {
         if current.refresh_token().is_some() {
-            let seen = store.fingerprint(slot).expect("fingerprint");
             let (renewed, _, elapsed) = observe(|| refresh_account(&registration, &current, &Cancellation::default()));
             let renewed = renewed.expect("the stored grant renews the access token");
             secrets.extend(renewed.access_at(renewed.issued_at()).into_iter().chain(renewed.refresh_token()).map(str::to_owned));
@@ -717,6 +720,13 @@ fn n024_google_account_lease_replacement_reopen_and_revocation() {
             record(&live, "account_request_after_reopen",
                 describe(result.as_ref().err().copied(), observation.as_ref(), elapsed));
             assert!(result.is_ok(), "the reopened connection did not answer");
+            let seen = reopened.fingerprint(slot).expect("read the verified fingerprint");
+            let lease = reopened.lock_if_unchanged(slot, seen).expect("reserve the slot").expect("unchanged slot");
+            let verified = lease.read().expect("read verified slot").expect("stored account");
+            assert!(verified.refresh_token() == renewed.refresh_token()
+                && verified.access_at(verified.issued_at()) == renewed.access_at(renewed.issued_at()),
+                "the account changed after the successful reopen");
+            verified_slot = seen;
         } else {
             record(&live, "account_token_replacement", json!({"outcome": "not_applicable",
                 "reason": "the connection holds no refresh grant"}));
@@ -726,24 +736,43 @@ fn n024_google_account_lease_replacement_reopen_and_revocation() {
     // 3. Optionally withdraw the grant at Google and remove the local record.
     if env::var(REVOKE_VARIABLE).is_ok_and(|value| value == "1") {
         let store = GoogleAccountStore::open(&directory).expect("open the folder");
-        let current = store.read(slot).expect("read the record").expect("a stored record");
+        assert!(verified_slot.is_some(), "revocation requires a verified refresh grant and reopened account");
+        let lease = store.lock_if_unchanged(slot, verified_slot).expect("reserve the verified account")
+            .expect("the account changed before revocation");
+        let current = lease.read().expect("read the verified account").expect("a stored record");
         let (revoked, _, elapsed) = observe(|| revoke_account(&current, &Cancellation::default()));
         revoked.expect("Google accepts the revocation");
-        let seen = store.fingerprint(slot).expect("fingerprint");
-        assert!(store.delete_if_unchanged(slot, seen).expect("remove the record"));
+        assert!(lease.delete().expect("remove the verified record"));
         let refused = refresh_account(&registration, &current, &Cancellation::default()).err();
+        assert_eq!(refused, Some(GoogleAccountError::ReconsentRequired));
         record(&live, "account_revocation", json!({
             "outcome": "ok", "record_removed": store.read(slot).expect("read").is_none(),
             "renewal_after_revocation": refused.map(|error| format!("{error:?}")),
             "elapsed_ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         }));
-        // A withdrawn grant must not renew. Without a grant the call stops before any request.
-        assert_eq!(refused, Some(GoogleAccountError::ReconsentRequired));
     }
 
     // 4. The evidence file holds no token text.
     let evidence = fs::read_to_string(evidence_path()).expect("read the evidence");
     assert!(secrets.iter().all(|secret| !evidence.contains(secret.as_str())), "the evidence must not contain token text");
+}
+
+#[test]
+fn account_receipt_omits_provider_text_and_raw_ids() {
+    let selection = select(ProviderId::OpenAiResponses, "requested-model");
+    let outcome = GenerationOutcome { selection: selection.clone(), text: "private provider output".into() };
+    let observed = ResponseObservation {
+        http_status: Some(200),
+        request_id: Some("private-request-id".into()),
+        response_id: Some("private-response-id".into()),
+        ..ResponseObservation::default()
+    };
+    let row = with_reply(describe(None, Some(&observed), Duration::ZERO), &outcome, &selection);
+    for name in ["reply_sha256", "request_id_sha256", "response_id_sha256"] {
+        assert_eq!(row[name].as_str().unwrap().len(), 64);
+    }
+    assert!(!row.to_string().contains("private"));
+    assert!(row["reported_model_matches_selection"].is_null());
 }
 
 #[test]

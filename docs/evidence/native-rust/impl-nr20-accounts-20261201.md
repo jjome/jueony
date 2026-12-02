@@ -32,7 +32,7 @@
 1. 등록: `JUEONY_GOOGLE_DESKTOP_REGISTRATION`이 가리키는 절대 경로의 JSON을 읽는다. `{client_id, project, client_secret}` 형식과 Google Cloud 콘솔이 내려 주는 데스크톱 클라이언트 파일(`installed`)을 받는다. 다른 인증 서버 주소가 적힌 파일과 16 KiB 초과 파일은 거절한다. 기존 `check_desktop_registration`(ID·프로젝트 형식)을 그대로 쓴다.
 2. 메뉴 `AI › Gemini Google 계정 연결…`: 입력 조합·다른 대화상자·진행 중 요청을 확인하고, 등록 앱·할당량 프로젝트·요청 권한·네 주소(동의, 토큰, 철회, Gemini API)를 보여 주는 확인 창을 띄운다. 승인 뒤 탭·업무가 바뀌지 않았으면 127.0.0.1 일회용 수신 포트를 열고(기존 PKCE·state 콜백 코드) 고정 Google 동의 주소만 기본 브라우저로 연다. `access_type=offline&prompt=consent`를 붙여 갱신 권한을 받는다.
 3. 작업 스레드가 돌아온 code를 `https://oauth2.googleapis.com/token`에 한 번 교환한다. 새 WinHTTP 폼 전송(`google_oauth_transport.rs`)은 토큰·철회 두 고정 주소만 쓰고, 주소 이동·쿠키·자동 인증을 끄며 응답을 8 KiB까지 읽는다. 오류 응답 문구는 화면에 싣지 않고 `invalid_grant`·`invalid_client`만 분류한다. 요청한 권한이 빠진 응답은 거절한다.
-4. 창 스레드가 200 ms 타이머로 완료를 보고, 시작한 창·탭·업무가 그대로이고 저장소 암호문 지문이 시작 때와 같을 때만 등록별 DPAPI 파일(`google-desktop-account-v2-<SHA-256>.dpapi`)에 원자적으로 게시한다. 다른 창이 그 사이 연결을 저장·삭제했거나 범위가 바뀌었으면 저장하지 않고 받은 권한을 Google에 철회 요청한다.
+4. 창 스레드가 200 ms 타이머로 완료를 보고, 시작한 창·탭·업무가 그대로이고 저장소 암호문 지문이 시작 때와 같을 때만 등록별 DPAPI 파일(`google-desktop-account-v2-<SHA-256>.dpapi`)에 원자적으로 게시한다. 연결이 취소되거나 탭·업무·등록 슬롯이 바뀌면 받은 토큰을 폐기하고 기존 승인을 유지한다. 명시적으로 확인한 연결 해제만 Google에 철회를 요청한다.
 5. 같은 메뉴를 다시 고르면 진행 중 작업을 취소할지 묻는다. 3분이 지나면 시간 초과로 닫힌다. 창이 닫히면 작업을 취소한다.
 6. Gemini 요청: 저장된 Gemini API 키가 우선이다. 키가 없고 계정이 연결돼 있으면 `Authorization: Bearer`와 `x-goog-user-project`를 보낸다. 창 스레드는 유효 기간만 확인한다. 만료 5분 전부터는(에이전트 실행 최대 180초를 덮는 여유) 작업 스레드 하나가 refresh token으로 갱신해 저장하고, 사용자는 다시 요청한다. 갱신 실패는 다음 요청에서 한 번 보인다. 계정 토큰은 API 키 슬롯(`set`, 이전 키 가져오기의 `set_if_absent`)에 쓸 수 없고, 창의 세션 키 목록에서 다시 쓰지 않는다(일반 요청, 수동 매크로, 에이전트 실행). 기관 전송 정책(`JUEONY_INSTITUTION_POLICY`)이 있으면 연결·갱신·사용을 모두 하지 않는다.
 7. 메뉴 `AI › Gemini Google 계정 연결 해제…`: Google 철회 응답(2xx 또는 `invalid_token`)을 확인한 뒤 기록을 지운다. 철회를 확인하지 못했거나 기록을 이 Windows 계정에서 열 수 없으면 이 PC의 기록만 지울지 묻고, Google 계정 보안 설정에서 직접 철회하라고 안내한다.
@@ -123,6 +123,8 @@ N024 Google 계정
 ./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider gemini -Model <Gemini 모델 ID> -Credential google-account -GoogleRegistration C:\Jueony\google-desktop.json -Revoke
 ```
 
+`-Revoke`는 Gemini Google 계정의 `-Suite accounts` 또는 `-Suite all`에서만 선택한다. 앞선 모델 검사와 선택한 N037 평가가 끝나면 마지막에 N024를 한 번 실행한다. N024는 토큰 갱신과 재열기에 성공한 동일 연결만 철회한다. 앞 단계가 취소되거나 실패 또는 불완전하면 철회 요청을 보내지 않는다. `receipt.json`의 `revocationStatus`는 `not_requested`, `skipped`, `confirmed`, `unconfirmed` 중 하나다. 마지막 요청을 보낸 뒤 중단된 경우 Google 계정의 접근 목록을 확인한다.
+
 7. `-Revoke` 없이 실행했다면 `AI › Gemini Google 계정 연결 해제…`로 철회하고, Google 계정의 타사 앱 접근 목록에서 앱이 사라졌는지 확인한다.
 
 N037 모델별 평가와 비교
@@ -137,7 +139,7 @@ N037 모델별 평가와 비교
 & node scripts/evaluate-native-model-grounding.mjs --out build/live-accounts/n037-compare (Get-ChildItem build/live-accounts -Recurse -Filter results.jsonl).FullName
 ```
 
-완료로 볼 증거: N025~N027은 `minimal_reply`가 `ok`이고 `selection_matches`가 참, `request_id` 또는 `response_id`가 있음, `invalid_key`가 인증 계열, `unknown_model`이 모델 없음 계열, `cancel_before_send`의 `network_used`가 거짓. N028은 위에 더해 기관망 실행의 `institution_approved_route`가 `ok`, 정책 밖 모델이 `policy_denied`이고 `network_used` 거짓, 차단 확인 주소가 `network_blocked`. N024는 `account_request`, `account_token_replacement`, `account_request_after_reopen`, `account_revocation`이 모두 `ok`이고 시험이 증거에 토큰 문자열이 없음을 확인. N037은 모델별 비교표와 실패 사례 목록.
+N025~N028의 완료 판정에는 공식 TLS 응답과 요청·응답 ID 지문, 예상 모델 확인, 오류 분류와 대기 중 취소·시간 제한이 필요하다. 기관망 확인은 N028의 승인 모델 URL, 권한과 차단 경로를 포함한다. 세부 판정과 모델 별칭 처리 방법은 [실계정 영수증 판독](nr-20-provider-live-readiness.md#실계정-영수증-판독)에 있다. N024는 `account_request`, `account_token_replacement`, `account_request_after_reopen`, `account_revocation`이 모두 `ok`이고 시험이 증거에 토큰 문자열이 없음을 확인. N037은 모델별 비교표와 실패 사례 목록.
 
 ## 못 끝낸 것과 이유
 
@@ -171,7 +173,7 @@ N037 모델별 평가와 비교
 
 - 새 시험 `window::window_google_account::flow_test::n024_google_account_menu_connects_cancels_restarts_and_disconnects`(`src/window_google_account_test.rs`). `native-isolated-desktop-tests`와 `model-loopback-tests`를 함께 켠 bin 시험 빌드에서 `--ignored`로 돈다. 기존 `on_ignored_worker_desktop`으로 격리 자식 프로세스와 별도 데스크톱에서 실행한다.
 - 실제 메뉴 처리 함수(`connect_google_account`, `disconnect_google_account`), 실제 Win32 메시지 상자(타이머가 제목으로 찾아 예·아니요를 누르고 본문을 기록), 편집기의 작업 스레드, 127.0.0.1 일회용 수신 포트를 그대로 쓴다. 브라우저는 시험이 대신해 돌아오는 주소로 요청을 보낸다. Google 토큰·철회 주소는 127.0.0.1의 대역 서버로 바꾼다. 외부 요청은 없다.
-- 확인하는 11단계: 주소 확인 창 거절(브라우저·수신 포트 없음, 확인 창에 등록 ID·프로젝트·권한·네 주소가 있고 비밀값은 없음), 브라우저 대기 중 편집기에서 취소(수신 포트 닫힘), 동의 화면 거부, 다른 창이 먼저 연결했을 때 늦은 결과의 무저장과 Google 철회, 정상 연결(교환 요청 내용, DPAPI 기록, 암호문에 토큰·비밀값 없음, Gemini 키 없이 계정 사용, 키 슬롯 미기록), 탭이 바뀐 뒤 도착한 결과의 무저장과 철회, 창을 닫고 새 창에서 다시 연결하지 않고 사용(재실행), 해제 거절, 철회 실패(503) 뒤 로컬 삭제 거절, 철회 확인 뒤 기록 삭제와 Gemini 자격증명 없음, 연결이 없을 때의 안내.
+- 확인하는 11단계: 주소 확인 창 거절(브라우저·수신 포트 없음, 확인 창에 등록 ID·프로젝트·권한·네 주소가 있고 비밀값은 없음), 브라우저 대기 중 편집기에서 취소(수신 포트 닫힘), 동의 화면 거부, 다른 창이 먼저 연결했을 때 기존 연결 보호, 정상 연결(교환 요청 내용, DPAPI 기록, 암호문에 토큰·비밀값 없음, Gemini 키 없이 계정 사용, 키 슬롯 미기록), 탭이 바뀌거나 교환 완료 직후 취소했을 때 기존 연결 보존, 창을 닫고 새 창에서 다시 연결하지 않고 사용(재실행), 해제 거절, 철회 실패(503) 뒤 로컬 삭제 거절, 철회 확인 뒤 기록 삭제와 Gemini 자격증명 없음, 연결이 없을 때의 안내.
 - 시험 주입점: `model_runtime::google_account::route_to_loopback_for_desktop_tests`. 두 시험 기능을 함께 켠 빌드에만 있고 제품 빌드에는 없다. 창의 작업 스레드까지 닿아야 해서 프로세스 범위 값이며, 격리 자식 프로세스에서만 설정한다. `OAuthEndpoint::loopback`의 cfg를 같은 조건으로 넓혔다.
 - 바꾼 파일: 새 `src/window_google_account_test.rs`, `src/window_google_account.rs`(브라우저 기록을 모듈 수준으로 옮기고 시험 모듈 선언), `src/model_runtime/google_account.rs`(`token_route`/`revoke_route`와 주입점), `src/model_runtime/google_oauth_transport.rs`(cfg 한 줄), `.dosa/model_runtime/google_account.md`. `window.rs`와 `document_menu.rs`는 건드리지 않았다.
 - 실행 명령(합본 체크아웃): `cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored n024_google_account_menu_connects_cancels_restarts_and_disconnects`

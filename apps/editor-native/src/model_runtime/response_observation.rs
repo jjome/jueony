@@ -3,6 +3,7 @@
 //! Nothing is recorded unless the calling thread asked for it. The product request path never
 //! enables this, so ordinary requests keep returning only a typed outcome.
 use super::*;
+use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 
 const QUERY_CUSTOM_HEADER: u32 = 65535;
@@ -12,12 +13,18 @@ const MAX_IDENTIFIER_CHARS: usize = 128;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResponseObservation {
     pub http_status: Option<u16>,
+    /// The WinHTTP handle that received the headers connected to the fixed official TLS endpoint.
+    pub official_tls: bool,
     /// The provider's request identifier header, when it sent one.
     pub request_id: Option<String>,
     /// The header that carried `request_id`.
     pub request_id_header: Option<&'static str>,
     /// The identifier inside a successful reply body, when the provider defines one.
     pub response_id: Option<String>,
+    /// Digest of the model field the server supplied, including a snapshot behind an alias.
+    pub reported_model_sha256: Option<String>,
+    /// Absent if the reply does not name a model (including HyperCLOVA's v3 response).
+    pub reported_model_matches_selection: Option<bool>,
     /// A refusal the provider reported inside a successful HTTP reply, such as a
     /// HyperCLOVA X status code other than `20000`.
     pub provider_code: Option<String>,
@@ -50,12 +57,16 @@ fn request_id_headers(provider: ProviderId) -> &'static [&'static str] {
     }
 }
 
-pub(super) fn record_headers(request: &Handle, provider: ProviderId, status: u16) {
+pub(super) fn record_headers(request: &Handle, endpoint: Endpoint, status: u16) {
     if !ENABLED.get() {
         return;
     }
-    let mut observation = ResponseObservation { http_status: Some(status), ..ResponseObservation::default() };
-    for &name in request_id_headers(provider) {
+    let mut observation = ResponseObservation {
+        http_status: Some(status),
+        official_tls: matches!(endpoint, Endpoint::Official(_)),
+        ..ResponseObservation::default()
+    };
+    for &name in request_id_headers(endpoint.provider()) {
         if let Some(value) = custom_header(request, name) {
             observation.request_id = Some(value);
             observation.request_id_header = Some(name);
@@ -65,15 +76,17 @@ pub(super) fn record_headers(request: &Handle, provider: ProviderId, status: u16
     LAST.set(Some(observation));
 }
 
-pub(super) fn record_body(provider: ProviderId, body: &[u8]) {
+pub(super) fn record_body(selection: &ModelSelection, body: &[u8]) {
     if !ENABLED.get() {
         return;
     }
-    let identifier = body_identifier(provider, body);
-    let code = provider_code(provider, body);
+    let (response_id, model) = body_identity(selection.provider(), body);
+    let code = provider_code(selection.provider(), body);
     LAST.with_borrow_mut(|last| {
         if let Some(observation) = last.as_mut() {
-            observation.response_id = identifier;
+            observation.response_id = response_id;
+            observation.reported_model_sha256 = model.as_ref().map(|name| format!("{:x}", Sha256::digest(name.as_bytes())));
+            observation.reported_model_matches_selection = model.as_deref().map(|name| name == selection.name());
             observation.provider_code = code;
         }
     });
@@ -90,21 +103,23 @@ fn provider_code(provider: ProviderId, body: &[u8]) -> Option<String> {
         .then(|| code.to_owned())
 }
 
-fn body_identifier(provider: ProviderId, body: &[u8]) -> Option<String> {
+fn body_identity(provider: ProviderId, body: &[u8]) -> (Option<String>, Option<String>) {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Identity {
         id: Option<String>,
         response_id: Option<String>,
+        model: Option<String>,
+        model_version: Option<String>,
     }
 
-    let identity: Identity = serde_json::from_slice(body).ok()?;
-    let value = match provider {
-        ProviderId::GeminiGenerateContent => identity.response_id,
-        ProviderId::HyperClovaChatCompletions => None,
-        _ => identity.id,
+    let Ok(identity) = serde_json::from_slice::<Identity>(body) else { return (None, None) };
+    let (id, model) = match provider {
+        ProviderId::GeminiGenerateContent => (identity.response_id, identity.model_version),
+        ProviderId::HyperClovaChatCompletions => (None, None),
+        _ => (identity.id, identity.model),
     };
-    value.and_then(identifier)
+    (id.and_then(identifier), model.filter(|name| !name.is_empty() && name.len() <= 200))
 }
 
 fn custom_header(request: &Handle, name: &str) -> Option<String> {
@@ -141,27 +156,34 @@ mod tests {
 
     #[test]
     fn body_identifier_reads_only_the_provider_defined_field() {
-        let openai = br#"{"id":"resp_synthetic","responseId":"other","output":[]}"#;
-        let gemini = br#"{"responseId":"gemini-synthetic","id":"other","candidates":[]}"#;
-        assert_eq!(body_identifier(ProviderId::OpenAiResponses, openai).as_deref(), Some("resp_synthetic"));
-        assert_eq!(body_identifier(ProviderId::AnthropicMessages, openai).as_deref(), Some("resp_synthetic"));
-        assert_eq!(body_identifier(ProviderId::GeminiGenerateContent, gemini).as_deref(), Some("gemini-synthetic"));
-        assert_eq!(body_identifier(ProviderId::HyperClovaChatCompletions, openai), None);
-        assert_eq!(body_identifier(ProviderId::OpenAiResponses, b"not json"), None);
-        assert_eq!(body_identifier(ProviderId::OpenAiResponses, br#"{"id":"has space"}"#), None);
+        let body = br#"{"id":"resp_a","model":"snapshot-a","responseId":"resp_g","modelVersion":"snapshot-g"}"#;
+        for (provider, id, model) in [
+            (ProviderId::OpenAiResponses, Some("resp_a"), Some("snapshot-a")),
+            (ProviderId::AnthropicMessages, Some("resp_a"), Some("snapshot-a")),
+            (ProviderId::GeminiGenerateContent, Some("resp_g"), Some("snapshot-g")),
+            (ProviderId::HyperClovaChatCompletions, None, None),
+        ] {
+            let (response_id, reported) = body_identity(provider, body);
+            assert_eq!((response_id.as_deref(), reported.as_deref()), (id, model));
+        }
+        assert_eq!(body_identity(ProviderId::OpenAiResponses, b"not json"), (None, None));
+        assert_eq!(body_identity(ProviderId::OpenAiResponses, br#"{"id":"has space"}"#), (None, None));
     }
 
     #[test]
     fn capture_is_off_by_default_and_cleared_when_toggled() {
+        let selection = ModelSelection::openai("requested-model".into()).unwrap();
         observe_responses(false);
-        record_body(ProviderId::OpenAiResponses, br#"{"id":"resp_synthetic"}"#);
+        record_body(&selection, br#"{"id":"resp_synthetic","model":"server-snapshot"}"#);
         assert_eq!(take_response_observation(), None);
 
         observe_responses(true);
         LAST.set(Some(ResponseObservation { http_status: Some(200), ..ResponseObservation::default() }));
-        record_body(ProviderId::OpenAiResponses, br#"{"id":"resp_synthetic"}"#);
+        record_body(&selection, br#"{"id":"resp_synthetic","model":"server-snapshot"}"#);
         let observed = take_response_observation().unwrap();
         assert_eq!((observed.http_status, observed.response_id.as_deref()), (Some(200), Some("resp_synthetic")));
+        assert_eq!(observed.reported_model_sha256, Some(format!("{:x}", Sha256::digest(b"server-snapshot"))));
+        assert_eq!(observed.reported_model_matches_selection, Some(false));
         assert_eq!(take_response_observation(), None);
         observe_responses(false);
     }

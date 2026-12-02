@@ -28,14 +28,21 @@ and receipt.json.
 .EXAMPLE
 ./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider claude -Model claude-sonnet-5-5 -Suite grounding
 Sends the 17 synthetic N037 cases in both prompt styles (34 requests) and writes n037-comparison.md.
+
+.EXAMPLE
+./scripts/Invoke-NativeLiveProviderCheck.ps1 -Provider local -Suite grounding -LocalPort 8080 -Model qwen35-review -GroundingCorpus C:\Jueony\grounding-cases.json
+Sends the selected corpus to the already running local Chat Completions model without a credential.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
-    [Parameter(Mandatory)][ValidateSet('openai', 'claude', 'gemini', 'hyperclova')][string]$Provider,
+    [Parameter(Mandatory)][ValidateSet('openai', 'claude', 'gemini', 'hyperclova', 'local')][string]$Provider,
     [ValidateSet('accounts', 'grounding', 'all')][string]$Suite = 'accounts',
+    [ValidateRange(1, 65535)][int]$LocalPort,
+    [string]$GroundingCorpus,
     [ValidateSet('both', 'guarded', 'plain')][string]$GroundingStyle = 'both',
     [ValidatePattern('^[a-z0-9-]{1,64}$')][string[]]$GroundingCase = @(),
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._:-]{1,200}$')][string]$Model,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedReportedModelSha256,
     [ValidatePattern('^[A-Za-z0-9._:-]{1,200}$')][string]$ToolModel,
     [ValidateSet('key', 'google-account')][string]$Credential = 'key',
     [string]$GoogleRegistration,
@@ -50,7 +57,25 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $manifest = Join-Path $repo 'apps/editor-native/Cargo.toml'
+. (Join-Path $PSScriptRoot 'NativeGroundingEvidence.ps1')
 
+if ($Provider -eq 'local') {
+    if ($Suite -ne 'grounding' -or !$LocalPort) { throw 'Local evaluation requires -Suite grounding and -LocalPort.' }
+    if ($PSBoundParameters.ContainsKey('Credential') -or $CredentialDirectory -or $GoogleRegistration -or $Revoke) {
+        throw 'The local model does not use account credentials.'
+    }
+} elseif ($LocalPort -or $GroundingCorpus) {
+    throw '-LocalPort and -GroundingCorpus require -Provider local.'
+}
+$corpusPath = Join-Path $repo 'fixtures/model-grounding-evaluation/cases.json'
+if ($GroundingCorpus) {
+    $corpusPath = (Get-Item -LiteralPath $GroundingCorpus -ErrorAction Stop).FullName
+    if (!(Test-Path -LiteralPath $corpusPath -PathType Leaf)) { throw 'Choose a grounding corpus JSON file.' }
+}
+
+if ($Revoke -and ($Credential -ne 'google-account' -or $Provider -ne 'gemini' -or $Suite -eq 'grounding')) {
+    throw '-Revoke requires -Provider gemini -Credential google-account and -Suite accounts or all.'
+}
 if ($Credential -eq 'google-account' -and $Provider -ne 'gemini') {
     throw 'A Google account connection serves Gemini only.'
 }
@@ -92,11 +117,12 @@ function Find-Node {
 $filters = switch ($Provider) {
     'openai' { @('n025_') }
     'claude' { @('n026_') }
-    'gemini' { if ($Credential -eq 'google-account') { @('n027_', 'n024_') } else { @('n027_') } }
+    'gemini' { if ($Credential -eq 'google-account' -and !$Revoke) { @('n027_', 'n024_') } else { @('n027_') } }
     'hyperclova' { @('n028_') }
 }
 $destinations = [Collections.Generic.List[string]]::new()
 switch ($Provider) {
+    'local' { $destinations.Add("http://127.0.0.1:$LocalPort/v1/chat/completions") }
     'openai' { $destinations.Add('https://api.openai.com/v1/responses') }
     'claude' { $destinations.Add('https://api.anthropic.com/v1/messages') }
     'gemini' { $destinations.Add("https://generativelanguage.googleapis.com/v1beta/models/${Model}:generateContent") }
@@ -111,11 +137,13 @@ $runAccounts = $Suite -in 'accounts', 'all'
 $runGrounding = $Suite -in 'grounding', 'all'
 $requests = if ($runGrounding) {
     $caseCount = if ($GroundingCase) { $GroundingCase.Count } else {
-        (Get-Content -LiteralPath (Join-Path $repo 'fixtures/model-grounding-evaluation/cases.json') -Raw | ConvertFrom-Json).cases.Count
+        (Get-Content -LiteralPath $corpusPath -Raw -Encoding utf8 | ConvertFrom-Json).cases.Count
     }
-    "; N037 sends $($caseCount * $(if ($GroundingStyle -eq 'both') { 2 } else { 1 })) synthetic citation requests"
+    "; N037 sends $($caseCount * $(if ($GroundingStyle -eq 'both') { 2 } else { 1 })) citation requests from $corpusPath"
 } else { '' }
-$summary = "Contact $($destinations -join ', ') with the saved $Provider credential and synthetic prompts$requests"
+$identity = if ($Provider -eq 'local') { "local model $Model without credentials" } else { "saved $Provider credential" }
+$summary = "Contact $($destinations -join ', ') using $identity$requests"
+if ($Revoke) { $summary += '; revoke the verified Google grant once, only after preceding checks pass' }
 if (!$PSCmdlet.ShouldProcess($summary, 'Run real-account checks')) { return }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -134,9 +162,11 @@ $variables = [ordered]@{
     JUEONY_LIVE_EVIDENCE = $evidence
     JUEONY_LIVE_UNAUTHORIZED_MODEL = $UnauthorizedModel
     JUEONY_LIVE_BLOCKED_PROBES = ($BlockedProbe -join ',')
-    JUEONY_LIVE_REVOKE = $(if ($Revoke) { '1' } else { '' })
+    JUEONY_LIVE_REVOKE = ''
     JUEONY_GOOGLE_DESKTOP_REGISTRATION = $(if ($GoogleRegistration) { $GoogleRegistration } else { $env:JUEONY_GOOGLE_DESKTOP_REGISTRATION })
     JUEONY_INSTITUTION_POLICY = $(if ($InstitutionPolicy) { $InstitutionPolicy } else { '' })
+    JUEONY_LIVE_LOCAL_PORT = $LocalPort
+    JUEONY_LIVE_GROUNDING_CORPUS = $(if ($GroundingCorpus) { $corpusPath })
     JUEONY_LIVE_GROUNDING_STYLE = $GroundingStyle
     JUEONY_LIVE_GROUNDING_CASES = ($GroundingCase -join ',')
 }
@@ -145,31 +175,34 @@ if ($cargo.Home) {
     $variables.RUSTUP_HOME = Join-Path $cargo.Home 'rustup'
     $variables.CARGO_HOME = Join-Path $cargo.Home 'cargo'
 }
-$previous = @{}
-$exitCode = $null
-try {
-    foreach ($name in $variables.Keys) {
-        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
-        $value = $variables[$name]
-        [Environment]::SetEnvironmentVariable($name, $(if ($value) { [string]$value } else { $null }))
+function Invoke-LiveCargo([string[]]$TestArguments, [switch]$FinalRevocation) {
+    $previous = @{}
+    try {
+        foreach ($name in $variables.Keys) {
+            $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+            $value = $variables[$name]
+            [Environment]::SetEnvironmentVariable($name, $(if ($value) { [string]$value } else { $null }))
+        }
+        if ($FinalRevocation) { $env:JUEONY_LIVE_REVOKE = '1' }
+        & $cargo.Path @TestArguments 2>&1 | Tee-Object -FilePath $log -Append | Out-Host
+        return $LASTEXITCODE
+    } finally {
+        foreach ($name in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+        }
     }
-    $exitCode = 0
-    if ($runAccounts) {
-        $arguments = @('test', '--manifest-path', $manifest, '--test', 'live_provider_accounts', '--',
-            '--ignored', '--test-threads=1', '--nocapture') + $filters
-        & $cargo.Path @arguments 2>&1 | Tee-Object -FilePath $log -Append
-        if ($LASTEXITCODE) { $exitCode = $LASTEXITCODE }
-    }
-    if ($runGrounding) {
-        $arguments = @('test', '--manifest-path', $manifest, '--lib', '--',
-            '--ignored', '--test-threads=1', '--nocapture', 'n037_live_grounding_citation_and_injection')
-        & $cargo.Path @arguments 2>&1 | Tee-Object -FilePath $log -Append
-        if ($LASTEXITCODE) { $exitCode = $LASTEXITCODE }
-    }
-} finally {
-    foreach ($name in $previous.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $previous[$name])
-    }
+}
+
+$exitCode = 0
+$accountArguments = @('test', '--manifest-path', $manifest, '--test', 'live_provider_accounts', '--',
+    '--ignored', '--test-threads=1', '--nocapture')
+if ($runAccounts) {
+    $exitCode = Invoke-LiveCargo ($accountArguments + $filters)
+}
+if ($runGrounding) {
+    $groundingExit = Invoke-LiveCargo @('test', '--manifest-path', $manifest, '--lib', '--',
+        '--ignored', '--test-threads=1', '--nocapture', 'n037_live_grounding_citation_and_injection')
+    if ($groundingExit) { $exitCode = $groundingExit }
 }
 
 # Credential-shaped text must not reach the evidence. Report the file and line only.
@@ -178,43 +211,147 @@ $patterns = @(
     'ya29\.[0-9A-Za-z_-]{20,}', '1//0[0-9A-Za-z_-]{20,}', '(?<![A-Za-z0-9])nv-[0-9A-Za-z]{20,}',
     'Bearer\s+[A-Za-z0-9._~+/=-]{16,}', 'x-goog-api-key\s*:'
 )
-$leaks = @()
-foreach ($file in @($evidence, $log)) {
-    $found = Select-String -LiteralPath $file -Pattern $patterns -AllMatches -ErrorAction SilentlyContinue
-    foreach ($hit in $found) { $leaks += "$(Split-Path -Leaf $file):$($hit.LineNumber)" }
+function Get-CredentialLeakLocations {
+    foreach ($file in @($evidence, $log)) {
+        $found = Select-String -LiteralPath $file -Pattern $patterns -AllMatches -ErrorAction SilentlyContinue
+        foreach ($hit in $found) { "$(Split-Path -Leaf $file):$($hit.LineNumber)" }
+    }
+}
+function Read-LiveEvidence {
+    Get-Content -LiteralPath $evidence -Encoding utf8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }
+}
+$leaks = @(Get-CredentialLeakLocations)
+$rows = @(Read-LiveEvidence)
+# Operates only on the freshly-created ledger. Grounding and local fixture rows cannot verify an account.
+function Get-AccountEvidenceGaps($Rows, $Provider, $Credential, $Model, $ExpectedReportedModelSha256, $BlockedProbe) {
+    $task = @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider]
+    $source = if ($Credential -eq 'google-account') { 'google-account' } else { 'api-key' }
+    if ($source -eq 'google-account') { $task = 'N024/N027' }
+    $account = @($Rows | Where-Object { $_.id -ceq $task -and $_.provider -ceq $Provider -and $_.credential -ceq $source })
+    $required = [ordered]@{
+        minimal_reply = @('ok')
+        structured_reply = @('ok')
+        invalid_key = @('authentication_failed', 'permission_denied')
+        unknown_model = @('model_not_found', 'request_rejected')
+        empty_request = @('local_configuration')
+        cancel_before_send = @('cancelled')
+        cancel_while_waiting = @('cancelled')
+        time_limit = @('timed_out')
+    }
+    if ($Provider -eq 'gemini') { $required.invalid_key += 'request_rejected' }
+    if ($Provider -eq 'hyperclova') {
+        $required.unknown_model = @('local_configuration')
+        $required.institution_approved_route = @('ok')
+        $required.institution_route_outside_policy = @('policy_denied')
+        $required.institution_unauthorized_model = @('permission_denied', 'authentication_failed', 'model_not_found')
+        $required.institution_cancel_while_waiting = @('cancelled')
+        if (!$BlockedProbe) { 'institution_blocked_destination' }
+        foreach ($probe in $BlockedProbe) {
+            if (!($account | Where-Object { $_.case -eq 'institution_blocked_destination' -and
+                    $_.probe -eq $probe -and $_.outcome -in 'network_blocked', 'timed_out' })) {
+                "institution_blocked_destination/$probe"
+            }
+        }
+    }
+    foreach ($case in $required.Keys) {
+        if (!($account | Where-Object { $_.case -ceq $case -and $_.outcome -in $required[$case] })) { $case }
+    }
+    $minimal = @($account | Where-Object { $_.case -ceq 'minimal_reply' })
+    if ($minimal.Count -ne 1) { 'one_minimal_reply'; return }
+    $reply = $minimal[0]
+    if (![object]::Equals($reply.official_tls, $true) -or $reply.http_status -lt 200 -or $reply.http_status -ge 300) {
+        'official_tls_response'
+    }
+    if (![object]::Equals($reply.selection_matches, $true) -or $reply.model -cne $Model -or $reply.reply_chars -le 0) {
+        'selected_model_reply'
+    }
+    if ($reply.request_id_sha256 -notmatch '^[a-f0-9]{64}$' -and $reply.response_id_sha256 -notmatch '^[a-f0-9]{64}$') {
+        'provider_request_or_response_id'
+    }
+    if ($Provider -eq 'hyperclova') {
+        $route = "https://clovastudio.stream.ntruss.com/v3/chat-completions/$Model"
+        if ($reply.destination -cne $route -or !($account | Where-Object { $_.case -eq 'institution_approved_route' -and
+                [object]::Equals($_.official_tls, $true) -and $_.destination -ceq $route -and $_.policy_sha256 -match '^[a-f0-9]{64}$' })) {
+            'approved_model_url'
+        }
+    } elseif ($reply.reported_model_sha256 -notmatch '^[a-f0-9]{64}$' -or
+            ($ExpectedReportedModelSha256 -and $reply.reported_model_sha256 -ne $ExpectedReportedModelSha256) -or
+            (!$ExpectedReportedModelSha256 -and ![object]::Equals($reply.reported_model_matches_selection, $true))) {
+        'reported_model'
+    }
 }
 
-$rows = @(Get-Content -LiteralPath $evidence -Encoding utf8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+$accountEvidenceGaps = @(if ($runAccounts) {
+    Get-AccountEvidenceGaps $rows $Provider $Credential $Model $ExpectedReportedModelSha256 $BlockedProbe
+})
+$groundingEvidenceGaps = @(if ($runGrounding) {
+    Get-GroundingEvidenceGaps $rows $Provider $Model $corpusPath $GroundingStyle $GroundingCase
+})
 $comparison = $null
 if ($runGrounding -and ($rows | Where-Object { $_.id -eq 'N037' -and $_.case -ne 'summary' })) {
     $node = Find-Node
     if ($node) {
-        & $node (Join-Path $repo 'scripts/evaluate-native-model-grounding.mjs') --out $out $evidence | Tee-Object -FilePath $log -Append
-        if (!$LASTEXITCODE) { $comparison = Join-Path $out 'n037-comparison.md' }
+        & $node (Join-Path $repo 'scripts/evaluate-native-model-grounding.mjs') --cases $corpusPath --out $out $evidence | Tee-Object -FilePath $log -Append
+        if (!$LASTEXITCODE) { $comparison = Join-Path $out 'n037-comparison.md' } else { $exitCode = $LASTEXITCODE }
     } else {
         Write-Warning 'node was not found. Run scripts/evaluate-native-model-grounding.mjs on results.jsonl later.'
     }
+}
+$revocationStatus = if ($Revoke) { 'skipped' } else { 'not_requested' }
+if ($Revoke -and $exitCode -eq 0 -and !$leaks -and !$accountEvidenceGaps -and
+        (!$runGrounding -or ($comparison -and !$groundingEvidenceGaps))) {
+    Write-Host 'All preceding checks passed. Verifying the stored Google grant, then revoking it once.'
+    $revocationStatus = 'unconfirmed'
+    $exitCode = Invoke-LiveCargo ($accountArguments + @('--exact', 'n024_google_account_lease_replacement_reopen_and_revocation')) -FinalRevocation
+    $rows = @(Read-LiveEvidence)
+    $leaks = @(Get-CredentialLeakLocations)
+    $confirmation = @($rows | Where-Object { $_.id -ceq 'N024/N027' -and $_.provider -ceq 'gemini' -and
+            $_.credential -ceq 'google-account' -and $_.case -ceq 'account_revocation' -and $_.outcome -ceq 'ok' -and
+            [object]::Equals($_.record_removed, $true) -and $_.renewal_after_revocation -ceq 'ReconsentRequired' })
+    if ($confirmation.Count -eq 1) { $revocationStatus = 'confirmed' }
+    else { $accountEvidenceGaps += 'account_revocation' }
+} elseif ($Revoke) {
+    $accountEvidenceGaps += 'revocation_not_attempted'
 }
 $receipt = [ordered]@{
     commit = (& git -C $repo rev-parse HEAD)
     provider = $Provider
     model = $Model
     toolModel = $ToolModel
-    credential = $Credential
+    credential = $(if ($Provider -ne 'local') { $Credential })
     institutionPolicySha256 = $(if ($InstitutionPolicy) { (Get-FileHash -Algorithm SHA256 -LiteralPath $InstitutionPolicy).Hash.ToLowerInvariant() } else { $null })
     blockedProbes = $BlockedProbe
     revoke = [bool]$Revoke
+    revocationStatus = $revocationStatus
     suite = $Suite
     filters = $filters
     groundingStyle = $(if ($runGrounding) { $GroundingStyle } else { $null })
+    groundingLocalPort = $(if ($Provider -eq 'local') { $LocalPort })
+    groundingCorpusSha256 = $(if ($runGrounding) { (Get-FileHash -Algorithm SHA256 -LiteralPath $corpusPath).Hash.ToLowerInvariant() })
     groundingComparison = $comparison
+    groundingEvidenceGaps = $groundingEvidenceGaps
+    accountEvidenceScope = $(if ($runAccounts) { @{ openai = 'N025'; claude = 'N026'; gemini = 'N027'; hyperclova = 'N028' }[$Provider] })
+    accountEvidenceGaps = $accountEvidenceGaps
+    expectedReportedModelSha256 = $(if ($runAccounts) { $ExpectedReportedModelSha256 })
     testExitCode = $exitCode
     evidenceSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $evidence).Hash.ToLowerInvariant()
-    cases = @($rows | ForEach-Object { [ordered]@{ id = $_.id; case = $_.case; outcome = $_.outcome; requestId = $_.request_id; httpStatus = $_.http_status } })
+    cases = @($rows | ForEach-Object {
+        $case = [ordered]@{ id = $_.id; case = $_.case; outcome = $_.outcome; httpStatus = $_.http_status }
+        if ($_.id -eq 'N037') {
+            $case.requestId = $_.request_id
+        } else {
+            $case.requestIdSha256 = $_.request_id_sha256
+            $case.responseIdSha256 = $_.response_id_sha256
+        }
+        $case
+    })
     credentialShapedText = $leaks
     status = $(if ($exitCode -eq 0 -and !$leaks) { 'PASSED' } else { 'FAILED' })
 }
+if ($receipt.status -eq 'PASSED' -and ($accountEvidenceGaps.Count -or $groundingEvidenceGaps.Count)) { $receipt.status = 'INCOMPLETE' }
 $receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'receipt.json') -Encoding utf8
 Write-Host "Evidence: $out"
 if ($leaks) { throw "Credential-shaped text found at $($leaks -join ', '). Delete $out before sharing it." }
 if ($exitCode -ne 0) { throw "Live checks failed with exit code $exitCode. See $log." }
+if ($groundingEvidenceGaps.Count) { throw "Incomplete grounding evidence: $($groundingEvidenceGaps -join ', '). See receipt.json." }
+if ($accountEvidenceGaps.Count) { throw "Incomplete account evidence: $($accountEvidenceGaps -join ', '). See receipt.json." }

@@ -40,6 +40,7 @@ fn records_request_ids_and_classifies_failures(
     assert_eq!(result.unwrap().text, "확인");
     let observation = observation.expect("the capture was on");
     assert_eq!(observation.http_status, Some(200));
+    assert!(!observation.official_tls, "a loopback response cannot verify a live provider account");
     assert_eq!(observation.request_id.as_deref(), Some("req-synthetic-200"));
     assert_eq!(observation.request_id_header, Some(header));
     assert_eq!(observation.response_id.as_deref(), body_id.map(|(_, value)| value));

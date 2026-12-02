@@ -204,7 +204,10 @@ impl FormAgentTarget {
         let saved = copy.encode_document(staged, self.format).map_err(|_| FormAgentError::Readback)?;
         let mut reader = crate::open();
         let reopened = reader.open_document(&saved).map_err(|_| FormAgentError::Readback)?;
-        if !reads_back(&reread.scope, &reader, reopened, &expected)
+        // The saved copy is a new document: its preview text and other resources are rewritten
+        // from the filled text, so it is compared by rows and grid or story owners only, as the
+        // template copy is. The whole-structure check above stays within one document.
+        if !persisted_rows(&reread.scope, &reader, reopened, &expected)
             || !same_owners(&reread.scope, (&copy, staged), (&reader, reopened))
         {
             return Err(FormAgentError::Readback);
@@ -366,13 +369,12 @@ fn plan(found: &Discovered, values: &BTreeMap<String, String>) -> Result<(Vec<Fo
     Ok((expected, edits))
 }
 
-/// Whether `version` shows the expected rows in the same form structure as `scope`.
-fn reads_back(scope: &FormScope, editor: &Jueony, version: DocumentVersion, expected: &[FormParagraph]) -> bool {
+/// Whether a saved and reopened copy shows the expected rows, as `BodyFormFields::preview` checks
+/// its saved copy. Its resources are not compared: saving rewrites streams such as the preview text.
+fn persisted_rows(scope: &FormScope, editor: &Jueony, version: DocumentVersion, expected: &[FormParagraph]) -> bool {
     match scope {
-        FormScope::Table(original) => editor.flat_table_form(version)
-            .is_ok_and(|now| original.preserves_structure(&now) && table_rows(&now) == expected),
-        FormScope::Stories(original) => editor.direct_story_form(version)
-            .is_ok_and(|now| original.preserves_structure(&now) && story_rows(&now) == expected),
+        FormScope::Table(_) => editor.flat_table_form(version).is_ok_and(|now| table_rows(&now) == expected),
+        FormScope::Stories(_) => editor.direct_story_form(version).is_ok_and(|now| story_rows(&now) == expected),
         FormScope::Plain => plain_rows(editor, version).is_ok_and(|rows| {
             rows.iter().map(String::as_str).eq(expected.iter().map(|row| row.text.as_str()))
         }),

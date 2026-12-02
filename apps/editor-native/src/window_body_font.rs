@@ -581,7 +581,6 @@ pub(super) mod tests {
             test_work_area,
         };
         use windows::Win32::Foundation::HANDLE;
-        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         windows::core::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
         windows::core::link!("user32.dll" "system" fn GetGuiResources(process: HANDLE, flags: u32) -> u32);
 
@@ -610,8 +609,10 @@ pub(super) mod tests {
             }
         }
 
-        on_test_desktop("G120FormattingSource", |desktop| {
-            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+        // Like the other tests in this module, G120 stays on the thread's own desktop. Switching
+        // to the isolated desktop let threads that its font popups, keys and dialogs set going
+        // attach to that desktop and outlive the worker, so its close failed with ERROR_BUSY.
+        on_test_desktop("G120FormattingSource", |_| {
             let trace = FailureTrace { step: std::cell::RefCell::new("start".to_owned()), start: gui_objects() };
             let scratch = tempfile::tempdir().unwrap();
             // Every test hook this exercise reads starts from a known value

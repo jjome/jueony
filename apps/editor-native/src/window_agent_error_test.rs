@@ -130,8 +130,11 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 assert_eq!(REVIEW_ACTION.take().is_none(), failure.is_none(), "{provider:?}/{case}: review visibility");
                 let notice = match failure {
                     None => "AI 제안 적용을 취소했습니다.".to_owned(),
-                    Some(error) if matches!(case, "http" | "json" | "provider") =>
-                        format!("{error} 요청 지문 (SHA-256) {:x}", Sha256::digest(raw.as_bytes())),
+                    Some(error) if matches!(case, "http" | "json" | "provider") => {
+                        let expected = format!("{error}\r\n요청 지문 (SHA-256) {:x}", Sha256::digest(raw.as_bytes()));
+                        assert_eq!(state.current_provider_failure().as_deref(), Some(expected.as_str()));
+                        format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.")
+                    }
                     Some(error) => error.to_string(),
                 };
                 assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()), "{provider:?}/{case}");

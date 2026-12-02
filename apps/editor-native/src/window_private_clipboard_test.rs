@@ -360,6 +360,8 @@ fn exercise_text_clipboard(station: &str, folder: &Path) {
         println!("{extension}: independent clipboard peer, body span and direct cell paste, Unicode copy, Unicode/HTML cut, independent Undo and original file protection");
     }
     peer.wait_success(5_000);
+    #[cfg(feature = "model-loopback-tests")]
+    super::super::window_model_agent_test::verify_private_failure_copy(hwnd);
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 

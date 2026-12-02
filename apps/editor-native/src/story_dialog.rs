@@ -358,6 +358,10 @@ pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) ->
     show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None, false).map(|_| ())
 }
 
+pub(crate) fn inspect_selected_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
+    show_native_text(owner, title, label, text, true, Some((0, text.len())), SelectionCapture::Off, None, true).map(|_| ())
+}
+
 pub(crate) fn inspect_reference_cell(owner: HWND, address: &str, text: &str) -> Result<(), StoryDialogError> {
     show_native_text(owner, "Excel 원본 셀 · 읽기 전용", address, text, true, None,
         SelectionCapture::Off, None, true).map(|_| ())

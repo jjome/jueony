@@ -1264,6 +1264,7 @@ impl WindowState {
             }
         }
         let require_reference_revision = references.is_some();
+        let failure_chat = chat.as_ref().map(|chat| chat.activation_scope());
         let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none())
             .map(|chat| {
                 let recording = chat.recording(&prompt);
@@ -1366,6 +1367,9 @@ impl WindowState {
                 None => crate::model_launch::chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             if job.is_ok() {
+                self.provider_failure.replace(Some(window_model_completion::ProviderFailureDetails::new(
+                    id, self.active_document_tab(), failure_chat,
+                )));
                 self.read_suggestion_scope.replace(read_scope);
                 let activity = activity_scope.and_then(|scope| {
                     let tab = self.active_document_tab()?.get();

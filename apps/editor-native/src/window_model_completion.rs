@@ -1,16 +1,58 @@
 use super::*;
 
-pub(super) fn provider_failure_notice(
-    error: jueony_editor_native::model_runtime::ModelFailure, request_fingerprint: Option<&str>,
-) -> String {
-    match request_fingerprint {
-        Some(id) if error != jueony_editor_native::model_runtime::ModelFailure::Cancelled =>
-            format!("{error} 요청 지문 (SHA-256) {id}"),
-        _ => error.to_string(),
+use crate::chat_record::ChatActivationScope;
+use crate::document_tabs::DocumentTabId;
+use jueony_editor_native::model_runtime::ModelFailure;
+
+pub(super) struct ProviderFailureDetails {
+    request: usize,
+    tab: Option<DocumentTabId>,
+    chat: Option<ChatActivationScope>,
+    details: Option<String>,
+}
+
+impl ProviderFailureDetails {
+    pub(super) fn new(request: usize, tab: Option<DocumentTabId>, chat: Option<ChatActivationScope>) -> Self {
+        Self { request, tab, chat, details: None }
+    }
+
+    fn is_current(&self, state: &WindowState) -> bool {
+        self.tab == state.active_document_tab() && WorkspaceSession::model_context(workspace_session_fixture())
+            .is_ok_and(|chat| chat.map(|chat| chat.activation_scope()) == self.chat)
     }
 }
 
 impl WindowState {
+    pub(super) fn provider_failure_notice(&self, error: ModelFailure, receipt: Option<(usize, &str)>) -> String {
+        let Some((id, fingerprint)) = receipt else { return error.to_string() };
+        if error == ModelFailure::Cancelled { return error.to_string(); }
+        let mut slot = self.provider_failure.borrow_mut();
+        let Some(failure) = slot.as_mut().filter(|failure| failure.request == id) else {
+            return error.to_string();
+        };
+        if !failure.is_current(self) {
+            slot.take();
+            return "요청을 보낸 문서나 업무가 바뀌어 오류 상세를 표시하지 않았습니다.".into();
+        }
+        failure.details = Some(format!("{error}\r\n요청 지문 (SHA-256) {fingerprint}"));
+        format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.")
+    }
+
+    pub(super) fn current_provider_failure(&self) -> Option<String> {
+        self.provider_failure.borrow().as_ref()
+            .filter(|failure| failure.is_current(self)).and_then(|failure| failure.details.clone())
+    }
+
+    pub(super) fn show_provider_failure(&self, hwnd: HWND) {
+        let Some(details) = self.current_provider_failure() else {
+            return self.set_notice(hwnd, "현재 문서와 업무에서 확인할 요청 오류 상세가 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let shown = crate::story_dialog::inspect_selected_text(hwnd, "요청 오류 상세 보기", "Ctrl+C로 오류 유형과 요청 지문 복사", &details);
+        self.end_file_prompt(hwnd);
+        if let Err(error) = shown { self.set_notice(hwnd, error.to_string()); }
+    }
+
     pub(super) fn check_candidate_dispatch_target(&self, id: Option<usize>) {
         self.model_session.check_candidate_dispatch(id, |tab, edit| {
             // Reentrant UI work can hold either borrow while an issued permit is pending.
@@ -29,7 +71,7 @@ impl WindowState {
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
         let Some(ModelCompletion { result, request_fingerprint, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
-        let fingerprint = request_fingerprint.as_deref();
+        let fingerprint = request_fingerprint.as_deref().map(|value| (id, value));
         let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             self.candidate_activity.take();
@@ -431,7 +473,7 @@ impl WindowState {
                 }]),
                 None => self.present_response_with_source(hwnd, &result.selection, &result.text, recording, source.as_ref()),
             },
-            Ok(Err(error)) => self.set_notice(hwnd, provider_failure_notice(error, fingerprint)),
+            Ok(Err(error)) => self.set_notice(hwnd, self.provider_failure_notice(error, fingerprint)),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         if reading {

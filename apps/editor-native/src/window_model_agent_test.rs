@@ -66,6 +66,8 @@ mod window_agent_error_test;
 #[path = "window_prompt_keys_test.rs"]
 mod window_prompt_keys_test;
 #[cfg(feature = "model-loopback-tests")]
+pub(super) use window_prompt_keys_test::verify_private_failure_copy;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_delete_test.rs"]
 mod window_agent_delete_test;
 #[path = "window_agent_receipt_test.rs"]

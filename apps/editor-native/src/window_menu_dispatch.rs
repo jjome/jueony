@@ -55,12 +55,12 @@ impl WindowState {
         let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
             (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
         }) else { return true };
-        if object_view && !independent_section_selection_menu(command) {
+        if object_view && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
             return true;
         }
         if section_view && !matches!(command,
             MenuCommand::Copy | MenuCommand::SelectAllBody | MenuCommand::ManageCommonSnippets
-                | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets)
+                | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets | MenuCommand::ModelShowRequestFailure)
         {
             if !independent_section_selection_menu(command) {
                 return true;
@@ -350,6 +350,7 @@ impl WindowState {
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::ModelShowRequestFailure => self.show_provider_failure(hwnd),
             MenuCommand::DeleteOpenAiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::OpenAiResponses),
             MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
             MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),

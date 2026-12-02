@@ -435,6 +435,7 @@ pub(crate) enum MenuCommand {
     ToggleFormatToolbar = 2183,
     CustomizeToolbars = 2184,
     InsertMultiColumnBreak = 2185,
+    ModelShowRequestFailure = 2186,
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
@@ -768,6 +769,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),
+        (MenuCommand::ModelShowRequestFailure, w!("요청 오류 상세 보기(&D)…")),
         (MenuCommand::ModelOpenAi, w!("OpenAI 요청")),
         (MenuCommand::ModelClaude, w!("Claude 요청")),
         (MenuCommand::ModelGemini, w!("Gemini 요청")),

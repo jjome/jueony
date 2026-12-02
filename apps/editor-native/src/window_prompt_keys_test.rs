@@ -1,9 +1,11 @@
 use super::*;
+use crate::clipboard::{TextClipboard, WindowsClipboard};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_RETURN},
-    WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYUP},
+    WindowsAndMessaging::{ES_READONLY, GetWindowLongPtrW, GWL_STYLE, GetWindowTextLengthW, GetWindowTextW, SetWindowPos,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYUP},
 };
 
 const PROMPT: i32 = 102;
@@ -18,8 +20,17 @@ struct Driver {
     deadline: Instant,
 }
 
+struct InspectedFailure {
+    shown: String,
+    selection: (u32, u32),
+    clipboard: Option<(String, String)>,
+}
+
 thread_local! {
     static DRIVER: Cell<Option<Driver>> = const { Cell::new(None) };
+    static INSPECTED_FAILURE: Cell<Option<InspectedFailure>> = const { Cell::new(None) };
+    static COPY_ON_PRIVATE_STATION: Cell<bool> = const { Cell::new(false) };
+    static DETAIL_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 #[test]
@@ -66,11 +77,74 @@ fn native_model_prompt_enter_reviews_multiline_before_transfer() {
             std::thread::sleep(Duration::from_millis(10));
         };
         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
-        let expected = format!("{} 요청 지문 (SHA-256) {:x}", ModelFailure::HttpStatus(503), Sha256::digest(b"synthetic-only"));
-        assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
+        let error = ModelFailure::HttpStatus(503);
+        let expected = format!("{error}\r\n요청 지문 (SHA-256) {:x}", Sha256::digest(b"synthetic-only"));
+        assert_eq!(state.preview.borrow().notice(), Some(format!("{error} AI 메뉴에서 요청 오류 상세 보기를 여세요.").as_str()));
         assert!(!state.model_session.has_request());
+        assert!(owned_popup(owner).is_none());
+        unsafe { SetWindowPos(owner, None, 0, 0, 320, 250, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
+        let open = || menu(owner, MenuCommand::ModelShowRequestFailure);
+        let observed = inspect_details(owner, open).expect("focused read-only error details");
+        assert_eq!(observed.shown, expected);
+        assert_eq!(observed.selection, (0, expected.encode_utf16().count() as u32));
+        assert!(observed.clipboard.is_none());
+
+        let mut other = WorkspaceStore::open(scratch.path()).unwrap();
+        other.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무".into() }).unwrap();
+        assert!(inspect_details(owner, open).is_none(), "old provider error opened in another workspace");
+        assert_eq!(state.preview.borrow().notice(), Some("현재 문서와 업무에서 확인할 요청 오류 상세가 없습니다."));
         FIXTURE.take();
     });
+}
+
+// Called only by the existing optional private-station clipboard roundtrip after its station check.
+pub(in crate::window) fn verify_private_failure_copy(owner: HWND) {
+    let expected = format!("{}\r\n요청 지문 (SHA-256) {:x}", ModelFailure::HttpStatus(503), Sha256::digest(b"synthetic-only"));
+    WindowsClipboard(owner).write("unchanged before Ctrl+C").unwrap();
+    COPY_ON_PRIVATE_STATION.set(true);
+    let inspected = inspect_details(owner, || {
+        crate::story_dialog::inspect_selected_text(owner, "요청 오류 상세 보기", "Ctrl+C", &expected).unwrap();
+    });
+    COPY_ON_PRIVATE_STATION.set(false);
+    let (before, after) = inspected.expect("read-only error field").clipboard.expect("private clipboard copy");
+    assert_eq!(before, "unchanged before Ctrl+C");
+    assert_eq!(after, expected);
+}
+
+fn inspect_details(owner: HWND, open: impl FnOnce()) -> Option<InspectedFailure> {
+    INSPECTED_FAILURE.take();
+    DETAIL_DEADLINE.set(Some(Instant::now() + Duration::from_secs(5)));
+    let timer = unsafe { SetTimer(Some(owner), 137, 25, Some(copy_details)) };
+    assert_ne!(timer, 0);
+    open();
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    INSPECTED_FAILURE.take()
+}
+
+unsafe extern "system" fn copy_details(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(dialog) = owned_popup(owner) else { return };
+    let edit = unsafe { GetDlgItem(Some(dialog), crate::story_dialog::EDIT.into()) }.ok();
+    if let Some(edit) = edit.filter(|&edit| unsafe { GetFocus() == edit
+        && GetWindowLongPtrW(edit, GWL_STYLE) & ES_READONLY as isize != 0 })
+    {
+        let (mut start, mut end) = (0u32, 0u32);
+        unsafe { SendMessageW(edit, windows::Win32::UI::Controls::EM_GETSEL,
+            Some(WPARAM((&mut start as *mut u32) as usize)), Some(LPARAM((&mut end as *mut u32) as isize))); }
+        let clipboard = COPY_ON_PRIVATE_STATION.get().then(|| {
+            let mut clipboard = WindowsClipboard(owner);
+            let before = clipboard.read().ok().flatten().unwrap_or_default();
+            // The standard EDIT receives the translated Ctrl+C character on its focused selection.
+            unsafe { SendMessageW(edit, WM_CHAR, Some(WPARAM(3)), Some(LPARAM(1))); }
+            (before, clipboard.read().ok().flatten().unwrap_or_default())
+        });
+        INSPECTED_FAILURE.set(Some(InspectedFailure { shown: text(edit), selection: (start, end), clipboard }));
+    } else if DETAIL_DEADLINE.get().is_some_and(|deadline| Instant::now() < deadline) {
+        return;
+    }
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_CLOSE, None, None);
+    }
 }
 
 fn drive(owner: HWND, approve: bool) {

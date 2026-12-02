@@ -20,6 +20,8 @@
 
 | 사용자 동작 | 완료 상태 | 종료 조건 |
 | --- | --- | --- |
+| 다른 창으로 이동한 뒤 지연된 모달 활성화 처리 | Windows 로컬 확인 | 다른 창의 포커스를 유지하고, 소유 창에서 새로 요청하면 원래 모달이 활성화된다. [33차 모달·화면 배치·실모델 검증](evidence/native-rust/integration-round33-20261203.md) |
+| 열린 모달의 작업 영역 축소와 복원 | Windows 로컬 확인 | 작업 영역 안에서 포커스 버튼으로 이동할 수 있고 넓어지면 원래 크기로 복원된다. [33차 모달·화면 배치·실모델 검증](evidence/native-rust/integration-round33-20261203.md) |
 | 외부에서 복사한 HTML의 굵기 유지 | 확인 완료 · HWP·HWPX | 다른 프로세스에서 붙여넣기 → 사본 재열기 → 글자별 굵기 확인 → 한 번 되돌려 원문 복원. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#외부-html-붙여넣기) |
 | 마지막 본문 검색을 같은 방향 또는 반대 방향으로 반복 | 확인 완료 · Windows | 찾기·바꾸기 연속키, 방향 전환 뒤 같은 방향 반복, 검색 창 포커스와 문서 유지. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#nr-10-찾기와-본문-편집) |
 | 로컬 AI 응답 검토 후 업무 채팅에 저장 | 확인 완료 · 합성 루프백 | 읽기 전용 원본 확인과 요청 탭 복귀, 응답 검토, 별도 저장 승인 또는 취소. [Windows 검증](evidence/native-rust/nr-10-workspace-chat-20261130.md#로컬-ai-응답과-채팅-저장) |

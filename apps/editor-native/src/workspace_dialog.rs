@@ -1474,7 +1474,7 @@ mod tests {
         use windows::Win32::{
             Foundation::{POINT, RECT}, Graphics::Gdi::ClientToScreen,
             UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, GW_OWNER, MapDialogRect, MoveWindow, SPI_SETWORKAREA,
+                GetClientRect, GetWindowRect, GWL_STYLE, GW_OWNER, MapDialogRect, MoveWindow, SPI_SETWORKAREA, WS_HSCROLL,
                 WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVING, WM_NEXTDLGCTL, WM_SETTINGCHANGE, WM_SIZING, WM_TIMER,
                 WMSZ_BOTTOMRIGHT, WMSZ_RIGHT,
             }},
@@ -1548,24 +1548,48 @@ mod tests {
                 return Err("moving the constrained dialog lost its original size or content origin".into());
             }
             let (width, height) = size(initial);
-            TEST_WORK_AREA.set(Some(RECT { bottom: area.bottom, ..large }));
+            let mut client = RECT::default();
+            unsafe { GetClientRect(dialog, &mut client) }.map_err(|error| error.to_string())?;
+            let mut minimum = MINMAXINFO::default();
+            unsafe { SendMessageW(dialog, WM_GETMINMAXINFO, None, Some(LPARAM((&mut minimum as *mut MINMAXINFO) as isize))); }
+            let minimum_client_width = minimum.ptMinTrackSize.x - (width - client.right);
+            let height_limit = size(clipped).1.min(minimum.ptMinTrackSize.y - 1).min(height - 1);
+            if minimum_client_width <= 0 || height_limit <= 0 {
+                return Err(format!("invalid workspace minimum: frame={initial:?}, client={client:?}, min={:?}, clipped={clipped:?}",
+                    minimum.ptMinTrackSize));
+            }
+            let short_area = RECT { bottom: large.top + height_limit, ..large };
+            TEST_WORK_AREA.set(Some(short_area));
             display();
             timer();
             let short = rect(dialog)?;
-            if size(short).0 != width || size(short).1 >= height { return Err("height-only constraint was not applied".into()); }
-            user_drag(Some(WMSZ_RIGHT), RECT { right: short.right + 24, ..short })?;
+            let mut short_client = RECT::default();
+            unsafe { GetClientRect(dialog, &mut short_client) }.map_err(|error| error.to_string())?;
+            let style = unsafe { GetWindowLongPtrW(dialog, GWL_STYLE) } as u32;
+            // The vertical bar needs non-client space. When there is room the outer frame grows
+            // just enough to preserve the dialog's minimum client width.
+            let fitted_width = width.max(minimum_client_width + size(short).0 - short_client.right);
+            if !contains(short_area, short) || size(short) != (fitted_width, height_limit)
+                || style & (WS_HSCROLL | WS_VSCROLL).0 != WS_VSCROLL.0 {
+                return Err(format!("height-only fit: initial={initial:?}, minimum={:?}, area={short_area:?}, frame={short:?}, client={short_client:?}, expected={}x{height_limit}, style={style:#x}",
+                    minimum.ptMinTrackSize, fitted_width));
+            }
+            let wider = RECT { right: short.right + 24, ..short };
+            user_drag(Some(WMSZ_RIGHT), wider)?;
             TEST_WORK_AREA.set(Some(large));
             display();
             timer();
             let restored = rect(dialog)?;
-            if size(restored) != (width + 24, height) {
-                return Err("resizing only the width discarded the unconstrained height".into());
+            if size(restored) != (size(wider).0, height) || !contains(large, restored) {
+                return Err(format!("width-only resize: initial={initial:?}, proposed={wider:?}, area={large:?}, restored={restored:?}"));
             }
-            user_drag(Some(WMSZ_BOTTOMRIGHT), RECT { right: restored.right + 12, bottom: restored.bottom + 20, ..restored })?;
+            let corner = RECT { right: restored.right + 12, bottom: restored.bottom + 20, ..restored };
+            user_drag(Some(WMSZ_BOTTOMRIGHT), corner)?;
             display();
             timer();
-            if size(rect(dialog)?) != (width + 36, height + 20) {
-                return Err("the later display notification discarded the manual resize".into());
+            let actual = rect(dialog)?;
+            if size(actual) != size(corner) || !contains(large, actual) {
+                return Err(format!("corner resize after display change: proposed={corner:?}, area={large:?}, actual={actual:?}"));
             }
             Ok(())
         })();

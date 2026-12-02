@@ -141,6 +141,7 @@ $fragmentCount = 0
 $payloadServiceHosts = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $scannedFiles = 0
 $scannedBytes = 0L
+$unknownEvidence = [Collections.Generic.List[Collections.IDictionary]]::new()
 $skippedClassificationCopies = [Collections.Generic.List[string]]::new()
 
 function Add-HostObservation([string]$Name, [string]$Class, [string]$Relative, [string]$Kind, [string]$Sample, [string]$Hint) {
@@ -162,7 +163,8 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-
     if ($file.Length -gt 512MB) { throw "Kit file exceeds the endpoint scan limit: $($file.FullName)" }
     $relative = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')
     $bytes = [IO.File]::ReadAllBytes($file.FullName)
-    if ((Get-BytesSha256 $bytes) -ceq $classificationSha) {
+    $fileSha = Get-BytesSha256 $bytes
+    if ($fileSha -ceq $classificationSha) {
         # The rule data names every host by design and is identified by its exact bytes.
         $skippedClassificationCopies.Add($relative)
         continue
@@ -179,11 +181,32 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-
         $odd = ($bytes.Length - 1) - (($bytes.Length - 1) % 2)
         $views.Add([Text.Encoding]::Unicode.GetString($bytes, 1, $odd))
     }
-    foreach ($view in $views) {
+    $unknownInFile = [ordered]@{}
+    for ($viewIndex = 0; $viewIndex -lt $views.Count; $viewIndex++) {
+        $view = $views[$viewIndex]
         foreach ($pattern in $urlPattern, $encodedPattern) {
             foreach ($match in $pattern.Matches($view)) {
                 $candidate = $match.Groups['host'].Value
                 $resolved = Resolve-HostClass $candidate
+                if ($resolved.class -ceq 'unknown' -and ($ReportPath -or $InventoryOnly)) {
+                    $hostName = $resolved.hosts[0]
+                    if (!$unknownInFile.Contains($hostName)) {
+                        $row = [ordered]@{ file=$relative; sha256=$fileSha; host=$hostName; count=0
+                            locations=[Collections.Generic.List[Collections.IDictionary]]::new() }
+                        $unknownInFile[$hostName] = $row
+                        $unknownEvidence.Add($row)
+                    }
+                    $row = $unknownInFile[$hostName]
+                    $row.count++
+                    if ($row.locations.Count -lt 32) {
+                        $group = $match.Groups['host']
+                        # The UTF-16 views begin at byte 0 and 1 respectively. Regex offsets count code units.
+                        $width = if ($viewIndex -eq 0) { 1 } else { 2 }
+                        $start = if ($viewIndex -eq 2) { 1 } else { 0 }
+                        $row.locations.Add([ordered]@{ byteOffset=$start + $width * $group.Index; byteLength=$width * $group.Length
+                            encoding=if ($width -eq 1) { 'ascii' } else { 'utf16le' }; percentEncodedScheme=($pattern -eq $encodedPattern) })
+                    }
+                }
                 $sample = $match.Value
                 if ($sample.Length -gt 120) { $sample = $sample.Substring(0, 120) }
                 if ($resolved.class -ceq 'fragment') {
@@ -333,6 +356,7 @@ $report = [ordered]@{
     Endpoints = @($endpointReport)
     DeclaredServiceUrls = @($declaredServiceUrls)
     Policy = $policyReport
+    UnknownHostEvidence = @($unknownEvidence)
     NonHostSchemeFragmentCount = $fragmentCount
     NonHostSchemeFragmentSamples = @($fragments)
     Failures = @($failures)

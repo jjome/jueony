@@ -10,6 +10,7 @@ param(
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionDeclarationSha256,
     [string]$InstitutionPolicyPath,
     [switch]$IncludeInstitutionTools,
+    [string]$EndpointReportPath,
     [string[]]$AcknowledgedEndpointId = @()
 )
 
@@ -17,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([bool]$InstitutionDeclaration -ne [bool]$ExpectedInstitutionDeclarationSha256) {
     throw 'Specify both the institution declaration and its trusted SHA-256.'
+}
+if ($EndpointReportPath -and !$IncludeInstitutionTools) {
+    throw 'An endpoint report requires the institution tools audit.'
 }
 if ($IncludeInstitutionTools -and !$InstitutionDeclaration) {
     throw 'Bundled institution tools require a trusted institution declaration.'
@@ -129,7 +133,7 @@ try {
         # Fail closed before publishing: unknown hosts and undeclared endpoints stop the kit.
         $endpointAudit = & (Join-Path $PSScriptRoot 'Test-NativeEditorOfflineEndpoints.ps1') -KitDirectory $stage `
             -Declaration $InstitutionDeclaration -ExpectedDeclarationSha256 $ExpectedInstitutionDeclarationSha256 `
-            -AcknowledgedEndpointId $AcknowledgedEndpointId
+            -AcknowledgedEndpointId $AcknowledgedEndpointId -ReportPath $EndpointReportPath
     }
     [IO.Directory]::Move($stage, $output)
 } finally {

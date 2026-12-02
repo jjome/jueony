@@ -79,7 +79,7 @@ function New-Policy([string]$Name, [object[]]$Rules) {
 }
 
 function New-Kit($Package, [string]$Name, [string]$Policy, [string[]]$ServiceUrl = @(), [string[]]$ReferenceUrl = @(),
-    [string[]]$Acknowledged = @(), [switch]$WithoutTools) {
+    [string[]]$Acknowledged = @(), [switch]$WithoutTools, [string]$EndpointReportPath) {
     $declaration = Join-Path $scratch "$Name.declaration.json"
     $declareOptions = @{
         PackageDirectory = $Package.Directory; ExpectedManifestSha256 = $Package.ManifestSha256
@@ -94,6 +94,7 @@ function New-Kit($Package, [string]$Name, [string]$Policy, [string[]]$ServiceUrl
         $declareOptions.IncludeInstitutionTools = $true
         $kitOptions.IncludeInstitutionTools = $true
         $kitOptions.AcknowledgedEndpointId = $Acknowledged
+        if ($EndpointReportPath) { $kitOptions.EndpointReportPath = $EndpointReportPath }
     }
     $declared = & $declare @declareOptions
     $kitOptions.ExpectedInstitutionDeclarationSha256 = $declared.Sha256
@@ -242,8 +243,24 @@ Assert-KitRejected { New-Kit $model 'e-bad-model' (New-Policy 'e-bad-model' @($b
     'is not an endpoint of this product' 'e-bad-model'
 
 # F. An unclassified host fails closed.
-$unknown = New-SyntheticPackage 'unknown' "https://telemetry.unknown-vendor.example/collect"
-Assert-KitRejected { New-Kit $unknown 'f-unknown' (New-Policy 'f-unknown' @()) } 'Unclassified host: telemetry.unknown-vendor.example' 'f-unknown'
+$unknownHost = 'telemetry.unknown-vendor.example'
+$wideUrl = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes("https%3A%2F%2F$unknownHost/other"))
+$unknown = New-SyntheticPackage 'unknown' ("https://$unknownHost/collect" + [char]0 + $wideUrl)
+$rejection = Join-Path $scratch 'rejected-endpoints.json'
+Assert-KitRejected { New-Kit $unknown 'f-unknown' (New-Policy 'f-unknown' @()) -EndpointReportPath $rejection } 'Unclassified host: telemetry.unknown-vendor.example' 'f-unknown'
+$report = Get-Content -LiteralPath $rejection -Raw | ConvertFrom-Json
+$rows = @($report.UnknownHostEvidence | Where-Object { $_.file -ceq 'package/jueony-editor-native.exe' -and $_.host -ceq $unknownHost })
+$binary = Join-Path $unknown.Directory 'jueony-editor-native.exe'
+if ($report.Status -cne 'OfflineEndpointsRejected' -or $rows.Count -ne 1 -or $rows[0].count -ne 2 -or
+    $rows[0].locations.Count -ne 2 -or $rows[0].sha256 -cne (Get-Sha256 $binary)) { throw 'Incomplete rejected kit evidence.' }
+$bytes = [IO.File]::ReadAllBytes($binary)
+foreach ($location in $rows[0].locations) {
+    $wide = $location.encoding -ceq 'utf16le'
+    $encoding = if ($wide) { [Text.Encoding]::Unicode } else { [Text.Encoding]::ASCII }
+    if ($location.percentEncodedScheme -ne $wide -or $encoding.GetString($bytes,$location.byteOffset,$location.byteLength) -cne $unknownHost) {
+        throw 'The reported location does not identify the rejected host in the original bytes.'
+    }
+}
 
 # G. Reference and loopback names pass and are reported by class.
 $reference = New-SyntheticPackage 'reference' "http://www.w3.org/2000/svg`0http://127.0.0.1:8080/v1/chat/completions`0https://Content-Type"

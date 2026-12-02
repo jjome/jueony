@@ -6,18 +6,18 @@
 
 **남은 구현 10개** · 부분 구현 5 · 착수 전 5
 
-검증 232/246 · 부분 9 · Agent 115/121 · 부분 1
+검증 233/246 · 부분 8 · Agent 115/121 · 부분 1
 
-**다음 착수 가능** [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) · [NR-20](native-rust-work/nr-20.md)
+**다음 착수 가능** [NR-16](native-rust-work/nr-16.md) · [NR-20](native-rust-work/nr-20.md)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#1단계--새-문서-작성에서-출력까지) | 9 | 9/9 | 9/9 | — |
-| [2단계 · 본문·표·문서 수명 확장](#2단계--본문표문서-수명-확장) | 10 | 10/10 | 8/10 · 부분 2 | — |
+| [2단계 · 본문·표·문서 수명 확장](#2단계--본문표문서-수명-확장) | 10 | 10/10 | 9/10 · 부분 1 | — |
 | [3단계 · 업무·AI와 배포](#3단계--업무ai와-배포) | 7 | 1/7 · 부분 6 | 1/7 · 부분 6 | 1/6 · 부분 3 |
-| **전체 작업** | 26 | 20/26 · 부분 6 | 18/26 · 부분 8 | 1/6 · 부분 3 |
+| **전체 작업** | 26 | 20/26 · 부분 6 | 19/26 · 부분 7 | 1/6 · 부분 3 |
 
 ## 기능별 요약
 
@@ -33,7 +33,7 @@
 | [표·셀·크기·계산](#표셀크기계산) | 24 | 43/43 | 43/43 | 35/35 | — |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 23/23 | 17/17 | — |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 9/9 | 8/8 | — |
-| [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](native-rust-work/nr-15.md) |
+| [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 1/1 | — | — |
 | [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 11/11 | 8/11 · 부분 3 | 1/1 | [NR-16](native-rust-work/nr-16.md) |
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 21/21 | 21/21 | 1/1 | — |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
@@ -67,7 +67,7 @@
 | [NR-12](native-rust-work/nr-12.md) 표 병합·분할·계산·쪽 나눔 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 세부 구현 36/41. 반복 제목 행 · 병합 표 열 삽입·역삭제 · 파일 교체 시 크기·여백 보호 · 날짜 채우기 · 기존 HWPX 수식 편집 검증. 한글의 표 쪽 경계·간격·계산 비교는 남음. |
 | [NR-13](native-rust-work/nr-13.md) 구역·다단·용지·바탕쪽 | [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | — |
 | [NR-14](native-rust-work/nr-14.md) 머리말·각주·책갈피·필드·메모 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | — |
-| [NR-15](native-rust-work/nr-15.md) 그림·도형·글상자·개체 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ◐ 부분 | — | — |
+| [NR-15](native-rust-work/nr-15.md) 그림·도형·글상자·개체 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | G022 Windows 3/3 · 본문 수식 속성·PNG 크기, 내부 개체 사본 양형식 재열기 · 한글 2024 대조 후속 |
 | [NR-16](native-rust-work/nr-16.md) 메뉴·문서 탭·단축키·접근성 | [NR-02](native-rust-work/nr-02.md) · [NR-04](native-rust-work/nr-04.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ◐ 부분 | — | — |
 | [NR-17](native-rust-work/nr-17.md) 파일 권한·원본 보호·복구 | [NR-06](native-rust-work/nr-06.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | — |
 | [NR-18](native-rust-work/nr-18.md) 업무·채팅·폴더와 설정 복원 | [NR-16](native-rust-work/nr-16.md) · [NR-17](native-rust-work/nr-17.md) | ☑ 완료 | ☑ 완료 | — | — |
@@ -349,7 +349,7 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G022](<features/11-objects.md#g022>) 선택 개체 속성 키 경로 | [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) | ☑ 완료 | ◐ 부분 | — | [지원 그림·도형·글상자·수식의 기본 속성](evidence/native-rust/nr-15-g022-win32-equation-properties.md) |
+| [G022](<features/11-objects.md#g022>) 선택 개체 속성 키 경로 | [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) | ☑ 완료 | ☑ 완료 | — | [지원 그림·도형·글상자·수식의 기본 속성](evidence/native-rust/nr-15-g022-win32-equation-properties.md) · [28차 Windows 개체 속성·사본 재열기](evidence/native-rust/integration-round28-20261203.md) |
 
 ### 화면·메뉴·작업 창·단축키
 

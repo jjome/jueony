@@ -250,7 +250,7 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
     use super::window_tabs_test::edit_menu_enabled;
 
-    super::window_tabs_test::on_worker_desktop("N019EndnoteMenu", || {
+    super::window_tabs_test::on_current_worker_desktop(|| {
         let scratch = tempfile::tempdir().unwrap();
         let work_root = scratch.path().join("work");
         std::fs::create_dir(&work_root).unwrap();

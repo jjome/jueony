@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn nr24_copy_saved_document_to_folder_preserves_dirty_source() {
-        window_tabs_test::on_worker_desktop("nr24_copy_saved_document_to_folder", || {
+        window_tabs_test::on_current_worker_desktop(|| {
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn nr24_move_work_tree_picker_preserves_dirty_document_and_selects_moved_row() {
-        window_tabs_test::on_worker_desktop("nr24_move_work_tree_picker", || {
+        window_tabs_test::on_current_worker_desktop(|| {
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn nr24_rename_work_tree_dialog_owns_selection_and_preserves_open_tabs() {
-        window_tabs_test::on_worker_desktop("nr24_rename_work_tree_dialog", || {
+        window_tabs_test::on_current_worker_desktop(|| {
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();

@@ -3971,19 +3971,26 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
+pub(in crate::window) fn on_current_worker_desktop(exercise: fn()) {
+    run_caption_desktop(None, exercise, false);
+}
+
 pub(in crate::window) fn on_caption_desktop(test: &'static str, exercise: fn()) {
-    run_caption_desktop(test, exercise, false);
+    run_caption_desktop(Some(test), exercise, false);
 }
 
 pub(in crate::window) fn on_ignored_caption_desktop(test: &'static str, exercise: fn()) {
-    run_caption_desktop(test, exercise, true);
+    run_caption_desktop(Some(test), exercise, true);
 }
 
-// Most callers run inside the named libtest thread. A wrapper can also request a separate probe.
-fn desktop_test_name(binary: &std::path::Path, requested: &str) -> String {
-    let matches = |name: &str| name == requested || name.rsplit("::").next() == Some(requested);
+// A current-test request must match the full libtest thread name in the inventory.
+// An explicit probe may also be addressed by its unique leaf.
+fn desktop_test_name(binary: &std::path::Path, probe: Option<&str>) -> String {
     let thread = std::thread::current();
-    if let Some(name) = thread.name().filter(|name| matches(name)) {
+    let requested = probe.or_else(|| thread.name()).expect("current desktop test needs a named libtest thread");
+    let matches = |name: &str| name == requested
+        || (probe.is_some() && name.rsplit("::").next() == Some(requested));
+    if let Some(name) = thread.name().filter(|name| probe.is_some() && matches(name)) {
         return name.to_owned();
     }
 
@@ -4000,7 +4007,7 @@ fn desktop_test_name(binary: &std::path::Path, requested: &str) -> String {
     name.to_owned()
 }
 
-fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
+fn run_caption_desktop(test: Option<&'static str>, exercise: fn(), ignored: bool) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
         let binary = std::env::current_exe().unwrap();
         let name = desktop_test_name(&binary, test);

@@ -7407,6 +7407,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();
         self.cell_focus = None;
+        // An equation, picture, text box or rectangle selected in the document shown before
+        // belongs to that document. `selected_equation` and its kin already ignore it because
+        // its version is gone, but paste eligibility reads the raw focus and would refuse.
+        self.clear_pointer_object_focus();
         self.page = Some(page);
         self.cancel_pending_input();
     }

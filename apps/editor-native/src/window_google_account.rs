@@ -19,7 +19,7 @@ use jueony_editor_native::{
             GoogleDesktopRegistration, REGISTRATION_PATH_VARIABLE, revoke_account,
         },
         model_credentials::google_account_store::{
-            GoogleAccountRecord, GoogleRegistrationSlot, SlotFingerprint,
+            GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint,
         },
     },
     workspaces::WorkspaceId,
@@ -55,7 +55,31 @@ struct OwnerScope {
 
 enum LinkWork {
     Connect(JoinHandle<Result<GoogleAccountRecord, GoogleAccountError>>),
-    Disconnect(JoinHandle<Result<(), GoogleAccountError>>),
+    Disconnect(JoinHandle<Result<DisconnectOutcome, GoogleAccountError>>),
+}
+
+enum DisconnectOutcome {
+    Removed,
+    RevocationUnconfirmed(GoogleAccountError),
+}
+
+fn revoke_reviewed_connection(
+    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, cancellation: &Cancellation,
+) -> Result<DisconnectOutcome, GoogleAccountError> {
+    let store = GoogleAccountStore::open(directory)?;
+    // Other writers fail immediately. Only this worker holds the slot during the bounded request.
+    let lease = store.lock_if_unchanged(slot, seen)?.ok_or(GoogleAccountError::Changed)?;
+    let record = lease.read()?.ok_or(GoogleAccountError::Changed)?;
+    if cancellation.is_cancelled() { return Err(GoogleAccountError::Cancelled); }
+    if institution_policy_configured() { return Err(GoogleAccountError::PolicyBlocked); }
+    if GoogleDesktopRegistration::configured()?.map(|registration| registration.slot()) != Some(slot) {
+        return Err(GoogleAccountError::Changed);
+    }
+    match revoke_account(&record, cancellation) {
+        Ok(()) if lease.delete()? => Ok(DisconnectOutcome::Removed),
+        Ok(()) => Err(GoogleAccountError::Changed),
+        Err(error) => Ok(DisconnectOutcome::RevocationUnconfirmed(error)),
+    }
 }
 
 impl LinkWork {
@@ -112,7 +136,8 @@ fn connection_review(registration: &GoogleDesktopRegistration) -> String {
          등록 앱: {}\n할당량 프로젝트: {}\n요청 권한: {GOOGLE_ACCOUNT_SCOPE}\n\n\
          연결 주소\n{}\n\n\
          계정 비밀번호는 브라우저에만 입력합니다. 받은 토큰은 현재 Windows 계정으로 암호화해 \
-         이 PC에만 저장합니다. 3분 안에 브라우저에서 승인하지 않으면 취소됩니다.",
+         이 PC에만 저장합니다. 3분 안에 브라우저에서 승인하지 않으면 취소됩니다.\n\n\
+         브라우저 승인 뒤 편집기에서 취소하면 기존 연결을 유지합니다. Google에서 이미 허용한 권한은 Google 계정에서 관리할 수 있습니다.",
         registration.client_id(), registration.project(), CONNECTION_DESTINATIONS.join("\n"),
     )
 }
@@ -158,12 +183,6 @@ fn launch_default_browser(owner: HWND, url: &str) -> bool {
     };
     // ShellExecute reports success with a value above 32.
     launched > 32
-}
-
-/// A grant that will not be saved should not stay valid at Google either.
-fn withdraw_unsaved(record: GoogleAccountRecord) {
-    let _ = thread::Builder::new().name("jueony-google-account-withdraw".into())
-        .spawn(move || revoke_account(&record, &Cancellation::default()));
 }
 
 impl WindowState {
@@ -287,6 +306,21 @@ impl WindowState {
         self.set_notice(hwnd, "브라우저에서 Google 계정 연결을 승인하세요. 같은 메뉴를 다시 선택하면 취소할 수 있습니다.");
     }
 
+    fn current_google_disconnect_review(
+        &self, hwnd: HWND, scope: &OwnerScope, directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
+    ) -> Result<(), GoogleAccountError> {
+        if self.google_account_scope(hwnd).as_ref() != Some(scope)
+            || GoogleDesktopRegistration::configured()?.map(|registration| registration.slot()) != Some(slot) {
+            return Err(GoogleAccountError::Changed);
+        }
+        let (current_directory, store) = crate::credential_session::open_google_account_store(false)
+            .map_err(|_| GoogleAccountError::Unavailable)?.ok_or(GoogleAccountError::Changed)?;
+        if current_directory != directory || store.fingerprint(slot)? != seen {
+            return Err(GoogleAccountError::Changed);
+        }
+        Ok(())
+    }
+
     pub(super) fn disconnect_google_account(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
@@ -319,8 +353,8 @@ impl WindowState {
         };
         // A record this Windows account cannot open, or a network closed by policy, leaves
         // only the local removal. Google keeps the grant until the user withdraws it there.
-        let record = store.read(slot).ok().flatten();
-        let local_only = record.is_none() || institution_policy_configured();
+        let policy = institution_policy_configured();
+        let local_only = policy || store.read(slot).ok().flatten().is_none();
         let question = if local_only {
             "Google에 철회를 요청할 수 없는 상태입니다. 이 PC에 저장된 Google 계정 연결만 삭제할까요?\n\n\
              Google 계정의 보안 설정에서 앱 접근 권한을 직접 철회할 수 있습니다."
@@ -339,13 +373,18 @@ impl WindowState {
         if self.google_account_busy() {
             return self.set_notice(hwnd, BUSY_NOTICE);
         }
-        let Some(record) = record.filter(|_| !local_only) else {
-            return self.finish_local_removal(hwnd, &directory, slot, seen);
-        };
+        if let Err(error) = self.current_google_disconnect_review(hwnd, &scope, &directory, slot, seen) {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        if institution_policy_configured() != policy {
+            return self.set_notice(hwnd, "확인하는 동안 기관 정책이 바뀌었습니다. 연결 해제 메뉴에서 다시 확인하세요.");
+        }
+        if local_only { return self.finish_local_removal(hwnd, &directory, slot, seen); }
         let cancellation = Cancellation::default();
         let signal = cancellation.clone();
+        let reviewed_directory = directory.clone();
         let worker = thread::Builder::new().name("jueony-google-account".into())
-            .spawn(move || revoke_account(&record, &signal));
+            .spawn(move || revoke_reviewed_connection(&reviewed_directory, slot, seen, &signal));
         let Ok(worker) = worker else {
             return self.set_notice(hwnd, "Google 계정 연결 해제 작업을 시작할 수 없습니다.");
         };
@@ -378,13 +417,16 @@ impl WindowState {
         }
         let _ = unsafe { KillTimer(Some(hwnd), LINK_TIMER) };
         let Some(link) = LINKS.with_borrow_mut(|links| links.remove(&link_key(hwnd))) else { return };
-        let PendingLink { work, slot, seen, directory, scope, .. } = link;
+        let PendingLink { work, slot, seen, directory, scope, cancellation } = link;
         match work {
             LinkWork::Connect(worker) => {
                 let outcome = worker.join().unwrap_or(Err(GoogleAccountError::Unavailable));
                 let message = match outcome {
-                    Ok(record) if self.google_account_scope(hwnd).as_ref() != Some(&scope) => {
-                        withdraw_unsaved(record);
+                    // An uncommitted record is zeroized on drop. Google revocation can also
+                    // invalidate existing grants for the same user and project on other clients.
+                    // Only the explicit Disconnect command should withdraw those grants.
+                    Ok(_) if cancellation.is_cancelled() => GoogleAccountError::Cancelled.to_string(),
+                    Ok(_) if self.google_account_scope(hwnd).as_ref() != Some(&scope) => {
                         "연결을 시작한 탭이나 업무가 바뀌어 Google 계정 연결을 저장하지 않았습니다. 다시 연결하세요.".to_owned()
                     }
                     Ok(record) => match crate::credential_session::save_google_connection(&directory, slot, seen, &record) {
@@ -392,14 +434,8 @@ impl WindowState {
                             "Google 계정을 Gemini에 연결했습니다. 만료되면 다음 요청 때 자동으로 갱신합니다.".to_owned()
                         }
                         Ok(true) => "Google 계정을 Gemini에 연결했습니다. 1시간 뒤에는 다시 연결해야 합니다.".to_owned(),
-                        Ok(false) => {
-                            withdraw_unsaved(record);
-                            GoogleAccountError::Changed.to_string()
-                        }
-                        Err(error) => {
-                            withdraw_unsaved(record);
-                            error.to_string()
-                        }
+                        Ok(false) => GoogleAccountError::Changed.to_string(),
+                        Err(error) => error.to_string(),
                     },
                     Err(error) => error.to_string(),
                 };
@@ -407,25 +443,31 @@ impl WindowState {
             }
             LinkWork::Disconnect(worker) => {
                 match worker.join().unwrap_or(Err(GoogleAccountError::Unavailable)) {
-                    Ok(()) => {
-                        let message = match crate::credential_session::remove_google_connection(&directory, slot, seen) {
-                            Ok(true) => "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.".to_owned(),
-                            Ok(false) => GoogleAccountError::Changed.to_string(),
-                            Err(error) => error.to_string(),
-                        };
-                        self.set_notice(hwnd, message);
+                    Ok(DisconnectOutcome::Removed) => {
+                        self.set_notice(hwnd, "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.");
                     }
-                    Err(GoogleAccountError::Cancelled) => {
-                        self.set_notice(hwnd, "Google 계정 연결 해제를 취소했습니다. 저장된 연결은 그대로입니다.");
+                    Ok(DisconnectOutcome::RevocationUnconfirmed(GoogleAccountError::Cancelled)) | Err(GoogleAccountError::Cancelled) => {
+                        self.set_notice(hwnd, "Google 계정 연결 해제를 취소했습니다. 이 PC의 연결 정보는 유지했습니다.");
                     }
-                    Err(error) => {
+                    Err(error) => self.set_notice(hwnd, error.to_string()),
+                    Ok(DisconnectOutcome::RevocationUnconfirmed(error)) => {
+                        if let Err(error) = self.current_google_disconnect_review(hwnd, &scope, &directory, slot, seen) {
+                            return self.set_notice(hwnd, error.to_string());
+                        }
                         let question = format!(
                             "Google의 철회 응답을 확인하지 못했습니다.\n{error}\n\n\
                              이 PC에 저장된 Google 계정 연결만 삭제할까요?\n\
                              Google 계정의 보안 설정에서 앱 접근 권한을 직접 철회할 수 있습니다.",
                         );
                         match self.ask_google_account(hwnd, &question, w!("Google 계정 연결 해제"), MB_ICONWARNING) {
-                            Some(true) => self.finish_local_removal(hwnd, &directory, slot, seen),
+                            Some(true) => {
+                                if self.tsf_is_composing() || has_pending_link(hwnd) { return; }
+                                if self.google_account_busy() { return self.set_notice(hwnd, BUSY_NOTICE); }
+                                match self.current_google_disconnect_review(hwnd, &scope, &directory, slot, seen) {
+                                    Ok(()) => self.finish_local_removal(hwnd, &directory, slot, seen),
+                                    Err(error) => self.set_notice(hwnd, error.to_string()),
+                                }
+                            }
                             _ => self.set_notice(hwnd, "Google 계정 연결을 유지했습니다."),
                         }
                     }

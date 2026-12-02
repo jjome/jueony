@@ -7,7 +7,7 @@ use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use jueony_editor_native::{
     model_runtime::{
         ProviderId,
-        google_account::{route_to_loopback_for_desktop_tests, unix_now},
+        google_account::{refresh_account, route_to_loopback_for_desktop_tests, unix_now},
         institutional_policy::POLICY_PATH_VARIABLE,
         model_credentials::{CredentialStore, google_account_store::GoogleAccountStore},
     },
@@ -56,6 +56,7 @@ thread_local! {
     static SHOWN: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static UNEXPECTED: Cell<bool> = const { Cell::new(false) };
+    static CHANGE_DURING_REVIEW: RefCell<Option<Box<dyn FnOnce() -> bool>>> = const { RefCell::new(None) };
 }
 
 /// Answers the next owned message boxes, in order, by title. The timer fires inside their modal loops.
@@ -85,6 +86,9 @@ unsafe extern "system" fn answer_dialog(owner: HWND, _: u32, timer: usize, _: u3
     if let Some(dialog) = owned_dialog(owner, Some(title)) {
         SHOWN.with_borrow_mut(|shown| shown.push((title.to_owned(), message_text(dialog))));
         SCRIPT.with_borrow_mut(VecDeque::pop_front);
+        if CHANGE_DURING_REVIEW.with_borrow_mut(Option::take).is_some_and(|change| !change()) {
+            UNEXPECTED.set(true);
+        }
         let command = if reply == Reply::Yes { IDYES } else { IDNO };
         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
     } else if DEADLINE.get().is_some_and(|deadline| Instant::now() >= deadline) {
@@ -175,11 +179,12 @@ impl OAuthStandIn {
             let (seen, revoke_status, stop) = (Arc::clone(&seen), Arc::clone(&revoke_status), Arc::clone(&stop));
             thread::spawn(move || {
                 let mut issued = 0;
+                let mut active = Vec::new();
                 while !stop.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, peer)) => {
                             assert!(peer.ip().is_loopback());
-                            serve(stream, &mut issued, &seen, &revoke_status);
+                            serve(stream, &mut issued, &mut active, &seen, &revoke_status);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(5));
@@ -218,7 +223,9 @@ impl Drop for OAuthStandIn {
     }
 }
 
-fn serve(mut stream: TcpStream, issued: &mut u32, seen: &Mutex<Vec<Seen>>, revoke_status: &AtomicU16) {
+fn serve(
+    mut stream: TcpStream, issued: &mut u32, active: &mut Vec<String>, seen: &Mutex<Vec<Seen>>, revoke_status: &AtomicU16,
+) {
     stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut incoming = BufReader::new(&stream);
@@ -244,18 +251,31 @@ fn serve(mut stream: TcpStream, issued: &mut u32, seen: &Mutex<Vec<Seen>>, revok
         let (name, value) = field.split_once('=').unwrap_or((field, ""));
         (decode(name), decode(value))
     }).collect();
-    seen.lock().unwrap().push(Seen { path: path.clone(), form });
+    let request = Seen { path: path.clone(), form };
     let (status, reply) = match path.as_str() {
+        "/token" if request.value("grant_type") == Some("refresh_token") => {
+            if active.iter().any(|token| Some(token.as_str()) == request.value("refresh_token")) {
+                ("200 OK", format!(r#"{{"access_token":"synthetic-refreshed-access","token_type":"Bearer","expires_in":3599,"scope":"{GOOGLE_ACCOUNT_SCOPE}"}}"#))
+            } else {
+                ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_owned())
+            }
+        }
         "/token" => {
             *issued += 1;
+            active.push(format!("synthetic-desktop-refresh-{issued}"));
             ("200 OK", format!(
                 r#"{{"access_token":"synthetic-desktop-access-{issued}","token_type":"Bearer","expires_in":3599,"scope":"{GOOGLE_ACCOUNT_SCOPE}","refresh_token":"synthetic-desktop-refresh-{issued}"}}"#
             ))
         }
-        "/revoke" if revoke_status.load(Ordering::Acquire) == 200 => ("200 OK", "{}".to_owned()),
+        "/revoke" if revoke_status.load(Ordering::Acquire) == 200 => {
+            // All grants here belong to one fixture user and project, as on a same-account relink.
+            active.clear();
+            ("200 OK", "{}".to_owned())
+        }
         "/revoke" => ("503 Service Unavailable", "{}".to_owned()),
         _ => ("404 Not Found", "{}".to_owned()),
     };
+    seen.lock().unwrap().push(request);
     write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
         reply.len()).unwrap();
     let _ = stream.shutdown(Shutdown::Write);
@@ -364,7 +384,8 @@ fn run() {
     }
     let oauth = OAuthStandIn::start();
     route_to_loopback_for_desktop_tests(Some((oauth.port, oauth.port)));
-    let slot = GoogleDesktopRegistration::configured().unwrap().unwrap().slot();
+    let registration = GoogleDesktopRegistration::configured().unwrap().unwrap();
+    let slot = registration.slot();
     let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
     let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
     workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N024 계정 연결" }).unwrap();
@@ -408,7 +429,7 @@ fn run() {
     assert_eq!(accounts.fingerprint(slot).unwrap(), None);
     assert!(oauth.requests().is_empty(), "cancel and denial reach no token route");
 
-    // 4. Another window connects first. The late result is not saved and is withdrawn.
+    // 4. Another window connects first. The late result cannot overwrite or revoke its grant.
     let url = approve_connection(state, hwnd);
     let other = GoogleAccountRecord::new(unix_now().unwrap(), 3600,
         Zeroizing::new("synthetic-other-window-access".to_owned()), None).unwrap();
@@ -419,9 +440,9 @@ fn run() {
     settle(state, hwnd);
     assert_eq!(notice(state), GoogleAccountError::Changed.to_string());
     assert_eq!(accounts.fingerprint(slot).unwrap(), newer);
-    let requests = oauth.wait_for(2);
+    let requests = oauth.requests();
+    assert_eq!(requests.len(), 1);
     assert_eq!((requests[0].path.as_str(), requests[0].value("code")), ("/token", Some("synthetic-code-4")));
-    assert_eq!((requests[1].path.as_str(), requests[1].value("token")), ("/revoke", Some("synthetic-desktop-refresh-1")));
     assert!(accounts.delete(slot).unwrap());
 
     // 5. A completed connection is stored under DPAPI and serves Gemini without a key.
@@ -430,7 +451,7 @@ fn run() {
     assert!(page.starts_with("HTTP/1.1 200 "));
     settle(state, hwnd);
     assert_eq!(notice(state), "Google 계정을 Gemini에 연결했습니다. 만료되면 다음 요청 때 자동으로 갱신합니다.");
-    let exchange = &oauth.wait_for(3)[2];
+    let exchange = &oauth.wait_for(2)[1];
     assert_eq!(exchange.path, "/token");
     assert_eq!(exchange.value("grant_type"), Some("authorization_code"));
     assert_eq!((exchange.value("client_id"), exchange.value("client_secret")), (Some(CLIENT), Some(SECRET)));
@@ -452,16 +473,36 @@ fn run() {
     assert!(load_saved_key(ProviderId::OpenAiResponses).unwrap().is_none());
     let connected = accounts.fingerprint(slot).unwrap();
 
-    // 6. A result that returns after the tab changed is not saved and is withdrawn.
+    // 6. Changing tabs abandons the new record without revoking the existing connection.
     let url = approve_connection(state, hwnd);
     assert!(state.create_document_tab(hwnd, None));
     let page = browser_returns(&url, &format!("state={}&code=synthetic-code-6", query_value(&url, "state")));
     assert!(page.starts_with("HTTP/1.1 200 "));
     settle(state, hwnd);
     assert_eq!(notice(state), "연결을 시작한 탭이나 업무가 바뀌어 Google 계정 연결을 저장하지 않았습니다. 다시 연결하세요.");
-    let requests = oauth.wait_for(5);
-    assert_eq!((requests[3].path.as_str(), requests[3].value("code")), ("/token", Some("synthetic-code-6")));
-    assert_eq!((requests[4].path.as_str(), requests[4].value("token")), ("/revoke", Some("synthetic-desktop-refresh-3")));
+    let requests = oauth.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!((requests[2].path.as_str(), requests[2].value("code")), ("/token", Some("synthetic-code-6")));
+    assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
+
+    // The token exchange can finish before the window's poll timer commits the result.
+    // Cancelling in that interval keeps the previous connection, including after restart.
+    let url = approve_connection(state, hwnd);
+    let page = browser_returns(&url, &format!("state={}&code=synthetic-late-cancel", query_value(&url, "state")));
+    assert!(page.starts_with("HTTP/1.1 200 "));
+    let deadline = Instant::now() + WAIT;
+    while !LINKS.with_borrow(|links| links[&link_key(hwnd)].work.is_finished()) {
+        assert!(Instant::now() < deadline, "the token exchange did not finish");
+        thread::sleep(Duration::from_millis(10));
+    }
+    answer(hwnd, &[(CONNECT, Reply::Yes)]);
+    state.connect_google_account(hwnd);
+    answered(hwnd);
+    settle(state, hwnd);
+    assert_eq!(notice(state), GoogleAccountError::Cancelled.to_string());
+    let requests = oauth.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!((requests[3].path.as_str(), requests[3].value("code")), ("/token", Some("synthetic-late-cancel")));
     assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
 
     // 7. Restart: a new window uses the stored connection without connecting again.
@@ -479,6 +520,11 @@ fn run() {
     assert!(load_saved_key(gemini).unwrap().is_some_and(|key| key.is_account_access()));
     assert_eq!(accounts.fingerprint(slot).unwrap(), connected);
 
+    // The local fixture accepts a refresh using the record actually read back after restart.
+    let stored = accounts.read(slot).unwrap().unwrap();
+    let renewed = refresh_account(&registration, &stored, &Cancellation::default()).unwrap();
+    assert_eq!(renewed.access_at(renewed.issued_at()), Some("synthetic-refreshed-access"));
+
     // 8. Declining the disconnect keeps the connection and contacts nobody.
     answer(hwnd, &[(DISCONNECT, Reply::No)]);
     state.disconnect_google_account(hwnd);
@@ -486,6 +532,24 @@ fn run() {
     assert!(last_shown().1.contains("철회를 요청한 뒤"));
     assert_eq!(notice(state), "Google 계정 연결을 유지했습니다.");
     assert_eq!(oauth.requests().len(), 5);
+
+    // Another window refreshes the same account while the actual confirmation box is open.
+    // No provider request may use the old review, even if the user answers yes.
+    let other_window = GoogleAccountStore::open(&credentials).unwrap();
+    CHANGE_DURING_REVIEW.with_borrow_mut(|hook| *hook = Some(Box::new(move || {
+        matches!(other_window.write_if_unchanged(slot, connected, &renewed), Ok(true))
+    })));
+    answer(hwnd, &[(DISCONNECT, Reply::Yes)]);
+    state.disconnect_google_account(hwnd);
+    answered(hwnd);
+    settle(state, hwnd);
+    assert_eq!(notice(state), GoogleAccountError::Changed.to_string());
+    assert_eq!(oauth.requests().len(), 5);
+    let current = accounts.fingerprint(slot).unwrap();
+    assert!(current.is_some() && current != connected);
+    let connected = current;
+    let refreshed = accounts.read(slot).unwrap().unwrap();
+    assert_eq!(refreshed.access_at(refreshed.issued_at()), Some("synthetic-refreshed-access"));
 
     // 9. An unconfirmed revocation asks before removing only the local record.
     oauth.revoke_status.store(503, Ordering::Release);
@@ -507,13 +571,15 @@ fn run() {
     settle(state, hwnd);
     assert_eq!(notice(state), "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.");
     assert_eq!(oauth.wait_for(7)[6].value("token"), Some("synthetic-desktop-refresh-2"));
+    assert!(matches!(refresh_account(&registration, &stored, &Cancellation::default()),
+        Err(GoogleAccountError::ReconsentRequired)));
     assert_eq!(accounts.fingerprint(slot).unwrap(), None);
     assert!(load_saved_key(gemini).unwrap().is_none());
 
     // 11. With nothing connected the menu says so without a dialog.
     state.disconnect_google_account(hwnd);
     assert_eq!(notice(state), "Gemini에 연결된 Google 계정이 없습니다.");
-    assert_eq!(oauth.requests().len(), 7);
+    assert_eq!(oauth.requests().len(), 8);
 
     route_to_loopback_for_desktop_tests(None);
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None) };

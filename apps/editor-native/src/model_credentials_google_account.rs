@@ -143,6 +143,24 @@ pub struct GoogleAccountStore {
     files: CredentialStore,
 }
 
+/// A checked registration slot remains reserved until this value is dropped, including while
+/// the worker is waiting for an explicitly approved remote revocation.
+pub struct GoogleAccountLease<'a> {
+    store: &'a GoogleAccountStore,
+    slot: GoogleRegistrationSlot,
+    _lock: File,
+}
+
+impl GoogleAccountLease<'_> {
+    pub fn read(&self) -> Result<Option<GoogleAccountRecord>, CredentialError> {
+        self.store.read(self.slot)
+    }
+
+    pub fn delete(self) -> Result<bool, CredentialError> {
+        self.store.files.remove(&self.slot.filename())
+    }
+}
+
 impl GoogleAccountStore {
     /// Opens the same app-owned folder that holds the provider key slots.
     pub fn open(directory: &Path) -> Result<Self, CredentialError> {
@@ -166,15 +184,38 @@ impl GoogleAccountStore {
         })
     }
 
+    fn lock_slot(&self, slot: GoogleRegistrationSlot) -> Result<GoogleAccountLease<'_>, CredentialError> {
+        // The empty lock file has a stable name across slot deletion and replacement. Windows
+        // owns the lock for the life of the handle, also when an editor process terminates.
+        let path = self.files.directory.join(format!("{}.lock", slot.filename()));
+        let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .share_mode(FILE_SHARE_READ_WRITE).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path).map_err(file_error)?;
+        if !is_regular(&lock.metadata().map_err(file_error)?) {
+            return Err(CredentialError::InvalidEntry);
+        }
+        match lock.try_lock() {
+            Ok(()) => Ok(GoogleAccountLease { store: self, slot, _lock: lock }),
+            Err(fs::TryLockError::WouldBlock) => Err(CredentialError::File(io::ErrorKind::WouldBlock, None)),
+            Err(fs::TryLockError::Error(error)) => Err(file_error(error)),
+        }
+    }
+
+    /// Checks the ciphertext fingerprint under the same cross-process lock as writers and removers.
+    pub fn lock_if_unchanged(
+        &self, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
+    ) -> Result<Option<GoogleAccountLease<'_>>, CredentialError> {
+        let lease = self.lock_slot(slot)?;
+        Ok((self.fingerprint(slot)? == seen).then_some(lease))
+    }
+
     /// Publishes `record` only while the slot still holds what the caller saw when it started.
     /// A record this Windows account cannot read is kept for explicit removal.
     pub fn write_if_unchanged(
         &self, slot: GoogleRegistrationSlot, seen: SlotFingerprint, record: &GoogleAccountRecord,
     ) -> Result<bool, CredentialError> {
-        if self.fingerprint(slot)? != seen {
-            return Ok(false);
-        }
-        drop(self.read(slot)?);
+        let Some(lease) = self.lock_if_unchanged(slot, seen)? else { return Ok(false) };
+        drop(lease.read()?);
         let name = slot.filename();
         let payload = record.encode()?;
         self.files.publish(&name, name.as_bytes(), &payload)?;
@@ -185,15 +226,14 @@ impl GoogleAccountStore {
     pub fn delete_if_unchanged(
         &self, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
     ) -> Result<bool, CredentialError> {
-        if seen.is_none() || self.fingerprint(slot)? != seen {
-            return Ok(false);
-        }
-        self.files.remove(&slot.filename())
+        if seen.is_none() { return Ok(false) }
+        let Some(lease) = self.lock_if_unchanged(slot, seen)? else { return Ok(false) };
+        lease.delete()
     }
 
     /// Removes this registration's record whether or not it can still be decrypted.
     pub fn delete(&self, slot: GoogleRegistrationSlot) -> Result<bool, CredentialError> {
-        self.files.remove(&slot.filename())
+        self.lock_slot(slot)?.delete()
     }
 }
 
@@ -325,6 +365,21 @@ mod tests {
         let rotated = store.fingerprint(slot).unwrap();
         assert_ne!(rotated, current);
         assert_eq!(store.read(slot).unwrap().unwrap().access_at(ISSUED), Some("synthetic-rotated"));
+        // A worker holds this exact approval while a second store tries to change the slot.
+        // Only the contested slot is busy. Closing the handle releases it for the next worker.
+        let lease = store.lock_if_unchanged(slot, rotated).unwrap().unwrap();
+        let busy = Err(CredentialError::File(io::ErrorKind::WouldBlock, None));
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                assert_eq!(other_window.write_if_unchanged(slot, rotated, &record("synthetic-racer", None)), busy);
+                assert_eq!(other_window.delete_if_unchanged(slot, rotated), busy);
+                assert_eq!(other_window.delete(slot), busy);
+                let independent = GoogleRegistrationSlot::for_registration(CLIENT_B, PROJECT);
+                assert_eq!(other_window.write_if_unchanged(independent, None, &record(ACCESS, None)), Ok(true));
+            }).join().unwrap();
+        });
+        assert_eq!(lease.read().unwrap().unwrap().access_at(ISSUED), Some("synthetic-rotated"));
+        drop(lease);
         assert_eq!(store.delete_if_unchanged(slot, rotated), Ok(true));
         assert!(!path.exists());
     }

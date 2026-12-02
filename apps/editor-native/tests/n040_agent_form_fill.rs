@@ -2,8 +2,8 @@
 //! N040 Agent: the model fills the `{{항목}}` markers of an open synthetic institution form in the
 //! body, a direct table with a merged cell or a two-paragraph cell, and the direct header and
 //! footers. The reply is staged on a reopened copy, approved once and committed as one Undo
-//! step; stale, locked and failed requests leave the original as it was. The forms are synthetic:
-//! real institution originals still have to be collected.
+//! step. The opt-in public corpus case separately exercises registration and an unchanged
+//! workspace copy of two official documents, including manual entry in a real application cell.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -494,5 +494,119 @@ fn n040_agent_local_loopback_model_fills_the_form_over_127_0_0_1_in_both_formats
         let undone = editor.undo(applied).unwrap();
         assert_eq!(merged_table_texts(&editor, undone), original);
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    }
+}
+
+/// The two application forms have the same one-row sequence: name, blank, area, value.
+/// Match that sequence in document order; the package's paragraph indices are not editor IDs.
+fn official_application_area_cells(editor: &Jueony, version: DocumentVersion) -> [CellParagraph; 2] {
+    let mut matches = Vec::new();
+    for index in 0.. {
+        let anchor = Paragraph { section: 0, index };
+        let Ok(tables) = editor.tables(version, anchor) else { break };
+        for table in tables {
+            let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+            let text = |column| editor.cell_paragraph(version, cell(column));
+            if text(0).is_ok_and(|name| name.split_whitespace().eq(["성", "명"]) || name.trim() == "성명")
+                && text(1) == Ok("") && text(2).is_ok_and(|label| label.trim() == "지원분야") {
+                matches.push(cell(3));
+            }
+        }
+    }
+    matches.try_into().expect("the public document contains two matching application tables")
+}
+
+/// Save the first application in the workspace, then undo the single edit and save again.
+/// Reopen each saved version as a separate editor document and check the adjacent application.
+fn manually_fill_public_application(editor: &mut Jueony, version: DocumentVersion, path: &Path) {
+    use jueony_editor_native::{CellTextRange, ReplaceCellText};
+    const VALUE: &str = "자료관리 검수";
+    let [first, second] = official_application_area_cells(editor, version);
+    assert!(editor.cell_paragraph(version, first) == Ok("") && editor.cell_paragraph(version, second) == Ok(""));
+    let filled = editor.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: first, bytes: 0..0 }, replacement: VALUE,
+    }).expect("edit the first blank application area in the workspace copy").version;
+    let saved = editor.save_document(filled).expect("save the manually edited public HWPX copy");
+    assert_eq!(saved.format, DocumentFormat::Hwpx);
+    assert_eq!(saved.path.canonicalize().unwrap(), path.canonicalize().unwrap());
+    let verify_saved = |expected: &str| {
+        let mut reopened = open();
+        let saved = reopened.open_file(path.to_owned()).unwrap();
+        let [first, second] = official_application_area_cells(&reopened, saved);
+        assert!(reopened.cell_paragraph(saved, first) == Ok(expected));
+        assert!(reopened.cell_paragraph(saved, second) == Ok(""));
+    };
+    verify_saved(VALUE);
+    let undone = editor.undo(filled).expect("undo the single manual entry");
+    assert!(editor.cell_paragraph(undone, first) == Ok(""));
+    editor.save_document(undone).expect("save the restored blank application");
+    verify_saved("");
+}
+
+/// The registered-form viewer and the workspace import command both accept unmodified originals.
+/// Keep the public corpus outside Git. Only names, lengths and SHA-256 fingerprints are pinned.
+#[test]
+#[ignore = "requires the two official files in JUEONY_N040_PUBLIC_DOCUMENTS"]
+fn n040_registered_public_institution_forms_copy_and_reopen_without_changing_originals() {
+    use std::{fs, path::PathBuf};
+    use jueony_editor_native::{
+        business_form::BusinessFormTemplate,
+        macro_store::MacroStore,
+        workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceStore},
+    };
+    use sha2::{Digest, Sha256};
+
+    let public = PathBuf::from(std::env::var_os("JUEONY_N040_PUBLIC_DOCUMENTS")
+        .expect("set JUEONY_N040_PUBLIC_DOCUMENTS to the verified public document directory"));
+    let cases = [
+        ("mcst-bid-2026.hwp", DocumentFormat::Hwp, 141_312,
+            "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2"),
+        ("acrc-recruit-2026.hwpx", DocumentFormat::Hwpx, 2_301_667,
+            "2defe5692d27170d89e4b679974414216ab942fd358b4317d3937c1aa1254ec9"),
+    ];
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let definitions = scratch.path().join("macros");
+    let work = scratch.path().join("work");
+    for dir in [&profile, &definitions, &work] { fs::create_dir(dir).unwrap(); }
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "공개 양식 검토" }).unwrap();
+    let workspace = store.state().active_workspace().unwrap();
+    store.set_work_root(workspace, Some(&work)).unwrap();
+    let destination = FolderRelativePath::root();
+    let identity = store.resolve_work_root_directory(workspace, &destination).unwrap().identity().unwrap();
+    let revision = store.state().revision();
+
+    for (name, format, size, expected_sha) in cases {
+        let source = public.join(name);
+        let original = fs::read(&source).unwrap();
+        assert_eq!(original.len(), size, "{name}");
+        assert_eq!(format!("{:x}", Sha256::digest(&original)), expected_sha, "{name}");
+        let template = BusinessFormTemplate::open(source.clone()).unwrap();
+        assert_eq!(template.format(), format);
+        let reviewed = template.local_binding().unwrap();
+        let macros = MacroStore::open(&definitions).unwrap();
+        let chosen = macros.save(workspace, name, "합성 입력", "${term}").unwrap();
+        macros.set_local_template(workspace, &chosen, Some((&template, &reviewed))).unwrap();
+        let reopened_macros = MacroStore::open(&definitions).unwrap();
+        let stored = reopened_macros.list(workspace).unwrap().into_iter().find(|d| d.name() == name).unwrap();
+        let bound = stored.local_template().unwrap();
+        assert_eq!(bound, &reviewed);
+        let registered = BusinessFormTemplate::open_registered(bound).unwrap();
+        assert!(registered.registered_view_bytes(bound).unwrap() == original.as_slice(), "{name}");
+
+        let copy = store.import_work_document_copy(workspace, revision, &destination, identity, bound.path()).unwrap();
+        let target = work.join(copy.as_path());
+        assert!(target.canonicalize().unwrap() != source.canonicalize().unwrap());
+        let mut editor = open();
+        let version = editor.open_file(target.clone()).unwrap();
+        let layout = editor.page_layout(version, 0..1).unwrap();
+        assert!(layout.total_pages > 0 && !layout.pages.is_empty(), "{name}");
+        assert_eq!(format!("{:x}", Sha256::digest(fs::read(&target).unwrap())), expected_sha);
+        if format == DocumentFormat::Hwpx {
+            manually_fill_public_application(&mut editor, version, &target);
+        }
+        let unchanged = BusinessFormTemplate::open_registered(bound).unwrap();
+        assert!(unchanged.registered_view_bytes(bound).unwrap() == original.as_slice(), "{name}");
     }
 }

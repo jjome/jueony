@@ -27,7 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_HSCROLL, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETTINGCHANGE, WM_TIMER, WM_VSCROLL, SPI_SETWORKAREA, WS_HSCROLL, WS_THICKFRAME,
-    WM_EXITSIZEMOVE, WM_SIZE, WM_WINDOWPOSCHANGED, WS_VSCROLL,
+    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_SIZE, WM_SIZING, WM_WINDOWPOSCHANGED, WS_VSCROLL,
+    WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
 use windows::core::BOOL;
 
@@ -311,11 +312,18 @@ fn keep_inside(dialog: HWND) {
     }
 }
 
+struct UserResize {
+    start: POINT,
+    width: bool,
+    height: bool,
+}
+
 /// Scroll state of a dialog that is smaller than its template. Sizes are client pixels.
 struct Viewport {
     // Unscrolled template geometry at the DPI where the dialog was first fitted.
     template_dpi: u32,
     resizable: bool,
+    user_resize: Option<UserResize>,
     template_frame: POINT,
     template_client: POINT,
     content: POINT,
@@ -351,7 +359,7 @@ impl Viewport {
         }
         let extent = minimum.unwrap_or(POINT { x: content.right, y: content.bottom });
         let mut viewport = Self {
-            template_dpi: window_dpi(window), resizable: minimum.is_some(),
+            template_dpi: window_dpi(window), resizable: minimum.is_some(), user_resize: None,
             template_frame: POINT { x: frame.right - frame.left + (extent.x - content.right).max(0),
                 y: frame.bottom - frame.top + (extent.y - content.bottom).max(0) },
             template_client: extent,
@@ -362,6 +370,14 @@ impl Viewport {
         };
         viewport.layout(window, area, fit)?;
         Some(viewport)
+    }
+
+    fn frame_at_template_dpi(&self, window: HWND) -> Option<POINT> {
+        let mut frame = RECT::default();
+        unsafe { GetWindowRect(window, &mut frame) }.ok()?;
+        let dpi = i64::from(window_dpi(window));
+        let scale = |size: i32| ((i64::from(size) * i64::from(self.template_dpi) + dpi / 2) / dpi) as i32;
+        Some(POINT { x: scale(frame.right - frame.left), y: scale(frame.bottom - frame.top) })
     }
 
     fn refit(&mut self, window: HWND) -> Option<()> {
@@ -565,20 +581,33 @@ unsafe extern "system" fn fit_proc(
             }
             return result;
         }
-        WM_SIZE | WM_EXITSIZEMOVE => {
+        WM_SIZE | WM_ENTERSIZEMOVE | WM_SIZING | WM_EXITSIZEMOVE => {
             if let Ok(mut slot) = state.viewport.try_borrow_mut() && let Some(viewport) = slot.as_mut()
                 && viewport.resizable {
-                if message == WM_SIZE {
-                    let _ = viewport.resized(window);
-                    state.focus.set(0);
-                } else {
-                    let mut frame = RECT::default();
-                    if unsafe { GetWindowRect(window, &mut frame) }.is_ok() {
-                        let dpi = window_dpi(window);
-                        let at_template_dpi = |size: i32| ((i64::from(size) * i64::from(viewport.template_dpi)
-                            + i64::from(dpi) / 2) / i64::from(dpi)) as i32;
-                        viewport.template_frame = POINT { x: at_template_dpi(frame.right - frame.left),
-                            y: at_template_dpi(frame.bottom - frame.top) };
+                match message {
+                    WM_SIZE => {
+                        let _ = viewport.resized(window);
+                        state.focus.set(0);
+                    }
+                    WM_ENTERSIZEMOVE => {
+                        viewport.user_resize = viewport.frame_at_template_dpi(window)
+                            .map(|start| UserResize { start, width: false, height: false });
+                    }
+                    WM_SIZING => {
+                        if let Some(drag) = &mut viewport.user_resize {
+                            let edge = word.0 as u32;
+                            let corner = matches!(edge, WMSZ_TOPLEFT | WMSZ_TOPRIGHT | WMSZ_BOTTOMLEFT | WMSZ_BOTTOMRIGHT);
+                            drag.width |= corner || matches!(edge, WMSZ_LEFT | WMSZ_RIGHT);
+                            drag.height |= corner || matches!(edge, WMSZ_TOP | WMSZ_BOTTOM);
+                        }
+                    }
+                    _ => {
+                        if let Some(drag) = viewport.user_resize.take()
+                            && (drag.width || drag.height)
+                            && let Some(size) = viewport.frame_at_template_dpi(window) {
+                            if drag.width && size.x != drag.start.x { viewport.template_frame.x = size.x; }
+                            if drag.height && size.y != drag.start.y { viewport.template_frame.y = size.y; }
+                        }
                     }
                 }
             }

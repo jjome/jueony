@@ -1475,7 +1475,8 @@ mod tests {
             Foundation::{POINT, RECT}, Graphics::Gdi::ClientToScreen,
             UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::{
                 GetClientRect, GetWindowRect, GW_OWNER, MapDialogRect, MoveWindow, SPI_SETWORKAREA,
-                WM_EXITSIZEMOVE, WM_NEXTDLGCTL, WM_SETTINGCHANGE, WM_TIMER,
+                WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVING, WM_NEXTDLGCTL, WM_SETTINGCHANGE, WM_SIZING, WM_TIMER,
+                WMSZ_BOTTOMRIGHT, WMSZ_RIGHT,
             }},
         };
         let rect = |window| {
@@ -1486,6 +1487,17 @@ mod tests {
         let contains = |outer: RECT, inner: RECT| inner.left >= outer.left && inner.top >= outer.top
             && inner.right <= outer.right && inner.bottom <= outer.bottom && inner.right > inner.left && inner.bottom > inner.top;
         let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+        let user_drag = |edge: Option<u32>, mut proposed: RECT| {
+            unsafe {
+                SendMessageW(dialog, WM_ENTERSIZEMOVE, None, None);
+                SendMessageW(dialog, if edge.is_some() { WM_SIZING } else { WM_MOVING },
+                    Some(WPARAM(edge.unwrap_or(0) as usize)), Some(LPARAM((&mut proposed as *mut RECT) as isize)));
+                let (width, height) = size(proposed);
+                let moved = MoveWindow(dialog, proposed.left, proposed.top, width, height, true);
+                SendMessageW(dialog, WM_EXITSIZEMOVE, None, None);
+                moved.map_err(|error| error.to_string())
+            }
+        };
         let timer = || unsafe { SendMessageW(dialog, WM_TIMER, Some(WPARAM(screen_fit::FOCUS_TIMER)), None) };
         let display = || unsafe { SendMessageW(dialog, WM_SETTINGCHANGE, Some(WPARAM(SPI_SETWORKAREA.0 as usize)), None) };
         let owner = unsafe { GetWindow(dialog, GW_OWNER) }.map_err(|error| error.to_string())?;
@@ -1524,21 +1536,35 @@ mod tests {
                 return Err("Tab did not reach both right-hand controls using horizontal scroll".into());
             }
 
-            // Give the modal enough room to restore its size, then resize it as a user would.
-            TEST_WORK_AREA.set(Some(RECT { left: initial.left - 30, top: initial.top - 30,
-                right: initial.right + 150, bottom: initial.bottom + 150 }));
+            let clipped = rect(dialog)?;
+            user_drag(None, RECT { left: clipped.left + 4, top: clipped.top + 3,
+                right: clipped.right + 4, bottom: clipped.bottom + 3 })?;
+            let large = RECT { left: initial.left - 30, top: initial.top - 30,
+                right: initial.right + 150, bottom: initial.bottom + 150 };
+            TEST_WORK_AREA.set(Some(large));
             display();
             timer();
             if size(rect(dialog)?) != size(initial) || screen_fit::dialog_scroll_offset(dialog) != POINT::default() {
-                return Err("the enlarged work area did not restore the frame and content origin".into());
+                return Err("moving the constrained dialog lost its original size or content origin".into());
             }
             let (width, height) = size(initial);
-            unsafe { MoveWindow(dialog, initial.left, initial.top, width + 24, height + 20, true) }
-                .map_err(|error| error.to_string())?;
-            unsafe { SendMessageW(dialog, WM_EXITSIZEMOVE, None, None); }
+            TEST_WORK_AREA.set(Some(RECT { bottom: area.bottom, ..large }));
             display();
             timer();
-            if size(rect(dialog)?) != (width + 24, height + 20) {
+            let short = rect(dialog)?;
+            if size(short).0 != width || size(short).1 >= height { return Err("height-only constraint was not applied".into()); }
+            user_drag(Some(WMSZ_RIGHT), RECT { right: short.right + 24, ..short })?;
+            TEST_WORK_AREA.set(Some(large));
+            display();
+            timer();
+            let restored = rect(dialog)?;
+            if size(restored) != (width + 24, height) {
+                return Err("resizing only the width discarded the unconstrained height".into());
+            }
+            user_drag(Some(WMSZ_BOTTOMRIGHT), RECT { right: restored.right + 12, bottom: restored.bottom + 20, ..restored })?;
+            display();
+            timer();
+            if size(rect(dialog)?) != (width + 36, height + 20) {
                 return Err("the later display notification discarded the manual resize".into());
             }
             Ok(())

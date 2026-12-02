@@ -287,8 +287,6 @@ $endpointReport = foreach ($endpoint in $endpoints) {
         if ($endpoint['governance'] -ceq 'institution-policy') {
             if ($policyReport.present) {
                 $state = if ($policyEndpointIds.Contains($endpoint['id'])) { 'allowed-by-policy' } else { 'denied-by-policy' }
-            } elseif ($acknowledged) {
-                $state = 'acknowledged-without-policy'
             } else {
                 $state = 'UNMANAGED'
                 $failures.Add("Embedded model endpoint has no managed institution policy: $($endpoint['id'])")

@@ -85,7 +85,41 @@ Assert-Rejected (Save-Declaration) 'Managed policy destination is not a declared
 $policyRecord.sha256 = $fixtureHash
 $null = Invoke-Audit (Save-Declaration)
 
-$install = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $kit.ManifestSha256 -InstallRoot $installRoot
+$callerPath = $env:JUEONY_INSTITUTION_POLICY
+$callerHash = $env:JUEONY_INSTITUTION_POLICY_SHA256
+$install = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $kit.ManifestSha256 `
+    -InstallRoot $installRoot -InstitutionPolicyPath $path -ExpectedInstitutionPolicySha256 $fixtureHash
+if ($null -ne $install.EditorProcessId -or $env:JUEONY_INSTITUTION_POLICY -cne $callerPath -or
+    $env:JUEONY_INSTITUTION_POLICY_SHA256 -cne $callerHash) { throw 'Install-only changed the calling process.' }
+
+# Use the installed launcher's process boundary with a quiet child that checks only these two values.
+$installerAst = [scriptblock]::Create((Get-Content -LiteralPath $kit.Installer -Raw)).Ast
+$launcher = $installerAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -ceq 'Start-InstalledEditorProcess' }, $true)
+. ([scriptblock]::Create($launcher.Extent.Text))
+foreach ($managed in $true, $false) {
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $start.CreateNoWindow = $true
+    $start.WorkingDirectory = $scratch
+    $start.Environment['JUEONY_INSTITUTION_POLICY'] = 'synthetic-caller-path'
+    $start.Environment['JUEONY_INSTITUTION_POLICY_SHA256'] = 'a' * 64
+    $policy = if ($managed) { $install.InstitutionPolicy }
+    $start.Environment['JUEONY_TEST_EXPECTED_PATH'] = if ($managed) { $path } else { 'synthetic-caller-path' }
+    $start.Environment['JUEONY_TEST_EXPECTED_HASH'] = if ($managed) { $fixtureHash.ToLowerInvariant() } else { 'a' * 64 }
+    foreach ($argument in '-NoProfile', '-NonInteractive', '-Command',
+        'if ($env:JUEONY_INSTITUTION_POLICY -cne $env:JUEONY_TEST_EXPECTED_PATH -or $env:JUEONY_INSTITUTION_POLICY_SHA256 -cne $env:JUEONY_TEST_EXPECTED_HASH) { exit 1 }; exit 0') {
+        $start.ArgumentList.Add($argument)
+    }
+    $child = Start-InstalledEditorProcess $start $policy
+    try {
+        if (!$child.WaitForExit(15000)) { $child.Kill(); $child.WaitForExit(); throw 'Policy child timed out.' }
+        if ($child.ExitCode -ne 0) { throw "Child policy did not match (managed=$managed)." }
+    } finally { $child.Dispose() }
+}
+if ($env:JUEONY_INSTITUTION_POLICY -cne $callerPath -or $env:JUEONY_INSTITUTION_POLICY_SHA256 -cne $callerHash) {
+    throw 'Starting a child changed the calling process policy.'
+}
+'PASS install-only and managed/unmanaged child launches preserve the caller policy.'
 if ((Get-FileHash -LiteralPath $path).Hash -cne $fixtureHash -or (Get-FileHash -LiteralPath $fixture).Hash -cne $fixtureHash -or
     (Test-Path -LiteralPath (Join-Path $install.Directory 'institution'))) { throw 'Portable installation changed the policy or copied it into the app payload.' }
 $null = Invoke-Audit (Save-Declaration)

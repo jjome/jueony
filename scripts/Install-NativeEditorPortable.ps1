@@ -94,14 +94,22 @@ $existingInstall = if ($destinationExists) {
     & $verify -VerifyDirectory $destination -ExpectedManifestSha256 $package.ManifestSha256
 }
 
-function New-InstallResult($Verified, [bool]$Reused) {
-    if ($institutionPolicy) {
-        $env:JUEONY_INSTITUTION_POLICY_SHA256 = $institutionPolicy.Sha256
-        $env:JUEONY_INSTITUTION_POLICY = $institutionPolicy.Path
+function Start-InstalledEditorProcess([Diagnostics.ProcessStartInfo]$StartInfo, $Policy) {
+    $StartInfo.UseShellExecute = $false
+    if ($Policy) {
+        $StartInfo.Environment['JUEONY_INSTITUTION_POLICY'] = $Policy.Path
+        $StartInfo.Environment['JUEONY_INSTITUTION_POLICY_SHA256'] = $Policy.Sha256
     }
+    return [Diagnostics.Process]::Start($StartInfo)
+}
+
+function New-InstallResult($Verified, [bool]$Reused) {
     $editor = Join-Path $destination 'jueony-editor-native.exe'
-    $process = if ($LaunchEditor) {
-        Start-Process -FilePath $editor -WorkingDirectory $destination -PassThru
+    $editorPid = if ($LaunchEditor) {
+        $start = [Diagnostics.ProcessStartInfo]::new($editor)
+        $start.WorkingDirectory = $destination
+        $process = Start-InstalledEditorProcess $start $institutionPolicy
+        try { $process.Id } finally { $process.Dispose() }
     }
     [pscustomobject]@{
         Directory = $destination
@@ -109,7 +117,7 @@ function New-InstallResult($Verified, [bool]$Reused) {
         Target = $Verified.Target
         ManifestSha256 = $Verified.ManifestSha256
         EditorExecutable = $editor
-        EditorProcessId = if ($process) { $process.Id } else { $null }
+        EditorProcessId = $editorPid
         CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
         WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
         Reused = $Reused

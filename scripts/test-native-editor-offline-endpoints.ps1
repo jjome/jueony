@@ -208,6 +208,8 @@ if ($result.Status -cne 'OfflineEndpointsVerified' -or $result.Failures.Count -o
 # B. An embedded model endpoint needs a managed policy.
 $model = New-SyntheticPackage 'model' "api.openai.com/v1/responses"
 Assert-KitRejected { New-Kit $model 'b-unmanaged' $null } 'Embedded model endpoint has no managed institution policy: openai-responses' 'b-unmanaged'
+Assert-KitRejected { New-Kit $model 'b-model-acknowledgement' $null -Acknowledged @('openai-responses') } `
+    'Embedded model endpoint has no managed institution policy: openai-responses' 'b-model-acknowledgement'
 $b = New-Kit $model 'b-inventory' $null -WithoutTools
 $inventory = & $endpointAudit -KitDirectory $b.Kit.Directory -Declaration $b.Declaration -ExpectedDeclarationSha256 $b.Sha256 -InventoryOnly
 if ($inventory.Status -cne 'InventoryOnly' -or $inventory.Failures.Count -ne 1 -or

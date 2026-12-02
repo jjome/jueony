@@ -11,7 +11,7 @@
 
 ## N037 로컬 AI 답변 96건
 
-승인한 발췌를 먼저 보내고 질문을 마지막에 두는 후보를 Qwen3.5 0.8B Q8_0과 Qwen2.5 0.5B Instruct Q4_K_M에서 평가했다. 각 질문을 두 모델에 두 문체로 보냈고, 온도 0·시드 42·생성 상한 384토큰을 사용했다. 비교 기준은 기존 기본 입력으로 생성해 31차 채점기로 판정한 답변이다. [31차 채점 기준](integration-round31-20261203.md)
+승인한 발췌를 먼저 보내고 질문을 마지막에 두는 후보를 Qwen3.5 0.8B Q8_0과 Qwen2.5 0.5B Instruct Q4_K_M에서 평가했다. 각 질문을 두 모델에 두 문체로 보냈고, 온도 0·시드 42를 사용했다. 서버의 기본 생성 상한은 384토큰이었고 제품은 각 요청의 `max_tokens`에 2,048을 지정했다. Qwen3.5 합성 평가의 서버 로그에서 작업 `1078`이 실제로 2,048토큰을 생성했다. 비교 기준은 기존 기본 입력으로 생성해 31차 채점기로 판정한 답변이다. [31차 채점 기준](integration-round31-20261203.md)
 
 | 자료 | 기존 기본 입력 | 33차 후보 | 후보 결과 |
 | --- | ---: | ---: | --- |
@@ -35,6 +35,7 @@ Windows Sandbox 선택 기능은 비활성(`InstallState=2`), 앱 등록은 0건
 | --- | --- |
 | Windows 묶음 `central-result.json` | `9e7f9ee97a2561b5ec1afd00fde6bcf42f14101cd145ce592069e3fee8c9a44a` |
 | Windows 선별 Cargo `EditorFeatures.log` | `14b08d011415bc4bef7cb2fafbcb673b386d68984020fded898e567e649f74fa` |
+| Windows 전체 회귀 `round33-full-20261202-200720-677/receipt.json` | `3bf1f539857e5675f3ff56f707fffa1d8fc9eea8560ad761bf801a810cec5685` |
 | 모델 측정 `receipt.json` | `075a8e14604411dd9d5a5a9e07b1449fdfd5e5a43af320ba2762a163eb3f596b` |
 | 모델 비교 `paired-comparison.json` | `ca258dc3d8d516a376b881c6f69f333569d135b9890532472c4cc3f350ed4a46` |
 
@@ -47,4 +48,6 @@ Windows Sandbox 선택 기능은 비활성(`InstallState=2`), 앱 등록은 0건
 
 ## Windows 전체 회귀
 
-선별 시험과 별도로 전체 편집기 시험을 실행 중이다. 전체 시험 수, 부모 프로세스 종료 코드와 종료 예외 관측 결과는 실행이 끝난 뒤 기록한다.
+실행 대상 1,099건이 모두 통과했고 378건은 `ignored`였다. libtest가 결과를 출력하기까지 4,782.65초가 걸렸다. 결과를 출력한 부모 프로세스(PID `10700`)가 이어서 `0xc0000409`로 종료해 전체 실행은 실패로 기록했다. Windows 오류 보고(WER)가 기록한 모듈은 `amdxx64.dll`, 모듈 기준 오프셋(RVA)은 `0xdc38f5`였다. LLDB가 같은 프로세스에 연결했다가 분리된 사실은 확인했고 종료 시점의 호출 스택은 확보하지 못했다.
+
+`module-transitions.jsonl`에서 AMD 그래픽 드라이버와 Direct2D·Direct3D·DirectWrite·Windows PDF 모듈이 함께 처음 관측된 때는 G127 PDF 쪽 범위 시험이 로그에 찍힌 시점이다. 이 시간상 연관만으로는 G127이나 특정 모듈을 종료 오류의 원인으로 확정할 수 없다.

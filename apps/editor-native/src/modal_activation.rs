@@ -18,9 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
-/// Private owner message. The word selects the deferred owner task.
+/// Deferred activation records the original modal HWND and the previously observed active HWND.
 pub(crate) const OWNER_MODAL_MESSAGE: u32 = WM_APP + 0x320;
-const REDIRECT_ACTIVATION: usize = 1;
 const DM_GETDEFID: u32 = 0x0400;
 const DC_HASDEFID: usize = 0x534B;
 
@@ -493,11 +492,16 @@ impl ModalDesktop for Win32Desktop {
 }
 
 /// Activates the owned modal once when its disabled owner was activated instead.
-fn redirect_owner_activation(owner: HWND) {
+fn redirect_owner_activation(owner: HWND, expected_target: isize, previous_active: isize) {
     let desktop = Win32Desktop;
     let evidence = desktop.evidence(address(owner));
-    if judge(ActivationPolicy::THREAD, &evidence) == Ok(ActivationStep::Activate) {
-        let _ = desktop.activate(evidence.target.window);
+    // The owner can finish activating after WM_ACTIVATE returns. If another window gained
+    // activation instead, or a different dialog opened, the queued request is stale.
+    if evidence.target.window == expected_target
+        && (evidence.active == previous_active || evidence.active == address(owner))
+        && judge(ActivationPolicy::THREAD, &evidence) == Ok(ActivationStep::Activate)
+    {
+        let _ = desktop.activate(expected_target);
     }
 }
 
@@ -511,13 +515,16 @@ pub(crate) fn route_owner_message(owner: HWND, message: u32, word: WPARAM, param
         WM_ACTIVATE => {
             // The low word is WA_INACTIVE (0) when the owner loses activation.
             if word.0 & 0xFFFF != 0 && !unsafe { IsWindowEnabled(owner) }.as_bool() {
-                let _ = unsafe { PostMessageW(Some(owner), OWNER_MODAL_MESSAGE, WPARAM(REDIRECT_ACTIVATION), LPARAM(0)) };
+                let evidence = collect_evidence(owner);
+                if judge(ActivationPolicy::THREAD, &evidence).is_ok() {
+                    let _ = unsafe { PostMessageW(Some(owner), OWNER_MODAL_MESSAGE,
+                        WPARAM(evidence.target.window as usize), LPARAM(evidence.active)) };
+                }
             }
-            let _ = parameter;
             false
         }
-        OWNER_MODAL_MESSAGE if word.0 == REDIRECT_ACTIVATION => {
-            redirect_owner_activation(owner);
+        OWNER_MODAL_MESSAGE => {
+            redirect_owner_activation(owner, word.0 as isize, parameter.0);
             true
         }
         _ => false,
@@ -727,6 +734,7 @@ mod desktop_tests {
 
     thread_local! {
         static PEER: Cell<isize> = const { Cell::new(0) };
+        static OTHER: Cell<isize> = const { Cell::new(0) };
         static STEP: Cell<u8> = const { Cell::new(0) };
         static PHASE: Cell<&'static str> = const { Cell::new("before modal") };
     }
@@ -758,10 +766,24 @@ mod desktop_tests {
                         return finish("the unrelated window did not take activation");
                     }
                     SendMessageW(owner, WM_ACTIVATE, Some(WPARAM(1)), Some(LPARAM(address(peer))));
+                    let other = handle(OTHER.get());
+                    let _ = SetActiveWindow(other);
+                    let _ = SetFocus(Some(other));
+                    if GetActiveWindow() != other {
+                        return finish("the second window did not take activation before dispatch");
+                    }
                 }
                 STEP.set(1);
             }
             1 => {
+                let other = handle(OTHER.get());
+                if unsafe { GetActiveWindow() } != other {
+                    return finish("the deferred activation stole focus from the newly selected window");
+                }
+                unsafe { SendMessageW(owner, WM_ACTIVATE, Some(WPARAM(1)), Some(LPARAM(address(other)))) };
+                STEP.set(2);
+            }
+            2 => {
                 if unsafe { GetActiveWindow() } != dialog {
                     return finish("the disabled owner kept activation away from its modal");
                 }
@@ -773,7 +795,7 @@ mod desktop_tests {
                     return finish("the bound modal refused the cancel command");
                 }
                 PHASE.set("passed");
-                STEP.set(2);
+                STEP.set(3);
                 unsafe { let _ = KillTimer(Some(owner), timer); }
             }
             _ => {}
@@ -784,12 +806,15 @@ mod desktop_tests {
     fn n020_disabled_owner_activation_returns_to_the_owned_modal() {
         crate::window::on_test_desktop("N020OwnerActivation", |_| {
             crate::window::with_test_editor_window(|owner| {
-                let peer = unsafe { CreateWindowExW(
+                let peer_window = || unsafe { CreateWindowExW(
                     WINDOW_EX_STYLE::default(), w!("STATIC"), w!("N020 다른 창"), WS_OVERLAPPEDWINDOW,
                     40, 40, 200, 100, None, None, None, None,
                 ) }.unwrap();
+                let peer = peer_window();
+                let other = peer_window();
                 unsafe {
                     let _ = ShowWindow(peer, SW_SHOWNOACTIVATE);
+                    let _ = ShowWindow(other, SW_SHOWNOACTIVATE);
                     let _ = SetActiveWindow(owner);
                     let _ = SetFocus(Some(owner));
                 }
@@ -797,15 +822,19 @@ mod desktop_tests {
                 assert_eq!(bind_modal(&Win32Desktop, ActivationPolicy::THREAD, address(owner)).map(|_| ()),
                     Err(ActivationRefusal::NoModal));
                 PEER.set(address(peer));
+                OTHER.set(address(other));
                 STEP.set(0);
                 assert_ne!(unsafe { SetTimer(Some(owner), 0x4E20, 30, Some(drive)) }, 0);
                 let answer = crate::insert_table_dialog::insert_table_options(owner);
                 unsafe { let _ = KillTimer(Some(owner), 0x4E20); }
-                assert_eq!((STEP.get(), PHASE.get()), (2, "passed"));
+                assert_eq!((STEP.get(), PHASE.get()), (3, "passed"));
                 assert!(matches!(answer, Ok(None)), "the cancel command did not close the table dialog");
                 assert!(unsafe { IsWindowEnabled(owner) }.as_bool());
                 assert_eq!(unsafe { GetActiveWindow() }, owner);
-                unsafe { DestroyWindow(peer).unwrap(); }
+                unsafe {
+                    DestroyWindow(other).unwrap();
+                    DestroyWindow(peer).unwrap();
+                }
             });
         });
     }

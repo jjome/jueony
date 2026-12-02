@@ -170,7 +170,7 @@ pub(super) mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
+            Input::KeyboardAndMouse::{VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
             WindowsAndMessaging::{
                 EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, GetWindowLongPtrW, GWLP_USERDATA, KillTimer, PostMessageW,
                 SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND, WM_KEYDOWN,
@@ -186,6 +186,8 @@ pub(super) mod tests {
     enum PopupInput {
         Mnemonic(u8),
         Last,
+        /// Home selects the first item whatever is highlighted, then Enter chooses it.
+        First,
     }
 
     thread_local! {
@@ -210,6 +212,11 @@ pub(super) mod tests {
                     },
                     Some(PopupInput::Last) => unsafe {
                         for key in [VK_UP, VK_RETURN] {
+                            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
+                        }
+                    },
+                    Some(PopupInput::First) => unsafe {
+                        for key in [VK_HOME, VK_RETURN] {
                             let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
                         }
                     },
@@ -252,6 +259,15 @@ pub(super) mod tests {
         hwnd: HWND, select: bool, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
     ) {
         drive_popup_with(hwnd, select.then_some(PopupInput::Last), before_key, trigger);
+    }
+
+    /// Opens a context menu through `trigger` and chooses its first item. Object menus list the
+    /// read-only or property action first and add change or delete actions after it for a
+    /// selected, editable object, so the last item is not the property action there.
+    pub(in crate::window) fn choose_first_popup_item(
+        hwnd: HWND, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
+    ) {
+        drive_popup_with(hwnd, Some(PopupInput::First), before_key, trigger);
     }
 
     fn drive_popup_with(

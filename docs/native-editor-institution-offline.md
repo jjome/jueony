@@ -75,7 +75,7 @@ $kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
   -ExpectedDeclarationSha256 $declarationSha256 -InstallRoot $installRoot
 ```
 
-시작할 때마다 키트를 다시 감사하고, 검증된 설치본을 정책 파일 경로와 SHA-256과 함께 연다. `-CheckOnly`는 편집기를 열지 않고 같은 검사를 한다.
+시작할 때마다 키트를 다시 감사하고, 검증된 설치본을 정책 파일 경로와 SHA-256과 함께 연다. Poppler를 동봉한 키트에서는 매니페스트와 파일 지문을 확인한 뒤 편집기에 `pdftotext.exe` 경로를 전달한다. 기관 바로 가기로 시작해 PDF 텍스트 사본을 가져올 수 있다. `-CheckOnly`는 편집기를 열지 않고 같은 검사를 한다.
 
 ## 한계
 

@@ -129,12 +129,24 @@ $withPoppler = & $kitBuilder @optional -OutputDirectory $optionalPath
 Assert-Condition ($withPoppler.PopplerManifestSha256 -ceq $optional.ExpectedPopplerManifestSha256) 'Poppler manifest was not preserved.'
 $copiedTool = Join-Path $optionalPath 'poppler/pdftotext.exe'
 Assert-Condition ((File-Hash $copiedTool) -ceq (File-Hash (Join-Path $popplerInput 'pdftotext.exe'))) 'Poppler tool was not copied verbatim.'
+# Exercise the institution shortcut without configuring the caller's extractor.
+$institutionPolicy = Join-Path $scratch 'institution-poppler-policy.json'
+'{"version":1,"rules":[]}' | Set-Content -LiteralPath $institutionPolicy -Encoding utf8NoBOM
+$managedInputs = $optional + @{ InstitutionPolicyPath = $institutionPolicy; IncludeInstitutionTools = $true }
+$declaration = & (Join-Path $PSScriptRoot 'New-NativeEditorInstitutionDeclaration.ps1') @managedInputs `
+    -OutputPath (Join-Path $scratch 'institution-poppler-declaration.json')
+$managed = & $kitBuilder @managedInputs -InstitutionDeclaration $declaration.Path -ExpectedInstitutionDeclarationSha256 $declaration.Sha256 `
+    -OutputDirectory (Join-Path $scratch 'managed kit with Poppler')
+$preflight = & $managed.InstitutionLauncher -Declaration $declaration.Path -ExpectedDeclarationSha256 $declaration.Sha256 `
+    -InstallRoot $scratch -CheckOnly
+Assert-Condition ($preflight.Install.PdfTextTool -ceq (Join-Path $managed.PopplerDirectory 'pdftotext.exe')) 'Institution shortcut did not select its verified Poppler.'
 'Changed fixture' | Set-Content -LiteralPath (Join-Path $popplerInput 'pdftotext.exe')
 $rejectedOptional = Join-Path $scratch 'rejected Poppler kit'
 Assert-Failure { & $kitBuilder @optional -OutputDirectory $rejectedOptional } 'Poppler file SHA-256 mismatch'
 Assert-Condition (!(Test-Path -LiteralPath $rejectedOptional)) 'A tampered Poppler dependency published a kit.'
 $installRoot = (New-Item -Path (Join-Path $scratch 'kit install') -ItemType Directory).FullName
 $installed = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $one.ManifestSha256 -InstallRoot $installRoot
+Assert-Condition ($null -eq $installed.PdfTextTool) 'The default installation selected a kit extractor.'
 Assert-Condition (!$installed.WorkspaceCommandLineExecutable) 'Default installation unexpectedly included the workspace CLI.'
 $workspaceInput = Join-Path $release 'jueony-workspace.exe'
 Write-TestPe $workspaceInput 3

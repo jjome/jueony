@@ -8,7 +8,8 @@ param(
     [switch]$LaunchEditor,
     [switch]$ReuseVerifiedInstall,
     [string]$InstitutionPolicyPath,
-    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionPolicySha256
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionPolicySha256,
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedPopplerManifestSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +78,12 @@ $institutionPolicy = if ($InstitutionPolicyPath) {
     Get-VerifiedInstitutionPolicy $InstitutionPolicyPath $ExpectedInstitutionPolicySha256
 }
 
+$pdfTextTool = if ($ExpectedPopplerManifestSha256) {
+    $poppler = & (Join-Path $PSScriptRoot 'Test-NativeEditorPoppler.ps1') -Directory (Join-Path $PSScriptRoot 'poppler') `
+        -ExpectedManifestSha256 $ExpectedPopplerManifestSha256
+    $poppler.PdfTextTool
+}
+
 $verify = Join-Path $PSScriptRoot 'Package-NativeEditor.ps1'
 $package = & $verify -VerifyDirectory $PackageDirectory -ExpectedManifestSha256 $ExpectedManifestSha256
 $root = Get-LocalDirectory $InstallRoot
@@ -94,12 +101,13 @@ $existingInstall = if ($destinationExists) {
     & $verify -VerifyDirectory $destination -ExpectedManifestSha256 $package.ManifestSha256
 }
 
-function Start-InstalledEditorProcess([Diagnostics.ProcessStartInfo]$StartInfo, $Policy) {
+function Start-InstalledEditorProcess([Diagnostics.ProcessStartInfo]$StartInfo, $Policy, [string]$PdfTextTool) {
     $StartInfo.UseShellExecute = $false
     if ($Policy) {
         $StartInfo.Environment['JUEONY_INSTITUTION_POLICY'] = $Policy.Path
         $StartInfo.Environment['JUEONY_INSTITUTION_POLICY_SHA256'] = $Policy.Sha256
     }
+    if ($PdfTextTool) { $StartInfo.Environment['JUEONY_PDFTOTEXT'] = $PdfTextTool }
     return [Diagnostics.Process]::Start($StartInfo)
 }
 
@@ -108,7 +116,7 @@ function New-InstallResult($Verified, [bool]$Reused) {
     $editorPid = if ($LaunchEditor) {
         $start = [Diagnostics.ProcessStartInfo]::new($editor)
         $start.WorkingDirectory = $destination
-        $process = Start-InstalledEditorProcess $start $institutionPolicy
+        $process = Start-InstalledEditorProcess $start $institutionPolicy $pdfTextTool
         try { $process.Id } finally { $process.Dispose() }
     }
     [pscustomobject]@{
@@ -121,6 +129,7 @@ function New-InstallResult($Verified, [bool]$Reused) {
         CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
         WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
         Reused = $Reused
+        PdfTextTool = $pdfTextTool
         InstitutionPolicy = $institutionPolicy
     }
 }
@@ -131,6 +140,7 @@ if ($CheckOnly) {
         PackageDirectory = $package.Directory
         InstallRoot = $root.FullName
         PlannedDirectory = $destination
+        PdfTextTool = $pdfTextTool
         InstitutionPolicy = $institutionPolicy
         Version = $package.Version
         Target = $package.Target

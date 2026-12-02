@@ -32,6 +32,7 @@ $options = @{
     InstitutionPolicyPath = Join-Path $kit 'institution\policy.json'
     ExpectedInstitutionPolicySha256 = $audit.Policy.sha256
 }
+if ($audit.PopplerManifestSha256) { $options.ExpectedPopplerManifestSha256 = $audit.PopplerManifestSha256 }
 if ($CheckOnly) { $options.CheckOnly = $true } else { $options.LaunchEditor = $true }
 $result = & (Join-Path $kit 'Install-NativeEditorPortable.ps1') @options
 

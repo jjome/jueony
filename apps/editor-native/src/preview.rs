@@ -691,6 +691,10 @@ impl Preview {
                 self.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
                 caret
             }
+            DocumentSourceLocation::Cell(paragraph) if !self.content_read_only() => {
+                let position = CellTextPosition { paragraph, byte: 0 };
+                self.focus_direct_cell_caret(position)?
+            }
             DocumentSourceLocation::Cell(paragraph) => self.focus_linked_original_cell(paragraph)
                 .ok_or(DocumentError::Unsupported)?,
         };
@@ -698,6 +702,16 @@ impl Preview {
             return Err(DocumentError::InvalidPageRange);
         }
         Ok((caret.x as f32, caret.y as f32))
+    }
+
+    fn focus_direct_cell_caret(&mut self, position: CellTextPosition) -> Result<BodyCaretRect, DocumentError> {
+        // The editor resolves and verifies the addressed cell on the caret's owning page.
+        // Its native geometry is rounded independently from the read-only hit-test projection.
+        let rect = self.editor.cell_caret_rect(self.version, position)?;
+        let page = document_page(&self.editor, self.version, rect.page_index)?;
+        self.set_cell_selection(position, position.byte).ok_or(DocumentError::InvalidRange)?;
+        self.page = Some(page);
+        Ok(rect)
     }
 
     fn focus_linked_original_cell(&mut self, paragraph: CellParagraph) -> Option<BodyCaretRect> {
@@ -718,14 +732,10 @@ impl Preview {
         {
             return None;
         }
-        if self.content_read_only() {
-            self.publish_cell_view(CellViewFocus {
-                version, path, location, text_anchor: None, page, caret: Some(rendered),
-                block: Vec::new(), input_field: None,
-            })?;
-        } else {
-            self.set_cell_view(path, location)?;
-        }
+        self.publish_cell_view(CellViewFocus {
+            version, path, location, text_anchor: None, page, caret: Some(rendered),
+            block: Vec::new(), input_field: None,
+        })?;
         Some(caret)
     }
 

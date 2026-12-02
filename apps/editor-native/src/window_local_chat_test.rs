@@ -2284,7 +2284,8 @@ fn exercise_local_open_reference_set(three: bool, open_clean: bool, open_dirty: 
         }
         CHAT_SAVE_DECISION.take();
         assert!(SAVE.take().is_none() && SOURCE_DIALOG.take().is_some_and(|(_, _, shown)| shown));
-        assert_eq!(state.active_document_tab(), Some(parked_tab));
+        assert_eq!(state.active_document_tab(), Some(parked_tab),
+            "response source navigation: {:?}", state.preview.borrow().notice());
         assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tab_count);
         {
             let preview = state.preview.borrow();

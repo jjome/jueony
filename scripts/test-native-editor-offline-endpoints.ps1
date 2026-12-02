@@ -135,6 +135,48 @@ if (!$disconnected.passed -or $disconnected.assurance -cne 'no-network-interface
 }
 'PASS required offline evidence uses every network sample.'
 
+# Use the same reader with a synthetic local CIM provider; these cases never inspect the host's connections.
+& {
+    foreach ($name in 'Get-ProcessTreeIds', 'Get-EditorPeerSample', 'Get-EditorPeerAssessment') {
+        $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+    function Get-CimInstance {
+        [CmdletBinding()]
+        param($ClassName, $Namespace, $Property, $Filter)
+        if ($ClassName -eq 'Win32_Process') {
+            if ($scenario -eq 'tree-denied') { throw [UnauthorizedAccessException]::new('denied') }
+            return @(@{ ProcessId = 101; ParentProcessId = 1 }, @{ ProcessId = 102; ParentProcessId = 101 })
+        }
+        if ($ClassName -ne 'MSFT_NetTCPConnection' -or $Namespace -ne 'root/StandardCimv2') { throw 'Unexpected CIM query.' }
+        if ($scenario -eq 'tree-denied') {
+            if ($Filter -ne 'OwningProcess = 101') { throw 'Expected a root-only query.' }
+            return
+        }
+        if ($Filter -ne 'OwningProcess = 101 OR OwningProcess = 102') { throw 'Expected editor and child processes.' }
+        if ($scenario -eq 'tcp-denied') { throw [UnauthorizedAccessException]::new('denied') }
+        if ($scenario -eq 'remote') { return @{ State = 5; RemoteAddress = '192.0.2.1'; RemotePort = 443 } }
+        # Successful enumeration with no matches returns no rows on the direct CIM query.
+    }
+    $scenario = 'empty'
+    $empty = Get-EditorPeerSample 101
+    if ((Get-EditorPeerAssessment @($empty) $true).status -cne 'PASS') { throw 'A successful empty TCP query must pass.' }
+    foreach ($scenario in 'tree-denied', 'tcp-denied') {
+        $missing = Get-EditorPeerSample 101
+        $stage = if ($scenario -eq 'tree-denied') { 'process-tree' } else { 'tcp-table' }
+        if ($missing.errors.Count -ne 1 -or $missing.errors[0] -notlike "$stage/*" -or
+                (Get-EditorPeerAssessment @($empty, $missing) $true).status -cne 'FAIL' -or
+                (Get-EditorPeerAssessment @($empty, $missing) $false).status -cne 'UNVERIFIED') {
+            throw "An unavailable $stage must be recorded separately from no connections."
+        }
+    }
+    $scenario = 'remote'
+    $found = Get-EditorPeerAssessment @($missing, (Get-EditorPeerSample 101)) $false
+    if ($found.status -cne 'FAIL' -or $found.remotePeers -cnotcontains '192.0.2.1:443' -or
+            (Get-EditorPeerAssessment @() $true).status -cne 'FAIL') { throw 'Incorrect positive or missing-sample result.' }
+}
+'PASS GUI TCP evidence distinguishes no connections, incomplete observation and a remote peer.'
+
 $openAi = 'https://api.openai.com/v1/responses'
 $openAiRule = @{ provider = 'open_ai'; model = 'synthetic'; destination = $openAi; uploads = @('prompt') }
 

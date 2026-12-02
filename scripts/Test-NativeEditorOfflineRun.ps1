@@ -101,30 +101,50 @@ function Invoke-KitTool([string]$Executable, [string[]]$Arguments, [string]$Dire
 function Get-ProcessTreeIds([int]$RootId) {
     $ids = [Collections.Generic.List[int]]::new()
     $ids.Add($RootId)
-    try {
-        $all = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId -ErrorAction Stop)
-        for ($index = 0; $index -lt $ids.Count; $index++) {
-            foreach ($entry in $all) {
-                if ($entry.ParentProcessId -eq $ids[$index] -and !$ids.Contains([int]$entry.ProcessId)) {
-                    $ids.Add([int]$entry.ProcessId)
-                }
+    $all = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId -ErrorAction Stop)
+    if (!($all | Where-Object { $_.ProcessId -eq $RootId })) { throw 'Editor process missing from the process snapshot.' }
+    for ($index = 0; $index -lt $ids.Count; $index++) {
+        foreach ($entry in $all) {
+            if ($entry.ParentProcessId -eq $ids[$index] -and !$ids.Contains([int]$entry.ProcessId)) {
+                $ids.Add([int]$entry.ProcessId)
             }
         }
-    } catch { }
+    }
     return $ids
 }
 
-function Get-RemotePeers([int]$RootId) {
-    $peers = [Collections.Generic.List[string]]::new()
-    foreach ($id in Get-ProcessTreeIds $RootId) {
-        foreach ($connection in @(Get-NetTCPConnection -OwningProcess $id -ErrorAction SilentlyContinue)) {
-            if ($connection.State -in 'Listen', 'Bound') { continue }
-            $remote = [string]$connection.RemoteAddress
-            if ($remote -in '127.0.0.1', '::1', '0.0.0.0', '::') { continue }
-            $peers.Add("$remote`:$($connection.RemotePort)")
-        }
+function Get-EditorPeerSample([int]$RootId) {
+    $errors = @()
+    try { $ids = @(Get-ProcessTreeIds $RootId) } catch {
+        $errors += "process-tree/$($_.FullyQualifiedErrorId)"
+        $ids = @($RootId)
     }
-    return $peers
+    $peers = [Collections.Generic.List[string]]::new()
+    try {
+        # The scoped CIM enumeration returns zero rows for zero connections. The Get-NetTCPConnection
+        # wrapper reports a filtered no-match as an error; namespace, provider and access errors must stay errors.
+        $filter = ($ids | ForEach-Object { "OwningProcess = $_" }) -join ' OR '
+        $connections = @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter $filter `
+            -Property State, RemoteAddress, RemotePort -ErrorAction Stop)
+        foreach ($connection in $connections) {
+            if ($connection.State -in 2, 100) { continue } # Listen, Bound
+            $address = [Net.IPAddress]::Parse($connection.RemoteAddress)
+            if ($address.IsIPv4MappedToIPv6) { $address = $address.MapToIPv4() }
+            if ([Net.IPAddress]::IsLoopback($address) -or $address.Equals([Net.IPAddress]::Any) -or
+                    $address.Equals([Net.IPAddress]::IPv6Any)) { continue }
+            $peers.Add(([Net.IPEndPoint]::new($address, $connection.RemotePort)).ToString())
+        }
+    } catch { $errors += "tcp-table/$($_.FullyQualifiedErrorId)" }
+    [ordered]@{ remotePeers = $peers.ToArray(); errors = $errors }
+}
+
+function Get-EditorPeerAssessment($Samples, [bool]$Required) {
+    $remote = @($Samples | ForEach-Object { $_.remotePeers } | Sort-Object -Unique)
+    $errors = @($Samples | ForEach-Object { $_.errors } | Sort-Object -Unique)
+    if (!$Samples.Count) { $errors += 'no-samples' }
+    $status = if ($remote.Count -or ($Required -and $errors.Count)) { 'FAIL' }
+        elseif ($errors.Count) { 'UNVERIFIED' } else { 'PASS' }
+    [ordered]@{ status = $status; samples = $Samples.Count; errors = $errors; remotePeers = $remote }
 }
 
 $checks = [Collections.Generic.List[Collections.IDictionary]]::new()
@@ -245,7 +265,7 @@ try {
         foreach ($document in $documents) {
             $title = "$($document.name) $([char]0x2014) Jueony"
             $editor = Start-KitProcess $install.EditorExecutable @($document.path) $work $policyEnvironment
-            $peers = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+            $peerSamples = [Collections.Generic.List[Collections.IDictionary]]::new()
             $shown = $false
             $closed = $false
             $exitCode = $null
@@ -254,7 +274,7 @@ try {
                 while ([DateTime]::UtcNow -lt $deadline -and !$editor.HasExited) {
                     $editor.Refresh()
                     $networkSamples.Add((Get-NetworkState))
-                    foreach ($peer in Get-RemotePeers $editor.Id) { $null = $peers.Add($peer) }
+                    $peerSamples.Add((Get-EditorPeerSample $editor.Id))
                     if ($editor.MainWindowHandle -ne [IntPtr]::Zero -and $editor.MainWindowTitle -ceq $title) { $shown = $true; break }
                     Start-Sleep -Milliseconds 100
                 }
@@ -262,7 +282,7 @@ try {
                     $until = [DateTime]::UtcNow.AddSeconds($GuiObservationSeconds)
                     while ([DateTime]::UtcNow -lt $until -and !$editor.HasExited) {
                         $networkSamples.Add((Get-NetworkState))
-                        foreach ($peer in Get-RemotePeers $editor.Id) { $null = $peers.Add($peer) }
+                        $peerSamples.Add((Get-EditorPeerSample $editor.Id))
                         Start-Sleep -Milliseconds 250
                     }
                     $closed = !$editor.HasExited -and $editor.CloseMainWindow() -and $editor.WaitForExit(10000)
@@ -278,7 +298,10 @@ try {
             Add-Check "gui-open-close-$($document.format)" ($shown -and $closed -and $exitCode -eq 0) @{
                 windowShown = $shown; closedNormally = $closed; exitCode = $exitCode
             }
-            Add-Check "gui-no-remote-peer-$($document.format)" ($peers.Count -eq 0) @{ remotePeers = @($peers) }
+            $name = "gui-no-remote-peer-$($document.format)"
+            $assessment = Get-EditorPeerAssessment $peerSamples $RequireNoNetwork.IsPresent
+            $checks.Add([ordered]@{ name = $name; status = $assessment.status; detail = $assessment })
+            if ($assessment.status -eq 'FAIL') { $failures.Add($name) }
         }
     }
 } catch {
@@ -315,7 +338,9 @@ $report = [ordered]@{
     schema = 1
     kind = 'n045-offline-run'
     createdUtc = [DateTime]::UtcNow.ToString('o')
-    status = if ($failures.Count) { 'OFFLINE_RUN_FAIL' } else { 'OFFLINE_RUN_PASS' }
+    status = if ($failures.Count) { 'OFFLINE_RUN_FAIL' }
+        elseif ($checks | Where-Object { $_.status -eq 'UNVERIFIED' }) { 'OFFLINE_RUN_PARTIAL' }
+        else { 'OFFLINE_RUN_PASS' }
     assurance = $networkAssessment.assurance
     networkAssessment = $networkAssessment
     engineFingerprintId = $engineFingerprintId

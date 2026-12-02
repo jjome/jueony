@@ -52,3 +52,31 @@ fn g022_body_equation_selection_reads_script_and_bounds_without_an_edit_in_both_
         assert_eq!(std::fs::read(&input).unwrap(), source, "{format:?}: the source is unchanged");
     }
 }
+
+/// Opening another document drops the equation selected in the one shown before, so a paste
+/// into the new document is not refused by a selection the user can no longer see.
+#[test]
+fn opening_another_document_drops_the_previous_equation_selection_in_both_formats() {
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../../tests/fixtures/equation-inspector.hwpx")).unwrap();
+        let source = editor.encode_document(seed, format).unwrap();
+        let blank = editor.create_document().unwrap();
+        let destination_bytes = editor.encode_document(blank, format).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let input = scratch.path().join(format!("equation.{extension}"));
+        let destination = scratch.path().join(format!("destination.{extension}"));
+        std::fs::write(&input, &source).unwrap();
+        std::fs::write(&destination, &destination_bytes).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(input).unwrap();
+        let b = preview.page().unwrap().equations[0].bounds;
+        assert!(preview.begin_text_drag(b.x + b.width / 2.0, b.y + b.height / 2.0).is_some(), "{format:?}");
+        assert!(preview.selected_equation().is_some(), "{format:?}");
+        assert!(!preview.has_paste_target(), "{format:?}: a selected equation takes no paste");
+
+        preview.open_file(destination).unwrap();
+        assert!(preview.selected_equation().is_none(), "{format:?}");
+        assert!(preview.has_paste_target(), "{format:?}: the opened document takes a paste at its caret");
+    }
+}

@@ -8,15 +8,16 @@ use windows::{
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
                 DLGC_WANTARROWS, DLGC_WANTMESSAGE, GetClientRect, GetParent, GetWindowRect, IDC_SIZENS, LB_GETTOPINDEX, LB_SETTOPINDEX, LoadCursorW, MINMAXINFO, MapDialogRect, MoveWindow, SendMessageW, SetCursor, WM_GETDLGCODE, WM_KEYDOWN, WM_SETCURSOR,
-                WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
             },
         },
     },
-    core::{Error, Result},
+    core::{Error, Result, w},
 };
 use super::{CONTROLS, FOLDER_HEADING, FOLDER_SPLITTER, INLINE_FOLDERS, THREADS, WORKSPACES, control};
 
 const DEFAULT_SHARE: i32 = 570;
+const MIN_CLIENT_DLU: (i32, i32) = (392, 242);
 pub(super) const RELAYOUT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 77;
 
 #[derive(Clone, Copy)]
@@ -52,7 +53,8 @@ impl Limits {
         let start = units(window, 0, 28)?.1;
         let footer = units(window, 0, 119)?.1;
         let gap = units(window, 0, 22)?.1;
-        Ok(Self { start, total: (client.bottom - footer - start - gap).max(0), minimum: units(window, 0, 28)?.1 })
+        let height = client.bottom.max(units(window, 0, MIN_CLIENT_DLU.1)?.1);
+        Ok(Self { start, total: (height - footer - start - gap).max(0), minimum: units(window, 0, 28)?.1 })
     }
 
     fn upper(&self, share: i32) -> i32 {
@@ -81,6 +83,7 @@ impl FolderSplit {
         if !unsafe { SetWindowSubclass(grip, Some(grip_proc), 1, self as *const Self as usize) }.as_bool() {
             return Err(Error::from_thread());
         }
+        crate::accessibility::set_control_name(grip, Some(w!("채팅 및 연결 폴더 목록 높이 조절")));
         self.layout(window)
     }
 
@@ -91,7 +94,7 @@ impl FolderSplit {
             GetClientRect(window, &mut client)?;
             GetWindowRect(window, &mut frame)?;
         }
-        let (width, height) = units(window, 392, 242)?;
+        let (width, height) = units(window, MIN_CLIENT_DLU.0, MIN_CLIENT_DLU.1)?;
         info.ptMinTrackSize.x = width + frame.right - frame.left - client.right;
         info.ptMinTrackSize.y = height + frame.bottom - frame.top - client.bottom;
         Ok(())
@@ -118,28 +121,28 @@ impl FolderSplit {
     pub(super) fn layout(&self, window: HWND) -> Result<()> {
         let limits = Limits::new(window)?;
         let upper = limits.upper(self.share.get());
-        let y = limits.start + upper;
+        let offset = crate::screen_fit::dialog_scroll_offset(window);
+        let start = limits.start - offset.y;
+        let y = start + upper;
         let (left, grip) = units(window, 202, 8)?;
         let (right, label) = units(window, 380, 14)?;
         let width = right - left;
+        let left = left - offset.x;
         let move_control = |id, x, top, width, height: i32| unsafe {
             MoveWindow(control(window, id)?, x, top, width, height.max(0), true)
         };
-        resize_list(control(window, THREADS)?, left, limits.start, width, upper)?;
+        resize_list(control(window, THREADS)?, left, start, width, upper)?;
         move_control(FOLDER_SPLITTER, left, y, width, grip)?;
         move_control(FOLDER_HEADING, left, y + grip, width, label)?;
         resize_list(control(window, INLINE_FOLDERS)?, left, y + grip + label, width, limits.total - upper)?;
-        let mut client = RECT::default();
-        unsafe { GetClientRect(window, &mut client)? };
-        let footer = units(window, 0, 119)?.1;
-        let bottom = client.bottom - footer;
+        let bottom = start + limits.total + units(window, 0, 22)?.1;
         let (x, _) = units(window, 12, 0)?;
         let (width, _) = units(window, 178, 0)?;
-        move_control(WORKSPACES, x, limits.start, width, bottom - limits.start)?;
+        move_control(WORKSPACES, x - offset.x, start, width, bottom - start)?;
         for &(id, _, [x, y, w, h], _, _) in CONTROLS.iter().filter(|item| item.2[1] >= 200) {
             let (x, y) = units(window, x.into(), i32::from(y) - 200)?;
             let (w, h) = units(window, w.into(), h.into())?;
-            move_control(id, x, bottom + y, w, h)?;
+            move_control(id, x - offset.x, bottom + y, w, h)?;
         }
         Ok(())
     }
@@ -172,7 +175,7 @@ impl FolderSplit {
 fn pointer_y(grip: HWND, window: HWND, data: LPARAM) -> i32 {
     let mut point = POINT { x: 0, y: i32::from((data.0 >> 16) as i16) };
     unsafe { MapWindowPoints(Some(grip), Some(window), std::slice::from_mut(&mut point)); }
-    point.y
+    point.y + crate::screen_fit::dialog_scroll_offset(window).y
 }
 
 fn list_top(list: HWND) -> isize {
@@ -195,6 +198,9 @@ fn resize_list(list: HWND, x: i32, y: i32, width: i32, height: i32) -> Result<()
 unsafe extern "system" fn grip_proc(
     grip: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, reference: usize,
 ) -> LRESULT {
+    if message == WM_NCDESTROY {
+        crate::accessibility::set_control_name(grip, None);
+    }
     let split = unsafe { &*(reference as *const FolderSplit) };
     if let Ok(window) = unsafe { GetParent(grip) } {
         match message {

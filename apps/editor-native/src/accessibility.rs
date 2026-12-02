@@ -18,6 +18,47 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
+use windows::Win32::{
+    System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+    UI::{Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME}, WindowsAndMessaging::OBJID_CLIENT},
+};
+
+pub(crate) fn set_control_name(hwnd: HWND, name: Option<PCWSTR>) {
+    let Ok(_apartment) = crate::file_dialog::DialogApartment::enter() else { return };
+    let Ok(service) = (unsafe { CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER) })
+        else { return };
+    unsafe {
+        if let Some(name) = name {
+            let _ = service.SetHwndPropStr(hwnd, OBJID_CLIENT.0 as u32, 0, PROPID_ACC_NAME, name);
+        } else {
+            let _ = service.ClearHwndProps(hwnd, OBJID_CLIENT.0 as u32, 0, &[PROPID_ACC_NAME]);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) fn accessible_client(hwnd: HWND) -> std::result::Result<(String, i32, i32), Box<dyn std::error::Error>> {
+    use windows::core::Interface;
+    use windows::Win32::{
+        System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4, VariantToInt32},
+        UI::Accessibility::{AccessibleObjectFromWindow, IAccessible},
+    };
+    let _apartment = crate::file_dialog::DialogApartment::enter().map_err(|error| error.to_string())?;
+    let mut raw = std::ptr::null_mut();
+    let child = VARIANT { Anonymous: VARIANT_0 { Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+        vt: VT_I4, Anonymous: VARIANT_0_0_0 { lVal: 0 }, ..Default::default()
+    }) } };
+    unsafe {
+        AccessibleObjectFromWindow(hwnd, OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut raw)?;
+        if raw.is_null() { return Err(Error::from_hresult(windows::Win32::Foundation::E_POINTER).into()); }
+        let accessible = IAccessible::from_raw(raw);
+        let name = accessible.get_accName(&child).unwrap_or_default().to_string();
+        let role = VariantToInt32(&accessible.get_accRole(&child)?)?;
+        let state = VariantToInt32(&accessible.get_accState(&child)?)?;
+        Ok((name, role, state))
+    }
+}
+
 const MAX_TEXT_UNITS: usize = 4096;
 const SUBCLASS_ID: usize = 1;
 const PAGE_NAME: PCWSTR = w!("현재 쪽 텍스트");

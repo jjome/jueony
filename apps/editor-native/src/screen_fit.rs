@@ -25,9 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsChild, IsWindowVisible, MINMAXINFO, MapDialogRect,
     SB_BOTTOM, SB_HORZ, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
     SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_DPICHANGED, WM_GETMINMAXINFO,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_HSCROLL, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETTINGCHANGE, WM_TIMER, WM_VSCROLL, SPI_SETWORKAREA, WS_HSCROLL, WS_THICKFRAME,
-    WM_WINDOWPOSCHANGED, WS_VSCROLL,
+    WM_EXITSIZEMOVE, WM_SIZE, WM_WINDOWPOSCHANGED, WS_VSCROLL,
 };
 use windows::core::BOOL;
 
@@ -39,7 +39,7 @@ const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_ENTERIDLE: u32 = 0x0121;
 const MSGF_DIALOGBOX: usize = 0;
 const SUBCLASS_ID: usize = 0x4E023;
-const FOCUS_TIMER: usize = 0x4E023;
+pub(crate) const FOCUS_TIMER: usize = 0x4E023;
 const FOCUS_INTERVAL_MS: u32 = 120;
 // The dialog procedure follows the message result in a dialog's extra window data.
 const DIALOG_PROCEDURE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(size_of::<isize>() as i32);
@@ -107,6 +107,16 @@ pub(crate) fn minimum_track(area: RECT, dpi: u32) -> POINT {
 /// Smallest scroll change that brings `near..far` into a viewport of `room` at `offset`.
 pub(crate) fn reveal_offset(offset: i32, near: i32, far: i32, room: i32) -> i32 {
     if near < offset { near } else { offset.max(far - room).min(near) }
+}
+
+/// Origin for a resizable dialog that repositions its own children while scrolled.
+pub(crate) fn dialog_scroll_offset(window: HWND) -> POINT {
+    if unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32 & (WS_HSCROLL | WS_VSCROLL).0 == 0 { return POINT::default(); }
+    let position = |bar| {
+        let mut info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_POS, ..Default::default() };
+        unsafe { GetScrollInfo(window, bar, &mut info) }.map_or(0, |_| info.nPos)
+    };
+    POINT { x: position(SB_HORZ), y: position(SB_VERT) }
 }
 
 fn address(window: HWND) -> isize {
@@ -236,13 +246,33 @@ fn oversized(dialog: HWND) -> bool {
         .is_some_and(|fit| fit.scroll_x || fit.scroll_y)
 }
 
+// Ask a resizable dialog for the client area its own layout needs before installing the subclass
+// that bounds the tracking size to the monitor. Ordinary fixed templates use their initial size.
+fn resizable_minimum(dialog: HWND) -> Option<POINT> {
+    if unsafe { GetWindowLongPtrW(dialog, GWL_STYLE) } as u32 & WS_THICKFRAME.0 == 0 { return None; }
+    let (mut frame, mut client, mut limits) = (RECT::default(), RECT::default(), MINMAXINFO::default());
+    unsafe {
+        GetWindowRect(dialog, &mut frame).ok()?;
+        GetClientRect(dialog, &mut client).ok()?;
+        SendMessageW(dialog, WM_GETMINMAXINFO, None, Some(LPARAM((&mut limits as *mut MINMAXINFO) as isize)));
+    }
+    let x = limits.ptMinTrackSize.x - (frame.right - frame.left - client.right);
+    let y = limits.ptMinTrackSize.y - (frame.bottom - frame.top - client.bottom);
+    (x > 0 && y > 0).then_some(POINT { x, y })
+}
+
 /// Fits an owned dialog that is larger than the work area. A dialog that fits is left exactly as
 /// it is: no subclass, no move and no timer, so its hierarchy, position and messages stay the
 /// dialog manager's alone.
 fn adopt(dialog: HWND) {
-    if ADOPTED.with_borrow(|adopted| adopted.contains(&address(dialog))) || !own_dialog(dialog) || !oversized(dialog) {
+    if ADOPTED.with_borrow(|adopted| adopted.contains(&address(dialog))) || !own_dialog(dialog) {
         return;
     }
+    let minimum = resizable_minimum(dialog);
+    let mut client = RECT::default();
+    let clipped = minimum.is_some_and(|size| unsafe { GetClientRect(dialog, &mut client) }.is_ok()
+        && (size.x > client.right || size.y > client.bottom));
+    if !oversized(dialog) && !clipped { return; }
     let state = Rc::new(DialogFit::default());
     let binding = Rc::into_raw(Rc::clone(&state));
     if !unsafe { SetWindowSubclass(dialog, Some(fit_proc), SUBCLASS_ID, binding as usize) }.as_bool() {
@@ -250,12 +280,12 @@ fn adopt(dialog: HWND) {
         return;
     }
     ADOPTED.with_borrow_mut(|adopted| adopted.push(address(dialog)));
-    fit_dialog(dialog, &state);
+    fit_dialog(dialog, &state, minimum);
 }
 
-fn fit_dialog(dialog: HWND, state: &DialogFit) {
+fn fit_dialog(dialog: HWND, state: &DialogFit, minimum: Option<POINT>) {
     let Ok(mut slot) = state.viewport.try_borrow_mut() else { return };
-    if let Some(viewport) = Viewport::fit(dialog) {
+    if let Some(viewport) = Viewport::fit(dialog, minimum) {
         *slot = Some(viewport);
         state.focus.set(0);
         // Dialog navigation moves focus without telling the dialog, so follow it on a timer.
@@ -285,6 +315,7 @@ fn keep_inside(dialog: HWND) {
 struct Viewport {
     // Unscrolled template geometry at the DPI where the dialog was first fitted.
     template_dpi: u32,
+    resizable: bool,
     template_frame: POINT,
     template_client: POINT,
     content: POINT,
@@ -296,24 +327,19 @@ struct Viewport {
 impl Viewport {
     /// Returns a viewport only when the dialog cannot keep its natural size. A dialog that fits is
     /// not touched.
-    fn fit(window: HWND) -> Option<Self> {
+    fn fit(window: HWND, minimum: Option<POINT>) -> Option<Self> {
         let area = work_area(frame_owner(window))?;
         let mut frame = RECT::default();
         unsafe { GetWindowRect(window, &mut frame) }.ok()?;
         let fit = fit_frame(frame, area)?;
         let flags = SWP_NOACTIVATE | SWP_NOZORDER;
-        if !fit.scroll_x && !fit.scroll_y {
+        if !fit.scroll_x && !fit.scroll_y && minimum.is_none() {
             return None;
         }
         let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;
         if style & (WS_HSCROLL | WS_VSCROLL).0 != 0 {
             // The dialog already scrolls its own content.
             let _ = unsafe { SetWindowPos(window, None, fit.left, fit.top, 0, 0, flags | SWP_NOSIZE) };
-            return None;
-        }
-        if style & WS_THICKFRAME.0 != 0 {
-            // A resizable dialog lays its controls out again for the smaller frame.
-            let _ = unsafe { SetWindowPos(window, None, fit.left, fit.top, fit.width, fit.height, flags) };
             return None;
         }
 
@@ -323,11 +349,13 @@ impl Viewport {
             GetClientRect(window, &mut content).ok()?;
             let _ = MapDialogRect(window, &mut line);
         }
+        let extent = minimum.unwrap_or(POINT { x: content.right, y: content.bottom });
         let mut viewport = Self {
-            template_dpi: window_dpi(window),
-            template_frame: POINT { x: frame.right - frame.left, y: frame.bottom - frame.top },
-            template_client: POINT { x: content.right, y: content.bottom },
-            content: POINT { x: content.right, y: content.bottom },
+            template_dpi: window_dpi(window), resizable: minimum.is_some(),
+            template_frame: POINT { x: frame.right - frame.left + (extent.x - content.right).max(0),
+                y: frame.bottom - frame.top + (extent.y - content.bottom).max(0) },
+            template_client: extent,
+            content: extent,
             client: POINT::default(),
             offset: POINT::default(),
             line: POINT { x: line.right.max(1), y: line.bottom.max(1) },
@@ -351,13 +379,8 @@ impl Viewport {
         if unsafe { MapDialogRect(window, &mut line) }.is_ok() {
             self.line = POINT { x: line.right.max(1), y: line.bottom.max(1) };
         }
-        // Start measurement without the old bars; keeping both can prevent either one from
-        // disappearing when a newly enlarged work area fits the entire template again.
-        for bar in [SB_HORZ, SB_VERT] {
-            let info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE,
-                nMin: 0, nMax: 0, nPage: 1, ..Default::default() };
-            unsafe { SetScrollInfo(window, bar, &info, false); }
-        }
+        if self.resizable { self.move_to(window, POINT::default()); }
+        Self::clear_scrollbars(window);
         self.layout(window, area, fit)?;
         self.move_to(window, self.offset);
         Some(())
@@ -390,6 +413,25 @@ impl Viewport {
         self.measure(window)?;
         self.update_scrollbars(window);
         Some(())
+    }
+
+    fn clear_scrollbars(window: HWND) {
+        // Two existing bars can keep each other visible after the window grows.
+        for bar in [SB_HORZ, SB_VERT] {
+            let info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE,
+                nMin: 0, nMax: 0, nPage: 1, ..Default::default() };
+            unsafe { SetScrollInfo(window, bar, &info, false); }
+        }
+    }
+
+    fn resized(&mut self, window: HWND) -> Option<()> {
+        self.move_to(window, POINT::default());
+        Self::clear_scrollbars(window);
+        for _ in 0..2 {
+            self.measure(window)?;
+            self.update_scrollbars(window);
+        }
+        self.measure(window)
     }
 
     fn measure(&mut self, window: HWND) -> Option<()> {
@@ -514,6 +556,33 @@ unsafe extern "system" fn fit_proc(
     unsafe { Rc::increment_strong_count(binding) };
     let state = unsafe { Rc::from_raw(binding) };
     match message {
+        WM_GETMINMAXINFO if unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32 & WS_THICKFRAME.0 != 0 => {
+            let result = unsafe { DefSubclassProc(window, message, word, parameter) };
+            if let Some(info) = unsafe { (parameter.0 as *mut MINMAXINFO).as_mut() }
+                && let Some(area) = work_area(frame_owner(window)) {
+                info.ptMinTrackSize.x = info.ptMinTrackSize.x.min(area.right - area.left);
+                info.ptMinTrackSize.y = info.ptMinTrackSize.y.min(area.bottom - area.top);
+            }
+            return result;
+        }
+        WM_SIZE | WM_EXITSIZEMOVE => {
+            if let Ok(mut slot) = state.viewport.try_borrow_mut() && let Some(viewport) = slot.as_mut()
+                && viewport.resizable {
+                if message == WM_SIZE {
+                    let _ = viewport.resized(window);
+                    state.focus.set(0);
+                } else {
+                    let mut frame = RECT::default();
+                    if unsafe { GetWindowRect(window, &mut frame) }.is_ok() {
+                        let dpi = window_dpi(window);
+                        let at_template_dpi = |size: i32| ((i64::from(size) * i64::from(viewport.template_dpi)
+                            + i64::from(dpi) / 2) / i64::from(dpi)) as i32;
+                        viewport.template_frame = POINT { x: at_template_dpi(frame.right - frame.left),
+                            y: at_template_dpi(frame.bottom - frame.top) };
+                    }
+                }
+            }
+        }
         // A nested modal of this dialog idles with this dialog as its owner.
         WM_ENTERIDLE if word.0 == MSGF_DIALOGBOX => adopt(idle_dialog(parameter)),
         // A zero parameter marks the dialog's own bars, not a scroll bar control.

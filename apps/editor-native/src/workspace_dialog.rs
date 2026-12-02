@@ -1447,6 +1447,10 @@ mod tests {
             Ok::<_, String>(rect.bottom)
         };
         let expect = |correct: bool, label: &str| correct.then_some(()).ok_or_else(|| label.to_owned());
+        let (name, role, _) = crate::accessibility::accessible_client(grip).map_err(|error| error.to_string())?;
+        expect(name == "채팅 및 연결 폴더 목록 높이 조절"
+            && role == windows::Win32::UI::Accessibility::ROLE_SYSTEM_PUSHBUTTON as i32,
+            "the separator does not expose its accessible name and button role")?;
         expect(unsafe { GetNextDlgTabItem(dialog, Some(threads), false) }.ok() == Some(grip),
             "Tab from the chat list does not reach the separator")?;
         expect(send(grip, WM_GETDLGCODE, 0, 0) & DLGC_WANTARROWS as isize != 0,
@@ -1461,7 +1465,86 @@ mod tests {
         send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
         expect(height(threads)? < upper && height(threads)? > 0, "Home did not move to the chat list minimum")?;
         expect(unsafe { GetFocus() } == grip, "the separator lost the focus while moving")?;
-        Ok(())
+        check_narrow_workspace(dialog)
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn check_narrow_workspace(dialog: HWND) -> Result<(), String> {
+        use crate::screen_fit::{self, TEST_WORK_AREA};
+        use windows::Win32::{
+            Foundation::{POINT, RECT}, Graphics::Gdi::ClientToScreen,
+            UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::{
+                GetClientRect, GetWindowRect, GW_OWNER, MapDialogRect, MoveWindow, SPI_SETWORKAREA,
+                WM_EXITSIZEMOVE, WM_NEXTDLGCTL, WM_SETTINGCHANGE, WM_TIMER,
+            }},
+        };
+        let rect = |window| {
+            let mut bounds = RECT::default();
+            unsafe { GetWindowRect(window, &mut bounds) }.map_err(|error| error.to_string())?;
+            Ok::<_, String>(bounds)
+        };
+        let contains = |outer: RECT, inner: RECT| inner.left >= outer.left && inner.top >= outer.top
+            && inner.right <= outer.right && inner.bottom <= outer.bottom && inner.right > inner.left && inner.bottom > inner.top;
+        let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+        let timer = || unsafe { SendMessageW(dialog, WM_TIMER, Some(WPARAM(screen_fit::FOCUS_TIMER)), None) };
+        let display = || unsafe { SendMessageW(dialog, WM_SETTINGCHANGE, Some(WPARAM(SPI_SETWORKAREA.0 as usize)), None) };
+        let owner = unsafe { GetWindow(dialog, GW_OWNER) }.map_err(|error| error.to_string())?;
+        let initial = rect(dialog)?;
+        let mut narrow = RECT { right: 284, bottom: 205, ..RECT::default() };
+        unsafe { MapDialogRect(dialog, &mut narrow) }.map_err(|error| error.to_string())?;
+        let area = RECT { left: initial.left, top: initial.top, right: initial.left + narrow.right,
+            bottom: initial.top + narrow.bottom };
+        let prior = TEST_WORK_AREA.replace(Some(area));
+        let result = (|| {
+            // This probe's owner is a stock test window; deliver the same owner hook as the editor.
+            screen_fit::route_owner_message(owner, WM_SETTINGCHANGE, WPARAM(SPI_SETWORKAREA.0 as usize), LPARAM(0));
+            if !contains(area, rect(dialog)?) { return Err("the workspace frame exceeds the narrow work area".into()); }
+            let folders = control(dialog, INLINE_FOLDERS).map_err(|error| error.to_string())?;
+            let close = control(dialog, CLOSE).map_err(|error| error.to_string())?;
+            let mut saw_folders = false;
+            let mut saw_close = false;
+            for _ in 0..CONTROLS.len() {
+                unsafe { SendMessageW(dialog, WM_NEXTDLGCTL, None, None); }
+                timer();
+                let focus = unsafe { GetFocus() };
+                if focus != folders && focus != close { continue; }
+                let mut client = RECT::default();
+                let mut origin = POINT::default();
+                unsafe { GetClientRect(dialog, &mut client) }.map_err(|error| error.to_string())?;
+                if !unsafe { ClientToScreen(dialog, &mut origin) }.as_bool() { return Err("missing client origin".into()); }
+                let visible = RECT { left: origin.x, top: origin.y, right: origin.x + client.right, bottom: origin.y + client.bottom };
+                if !contains(visible, rect(focus)?) || !contains(area, rect(focus)?) {
+                    return Err("the focused folder list or Close button is clipped".into());
+                }
+                saw_folders |= focus == folders;
+                saw_close |= focus == close;
+                if saw_folders && saw_close { break; }
+            }
+            if !saw_folders || !saw_close || screen_fit::dialog_scroll_offset(dialog).x == 0 {
+                return Err("Tab did not reach both right-hand controls using horizontal scroll".into());
+            }
+
+            // Give the modal enough room to restore its size, then resize it as a user would.
+            TEST_WORK_AREA.set(Some(RECT { left: initial.left - 30, top: initial.top - 30,
+                right: initial.right + 150, bottom: initial.bottom + 150 }));
+            display();
+            timer();
+            if size(rect(dialog)?) != size(initial) || screen_fit::dialog_scroll_offset(dialog) != POINT::default() {
+                return Err("the enlarged work area did not restore the frame and content origin".into());
+            }
+            let (width, height) = size(initial);
+            unsafe { MoveWindow(dialog, initial.left, initial.top, width + 24, height + 20, true) }
+                .map_err(|error| error.to_string())?;
+            unsafe { SendMessageW(dialog, WM_EXITSIZEMOVE, None, None); }
+            display();
+            timer();
+            if size(rect(dialog)?) != (width + 24, height + 20) {
+                return Err("the later display notification discarded the manual resize".into());
+            }
+            Ok(())
+        })();
+        TEST_WORK_AREA.set(prior);
+        result
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]
@@ -1476,8 +1559,9 @@ mod tests {
                 .args(["--exact", &format!("workspace_dialog::tests::{test}")])
                 .env(CHILD, "1")
                 .output().unwrap();
-            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr));
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.lines().any(|line| line.starts_with("test result: ok. 1 passed; 0 failed;")),
+                "{stdout}{}", String::from_utf8_lossy(&output.stderr));
             return;
         }
 

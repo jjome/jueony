@@ -16,10 +16,10 @@ use jueony_editor_native::{
         Cancellation,
         google_account::{
             CONNECTION_DESTINATIONS, GOOGLE_ACCOUNT_SCOPE, GoogleAccountError, GoogleConnection,
-            GoogleDesktopRegistration, REGISTRATION_PATH_VARIABLE, revoke_account,
+            GoogleDesktopRegistration, REGISTRATION_PATH_VARIABLE,
         },
         model_credentials::google_account_store::{
-            GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint,
+            GoogleAccountRecord, GoogleRegistrationSlot, SlotFingerprint,
         },
     },
     workspaces::WorkspaceId,
@@ -37,6 +37,7 @@ use windows::{
 
 use super::WindowState;
 use crate::{
+    credential_session::{GoogleRevocationOutcome, revoke_reviewed_google_connection},
     document_tabs::DocumentTabId,
     model_job::google_account::institution_policy_configured,
 };
@@ -55,31 +56,7 @@ struct OwnerScope {
 
 enum LinkWork {
     Connect(JoinHandle<Result<GoogleAccountRecord, GoogleAccountError>>),
-    Disconnect(JoinHandle<Result<DisconnectOutcome, GoogleAccountError>>),
-}
-
-enum DisconnectOutcome {
-    Removed,
-    RevocationUnconfirmed(GoogleAccountError),
-}
-
-fn revoke_reviewed_connection(
-    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, cancellation: &Cancellation,
-) -> Result<DisconnectOutcome, GoogleAccountError> {
-    let store = GoogleAccountStore::open(directory)?;
-    // Other writers fail immediately. Only this worker holds the slot during the bounded request.
-    let lease = store.lock_if_unchanged(slot, seen)?.ok_or(GoogleAccountError::Changed)?;
-    let record = lease.read()?.ok_or(GoogleAccountError::Changed)?;
-    if cancellation.is_cancelled() { return Err(GoogleAccountError::Cancelled); }
-    if institution_policy_configured() { return Err(GoogleAccountError::PolicyBlocked); }
-    if GoogleDesktopRegistration::configured()?.map(|registration| registration.slot()) != Some(slot) {
-        return Err(GoogleAccountError::Changed);
-    }
-    match revoke_account(&record, cancellation) {
-        Ok(()) if lease.delete()? => Ok(DisconnectOutcome::Removed),
-        Ok(()) => Err(GoogleAccountError::Changed),
-        Err(error) => Ok(DisconnectOutcome::RevocationUnconfirmed(error)),
-    }
+    Disconnect(JoinHandle<Result<GoogleRevocationOutcome, GoogleAccountError>>),
 }
 
 impl LinkWork {
@@ -384,7 +361,7 @@ impl WindowState {
         let signal = cancellation.clone();
         let reviewed_directory = directory.clone();
         let worker = thread::Builder::new().name("jueony-google-account".into())
-            .spawn(move || revoke_reviewed_connection(&reviewed_directory, slot, seen, &signal));
+            .spawn(move || revoke_reviewed_google_connection(&reviewed_directory, slot, seen, &signal));
         let Ok(worker) = worker else {
             return self.set_notice(hwnd, "Google 계정 연결 해제 작업을 시작할 수 없습니다.");
         };
@@ -443,14 +420,14 @@ impl WindowState {
             }
             LinkWork::Disconnect(worker) => {
                 match worker.join().unwrap_or(Err(GoogleAccountError::Unavailable)) {
-                    Ok(DisconnectOutcome::Removed) => {
+                    Ok(GoogleRevocationOutcome::RevokedAndRemoved) => {
                         self.set_notice(hwnd, "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.");
                     }
-                    Ok(DisconnectOutcome::RevocationUnconfirmed(GoogleAccountError::Cancelled)) | Err(GoogleAccountError::Cancelled) => {
+                    Ok(GoogleRevocationOutcome::RevocationUnconfirmed(GoogleAccountError::Cancelled)) | Err(GoogleAccountError::Cancelled) => {
                         self.set_notice(hwnd, "Google 계정 연결 해제를 취소했습니다. 이 PC의 연결 정보는 유지했습니다.");
                     }
                     Err(error) => self.set_notice(hwnd, error.to_string()),
-                    Ok(DisconnectOutcome::RevocationUnconfirmed(error)) => {
+                    Ok(GoogleRevocationOutcome::RevocationUnconfirmed(error)) => {
                         if let Err(error) = self.current_google_disconnect_review(hwnd, &scope, &directory, slot, seen) {
                             return self.set_notice(hwnd, error.to_string());
                         }

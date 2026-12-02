@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::model_runtime::{
-    google_account::GoogleAccountError,
+    Cancellation,
+    google_account::{GoogleAccountError, GoogleDesktopRegistration, revoke_account},
     legacy_connections::{LegacyKeyImportReceipt, LegacyKeyPreview, import_previewed_legacy_keys, preview_legacy_keys},
     model_credentials::{
         CredentialStore,
@@ -14,7 +15,10 @@ use jueony_editor_native::model_runtime::{
     },
 };
 
-use crate::profile_directory::{ProfileArea, ProfileDirectory};
+use crate::{
+    model_job::google_account::institution_policy_configured,
+    profile_directory::{ProfileArea, ProfileDirectory},
+};
 
 /// The Google account store and its folder. `create` makes the folder first; otherwise a profile
 /// without the folder has no store.
@@ -38,6 +42,32 @@ pub(crate) fn remove_google_connection(
     directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
 ) -> Result<bool, GoogleAccountError> {
     Ok(GoogleAccountStore::open(directory)?.delete_if_unchanged(slot, seen)?)
+}
+
+/// Whether the approved Google revocation also removed the reviewed local slot.
+pub(crate) enum GoogleRevocationOutcome {
+    RevokedAndRemoved,
+    RevocationUnconfirmed(GoogleAccountError),
+}
+
+/// Revalidates the reviewed slot under its writer lock before revoking and removing the connection.
+pub(crate) fn revoke_reviewed_google_connection(
+    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, cancellation: &Cancellation,
+) -> Result<GoogleRevocationOutcome, GoogleAccountError> {
+    let store = GoogleAccountStore::open(directory)?;
+    // Other writers fail immediately. Only this worker holds the slot during the bounded request.
+    let lease = store.lock_if_unchanged(slot, seen)?.ok_or(GoogleAccountError::Changed)?;
+    let record = lease.read()?.ok_or(GoogleAccountError::Changed)?;
+    if cancellation.is_cancelled() { return Err(GoogleAccountError::Cancelled); }
+    if institution_policy_configured() { return Err(GoogleAccountError::PolicyBlocked); }
+    if GoogleDesktopRegistration::configured()?.map(|registration| registration.slot()) != Some(slot) {
+        return Err(GoogleAccountError::Changed);
+    }
+    match revoke_account(&record, cancellation) {
+        Ok(()) if lease.delete()? => Ok(GoogleRevocationOutcome::RevokedAndRemoved),
+        Ok(()) => Err(GoogleAccountError::Changed),
+        Err(error) => Ok(GoogleRevocationOutcome::RevocationUnconfirmed(error)),
+    }
 }
 
 /// Reads both stores without creating the native key folder.

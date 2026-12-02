@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
 
 use jueony_editor_native::{DocumentFormat, DocumentSourceLocation, DocumentVersion};
 use jueony_editor_native::view_preferences::DocumentContentFingerprint;
@@ -15,17 +16,37 @@ use crate::workspace_session::WorkspaceSession;
 
 type NavigationResult<T> = Result<T, Box<dyn Error>>;
 
+struct ResponseOrigin<'a> {
+    proof: &'a ResponseSource,
+    tab: DocumentTabId,
+    epoch: u64,
+    version: DocumentVersion,
+    editor: Arc<()>,
+}
+
+#[cfg(all(test, feature = "model-loopback-tests"))]
+thread_local! {
+    pub(super) static BEFORE_RESPONSE_TAB_EXPOSURE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl WindowState {
     pub(super) fn navigate_response_source(&self, hwnd: HWND, proof: &ResponseSource) -> NavigationResult<()> {
         if !proof.can_navigate() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err("현재 원문 위치로 이동할 수 없습니다.".into());
         }
+        let origin = {
+            let preview = self.preview.borrow();
+            ResponseOrigin { proof, tab: self.active_document_tab().ok_or("현재 문서 탭을 찾을 수 없습니다.")?,
+                epoch: self.manual_model_tab_epoch.get(), version: preview.document_version(),
+                editor: preview.reference_editor().review_identity() }
+        };
         let text = self.read_response_source(proof, 0)?;
-        let store = WorkspaceSession::store_at(&proof.profile)?;
+        let mut store = WorkspaceSession::store_at(&proof.profile)?;
         let (tab, version, location) = match proof.source.as_ref() {
             SelectedReference::Native(source) | SelectedReference::ClosedWithOpenTab { source, .. }
             | SelectedReference::OpenPair { selection: OpenPairCitation::Disk(source), .. } => {
-                return self.navigate_saved_response_source(hwnd, store, source, &text);
+                return self.navigate_saved_response_source(hwnd, store, source, &text, &origin);
             }
             SelectedReference::OpenTab(source) => source.navigation_target(),
             SelectedReference::OpenPair { pair, selection: OpenPairCitation::Live(citation), .. } => {
@@ -46,11 +67,12 @@ impl WindowState {
                 return Err("다른 업무의 원본 탭으로 이동할 수 없습니다.".into());
             }
         }
-        self.focus_response_tab(hwnd, tab, version, location, &text)
+        self.expose_response_tab(&origin, &mut store, Some(tab), || self.focus_response_tab(hwnd, tab, version, location, &text))
     }
 
     fn navigate_saved_response_source(
         &self, hwnd: HWND, mut store: WorkspaceStore, source: &SelectedWorkspaceCitation, text: &str,
+        origin: &ResponseOrigin<'_>,
     ) -> NavigationResult<()> {
         // Keep the named source held through matching an existing tab or publishing its verified bytes.
         let (bytes, _hold) = read_reference_source(&mut store, source)?;
@@ -63,7 +85,7 @@ impl WindowState {
         }.canonicalize()?;
         let location = source.citation.location();
         if let Some((tab, version)) = self.saved_response_tab(&store, source, &path)? {
-            return self.focus_response_tab(hwnd, tab, version, location, text);
+            return self.expose_response_tab(origin, &mut store, Some(tab), || self.focus_response_tab(hwnd, tab, version, location, text));
         }
         let format = match path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref() {
             Some("hwp") if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => DocumentFormat::Hwp,
@@ -75,11 +97,43 @@ impl WindowState {
             profile: source.profile.clone(), workspace: source.workspace, identity: source.source_identity,
             canonical_path: path, file_name, bytes, format, location,
         }).map_err(|_| "승인한 원본의 문단 또는 셀을 표시할 수 없습니다.")?;
-        if !self.publish_document_tab(hwnd, preview) {
-            return Err("읽기 전용 원본 탭을 열 수 없습니다.".into());
+        self.expose_response_tab(origin, &mut store, None, || {
+            if !self.publish_document_tab(hwnd, preview) {
+                return Err("읽기 전용 원본 탭을 열 수 없습니다.".into());
+            }
+            self.reveal_response_point(hwnd, point);
+            Ok(())
+        })
+    }
+
+    fn expose_response_tab(
+        &self, origin: &ResponseOrigin<'_>, store: &mut WorkspaceStore, destination: Option<DocumentTabId>,
+        expose: impl FnOnce() -> NavigationResult<()>,
+    ) -> NavigationResult<()> {
+        #[cfg(all(test, feature = "model-loopback-tests"))]
+        if let Some(change) = BEFORE_RESPONSE_TAB_EXPOSURE.take() { change(); }
+        let workspace = origin.proof.workspace.ok_or("승인한 업무가 없습니다.")?;
+        if store.directory() != origin.proof.profile || self.active_document_tab() != Some(origin.tab)
+            || self.manual_model_tab_epoch.get() != origin.epoch {
+            return Err("자료를 확인하던 업무 또는 문서 탭이 바뀌었습니다.".into());
         }
-        self.reveal_response_point(hwnd, point);
-        Ok(())
+        // Pin the same workspace and active-chat revision through both tab publication and focus.
+        let _guard = store.guard_workspace_activation(workspace.get(), origin.proof.revision)
+            .map_err(|_| "자료를 승인한 업무 또는 채팅을 확인할 수 없어 원문을 열지 않았습니다.")?;
+        let switching = destination != Some(origin.tab);
+        {
+            let mut preview = self.preview.borrow_mut();
+            if !preview.is_current_version(origin.version) || !Arc::ptr_eq(&origin.editor, &preview.reference_editor().review_identity()) {
+                return Err("자료를 확인하던 문서가 바뀌었습니다.".into());
+            }
+            if switching { preview.remember_response_return_selection(); }
+        }
+        let result = expose();
+        if switching && self.active_document_tab() == Some(origin.tab) {
+            // No tab was parked, or the attempted activation returned to the requesting tab.
+            self.preview.borrow_mut().restore_response_return_selection();
+        }
+        result
     }
 
     fn saved_response_tab(

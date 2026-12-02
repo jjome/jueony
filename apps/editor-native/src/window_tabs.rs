@@ -473,6 +473,7 @@ impl WindowState {
         }
         document.preview.clear_wrapped_line_end();
         document.preview.record_painted_object_owners(None);
+        document.preview.restore_response_return_selection();
         if document.preview.picture_pair_owners().is_some()
             && !self.picture_pair_binding_is_current(&document.preview, document.document_view.as_ref())
         {

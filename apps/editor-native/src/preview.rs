@@ -89,7 +89,7 @@ mod g021_paragraph_measure_test;
 mod nr12_agent_tests;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
-use block_selection::{BlockSelection, ReadOnlyBodySpan, WrappedLineEnd};
+use block_selection::{BlockSelection, ReadOnlyBodySpan, ResponseReturnSelection, WrappedLineEnd};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -294,6 +294,7 @@ pub struct Preview {
     cell_search: Option<cell_search::CellSearch>,
     body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
     read_only_body_span: Option<ReadOnlyBodySpan>,
+    response_return_selection: Option<ResponseReturnSelection>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -550,6 +551,7 @@ impl Preview {
             cell_search: None,
             body_span_overlay: None,
             read_only_body_span: None,
+            response_return_selection: None,
         })
     }
 

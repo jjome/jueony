@@ -16,6 +16,14 @@ pub(super) struct ReadOnlyBodySpan {
     pub(super) fragments: Vec<jueony_editor_native::CellSearchFragment>,
 }
 
+pub(super) struct ResponseReturnSelection {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    caret: TextPosition,
+    anchor: TextPosition,
+    page: u32,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WrappedLineEnd {
     version: DocumentVersion,
@@ -386,6 +394,23 @@ impl Preview {
             self.selection.clear();
         }
         self.read_only_body_span = None;
+    }
+
+    pub(crate) fn remember_response_return_selection(&mut self) {
+        self.response_return_selection = self.current_read_only_body_span().map(|span| ResponseReturnSelection {
+            editor: self.editor.review_identity(), version: self.version,
+            caret: span.caret, anchor: span.anchor, page: span.page,
+        });
+    }
+
+    pub(crate) fn restore_response_return_selection(&mut self) {
+        let Some(saved) = self.response_return_selection.take() else { return };
+        if self.version == saved.version && Arc::ptr_eq(&self.editor.review_identity(), &saved.editor)
+            && self.caret == saved.caret && self.page().map(|page| page.index) == Some(saved.page)
+            && self.body_edge_has_focus() && self.selection.anchor().is_none()
+        {
+            self.select_read_only_body_span(saved.caret, saved.anchor);
+        }
     }
 
     fn body_edge_has_focus(&self) -> bool {

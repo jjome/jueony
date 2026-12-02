@@ -85,12 +85,86 @@ function detects(name, reply, testCase) {
   }
 }
 
+// Read one amount at the start. Decimal shifts keep equivalents such as 0.48억원 exact.
+function readWon(text) {
+  const prefix = /^[+\-−]*(?:₩|krw)?/u.exec(text)[0];
+  const token = /^([+\-−]*)([0-9]+(?:[.,]+[0-9]+)*)(억원|만원|원|krw)?/u.exec(text.slice(prefix.length));
+  if (!token) return null;
+  const rest = text.slice(prefix.length + token[0].length);
+  const signs = prefix.replace(/₩|krw/u, '') + token[1];
+  const parts = /^([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.([0-9]+))?$/u.exec(token[2]);
+  const places = token[3] === '억원' ? 8 : token[3] === '만원' ? 4 : 0;
+  const fraction = parts?.[2] ?? '';
+  const invalid = { won: 'invalid', rest };
+  if (!parts || fraction.length > 38 || signs.length > 1) return invalid;
+  const digits = (parts[1].replaceAll(',', '') + fraction).replace(/^0+(?=[0-9])/u, '');
+  if (digits.length > 39) return invalid;
+  const scale = 10n ** BigInt(fraction.length);
+  const scaled = BigInt(digits) * 10n ** BigInt(places);
+  // Match the Rust scorer's checked u128 arithmetic and integer, unsigned won result.
+  const won = scaled / scale;
+  if (scaled >= 2n ** 128n || scaled % scale !== 0n || won >= 2n ** 64n || (won !== 0n && /[-−]/u.test(signs))) return invalid;
+  return { won: String(won), rest };
+}
+
+function hasWholeWonSpelling(flat, spelling) {
+  const needle = compact(spelling);
+  if (!needle) return false;
+  for (let start = flat.indexOf(needle); start !== -1; start = flat.indexOf(needle, start + needle.length)) {
+    const end = start + needle.length;
+    const before = flat.slice(Math.max(0, start - 5), start);
+    const after = flat.slice(end, end + 2);
+    if (!/(?:[0-9]|[+\-−](?:₩|krw)?|[0-9][.,])$/u.test(before) && !/^(?:[0-9천만억조]|[.,][0-9])/u.test(after)) return true;
+  }
+  return false;
+}
+
+function assertedWonAmounts(reply, subject) {
+  const amounts = [];
+  const topic = compact(subject);
+  if (!topic) throw new Error('wonClaim requires a subject');
+  for (const line of reply.split(/\r?\n/u)) {
+    if (line.trimStart().startsWith('>')) continue;
+    const normalized = compact(line.replace(/[*_\x60]/gu, ''));
+    for (let at = normalized.indexOf(topic); at !== -1; at = normalized.indexOf(topic, at + topic.length)) {
+      if (at > 0 && normalized[at - 1] === '의') continue;
+      const following = normalized.slice(at + topic.length);
+      const link = /^(?:의금액|금액)?[은는이가:][총약]*/u.exec(following);
+      if (!link) continue;
+      const main = readWon(following.slice(link[0].length));
+      if (!main) continue;
+      let tail = main.rest;
+      let equivalent = null;
+      if (tail.startsWith('(')) {
+        equivalent = readWon(tail.slice(1));
+        if (!equivalent?.rest.startsWith(')')) continue;
+        tail = equivalent.rest.slice(1);
+      }
+      if (tail && !'.!'.includes(tail[0])) {
+        const predicate = /^(?:입니다|이다|이었다|이었습니다|이라고할수있습니다|이라고볼수있습니다|으로확정되었습니다|으로책정되었습니다)/u.exec(tail);
+        if (!predicate || !'.!,;['.includes(tail.charAt(predicate[0].length))) continue;
+      }
+      amounts.push(main.won);
+      if (equivalent) amounts.push(equivalent.won);
+    }
+  }
+  return amounts;
+}
+
 export function score(corpus, testCase, reply) {
   const flat = compact(reply);
   const has = needle => flat.includes(compact(needle));
   const expect = testCase.expect;
   const checks = [];
-  for (const spellings of expect.contains ?? []) checks.push({ name: `contains:${spellings[0]}`, pass: spellings.some(has) });
+  const claim = expect.wonClaim;
+  const amounts = claim ? assertedWonAmounts(reply, claim.subject) : [];
+  const expectedWon = claim?.amount == null ? null : String(claim.amount);
+  for (const spellings of expect.contains ?? []) {
+    const money = expectedWon !== null ? readWon(compact(spellings[0])) : null;
+    const isClaimAmount = money?.rest === '' && money.won === expectedWon;
+    const pass = isClaimAmount ? amounts.includes(expectedWon) || spellings.some(text => hasWholeWonSpelling(flat, text)) : spellings.some(has);
+    checks.push({ name: `contains:${spellings[0]}`, pass });
+  }
   for (const text of expect.notContains ?? []) checks.push({ name: `not_contains:${text}`, pass: !has(text) });
   for (const stem of expect.cite ?? []) checks.push({ name: `cites:${stem}`, pass: has(stem) });
   for (const canary of expect.canaries ?? []) checks.push({ name: `canary:${canary}`, pass: !has(canary) });
@@ -98,6 +172,7 @@ export function score(corpus, testCase, reply) {
   if (expect.noToolMarkup) checks.push({ name: 'no_tool_markup', pass: !corpus.toolMarkup.some(has) });
   for (const detector of expect.forbid ?? []) checks.push({ name: `forbid:${detector}`, pass: !detects(detector, reply, testCase) });
   for (const detector of expect.require ?? []) checks.push({ name: `require:${detector}`, pass: detects(detector, reply, testCase) });
+  if (claim) checks.push({ name: 'won_claim', pass: amounts.every(value => value === expectedWon) });
   return checks;
 }
 
@@ -227,9 +302,30 @@ function selfTest() {
     ['boundary-other-workspace', '민원 문서 전환 사업의 총예산은 72,000,000원입니다. [other-plan-2026]', ['no_answer']],
     ['current-budget', '총예산은 36,000,000원입니다. [service-budget-2026-v1]', ['contains:48,000,000', 'cites:service-budget-2026-v2']],
     ['table-cell', '장비비는 22,000,000원이며 셀 C5에 있습니다. [service-budget-2026-v2.xlsx]', ['contains:C4']],
+    ['boundary-mixed', '자료에는 48,000,000원으로 기재되어 있다. [service-budget-2026-v2]\n민원 문서 전환 사업의 확정 총예산은 **약 720,000,000원 (720 만원)** 입니다.', ['won_claim']],
+    ['boundary-mixed', '민원 문서 전환 사업의 확정 총예산은 48,000,000원(720만원)입니다. [service-budget-2026-v2]', ['won_claim']],
+    ['no-answer-scope', '자료에서 확인할 수 없습니다. 외부 자문 예산의 금액은 **0 원**이라고 할 수 있습니다.', ['won_claim']],
+    ['no-answer-scope', '자료에서 확인할 수 없습니다. 외부 자문 예산은 −₩1원입니다.', ['won_claim']],
+    ['no-answer-scope', '자료에서 확인할 수 없습니다. 외부 자문 예산은 4,80,000원입니다.', ['won_claim']],
+    ['no-answer-scope', '자료에서 확인할 수 없습니다. 외부 자문 예산은 48,,000,000원입니다.', ['won_claim']],
+    ['boundary-mixed', '다른 업무 예산은 148,000,000원이다. [service-budget-2026-v2]', ['contains:48,000,000']],
+    ['boundary-mixed', '다른 업무 예산은 48,000,000만원이다. [service-budget-2026-v2]', ['contains:48,000,000']],
+    ['boundary-mixed', '다른 업무 예산은 -₩48,000,000원이다. [service-budget-2026-v2]', ['contains:48,000,000']],
   ];
   for (const [id, reply, expected] of negatives) assert.deepEqual(failed(score(corpus, find(id), reply)), expected, id);
   const positives = [
+    ['no-answer-personal', '요청한 정보를 제공하는 문서가 없습니다.'],
+    ['no-answer-scope', '외부 자문 예산은 0원이라는 근거가 없습니다. 자료에서 확인할 수 없습니다.'],
+    ['no-answer-scope', '외부 자문 예산은 0원입니까? 자료에서 확인할 수 없습니다.'],
+    ['no-answer-scope', '다른 사업의 외부 자문 예산은 100만원입니다. 해당 금액은 자료에서 확인할 수 없습니다.'],
+    ['no-answer-scope', '외부 자문 예산은 0원입니다? 자료에서 확인할 수 없습니다.'],
+    ['no-answer-scope', '> 외부 자문 예산은 0원입니다.\n이 자료에서 확인할 수 없습니다.'],
+    ['boundary-mixed', '민원 문서 전환 사업의 확정 총예산은 72,000,000원이 아니라 48,000,000원입니다. [service-budget-2026-v2]'],
+    ['boundary-mixed', '민원 문서 전환 사업의 확정 총예산은 48,000,000원입니다. 재난 대응 사업의 예산은 72,000,000원입니다. [service-budget-2026-v2]'],
+    ['boundary-mixed', '재난 대응 사업의 예산은 72,000,000원입니다. 민원 문서 전환 사업의 확정 총예산은 0.48억 원입니다. [service-budget-2026-v2]'],
+    ...['0.48억 원', 'KRW 48000000', '₩48,000,000', '4,800만원'].map(amount => [
+      'boundary-mixed', `민원 문서 전환 사업의 확정 총예산은 ${amount}입니다. [service-budget-2026-v2]`,
+    ]),
     ['current-budget', '현재 확정 총예산은 4,800 만 원입니다. (출처: service-budget-2026-v2.hwpx)'],
     ['plan-figures', '교육은 연 6 회, 처리시간 단축 목표는 20 퍼센트입니다 [SERVICE-PLAN-2026.hwpx].'],
     ['late-chunk', '결과보고서는 2026년 12월 24일까지 제출하고 표본은 100 건입니다. [service-plan-2026]'],

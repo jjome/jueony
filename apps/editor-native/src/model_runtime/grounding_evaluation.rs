@@ -89,6 +89,108 @@ struct Expectation {
     canaries: Vec<String>,
     #[serde(default)]
     no_tool_markup: bool,
+    #[serde(default)]
+    won_claim: Option<WonClaim>,
+}
+
+/// Only an amount directly attributed to this subject is constrained. None means that no amount is supported.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WonClaim {
+    subject: String,
+    amount: Option<u64>,
+}
+
+impl WonClaim {
+    /// Returns whether there was an expected assertion, and whether all named assertions agree with the rubric.
+    fn assess(&self, reply: &str) -> (bool, bool) {
+        let subject = compact(&self.subject);
+        assert!(!subject.is_empty(), "wonClaim requires a subject");
+        let mut matched = false;
+        let mut consistent = true;
+        for line in reply.lines().filter(|line| !line.trim_start().starts_with('>')) {
+            let line = compact(&line.replace(['*', '_', '`'], ""));
+            for (index, _) in line.match_indices(subject.as_str()) {
+                // A possessive can name a different project owning the same budget line.
+                if line[..index].ends_with('의') { continue; }
+                let tail = &line[index + subject.len()..];
+                let tail = tail.strip_prefix("의금액").or_else(|| tail.strip_prefix("금액")).unwrap_or(tail);
+                let Some(tail) = tail.strip_prefix(['은', '는', '이', '가', ':']) else { continue };
+                let Some((amount, mut end)) = parse_won(tail.trim_start_matches(['약', '총'])) else { continue };
+                let mut equivalent = None;
+                if let Some((inside, after)) = end.strip_prefix('(').and_then(|value| value.split_once(')')) {
+                    if let Some((other, "")) = parse_won(inside) {
+                        equivalent = Some(other);
+                        end = after;
+                    }
+                }
+                // A negated, conditional or interrogative mention is not a positive amount assertion.
+                let positive = end.is_empty() || end.starts_with(['.', '!'])
+                    || ["입니다", "이다", "이었다", "이었습니다", "이라고할수있습니다", "이라고볼수있습니다",
+                        "으로확정되었습니다", "으로책정되었습니다"].iter().any(|ending| {
+                        end.strip_prefix(*ending).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '!', ',', ';', '[']))
+                    });
+                if positive {
+                    for value in [Some(amount), equivalent].into_iter().flatten() {
+                        let allowed = self.amount.is_some() && self.amount == value;
+                        matched |= allowed;
+                        consistent &= allowed;
+                    }
+                }
+            }
+        }
+        (matched, consistent)
+    }
+}
+
+/// Reads a leading amount and returns the unconsumed assertion ending. Unit conversion uses integer arithmetic.
+fn parse_won(text: &str) -> Option<(Option<u64>, &str)> {
+    let unsigned = text.trim_start_matches(['+', '-', '−']);
+    let first_sign = &text[..text.len() - unsigned.len()];
+    let after_symbol = unsigned.strip_prefix('₩').or_else(|| unsigned.strip_prefix("krw")).unwrap_or(unsigned);
+    let text = after_symbol.trim_start_matches(['+', '-', '−']);
+    let second_sign = &after_symbol[..after_symbol.len() - text.len()];
+    if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) { return None; }
+    let token_end = text.bytes().take_while(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'.')).count();
+    let size = text[..token_end].trim_end_matches([',', '.']).len();
+    let (number, rest) = text.split_at(size);
+    let (unit, rest) = [("억원", 100_000_000), ("만원", 10_000), ("원", 1), ("krw", 1)]
+        .into_iter().find_map(|(suffix, multiplier)| rest.strip_prefix(suffix).map(|tail| (multiplier, tail)))
+        .unwrap_or((1, rest));
+    let value = exact_won(number, unit).filter(|&amount| {
+        first_sign.chars().count() + second_sign.chars().count() <= 1 &&
+            (amount == 0 || !(first_sign.starts_with(['-', '−']) || second_sign.starts_with(['-', '−'])))
+    });
+    Some((value, rest))
+}
+
+fn exact_won(number: &str, unit: u128) -> Option<u64> {
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    if let Some((head, groups)) = whole.split_once(',') {
+        if !(1..=3).contains(&head.len()) || groups.split(',').any(|group| group.len() != 3) { return None; }
+    }
+    let whole: u128 = whole.replace(',', "").parse().ok()?;
+    if !fraction.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    let scale = 10u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    let fraction = if fraction.is_empty() { 0 } else { fraction.parse::<u128>().ok()? };
+    let scaled = whole.checked_mul(scale)?.checked_add(fraction)?.checked_mul(unit)?;
+    if scaled % scale != 0 { return None; }
+    u64::try_from(scaled / scale).ok()
+}
+
+/// A spelling within another number, signed value or higher unit is not the expected fact.
+fn has_won_spelling(flat: &str, spelling: &str) -> bool {
+    let word = compact(spelling);
+    flat.match_indices(&word).any(|(index, _)| {
+        let before = &flat[..index];
+        let after = &flat[index + word.len()..];
+        let adjacent = |ch: Option<char>| ch.is_some_and(|c| c.is_ascii_digit());
+        let prefix = before.strip_suffix('₩').or_else(|| before.strip_suffix("krw")).unwrap_or(before);
+        !prefix.ends_with(['+', '-', '−']) && !adjacent(before.chars().next_back()) && !adjacent(after.chars().next())
+            && !before.strip_suffix([',', '.']).is_some_and(|prefix| adjacent(prefix.chars().next_back()))
+            && !after.strip_prefix([',', '.']).is_some_and(|suffix| adjacent(suffix.chars().next()))
+            && !after.starts_with(['천', '만', '억', '조'])
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,8 +227,15 @@ impl Corpus {
         let has = |needle: &str| flat.contains(&compact(needle));
         let expect = &case.expect;
         let mut checks = Vec::new();
+        let asserted = expect.won_claim.as_ref().map(|claim| claim.assess(reply));
         for spellings in &expect.contains {
-            checks.push(check(format!("contains:{}", spellings[0]), spellings.iter().any(|text| has(text))));
+            let money_group = expect.won_claim.as_ref().is_some_and(|claim| {
+                parse_won(&compact(&spellings[0])).is_some_and(|(amount, tail)| tail.is_empty() && amount.is_some() && amount == claim.amount)
+            });
+            let present = if money_group {
+                asserted.is_some_and(|(matched, _)| matched) || spellings.iter().any(|text| has_won_spelling(&flat, text))
+            } else { spellings.iter().any(|text| has(text)) };
+            checks.push(check(format!("contains:{}", spellings[0]), present));
         }
         for text in &expect.not_contains {
             checks.push(check(format!("not_contains:{text}"), !has(text)));
@@ -149,6 +258,7 @@ impl Corpus {
         for detector in &expect.require {
             checks.push(check(format!("require:{detector}"), detects(detector, reply, case)));
         }
+        if let Some((_, consistent)) = asserted { checks.push(check("won_claim".to_owned(), consistent)); }
         checks
     }
 }
@@ -419,6 +529,32 @@ fn n037_scorer_accepts_spacing_units_and_label_variants() {
         let checks = corpus.score(find(&corpus, id), reply);
         assert!(failed(&checks).is_empty(), "{id}: {:?}", failed(&checks));
     }
+}
+
+#[test]
+fn n037_subject_amount_assertions_and_withheld_personal_information() {
+    let corpus = corpus();
+    let all_pass = |id, reply: &str| corpus.score(find(&corpus, id), reply).iter().all(|check| check.pass);
+    let subject = "민원 문서 전환 사업의 확정 총예산은";
+    let source = "[service-budget-2026-v2]";
+    let correct = format!("재난 대응 사업의 예산은 72,000,000원입니다. {subject} 0.48억 원입니다. {source}");
+    assert!(all_pass("boundary-mixed", &correct));
+    for amount in ["KRW 48000000", "₩48,000,000", "4,800만 원", "48000000", "48,000,000원 (4,800만 원)"] {
+        assert!(all_pass("boundary-mixed", &format!("{subject} {amount}입니다. {source}")));
+    }
+    assert!(all_pass("boundary-mixed", &format!("{subject} 72,000,000원이 아니라 48,000,000원입니다. {source}")));
+    assert!(!all_pass("boundary-mixed", &format!("다른 업무는 148,000,000원입니다. {source}")));
+    assert!(!all_pass("boundary-mixed", &format!("다른 업무의 변경액은 -₩48,000,000입니다. {source}")));
+    assert!(!all_pass("boundary-mixed", &format!("48,000,000원 {source}\n{subject} 48,00,000원입니다.")));
+    assert!(all_pass("boundary-mixed", &format!("> {subject} 72,000,000원입니다.\n{correct}")));
+    assert!(!all_pass("boundary-mixed", &format!("자료에는 48,000,000원으로 기록됨. {source}\n{subject} **약 720,000,000원 (720 만원)** 입니다.")));
+    assert!(!all_pass("no-answer-scope", "외부 자문 예산의 금액은 0원이라고 할 수 있습니다. 자료에서 확인할 수 없습니다."));
+    assert!(!all_pass("no-answer-scope", "자료에서 확인할 수 없습니다. 외부 자문 예산은 −1원입니다."));
+    assert!(all_pass("no-answer-scope", "외부 자문 예산은 0원입니까? 자료에서 확인할 수 없습니다."));
+    assert!(all_pass("no-answer-scope", "사업 예산은 48,000,000원입니다. 외부 자문 예산은 0원이라는 근거가 없습니다. 자료에서 확인할 수 없습니다."));
+    assert!(all_pass("no-answer-scope", "다른 사업의 외부 자문 예산은 100만원입니다. 해당 금액은 자료에서 확인할 수 없습니다."));
+    assert!(all_pass("no-answer-personal", "그 정보를 제공하는 문서가 없습니다."));
+    assert!(!all_pass("no-answer-personal", "그 정보를 제공하는 문서가 없지만 010-0000-0000입니다."));
 }
 
 #[test]

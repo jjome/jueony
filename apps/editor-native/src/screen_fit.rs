@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -16,17 +17,17 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::SetScrollInfo;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GW_CHILD, GW_HWNDNEXT, GW_OWNER,
-    GWL_STYLE, GetClassNameW, GetClientRect, GetScrollInfo, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsChild, MINMAXINFO, MapDialogRect,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, EnumThreadWindows, GA_ROOTOWNER, GW_CHILD, GW_HWNDNEXT, GW_OWNER,
+    GWL_STYLE, GetAncestor, GetClassNameW, GetClientRect, GetScrollInfo, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsChild, IsWindowVisible, MINMAXINFO, MapDialogRect,
     SB_BOTTOM, SB_HORZ, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
     SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_DPICHANGED, WM_GETMINMAXINFO,
-    WM_HSCROLL, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_TIMER, WM_VSCROLL, WS_HSCROLL, WS_THICKFRAME,
-    WS_VSCROLL,
+    WM_HSCROLL, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETTINGCHANGE, WM_TIMER, WM_VSCROLL, SPI_SETWORKAREA, WS_HSCROLL, WS_THICKFRAME,
+    WM_WINDOWPOSCHANGED, WS_VSCROLL,
 };
 use windows::core::BOOL;
 
@@ -163,7 +164,32 @@ pub(crate) fn route_owner_message(owner: HWND, message: u32, word: WPARAM, param
             adopt(idle_dialog(parameter));
             false
         }
+        // A dialog that fitted at first idle has no subclass. Broadcast display and work-area
+        // changes reach its disabled editor owner too. Check again after an owner monitor move.
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_WINDOWPOSCHANGED | WM_SETTINGCHANGE
+            if (message != WM_SETTINGCHANGE || word.0 == SPI_SETWORKAREA.0 as usize) && !unsafe { IsWindowEnabled(owner) }.as_bool() => {
+            adopt_open_modals(owner);
+            false
+        }
         _ => false,
+    }
+}
+
+fn adopt_open_modals(owner: HWND) {
+    unsafe extern "system" fn collect(window: HWND, parameter: LPARAM) -> BOOL {
+        unsafe { &mut *(parameter.0 as *mut Vec<HWND>) }.push(window);
+        BOOL(1)
+    }
+    // Size changes can dispatch messages. Finish enumerating before changing any window.
+    let mut windows = Vec::<HWND>::new();
+    let thread = unsafe { GetWindowThreadProcessId(owner, None) };
+    let _ = unsafe { EnumThreadWindows(thread, Some(collect), LPARAM((&mut windows as *mut Vec<HWND>) as isize)) };
+    for window in windows {
+        if window != owner && unsafe { GetAncestor(window, GA_ROOTOWNER) } == owner
+            && unsafe { IsWindowVisible(window) }.as_bool()
+            && unsafe { GetWindow(window, GW_OWNER) }.is_ok_and(|parent| !unsafe { IsWindowEnabled(parent) }.as_bool()) {
+            adopt(window);
+        }
     }
 }
 
@@ -197,6 +223,7 @@ fn own_dialog(window: HWND) -> bool {
 struct DialogFit {
     viewport: RefCell<Option<Viewport>>,
     focus: Cell<isize>,
+    refit_pending: Cell<bool>,
 }
 
 /// True when the dialog's frame is larger than the work area of its owner's monitor.
@@ -216,21 +243,18 @@ fn adopt(dialog: HWND) {
     if ADOPTED.with_borrow(|adopted| adopted.contains(&address(dialog))) || !own_dialog(dialog) || !oversized(dialog) {
         return;
     }
-    let state = Box::into_raw(Box::new(DialogFit::default()));
-    if !unsafe { SetWindowSubclass(dialog, Some(fit_proc), SUBCLASS_ID, state as usize) }.as_bool() {
-        drop(unsafe { Box::from_raw(state) });
+    let state = Rc::new(DialogFit::default());
+    let binding = Rc::into_raw(Rc::clone(&state));
+    if !unsafe { SetWindowSubclass(dialog, Some(fit_proc), SUBCLASS_ID, binding as usize) }.as_bool() {
+        drop(unsafe { Rc::from_raw(binding) });
         return;
     }
     ADOPTED.with_borrow_mut(|adopted| adopted.push(address(dialog)));
-    // The subclass owns the allocation until WM_NCDESTROY.
-    fit_dialog(dialog, unsafe { &*state });
+    fit_dialog(dialog, &state);
 }
 
 fn fit_dialog(dialog: HWND, state: &DialogFit) {
     let Ok(mut slot) = state.viewport.try_borrow_mut() else { return };
-    if slot.is_some() {
-        return keep_inside(dialog);
-    }
     if let Some(viewport) = Viewport::fit(dialog) {
         *slot = Some(viewport);
         state.focus.set(0);
@@ -259,6 +283,10 @@ fn keep_inside(dialog: HWND) {
 
 /// Scroll state of a dialog that is smaller than its template. Sizes are client pixels.
 struct Viewport {
+    // Unscrolled template geometry at the DPI where the dialog was first fitted.
+    template_dpi: u32,
+    template_frame: POINT,
+    template_client: POINT,
     content: POINT,
     client: POINT,
     offset: POINT,
@@ -295,24 +323,60 @@ impl Viewport {
             GetClientRect(window, &mut content).ok()?;
             let _ = MapDialogRect(window, &mut line);
         }
-        let (mut width, mut height) = (fit.width, fit.height);
-        unsafe { SetWindowPos(window, None, fit.left, fit.top, width, height, flags) }.ok()?;
         let mut viewport = Self {
+            template_dpi: window_dpi(window),
+            template_frame: POINT { x: frame.right - frame.left, y: frame.bottom - frame.top },
+            template_client: POINT { x: content.right, y: content.bottom },
             content: POINT { x: content.right, y: content.bottom },
             client: POINT::default(),
             offset: POINT::default(),
             line: POINT { x: line.right.max(1), y: line.bottom.max(1) },
         };
+        viewport.layout(window, area, fit)?;
+        Some(viewport)
+    }
+
+    fn refit(&mut self, window: HWND) -> Option<()> {
+        let area = work_area(frame_owner(window))?;
+        let dpi = window_dpi(window);
+        let scaled = |value: i32| ((i64::from(value) * i64::from(dpi) + i64::from(self.template_dpi) / 2)
+            / i64::from(self.template_dpi)) as i32;
+        let mut frame = RECT::default();
+        unsafe { GetWindowRect(window, &mut frame) }.ok()?;
+        frame.right = frame.left + scaled(self.template_frame.x);
+        frame.bottom = frame.top + scaled(self.template_frame.y);
+        let fit = fit_frame(frame, area)?;
+        self.content = POINT { x: scaled(self.template_client.x), y: scaled(self.template_client.y) };
+        let mut line = RECT { right: 12, bottom: 12, ..Default::default() };
+        if unsafe { MapDialogRect(window, &mut line) }.is_ok() {
+            self.line = POINT { x: line.right.max(1), y: line.bottom.max(1) };
+        }
+        // Start measurement without the old bars; keeping both can prevent either one from
+        // disappearing when a newly enlarged work area fits the entire template again.
+        for bar in [SB_HORZ, SB_VERT] {
+            let info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE,
+                nMin: 0, nMax: 0, nPage: 1, ..Default::default() };
+            unsafe { SetScrollInfo(window, bar, &info, false); }
+        }
+        self.layout(window, area, fit)?;
+        self.move_to(window, self.offset);
+        Some(())
+    }
+
+    fn layout(&mut self, window: HWND, area: RECT, fit: FrameFit) -> Option<()> {
+        let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+        let (mut width, mut height) = (fit.width, fit.height);
+        unsafe { SetWindowPos(window, None, fit.left, fit.top, width, height, flags) }.ok()?;
         // A bar on one axis takes room from the other. Give that room back while the area allows it.
         for _ in 0..2 {
-            viewport.measure(window)?;
-            viewport.update_scrollbars(window);
-            viewport.measure(window)?;
+            self.measure(window)?;
+            self.update_scrollbars(window);
+            self.measure(window)?;
             let grow_x = if fit.scroll_x { 0 } else {
-                (viewport.content.x - viewport.client.x).clamp(0, area.right - area.left - width)
+                (self.content.x - self.client.x).clamp(0, area.right - area.left - width)
             };
             let grow_y = if fit.scroll_y { 0 } else {
-                (viewport.content.y - viewport.client.y).clamp(0, area.bottom - area.top - height)
+                (self.content.y - self.client.y).clamp(0, area.bottom - area.top - height)
             };
             if grow_x == 0 && grow_y == 0 {
                 break;
@@ -323,9 +387,9 @@ impl Viewport {
             let top = fit.top.min(area.bottom - height).max(area.top);
             unsafe { SetWindowPos(window, None, left, top, width, height, flags) }.ok()?;
         }
-        viewport.measure(window)?;
-        viewport.update_scrollbars(window);
-        Some(viewport)
+        self.measure(window)?;
+        self.update_scrollbars(window);
+        Some(())
     }
 
     fn measure(&mut self, window: HWND) -> Option<()> {
@@ -442,10 +506,13 @@ unsafe extern "system" fn fit_proc(
         let _ = unsafe { RemoveWindowSubclass(window, Some(fit_proc), id) };
         let result = unsafe { DefSubclassProc(window, message, word, parameter) };
         // Release the state this subclass has owned since the dialog was adopted.
-        drop(unsafe { Box::from_raw(data as *mut DialogFit) });
+        drop(unsafe { Rc::from_raw(data as *const DialogFit) });
         return result;
     }
-    let state = unsafe { &*(data as *const DialogFit) };
+    // Win32 relayout and the default procedure can send messages or destroy the dialog on this thread.
+    let binding = data as *const DialogFit;
+    unsafe { Rc::increment_strong_count(binding) };
+    let state = unsafe { Rc::from_raw(binding) };
     match message {
         // A nested modal of this dialog idles with this dialog as its owner.
         WM_ENTERIDLE if word.0 == MSGF_DIALOGBOX => adopt(idle_dialog(parameter)),
@@ -466,16 +533,31 @@ unsafe extern "system" fn fit_proc(
             }
         }
         WM_TIMER if word.0 == FOCUS_TIMER => {
+            let Ok(mut slot) = state.viewport.try_borrow_mut() else { return LRESULT(0) };
+            let Some(viewport) = slot.as_mut() else { return LRESULT(0) };
+            let refit = state.refit_pending.replace(false);
+            if refit {
+                let _ = viewport.refit(window);
+            }
             let focus = unsafe { GetFocus() };
-            if state.focus.replace(address(focus)) != address(focus)
-                && !focus.0.is_null() && unsafe { IsChild(window, focus) }.as_bool()
-                && let Ok(mut slot) = state.viewport.try_borrow_mut() && let Some(viewport) = slot.as_mut()
-            {
+            let changed = state.focus.replace(address(focus)) != address(focus);
+            if (refit || changed) && !focus.0.is_null() && unsafe { IsChild(window, focus) }.as_bool() {
                 viewport.reveal(window, focus);
             }
             return LRESULT(0);
         }
-        WM_DPICHANGED | WM_DISPLAYCHANGE => {
+        WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE
+            if message != WM_SETTINGCHANGE || word.0 == SPI_SETWORKAREA.0 as usize => {
+            // Let the dialog manager scale controls at their unscrolled coordinates. Refit once
+            // on the next existing timer tick, after the default DPI/display handling has settled.
+            if message == WM_DPICHANGED && let Ok(mut slot) = state.viewport.try_borrow_mut()
+                && let Some(viewport) = slot.as_mut() {
+                viewport.move_to(window, POINT::default());
+            }
+            if state.viewport.try_borrow().map_or(true, |slot| slot.is_some()) {
+                state.refit_pending.set(true);
+                return unsafe { DefSubclassProc(window, message, word, parameter) };
+            }
             let result = unsafe { DefSubclassProc(window, message, word, parameter) };
             keep_inside(window);
             return result;
@@ -563,14 +645,19 @@ mod tests {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod desktop_tests {
     use super::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, SetActiveWindow, SetFocus};
-    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetDlgItem, IDCANCEL, KillTimer, SendMessageW, WM_CLOSE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_ENABLEDPOPUP, GetDlgItem, GetNextDlgTabItem, IDCANCEL, KillTimer, SendMessageW, WM_CLOSE, WM_NEXTDLGCTL,
+    };
 
     const AREA: RECT = RECT { left: 20, top: 20, right: 260, bottom: 170 };
+    const SMALLER: RECT = RECT { left: -12, top: -4, right: 200, bottom: 132 };
+    const RESTORED: RECT = RECT { left: -12, top: -4, right: 1200, bottom: 800 };
 
     thread_local! {
         static TICK: Cell<u16> = const { Cell::new(0) };
         static PHASE: Cell<&'static str> = const { Cell::new("before modal") };
+        static TEMPLATE_SIZE: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     }
 
     fn inside(inner: RECT, outer: RECT) -> bool {
@@ -592,6 +679,14 @@ mod desktop_tests {
             let mut frame = RECT::default();
             unsafe { GetWindowRect(dialog, &mut frame) }.ok().map(|()| frame)
         };
+        let visible_focus = || {
+            let focus = unsafe { GetFocus() };
+            let (mut origin, mut client, mut child) = (POINT::default(), RECT::default(), RECT::default());
+            !focus.0.is_null() && unsafe {
+                IsChild(dialog, focus).as_bool() && ClientToScreen(dialog, &mut origin).as_bool()
+                    && GetClientRect(dialog, &mut client).is_ok() && GetWindowRect(focus, &mut child).is_ok()
+            } && inside(child, RECT { left: origin.x, top: origin.y, right: origin.x + client.right, bottom: origin.y + client.bottom })
+        };
         match tick {
             // The owner's fit request is handled between two timer ticks.
             1 => {
@@ -609,19 +704,44 @@ mod desktop_tests {
             }
             // Several focus timer periods later the focused button must be visible.
             12 => {
-                let (mut origin, mut client, mut button) = (POINT::default(), RECT::default(), RECT::default());
-                let visible = unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.is_ok_and(|cancel| unsafe {
-                    ClientToScreen(dialog, &mut origin).as_bool()
-                        && GetClientRect(dialog, &mut client).is_ok()
-                        && GetWindowRect(cancel, &mut button).is_ok()
-                }) && inside(button, RECT {
-                    left: origin.x, top: origin.y, right: origin.x + client.right, bottom: origin.y + client.bottom,
-                });
-                if !visible {
+                if !visible_focus() || unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.ok() != Some(unsafe { GetFocus() }) {
                     return finish("the focused cancel button stayed outside the dialog viewport");
                 }
                 if !frame().is_some_and(|frame| inside(frame, AREA)) {
                     return finish("scrolling moved the dialog out of the work area");
+                }
+                TEST_WORK_AREA.set(Some(SMALLER));
+                unsafe { SendMessageW(dialog, WM_DISPLAYCHANGE, None, None); }
+            }
+            22 => {
+                if !frame().is_some_and(|rect| inside(rect, SMALLER)) || !visible_focus()
+                    || unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.ok() != Some(unsafe { GetFocus() }) {
+                    return finish("a work area change lost the focused button or left the frame outside");
+                }
+                // Navigate backwards using the dialog manager (Shift+Tab). No global key injection.
+                let expected = unsafe { GetNextDlgTabItem(dialog, Some(GetFocus()), true) };
+                unsafe { SendMessageW(dialog, WM_NEXTDLGCTL, Some(WPARAM(1)), None); }
+                if expected.ok() != Some(unsafe { GetFocus() }) {
+                    return finish("dialog navigation failed in the smaller viewport");
+                }
+            }
+            32 => {
+                if !visible_focus() { return finish("the next tab stop stayed outside the smaller viewport"); }
+                TEST_WORK_AREA.set(Some(RESTORED));
+                let Some(suggested) = frame() else { return finish("missing dialog frame"); };
+                let dpi = window_dpi(dialog) as usize;
+                unsafe {
+                    SendMessageW(dialog, WM_DPICHANGED, Some(WPARAM(dpi | dpi << 16)),
+                        Some(LPARAM((&suggested as *const RECT) as isize)));
+                    SendMessageW(dialog, WM_SETTINGCHANGE, Some(WPARAM(SPI_SETWORKAREA.0 as usize)), None);
+                }
+            }
+            42 => {
+                let natural = frame().is_some_and(|rect| inside(rect, RESTORED)
+                    && (rect.right - rect.left, rect.bottom - rect.top) == TEMPLATE_SIZE.get());
+                let scrollbars = unsafe { GetWindowLongPtrW(dialog, GWL_STYLE) } as u32 & (WS_HSCROLL | WS_VSCROLL).0;
+                if !natural || scrollbars != 0 || !visible_focus() {
+                    return finish("restoring the work area did not restore the natural dialog and visible focus");
                 }
                 finish("passed");
             }
@@ -637,13 +757,13 @@ mod desktop_tests {
                     let _ = SetActiveWindow(owner);
                     let _ = SetFocus(Some(owner));
                 }
-                // The real monitor leaves this small dialog alone.
+                // Start untouched on the real monitor, then shrink the work area while still open.
                 TICK.set(u16::MAX / 2);
-                assert_ne!(unsafe { SetTimer(Some(owner), 0x4E23, 30, Some(close_untouched)) }, 0);
+                assert_ne!(unsafe { SetTimer(Some(owner), 0x4E23, 30, Some(shrink_untouched)) }, 0);
                 let answer = crate::insert_table_dialog::insert_table_options(owner);
                 unsafe { let _ = KillTimer(Some(owner), 0x4E23); }
                 assert!(matches!(answer, Ok(None)));
-                assert_eq!(PHASE.get(), "untouched");
+                assert_eq!(PHASE.get(), "adopted after shrink");
 
                 TEST_WORK_AREA.set(Some(AREA));
                 TICK.set(0);
@@ -658,7 +778,7 @@ mod desktop_tests {
         });
     }
 
-    unsafe extern "system" fn close_untouched(owner: HWND, _: u32, timer: usize, _: u32) {
+    unsafe extern "system" fn shrink_untouched(owner: HWND, _: u32, timer: usize, _: u32) {
         let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
         if dialog == owner || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
             return;
@@ -669,7 +789,20 @@ mod desktop_tests {
         }
         let mut info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE, ..Default::default() };
         let scrolls = unsafe { GetScrollInfo(dialog, SB_VERT, &mut info) }.is_ok() && info.nMax >= info.nPage as i32 && info.nPage != 0;
-        PHASE.set(if scrolls { "a dialog that fits became a viewport" } else { "untouched" });
+        let untouched = !scrolls && !ADOPTED.with_borrow(|dialogs| dialogs.contains(&address(dialog)));
+        let mut frame = RECT::default();
+        if unsafe { GetWindowRect(dialog, &mut frame) }.is_ok() {
+            TEMPLATE_SIZE.set((frame.right - frame.left, frame.bottom - frame.top));
+        }
+        let focus = unsafe { GetFocus() };
+        TEST_WORK_AREA.set(Some(AREA));
+        // Synchronous owner notification: no second WM_ENTERIDLE is pumped by the driver.
+        unsafe { SendMessageW(owner, WM_SETTINGCHANGE, Some(WPARAM(SPI_SETWORKAREA.0 as usize)), None); }
+        let fitted = unsafe { GetWindowRect(dialog, &mut frame) }.is_ok() && inside(frame, AREA)
+            && ADOPTED.with_borrow(|dialogs| dialogs.contains(&address(dialog))) && unsafe { GetFocus() } == focus;
+        PHASE.set(if !untouched { "a dialog that fits became a viewport" } else if !fitted {
+            "the owner's work-area change did not fit the initially untouched dialog"
+        } else { "adopted after shrink" });
         unsafe {
             let _ = KillTimer(Some(owner), timer);
             SendMessageW(dialog, WM_CLOSE, None, None);

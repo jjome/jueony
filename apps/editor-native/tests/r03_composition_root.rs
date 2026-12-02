@@ -4,7 +4,7 @@
 //! the public facade: every `open()` owns its own documents, one command records one revision, a new
 //! file save publishes one document file, a refused open or save leaves the editor and its documents
 //! as they were, and closing releases only the closed document. The window close and first-frame
-//! failure paths are covered by the `r03_` aliases in the isolated Win32 window tests.
+//! failure paths are covered by the isolated `r03_` Win32 window tests.
 
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, Paragraph, ReplaceText, TextRange, open,

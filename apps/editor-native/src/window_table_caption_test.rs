@@ -3979,10 +3979,33 @@ pub(in crate::window) fn on_ignored_caption_desktop(test: &'static str, exercise
     run_caption_desktop(test, exercise, true);
 }
 
+// Most callers run inside the named libtest thread. A wrapper can also request a separate probe.
+fn desktop_test_name(binary: &std::path::Path, requested: &str) -> String {
+    let matches = |name: &str| name == requested || name.rsplit("::").next() == Some(requested);
+    let thread = std::thread::current();
+    if let Some(name) = thread.name().filter(|name| matches(name)) {
+        return name.to_owned();
+    }
+
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let output = std::process::Command::new(binary).arg("--list").output().unwrap();
+        assert!(output.status.success(), "listing desktop tests: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().lines()
+            .filter_map(|line| line.strip_suffix(": test").map(str::to_owned)).collect()
+    });
+    let mut candidates = names.iter().filter(|name| matches(name));
+    let name = candidates.next().unwrap_or_else(|| panic!("unknown desktop test {requested}"));
+    assert!(candidates.next().is_none(), "ambiguous desktop test {requested}; pass its full name");
+    name.to_owned()
+}
+
 fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child.args([test, "--test-threads=1", "--nocapture"]).env(DESKTOP_TEST_CHILD, "1");
+        let binary = std::env::current_exe().unwrap();
+        let name = desktop_test_name(&binary, test);
+        let mut child = std::process::Command::new(binary);
+        child.args(["--exact", &name, "--test-threads=1", "--nocapture"]).env(DESKTOP_TEST_CHILD, "1");
         if ignored {
             let output = child.arg("--ignored").output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);

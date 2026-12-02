@@ -6,6 +6,8 @@ thread_local! {
     static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static BEFORE_LOCAL_SEND_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
+    static SOURCE_DIALOG: Cell<Option<(&'static str, &'static str, bool)>> = const { Cell::new(None) };
+    static NAVIGATE_AFTER_SOURCE: Cell<bool> = const { Cell::new(false) };
     static CHAT_SAVE_DECISION: Cell<Option<bool>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -1356,12 +1358,20 @@ fn complete_seed_text_response(state: &WindowState, owner: HWND, reply: &'static
 }
 
 unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize, _: u32) {
+    if inspecting_response_source() { return; }
     let Some((expected, seen, deadline)) = SAVE.get() else { return };
     if let Some(dialog) = owned_popup(owner) {
         let mut title = [0u16; 128];
         let length = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
         match String::from_utf16_lossy(&title[..length]).as_str() {
             "OpenAI 호환 (로컬) 응답" => {
+                if let Some((title, contents, false)) = SOURCE_DIALOG.get() {
+                    // A nested modal may dispatch the outer timer again. Clear the action first.
+                    SOURCE_DIALOG.set(None);
+                    let matched = inspect_response_source(dialog, title, contents, deadline);
+                    SOURCE_DIALOG.set(matched.then_some((title, contents, true)));
+                    return;
+                }
                 let mut text = [0u16; 128];
                 let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
                 let checked = CHAT_SAVE_DECISION.get().is_none() || unsafe {
@@ -1369,7 +1379,10 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
                         .as_ref().is_some_and(|state| state.file_prompt.get())
                 };
                 SAVE.set(Some((expected, checked && String::from_utf16_lossy(&text[..length]) == expected, deadline)));
-                unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+                let command = if NAVIGATE_AFTER_SOURCE.replace(false) {
+                    crate::model_dialog::NAVIGATE_RESPONSE_SOURCE as usize
+                } else { IDCANCEL.0 as usize };
+                unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command)), None); }
                 return;
             }
             "업무 채팅에 저장" => {
@@ -1391,6 +1404,44 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
         }
     } else if Instant::now() >= deadline {
         unsafe { let _ = KillTimer(Some(owner), timer); PostQuitMessage(1); }
+    }
+}
+
+thread_local! {
+    static EXPECT_SOURCE: Cell<Option<(&'static str, &'static str, Instant)>> = const { Cell::new(None) };
+}
+
+pub(super) fn inspecting_response_source() -> bool { EXPECT_SOURCE.get().is_some() }
+
+pub(super) fn inspect_response_source(dialog: HWND, title: &'static str, contents: &'static str, deadline: Instant) -> bool {
+    EXPECT_SOURCE.set(Some((title, contents, deadline)));
+    unsafe {
+        SetTimer(Some(dialog), 651, 20, Some(drive_response_source));
+        let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(crate::model_dialog::OPEN_RESPONSE_SOURCE as usize)), None);
+        let _ = KillTimer(Some(dialog), 651);
+    }
+    EXPECT_SOURCE.take();
+    SOURCE_DIALOG.take().is_some_and(|(_, _, matched)| matched)
+}
+
+unsafe extern "system" fn drive_response_source(response: HWND, _: u32, timer: usize, _: u32) {
+    let Some((expected, contents, deadline)) = EXPECT_SOURCE.get() else { return };
+    if let Some(dialog) = owned_popup(response) {
+        let mut title = [0u16; 96];
+        let count = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+        let mut text = [0u16; 2048];
+        let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
+        let shown = String::from_utf16_lossy(&title[..count]) == expected
+            && String::from_utf16_lossy(&text[..length]).contains(contents);
+        EXPECT_SOURCE.take();
+        SOURCE_DIALOG.set(shown.then_some((expected, contents, true)));
+        unsafe {
+            let _ = KillTimer(Some(response), timer);
+            let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+        }
+    } else if Instant::now() >= deadline {
+        EXPECT_SOURCE.take();
+        unsafe { let _ = KillTimer(Some(response), timer); let _ = SendMessageW(response, WM_CLOSE, None, None); }
     }
 }
 
@@ -1620,7 +1671,7 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         let other = create(&mut store, "다른 합성 업무");
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         let thread = store.state().workspace(workspace).unwrap().active_thread();
-        store.attach_folder(workspace, &linked).unwrap();
+        let folder = store.attach_folder(workspace, &linked).unwrap();
         let samples = [
             ("a-synthetic.hwp", DocumentFormat::Hwp, HWP, "unselected HWP"),
             ("b-synthetic.hwpx", DocumentFormat::Hwpx, HWPX, "unselected HWPX"),
@@ -1735,7 +1786,29 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         alternate.set_nonblocking(true).unwrap();
         let version = state.preview.borrow().document_version();
         let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":ANSWER}}]});
-        for ((label, excerpt, _), save) in [(&samples[0], None), (&samples[1], Some(false)), (&samples[1], Some(true))] {
+        for ((label, excerpt, _), approve_save, replace_source) in [
+            (&samples[0], false, false), (&samples[1], false, true), (&samples[1], true, false),
+        ] {
+            if *excerpt == HWPX && !replace_source {
+                use jueony_editor_native::workspaces::{FolderRelativePath, LinkedOriginal};
+                use sha2::{Digest, Sha256};
+
+                // Open a verified read-only tab before renaming that same file to its approved name.
+                let previous = state.active_document_tab().unwrap();
+                let old_name = "before-rename.hwpx";
+                std::fs::rename(linked.join(label), linked.join(old_name)).unwrap();
+                store.refresh().unwrap();
+                let revision = store.state().revision();
+                let old = LinkedOriginal::bind(&mut store, workspace, revision, folder,
+                    FolderRelativePath::parse(std::path::Path::new(old_name)).unwrap(),
+                    Sha256::digest(&samples[1].2).into(),
+                    jueony_editor_native::DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 })).unwrap();
+                let (preview, _) = Preview::new_linked_original(old.open(&mut store).unwrap()).unwrap();
+                assert!(state.publish_document_tab(owner, preview));
+                assert_eq!(state.preview.borrow().linked_original_name(), Some(old_name));
+                state.activate_document_tab(owner, previous).unwrap();
+                std::fs::rename(linked.join(old_name), linked.join(label)).unwrap();
+            }
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             listener.set_nonblocking(true).unwrap();
             let port = listener.local_addr().unwrap().port();
@@ -1793,11 +1866,24 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 }]
             }));
             server.join().unwrap();
-            if let Some(approve_save) = save {
+            {
                 wait_for_worker(state);
                 let profile = scratch.path().join("workspaces.json");
                 let before = std::fs::read(&profile).unwrap();
+                let request_tab = state.active_document_tab().unwrap();
+                let tabs_before = state.tabs.borrow().as_ref().unwrap().session.entries().len();
+                let request_text = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
                 CHAT_SAVE_DECISION.set(Some(approve_save));
+                NAVIGATE_AFTER_SOURCE.set(true);
+                let selected = linked.join(label);
+                let preserved = scratch.path().join("source-before-response");
+                if replace_source {
+                    std::fs::rename(&selected, &preserved).unwrap();
+                    std::fs::copy(&preserved, &selected).unwrap();
+                    SOURCE_DIALOG.set(Some(("승인 자료를 열 수 없습니다", "바뀌", false)));
+                } else {
+                    SOURCE_DIALOG.set(Some(("승인 자료 원문", excerpt, false)));
+                }
                 SAVE.set(Some((ANSWER, false, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
                 assert_ne!(timer, 0);
@@ -1806,17 +1892,33 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                     let _ = KillTimer(Some(owner), timer);
                 }
                 CHAT_SAVE_DECISION.take();
+                assert!(SOURCE_DIALOG.take().is_some_and(|(_, _, matched)| matched),
+                    "expected the actual verified source or the replacement refusal in the response dialog");
+                if replace_source {
+                    assert_eq!(state.active_document_tab(), Some(request_tab));
+                    assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tabs_before);
+                    assert!(state.preview.borrow().notice().unwrap_or_default().contains("열 수 없습니다"));
+                    std::fs::remove_file(&selected).unwrap();
+                    std::fs::rename(&preserved, &selected).unwrap();
+                } else {
+                    assert_ne!(state.active_document_tab(), Some(request_tab));
+                    assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(),
+                        tabs_before + usize::from(*excerpt == HWPX), "reuse the HWP tab; open the renamed HWPX in its own tab");
+                    {
+                        let preview = state.preview.borrow();
+                        assert!(preview.content_read_only());
+                        assert_eq!(preview.linked_original_name(), Some(*label));
+                        assert_eq!(preview.tsf_text_snapshot().unwrap().text, *excerpt);
+                    }
+                    state.activate_document_tab(owner, request_tab).unwrap();
+                }
+                assert!(state.preview.borrow().is_current_version(version));
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, request_text);
                 assert!(SAVE.take().is_none(), "response and save dialogs must both hold the guard");
                 assert!(!state.file_prompt.get());
                 if !approve_save {
                     assert_eq!(std::fs::read(&profile).unwrap(), before);
                 }
-            } else {
-                let (id, worker) = state.model_session.take_test_worker().unwrap();
-                unsafe { let _ = KillTimer(Some(owner), id); }
-                let ModelOutput::Text(output) = worker.finish().unwrap().unwrap() else { panic!("text response") };
-                assert_eq!(output.text, ANSWER);
-                assert_eq!(output.selection.destination(), format!("http://127.0.0.1:{port}/v1/chat/completions"));
             }
         }
         let (release, gate) = mpsc::channel();

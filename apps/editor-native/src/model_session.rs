@@ -45,6 +45,7 @@ impl ReadRangeStamp {
 }
 
 struct PendingRequest {
+    source: Option<crate::reference_approval::ResponseSource>,
     id: usize,
     worker: ModelJob,
     edit: Option<WindowAgentReview>,
@@ -119,6 +120,7 @@ pub(crate) enum PendingDocumentEdit {
 }
 
 pub(crate) struct ModelCompletion {
+    pub(crate) source: Option<crate::reference_approval::ResponseSource>,
     pub(crate) candidate_invalidated: bool,
     pub(crate) result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
     pub(crate) cancellation: Cancellation,
@@ -143,6 +145,14 @@ impl ModelSession {
         &self, edit: Option<WindowAgentReview>, recording: Option<ChatRecording>,
         launch: impl FnOnce(usize) -> Result<ModelJob, &'static str>,
     ) -> Result<(), &'static str> {
+        self.start_with_source(edit, recording, None, launch)
+    }
+
+    pub(crate) fn start_with_source(
+        &self, edit: Option<WindowAgentReview>, recording: Option<ChatRecording>,
+        source: Option<crate::reference_approval::ResponseSource>,
+        launch: impl FnOnce(usize) -> Result<ModelJob, &'static str>,
+    ) -> Result<(), &'static str> {
         let mut slot = self.request.borrow_mut();
         if slot.is_some() || self.has_review() {
             return Err("이미 진행 중인 AI 요청이 있습니다.");
@@ -150,7 +160,7 @@ impl ModelSession {
         let id = next_id().ok_or("AI 요청 작업을 시작할 수 없습니다.")?;
         let worker = launch(id)?;
         self.last_candidate_summary.replace(None);
-        *slot = Some(PendingRequest { id, worker, edit, recording });
+        *slot = Some(PendingRequest { id, worker, edit, recording, source });
         Ok(())
     }
 
@@ -174,13 +184,13 @@ impl ModelSession {
         if !ready {
             return None;
         }
-        let PendingRequest { worker, edit, recording, .. } = slot.take()?;
+        let PendingRequest { worker, edit, recording, source, .. } = slot.take()?;
         drop(slot);
         let cancellation = worker.cancellation();
         let candidate_invalidated = worker.candidate_invalidated();
         self.last_candidate_summary.replace(worker.candidate_summary().map(|summary| (id, summary)));
         let result = worker.finish();
-        Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated })
+        Some(ModelCompletion { result, cancellation, edit, recording, source, candidate_invalidated })
     }
 
     pub(crate) fn candidate_summary(&self, id: usize) -> Option<CandidateRunSummary> {

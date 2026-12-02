@@ -1201,6 +1201,7 @@ impl WindowState {
             },
         };
         let mut citation_source = None;
+        let mut response_source = None;
         let references = if let Some((mut store, source)) = source {
             match self.approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => {
@@ -1214,6 +1215,8 @@ impl WindowState {
                             }),
                             _ => None,
                         };
+                    } else if command == ModelCommand::WithReference {
+                        response_source = Some(crate::reference_approval::ResponseSource::new(&store, source, &data));
                     }
                     Some(data)
                 }
@@ -1255,6 +1258,11 @@ impl WindowState {
             }
         }
         let activity_scope = candidate_rounds.and_then(|_| chat.as_ref()?.activity_scope());
+        if let (Some(source), Some(before), Some(chat)) = (response_source.as_mut(), before_model, chat.as_ref()) {
+            if let Err(error) = source.after_model_confirmation(before, chat.revision()) {
+                return self.set_notice(hwnd, error.to_string());
+            }
+        }
         let require_reference_revision = references.is_some();
         let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none())
             .map(|chat| {
@@ -1337,7 +1345,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 업무, 표 선택 또는 원본이 바뀌어 전송하지 않았습니다.");
             }
         }
-        let started = self.model_session.start(edit, recording, |id| {
+        let started = self.model_session.start_with_source(edit, recording, response_source, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }

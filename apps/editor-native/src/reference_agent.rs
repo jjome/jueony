@@ -354,6 +354,16 @@ pub struct ReferenceRun<C> {
 }
 
 impl<C: Clone> ReferenceRun<C> {
+    /// Reread an entry that this run actually sent after review. Text returned by the model
+    /// cannot serve as a new file or location.
+    pub fn reopen_evidence<P: ReferenceSearchPort<Citation = C>>(
+        &self, port: &mut P, expected: &Evidence,
+    ) -> Result<Evidence, ReferenceToolError> {
+        let index = self.sent.iter().position(|item| item == expected).ok_or(ReferenceToolError::InvalidSource)?;
+        let current = port.read(self.cited.get(index).ok_or(ReferenceToolError::InvalidSource)?)?;
+        if &current == expected { Ok(current) } else { Err(ReferenceToolError::SourceChanged) }
+    }
+
     /// Checks the question and, when the attached sources rank no evidence for it, ends here
     /// before any model turn (N033).
     pub fn start<P: ReferenceSearchPort<Citation = C>>(

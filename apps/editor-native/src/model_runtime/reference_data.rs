@@ -16,6 +16,22 @@ pub struct ModelReferenceData {
 }
 
 impl ModelReferenceData {
+    /// Source labels and addresses from the approved request, for local navigation only.
+    pub fn approved_locations(&self) -> Vec<String> {
+        self.payload.citations.iter().map(|entry| {
+            let location = match &entry.location {
+                ReferenceLocation::Body { section, paragraph } => format!("{}구역 본문 {}번째 문단", section + 1, paragraph + 1),
+                ReferenceLocation::Cell { section, anchor_paragraph, table_control, row, column, paragraph } => format!(
+                    "{}구역 {}번째 문단의 표 {} · 행 {} · 열 {} · 셀 문단 {}",
+                    section + 1, anchor_paragraph + 1, table_control + 1, usize::from(*row) + 1, usize::from(*column) + 1, paragraph + 1),
+                ReferenceLocation::PdfPage { page } => format!("{page}쪽"),
+                ReferenceLocation::WordParagraph { paragraph } => format!("{paragraph}번째 문단"),
+                ReferenceLocation::ExcelCell { sheet, cell } => format!("{sheet} 시트 {cell} 셀"),
+            };
+            format!("{} · {location} · UTF-8 {}..{}", entry.label, entry.bytes.start, entry.bytes.end)
+        }).collect()
+    }
+
     pub(super) fn is_single_excel_cell(&self) -> bool {
         matches!(self.payload.citations.as_slice(),
             [ReferenceRecord { location: ReferenceLocation::ExcelCell { .. }, .. }])

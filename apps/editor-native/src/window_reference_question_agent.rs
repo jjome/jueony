@@ -14,7 +14,7 @@ use std::{fmt::Write as _, path::PathBuf, sync::Arc};
 
 use jueony_editor_native::{
     agent_ports::{ApprovedModel, OwnedStrictTool},
-    model_runtime::{ModelFailure, ModelSelection, OPENAI_BOOKMARK_MODEL, ProviderId, institutional_policy::check_configured_request},
+    model_runtime::{ModelFailure, OPENAI_BOOKMARK_MODEL, ProviderId, institutional_policy::check_configured_request},
     reference_agent::{
         AttachedCitation, AttachedReferences, Evidence, EvidenceLocation, REFERENCE_STEP_TOOL,
         REFERENCE_STEP_TOOL_DESCRIPTION, ReferenceRun, ReferenceRunEnd, ReferenceRunLimits, ReferenceRunOutcome,
@@ -159,7 +159,7 @@ impl WindowState {
         };
         let run = match started {
             Ok(run) => run,
-            Err(outcome) => return self.finish_reference_question(hwnd, None, std::slice::from_ref(&name), outcome, None),
+            Err(outcome) => return self.end_reference_question(hwnd, None, outcome, None),
         };
         let Some(policy) = read_range_policy_snapshot() else {
             return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
@@ -305,31 +305,33 @@ impl WindowState {
         answer == IDYES
     }
 
-    fn end_reference_question(
-        &self, hwnd: HWND, active: Option<ActiveReferenceQuestion>, outcome: ReferenceRunOutcome, message: Option<String>,
-    ) {
-        if let Some(active) = active {
-            let sources = active.run.sources().to_vec();
-            self.finish_reference_question(hwnd, Some(active.model.selection()), &sources, outcome, message);
-        } else {
-            self.finish_reference_question(hwnd, None, &[], outcome, message);
-        }
-    }
-
     /// Shows a cited answer, or says why the run ended.
-    fn finish_reference_question(
-        &self, hwnd: HWND, model: Option<&ModelSelection>, sources: &[String], outcome: ReferenceRunOutcome,
+    fn end_reference_question(
+        &self, hwnd: HWND, active: Option<ActiveReferenceQuestion>, outcome: ReferenceRunOutcome,
         message: Option<String>,
     ) {
         let notice = match outcome.end {
             ReferenceRunEnd::Answered { answer, citations } => {
-                let text = format!("{answer}\r\n\r\n근거:{}", describe_evidence(sources, &citations));
-                if let Some(model) = model {
+                if let Some(active) = active {
+                    let ActiveReferenceQuestion { source, run, model, .. } = active;
+                    let text = format!("{answer}\r\n\r\n근거:{}", describe_evidence(run.sources(), &citations));
+                    let labels: Vec<_> = citations.iter().map(|item| format!("{} · {} · UTF-8 {}..{}",
+                        run.sources()[item.source], describe_location(&item.location), item.bytes.start, item.bytes.end)).collect();
+                    let source = std::cell::RefCell::new(source);
+                    let read = |index: usize| {
+                        let expected = citations.get(index).ok_or_else(|| "승인한 위치를 선택하세요.".to_owned())?;
+                        let mut source = source.try_borrow_mut().map_err(|_| "자료를 확인하는 중입니다.".to_owned())?;
+                        let _scope = source.hold_response_scope().map_err(str::to_owned)?;
+                        let mut port = source.port().map_err(str::to_owned)?;
+                        run.reopen_evidence(&mut port, expected).map(|current| current.excerpt)
+                            .map_err(|_| "승인한 문서 또는 업무가 바뀌어 원문을 열지 않았습니다.".to_owned())
+                    };
                     let guarded = !self.file_prompt.replace(true);
-                    self.present_model_response(hwnd, model, &text, None);
+                    let shown = crate::model_dialog::show_response_with_sources(hwnd, model.selection(), &text, &labels, &read);
                     if guarded {
                         self.end_file_prompt(hwnd);
                     }
+                    if let Err(error) = shown { return self.set_notice(hwnd, error.to_string()); }
                 }
                 format!("AI가 승인한 발췌 {}개를 인용해 답했습니다. 인용한 원본을 다시 확인했습니다.", citations.len())
             }

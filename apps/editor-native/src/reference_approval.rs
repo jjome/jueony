@@ -52,6 +52,54 @@ pub(crate) enum OpenPairCitation {
     Disk(SelectedWorkspaceCitation),
 }
 
+/// Lives only on the UI side of one approved request. Model text can never construct this binding.
+pub(crate) struct ResponseSource {
+    pub(crate) source: Box<SelectedReference>,
+    pub(crate) labels: Vec<String>,
+    pub(crate) profile: std::path::PathBuf,
+    pub(crate) workspace: Option<WorkspaceId>,
+    pub(crate) revision: u64,
+}
+
+impl ResponseSource {
+    pub(crate) fn can_navigate(&self) -> bool {
+        matches!(self.source.as_ref(), SelectedReference::Native(_) | SelectedReference::OpenTab(_)
+            | SelectedReference::ClosedWithOpenTab { .. } | SelectedReference::OpenPair { .. })
+    }
+
+    pub(crate) fn new(store: &WorkspaceStore, source: SelectedReference, data: &ModelReferenceData) -> Self {
+        Self { source: Box::new(source), labels: data.approved_locations(), profile: store.directory().to_owned(),
+            workspace: store.state().active_workspace(), revision: store.state().revision() }
+    }
+
+    pub(crate) fn after_model_confirmation(&mut self, before: u64, after: u64) -> Result<(), Box<dyn Error>> {
+        if self.revision != before { return Err("참고 자료를 승인한 뒤 업무 상태가 바뀌었습니다.".into()); }
+        if before == after { return Ok(()); }
+        let rebind = |revision: &mut u64| -> Result<(), Box<dyn Error>> {
+            if *revision != before { return Err("참고 자료의 승인 시점이 다릅니다.".into()); }
+            *revision = after;
+            Ok(())
+        };
+        match self.source.as_mut() {
+            SelectedReference::Native(source) => rebind(&mut source.workspace_revision)?,
+            SelectedReference::OpenTab(tab) => tab.after_model_confirmation(before, after)?,
+            SelectedReference::ClosedWithOpenTab { source, opened } => {
+                rebind(&mut source.workspace_revision)?;
+                opened.after_model_confirmation(before, after)?;
+            }
+            SelectedReference::OpenPair { pair, selection, companion } => {
+                pair.after_model_confirmation(before, after)?;
+                if let OpenPairCitation::Disk(source) = selection { rebind(&mut source.workspace_revision)?; }
+                if let Some(disk) = companion { rebind(&mut disk.revision)?; }
+            }
+            SelectedReference::Temporary { revision, .. } => rebind(revision)?,
+            SelectedReference::Word { .. } | SelectedReference::Excel { .. } | SelectedReference::Pdf { .. } => {}
+        }
+        self.revision = after;
+        Ok(())
+    }
+}
+
 pub(crate) struct OpenPairDisk {
     pub(crate) profile: std::path::PathBuf,
     pub(crate) workspace: WorkspaceId,
@@ -120,17 +168,23 @@ pub(crate) fn review_temporary<E: Error + 'static>(
 pub(crate) fn check_reference_source(
     store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
 ) -> Result<LinkedDocumentHold, Box<dyn Error>> {
+    read_reference_source(store, source).map(|(_, hold)| hold)
+}
+
+pub(crate) fn read_reference_source(
+    store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
+) -> Result<(Vec<u8>, LinkedDocumentHold), Box<dyn Error>> {
     check_reference_scope(store, source)?;
     let (bytes, identity, hold) = match &source.origin {
         WorkspaceCitationOrigin::Folder(folder, path) => store.read_linked_original_held(source.workspace, *folder, path)?,
         WorkspaceCitationOrigin::File(id) => store.read_reference_file_held(source.workspace, *id)?,
     };
     check_reference_scope(store, source)?;
-    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
     if digest != source.source_sha256 || identity != source.source_identity {
         return Err("검토하는 동안 참고 문서가 바뀌었습니다. 인용문을 다시 선택하세요.".into());
     }
-    Ok(hold)
+    Ok((bytes, hold))
 }
 
 fn check_reference_scope(store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation) -> Result<(), Box<dyn Error>> {

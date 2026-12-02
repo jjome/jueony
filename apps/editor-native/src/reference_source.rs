@@ -46,6 +46,7 @@ fn with_selection(
 /// of the explicit workspace profile. It keeps that store for the whole run.
 pub(crate) struct ReferenceQuestionSource {
     store: WorkspaceStore,
+    revision: u64,
     name: String,
     attached: AttachedFile,
 }
@@ -73,12 +74,19 @@ impl ReferenceQuestionSource {
             Some("xlsx") => AttachedFile::Excel(ExcelReference::attach(&mut store, path).map_err(|_| "선택한 Excel 파일을 읽을 수 없습니다.")?),
             _ => return Err("HWP, HWPX, TXT, MD, DOCX, XLSX 파일 한 개를 고르세요."),
         };
-        Ok(Self { store, name, attached })
+        let revision = store.state().revision();
+        Ok(Self { store, revision, name, attached })
     }
 
     /// The display name the model sees for the file.
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn hold_response_scope(&mut self) -> Result<std::fs::File, &'static str> {
+        let workspace = self.store.state().active_workspace().ok_or("승인한 업무가 없습니다.")?;
+        self.store.guard_workspace_activation(workspace.get(), self.revision)
+            .map_err(|_| "자료를 승인한 업무 또는 채팅이 바뀌었습니다.")
     }
 
     /// The attachment under its display name, as the only source of a run.

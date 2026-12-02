@@ -1,6 +1,74 @@
 use super::*;
 
 impl WindowState {
+    /// Read the selected location locally using the same identity checks as the selection window.
+    pub(super) fn read_response_source(&self, proof: &crate::reference_approval::ResponseSource, index: usize)
+        -> Result<String, Box<dyn std::error::Error>>
+    {
+        use crate::reference_approval::{OpenPairCitation, SelectedWorkspaceCitation, WorkspaceCitationOrigin, read_reference_source};
+        // Each WithReference selection currently approves exactly one typed hit, including paired-tab searches.
+        if index != 0 || proof.labels.len() != 1 { return Err("이 요청에서 승인한 자료 위치를 선택하세요.".into()); }
+        let mut store = crate::workspace_session::WorkspaceSession::store_at(&proof.profile)?;
+        let check = |store: &mut WorkspaceStore| -> Result<(), Box<dyn std::error::Error>> {
+            store.refresh()?;
+            if store.directory() != proof.profile.as_path() || proof.workspace.is_none()
+                || store.state().active_workspace() != proof.workspace || store.state().revision() != proof.revision {
+                return Err("자료를 승인한 업무 또는 채팅이 바뀌어 원문을 열지 않았습니다.".into());
+            }
+            Ok(())
+        };
+        check(&mut store)?;
+        let native = |store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation| -> Result<String, Box<dyn std::error::Error>> {
+            let (bytes, _hold) = read_reference_source(store, source)?;
+            Ok(crate::reference_selection_dialog::original_text(&bytes, source.citation.location())?)
+        };
+        let text = match proof.source.as_ref() {
+            SelectedReference::Native(source) => native(&mut store, source)?,
+            SelectedReference::ClosedWithOpenTab { source, opened } => {
+                let WorkspaceCitationOrigin::Folder(folder, path) = &source.origin else { return Err("연결 위치가 바뀌었습니다.".into()) };
+                self.verify_open_reference_set(&mut store, opened, source.workspace, *folder, std::slice::from_ref(path))?;
+                native(&mut store, source)?
+            }
+            SelectedReference::OpenTab(selected) => {
+                let (id, _, _) = selected.navigation_target();
+                let tab = crate::document_tabs::DocumentTabId::new(id).ok_or("자료를 열었던 탭을 찾을 수 없습니다.")?;
+                let mut read = |preview: &Preview| -> Result<String, Box<dyn std::error::Error>> {
+                    if !proof.workspace.is_some_and(|ws| self.reference_tab_is_owned(tab, preview, &store, ws)) {
+                        return Err("자료를 열었던 업무 또는 문서 탭이 바뀌었습니다.".into());
+                    }
+                    Ok(selected.original(&mut store, (id, preview.reference_editor(), preview.document_version()))?)
+                };
+                if self.active_document_tab() == Some(tab) {
+                    read(&self.preview.borrow())?
+                } else {
+                    let tabs = self.tabs.borrow();
+                    let parked = tabs.as_ref().and_then(|tabs| tabs.session.parked_preview(tab))
+                        .ok_or("자료를 열었던 문서 탭이 닫혔습니다.")?;
+                    read(parked)?
+                }
+            }
+            SelectedReference::OpenPair { pair, selection, companion } => {
+                let _disk = companion.as_ref().map(|disk| self.verify_open_pair_disk(&mut store, disk)).transpose()?;
+                match selection {
+                    OpenPairCitation::Live(citation) => self.with_dirty_reference_pair(pair,
+                        |active, parked| pair.original(&mut store, citation, active, parked))?,
+                    OpenPairCitation::Disk(source) => {
+                        let _holds = self.with_dirty_reference_pair(pair, |active, parked| pair.verify(&mut store, active, parked))?;
+                        native(&mut store, source)?
+                    }
+                }
+            }
+            SelectedReference::Temporary { references, citation, .. } => {
+                references.read_citation(&mut store, citation)?.1.to_owned()
+            }
+            SelectedReference::Pdf { references, citation } => references.read_mixed(&mut store, citation)?.to_owned(),
+            SelectedReference::Excel { reference, citation } => reference.read_citation(&mut store, citation)?.to_owned(),
+            SelectedReference::Word { reference, citation } => reference.read_citation(&mut store, citation)?.to_owned(),
+        };
+        check(&mut store)?;
+        Ok(text)
+    }
+
     pub(super) fn reference_tab_is_owned(
         &self, tab: crate::document_tabs::DocumentTabId, preview: &Preview,
         store: &WorkspaceStore, workspace: jueony_editor_native::workspaces::WorkspaceId,

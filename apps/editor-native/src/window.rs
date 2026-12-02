@@ -1458,6 +1458,8 @@ mod window_body_navigation_keys;
 
 #[path = "window_reference_requests.rs"]
 mod window_reference_requests;
+#[path = "window_response_navigation.rs"]
+mod window_response_navigation;
 
 fn approve_reference_request(
     hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,

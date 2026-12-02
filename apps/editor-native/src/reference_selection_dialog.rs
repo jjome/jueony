@@ -1512,7 +1512,7 @@ fn original_source_text(binding: &LinkedOriginal, store: &mut WorkspaceStore) ->
     original_text(&snapshot.bytes, snapshot.location)
 }
 
-fn original_text(bytes: &[u8], location: DocumentSourceLocation) -> Result<String, String> {
+pub(crate) fn original_text(bytes: &[u8], location: DocumentSourceLocation) -> Result<String, String> {
     let mut editor = open();
     let document = editor.open_document(bytes).map_err(|_| "원본 문서를 미리 볼 수 없습니다.".to_owned())?;
     editor.source_text(document, location).map(str::to_owned)
@@ -1542,7 +1542,7 @@ fn display_path(path: &Path) -> String {
     visible_text(text.strip_prefix(r"\\?\").unwrap_or(&text))
 }
 
-fn visible_text(value: &str) -> String {
+pub(crate) fn visible_text(value: &str) -> String {
     use fmt::Write;
 
     let mut display = String::with_capacity(value.len());

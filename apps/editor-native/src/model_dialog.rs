@@ -1131,11 +1131,41 @@ fn show_comparison(
 pub(crate) fn show_model_response(
     owner: HWND, selection: &ModelSelection, text: &str,
 ) -> Result<(), ModelDialogError> {
+    show_response_with_sources(owner, selection, text, &[], &|_| Err("선택한 자료가 없습니다.".into()))
+}
+
+pub(crate) const SOURCE_LIST: u16 = 1606;
+pub(crate) const OPEN_RESPONSE_SOURCE: u16 = 1607;
+pub(crate) const NAVIGATE_RESPONSE_SOURCE: u16 = 1608;
+
+pub(crate) fn show_response_with_sources(
+    owner: HWND, selection: &ModelSelection, text: &str, labels: &[String],
+    read: &dyn Fn(usize) -> Result<String, String>,
+) -> Result<(), ModelDialogError> {
+    choose_response_source_navigation(owner, selection, text, labels, read, false).map(|_| ())
+}
+
+pub(crate) fn choose_response_source_navigation(
+    owner: HWND, selection: &ModelSelection, text: &str, labels: &[String],
+    read: &dyn Fn(usize) -> Result<String, String>, can_navigate: bool,
+) -> Result<Option<usize>, ModelDialogError> {
     let text = response_lines(text)?;
-    let state = DialogState::new(Stage::Response { model: selection.name(), text: &text });
+    let state = DialogState::new(Stage::Response { model: selection.name(), text: &text, labels, read, can_navigate });
     let title = format!("{} 응답", provider_label(selection.provider()));
-    run_dialog(owner, &state, &title, 246, &RESPONSE_CONTROLS)?;
-    Ok(())
+    let mut controls = RESPONSE_CONTROLS.to_vec();
+    if !labels.is_empty() {
+        controls.iter_mut().find(|c| c.id == DISPLAY_TEXT).unwrap().geometry[3] = 100;
+        controls.extend([
+            control(LABEL, STATIC, [12, 166, 354, 11], 0, "이 요청에 승인한 자료"),
+            control(SOURCE_LIST, 0x0083, [12, 179, 354, 37], WS_TABSTOP.0 | WS_VSCROLL.0 | WS_BORDER.0, ""),
+            control(OPEN_RESPONSE_SOURCE, BUTTON, [177, 223, 111, 15], WS_TABSTOP.0, "선택한 자료 원문 열기"),
+        ]);
+        if can_navigate {
+            controls.push(control(NAVIGATE_RESPONSE_SOURCE, BUTTON, [12, 223, 110, 15], WS_TABSTOP.0, "문서에서 위치 열기"));
+        }
+    }
+    run_dialog(owner, &state, &title, 246, &controls)?;
+    Ok(state.navigation_source.get())
 }
 
 fn response_lines(text: &str) -> Result<String, ModelDialogError> {
@@ -1176,7 +1206,8 @@ enum Stage<'a> {
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
     AgentEdit { before: &'a str, after: &'a str, fit_work_area: bool },
     Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str], saved: bool, restorable: bool },
-    Response { model: &'a str, text: &'a str },
+    Response { model: &'a str, text: &'a str, labels: &'a [String],
+        read: &'a dyn Fn(usize) -> Result<String, String>, can_navigate: bool },
     CopyPassword,
     OpenPassword,
     ProtectedEditCopy,
@@ -1189,6 +1220,7 @@ struct DialogState<'a> {
     request: RefCell<Option<Draft>>,
     local_selection: RefCell<Option<ModelSelection>>,
     comparison_target: Cell<Option<usize>>,
+    navigation_source: Cell<Option<usize>>,
     /// Document structures listed above the two panes of a change approval.
     outline: Option<&'a crate::review_structure::ReviewStructure>,
     restore_compared: Cell<bool>,
@@ -1211,7 +1243,7 @@ struct PromptKeys {
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
         Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None), outline: None, restore_compared: Cell::new(false),
-            failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
+            navigation_source: Cell::new(None), failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
             open_password: RefCell::new(None), protected_open_command: RefCell::new(None),
             protected_replacement: RefCell::new(None),
             page_error: Cell::new(None) }
@@ -1369,12 +1401,40 @@ unsafe extern "system" fn dialog_proc(
         return 1;
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
-        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY | RESTORE_COMPARED_VERSION)
+        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY | RESTORE_COMPARED_VERSION | OPEN_RESPONSE_SOURCE | NAVIGATE_RESPONSE_SOURCE)
     {
         return 0;
     }
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    if matches!(word.0 as u16, OPEN_RESPONSE_SOURCE | NAVIGATE_RESPONSE_SOURCE) {
+        let Stage::Response { labels, read, can_navigate, .. } = state.stage else { return 0 };
+        let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(SOURCE_LIST)) }) else { return 0 };
+        let Ok(i) = usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0) else { return 1 };
+        let Some(label) = labels.get(i) else { return 1 };
+        if word.0 as u16 == NAVIGATE_RESPONSE_SOURCE {
+            if can_navigate {
+                state.navigation_source.set(Some(i));
+                finish_dialog(window, ACTION as isize);
+            }
+            return 1;
+        }
+        let original = read(i).and_then(|text| {
+            let contents = format!("{}\r\n\r\n{text}", crate::reference_selection_dialog::visible_text(label));
+            response_lines(&contents).map_err(|error| error.to_string())
+        });
+        let (title, description) = match original {
+            Ok(text) => ("승인 자료 원문", text),
+            Err(error) => ("승인 자료를 열 수 없습니다", error),
+        };
+        let view = DialogState::new(Stage::ReadSeedScope { description: &description });
+        let nested = run_dialog(window, &view, title, 190, &[
+            control(CANCEL, BUTTON, [296, 167, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+            control(DISPLAY_TEXT, EDIT, [12, 12, 354, 145], MULTILINE | ES_READONLY as u32, ""),
+        ]);
+        if let Err(error) = nested { fail_dialog(window, state, error); }
+        return 1;
+    }
     if word.0 as u16 == RESTORE_COMPARED_VERSION {
         if !matches!(state.stage, Stage::Comparison { restorable: true, .. }) {
             return 0;
@@ -1672,7 +1732,19 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
                 }
             }
         }
-        Stage::Response { model, text } => {
+        Stage::Response { model, text, labels, .. } => {
+            if !labels.is_empty() {
+                let list = unsafe { GetDlgItem(Some(window), i32::from(SOURCE_LIST)) }.map_err(native_error)?;
+                for (i, label) in labels.iter().enumerate() {
+                    let wide: Vec<u16> = crate::reference_selection_dialog::visible_text(label).encode_utf16().chain([0]).collect();
+                    if unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) }.0 != i as isize {
+                        return Err(ModelDialogError::TextUnavailable);
+                    }
+                }
+                if labels.len() == 1 {
+                    unsafe { SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_SETCURSEL, Some(WPARAM(0)), None) };
+                }
+            }
             display_text(window, model, text, MAX_RESPONSE_UNITS)?;
             verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
             verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;

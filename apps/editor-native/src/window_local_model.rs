@@ -90,6 +90,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        let mut response_source = None;
         let references = if let Some((mut store, source)) = source {
             if !tab_is_current() {
                 return self.set_notice(hwnd, "확인한 탭 또는 문서가 바뀌어 참고 자료 검토를 열지 않았습니다.");
@@ -98,7 +99,10 @@ impl WindowState {
                 return self.set_notice(hwnd, error.to_string());
             }
             match self.approve_reference_request(hwnd, &mut store, &source, &selection) {
-                Ok(Some(data)) => Some(data),
+                Ok(Some(data)) => {
+                    response_source = Some(crate::reference_approval::ResponseSource::new(&store, source, &data));
+                    Some(data)
+                }
                 Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
@@ -118,7 +122,7 @@ impl WindowState {
         let recording = chat.recording(&prompt);
         let recording = if has_references { recording.require_current_revision() } else { recording };
         let mut failure = None;
-        let started = self.model_session.start(None, Some(recording), |id| {
+        let started = self.model_session.start_with_source(None, Some(recording), response_source, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }

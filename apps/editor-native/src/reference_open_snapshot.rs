@@ -41,6 +41,13 @@ pub struct OpenReferencePair {
 pub type OpenReferenceView<'a> = (u64, &'a Jueony, DocumentVersion);
 
 impl OpenReferenceSnapshot {
+    /// A confirmed model preference is the only workspace mutation allowed
+    /// between approving the transfer and creating its response window.
+    pub fn after_model_confirmation(&mut self, before: u64, after: u64) -> io::Result<()> {
+        if self.revision != before { return Err(changed()); }
+        self.revision = after;
+        Ok(())
+    }
     /// The caller must use the active tab and its workspace stamp. A different
     /// path is inapplicable. An invalid matching source must never fall back.
     pub fn capture(
@@ -127,6 +134,21 @@ impl OpenReferenceSnapshot {
 }
 
 impl OpenReferenceSelection {
+    pub fn navigation_target(&self) -> (u64, DocumentVersion, crate::DocumentSourceLocation) {
+        (self.snapshot.tab, self.snapshot.version, self.citation.location())
+    }
+
+    pub fn after_model_confirmation(&mut self, before: u64, after: u64) -> io::Result<()> {
+        self.snapshot.after_model_confirmation(before, after)
+    }
+
+    pub fn original(&self, store: &mut WorkspaceStore, view: OpenReferenceView<'_>) -> io::Result<String> {
+        let (tab, editor, version) = view;
+        let _hold = self.snapshot.verify(store, tab, editor, version)?;
+        self.snapshot.preview(&self.citation)?;
+        editor.source_text(version, self.citation.location()).map(str::to_owned).map_err(io::Error::other)
+    }
+
     pub fn review(&self, model: &ModelSelection) -> io::Result<ReferenceTransferReview> {
         ReferenceTransferReview::capture(
             &self.snapshot.index, self.snapshot.workspace, model, std::slice::from_ref(&self.citation),
@@ -143,6 +165,25 @@ impl OpenReferenceSelection {
 }
 
 impl OpenReferencePair {
+    pub fn navigation_target(&self, citation: &Citation) -> io::Result<(u64, DocumentVersion, crate::DocumentSourceLocation)> {
+        let source = self.source(citation)?;
+        Ok((source.tab, source.version, citation.location()))
+    }
+
+    pub fn after_model_confirmation(&mut self, before: u64, after: u64) -> io::Result<()> {
+        self.active.after_model_confirmation(before, after)?;
+        self.parked.after_model_confirmation(before, after)
+    }
+
+    pub fn original(&self, store: &mut WorkspaceStore, citation: &Citation,
+        active: OpenReferenceView<'_>, parked: OpenReferenceView<'_>) -> io::Result<String> {
+        let _holds = self.verify(store, active, parked)?;
+        let source = self.source(citation)?;
+        source.preview(citation)?;
+        let (_, editor, version) = if source.tab == active.0 { active } else { parked };
+        editor.source_text(version, citation.location()).map(str::to_owned).map_err(io::Error::other)
+    }
+
     pub fn new(active: OpenReferenceSnapshot, parked: OpenReferenceSnapshot, active_first: bool) -> io::Result<Self> {
         if active.profile != parked.profile || active.workspace != parked.workspace
             || active.revision != parked.revision || active.folder != parked.folder

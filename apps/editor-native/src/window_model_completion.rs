@@ -18,7 +18,7 @@ impl WindowState {
         }
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
-        let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let Some(ModelCompletion { result, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
         let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             self.candidate_activity.take();
@@ -418,7 +418,7 @@ impl WindowState {
                     id: "rewrite".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
                     replacement: result.text,
                 }]),
-                None => self.present_model_response(hwnd, &result.selection, &result.text, recording),
+                None => self.present_response_with_source(hwnd, &result.selection, &result.text, recording, source.as_ref()),
             },
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
@@ -435,6 +435,11 @@ impl WindowState {
     }
 
     pub(super) fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
+        self.present_response_with_source(hwnd, model, text, recording, None);
+    }
+
+    fn present_response_with_source(&self, hwnd: HWND, model: &ModelSelection, text: &str,
+        recording: Option<ChatRecording>, source: Option<&crate::reference_approval::ResponseSource>) {
         // The completion handler owns the modal guard through display and save.
         debug_assert!(recording.is_none() || self.file_prompt.get());
         if let Some(destination) = &recording {
@@ -445,8 +450,23 @@ impl WindowState {
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
         }
-        if let Err(error) = show_model_response(hwnd, model, text) {
-            return self.set_notice(hwnd, error.to_string());
+        let shown = match source {
+            Some(bound) => crate::model_dialog::choose_response_source_navigation(hwnd, model, text, &bound.labels,
+                &|index| self.read_response_source(bound, index).map_err(|error| error.to_string()), bound.can_navigate()),
+            None => show_model_response(hwnd, model, text).map(|_| None),
+        };
+        let navigate = match shown {
+            Ok(choice) => choice,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let mut notice = format!("{} 응답을 확인했습니다.", provider_label(model.provider()));
+        if let (Some(source), Some(index)) = (source, navigate) {
+            let result = if index == 0 { self.navigate_response_source(hwnd, source) }
+                else { Err("이 요청에서 승인한 자료 위치를 선택하세요.".into()) };
+            notice = match result {
+                Ok(()) => "승인한 자료의 문서 위치를 열었습니다.".to_owned(),
+                Err(error) => format!("승인한 문서 위치를 열 수 없습니다. {error}"),
+            };
         }
         if let Some(recording) = recording {
             match recording.save_destination_is_current() {
@@ -462,11 +482,12 @@ impl WindowState {
             } == IDYES;
             if save {
                 return match recording.save(text) {
+                    Ok(()) if navigate.is_some() => self.set_notice(hwnd, format!("{notice} 질문과 응답을 해당 업무 채팅에 저장했습니다.")),
                     Ok(()) => self.set_notice(hwnd, "질문과 응답을 해당 업무 채팅에 저장했습니다."),
                     Err(error) => self.set_notice(hwnd, error.to_string()),
                 };
             }
         }
-        self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(model.provider())));
+        self.set_notice(hwnd, notice);
     }
 }

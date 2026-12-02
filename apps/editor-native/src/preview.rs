@@ -229,9 +229,18 @@ pub(crate) enum RectangleMacroProposal {
     Size(jueony_editor_native::macro_replay::RectangleSizeProposal),
 }
 
+pub(crate) struct LinkedOriginalSource {
+    pub profile: PathBuf,
+    pub workspace: jueony_editor_native::workspaces::WorkspaceId,
+    pub identity: jueony_editor_native::workspaces::LinkedFileIdentity,
+    pub canonical_path: PathBuf,
+    pub content: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+}
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     linked_original_name: Option<String>,
+    linked_original_source: Option<LinkedOriginalSource>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
     version: DocumentVersion,
@@ -497,6 +506,7 @@ impl Preview {
         Ok(Self {
             formatting_owner: Arc::new(()),
             linked_original_name: None,
+            linked_original_source: None,
             format_copy_source: None,
             editor,
             version,
@@ -643,6 +653,10 @@ impl Preview {
         self.linked_original_name.as_deref()
     }
 
+    pub(crate) fn linked_original_source(&self) -> Option<&LinkedOriginalSource> {
+        self.linked_original_source.as_ref()
+    }
+
     pub(crate) fn new_read_only_reference(bytes: &[u8], name: String) -> Result<Self, DocumentError> {
         let mut preview = Self::new_with_defaults(Default::default())?;
         let version = preview.editor.open_read_only_document(bytes)?;
@@ -656,22 +670,34 @@ impl Preview {
         snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
     ) -> Result<(Self, (f32, f32)), DocumentError> {
         let mut preview = Self::new_read_only_reference(&snapshot.bytes, snapshot.file_name)?;
-        let version = preview.document_version();
-        preview.editor.source_text(version, snapshot.location)?;
-        let caret = match snapshot.location {
+        preview.linked_original_source = Some(LinkedOriginalSource {
+            profile: snapshot.profile, workspace: snapshot.workspace, identity: snapshot.identity,
+            canonical_path: snapshot.canonical_path,
+            content: jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&snapshot.bytes),
+        });
+        let point = preview.focus_reference_location(snapshot.location)?;
+        Ok((preview, point))
+    }
+
+    pub(crate) fn focus_reference_location(
+        &mut self, location: DocumentSourceLocation,
+    ) -> Result<(f32, f32), DocumentError> {
+        let version = self.document_version();
+        self.editor.source_text(version, location)?;
+        let caret = match location {
             DocumentSourceLocation::Body(paragraph) => {
                 let position = TextPosition { paragraph, byte: 0 };
-                let caret = preview.editor.caret_rect(version, position)?;
-                preview.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
+                let caret = self.editor.caret_rect(version, position)?;
+                self.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
                 caret
             }
-            DocumentSourceLocation::Cell(paragraph) => preview.focus_linked_original_cell(paragraph)
+            DocumentSourceLocation::Cell(paragraph) => self.focus_linked_original_cell(paragraph)
                 .ok_or(DocumentError::Unsupported)?,
         };
-        if preview.page().map(|page| page.index) != Some(caret.page_index) {
+        if self.page().map(|page| page.index) != Some(caret.page_index) {
             return Err(DocumentError::InvalidPageRange);
         }
-        Ok((preview, (caret.x as f32, caret.y as f32)))
+        Ok((caret.x as f32, caret.y as f32))
     }
 
     fn focus_linked_original_cell(&mut self, paragraph: CellParagraph) -> Option<BodyCaretRect> {
@@ -7398,6 +7424,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     fn show_document(&mut self, version: DocumentVersion, page: DocumentPage) {
         self.version = version;
         self.linked_original_name = None;
+        self.linked_original_source = None;
         self.release_recovery_claim();
         self.draft_text_box = None;
         self.group_draft = None;

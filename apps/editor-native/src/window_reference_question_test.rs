@@ -32,9 +32,11 @@ thread_local! {
     static DECISIONS: RefCell<VecDeque<bool>> = const { RefCell::new(VecDeque::new()) };
     /// Title and message text of every answered dialog.
     static SHOWN: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    static PICK_SECOND: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 unsafe extern "system" fn answer_reference_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+    if super::window_local_chat_test::inspecting_response_source() { return; }
     let Some(dialog) = owned_popup(owner) else { return };
     let mut title = [0u16; 128];
     let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
@@ -45,7 +47,20 @@ unsafe extern "system" fn answer_reference_dialog(owner: HWND, _: u32, _: usize,
             Some(false) => IDNO,
             None => return,
         },
-        ANSWER => IDCANCEL,
+        ANSWER => {
+            if PICK_SECOND.get() == Some(false) {
+                use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, LB_GETCOUNT, LB_GETCURSEL, LB_SETCURSEL};
+                let checked = unsafe { GetDlgItem(Some(dialog), i32::from(crate::model_dialog::SOURCE_LIST)) }
+                    .ok().is_some_and(|list| unsafe {
+                        SendMessageW(list, LB_GETCOUNT, None, None).0 == 2
+                            && SendMessageW(list, LB_GETCURSEL, None, None).0 == -1
+                            && SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None).0 == 1
+                    });
+                PICK_SECOND.set(Some(checked && super::window_local_chat_test::inspect_response_source(
+                    dialog, "승인 자료 원문", "예산.hwpx · 1구역 본문 2번째 문단", Instant::now() + Duration::from_secs(5))));
+            }
+            IDCANCEL
+        }
         _ => return,
     };
     // A message box keeps its text in the static control 0xFFFF.
@@ -164,9 +179,9 @@ fn g084_agent_window_reference_question_cites_an_approved_excerpt_of_the_named_f
         let (window, scratch) = open_session();
         let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(window.hwnd, || "G084 reference question steps".to_owned());
         let source = scratch.path().join("예산.hwpx");
-        std::fs::write(&source, hwpx("합성 질문 근거: 보일러 교체 예산 3,200만 원")).unwrap();
+        std::fs::write(&source, hwpx("합성 질문 근거: 보일러 교체 예산 3,200만 원\n승인 금액 3,200만 원")).unwrap();
         let search = reference_step("ref-search", json!({ "action": "search", "mode": "literal", "source": "예산.hwpx", "query": "3,200만 원" }));
-        let answer = reference_step("ref-answer", json!({ "action": "answer", "answer": "보일러 교체 예산은 3,200만 원입니다.", "citations": [1] }));
+        let answer = reference_step("ref-answer", json!({ "action": "answer", "answer": "보일러 교체 예산은 3,200만 원입니다.", "citations": [1, 2] }));
 
         // Declined: the found excerpt is shown, never sent, and the run ends.
         let inputs = ask(&window, &source, vec![search.clone()], &[false]);
@@ -178,10 +193,12 @@ fn g084_agent_window_reference_question_cites_an_approved_excerpt_of_the_named_f
         assert!(notice(&window).contains("발췌 전송을 거절"), "{}", notice(&window));
 
         // Approved: the next turn carries the excerpt, and the cited answer is shown.
+        PICK_SECOND.set(Some(false));
         let inputs = ask(&window, &source, vec![search, answer], &[true]);
+        assert_eq!(PICK_SECOND.take(), Some(true), "choose the second of two approved passages explicitly");
         assert!(!inputs[0].contains("3,200만 원") && inputs[1].contains("3,200만 원"), "{inputs:?}");
         assert_eq!(titles(&SHOWN.take()), [EVIDENCE, ANSWER]);
-        assert!(notice(&window).contains("발췌 1개를 인용해 답했습니다"), "{}", notice(&window));
+        assert!(notice(&window).contains("발췌 2개를 인용해 답했습니다"), "{}", notice(&window));
         close_session();
     });
 }

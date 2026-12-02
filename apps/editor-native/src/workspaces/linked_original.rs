@@ -24,6 +24,10 @@ pub struct LinkedOriginal {
 }
 
 pub struct OpenedLinkedOriginal {
+    pub profile: PathBuf,
+    pub workspace: WorkspaceId,
+    pub identity: LinkedFileIdentity,
+    pub canonical_path: PathBuf,
     pub file_name: String,
     pub bytes: Vec<u8>,
     pub format: DocumentFormat,
@@ -71,10 +75,13 @@ impl LinkedOriginal {
 
     /// Explicitly reopen as verified bytes. The caller can open these bytes in memory.
     pub fn open(&self, store: &mut WorkspaceStore) -> io::Result<OpenedLinkedOriginal> {
-        let bytes = self.file.open(store)?;
+        let (bytes, _hold) = self.file.open_held(store)?;
+        let canonical_path = store.state().linked_folder(self.file.workspace, self.file.folder)
+            .ok_or_else(changed_source)?.directory().join(self.file.path.as_path()).canonicalize()?;
         let file_name = self.file.path.as_path().file_name().and_then(|name| name.to_str())
             .ok_or_else(changed_source)?.to_owned();
-        Ok(OpenedLinkedOriginal { file_name, bytes, format: self.format, location: self.location })
+        Ok(OpenedLinkedOriginal { profile: self.file.profile.clone(), workspace: self.file.workspace,
+            identity: self.file.identity, canonical_path, file_name, bytes, format: self.format, location: self.location })
     }
 }
 
@@ -94,14 +101,18 @@ impl LinkedFileSnapshot {
     }
 
     pub(crate) fn open(&self, store: &mut WorkspaceStore) -> io::Result<Vec<u8>> {
+        self.open_held(store).map(|(bytes, _hold)| bytes)
+    }
+
+    fn open_held(&self, store: &mut WorkspaceStore) -> io::Result<(Vec<u8>, super::LinkedDocumentHold)> {
         check_scope(store, &self.profile, self.workspace, self.revision)?;
-        let (bytes, identity) = store.read_linked_original_snapshot(self.workspace, self.folder, &self.path)
+        let (bytes, identity, hold) = store.read_linked_original_held(self.workspace, self.folder, &self.path)
             .map_err(io::Error::other)?;
         check_scope(store, &self.profile, self.workspace, self.revision)?;
         if identity != self.identity || <[u8; 32]>::from(Sha256::digest(&bytes)) != self.digest {
             return Err(changed_source());
         }
-        Ok(bytes)
+        Ok((bytes, hold))
     }
 }
 

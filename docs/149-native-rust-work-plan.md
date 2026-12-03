@@ -38,9 +38,9 @@
 | HWPX에 저장된 표 수식과 표시 형식 변경 | 확인 완료 · Windows | SUM을 AVERAGE로 바꾸고 소수 한 자리 결과 10.5를 확인한 뒤 저장·재열기. [Windows 동작 검증](evidence/native-rust/nr-12-windows-20261201.md) |
 | 자동 복구본을 새 탭에 열고 저장 | 구현 반영 · 검증 대기 | 원래 탭의 미저장 편집 확인 → 복구본 첫 저장 → 독립 재열기 |
 
-#### 후속 합본 실행 후보
+#### 합본 실행 후보를 선정한 기록
 
-현재 작업은 로컬 제품 구현만 진행한다. 자동 검증 착수 시각은 두지 않는다. 실행 검증과 AI 에이전트 연결은 후속 작업으로 남긴다. 준비 엔진 입력이 동일하면 기존 정규 엔진과 공유 Cargo 캐시를 사용한다. 격리 앱은 `--bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests`로 한 번 빌드한다. 빌드 결과의 목록에서 전체 테스트 경로와 ignored 여부를 확인하고 다음 기존 표적만 우선 실행한다.
+로컬 제품 구현을 우선하던 시점에 다음 합본 실행을 위해 선정한 시험이다. 당시에는 검증 시작 시각을 정하지 않고 실행 검증과 AI 연결을 후속으로 두었다. 준비 엔진 입력이 같으면 기존 엔진과 Cargo 캐시를 공유하고, 격리 앱을 `--bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests`로 한 번 빌드해 시험 경로와 ignored 여부를 대조하기로 했다. 현재 구현·검증·AI 연결 상태는 [기능별 체크리스트](native-rust-progress.md)에서 확인할 수 있다.
 
 | 사용자 동작 | 기존 표적 이름 |
 | --- | --- |
@@ -57,9 +57,9 @@
 
 기존 경로 대조를 통과해도 새 메뉴나 마지막 저장 단계에 도달하지 않으면 그 사용자 동작은 부분 검증으로 표시한다. 앱에서만 확인할 수 없는 저장 모델 차이가 발생하면 해당 래퍼 표적만 재현한다. 독립 한글, 물리 출력, 실계정 검증 결과는 별도로 기록한다.
 
-#### 구현 검수 목록
+#### 구현 반영 당시의 검수 목록
 
-| 반영한 구현 | 합본 검증 대기 |
+| 당시 반영한 구현 | 선정한 검수 항목과 후속 기록 |
 | --- | --- |
 | A005 HWPX 3×3 표의 좌상단 2×2 승인 병합 | `native_openai_a005_partial_hwpx_merge`, 기존 전체 2×2 대조 |
 | G083 HyperCLOVA X 승인 문구와 실제 요청 정합 | `native_hyperclova_rewrite_winhttp_integration` 합성 연결 |
@@ -251,8 +251,8 @@
 | 연결 참고 파일의 표시 이름 변경 | 업무 개정 확인, 같은 등록 ID와 원본 파일·경로 유지 · 실행 보류 |
 | 그림·수식 삽입 연속키를 기존 로컬 입력에 연결 | Ctrl+N,I 및 Ctrl+N,M · 실행 보류 |
 | 인쇄 미리보기 PDF 사본의 실제 저장 경로 표시 | 로컬 PDF 저장과 성공 결과 표시 · 실행 보류 |
-| N007 HWPX 병합 열 편집용 문단 ID 보존 저장 포트 | 하위 구현 반영 · 일반 저장/메뉴 연결 진행 중 |
-| N007 지원 HWPX 세로 병합 표에 빈 열 삽입 후 저장 | 일반 HWPX에서 셀 문단 ID를 보존하며 삽입·저장·재열기와 빈 열 역삭제를 확인했다. HWP5 출처 표시가 있는 사본은 거절했다. [Windows 동작 검증](evidence/native-rust/nr-12-windows-20261201.md) |
+| N007 HWPX 병합 열 편집용 문단 ID 보존 | 열을 추가하거나 삭제해도 남은 셀의 문단 ID를 유지하고, 새 셀에는 고유 ID를 부여한다. 병합 제목 표에서 열 추가·빈 열 삭제가 Windows의 Agent 승인 메뉴와 연결되는 동작도 확인했다. [HWPX 저장 시험](../engine/rhwp-wrap/src/rhwp/table_columns/span_grid.rs) · [Windows 승인 메뉴 시험](../apps/editor-native/src/window_agent_simple_column_wire_test.rs#L571) |
+| N007 변환 HWPX 병합 표의 열 추가·삭제 | HWP5에서 변환한 한 쪽 병합 표를 HWPX로 저장하고 다시 열어 열 너비·병합·셀 주소와 내용, 빈 열 역삭제와 되돌리기를 확인했다. 문단을 참조할 수 있는 미해석 패키지 부분이 있으면 편집을 거절한다. [변환 HWPX 검증 기록](evidence/native-rust/impl-nr12-table-ops-20261201.md#7차-작업-변환-hwpx의-병합-열-편집) |
 | 업무 참고 폴더의 표시 이름 변경·초기화 | 등록 ID·경로·원본 유지, 기존 설정과 호환 · 실행 보류 |
 
 N024는 Win32 Google 메뉴의 연결·취소·재실행·해제와 DPAPI 슬롯 교체 경합까지 로컬에서 확인했다. N025~N028은 네 공급자의 WinHTTP 루프백 6건과 영수증 판정을 통과했다. 실제 계정 동의·모델 호출과 기관 HyperCLOVA X 접속은 해당 환경에서 검증한다. N045는 오프라인 관측과 허용 주소 판정까지 확인했고, 기관 PC·승인 서버 검증이 남았다. [29차 계정·오프라인 검증](evidence/native-rust/integration-round29-20261203.md)

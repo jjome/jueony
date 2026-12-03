@@ -394,21 +394,26 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
         state.enable_document_tabs(window.hwnd).unwrap();
         let (path, bytes) = open_case(&window, scratch.path(), DocumentFormat::Hwpx, "hwpx", false, "unsupported");
         assert!(state.preview.borrow().current_page_number_placement().is_err());
+        assert!(state.preview.borrow().body_insertion().is_ok());
         let before = state.preview.borrow().document_version();
-        expect_no_page_dialog(&window, || {
-            dispatch(&window, WM_KEYDOWN, VK_N.0, CTRL, 0);
-            dispatch(&window, WM_KEYUP, VK_N.0, CTRL, KEY_UP);
-            dispatch(&window, WM_KEYUP, VK_CONTROL.0, 0, KEY_UP);
-        });
-        dispatch_pending_chars(&window);
-        assert!(state.page_number_prefix.borrow().is_none());
-        assert_ne!(state.preview.borrow().document_version(), before);
-        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
-        assert!(!drive_table_dialog(&window, false, None, || {
-            dispatch(&window, WM_KEYDOWN, VK_T.0, 0, 0);
+        let tab = state.active_document_tab();
+        // A real keyboard showed Ctrl+N,T opening a new document here: the first page number
+        // cannot go into this HWPX, and that alone must not take the other Ctrl+N inserts away.
+        assert!(drive_table_dialog(&window, false, None, || {
+            press_table_prefix(&window);
             dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
-        }), "unsupported HWPX still takes the immediate New path");
-        take_chars(window.hwnd);
+        }), "Ctrl+N,T opens the table dialog where only the first page number is unsupported");
+        assert!(state.page_number_prefix.borrow().is_none());
+        assert_eq!(state.active_document_tab(), tab);
+        assert_eq!(state.preview.borrow().document_version(), before, "a cancelled table leaves the document");
+        expect_no_page_dialog(&window, || {
+            arm(&window);
+            dispatch(&window, WM_KEYDOWN, VK_P.0, 0, 0);
+            keyup_p(&window);
+        });
+        assert!(state.page_number_prefix.borrow().is_none());
+        assert_eq!(state.preview.borrow().document_version(), before, "an unsupported page number only explains itself");
+        assert_eq!(take_chars(window.hwnd), 0);
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         for (format, ext, numbered) in FORMAT_CASES {
             let (path, bytes) = open_case(&window, scratch.path(), format, ext, numbered, "timeout");
@@ -444,12 +449,17 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
                 keyup_p(&window);
                 assert!(state.page_number_prefix.borrow().is_none());
                 take_chars(window.hwnd);
-                // The fresh chord belongs to the ordinary New route in this
-                // now unsupported untitled document, after the old N release.
+                // The untitled body still takes the insert prefix after the old N release,
+                // and the fresh chord reaches New when nothing follows it.
                 assert!(state.preview.borrow().current_page_number_placement().is_err());
                 dispatch(&window, WM_KEYDOWN, VK_N.0, CTRL, 0);
                 dispatch(&window, WM_KEYUP, VK_N.0, CTRL, KEY_UP);
                 dispatch(&window, WM_KEYUP, VK_CONTROL.0, 0, KEY_UP);
+                assert!(state.page_number_prefix.borrow().is_some());
+                assert_eq!(state.preview.borrow().document_version(), blank);
+                expire(state);
+                window.dispatch_message(&MSG { hwnd: window.hwnd, message: WM_TIMER,
+                    wParam: WPARAM(PAGE_NUMBER_PREFIX_TIMER), ..MSG::default() });
                 dispatch_pending_chars(&window);
                 assert_ne!(state.preview.borrow().document_version(), blank);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");

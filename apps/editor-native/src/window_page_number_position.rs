@@ -124,6 +124,7 @@ impl WindowState {
                 {
                     let current = self.page_number_prefix_target_is_current(hwnd, &prefix.target);
                     let chosen = match action {
+                        // The page-number route checks placement itself and explains why it cannot apply.
                         PrefixAction::PageNumber if current => Some(PrefixAction::PageNumber),
                         PrefixAction::InsertTable if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertTable),
                         PrefixAction::InsertFootnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertFootnote),
@@ -144,9 +145,11 @@ impl WindowState {
             let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
         }
 
+        // Ctrl+N is the Hangul insert prefix wherever the body takes an insertion or a page number.
+        // Page-number placement alone must not gate table, note, picture and equation insertion.
         if !starts_prefix || repeated || !self.page_number_prefix_ready(hwnd)
             || !self.drain_tsf(hwnd, false)
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.current_page_number_placement().is_ok())
+            || !(self.page_number_placement_ready() || self.body_insert_prefix_target_ready())
         {
             return false;
         }
@@ -175,9 +178,12 @@ impl WindowState {
     }
 
     fn page_number_prefix_target_is_current(&self, hwnd: HWND, target: &FormattingTarget) -> bool {
-        self.page_number_prefix_ready(hwnd) && self.preview.try_borrow().is_ok_and(|preview| {
-            self.formatting_target_matches(&preview, target) && preview.current_page_number_placement().is_ok()
-        })
+        self.page_number_prefix_ready(hwnd)
+            && self.preview.try_borrow().is_ok_and(|preview| self.formatting_target_matches(&preview, target))
+    }
+
+    fn page_number_placement_ready(&self) -> bool {
+        self.preview.try_borrow().is_ok_and(|preview| preview.current_page_number_placement().is_ok())
     }
 
     fn body_insert_prefix_target_ready(&self) -> bool {

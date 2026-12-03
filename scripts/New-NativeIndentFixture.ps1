@@ -12,7 +12,15 @@ $archive = [IO.Compression.ZipFile]::Open($PSCmdlet.GetUnresolvedProviderPathFro
 
 function Read-XmlEntry($archive, [string]$name) {
     $reader = [IO.StreamReader]::new($archive.GetEntry($name).Open())
-    try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    try {
+        # Without PreserveWhitespace, XmlDocument.Save indents the output and puts a line break
+        # inside empty elements such as <hh:paraHead></hh:paraHead>. Hangul 2024 reads that as
+        # numbering text, saves it with xml:space="preserve" and then cannot reopen its own file.
+        $document = [xml]::new()
+        $document.PreserveWhitespace = $true
+        $document.LoadXml($reader.ReadToEnd())
+        $document
+    } finally { $reader.Dispose() }
 }
 
 function Write-XmlEntry($archive, [string]$name, [xml]$document) {

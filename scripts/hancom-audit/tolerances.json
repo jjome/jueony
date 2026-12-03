@@ -19,7 +19,8 @@
   },
   "producers": {
     "jueony": [
-      { "field": "Producer", "pattern": "^svg2pdf" }
+      { "field": "Producer", "pattern": "^svg2pdf" },
+      { "field": "Producer", "pattern": "^rhwp$" }
     ],
     "hancom": [
       { "field": "Producer", "pattern": "^Hancom PDF " },

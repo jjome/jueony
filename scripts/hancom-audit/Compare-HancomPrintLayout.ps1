@@ -411,28 +411,38 @@ namespace JueonyN042 {
     try {
         $right = New-Object System.Drawing.Bitmap $RightPng
         try {
-            if ($left.Width -ne $right.Width -or $left.Height -ne $right.Height) {
-                return [pscustomobject]@{
-                    Comparable = $false; Ratio = $null
-                    Detail = ('{0}x{1} vs {2}x{3} px' -f $left.Width, $left.Height, $right.Width, $right.Height)
-                }
+            $sizes = '{0}x{1} vs {2}x{3} px' -f $left.Width, $left.Height, $right.Width, $right.Height
+            # Hangul 2024 writes the MediaBox in whole points (595x841 for A4), so its pages render up to
+            # one or two pixels smaller. Such pages are compared on their common top-left area; a larger
+            # size difference is a real paper difference and stays incomparable.
+            if ([math]::Abs($left.Width - $right.Width) -gt 2 -or [math]::Abs($left.Height - $right.Height) -gt 2) {
+                return [pscustomobject]@{ Comparable = $false; Ratio = $null; Detail = $sizes }
             }
+            $width = [math]::Min($left.Width, $right.Width)
+            $height = [math]::Min($left.Height, $right.Height)
             $pixelFormat = [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
             $readOnly = [System.Drawing.Imaging.ImageLockMode]::ReadOnly
-            $area = New-Object System.Drawing.Rectangle 0, 0, $left.Width, $left.Height
+            $area = New-Object System.Drawing.Rectangle 0, 0, $width, $height
             $buffers = foreach ($bitmap in $left, $right) {
                 $data = $bitmap.LockBits($area, $readOnly, $pixelFormat)
                 try {
-                    $bytes = New-Object byte[] ([math]::Abs($data.Stride) * $bitmap.Height)
-                    [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+                    # Copy row by row: the two bitmaps can have different strides when their widths differ.
+                    $rowBytes = $width * 4
+                    $bytes = New-Object byte[] ($rowBytes * $height)
+                    for ($row = 0; $row -lt $height; $row++) {
+                        $source = [IntPtr]::Add($data.Scan0, $row * $data.Stride)
+                        [Runtime.InteropServices.Marshal]::Copy($source, $bytes, $row * $rowBytes, $rowBytes)
+                    }
                     , $bytes
                 } finally {
                     $bitmap.UnlockBits($data)
                 }
             }
             $different = [JueonyN042.RasterDiff]::Count($buffers[0], $buffers[1], $Threshold)
-            $total = [double]$left.Width * $left.Height
-            return [pscustomobject]@{ Comparable = $true; Ratio = ($different / $total); Detail = "$different px differ" }
+            $total = [double]$width * $height
+            $detail = "$different px differ"
+            if ($left.Width -ne $right.Width -or $left.Height -ne $right.Height) { $detail += " in the common ${width}x$height area ($sizes)" }
+            return [pscustomobject]@{ Comparable = $true; Ratio = ($different / $total); Detail = $detail }
         } finally {
             $right.Dispose()
         }

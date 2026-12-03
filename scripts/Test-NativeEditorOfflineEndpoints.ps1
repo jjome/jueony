@@ -21,6 +21,67 @@ function Get-BytesSha256([byte[]]$Bytes) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
+# Region names describe file storage only. They do not change host classification or verify a signature.
+function Get-PeEvidenceRanges([byte[]]$Bytes) {
+    $length = $Bytes.LongLength
+    if ($length -lt 64 -or [BitConverter]::ToUInt16($Bytes,0) -ne 0x5a4d) { return }
+    $pe = [long][BitConverter]::ToUInt32($Bytes,60)
+    if ($pe -lt 64 -or $pe + 24 -gt $length -or [BitConverter]::ToUInt32($Bytes,$pe) -ne 0x4550) { return }
+    $count = [BitConverter]::ToUInt16($Bytes,$pe + 6)
+    $optional = $pe + 24
+    $optionalSize = [BitConverter]::ToUInt16($Bytes,$pe + 20)
+    $sections = $optional + $optionalSize
+    if ($count -lt 1 -or $count -gt 96 -or $optionalSize -lt 2 -or $sections + 40 * $count -gt $length) { return }
+    $directory = switch ([BitConverter]::ToUInt16($Bytes,$optional)) { 0x10b { 96 }; 0x20b { 112 }; default { return } }
+    if ($optionalSize -lt $directory) { return }
+    $headers = [long][BitConverter]::ToUInt32($Bytes,$optional + 60)
+    $entries = [long][BitConverter]::ToUInt32($Bytes,$optional + $directory - 4)
+    if ($headers -lt $sections + 40 * $count -or $headers -gt $length -or $directory + 8 * $entries -gt $optionalSize) { return }
+
+    $ranges = [Collections.Generic.List[object]]::new()
+    for ($i=0; $i -lt $count; $i++) {
+        $section = $sections + 40 * $i
+        $size = [long][BitConverter]::ToUInt32($Bytes,$section + 16)
+        if (!$size) { continue }
+        $start = [long][BitConverter]::ToUInt32($Bytes,$section + 20)
+        if ($start -lt $headers -or $start + $size -gt $length) { return }
+        $resource = [Text.Encoding]::ASCII.GetString($Bytes,$section,8) -ceq ".rsrc`0`0`0"
+        $ranges.Add(@{ start=$start; end=$start + $size; resource=$resource })
+    }
+    if ($entries -gt 4) {
+        # Unlike the section directories, the security directory starts at a raw file offset.
+        $security = $optional + $directory + 32
+        $start = [long][BitConverter]::ToUInt32($Bytes,$security)
+        $size = [long][BitConverter]::ToUInt32($Bytes,$security + 4)
+        if ($size -or $start) {
+            if ($size -lt 8 -or $start -lt $headers -or $start % 8 -or $size % 8 -or $start + $size -gt $length) { return }
+            $ranges.Add(@{ start=$start; end=$start + $size; resource=$false; certificate=$true })
+        }
+    }
+    $end = $headers
+    $usable = [Collections.Generic.List[object]]::new()
+    foreach ($range in ($ranges | Sort-Object { $_.start })) {
+        if ($range.start -lt $end) { return }
+        $end = $range.end
+        if ($range.resource) { $usable.Add(@{ start=$range.start; end=$end; name='.rsrc' }) }
+        if (!$range.ContainsKey('certificate')) { continue }
+        $entryCount = 0
+        for ($entry=$range.start; $entry -lt $end;) {
+            if (++$entryCount -gt 128) { return }
+            if ($end - $entry -lt 8) { return }
+            $bytesInEntry = [long][BitConverter]::ToUInt32($Bytes,$entry)
+            if ($bytesInEntry -lt 8 -or $entry + $bytesInEntry -gt $end) { return }
+            $next = $entry + $bytesInEntry + (8 - $bytesInEntry % 8) % 8
+            if ($next -gt $end) { return }
+            if ([BitConverter]::ToUInt16($Bytes,$entry + 4) -eq 0x200 -and [BitConverter]::ToUInt16($Bytes,$entry + 6) -eq 2) {
+                $usable.Add(@{ start=$entry + 8; end=$entry + $bytesInEntry; name='certificate-table' })
+            }
+            $entry = $next
+        }
+    }
+    return $usable
+}
+
 function Split-KnownHosts([string]$Candidate, [string[]]$Known) {
     # Returns the known hosts whose concatenation is exactly the candidate, or $null.
     if ($Candidate.Length -eq 0) { return ,@() }
@@ -182,6 +243,7 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-
         $views.Add([Text.Encoding]::Unicode.GetString($bytes, 1, $odd))
     }
     $unknownInFile = [ordered]@{}
+    $peRanges = $null
     for ($viewIndex = 0; $viewIndex -lt $views.Count; $viewIndex++) {
         $view = $views[$viewIndex]
         foreach ($pattern in $urlPattern, $encodedPattern) {
@@ -203,8 +265,16 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-
                         # The UTF-16 views begin at byte 0 and 1 respectively. Regex offsets count code units.
                         $width = if ($viewIndex -eq 0) { 1 } else { 2 }
                         $start = if ($viewIndex -eq 2) { 1 } else { 0 }
-                        $row.locations.Add([ordered]@{ byteOffset=$start + $width * $group.Index; byteLength=$width * $group.Length
-                            encoding=if ($width -eq 1) { 'ascii' } else { 'utf16le' }; percentEncodedScheme=($pattern -eq $encodedPattern) })
+                        $location = [ordered]@{ byteOffset=$start + $width * $group.Index; byteLength=$width * $group.Length
+                            encoding=if ($width -eq 1) { 'ascii' } else { 'utf16le' }; percentEncodedScheme=($pattern -eq $encodedPattern) }
+                        if ($null -eq $peRanges) { $peRanges = @(Get-PeEvidenceRanges $bytes) }
+                        foreach ($range in $peRanges) {
+                            if ($location.byteOffset -ge $range.start -and $location.byteOffset + $location.byteLength -le $range.end) {
+                                $location.peRegion = $range.name
+                                break
+                            }
+                        }
+                        $row.locations.Add($location)
                     }
                 }
                 $sample = $match.Value

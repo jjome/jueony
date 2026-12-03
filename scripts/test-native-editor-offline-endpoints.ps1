@@ -43,7 +43,30 @@ function Write-TestPe([string]$Path, [int]$Subsystem, [string]$Embedded = '') {
     [IO.File]::WriteAllBytes($Path, [byte[]]($bytes + [Text.Encoding]::ASCII.GetBytes($Embedded)))
 }
 
-function New-SyntheticPackage([string]$Name, [string]$Embedded) {
+# Put one host in a raw resource section, one across its end, and one in a WIN_CERTIFICATE payload.
+# The second executable declares overlapping ranges to exercise conservative reporting.
+function Write-EvidencePe([string]$Path, [string]$HostName, [switch]$Overlap) {
+    $bytes = [byte[]]::new(1536)
+    [Array]::Copy([IO.File]::ReadAllBytes($Path),$bytes,512)
+    $stream = [IO.MemoryStream]::new($bytes)
+    $writer = [IO.BinaryWriter]::new($stream)
+    try {
+        $stream.Position = 84; $writer.Write([uint16]240)
+        $stream.Position = 148; $writer.Write([uint32]512)
+        $stream.Position = 196; $writer.Write([uint32]16)
+        $stream.Position = 232; $writer.Write([uint32]$(if ($Overlap) { 768 } else { 1280 })); $writer.Write([uint32]256)
+        $stream.Position = 328; $writer.Write([Text.Encoding]::ASCII.GetBytes('.rsrc'))
+        $stream.Position = 344; $writer.Write([uint32]512); $writer.Write([uint32]512)
+        $stream.Position = 560; $writer.Write([Text.Encoding]::ASCII.GetBytes("https://$HostName/in-resource"))
+        $stream.Position = 1012; $writer.Write([Text.Encoding]::ASCII.GetBytes("https://$HostName/crosses-boundary"))
+        $stream.Position = if ($Overlap) { 768 } else { 1280 }
+        $writer.Write([uint32]256); $writer.Write([uint16]0x200); $writer.Write([uint16]2)
+        $writer.Write([Text.Encoding]::Unicode.GetBytes("https%3A%2F%2F$HostName/in-certificate"))
+    } finally { $writer.Dispose() }
+    [IO.File]::WriteAllBytes($Path,$bytes)
+}
+
+function New-SyntheticPackage([string]$Name, [string]$Embedded, [string]$EvidenceHost) {
     $base = (New-Item -Path (Join-Path $scratch $Name) -ItemType Directory).FullName
     $release = Join-Path $base 'release'
     $engine = Join-Path $base 'prepared-engine'
@@ -51,6 +74,10 @@ function New-SyntheticPackage([string]$Name, [string]$Embedded) {
     $null = New-Item -Path $release, $svg -ItemType Directory -Force
     Write-TestPe (Join-Path $release 'jueony-editor-native.exe') 2 $Embedded
     Write-TestPe (Join-Path $release 'jueony-doc.exe') 3
+    if ($EvidenceHost) {
+        Write-EvidencePe (Join-Path $release 'jueony-editor-native.exe') $EvidenceHost
+        Write-EvidencePe (Join-Path $release 'jueony-doc.exe') $EvidenceHost -Overlap
+    }
     $rustLicense = Join-Path $base 'rust-copyright.html'
     'Synthetic Rust notice' | Set-Content -LiteralPath $rustLicense
     foreach ($file in 'LICENSE', 'THIRD_PARTY_LICENSES.md') { "Synthetic engine $file" | Set-Content -LiteralPath (Join-Path $engine $file) }
@@ -244,15 +271,14 @@ Assert-KitRejected { New-Kit $model 'e-bad-model' (New-Policy 'e-bad-model' @($b
 
 # F. An unclassified host fails closed.
 $unknownHost = 'telemetry.unknown-vendor.example'
-$wideUrl = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes("https%3A%2F%2F$unknownHost/other"))
-$unknown = New-SyntheticPackage 'unknown' ("https://$unknownHost/collect" + [char]0 + $wideUrl)
+$unknown = New-SyntheticPackage 'unknown' '' -EvidenceHost $unknownHost
 $rejection = Join-Path $scratch 'rejected-endpoints.json'
 Assert-KitRejected { New-Kit $unknown 'f-unknown' (New-Policy 'f-unknown' @()) -EndpointReportPath $rejection } 'Unclassified host: telemetry.unknown-vendor.example' 'f-unknown'
 $report = Get-Content -LiteralPath $rejection -Raw | ConvertFrom-Json
 $rows = @($report.UnknownHostEvidence | Where-Object { $_.file -ceq 'package/jueony-editor-native.exe' -and $_.host -ceq $unknownHost })
 $binary = Join-Path $unknown.Directory 'jueony-editor-native.exe'
-if ($report.Status -cne 'OfflineEndpointsRejected' -or $rows.Count -ne 1 -or $rows[0].count -ne 2 -or
-    $rows[0].locations.Count -ne 2 -or $rows[0].sha256 -cne (Get-Sha256 $binary)) { throw 'Incomplete rejected kit evidence.' }
+if ($report.Status -cne 'OfflineEndpointsRejected' -or $rows.Count -ne 1 -or $rows[0].count -ne 3 -or
+    $rows[0].locations.Count -ne 3 -or $rows[0].sha256 -cne (Get-Sha256 $binary)) { throw 'Incomplete rejected kit evidence.' }
 $bytes = [IO.File]::ReadAllBytes($binary)
 foreach ($location in $rows[0].locations) {
     $wide = $location.encoding -ceq 'utf16le'
@@ -260,6 +286,21 @@ foreach ($location in $rows[0].locations) {
     if ($location.percentEncodedScheme -ne $wide -or $encoding.GetString($bytes,$location.byteOffset,$location.byteLength) -cne $unknownHost) {
         throw 'The reported location does not identify the rejected host in the original bytes.'
     }
+    $property = $location.PSObject.Properties['peRegion']
+    $expectedRegion = switch ($location.byteOffset) {
+        568 { '.rsrc' }
+        1020 { $null }
+        1316 { 'certificate-table' }
+        default { throw 'Unexpected synthetic occurrence offset.' }
+    }
+    if (($null -ne $expectedRegion) -ne ($null -ne $property) -or ($property -and $property.Value -cne $expectedRegion)) {
+        throw 'PE region did not match the complete occurrence in the fixture.'
+    }
+}
+$overlap = @($report.UnknownHostEvidence | Where-Object { $_.file -ceq 'package/jueony-doc.exe' -and $_.host -ceq $unknownHost })
+if ($overlap.Count -ne 1 -or $overlap[0].locations.Count -ne 3 -or
+    @($overlap[0].locations | Where-Object { $_.PSObject.Properties['peRegion'] }).Count) {
+    throw 'Overlapping PE tables must keep every location unclassified without a region hint.'
 }
 
 # G. Reference and loopback names pass and are reported by class.

@@ -19,6 +19,9 @@ LABELS = {
     "agent": {"NA": "—", "PLANNED": "☐ 미연결", "PARTIAL": "◐ 부분", "CONNECTED": "☑ 연결"},
 }
 COMPLETE = dict(implementation="DONE", verification="DONE", agent="CONNECTED")
+# Executable work moved out of the current MVP. It keeps its states and evidence but leaves every MVP total.
+DEFERRED = "DEFERRED"
+KINDS = {"TASK", "ROLLUP", "STATE_ROLLUP", DEFERRED}
 
 
 def read_rows(name, key):
@@ -110,6 +113,20 @@ def render_work_detail(identifier, row):
     return "\n".join(lines)
 
 
+def task_rows(rows, statuses):
+    lines = []
+    for row in sorted(rows, key=lambda item: (item["native_work"], item["legacy_id"])):
+        identifier = row["legacy_id"]
+        owner = row["native_work"]
+        followups = row["native_followup"].split()
+        if owner not in statuses or any(item not in statuses for item in followups):
+            raise ValueError(f"Unknown work ID for {identifier}")
+        source = f"[{identifier}](<{row['legacy_source']}>) {row['legacy_task']}"
+        lines.append(table_row(source, work_links([owner, *followups]), *state_labels(row, "native_"),
+                               row["native_evidence"] or "—"))
+    return lines
+
+
 def heading_link(title):
     anchor = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
     return f"[{title}](#{anchor})"
@@ -126,7 +143,10 @@ def render():
         raise ValueError("Work status IDs do not match the implementation plan")
     if len(feature_ids) != len(migration) or set(feature_ids) != migration.keys():
         raise ValueError("Migration IDs do not match the feature index")
+    if any(row["kind"] not in KINDS for row in migration.values()):
+        raise ValueError("Unknown migration kind")
     tasks = [row for row in migration.values() if row["kind"] == "TASK"]
+    deferred = [row for row in migration.values() if row["kind"] == DEFERRED]
     task_totals = totals(tasks, "native_")
     implementation_counts = Counter(row["native_implementation"] for row in tasks)
     implementation_done = implementation_counts[COMPLETE["implementation"]]
@@ -144,6 +164,7 @@ def render():
         f"**전체 구현 완료율 {implementation_rate}** · 기능별 실행 작업 완료 {implementation_done}/{task_count}", "",
         f"**남은 구현 {task_count - implementation_done}개** · 부분 구현 {implementation_counts['PARTIAL']} · 착수 전 {implementation_counts['PLANNED']}", "",
         f"검증 {task_totals[1]} · Agent {task_totals[2]}", "",
+        *([f"MVP에서 뺀 추후 개발 {len(deferred)}개는 위 분모에 넣지 않는다. [추후 개발](#추후-개발)", ""] if deferred else []),
         f"**다음 착수 가능** {work_links(ready)}", "",
         "## 단계별 요약", "",
         "| 단계 | 작업 | 구현 | 검증 | Agent |", "| --- | ---: | ---: | ---: | ---: |",
@@ -167,25 +188,18 @@ def render():
         first_pending = sorted({
             row["native_work"] for row in active if not complete(row, "native_")
         })[:1]
-        lines.append(table_row(heading_link(title), str(len(rows) - len(active)),
+        rollups = [row for row in rows if row["kind"] not in ("TASK", DEFERRED)]
+        lines.append(table_row(heading_link(title), str(len(rollups)),
                                *totals(active, "native_"), work_links(first_pending)))
         detail.extend([
             f"### {title}", "", f"실행 작업 {len(active)}개", "",
             "| 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |",
             "| --- | --- | --- | --- | --- | --- |",
         ])
-        for row in sorted(active, key=lambda item: (item["native_work"], item["legacy_id"])):
-            identifier = row["legacy_id"]
-            owner = row["native_work"]
-            followups = row["native_followup"].split()
-            if owner not in statuses or any(item not in statuses for item in followups):
-                raise ValueError(f"Unknown work ID for {identifier}")
-            source = f"[{identifier}](<{row['legacy_source']}>) {row['legacy_task']}"
-            detail.append(table_row(source, work_links([owner, *followups]), *state_labels(row, "native_"),
-                                    row["native_evidence"] or "—"))
+        detail.extend(task_rows(active, statuses))
         detail.append("")
     lines.extend([
-        "", f"상위 범위 {len(migration) - len(tasks)}개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.", "",
+        "", f"상위 범위 {len(migration) - len(tasks) - len(deferred)}개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.", "",
         "## 단계별 체크리스트", "",
     ])
     for phase, entries in phases.items():
@@ -210,6 +224,16 @@ def render():
         "## 기능별 세부 체크리스트", "",
         "기능별 표에서 기존 기능 ID와 네이티브 담당 작업을 확인할 수 있다.", "",
         *detail,
+    ])
+    if deferred:
+        lines.extend([
+            "## 추후 개발", "",
+            f"MVP에서 빼 다음 개발로 넘긴 작업 {len(deferred)}개다. 상태와 근거는 그대로 두고 진행률·남은 구현·검증 분모에서는 뺀다.", "",
+            "| 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |",
+            "| --- | --- | --- | --- | --- | --- |",
+            *task_rows(deferred, statuses), "",
+        ])
+    lines.extend([
         "## 상태 갱신", "",
         f"{len(statuses)}개 작업의 상태와 NR별 상세 문서는 [작업 상태 CSV](native-rust-work-status.csv)에서 갱신한다. 기능별 상태와 근거는 [이관표 CSV](native-rust-migration.csv)에서 갱신한다. 다음 착수 가능 표시는 선행 작업의 상태를 기준으로 계산한다.", "",
         "```text", "python scripts/render_native_rust_progress.py", "python scripts/render_native_rust_progress.py --check", "```", "",

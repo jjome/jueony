@@ -4,7 +4,7 @@
 
 Jueony(rhwp-wrap)로 저장한 HWP·HWPX를 독립 한글 2024에서 열고, 문서 끝에 표식 문단을 넣어 같은 형식으로 저장하고, PDF로 내보낸 뒤 다시 연다. 한글이 저장한 파일은 같은 패키지의 `jueony-doc.exe`로 다시 열어 쪽·표·셀 수, 배치 검사, 표식과 원문을 대조한다. 모든 결과에는 같은 엔진 지문 ID, 패키지 매니페스트 SHA-256, 한글 실행 파일 판본과 글꼴 지문이 붙는다.
 
-**현재 상태: 키트 준비, 외부 환경 필요.** 2026-12-01에 스크립트를 작성하고 PowerShell 5.1 파서로 문법만 확인했다. 한글 2024가 있는 PC에서 아래 절차를 실행해 `HANCOM_AUDIT_PASS`를 얻기 전까지 N041은 완료가 아니다.
+**현재 상태: 완료.** 2026-12-04에 한글 2024(13.0.0.711) PC에서 20문서 모두 `HANCOM_AUDIT_PASS`를 얻었다. [실행 기록](evidence/native-rust/nr-26-n041-n042-hancom2024-20261204.md)
 
 ## 준비물
 
@@ -98,6 +98,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\hancom-audit\Invoke-Hancom
 ### 보안 승인
 
 한글 자동화는 파일을 열거나 저장할 때 접근 허용 창을 띄운다. 창이 뜨면 허용을 누른다. 한글과컴퓨터가 배포하는 파일 경로 검사 모듈을 `HKCU\Software\HNC\HwpAutomation\Modules`에 등록해 두면 창이 뜨지 않는다. 스크립트는 `RegisterModule('FilePathCheckDLL', 'FilePathCheckerModule')`을 시도하고 결과를 `hancom.securityModuleRegistered`에 남긴다. 등록 이름이 다르면 `-SecurityModuleName`으로 지정한다. 스크립트는 레지스트리를 바꾸지 않는다.
+
+모듈이 없는 PC에서 사람 없이 돌리려면 검수 전에 `Watch-HancomAccessDialog.ps1`을 띄운다. 이 스크립트는 `-AllowedFolder` 안의 파일을 적은 한글 접근 창에만 **모두 허용**(ALT+N)을 보낸다. 한 세션으로 실행하고 `-KeepSessionPerCase`는 쓰지 않는다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File .\hancom-audit\Watch-HancomAccessDialog.ps1 -LogPath .\watch.log -AllowedFolder . -StopFile .\watch.run
+```
 
 ### 수동 모드
 

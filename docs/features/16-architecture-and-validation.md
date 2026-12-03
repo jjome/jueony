@@ -6,13 +6,13 @@
 
 ## 진행 요약
 
-실행 작업 **25개**, 상위 범위 **0개**. CSV의 기록을 기능별로 표시한 문서다.
+실행 작업 **26개**, 상위 범위 **0개**. CSV의 기록을 기능별로 표시한 문서다.
 
 | 구분 | 실행 작업 | 상위 범위 |
 | :--- | :---: | :---: |
-| 구현 | 완료 13/25 · 부분 12 | — 상위 범위 없음 |
-| 검증 | 완료 13/25 · 부분 12 | — 상위 범위 없음 |
-| Agent 연결 | 해당 없음 25 | — 상위 범위 없음 |
+| 구현 | 완료 13/26 · 부분 12 · 미구현 1 | — 상위 범위 없음 |
+| 검증 | 완료 13/26 · 부분 12 · 미검증 1 | — 상위 범위 없음 |
+| Agent 연결 | 해당 없음 26 | — 상위 범위 없음 |
 
 ☑ 완료/연결 · ◐ 부분 · ☐ 대기 · ? 재점검 · — 해당 없음. 검증 완료에는 필요한 한글 직접 비교도 포함한다. 구현 완료만으로 세 축 완료가 되지 않는다.
 
@@ -83,6 +83,7 @@
 | [N043](<16-architecture-and-validation.md#n043>) · 작업 | 실제 Windows 파일 picker·권한·외부 수정 | ◐ 부분 | ◐ 부분 | — 해당 없음 |
 | [N044](<16-architecture-and-validation.md#n044>) · 작업 | 비정상 종료·저장 실패·복구 통합 | ◐ 부분 | ◐ 부분 | — 해당 없음 |
 | [N045](<16-architecture-and-validation.md#n045>) · 작업 | 기관 배포용 완전 오프라인 자산/허용 서버 정책 | ◐ 부분 | ◐ 부분 | — 해당 없음 |
+| [N047](<16-architecture-and-validation.md#n047>) · 작업 | 제품 라이선스·제3자 고지 열람 | ☐ 미구현 | ☐ 미검증 | — 해당 없음 |
 
 ## 항목별 완료조건·근거
 
@@ -428,6 +429,19 @@
 - 다음 작업: 기관 오프라인 빌드의 로컬 파일 305개와 공식 WebView2 고정 런타임·약관·고지를 검증했다. 실제 Windows WebView2 검수 창에서 HWPX와 외부 모델 기본 거절을 확인했다. 수정 사항이 포함된 236 기관 오프라인 빌드도 고정 WebView2로 실행했다. HWPX의 값, 외부 웹 요청 0건, 빈 허용 목록의 외부 모델 및 브라우저 OAuth 차단을 다시 확인했다. 고정 WebView2에서 시험용 HTTPS 허용 경로의 연결·조회 도구는 통과했고 같은 호스트의 다른 경로 및 다른 호스트는 호출 전에 차단됐다. 모델 목록의 예비 요청도 실제 전송 경로를 확인하도록 고쳤으며 허용 경로의 기존 조회를 확인했다. 런처 112건이 통과했다. 기관 서명 설치본과 실제 기관망이 남았다. 241 기관 오프라인 빌드의 Chrome에서 외부 HTTP를 차단한 채 HWP·HWPX 두 쪽을 열었다. 루프백에서 엔진과 D2Coding·고운바탕을 읽고 각 쪽의 글자 배치·굵기·크기·기울임·색상을 대조했다. 외부 요청과 로드 오류는 0건이었다. 248 r2 기관 오프라인 번들의 로컬 파일 304개와 고정 WebView2를 감사했다. 실제 고정 WebView2에서 HWPX를 열고 빈 허용 목록의 외부 모델과 OAuth 차단을 확인했다. 같은 번들의 Chrome에서 HWP·HWPX 각각 두 쪽을 로컬 글꼴로 렌더링했고 외부 웹 요청은 0건이었다. 공식 253의 기관 오프라인 빌드에서 로컬 파일 304개와 WebView2 고정 런타임을 감사했다. 오프라인 계약 검사 7건과 합성 문서의 화면 실행 사전 준비를 확인했다. 실제 고정 WebView2·Chrome 화면은 승인 대기다.
 - 근거: [06-license-inventory.md](<../06-license-inventory.md>) · [143-non-agent-parallel-2026-11-08.md](<../143-non-agent-parallel-2026-11-08.md>) · [offline-font-source-patches.mjs](<../../apps/editor/scripts/integration/offline-font-source-patches.mjs>) · [offline-font-source-patches.test.ts](<../../apps/editor/tests/offline-font-source-patches.test.ts>) · [n045-offline-contract.mjs](<../../apps/editor/scripts/lib/n045-offline-contract.mjs>) · [n045-offline-contract.test.ts](<../../apps/editor/tests/n045-offline-contract.test.ts>) · [146-ieumoffice-followup.md](<../146-ieumoffice-followup.md>) · [manifest.json](<../evidence/ieum-followup-2026-11-21/manifest.json>) · [147-checklist-completion.md](<../147-checklist-completion.md>) · [manifest.json](<../evidence/checklist-completion-2026-11-21/manifest.json>) · [institution-offline-fixed-webview-236.json](<../evidence/parallel-implementation-2026-11-22/institution-offline-fixed-webview-236.json>) · [institution-https-wire-policy-236.json](<../evidence/parallel-implementation-2026-11-22/institution-https-wire-policy-236.json>) · [institution-offline-assets-chrome-241.json](<../evidence/parallel-implementation-2026-11-22/institution-offline-assets-chrome-241.json>) · [institution-offline-assets-248-r2.json](<../evidence/parallel-implementation-2026-11-22/institution-offline-assets-248-r2.json>) · [institution-offline-assets-253.json](<../evidence/parallel-implementation-2026-11-22/institution-offline-assets-253.json>)
 - 원래 기록: `EXPLICIT_REMAINING_OR_AUDIT;OFFLINE_BUNDLE_AUDIT_2026_11_09;CDN_FONT_LITERALS_REMOVED_256;EXTERNAL_ENDPOINTS_REMAINING_5;WEBVIEW2_FIXED_RUNTIME_MANIFEST_2026_11_09;FAIL_OFFLINE_BUNDLE;SCOPED_IEUM_FOLLOWUP_2026_11_21;OFFLINE_PROFILE_FIXED_WEBVIEW_236_2026_11_23;EXACT_MODEL_DISCOVERY_WIRE_ENDPOINT_POLICY_2026_11_23;INSTITUTION_OFFLINE_BUNDLED_FONTS_CHROME_241_2026_11_23;INSTITUTION_FIXED_WEBVIEW2_CHROME_248_R2_2026_11_23;INSTITUTION_OFFLINE_ASSETS_STATIC_253_2026_11_23`
+
+</details>
+
+<details id="n047">
+<summary>N047 · 제품 라이선스·제3자 고지 열람</summary>
+
+- 종류: 실행 작업 · 우선순위: P1.
+- 상태: 구현 ☐ 미구현 / 검증 ☐ 미검증 / Agent — 해당 없음.
+- 검증 구분: 자동 **NOT_RUN** / 한글 **NA**.
+- 완료 범위: 제품과 함께 배포하는 Jueony·rhwp·svg2pdf·Rust crate·글꼴의 라이선스 전문과 제3자 고지를 설치본에 넣고 앱 안에서 열람
+- 다음 작업: 설치본의 고지 파일 목록을 확정하고 도움말 메뉴에서 라이선스 창을 연다. N045의 third-party notices 범위를 MVP로 옮긴 항목이다.
+- 근거: [06-license-inventory.md](<../06-license-inventory.md>) · [Package-NativeEditor.ps1](<../../scripts/Package-NativeEditor.ps1>)
+- 원래 기록: `MISSING;NOT_RUN;ADDED_2026_12_04`
 
 </details>
 

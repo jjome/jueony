@@ -188,7 +188,7 @@
       "file": "16-architecture-and-validation.md",
       "title": "모듈·실행 기반·배포·최종 검수",
       "description": "레이어·facade·계약·엔진·고지·실행 묶음과 최종 한글·OS·오프라인 검수.",
-      "ids": "R00-R15 G001-G004 N041-N045",
+      "ids": "R00-R15 G001-G004 N041-N045 N047",
       "related": [
         "files",
         "agent",

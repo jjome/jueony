@@ -44,8 +44,8 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 | [상태 저장·환경·선택 복원](<docs/features/13-state-and-preferences.md>) | 0/33 | 16/21 · 부분 5 | 0/21 · 부분 21 | 🟢 **1/1** | 구현 [N014](<docs/features/13-state-and-preferences.md#n014>) 글상자 내부 커서·선택 복원 |
 | [보안·개인정보·검토·메모](<docs/features/14-security-and-review.md>) | 0/11 | 🟢 **1/1** | 0/1 · 부분 1 | 해당 없음 | 검증 [G128](<docs/features/14-security-and-review.md#g128>) 본문 점 메모 조회·수정·삭제 |
 | [출력·변환·교정·외부 도구](<docs/features/15-output-and-tools.md>) | 0/23 | 🟢 **3/3** | 1/3 · 부분 2 | 해당 없음 | 검증 [G127](<docs/features/15-output-and-tools.md#g127>) 2쪽·4쪽 모아찍기 |
-| [모듈·실행 기반·배포·최종 검수](<docs/features/16-architecture-and-validation.md>) | — | 13/25 · 부분 12 | 13/25 · 부분 12 | 해당 없음 | 구현 [N041](<docs/features/16-architecture-and-validation.md#n041>) 독립 한글에서 복합 코퍼스 일괄 검수 |
-| **전체 실행 작업** | — | **203/246** | **67/246** | **111/121** | 세 축 완료 **67개** |
+| [모듈·실행 기반·배포·최종 검수](<docs/features/16-architecture-and-validation.md>) | — | 13/26 · 부분 12 | 13/26 · 부분 12 | 해당 없음 | 구현 [N041](<docs/features/16-architecture-and-validation.md#n041>) 독립 한글에서 복합 코퍼스 일괄 검수 |
+| **전체 실행 작업** | — | **203/247** | **67/247** | **111/121** | 세 축 완료 **67개** |
 
 🟢 표시는 **기록된 세부 작업**이 해당 열에서 N/N인 경우에만 붙인다. 기능 전체 완료 표시는 아니다. 부분 상태는 완료 수에 포함하지 않는다. 구현·검증·Agent 연결은 각각 별도로 표시한다. ‘전체 범위 완료’는 필요한 구현·검증·Agent 연결을 모두 충족한 상위 범위 수다. 나머지 숫자는 **완료·연결 / 해당 세부 실행 작업 수**다. ‘상위’는 상세 작업이 아직 없는 영역의 상위 범위 집계다. 다른 행의 세부 작업 수와 합산하지 않는다. 전체 기능 완성률이 아니며, 한글 직접 비교와 미검증 변경은 완료에 포함하지 않는다.
 

@@ -1,23 +1,24 @@
 {
   "baselineDate": "2026-10-15",
-  "rows": 467,
-  "taskRows": 246,
+  "rows": 468,
+  "taskRows": 247,
   "kinds": {
     "ROLLUP": 188,
     "STATE_ROLLUP": 33,
-    "TASK": 246
+    "TASK": 247
   },
   "implementation": {
     "DONE": 203,
-    "PARTIAL": 43
+    "PARTIAL": 43,
+    "MISSING": 1
   },
   "verification": {
     "DONE": 67,
     "PARTIAL": 177,
-    "NOT_RUN": 2
+    "NOT_RUN": 3
   },
   "agent": {
-    "NA": 125,
+    "NA": 126,
     "CONNECTED": 111,
     "PARTIAL": 10
   },

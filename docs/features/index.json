@@ -1,7 +1,7 @@
 {
   "organizedDate": "2026-10-16",
-  "rowCount": 467,
-  "taskCount": 246,
+  "rowCount": 468,
+  "taskCount": 247,
   "groups": [
     {
       "key": "workspaces",
@@ -774,20 +774,23 @@
         "N042",
         "N043",
         "N044",
-        "N045"
+        "N045",
+        "N047"
       ],
-      "taskCount": 25,
+      "taskCount": 26,
       "rollupCount": 0,
       "implementation": {
         "DONE": 13,
-        "PARTIAL": 12
+        "PARTIAL": 12,
+        "MISSING": 1
       },
       "verification": {
         "DONE": 13,
-        "PARTIAL": 12
+        "PARTIAL": 12,
+        "NOT_RUN": 1
       },
       "agent": {
-        "NA": 25
+        "NA": 26
       }
     }
   ]

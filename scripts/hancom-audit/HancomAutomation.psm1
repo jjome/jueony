@@ -180,13 +180,16 @@ function Test-HancomSignature([string]$Path, [string]$Kind) {
     return $true
 }
 
-function Wait-HancomOutputFile([string]$Path, [int]$TimeoutSeconds) {
+function Wait-HancomOutputFile([string]$Path, [int]$TimeoutSeconds, [switch]$HeldOpenByHangul) {
     # Printing and PDF export may finish after the automation call returns.
+    # After SaveAs, Hangul keeps the saved document open and locked, so an exclusive
+    # open never succeeds there; a stable nonzero length is the completion signal instead.
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $lastLength = -1L
     while ([DateTime]::UtcNow -lt $deadline) {
         if (Test-Path -LiteralPath $Path -PathType Leaf) {
             $length = (Get-Item -LiteralPath $Path -Force).Length
+            if ($length -gt 0 -and $length -eq $lastLength -and $HeldOpenByHangul) { return $true }
             if ($length -gt 0 -and $length -eq $lastLength) {
                 try {
                     $probe = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
@@ -328,7 +331,7 @@ function Save-HwpDocumentAs {
     if (!(Test-Path -LiteralPath $parent -PathType Container)) { throw "The save folder does not exist: $parent" }
     $saved = $false
     try { $saved = [bool]$Session.Hwp.SaveAs($full, $Format, $SaveArgument) } catch { $saved = $false }
-    if (!(Wait-HancomOutputFile $full 30)) { throw "Hangul did not write the document: $full (SaveAs returned $saved)" }
+    if (!(Wait-HancomOutputFile $full 30 -HeldOpenByHangul)) { throw "Hangul did not write the document: $full (SaveAs returned $saved)" }
     if (!(Test-HancomSignature $full $Format)) { throw "The saved file is not a $Format container: $full" }
     return [pscustomobject]@{ Path = $full; Format = $Format; SaveAsReturned = $saved }
 }

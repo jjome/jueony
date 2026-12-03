@@ -634,3 +634,41 @@ fn work_root_listing_remains_scoped_and_refuses_detached_or_replaced_paths() {
     assert_eq!(fs::read(moved.join("가나다.HWP")).unwrap(), b"A");
     assert_eq!(fs::read(beta.join("다른.HwPx")).unwrap(), b"B");
 }
+
+#[cfg(windows)]
+#[test]
+fn publish_waits_out_a_reader_that_briefly_holds_the_snapshot_without_delete_sharing() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "검사 중");
+    let reader = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
+        .open(trial.path().join(SNAPSHOT_FILE)).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(reader);
+    });
+    store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "검사 뒤" }).unwrap();
+    release.join().unwrap();
+    assert_eq!(WorkspaceStore::open(trial.path()).unwrap().state(), store.state());
+}
+
+#[cfg(windows)]
+#[test]
+fn publish_reports_a_snapshot_that_stays_locked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "잠김");
+    let expected = store.state().clone();
+    let _reader = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
+        .open(trial.path().join(SNAPSHOT_FILE)).unwrap();
+    let error = store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "바뀌지 않음" }).unwrap_err();
+    assert!(matches!(&error, WorkspaceStoreError::Io(io) if io.kind() == io::ErrorKind::PermissionDenied),
+        "{error:?}");
+    assert_eq!(store.state(), &expected);
+}

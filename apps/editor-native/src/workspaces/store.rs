@@ -3,6 +3,7 @@ use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -699,7 +700,7 @@ impl WorkspaceStore {
             return Err(WorkspaceStoreError::StaleState);
         }
         if self.snapshot_bytes.is_some() {
-            staged.persist(path).map_err(|error| error.error)?;
+            persist_replacing(staged, path)?;
         } else {
             staged.persist_noclobber(path).map_err(|error| match error.error.kind() {
                 io::ErrorKind::AlreadyExists => WorkspaceStoreError::StaleState,
@@ -708,6 +709,28 @@ impl WorkspaceStore {
         }
         Ok(data)
     }
+}
+
+/// Replaces the published snapshot, waiting out a brief sharing violation.
+///
+/// On Windows an antivirus or indexer can hold `workspaces.json` open for a moment, and the
+/// replacing rename then fails with `ERROR_ACCESS_DENIED`. The write lock is held throughout,
+/// so retrying cannot overwrite another writer's state. Any other error returns at once.
+fn persist_replacing(mut staged: NamedTempFile, path: &Path) -> io::Result<()> {
+    const ATTEMPTS: u32 = 9;
+    let mut delay = Duration::from_millis(5);
+    for attempt in 1..=ATTEMPTS {
+        match staged.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.error.kind() == io::ErrorKind::PermissionDenied && attempt < ATTEMPTS => {
+                staged = error.file;
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_millis(200));
+            }
+            Err(error) => return Err(error.error),
+        }
+    }
+    unreachable!("the last attempt returns")
 }
 
 fn encode_snapshot(state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreError> {

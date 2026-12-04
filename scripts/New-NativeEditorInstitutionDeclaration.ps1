@@ -70,7 +70,7 @@ if ($InstitutionPolicyPath) {
 
 $notices = [Collections.Generic.List[string]]::new()
 $notices.Add('package/THIRD_PARTY_NOTICES.md')
-foreach ($name in 'NATIVE-GIX-NOTICES.md', 'rhwp-THIRD_PARTY_LICENSES.md') {
+foreach ($name in 'NATIVE-CRATE-NOTICES.md', 'NATIVE-GIX-NOTICES.md', 'rhwp-THIRD_PARTY_LICENSES.md') {
     if (Test-Path -LiteralPath (Join-Path $package.Directory $name)) { $notices.Add("package/$name") }
 }
 if ($poppler) { $notices.Add('poppler/THIRD_PARTY_NOTICES.txt') }

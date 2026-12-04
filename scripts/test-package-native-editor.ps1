@@ -171,6 +171,23 @@ Assert-Failure { & $packager @options -OutputDirectory $first } 'already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'package.json')) -ceq $one.ManifestSha256) 'Existing destination was changed.'
 Assert-Failure { & $packager -VerifyDirectory $first -ExpectedManifestSha256 ('0' * 64) } 'differs from the expected digest'
 
+$crateNotices = 'NATIVE-CRATE-NOTICES.md'
+Assert-Condition ((File-Hash (Join-Path $first $crateNotices)) -ceq (File-Hash (Join-Path $repo $crateNotices))) 'Crate notices were not copied verbatim.'
+$unnoticed = Join-Path $scratch 'unnoticed crate'
+Copy-Item -LiteralPath $first -Destination $unnoticed -Recurse
+$unnoticedFile = Join-Path $unnoticed $crateNotices
+$droppedRow = (Get-Content -LiteralPath $unnoticedFile | Where-Object { $_ -like '| windows-sys-*' } | Select-Object -First 1)
+Assert-Condition ([bool]$droppedRow) 'The crate notices have no windows-sys row to remove.'
+$kept = ((Get-Content -LiteralPath $unnoticedFile) | Where-Object { $_ -cne $droppedRow }) -join "`n"
+[IO.File]::WriteAllText($unnoticedFile, $kept, [Text.UTF8Encoding]::new($false))
+$unnoticedManifestPath = Join-Path $unnoticed 'package.json'
+$unnoticedManifest = Get-Content -LiteralPath $unnoticedManifestPath -Raw | ConvertFrom-Json -AsHashtable
+$record = $unnoticedManifest.files | Where-Object { $_.path -ceq $crateNotices }
+$record.bytes = (Get-Item -LiteralPath $unnoticedFile).Length
+$record.sha256 = File-Hash $unnoticedFile
+$unnoticedManifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $unnoticedManifestPath -Encoding utf8NoBOM
+Assert-Failure { & $packager -VerifyDirectory $unnoticed } 'Crate notice missing for locked package: windows-sys-'
+
 $injected = Join-Path $first 'extra-file.dll'
 'Unexpected file' | Set-Content -LiteralPath $injected
 Assert-Failure { & $packager -VerifyDirectory $first } 'file inventory differs'

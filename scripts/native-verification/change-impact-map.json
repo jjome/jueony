@@ -639,7 +639,7 @@
     },
     {
       "id": "package-scripts",
-      "paths": ["scripts/Package-NativeEditor.ps1", "scripts/Install-NativeEditorPortable.ps1", "scripts/New-NativeEditorOfflineKit.ps1", "scripts/New-NativeEditorAssociation.ps1", "scripts/Test-NativeEditor*.ps1", "scripts/test-native-editor-*.ps1", "scripts/test-package-native-editor.ps1", "LICENSE.txt", "THIRD_PARTY_NOTICES.md", "NATIVE-GIX-NOTICES.md"],
+      "paths": ["scripts/Package-NativeEditor.ps1", "scripts/Install-NativeEditorPortable.ps1", "scripts/New-NativeEditorOfflineKit.ps1", "scripts/New-NativeEditorAssociation.ps1", "scripts/Test-NativeEditor*.ps1", "scripts/test-native-editor-*.ps1", "scripts/test-package-native-editor.ps1", "LICENSE.txt", "THIRD_PARTY_NOTICES.md", "NATIVE-GIX-NOTICES.md", "NATIVE-CRATE-NOTICES.md", "scripts/render_native_crate_notices.py", "scripts/native-offline/endpoint-classification.json", "apps/editor-native/Cargo.lock"],
       "targets": ["package-layout", "package-institution-kit", "package-portable-install", "package-institution-policy-kit", "package-institution-release", "package-association"],
       "reason": "Packaging, offline kit, installation, institution audit scripts and the notices they ship."
     },

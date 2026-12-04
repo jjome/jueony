@@ -26,6 +26,7 @@ $cliName = 'jueony-doc.exe'
 $workspaceCliName = 'jueony-workspace.exe'
 $licenseNames = @(
     'LICENSE.txt',
+    'NATIVE-CRATE-NOTICES.md',
     'THIRD_PARTY_NOTICES.md',
     'rhwp-LICENSE.txt',
     'rhwp-THIRD_PARTY_LICENSES.md',
@@ -163,6 +164,20 @@ function Get-PayloadNames([bool]$HasCli, [bool]$HasWorkspaceCli, [string]$CargoL
     return $names
 }
 
+function Assert-CrateNotices([string]$CargoLock, [string]$Notices) {
+    # Every locked registry crate needs a row in the crate notices, so a dependency change without
+    # regenerated notices cannot be packaged or installed.
+    $locked = [Text.RegularExpressions.Regex]::Matches([IO.File]::ReadAllText($CargoLock),
+        '(?m)^\[\[package\]\]\r?\nname = "([^"]+)"\r?\nversion = "([^"]+)"\r?\nsource = "registry\+')
+    $rows = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($match in [Text.RegularExpressions.Regex]::Matches([IO.File]::ReadAllText($Notices), '(?m)^\| ([^ |]+) \|')) {
+        [void]$rows.Add($match.Groups[1].Value)
+    }
+    if (!$locked.Count) { throw 'Cargo.lock lists no registry crates.' }
+    $missing = @($locked | ForEach-Object { '{0}-{1}' -f $_.Groups[1].Value, $_.Groups[2].Value } | Where-Object { !$rows.Contains($_) })
+    if ($missing.Count) { throw "Crate notice missing for locked package: $($missing -join ', ')" }
+}
+
 function Assert-Package([string]$Path, [string]$TrustedDigest) {
     $root = (Get-RegularItem $Path -Directory).FullName
     $manifestPath = Join-Path $root $manifestName
@@ -198,6 +213,7 @@ function Assert-Package([string]$Path, [string]$TrustedDigest) {
             throw "Package file differs from the manifest: $name"
         }
     }
+    Assert-CrateNotices (Join-Path $root 'Cargo.lock') (Join-Path $root 'NATIVE-CRATE-NOTICES.md')
     $pin = Read-EnginePin (Join-Path $root 'engine-source.json') (Join-Path $root 'native-build.json') (Join-Path $root 'Cargo.lock')
     if ($manifest['engine'] -isnot [Collections.IDictionary] -or $manifest['engine'].Count -ne $pin.Count) {
         throw 'Invalid package engine metadata.'
@@ -237,6 +253,7 @@ $inputs = @{
     $editorName = Join-Path $release $editorName
     'LICENSE.txt' = Join-Path $repo 'LICENSE.txt'
     'THIRD_PARTY_NOTICES.md' = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
+    'NATIVE-CRATE-NOTICES.md' = Join-Path $repo 'NATIVE-CRATE-NOTICES.md'
     'NATIVE-GIX-NOTICES.md' = Join-Path $repo 'NATIVE-GIX-NOTICES.md'
     'rhwp-LICENSE.txt' = Join-Path $engine 'LICENSE'
     'rhwp-THIRD_PARTY_LICENSES.md' = Join-Path $engine 'THIRD_PARTY_LICENSES.md'

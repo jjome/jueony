@@ -134,7 +134,14 @@
     { "host": "www.googleapis.com", "basis": "OAuth scope identifier text, never opened as an address" },
     { "host": "example.com", "basis": "reserved documentation domain" },
     { "host": "example.org", "basis": "reserved documentation domain" },
-    { "host": "example.invalid", "basis": "reserved test domain used by synthetic declarations" }
+    { "host": "example.invalid", "basis": "reserved test domain used by synthetic declarations" },
+    { "host": "unlicense.org", "basis": "Unlicense text in the Rust crate notices" },
+    { "host": "golang.org", "basis": "Go license reference in the Rust crate notices" },
+    { "host": "www.musl-libc.org", "basis": "musl notice text in the Rust crate notices" },
+    { "host": "core-math.gitlabpages.inria.fr", "basis": "CORE-MATH notice text in the Rust crate notices" },
+    { "host": "www.gust.org.pl", "basis": "GUST Font License text in the Rust crate notices" },
+    { "host": "tug.org", "basis": "GUST Font License address in the Rust crate notices" },
+    { "host": "www.latex-project.org", "basis": "LaTeX Project Public License address in the Rust crate notices" }
   ],
   "acknowledgedRunOnLiterals": []
 }

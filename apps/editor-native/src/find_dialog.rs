@@ -246,6 +246,9 @@ unsafe extern "system" fn limit_edit_fields(
             }
         }
         let _ = add_scope_control(window);
+        // Returning FALSE here would leave the modeless dialog hidden until a second activation.
+        // TRUE lets the default procedure show it and focus the first field.
+        return 1;
     }
     0
 }
@@ -288,7 +291,7 @@ mod tests {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW,
-        IDOK, IsDialogMessageW, MSG, RegisterClassW, SetDlgItemTextW, SetWindowLongPtrW,
+        IDOK, IsDialogMessageW, IsWindowVisible, MSG, RegisterClassW, SetDlgItemTextW, SetWindowLongPtrW,
         UnregisterClassW, WINDOW_EX_STYLE, WM_COMMAND, WM_KEYDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW,
     };
     use windows::core::{PCWSTR, w};
@@ -314,6 +317,7 @@ mod tests {
         let find = FindDialog::open(owner.window, FindDialogMode::Find, "한📝글", "").unwrap();
         assert_eq!(find.mode(), FindDialogMode::Find);
         let window = find.window().unwrap();
+        assert!(unsafe { IsWindowVisible(window) }.as_bool(), "find dialog must show on first open");
         let message = find.message;
         *probe.dialog.borrow_mut() = Some(find);
         let edit = unsafe { GetDlgItem(Some(window), edt1 as i32) }.unwrap();
@@ -346,6 +350,7 @@ mod tests {
 
         let replace = FindDialog::open(owner.window, FindDialogMode::Replace, "한📝글", "새 말").unwrap();
         let window = replace.window().unwrap();
+        assert!(unsafe { IsWindowVisible(window) }.as_bool(), "replace dialog must show on first open");
         *probe.dialog.borrow_mut() = Some(replace);
         command(window, IDOK.0 as u32);
         assert_eq!(probe.next(), FindDialogEvent::Find { query: "한📝글".into(), direction: FindDirection::Forward });

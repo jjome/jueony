@@ -96,7 +96,7 @@ impl WindowState {
     fn calendar_prefix_ready(&self, hwnd: HWND) -> bool {
         (unsafe { GetFocus() == hwnd }) && !self.file_prompt.get()
             && self.rectangle_caret.get().is_none() && self.group_text_highlight.borrow().is_none()
-            && self.paint_error.get().is_none() && self.find_dialog.borrow().is_none()
+            && self.paint_error.get().is_none() && !self.find_dialog_is_open()
             && self.calendar_input_ready()
     }
 

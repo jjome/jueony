@@ -3,7 +3,7 @@ use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, Docum
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
-use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SW_SHOWNOACTIVATE, SendMessageW, SetDlgItemTextW};
+use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, IsWindowVisible, SW_SHOWNOACTIVATE, SendMessageW, SetDlgItemTextW};
 use windows::core::{BOOL, PCWSTR};
 
 #[test]
@@ -83,6 +83,8 @@ fn native_find_chords_repeat_the_last_search_in_either_direction() {
         let before = state.preview.borrow().document_version();
         chord(VK_F.0, 10);
         let find = dialog().expect("Ctrl+Q,F opens the Find dialog");
+        assert!(unsafe { IsWindowVisible(find) }.as_bool(), "the first Ctrl+Q,F shows the dialog");
+        assert!(state.find_dialog_is_open());
         assert_eq!(state.find_dialog.borrow().as_ref().unwrap().mode(), FindDialogMode::Find);
         unsafe {
             SetDlgItemTextW(find, edt1 as i32, w!("가🙂")).unwrap();
@@ -91,6 +93,9 @@ fn native_find_chords_repeat_the_last_search_in_either_direction() {
         }
         assert_eq!(selection(), 0);
         assert!(state.close_find_dialog());
+        // The closed dialog keeps its slot; prefix gates such as Ctrl+N and Ctrl+K must not see it as open.
+        assert!(state.find_dialog.borrow().is_some());
+        assert!(!state.find_dialog_is_open());
         focus();
         let stride = "가🙂 ".len();
         send(WM_KEYDOWN, VK_L.0, true, false, 20);

@@ -174,7 +174,7 @@ impl WindowState {
         (unsafe { GetFocus() == hwnd })
             && !self.file_prompt.get() && !self.tsf_is_composing() && self.rectangle_caret.get().is_none()
             && self.group_text_highlight.borrow().is_none() && self.paint_error.get().is_none()
-            && self.find_dialog.borrow().is_none()
+            && !self.find_dialog_is_open()
     }
 
     fn page_number_prefix_target_is_current(&self, hwnd: HWND, target: &FormattingTarget) -> bool {

@@ -166,6 +166,12 @@ impl WindowState {
         }
     }
 
+    /// A closed dialog keeps its slot until the next open, so only a live window counts.
+    /// A slot that is borrowed elsewhere is treated as open.
+    pub(super) fn find_dialog_is_open(&self) -> bool {
+        self.find_dialog.try_borrow().map_or(true, |slot| slot.as_ref().and_then(FindDialog::window).is_some())
+    }
+
     pub(super) fn close_find_dialog(&self) -> bool {
         let closed = self.find_dialog.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())

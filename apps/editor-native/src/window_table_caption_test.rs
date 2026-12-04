@@ -4816,7 +4816,7 @@ fn two_paragraph_modal(window: &Window, input: Option<(usize, usize)>, accept: b
 fn drive_two_paragraph_modal(
     window: &Window, input: Option<(usize, usize)>, accept: bool, before_confirm: Option<fn(HWND)>,
 ) -> Option<(usize, usize)> {
-    use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+    use windows::Win32::UI::Controls::EM_GETSEL;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GW_OWNER, ES_READONLY, ES_MULTILINE};
     thread_local! {
         static INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
@@ -4840,7 +4840,7 @@ fn drive_two_paragraph_modal(
             if anchor > focus {
                 crate::story_dialog::restore_reverse_directed_selection(edit, anchor, focus);
             } else {
-                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))); }
+                crate::story_dialog::set_edit_selection(edit, anchor, focus);
             }
         }
         let (mut start, mut end) = (0u32, 0u32);

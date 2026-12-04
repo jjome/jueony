@@ -612,7 +612,12 @@ fn restore_owned_edit_focus(dialog: HWND, edit: HWND) -> bool {
     active_owner() && unsafe { GetFocus() } == edit
 }
 
-fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
+pub(crate) fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
+    // The Common Controls 6 EDIT keeps its caret when asked for the range it already holds, so a
+    // forward request over the same reversed range would leave the caret on the left. Collapse first.
+    if anchor != focus {
+        unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(anchor as isize))) };
+    }
     unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
 }
 

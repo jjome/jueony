@@ -455,6 +455,16 @@ impl WindowState {
         self.end_file_prompt(hwnd);
     }
 
+    /// N047: 설치 폴더에 함께 배포한 라이선스·제3자 고지 파일을 읽기 전용으로 보여 준다.
+    pub(super) fn show_license_notice(&self, hwnd: HWND, view: crate::license_notices::NoticeView) {
+        let text = crate::license_notices::install_folder()
+            .and_then(|folder| crate::license_notices::notice_text(view, &folder));
+        match text {
+            Ok(text) => self.show_reference_table(hwnd, view.title(), "설치본에 함께 배포한 원문입니다. 방향키로 넘겨 읽습니다.", &text),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
     /// 편집 메뉴에 새로 넣은 키 전용 기능의 활성 상태. `prepare_edit_menu`가 부른다.
     pub(super) fn refresh_hangul_edit_items(&self, menu: HMENU, preview: Option<&Preview>) {
         for (command, available) in self.hangul_edit_item_states(preview) {

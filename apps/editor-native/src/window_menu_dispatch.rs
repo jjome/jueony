@@ -534,6 +534,12 @@ impl WindowState {
             | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition | MenuCommand::ToggleBasicToolbar
             | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars
             | MenuCommand::InsertMultiColumnBreak => self.run_hangul_menu_command(hwnd, command),
+            MenuCommand::ShowProductLicense => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Product),
+            MenuCommand::ShowThirdPartyNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::ThirdParty),
+            MenuCommand::ShowEngineNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Engine),
+            MenuCommand::ShowSvg2PdfNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Svg2Pdf),
+            MenuCommand::ShowRustCrateNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::RustCrates),
+            MenuCommand::ShowRustLibraryNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::RustLibrary),
         }
         true
     }

@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IDCANCEL, IDOK, OBJID_CLIENT, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
     WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN,
     WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
@@ -885,7 +885,8 @@ fn native_template(
         (144, vec![
             (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
-            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+            // Long reference texts (shortcut list, command map, license notices) need a visible scroll position.
+            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0
                 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32, ""),
         ])
     } else if multiline {

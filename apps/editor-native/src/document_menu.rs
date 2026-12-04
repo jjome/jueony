@@ -436,6 +436,12 @@ pub(crate) enum MenuCommand {
     CustomizeToolbars = 2184,
     InsertMultiColumnBreak = 2185,
     ModelShowRequestFailure = 2186,
+    ShowProductLicense = 2187,
+    ShowThirdPartyNotices = 2188,
+    ShowEngineNotices = 2189,
+    ShowSvg2PdfNotices = 2190,
+    ShowRustCrateNotices = 2191,
+    ShowRustLibraryNotices = 2192,
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
@@ -923,6 +929,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ResumeReferenceSearch, w!("원래 요청 탭에서 참고 검색 다시 시작…")),
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
+    (w!("도움말(&H)"), &[
+        (MenuCommand::ShowProductLicense, w!("Jueony 이용허락…")),
+        (MenuCommand::ShowThirdPartyNotices, w!("제3자 소프트웨어 고지…")),
+        (MenuCommand::ShowEngineNotices, w!("rhwp 엔진 라이선스와 고지…")),
+        (MenuCommand::ShowSvg2PdfNotices, w!("svg2pdf 라이선스와 고지…")),
+        (MenuCommand::ShowRustCrateNotices, w!("Rust 구성요소(crate) 고지…")),
+        (MenuCommand::ShowRustLibraryNotices, w!("Rust 표준 라이브러리 고지…")),
+    ]),
 ];
 
 impl MenuCommand {
@@ -1134,6 +1148,22 @@ mod tests {
         assert_eq!(letters.len(), MENUS.len());
         for (command, title) in ALIGNMENT_ITEMS.iter().chain(FONT_ITEMS) {
             assert!(!text(*title).trim().is_empty(), "{command:?} shows a name");
+        }
+    }
+
+    /// N047: the Help menu is last and each notice item decodes to its own command.
+    #[test]
+    fn n047_help_menu_lists_every_notice_view_last() {
+        let (heading, items) = MENUS.last().unwrap();
+        assert_eq!(unsafe { heading.to_string() }.unwrap(), "도움말(&H)");
+        let expected = [
+            MenuCommand::ShowProductLicense, MenuCommand::ShowThirdPartyNotices, MenuCommand::ShowEngineNotices,
+            MenuCommand::ShowSvg2PdfNotices, MenuCommand::ShowRustCrateNotices, MenuCommand::ShowRustLibraryNotices,
+        ];
+        assert_eq!(items.iter().map(|(command, _)| *command).collect::<Vec<_>>(), expected);
+        assert_eq!(expected.len(), crate::license_notices::NoticeView::ALL.len());
+        for command in expected {
+            assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
         }
     }
 

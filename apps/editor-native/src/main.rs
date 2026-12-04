@@ -99,6 +99,8 @@ mod reference_selection_dialog;
 #[cfg(windows)]
 mod reference_source;
 #[cfg(windows)]
+mod license_notices;
+#[cfg(windows)]
 mod render;
 #[cfg(windows)]
 mod review_structure;

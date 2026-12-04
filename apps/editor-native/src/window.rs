@@ -825,6 +825,8 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
         | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
         | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
+        | ShowProductLicense | ShowThirdPartyNotices | ShowEngineNotices | ShowSvg2PdfNotices
+        | ShowRustCrateNotices | ShowRustLibraryNotices
     )
 }
 

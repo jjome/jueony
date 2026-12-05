@@ -90,7 +90,7 @@ pub fn classify_failure(failure: ModelFailure, http_status: Option<u16>) -> Fail
         Transport(_) => FailureClass::NetworkBlocked,
         ResponseTooLarge | EmptyResponse | InvalidResponse | Incomplete | Refused => FailureClass::InvalidResponse,
         InvalidModel | InvalidCredential | ConsentRequired | ReferenceApprovalMismatch
-            | ReferenceDataUnsupported | InvalidReferenceData | InvalidPrompt | InvalidTimeout => {
+            | ReferenceDataUnsupported | InvalidReferenceData | InvalidPrompt | InvalidTimeout | AccountUnsupported => {
             FailureClass::LocalConfiguration
         }
     }

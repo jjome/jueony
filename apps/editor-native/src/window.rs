@@ -267,6 +267,8 @@ mod history_comparison;
 mod window_history_summary;
 #[path = "window_google_account.rs"]
 mod window_google_account;
+#[path = "window_chatgpt_account.rs"]
+mod window_chatgpt_account;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -1229,6 +1231,7 @@ unsafe extern "system" fn window_proc(
         WM_NCDESTROY => {
             state.stop_body_drag_edge(hwnd);
             window_google_account::retire_google_account_link(hwnd);
+            window_chatgpt_account::retire_chatgpt_account_link(hwnd);
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             state.synthetic_connection.take();
             if let Some(id) = state.model_session.retire_request() {

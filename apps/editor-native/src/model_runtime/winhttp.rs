@@ -112,7 +112,19 @@ pub(super) fn post_json(
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
-    post(endpoint, selection, Some(key), body, budget)
+    post(endpoint, selection, Some(key), body, budget, false)
+}
+
+/// Posts a streamed Responses request for a ChatGPT account and returns the whole event stream.
+/// This is the only route a ChatGPT account token travels on.
+pub(super) fn post_event_stream(
+    endpoint: Endpoint,
+    selection: &ModelSelection,
+    key: &ApiKey,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+) -> Result<Vec<u8>, ModelFailure> {
+    post(endpoint, selection, Some(key), body, budget, true)
 }
 
 pub(super) fn post_loopback_json(
@@ -123,7 +135,7 @@ pub(super) fn post_loopback_json(
     let ProviderId::OpenAiCompatibleLoopback(port) = selection.provider() else {
         return Err(ModelFailure::InvalidModel);
     };
-    post(Endpoint::LocalChat(port), selection, None, body, budget)
+    post(Endpoint::LocalChat(port), selection, None, body, budget, false)
 }
 
 fn post(
@@ -132,10 +144,19 @@ fn post(
     key: Option<&ApiKey>,
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
+    stream: bool,
 ) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
     let local = matches!(endpoint, Endpoint::LocalChat(_));
     if endpoint.provider() != selection.provider() || local != key.is_none() {
+        return Err(ModelFailure::InvalidModel);
+    }
+    // A ChatGPT plan token goes only on the streamed Responses route, and that route carries
+    // nothing else. Tool and structured requests stay with API keys.
+    if key.is_some_and(ApiKey::is_chatgpt_account) != stream {
+        return Err(if stream { ModelFailure::InvalidCredential } else { ModelFailure::AccountUnsupported });
+    }
+    if stream && endpoint.provider() != ProviderId::OpenAiResponses {
         return Err(ModelFailure::InvalidModel);
     }
     let path: Vec<_> = Endpoint::path(selection).encode_utf16().chain(std::iter::once(0)).collect();
@@ -156,7 +177,7 @@ fn post(
     request.set_option(WINHTTP_OPTION_REDIRECT_POLICY, &WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())?;
     let disabled = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES;
     request.set_option(WINHTTP_OPTION_DISABLE_FEATURE, &disabled.to_ne_bytes())?;
-    add_headers(&request, endpoint.provider(), key)?;
+    add_headers(&request, endpoint.provider(), key, stream)?;
 
     let (events, callbacks) = mpsc::channel();
     let state = Arc::new(Buffers {
@@ -186,7 +207,7 @@ fn post(
     // Failure bodies can echo request data. Return only the typed HTTP status.
     let body = match status {
         200..=299 => {
-            require_json_content_type(&request)?;
+            require_content_type(&request, if stream { "text/event-stream" } else { "application/json" })?;
             let body = read_body(&request, &state, &callbacks, budget, MAX_RESPONSE_BYTES)?;
             response_observation::record_body(selection, &body);
             body
@@ -199,7 +220,7 @@ fn post(
     Ok(body)
 }
 
-fn require_json_content_type(request: &Handle) -> Result<(), ModelFailure> {
+fn require_content_type(request: &Handle, expected: &str) -> Result<(), ModelFailure> {
     let mut value = [0u16; 256];
     let mut length = size_of_val(&value) as u32;
     unsafe {
@@ -208,13 +229,13 @@ fn require_json_content_type(request: &Handle) -> Result<(), ModelFailure> {
     }.map_err(|_| ModelFailure::InvalidResponse)?;
     let value = String::from_utf16(&value[..length as usize / size_of::<u16>()])
         .map_err(|_| ModelFailure::InvalidResponse)?;
-    if !value.split(';').next().is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json")) {
+    if !value.split(';').next().is_some_and(|media| media.trim().eq_ignore_ascii_case(expected)) {
         return Err(ModelFailure::InvalidResponse);
     }
     Ok(())
 }
 
-fn add_headers(request: &Handle, provider: ProviderId, key: Option<&ApiKey>) -> Result<(), ModelFailure> {
+fn add_headers(request: &Handle, provider: ProviderId, key: Option<&ApiKey>, stream: bool) -> Result<(), ModelFailure> {
     let mut headers = Zeroizing::new(Vec::new());
     let authentication = match provider {
         ProviderId::OpenAiResponses | ProviderId::HyperClovaChatCompletions => "Authorization: Bearer ",
@@ -243,7 +264,8 @@ fn add_headers(request: &Handle, provider: ProviderId, key: Option<&ApiKey>) -> 
     if provider == ProviderId::AnthropicMessages {
         headers.extend("anthropic-version: 2026-10-21\r\n".encode_utf16());
     }
-    headers.extend("Content-Type: application/json\r\nAccept: application/json\r\n".encode_utf16());
+    let accept = if stream { "text/event-stream" } else { "application/json" };
+    headers.extend(format!("Content-Type: application/json\r\nAccept: {accept}\r\n").encode_utf16());
     unsafe { WinHttpAddRequestHeaders(request.raw(), &headers, WINHTTP_ADDREQ_FLAG_ADD) }
         .map_err(window_failure)
 }

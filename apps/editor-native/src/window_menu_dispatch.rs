@@ -358,6 +358,8 @@ impl WindowState {
             MenuCommand::ImportLegacyModelKeys => self.import_legacy_model_keys(hwnd),
             MenuCommand::ConnectGeminiGoogleAccount => self.connect_google_account(hwnd),
             MenuCommand::DisconnectGeminiGoogleAccount => self.disconnect_google_account(hwnd),
+            MenuCommand::ConnectChatGptAccount => self.connect_chatgpt_account(hwnd),
+            MenuCommand::DisconnectChatGptAccount => self.disconnect_chatgpt_account(hwnd),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),

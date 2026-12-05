@@ -53,7 +53,7 @@
 
 | 제공자 | 확인한 공식 경로 | Jueony에 적용할 작업과 조건 |
 |---|---|---|
-| GPT / ChatGPT | Sign in with ChatGPT는 계정 식별과 선택적인 ChatGPT plan usage를 구분한다. 현재 가이드는 오픈소스·개인 로컬 프로젝트·선정된 비공개 앱 등 적용 대상을 명시한다. | 현재 개인 로컬 개발판의 적용 자격·등록·추론 scope를 먼저 검증한다. 기관 배포/유료 제품은 별도로 자격을 확인한다. 기존 GPT API 키 연결은 유지한다. |
+| GPT / ChatGPT | Sign in with ChatGPT는 계정 식별과 선택적인 ChatGPT plan usage를 구분한다. 현재 가이드는 오픈소스·개인 로컬 프로젝트·선정된 비공개 앱 등 적용 대상을 명시한다. | 네이티브 편집기에 `AI › ChatGPT 계정 연결…`을 구현했다(2026-12-05, [근거](evidence/native-rust/n024-chatgpt-account-20261205.md)). 개인 로컬 개발판 경로(`dynamic_agent_client`)로 등록하고, OpenAI 키가 없을 때 일반 텍스트 요청만 요금제로 스트리밍한다. 도구·구조화 요청은 계속 API 키가 필요하다. 실제 계정 로그인·요금제 응답 확인과 기관 배포/유료 제품 자격 확인은 남았다. |
 | Gemini | Gemini API OAuth 가이드는 Google Cloud 프로젝트·동의 화면·Desktop app OAuth client와 사용자 인증 절차를 제공한다. | 앱 등록·scope·프로젝트 사용 권한과 모델 호출을 검증한다. Google 로그인만으로 Gemini 소비자 구독이 API 사용량을 제공한다고 표시하지 않는다. |
 | Claude | 제3자 제품에 Claude.ai 직접 로그인을 제공하거나 구독 토큰을 자체 호출에 사용하는 방식은 공식 안내에서 제한한다. 수정하지 않은 공식 Claude Code 실행은 별도의 조건을 둔다. | 현재 검증된 API 키 연결을 유지한다. 별도 허용된 직접 연동이 확보되기 전에는 자체 Claude 구독 로그인 버튼을 지원 완료로 노출하지 않는다. 공식 CLI 연동은 다른 실행 구조를 요구하므로 독립 검토 과제다. |
 | HyperCLOVA X | 확인한 CLOVA Studio API 안내는 API 키 발급·헤더 인증 방식이다. | 현재 API 키와 기관 endpoint를 유지한다. 일반 NAVER 로그인만으로 모델 호출 권한이 생긴다고 가정하지 않는다. 기관 SSO/gateway 또는 공식 OAuth 제공 여부는 별도 확인한다. |

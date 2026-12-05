@@ -25,7 +25,8 @@ use super::{ApiKey, ProviderId};
 const FILE_HEADER: &[u8] = b"JUEONY-DPAPI\x01";
 const ENVELOPE_HEADER: &[u8] = b"Jueony.ModelCredential\x01";
 const DIGEST_SIZE: usize = 32;
-const MAX_KEY_BYTES: usize = 4096;
+/// The largest protected payload: an API key or a connected-account record.
+const MAX_KEY_BYTES: usize = 8192;
 const MAX_FILE_BYTES: usize = 64 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -342,6 +343,9 @@ fn file_error(error: io::Error) -> CredentialError {
 
 #[path = "model_credentials_google_account.rs"]
 pub mod google_account_store;
+
+#[path = "model_credentials_chatgpt_account.rs"]
+pub mod chatgpt_account_store;
 
 #[cfg(test)]
 #[path = "model_credentials_google_slot_test.rs"]

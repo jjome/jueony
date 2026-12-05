@@ -1,6 +1,6 @@
 # Gemini Google 계정 연결
 
-이 문서는 [계정 연결 코드](../../src/model_runtime/google_account.rs), [고정 주소 폼 전송](../../src/model_runtime/google_oauth_transport.rs), [등록별 DPAPI 기록](../../src/model_credentials_google_account.rs), [창 메뉴 처리](../../src/window_google_account.rs)에 대응한다. OpenAI·Claude·HyperCLOVA X는 공급자가 발급한 키로 인증한다. 브라우저 인증 링크는 설치형 앱 흐름을 공식 지원하는 Google 계정에만 제공한다. [Google 설치형 앱 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gemini API OAuth](https://aistudio.google.com/docs/oauth)
+이 문서는 [계정 연결 코드](../../src/model_runtime/google_account.rs), [고정 주소 폼 전송](../../src/model_runtime/google_oauth_transport.rs), [등록별 DPAPI 기록](../../src/model_credentials_google_account.rs), [창 메뉴 처리](../../src/window_google_account.rs)에 대응한다. Claude·HyperCLOVA X는 공급자가 발급한 키로 인증한다. 브라우저 인증은 Google 계정(Gemini)과 [ChatGPT 계정](chatgpt_account.md)(OpenAI 텍스트 요청)에 제공한다. [Google 설치형 앱 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gemini API OAuth](https://aistudio.google.com/docs/oauth)
 
 ## 자기 계약과 사용 계약
 

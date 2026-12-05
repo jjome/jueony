@@ -18,6 +18,10 @@ mod chat_model_settings;
 #[cfg(windows)]
 mod gemini;
 #[cfg(windows)]
+pub mod chatgpt_account;
+#[cfg(windows)]
+mod chatgpt_oauth;
+#[cfg(windows)]
 pub mod google_account;
 #[cfg(windows)]
 mod google_desktop_oauth;
@@ -167,7 +171,16 @@ impl ModelSelection {
     }
 }
 
-pub struct ApiKey(Zeroizing<String>, Option<Box<str>>);
+pub struct ApiKey(Zeroizing<String>, Option<AccountAccess>);
+
+/// Where a connected-account access token came from. Each one goes only to its own provider.
+enum AccountAccess {
+    /// A Google account token, sent with its registered quota project.
+    Google(Box<str>),
+    /// A "Sign in with ChatGPT" token that draws on the user's ChatGPT plan. OpenAI accepts it
+    /// only on streamed Responses requests without stored state.
+    ChatGpt,
+}
 
 impl ApiKey {
     pub fn new(value: String) -> Result<Self, ModelFailure> {
@@ -191,7 +204,16 @@ impl ApiKey {
         {
             return Err(ModelFailure::InvalidCredential);
         }
-        Ok(Self(token, Some(project.into())))
+        Ok(Self(token, Some(AccountAccess::Google(project.into()))))
+    }
+
+    /// Wraps a ChatGPT account access token. Only the OpenAI streamed text request sends it.
+    #[cfg(windows)]
+    fn chatgpt_account_bearer(token: Zeroizing<String>) -> Result<Self, ModelFailure> {
+        if token.is_empty() || token.len() > 8192 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(ModelFailure::InvalidCredential);
+        }
+        Ok(Self(token, Some(AccountAccess::ChatGpt)))
     }
 
     /// True for a connected-account access token, which is never written to an API key slot.
@@ -199,8 +221,16 @@ impl ApiKey {
         self.1.is_some()
     }
 
+    /// True for a ChatGPT account token, which draws on the user's ChatGPT plan.
+    pub fn is_chatgpt_account(&self) -> bool {
+        matches!(self.1, Some(AccountAccess::ChatGpt))
+    }
+
     fn quota_project(&self) -> Option<&str> {
-        self.1.as_deref()
+        match &self.1 {
+            Some(AccountAccess::Google(project)) => Some(project),
+            _ => None,
+        }
     }
 
     fn expose(&self) -> &str {
@@ -427,6 +457,8 @@ pub enum ModelFailure {
     InvalidResponse,
     Incomplete,
     Refused,
+    /// The request needs a feature a ChatGPT plan connection does not offer, such as tools.
+    AccountUnsupported,
 }
 
 impl fmt::Display for ModelFailure {
@@ -453,6 +485,9 @@ impl fmt::Display for ModelFailure {
             InvalidResponse => output.write_str("모델 응답을 해석할 수 없습니다."),
             Incomplete => output.write_str("모델 응답이 완료되지 않았습니다."),
             Refused => output.write_str("모델이 응답을 거절했습니다."),
+            AccountUnsupported => output.write_str(
+                "ChatGPT 계정 연결로는 이 기능을 쓸 수 없습니다. 이 기능에는 OpenAI API 키를 입력하세요.",
+            ),
         }
     }
 }

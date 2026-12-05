@@ -235,3 +235,49 @@ fn g131_tool_requests_never_reach_another_origin_or_an_unapproved_model() {
     assert!(matches!(elsewhere.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
     assert_released();
 }
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn n024_chatgpt_account_streams_text_and_never_reaches_a_json_route() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let account = || ApiKey::chatgpt_account_bearer(Zeroizing::new("synthetic-plan-account".to_owned())).unwrap();
+    let openai = selected("openai-synthetic");
+
+    // A text request streams with the plan token as the bearer, and the completed response is read.
+    let completed = json!({"type": "response.completed", "response": {"status": "completed", "output": [{
+        "type": "message", "role": "assistant", "status": "completed",
+        "content": [{"type": "output_text", "text": "요금제 응답"}]}]}});
+    let events = format!(
+        "data: {{\"type\":\"response.created\"}}\n\ndata: {{\"type\":\"response.output_text.delta\",\"delta\":\"요금제\"}}\n\ndata: {completed}\n\n"
+    );
+    let line = format!("POST {} HTTP/1.1", approved_path(&openai));
+    let (port, server) = mock(move |request, mut stream| {
+        assert_eq!(request.line, line);
+        assert_eq!(request.authorization.as_deref(), Some("Bearer synthetic-plan-account"));
+        assert_eq!(request.accept.as_deref(), Some("text/event-stream"));
+        assert_eq!((request.body["stream"].clone(), request.body["store"].clone()), (json!(true), json!(false)));
+        assert!(request.body.get("max_output_tokens").is_none() && request.body.get("tools").is_none());
+        assert_eq!(request.body["input"][0]["content"][0]["text"], PROMPT);
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{events}",
+            events.len()).unwrap();
+    });
+    let consent = NetworkConsent::from_user_approval(&openai);
+    let request = GenerationRequest { selection: &openai, prompt: PROMPT, consent: Some(&consent) };
+    let outcome = OpenAiResponses::loopback(port).generate(request, &account(), &Cancellation::default(), TIMEOUT).unwrap();
+    server.join().unwrap();
+    assert_eq!(outcome.text, "요금제 응답");
+
+    // Tool requests and every other provider refuse the plan token before connecting.
+    let idle = listener();
+    idle.set_nonblocking(true).unwrap();
+    let idle_port = idle.local_addr().unwrap().port();
+    assert_eq!(tool_request(&openai, idle_port, Some(&consent), &account()).unwrap_err(), ModelFailure::AccountUnsupported);
+    for model in test_models().iter().filter(|model| model.provider() != ProviderId::OpenAiResponses) {
+        let consent = NetworkConsent::from_user_approval(model);
+        let request = GenerationRequest { selection: model, prompt: PROMPT, consent: Some(&consent) };
+        assert_eq!(test_provider(model.provider(), idle_port).generate(request, &account(), &Cancellation::default(), TIMEOUT)
+            .unwrap_err(), ModelFailure::AccountUnsupported);
+    }
+    assert!(matches!(idle.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    assert_released();
+}

@@ -165,7 +165,7 @@ pub fn unix_now() -> Result<u64, GoogleAccountError> {
 }
 
 /// Moves a decoded JSON string into zeroizing storage without copying it.
-struct Secret(Zeroizing<String>);
+pub(super) struct Secret(pub(super) Zeroizing<String>);
 
 impl<'de> Deserialize<'de> for Secret {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -295,15 +295,15 @@ impl GoogleDesktopRegistration {
 }
 
 /// An `application/x-www-form-urlencoded` body kept in zeroizing storage.
-struct Form(Zeroizing<String>);
+pub(super) struct Form(Zeroizing<String>);
 
 impl Form {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         // Reserve once: an authorization code of the largest accepted size still fits.
         Self(Zeroizing::new(String::with_capacity(16 * 1024)))
     }
 
-    fn field(&mut self, name: &str, value: &str) {
+    pub(super) fn field(&mut self, name: &str, value: &str) {
         const HEX: &[u8; 16] = b"0123456789ABCDEF";
         if !self.0.is_empty() {
             self.0.push('&');
@@ -321,7 +321,7 @@ impl Form {
         }
     }
 
-    fn into_bytes(mut self) -> Zeroizing<Vec<u8>> {
+    pub(super) fn into_bytes(mut self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(std::mem::take(&mut *self.0).into_bytes())
     }
 }

@@ -317,15 +317,22 @@ pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let Some(directory) = location.existing()? else { return Ok(None) };
     let key = CredentialStore::open(&directory)?.get(provider)?;
-    // A stored Gemini key keeps priority. Without one, a connected Google account is used.
+    // A stored key keeps priority. Without one, a connected Google account serves Gemini and a
+    // connected ChatGPT account serves OpenAI text requests.
     if key.is_none() && provider == ProviderId::GeminiGenerateContent {
         return google_account::saved_access(&directory);
+    }
+    if key.is_none() && provider == ProviderId::OpenAiResponses {
+        return chatgpt_account::saved_access(&directory);
     }
     Ok(key)
 }
 
 #[path = "model_job_google_account.rs"]
 pub(crate) mod google_account;
+
+#[path = "model_job_chatgpt_account.rs"]
+pub(crate) mod chatgpt_account;
 
 #[path = "model_port_router.rs"]
 pub(crate) mod ports;

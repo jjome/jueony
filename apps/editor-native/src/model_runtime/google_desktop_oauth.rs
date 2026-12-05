@@ -317,7 +317,7 @@ impl Pending {
     }
 }
 
-fn fill_system_entropy(buffer: &mut [u8; 64]) -> Result<(), Error> {
+pub(super) fn fill_system_entropy(buffer: &mut [u8; 64]) -> Result<(), Error> {
     use windows::Win32::Security::Cryptography::{
         BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
     };
@@ -327,7 +327,7 @@ fn fill_system_entropy(buffer: &mut [u8; 64]) -> Result<(), Error> {
         .map_err(|_| Error::Entropy)
 }
 
-fn decode(value: &str) -> Result<Zeroizing<String>, Error> {
+pub(super) fn decode(value: &str) -> Result<Zeroizing<String>, Error> {
     // Validate every escape, including values of optional provider fields.
     let mut output = Zeroizing::new(Vec::with_capacity(value.len()));
     let mut bytes = value.bytes();
@@ -355,7 +355,7 @@ pub(super) fn challenge(verifier: &str) -> String {
     base64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-fn base64url(bytes: &[u8]) -> String {
+pub(super) fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut output = String::new();
     let mut bits = 0_u16;

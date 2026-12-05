@@ -1,10 +1,11 @@
-//! Fixed-destination form posts for the Google desktop account connection.
+//! Fixed-destination form posts for the connected-account sign-ins (Google and ChatGPT).
 //!
-//! The model transport above sends JSON to a provider chosen by the approved model. These two
+//! The model transport above sends JSON to a provider chosen by the approved model. These
 //! routes are constants: a caller cannot supply a host, a path or a header.
 use super::*;
 
 const GOOGLE_OAUTH_HOST: &str = "oauth2.googleapis.com";
+const CHATGPT_OAUTH_HOST: &str = "auth.openai.com";
 const FORM_HEADERS: &str = "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,8 +21,13 @@ impl OAuthEndpoint {
         Self { host: GOOGLE_OAUTH_HOST, port: 443, secure: true, path: "/token" };
     pub(in crate::model_runtime) const REVOKE: Self =
         Self { host: GOOGLE_OAUTH_HOST, port: 443, secure: true, path: "/revoke" };
+    /// The token and revocation routes OpenAI's discovery document names for "Sign in with ChatGPT".
+    pub(in crate::model_runtime) const CHATGPT_TOKEN: Self =
+        Self { host: CHATGPT_OAUTH_HOST, port: 443, secure: true, path: "/api/accounts/oauth/token" };
+    pub(in crate::model_runtime) const CHATGPT_REVOKE: Self =
+        Self { host: CHATGPT_OAUTH_HOST, port: 443, secure: true, path: "/api/accounts/oauth/revoke" };
 
-    /// A test-local stand-in for one of the two fixed routes.
+    /// A test-local stand-in for one of the fixed routes.
     #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
     pub(in crate::model_runtime) fn loopback(official: Self, port: u16) -> Self {
         Self { host: "127.0.0.1", port, secure: false, path: official.path }
@@ -150,6 +156,12 @@ mod tests {
             assert!(endpoint.secure);
             assert_eq!((endpoint.host, endpoint.port), ("oauth2.googleapis.com", 443));
         }
+    }
+
+    #[test]
+    fn chatgpt_routes_are_the_fixed_openai_sign_in_destinations() {
+        assert_eq!(OAuthEndpoint::CHATGPT_TOKEN.destination(), "https://auth.openai.com/api/accounts/oauth/token");
+        assert_eq!(OAuthEndpoint::CHATGPT_REVOKE.destination(), "https://auth.openai.com/api/accounts/oauth/revoke");
     }
 
     #[cfg(feature = "model-loopback-tests")]

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{
     ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, MAX_BODY_TOOL_CALLS,
     ModelFailure, ModelReferenceData, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
-    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_event_stream, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
@@ -242,8 +242,13 @@ impl OpenAiResponses {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
+        let plan = key.is_chatgpt_account();
+        // A ChatGPT plan request has no output limit, and the candidate comparison is bounded by one.
+        if plan && matches!(response, TextResponse::Candidate { .. }) {
+            return Err(ModelFailure::AccountUnsupported);
+        }
         let input = request_input(&request, references)?;
-        let mut payload = request_payload(&request, input);
+        let mut payload = if plan { plan_payload(&request, input) } else { request_payload(&request, input) };
         if let TextResponse::Candidate { max_output_tokens } = &response {
             payload["max_output_tokens"] = json!(max_output_tokens);
         }
@@ -251,8 +256,13 @@ impl OpenAiResponses {
             payload["instructions"] = json!("Return only one short plain-text body paragraph, at most 1024 characters. No headings, markup, or line breaks.");
         }
         let payload = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let bytes = post_json(self.endpoint, request.selection, key, payload, &budget)?;
-        let json: Value = serde_json::from_slice(&bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        let json: Value = if plan {
+            let stream = post_event_stream(self.endpoint, request.selection, key, payload, &budget)?;
+            final_streamed_response(&stream)?
+        } else {
+            let bytes = post_json(self.endpoint, request.selection, key, payload, &budget)?;
+            serde_json::from_slice(&bytes).map_err(|_| ModelFailure::InvalidResponse)?
+        };
         let text = match response {
             TextResponse::General | TextResponse::Candidate { .. } => decode_text(&json)?,
             TextResponse::BodyDraft => decode_body_draft(&json)?,
@@ -282,6 +292,76 @@ fn request_input(request: &GenerationRequest<'_>, references: Option<ModelRefere
             ],
         }]),
     })
+}
+
+/// The request a ChatGPT plan accepts: streamed, not stored, no output limit, and the input as
+/// a list of messages.
+fn plan_payload(request: &GenerationRequest<'_>, input: Value) -> Value {
+    let input = match input {
+        Value::String(text) => json!([{
+            "type": "message",
+            "role": "user",
+            "content": [{ "type": "input_text", "text": text }],
+        }]),
+        list => list,
+    };
+    json!({
+        "model": request.selection.name(),
+        "input": input,
+        "store": false,
+        "stream": true,
+    })
+}
+
+/// Reads a whole Responses event stream and returns the response its `response.completed`
+/// event carries, which has the same shape as a non-streamed reply.
+fn final_streamed_response(stream: &[u8]) -> Result<Value, ModelFailure> {
+    let text = std::str::from_utf8(stream).map_err(|_| ModelFailure::InvalidResponse)?;
+    let mut data = String::new();
+    // Events end at a blank line. A trailing event without one still counts.
+    for line in text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).chain([""]) {
+        if let Some(value) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            continue;
+        }
+        if !line.is_empty() || data.is_empty() {
+            continue;
+        }
+        let event = std::mem::take(&mut data);
+        if event == "[DONE]" {
+            continue;
+        }
+        let mut event: Value = serde_json::from_str(&event).map_err(|_| ModelFailure::InvalidResponse)?;
+        match event["type"].as_str() {
+            Some("response.completed") => return Ok(event["response"].take()),
+            Some("response.incomplete") => return Err(ModelFailure::Incomplete),
+            Some("response.failed") => return Err(plan_failure(&event["response"]["error"])),
+            Some("error") => {
+                let error = if event["error"].is_object() { &event["error"] } else { &event };
+                return Err(plan_failure(error));
+            }
+            _ => {}
+        }
+    }
+    // A stream that ends without `response.completed` did not finish.
+    Err(ModelFailure::Incomplete)
+}
+
+/// Maps the plan-usage error codes OpenAI documents. Other codes stay generic, since the text
+/// of an error can echo the request.
+fn plan_failure(error: &Value) -> ModelFailure {
+    match error["code"].as_str() {
+        Some("subscription_sharing_usage_limit_exceeded") => ModelFailure::RateLimited,
+        Some("subscription_sharing_invalid_user" | "subscription_sharing_user_not_eligible"
+            | "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context") => ModelFailure::Authentication,
+        Some("subscription_sharing_unsupported_capability" | "subscription_sharing_route_not_supported") => {
+            ModelFailure::AccountUnsupported
+        }
+        _ => ModelFailure::InvalidResponse,
+    }
 }
 
 fn request_payload(request: &GenerationRequest<'_>, input: Value) -> Value {
@@ -367,6 +447,68 @@ mod preflight_tests {
         let request = GenerationRequest { selection: &model, prompt: "시험", consent: Some(&consent) };
         cancel.cancel();
         assert_eq!(runtime.generate(request, &key, &cancel, timeout).unwrap_err(), ModelFailure::Cancelled);
+    }
+
+    #[test]
+    fn plan_requests_stream_without_storage_or_an_output_limit() {
+        let model = ModelSelection::openai("synthetic-model".to_owned()).unwrap();
+        let request = GenerationRequest { selection: &model, prompt: "시험", consent: None };
+        let payload = plan_payload(&request, json!("시험"));
+        assert_eq!(payload, json!({
+            "model": "synthetic-model", "store": false, "stream": true,
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "시험"}]}],
+        }));
+        let listed = json!([{"type": "message", "role": "user", "content": []}]);
+        assert_eq!(plan_payload(&request, listed.clone())["input"], listed);
+    }
+
+    #[test]
+    fn plan_candidate_requests_are_refused_before_sending() {
+        let runtime = OpenAiResponses::new();
+        let model = ModelSelection::openai("synthetic-model".to_owned()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&model);
+        let request = GenerationRequest { selection: &model, prompt: "시험", consent: Some(&consent) };
+        let key = ApiKey::chatgpt_account_bearer(zeroize::Zeroizing::new("synthetic-plan-token".to_owned())).unwrap();
+        assert_eq!(
+            runtime.generate_candidate_with_usage(request, &key, &Cancellation::default(), Duration::from_secs(1), 64).unwrap_err(),
+            ModelFailure::AccountUnsupported,
+        );
+    }
+
+    #[test]
+    fn reads_the_completed_response_from_an_event_stream() {
+        let completed = json!({"status": "completed", "output": [{"type": "message", "role": "assistant",
+            "status": "completed", "content": [{"type": "output_text", "text": "한글 응답"}]}]});
+        let stream = format!(
+            "event: response.created\r\ndata: {{\"type\":\"response.created\"}}\r\n\r\n\
+             event: response.output_text.delta\ndata: {{\"type\":\"response.output_text.delta\",\"delta\":\"한글\"}}\n\n\
+             event: response.completed\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"type": "response.completed", "response": completed}),
+        );
+        let response = final_streamed_response(stream.as_bytes()).unwrap();
+        assert_eq!(decode_text(&response).unwrap(), "한글 응답");
+        // A last event without the closing blank line still counts.
+        let unterminated = format!("data: {}", json!({"type": "response.completed", "response": completed}));
+        assert_eq!(final_streamed_response(unterminated.as_bytes()).unwrap(), completed);
+    }
+
+    #[test]
+    fn stream_failures_map_to_typed_errors() {
+        let failed = |code: &str| format!("data: {}\n\n", json!({"type": "response.failed",
+            "response": {"error": {"code": code, "message": "echo of request"}}}));
+        assert_eq!(final_streamed_response(failed("subscription_sharing_usage_limit_exceeded").as_bytes()),
+            Err(ModelFailure::RateLimited));
+        assert_eq!(final_streamed_response(failed("subscription_sharing_invalid_user").as_bytes()),
+            Err(ModelFailure::Authentication));
+        assert_eq!(final_streamed_response(failed("subscription_sharing_unsupported_capability").as_bytes()),
+            Err(ModelFailure::AccountUnsupported));
+        assert_eq!(final_streamed_response(failed("server_error").as_bytes()), Err(ModelFailure::InvalidResponse));
+        let error = format!("data: {}\n\n", json!({"type": "error", "code": "subscription_sharing_usage_limit_exceeded"}));
+        assert_eq!(final_streamed_response(error.as_bytes()), Err(ModelFailure::RateLimited));
+        let incomplete = format!("data: {}\n\n", json!({"type": "response.incomplete"}));
+        assert_eq!(final_streamed_response(incomplete.as_bytes()), Err(ModelFailure::Incomplete));
+        assert_eq!(final_streamed_response(b"data: {\"type\":\"response.created\"}\n\n"), Err(ModelFailure::Incomplete));
+        assert_eq!(final_streamed_response(b"data: not json\n\n"), Err(ModelFailure::InvalidResponse));
     }
 
     #[test]

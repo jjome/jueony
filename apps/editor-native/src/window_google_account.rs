@@ -139,7 +139,7 @@ thread_local! {
 
 /// Desktop tests record the link instead of starting a real browser.
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-fn launch_default_browser(_owner: HWND, url: &str) -> bool {
+pub(super) fn launch_default_browser(_owner: HWND, url: &str) -> bool {
     BROWSER_OPENED.with_borrow_mut(|opened| opened.push(url.to_owned()));
     true
 }
@@ -149,7 +149,7 @@ fn launch_default_browser(_owner: HWND, url: &str) -> bool {
 mod flow_test;
 
 #[cfg(not(all(test, feature = "native-isolated-desktop-tests")))]
-fn launch_default_browser(owner: HWND, url: &str) -> bool {
+pub(super) fn launch_default_browser(owner: HWND, url: &str) -> bool {
     windows::core::link!("shell32.dll" "system" fn ShellExecuteW(
         owner: HWND, operation: PCWSTR, file: PCWSTR, parameters: PCWSTR, directory: PCWSTR, show: i32
     ) -> isize);

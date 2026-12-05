@@ -234,11 +234,13 @@ pub(crate) enum RequestCredential {
     Missing,
     ApiKey,
     GoogleAccount,
+    ChatGptAccount,
 }
 
 impl From<Option<&ApiKey>> for RequestCredential {
     fn from(key: Option<&ApiKey>) -> Self {
         match key {
+            Some(key) if key.is_chatgpt_account() => Self::ChatGptAccount,
             Some(key) if key.is_account_access() => Self::GoogleAccount,
             Some(_) => Self::ApiKey,
             None => Self::Missing,
@@ -1727,6 +1729,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             limit(window, KEY, MAX_KEY_UNITS);
             let hint = match credential {
                 RequestCredential::GoogleAccount => "연결한 Google 계정을 사용하려면 비워 두세요. 이번 요청에 API 키를 쓸 때 입력하세요.",
+                RequestCredential::ChatGptAccount => "연결한 ChatGPT 계정을 사용하려면 비워 두세요. 도구를 쓰는 기능에는 API 키를 입력하세요.",
                 RequestCredential::ApiKey => "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요.",
                 RequestCredential::Missing => "이번 요청에 사용할 API 키를 입력하세요.",
             };

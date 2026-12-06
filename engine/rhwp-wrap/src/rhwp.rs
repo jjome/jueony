@@ -1,5 +1,6 @@
 mod memos;
 mod fields;
+mod form_objects;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -290,6 +291,7 @@ impl EngineDocument {
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
             DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
             DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
+            DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
@@ -1034,7 +1036,8 @@ impl EngineDocument {
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
         if has_unmapped_paragraph_metadata(paragraph)
             || !(notes::supports_body_caret(paragraph)
-                || fields::supports_body_caret(paragraph))
+                || fields::supports_body_caret(paragraph)
+                || form_objects::supports_body_caret(paragraph))
         {
             return Err(CaretRectError::UnsupportedContent);
         }
@@ -1097,14 +1100,19 @@ impl EngineDocument {
             Err(EditDocumentError::ParagraphNotFound) => {
                 return Err(BodyHitTestError::GeometryUnavailable);
             }
-            _ => return Ok(None),
+            // A click also places the caret in a line holding a 누름틀 or memos, as in Hangul,
+            // wherever the caret can be drawn without note offsets.
+            _ => match body_paragraph(&self.core, hit.paragraph) {
+                Some(paragraph) if clickable_annotated_paragraph(paragraph) => paragraph,
+                _ => return Ok(None),
+            },
         };
         let byte = paragraph
             .text
             .char_indices()
             .map(|(byte, _)| byte)
             .chain(std::iter::once(paragraph.text.len()))
-            .nth(hit.scalar)
+            .nth(hit.scalar.min(paragraph.text.chars().count()))
             .ok_or(BodyHitTestError::GeometryUnavailable)?;
         let position = TextPosition { paragraph: hit.paragraph, byte };
         if !hit.has_page_geometry
@@ -1891,7 +1899,7 @@ fn typable_paragraph<'a>(
         return Ok(paragraph);
     }
     let only_fields = paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -1900,7 +1908,7 @@ fn typable_paragraph<'a>(
     // Keep one character of distance from each field so the core never has to decide
     // whether new text belongs inside or outside it.
     let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx);
-    (only_fields && clear && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
+    (only_fields && clear && form_objects::edit_keeps_forms(paragraph, start, end) && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
         .ok_or(EditDocumentError::UnsupportedContent)
 }
 
@@ -2014,6 +2022,14 @@ fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat 
         weight: if bold { FontWeight::Bold } else { FontWeight::Regular },
         slant: if italic { FontSlant::Italic } else { FontSlant::Upright },
     }
+}
+
+/// A paragraph whose only extra content is one 누름틀 or point memos: its hit offsets are the
+/// caret offsets, since neither counts as a logical character the way a note does.
+fn clickable_annotated_paragraph(paragraph: &Paragraph) -> bool {
+    let no_notes = !paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
+    !has_unmapped_paragraph_metadata(paragraph)
+        && (fields::supports_body_caret(paragraph) || form_objects::supports_body_caret(paragraph) || (no_notes && notes::supports_body_caret(paragraph)))
 }
 
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {

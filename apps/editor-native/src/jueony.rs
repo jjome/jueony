@@ -1289,6 +1289,18 @@ impl Jueony {
         self.host.insert_input_field(version, at, guide)
     }
 
+    /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
+    pub fn insert_form_object(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_form_object(version, at, kind)
+    }
+
+    /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
+    pub fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
+        self.host.form_marks(version, page)
+    }
+
     pub fn convert_tabular_text(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {

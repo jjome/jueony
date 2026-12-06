@@ -1164,6 +1164,17 @@ impl Host {
         self.editing.insert_input_field(doc, version, at, guide)
     }
 
+    pub(crate) fn insert_form_object(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_form_object(doc, version, at, kind)
+    }
+
+    pub(crate) fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
+        Ok(self.editing.form_marks(self.current_document(version)?, page))
+    }
+
     #[cfg(windows)]
     pub(crate) fn prepare_plain_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<crate::PlainRectangleFragment, DocumentError>

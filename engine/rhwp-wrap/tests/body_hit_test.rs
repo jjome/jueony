@@ -82,6 +82,20 @@ fn korean_and_astral_boundaries_are_nearest_in_the_correct_paragraph() {
 }
 
 #[test]
+fn clicks_place_the_caret_in_a_line_holding_a_field_or_memo() {
+    let mut document = new_document(NewDocument::default()).unwrap();
+    insert(&mut document, FIRST, "가나다 ");
+    document.apply(DocumentEdit::SplitParagraph { at: at(FIRST, "가나다 ".len()) }).unwrap();
+    insert(&mut document, SECOND, "메모 줄");
+    document.apply(DocumentEdit::InsertInputField { at: at(FIRST, "가나다 ".len()), guide: "입력" }).unwrap();
+    document.apply(DocumentEdit::InsertMemo { at: at(SECOND, "메모".len()), text: "확인", author: "사용자" }).unwrap();
+    for (paragraph, byte) in [(FIRST, 0), (FIRST, "가".len()), (SECOND, 0), (SECOND, "메".len())] {
+        let caret = document.caret_rect(at(paragraph, byte)).unwrap();
+        assert_eq!(caret_hit(&document, caret), Some(at(paragraph, byte)));
+    }
+}
+
+#[test]
 fn table_cell_hits_do_not_fall_back_to_body() {
     let mut document = new_document(NewDocument::default()).unwrap();
     insert(&mut document, FIRST, "본문");

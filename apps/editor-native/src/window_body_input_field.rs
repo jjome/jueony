@@ -19,6 +19,24 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 양식 개체 menu: puts a 명령 단추 (0), 선택 상자 (1), 콤보 상자 (2), 라디오 단추 (3)
+    /// or 입력 상자 (4) at the caret.
+    pub(super) fn insert_body_form_object(&self, hwnd: HWND, kind: u8) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let name = ["명령 단추", "선택 상자", "콤보 상자", "라디오 단추", "입력 상자"][usize::from(kind.min(4))];
+        let result = self.preview.borrow_mut().insert_form_object(kind);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("{name}를 넣었습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, &format!("본문의 이 위치에는 {name}를 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요.")),
+        }
+    }
+
     /// Hangul's 새 메모: asks for the memo text and attaches it at the caret.
     pub(super) fn insert_body_memo(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

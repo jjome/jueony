@@ -232,7 +232,9 @@ const INSERT: &[Item] = &[
     la(Icon::Equation, "수식", Split(M::InsertEquation, EQUATION)),
     l(Icon::Ole, "OLE\n개체", Missing),
     Item::Sep,
-    la(Icon::FormObject, "양식\n개체", Cmd(M::FillBodyFormFields)),
+    la(Icon::FormObject, "양식\n개체", Menu(&[
+        M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormRadioButton, M::InsertFormEdit,
+    ])),
     la(Icon::Field, "누름틀", Split(M::InsertInputField, &[M::InsertInputField, M::EditBodyInputField])),
     Item::Sep,
     l(Icon::Footnote, "각주", Menu(FOOTNOTE)),

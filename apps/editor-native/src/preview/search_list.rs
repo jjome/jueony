@@ -51,6 +51,21 @@ impl Preview {
         Ok(())
     }
 
+    /// 양식 개체 menu: a form object of `kind` (Hangul's menu order) at the body caret.
+    pub(crate) fn insert_form_object(&mut self, kind: u8) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.insert_form_object(version, at, kind)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        Ok(())
+    }
+
+    /// Form objects on the shown page: [x, y, width, height] in page DIPs, kind, label, checked.
+    pub(crate) fn form_marks(&self) -> Vec<([f32; 4], u8, String, bool)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        self.editor.form_marks(self.version, shown).unwrap_or_default()
+    }
+
     /// Control codes on the shown page, placed at their caret, for 보기 > 조판 부호.
     pub(crate) fn control_mark_positions(&self) -> Vec<([f32; 3], String)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };

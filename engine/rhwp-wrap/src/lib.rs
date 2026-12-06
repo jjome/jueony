@@ -894,6 +894,12 @@ pub enum DocumentEdit<'a> {
         text: &'a str,
         author: &'a str,
     },
+    /// Insert a 양식 개체 at a body caret. `kind` follows Hangul's menu: 0 명령 단추,
+    /// 1 선택 상자, 2 콤보 상자, 3 라디오 단추, 4 입력 상자.
+    InsertFormObject {
+        at: TextPosition,
+        kind: u8,
+    },
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
@@ -1008,6 +1014,18 @@ pub struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// A 양식 개체 as drawn on a page. `kind` follows Hangul's menu: 0 명령 단추, 1 선택 상자,
+/// 2 콤보 상자, 3 라디오 단추, 4 입력 상자. `label` is the caption, or the shown text of a
+/// combo or edit box. For a check box or radio button `checked` is its state; for an empty
+/// combo or edit box it says `label` is the object's name, shown in its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormMark {
+    pub bounds: Rect,
+    pub kind: u8,
+    pub label: String,
+    pub checked: bool,
 }
 
 /// A body caret in page-local device-independent pixels (1/96 inch).
@@ -2157,6 +2175,11 @@ impl Document {
     /// Positions of empty body 누름틀 with their prompt (guide) text.
     pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
         self.inner.empty_field_guides()
+    }
+
+    /// 양식 개체 drawn on a page, in page coordinates.
+    pub fn form_marks(&self, page_index: u32) -> Vec<FormMark> {
+        self.inner.form_marks(page_index)
     }
 
     /// Reads one direct, unmerged root-table field from this document snapshot.

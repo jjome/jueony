@@ -1020,6 +1020,20 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn insert_form_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_form_object(document, at, kind))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn form_marks(&self, document: &EngineDocument<E>, page: u32) -> Vec<([f32; 4], u8, String, bool)> {
+        self.engine.form_marks(&document.document, page)
+    }
+
     pub(crate) fn insert_legacy_table_after(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         values: &[Vec<String>], width: crate::PageLength,

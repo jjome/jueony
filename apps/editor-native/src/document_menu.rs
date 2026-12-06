@@ -496,6 +496,12 @@ pub(crate) enum MenuCommand {
     RejectChangeAtCaret = 2417,
     PreviousTrackedChange = 2418,
     NextTrackedChange = 2419,
+    /// Hangul's 양식 개체 menu: 명령 단추, 선택 상자, 콤보 상자, 라디오 단추, 입력 상자.
+    InsertFormPushButton = 2420,
+    InsertFormCheckBox = 2421,
+    InsertFormComboBox = 2422,
+    InsertFormRadioButton = 2423,
+    InsertFormEdit = 2424,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -774,6 +780,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RejectChangeAtCaret, w!("현재 문단 변경 내용 적용 안 함")),
         (MenuCommand::PreviousTrackedChange, w!("이전 변경 내용")),
         (MenuCommand::NextTrackedChange, w!("다음 변경 내용")),
+        (MenuCommand::InsertFormPushButton, w!("명령 단추")),
+        (MenuCommand::InsertFormCheckBox, w!("선택 상자")),
+        (MenuCommand::InsertFormComboBox, w!("콤보 상자")),
+        (MenuCommand::InsertFormRadioButton, w!("라디오 단추")),
+        (MenuCommand::InsertFormEdit, w!("입력 상자")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

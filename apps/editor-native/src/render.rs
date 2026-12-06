@@ -158,6 +158,7 @@ pub struct Renderer {
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
     memos: Vec<([f32; 3], String)>,
+    form_marks: Vec<([f32; 4], u8, String, bool)>,
     /// 조판 부호 markers (caret x, y, height in page DIPs, label).
     control_marks: Vec<([f32; 3], String)>,
     /// 변경 내용 추적: inserted text underlines and deletion points.
@@ -214,6 +215,7 @@ impl Renderer {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
@@ -263,6 +265,11 @@ impl Renderer {
         self.control_marks = marks;
     }
 
+    /// Sets the 양식 개체 drawn on the shown page.
+    pub fn set_form_marks(&mut self, marks: Vec<([f32; 4], u8, String, bool)>) {
+        self.form_marks = marks;
+    }
+
     pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
         self.memos = memos;
     }
@@ -305,6 +312,7 @@ impl Renderer {
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
+        surface.form_marks.clone_from(&self.form_marks);
         surface.control_marks.clone_from(&self.control_marks);
         surface.change_marks.clone_from(&self.change_marks);
         surface.cell_edges.clone_from(&self.cell_edges);
@@ -329,6 +337,7 @@ struct Surface {
     paragraph_marks: Vec<[f32; 3]>,
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
+    form_marks: Vec<([f32; 4], u8, String, bool)>,
     control_marks: Vec<([f32; 3], String)>,
     change_marks: crate::preview::ChangeMarks,
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
@@ -375,6 +384,7 @@ impl Surface {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
@@ -687,6 +697,114 @@ impl Surface {
                         self.target.DrawText(&text, status_format, &bounds, &self.paper,
                             windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
                             windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.form_marks.is_empty() {
+                    // 양식 개체, drawn as plain Windows controls as Hangul shows them.
+                    let line = |target: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, from: (f32, f32), to: (f32, f32), width: f32| unsafe {
+                        target.DrawLine(
+                            windows_numerics::Vector2 { X: from.0, Y: from.1 },
+                            windows_numerics::Vector2 { X: to.0, Y: to.1 },
+                            brush, width, None::<&ID2D1StrokeStyle>,
+                        );
+                    };
+                    for ([x, y, width, height], kind, label, checked) in &self.form_marks {
+                        let bounds = D2D_RECT_F {
+                            left: paper.left + x * page.zoom, top: paper.top + y * page.zoom,
+                            right: paper.left + (x + width) * page.zoom, bottom: paper.top + (y + height) * page.zoom,
+                        };
+                        let middle = (bounds.top + bounds.bottom) / 2.0;
+                        let mark = ((bounds.bottom - bounds.top) * 0.62).min(13.0 * page.zoom);
+                        let mut text_left = bounds.left + 4.0;
+                        let mut text_right = bounds.right - 4.0;
+                        match kind {
+                            0 => {
+                                self.paper.SetColor(&rgb(240, 240, 240));
+                                self.target.FillRectangle(&bounds, &self.paper);
+                                // A raised button: light top and left edges, dark bottom and right.
+                                let D2D_RECT_F { left, top, right, bottom } = bounds;
+                                self.paper.SetColor(&rgb(255, 255, 255));
+                                line(&self.target, &self.paper, (left, top + 0.5), (right, top + 0.5), 1.0);
+                                line(&self.target, &self.paper, (left + 0.5, top), (left + 0.5, bottom), 1.0);
+                                self.paper.SetColor(&rgb(105, 105, 105));
+                                line(&self.target, &self.paper, (left, bottom - 0.5), (right, bottom - 0.5), 1.0);
+                                line(&self.target, &self.paper, (right - 0.5, top), (right - 0.5, bottom), 1.0);
+                                self.paper.SetColor(&rgb(160, 160, 160));
+                                line(&self.target, &self.paper, (left + 1.0, bottom - 1.5), (right - 1.0, bottom - 1.5), 1.0);
+                                line(&self.target, &self.paper, (right - 1.5, top + 1.0), (right - 1.5, bottom - 1.0), 1.0);
+                                // Centre the caption by its rough width.
+                                let estimate = label.chars().map(|c| if c.is_ascii() { 6.5 } else { 12.0 }).sum::<f32>();
+                                text_left = ((bounds.left + bounds.right) / 2.0 - estimate / 2.0).max(bounds.left + 2.0);
+                            }
+                            1 | 3 => {
+                                let left = bounds.left + 2.0;
+                                let square = D2D_RECT_F { left, top: middle - mark / 2.0, right: left + mark, bottom: middle + mark / 2.0 };
+                                self.paper.SetColor(&rgb(255, 255, 255));
+                                if *kind == 1 {
+                                    self.target.FillRectangle(&square, &self.paper);
+                                    self.paper.SetColor(&rgb(90, 90, 90));
+                                    self.target.DrawRectangle(&square, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                    if *checked {
+                                        line(&self.target, &self.paper, (left + mark * 0.2, middle), (left + mark * 0.42, middle + mark * 0.25), 1.6);
+                                        line(&self.target, &self.paper, (left + mark * 0.42, middle + mark * 0.25), (left + mark * 0.8, middle - mark * 0.28), 1.6);
+                                    }
+                                } else {
+                                    let circle = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                                        point: windows_numerics::Vector2 { X: left + mark / 2.0, Y: middle }, radiusX: mark / 2.0, radiusY: mark / 2.0,
+                                    };
+                                    self.target.FillEllipse(&circle, &self.paper);
+                                    self.paper.SetColor(&rgb(90, 90, 90));
+                                    self.target.DrawEllipse(&circle, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                    if *checked {
+                                        let dot = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE { radiusX: mark / 4.5, radiusY: mark / 4.5, ..circle };
+                                        self.target.FillEllipse(&dot, &self.paper);
+                                    }
+                                }
+                                text_left = left + mark + 4.0;
+                            }
+                            _ => {
+                                // A sunken grey box, as Hangul shows combo and edit boxes while designing.
+                                self.paper.SetColor(&rgb(240, 240, 240));
+                                self.target.FillRectangle(&bounds, &self.paper);
+                                let D2D_RECT_F { left, top, right, bottom } = bounds;
+                                self.paper.SetColor(&rgb(105, 105, 105));
+                                line(&self.target, &self.paper, (left, top + 0.5), (right, top + 0.5), 1.0);
+                                line(&self.target, &self.paper, (left + 0.5, top), (left + 0.5, bottom), 1.0);
+                                self.paper.SetColor(&rgb(255, 255, 255));
+                                line(&self.target, &self.paper, (left, bottom - 0.5), (right, bottom - 0.5), 1.0);
+                                line(&self.target, &self.paper, (right - 0.5, top), (right - 0.5, bottom), 1.0);
+                                if *kind == 2 {
+                                    // The drop-down button at the right end, with a filled triangle.
+                                    let side = (bottom - top - 2.0).max(4.0);
+                                    let arrow = D2D_RECT_F { left: right - 1.0 - side, top: top + 1.0, right: right - 1.0, bottom: bottom - 1.0 };
+                                    self.paper.SetColor(&rgb(240, 240, 240));
+                                    self.target.FillRectangle(&arrow, &self.paper);
+                                    self.paper.SetColor(&rgb(160, 160, 160));
+                                    self.target.DrawRectangle(&arrow, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                    self.paper.SetColor(&rgb(0, 0, 0));
+                                    let cx = (arrow.left + arrow.right) / 2.0;
+                                    let half = side * 0.2;
+                                    let mut row = 0.0;
+                                    while row <= half {
+                                        let y = middle - half / 2.0 + row;
+                                        line(&self.target, &self.paper, (cx - half + row, y), (cx + half - row, y), 1.0);
+                                        row += 1.0;
+                                    }
+                                    text_right = arrow.left - 2.0;
+                                }
+                            }
+                        }
+                        if !label.is_empty() {
+                            // An empty combo or edit box shows its name in red.
+                            let placeholder = matches!(kind, 2 | 4) && *checked;
+                            self.paper.SetColor(&if placeholder { rgb(230, 30, 30) } else { rgb(0, 0, 0) });
+                            let wide: Vec<u16> = label.encode_utf16().collect();
+                            let area = D2D_RECT_F { left: text_left, top: middle - 8.0, right: text_right.max(text_left + 1.0), bottom: middle + 9.0 };
+                            self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                        }
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

@@ -2597,6 +2597,19 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_form_object(&self, document: &mut Document, at: TextPosition, kind: u8) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::InsertFormObject { at: engine_position(at), kind })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
+    fn form_marks(&self, document: &Document, page: u32) -> Vec<([f32; 4], u8, String, bool)> {
+        document.form_marks(page).into_iter().map(|mark| {
+            let b = mark.bounds;
+            ([b.x as f32, b.y as f32, b.width as f32, b.height as f32], mark.kind, mark.label, mark.checked)
+        }).collect()
+    }
+
     fn prepare_plain_rectangle_cut(&self, document: &Document, owner: BodyObjectAddress)
         -> Result<PlainRectangleFragment, DocumentError>
     {

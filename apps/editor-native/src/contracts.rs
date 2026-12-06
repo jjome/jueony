@@ -177,6 +177,11 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
+    fn form_marks(&self, _document: &Self::Document, _page: u32) -> Vec<([f32; 4], u8, String, bool)> {
+        Vec::new()
+    }
+
     fn body_field_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -757,6 +762,11 @@ pub(crate) trait DocumentEngine {
 
     /// Inserts an empty 누름틀 at a body caret, with `guide` as its prompt text.
     fn insert_input_field(&self, _document: &mut Self::Document, _at: TextPosition, _guide: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
+    fn insert_form_object(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

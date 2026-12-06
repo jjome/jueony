@@ -883,6 +883,11 @@ pub enum DocumentEdit<'a> {
         rows: u16,
         columns: u16,
     },
+    /// Insert an empty 누름틀 (click-here input field) with `guide` as its prompt text.
+    InsertInputField {
+        at: TextPosition,
+        guide: &'a str,
+    },
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },

@@ -407,6 +407,20 @@ mod tests {
     }
 
     #[test]
+    fn inserted_input_field_is_listed_and_takes_a_value() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.inner.core.insert_text_native(0, 0, 0, "Name: ").unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let at = crate::TextPosition { paragraph: anchor, byte: "Name: ".len() };
+        document.apply(crate::DocumentEdit::InsertInputField { at, guide: "여기에 입력" }).unwrap();
+        let field = document.body_fields().unwrap().pop().unwrap();
+        assert_eq!(field.range, TextRange { paragraph: anchor, bytes: at.byte..at.byte });
+        assert!(document.replace_body_field_value(field.address, "홍길동").unwrap());
+        assert_eq!(document.paragraph_text(anchor).unwrap(), "Name: 홍길동");
+        assert!(document.apply(crate::DocumentEdit::InsertInputField { at, guide: "줄\n바꿈" }).is_err());
+    }
+
+    #[test]
     fn body_input_field_value_preserves_identity_and_surrounding_text() {
         let mut fixture = new_document(NewDocument::default()).unwrap();
         let core = &mut fixture.inner.core;

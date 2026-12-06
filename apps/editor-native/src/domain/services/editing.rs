@@ -996,6 +996,16 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn insert_input_field(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, guide: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_input_field(document, at, guide))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_legacy_table_after(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         values: &[Vec<String>], width: crate::PageLength,

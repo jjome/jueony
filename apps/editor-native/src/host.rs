@@ -1144,6 +1144,13 @@ impl Host {
         self.editing.insert_table(doc, version, at, rows, columns)
     }
 
+    pub(crate) fn insert_input_field(
+        &mut self, version: DocumentVersion, at: TextPosition, guide: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_input_field(doc, version, at, guide)
+    }
+
     #[cfg(windows)]
     pub(crate) fn prepare_plain_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<crate::PlainRectangleFragment, DocumentError>

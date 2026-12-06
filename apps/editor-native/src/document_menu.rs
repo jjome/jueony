@@ -472,6 +472,8 @@ pub(crate) enum MenuCommand {
     CharacterShapeDialog = 2400,
     /// Hangul's 문단 모양 dialog (Alt+T).
     ParagraphShapeDialog = 2401,
+    /// Hangul's 누름틀 넣기: an empty input field at the caret.
+    InsertInputField = 2402,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -719,6 +721,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ViewCellFootnote, w!("표 셀 각주 보기")),
         (MenuCommand::NextCellFootnote, w!("표 셀 다음 각주 보기\tCtrl+G,N")),
         (MenuCommand::ViewTextBoxFootnote, w!("글상자 각주 보기")),
+        (MenuCommand::InsertInputField, w!("누름틀 넣기")),
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),

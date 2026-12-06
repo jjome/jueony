@@ -288,6 +288,7 @@ impl EngineDocument {
             DocumentEdit::SplitParagraph { at } => self.split_paragraph(at),
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
+            DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
@@ -709,6 +710,29 @@ impl EngineDocument {
             changed: true,
             affected_from: first,
             insertion_end,
+        })
+    }
+
+    fn insert_input_field(&mut self, at: TextPosition, guide: &str) -> Result<AppliedEdit, EditDocumentError> {
+        if guide.chars().any(char::is_control) || guide.chars().count() > 256 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = at.paragraph;
+        let text = editable_paragraph(&self.core, target)?.text.as_str();
+        let start = text
+            .get(..at.byte)
+            .ok_or(EditDocumentError::InvalidRange)?
+            .chars()
+            .count();
+        self.atomic_edit(|core| {
+            core.insert_click_here_field_at(target.section, target.paragraph, start, guide, "", "", true)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            Ok(())
+        })?;
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: target,
+            insertion_end: None,
         })
     }
 

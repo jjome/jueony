@@ -233,7 +233,7 @@ const INSERT: &[Item] = &[
     l(Icon::Ole, "OLE\n개체", Missing),
     Item::Sep,
     la(Icon::FormObject, "양식\n개체", Cmd(M::FillBodyFormFields)),
-    l(Icon::Field, "누름틀", Cmd(M::EditBodyInputField)),
+    la(Icon::Field, "누름틀", Split(M::InsertInputField, &[M::InsertInputField, M::EditBodyInputField])),
     Item::Sep,
     l(Icon::Footnote, "각주", Menu(FOOTNOTE)),
     l(Icon::Endnote, "미주", Menu(ENDNOTE)),

@@ -1268,6 +1268,13 @@ impl Jueony {
         self.host.insert_table(version, at, rows, columns)
     }
 
+    /// Inserts an empty 누름틀 at a body caret; `guide` is the text shown until it is filled.
+    pub fn insert_input_field(
+        &mut self, version: DocumentVersion, at: TextPosition, guide: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_input_field(version, at, guide)
+    }
+
     pub fn convert_tabular_text(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {

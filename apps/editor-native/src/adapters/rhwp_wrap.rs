@@ -2581,6 +2581,12 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_input_field(&self, document: &mut Document, at: TextPosition, guide: &str) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::InsertInputField { at: engine_position(at), guide })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
     fn prepare_plain_rectangle_cut(&self, document: &Document, owner: BodyObjectAddress)
         -> Result<PlainRectangleFragment, DocumentError>
     {

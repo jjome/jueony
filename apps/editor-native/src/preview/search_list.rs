@@ -33,6 +33,15 @@ impl Preview {
 }
 
 impl Preview {
+    /// 누름틀 넣기: an empty input field at the body caret, shown with `guide` until filled.
+    pub(crate) fn insert_input_field(&mut self, guide: &str) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.insert_input_field(version, at, guide)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        Ok(())
+    }
+
     /// Where each body paragraph ends on the shown page (x, y, height in page DIPs), for
     /// 보기 > 문단 부호. Stops after a few thousand paragraphs so paint stays quick.
     pub(crate) fn paragraph_end_marks(&self) -> Vec<[f32; 3]> {

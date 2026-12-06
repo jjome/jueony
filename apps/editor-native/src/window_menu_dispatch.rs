@@ -274,6 +274,7 @@ impl WindowState {
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::CharacterShapeDialog => self.open_character_shape(hwnd),
             MenuCommand::ParagraphShapeDialog => self.open_paragraph_shape(hwnd),
+            MenuCommand::InsertInputField => self.insert_body_input_field(hwnd),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),

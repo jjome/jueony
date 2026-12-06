@@ -1,6 +1,24 @@
 use super::*;
 
 impl WindowState {
+    /// Hangul's 누름틀 넣기: an empty field with a prompt at the caret, ready to fill in.
+    pub(super) fn insert_body_input_field(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let result = self.preview.borrow_mut().insert_input_field("여기에 내용을 입력하세요.");
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "누름틀을 넣었습니다.");
+                self.refresh_file_view(hwnd);
+                // The caret sits in the new field, so its value can be typed straight away.
+                self.edit_body_input_field(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 누름틀을 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
     pub(super) fn edit_body_input_field(&self, hwnd: HWND) {
         let cell = self.preview.borrow().cell_input_field_view()
             .map(|(focus, value)| (focus, value.to_owned()));

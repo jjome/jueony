@@ -95,6 +95,60 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 인용 > 참고 문헌 추가하기: saves a new source and cites it at the caret.
+    pub(super) fn add_citation(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let mut sources = crate::citations::load();
+        self.file_prompt.set(true);
+        let added = crate::citations_dialog::add_source(hwnd, sources.clone());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(source) = added else { return };
+        sources.push(source.clone());
+        if !crate::citations::save(&sources) {
+            self.set_notice(hwnd, "참고 문헌을 저장하지 못했습니다.");
+        }
+        self.put_body_text(hwnd, &crate::citations::citation(&source, sources.len(), crate::citations::style()));
+    }
+
+    /// Hangul's 인용 > 참고 문헌 관리: cite a saved source at the caret, or remove sources.
+    pub(super) fn manage_citations(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::citations_dialog::manage_sources(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(source) = chosen else { return };
+        let number = crate::citations::load().iter().position(|other| other.tag == source.tag).map_or(1, |index| index + 1);
+        self.put_body_text(hwnd, &crate::citations::citation(&source, number, crate::citations::style()));
+    }
+
+    /// 참고 문헌 목록: every saved source as a line in the current style, at the caret.
+    pub(super) fn insert_bibliography(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let sources = crate::citations::load();
+        if sources.is_empty() {
+            return self.set_notice(hwnd, "참고 문헌이 없습니다. 인용 > 참고 문헌 추가하기로 먼저 등록하세요.");
+        }
+        let style = crate::citations::style();
+        let lines: Vec<String> = sources.iter().enumerate().map(|(index, source)| crate::citations::entry(source, index + 1, style)).collect();
+        let result = self.preview.borrow_mut().insert_lines(&lines);
+        match result {
+            Ok(count) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("참고 문헌 {count}개로 목록을 넣었습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 목록을 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
     /// Hangul's 상호 참조: puts a reference to a heading or bookmark at the caret as text.
     pub(super) fn insert_cross_reference(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

@@ -564,6 +564,13 @@ impl WindowState {
             Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
             Action::QuickCorrectList => self.chrome_quick_correct_list(owner, hwnd, anchor),
             Action::ApplyStyle(name) => self.apply_named_body_style(owner, name),
+            Action::CitationStyleList => {
+                let items: Vec<String> = crate::citations::STYLES.iter().map(|name| (*name).to_owned()).collect();
+                if let Some(style) = self.chrome_choice(hwnd, anchor, &items, Some(crate::citations::style())) {
+                    crate::citations::set_style(style);
+                    self.set_notice(owner, &format!("참고 문헌 스타일을 {}(으)로 바꿨습니다.", crate::citations::STYLES[style]));
+                }
+            }
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.

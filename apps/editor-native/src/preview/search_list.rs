@@ -176,6 +176,32 @@ impl Preview {
         Ok(entries.len())
     }
 
+    /// Puts `lines` at the caret as paragraphs of their own (참고 문헌 목록).
+    pub(crate) fn insert_lines(&mut self, lines: &[String]) -> Result<usize, DocumentError> {
+        if lines.is_empty() {
+            return Ok(0);
+        }
+        let (mut version, mut at) = self.body_insertion()?;
+        if at.byte > 0 {
+            let receipt = self.editor.split_paragraph(version, at)?;
+            version = receipt.version;
+            at = receipt.caret;
+        }
+        for (index, line) in lines.iter().enumerate() {
+            version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, replacement: line })?;
+            at.byte += line.len();
+            let more_after = self.editor.paragraph(version, at.paragraph).is_ok_and(|text| text.len() > at.byte);
+            if index + 1 < lines.len() || more_after {
+                let receipt = self.editor.split_paragraph(version, at)?;
+                version = receipt.version;
+                at = receipt.caret;
+            }
+        }
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(lines.len())
+    }
+
     /// 개인 정보 바꾸기: every match of the chosen kinds (and `other` text) in the body, in order.
     pub(crate) fn privacy_ranges(&self, kinds: &[crate::privacy::Kind], other: Option<&str>) -> Vec<TextRange> {
         let mut found = Vec::new();

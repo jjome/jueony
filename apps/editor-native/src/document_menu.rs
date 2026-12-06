@@ -533,6 +533,10 @@ pub(crate) enum MenuCommand {
     HideContents = 2444,
     /// Hangul's 상호 참조.
     InsertCrossReference = 2445,
+    /// Hangul's 인용 menu and 참고 문헌 목록.
+    CitationAdd = 2446,
+    CitationManage = 2447,
+    CitationBibliography = 2448,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -837,6 +841,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MarkContentsTitle, w!("제목 차례 표시(&C)	Ctrl+K,T")),
         (MenuCommand::HideContents, w!("차례 숨기기(&H)	Ctrl+K,S")),
         (MenuCommand::InsertCrossReference, w!("상호 참조...")),
+        (MenuCommand::CitationAdd, w!("참고 문헌 추가하기(&A)...")),
+        (MenuCommand::CitationManage, w!("참고 문헌 관리(&M)...")),
+        (MenuCommand::CitationBibliography, w!("참고 문헌 목록 넣기")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

@@ -58,6 +58,8 @@ pub(crate) enum Action {
     QuickCorrectList,
     /// 서식 > the style gallery: apply this style to the caret paragraph.
     ApplyStyle(&'static str),
+    /// 도구 > 참고 문헌 스타일.
+    CitationStyleList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -367,13 +369,13 @@ const REVIEW: &[Item] = &[
     la(Icon::MemoMenu, "메모", Menu(MEMO)),
 ];
 
-const TOOLS_CITE: &[Small] = &[s(Icon::Citation, "", Missing), s(Icon::Citation, "", Missing), s(Icon::Citation, "", Missing)];
+const TOOLS_CITE: &[Small] = &[s(Icon::Citation, "", Cmd(M::CitationBibliography)), s(Icon::Citation, "", Act::Do(Action::CitationStyleList)), s(Icon::Citation, "", Off)];
 
 const TOOLS: &[Item] = &[
     la(Icon::Index, "색인", Missing),
     la(Icon::Contents, "제목\n차례", Menu(&[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents])),
     Item::Sep,
-    la(Icon::Citation, "인용", Cmd(M::ModelCitationRewrite)),
+    la(Icon::Citation, "인용", Menu(&[M::CitationAdd, M::CitationManage])),
     Item::Stack(TOOLS_CITE),
     Item::Sep,
     l(Icon::BlockCalc, "블록\n계산", Cmd(M::CalculateTableCell)),

@@ -41,6 +41,8 @@ mod hanja_dialog;
 mod romanize;
 mod phrases;
 mod phrases_dialog;
+mod privacy;
+mod privacy_dialog;
 #[cfg(windows)]
 mod chart_image;
 #[cfg(windows)]

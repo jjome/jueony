@@ -71,6 +71,55 @@ impl Preview {
         Some((TextRange { paragraph, bytes }, syllable))
     }
 
+    /// 개인 정보 바꾸기: every match of the chosen kinds (and `other` text) in the body, in order.
+    pub(crate) fn privacy_ranges(&self, kinds: &[crate::privacy::Kind], other: Option<&str>) -> Vec<TextRange> {
+        let mut found = Vec::new();
+        for section in 0.. {
+            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
+                break;
+            }
+            for index in 0.. {
+                let paragraph = Paragraph { section, index };
+                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
+                found.extend(crate::privacy::find(text, kinds, other).into_iter().map(|bytes| TextRange { paragraph, bytes }));
+            }
+        }
+        found
+    }
+
+    /// Selects a found range, as 찾기 does, and returns its bounds for scrolling.
+    pub(crate) fn select_found_range(&mut self, range: &TextRange) -> Option<[BodyCaretRect; 2]> {
+        self.select_search_range(range, true).ok()
+    }
+
+    /// The range after the caret that comes first among `found`, wrapping to the start.
+    pub(crate) fn next_found(&self, found: &[TextRange]) -> Option<TextRange> {
+        let caret = (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte);
+        let key = |range: &TextRange| (range.paragraph.section, range.paragraph.index, range.bytes.start);
+        found.iter().find(|range| key(range) >= caret).or_else(|| found.first()).cloned()
+    }
+
+    /// Masks each range with `mask` as one undoable edit; returns how many were masked.
+    pub(crate) fn mask_ranges(&mut self, ranges: &[TextRange], mask: char) -> Result<usize, DocumentError> {
+        if ranges.is_empty() {
+            return Ok(0);
+        }
+        let version = self.text_snapshot()?.version;
+        let replacements: Vec<String> = ranges.iter().map(|range| {
+            let text = self.editor.paragraph(version, range.paragraph).ok().and_then(|text| text.get(range.bytes.clone())).unwrap_or("");
+            crate::privacy::masked(text, mask)
+        }).collect();
+        let requests: Vec<ReplaceText<'_>> = ranges.iter().zip(&replacements)
+            .map(|(range, replacement)| ReplaceText { version, range: range.clone(), replacement })
+            .collect();
+        let updated = self.editor.replace_text_batch(version, requests)?;
+        self.cancel_pending_input();
+        // Masks can be shorter than the text they cover, so the caret goes to the first one.
+        let caret = TextPosition { paragraph: ranges[0].paragraph, byte: ranges[0].bytes.start };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(ranges.len())
+    }
+
     /// The body caret and the paragraph text before it, when nothing is selected.
     pub(crate) fn text_before_caret(&self) -> Option<(TextPosition, String)> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes().ok()?.is_some_and(|bytes| !bytes.is_empty()) {

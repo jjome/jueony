@@ -1,0 +1,164 @@
+//! 개인 정보 바꾸기: finds personal details in text (phone numbers, card numbers, e-mail and IP
+//! addresses, account numbers, birth dates, resident and foreigner registration numbers, and
+//! any other text the user names) and masks them.
+
+use std::ops::Range;
+
+/// The kinds in Hangul's dialog order (left column, then right).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Phone,
+    Email,
+    Ip,
+    Birth,
+    Resident,
+    Foreigner,
+    Card,
+    Account,
+}
+
+pub(crate) const KINDS: [Kind; 8] =
+    [Kind::Phone, Kind::Email, Kind::Ip, Kind::Birth, Kind::Resident, Kind::Foreigner, Kind::Card, Kind::Account];
+
+/// Characters that make up one candidate token.
+fn token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '@' | '_' | '+')
+}
+
+fn digit_groups(token: &str, separator: char) -> Option<Vec<&str>> {
+    let groups: Vec<&str> = token.split(separator).collect();
+    groups.iter().all(|group| !group.is_empty() && group.bytes().all(|byte| byte.is_ascii_digit())).then_some(groups)
+}
+
+fn lengths(groups: &[&str]) -> Vec<usize> {
+    groups.iter().map(|group| group.len()).collect()
+}
+
+fn is_phone(token: &str) -> bool {
+    if let Some(groups) = digit_groups(token, '-') {
+        if groups.len() == 3 && groups[0].starts_with('0') {
+            let l = lengths(&groups);
+            return (2..=3).contains(&l[0]) && (3..=4).contains(&l[1]) && l[2] == 4;
+        }
+        if groups.len() == 1 {
+            // A mobile number written without dashes: 01012345678.
+            return token.starts_with("01") && (10..=11).contains(&token.len());
+        }
+    }
+    false
+}
+
+fn is_email(token: &str) -> bool {
+    let Some((user, domain)) = token.split_once('@') else { return false };
+    !user.is_empty() && !domain.contains('@') && domain.split('.').count() >= 2 && domain.split('.').all(|part| !part.is_empty())
+}
+
+fn is_ip(token: &str) -> bool {
+    digit_groups(token, '.').is_some_and(|groups| {
+        groups.len() == 4 && groups.iter().all(|group| group.len() <= 3 && group.parse::<u16>().is_ok_and(|value| value <= 255))
+    })
+}
+
+fn is_birth(token: &str) -> bool {
+    ['-', '.', '/'].iter().any(|&separator| {
+        digit_groups(token, separator).is_some_and(|groups| {
+            groups.len() == 3 && groups[0].len() == 4
+                && groups[0].parse::<u16>().is_ok_and(|year| (1900..=2099).contains(&year))
+                && groups[1].len() <= 2 && groups[1].parse::<u8>().is_ok_and(|month| (1..=12).contains(&month))
+                && groups[2].len() <= 2 && groups[2].parse::<u8>().is_ok_and(|day| (1..=31).contains(&day))
+        })
+    })
+}
+
+/// 주민등록번호 (back half starting 1–4) or 외국인등록번호 (5–8): six digits, a dash, seven.
+fn registration(token: &str) -> Option<bool> {
+    let groups = digit_groups(token, '-')?;
+    (lengths(&groups) == [6, 7]).then(|| matches!(groups[1].as_bytes()[0], b'5'..=b'8'))
+}
+
+fn is_card(token: &str) -> bool {
+    digit_groups(token, '-').is_some_and(|groups| lengths(&groups) == [4, 4, 4, 4])
+        || (token.len() == 16 && token.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn is_account(token: &str) -> bool {
+    digit_groups(token, '-').is_some_and(|groups| {
+        let digits: usize = groups.iter().map(|group| group.len()).sum();
+        groups.len() >= 3 && (10..=16).contains(&digits)
+    })
+}
+
+fn matches(kind: Kind, token: &str) -> bool {
+    match kind {
+        Kind::Phone => is_phone(token),
+        Kind::Email => is_email(token),
+        Kind::Ip => is_ip(token),
+        Kind::Birth => is_birth(token),
+        Kind::Resident => registration(token) == Some(false),
+        Kind::Foreigner => registration(token) == Some(true),
+        Kind::Card => is_card(token),
+        Kind::Account => is_account(token),
+    }
+}
+
+/// Byte ranges of the chosen kinds in `text`, and of each occurrence of `other` when given, in
+/// order and without overlaps.
+pub(crate) fn find(text: &str, kinds: &[Kind], other: Option<&str>) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut start = None;
+    for (at, ch) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (token_char(ch), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                // A sentence's closing full stop is not part of the token.
+                let token = text[from..at].trim_end_matches('.');
+                // More specific kinds first, so a resident number is not taken for an account.
+                let order = [Kind::Resident, Kind::Foreigner, Kind::Card, Kind::Phone, Kind::Email, Kind::Ip, Kind::Birth, Kind::Account];
+                if order.iter().filter(|kind| kinds.contains(kind)).any(|kind| matches(*kind, token)) {
+                    found.push(from..from + token.len());
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(other) = other.filter(|other| !other.is_empty()) {
+        found.extend(text.match_indices(other).map(|(at, _)| at..at + other.len()));
+    }
+    found.sort_by_key(|range| range.start);
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    for range in found {
+        if kept.last().is_none_or(|last| range.start >= last.end) {
+            kept.push(range);
+        }
+    }
+    kept
+}
+
+/// `found` with its letters and digits replaced by `mask`; separators stay, as Hangul shows.
+pub(crate) fn masked(found: &str, mask: char) -> String {
+    found.chars().map(|ch| if ch.is_alphanumeric() { mask } else { ch }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KINDS, Kind, find, masked};
+
+    #[test]
+    fn each_kind_is_found_and_masked_without_touching_plain_numbers() {
+        let text = "전화 010-1234-5678, 02-123-4567, 메일 a.b@example.co.kr, IP 192.168.0.1, 생일 1990-05-17. \
+                    주민 900517-1234567 외국인 900517-5234567 카드 1234-5678-9012-3456 계좌 123-456789-01-234 수량 1234.";
+        let all = find(text, &KINDS, None);
+        let words: Vec<&str> = all.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(words, [
+            "010-1234-5678", "02-123-4567", "a.b@example.co.kr", "192.168.0.1", "1990-05-17",
+            "900517-1234567", "900517-5234567", "1234-5678-9012-3456", "123-456789-01-234",
+        ]);
+        let only_resident = find(text, &[Kind::Resident], None);
+        assert_eq!(only_resident.iter().map(|range| &text[range.clone()]).collect::<Vec<_>>(), ["900517-1234567"]);
+        let other = find("홍길동과 홍길동", &[], Some("홍길동"));
+        assert_eq!(other.len(), 2);
+        assert_eq!(masked("010-1234-5678", '*'), "***-****-****");
+        assert_eq!(masked("a.b@x.kr", 'X'), "X.X@X.XX");
+    }
+}

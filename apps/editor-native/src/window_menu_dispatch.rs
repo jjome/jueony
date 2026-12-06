@@ -302,6 +302,8 @@ impl WindowState {
             MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),
             MenuCommand::InputHelperPhrases => self.open_body_phrases(hwnd),
             MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),
+            MenuCommand::PrivacyReplaceNow => self.privacy_replace_now(hwnd),
+            MenuCommand::PrivacyFindReplace => self.open_privacy_replace(hwnd),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),
             MenuCommand::ToggleHanjaReading => {

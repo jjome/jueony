@@ -95,6 +95,74 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 개인 정보 바꾸기 > 찾아서 바꾸기: the dialog stays open and its buttons act here.
+    pub(super) fn open_privacy_replace(&self, hwnd: HWND) {
+        use crate::privacy_dialog::{Action, Request};
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let act = |request: &Request| -> String {
+            let found = self.preview.borrow().privacy_ranges(&request.kinds, request.other.as_deref());
+            if found.is_empty() {
+                return "찾는 개인 정보가 문서에 없습니다.".to_owned();
+            }
+            let message = match request.action {
+                Action::ReplaceAll => match self.preview.borrow_mut().mask_ranges(&found, request.mask) {
+                    Ok(count) => format!("{count}개를 바꿨습니다."),
+                    Err(_) => "바꿀 수 없는 위치가 있어 바꾸지 않았습니다.".to_owned(),
+                },
+                Action::Replace => {
+                    // The selected match is masked; otherwise the next one is found first.
+                    let selected = self.preview.borrow().selected_body_range().map(|(range, _)| range);
+                    match selected.filter(|range| found.contains(range)) {
+                        Some(range) => match self.preview.borrow_mut().mask_ranges(&[range], request.mask) {
+                            Ok(_) => "1개를 바꿨습니다. 다시 누르면 다음 것을 찾습니다.".to_owned(),
+                            Err(_) => "이 위치는 바꿀 수 없습니다.".to_owned(),
+                        },
+                        None => {
+                            let next = self.preview.borrow().next_found(&found);
+                            if let Some(next) = next {
+                                self.preview.borrow_mut().select_found_range(&next);
+                            }
+                            format!("{}개 가운데 하나를 찾았습니다. 바꾸기를 누르면 바뀝니다.", found.len())
+                        }
+                    }
+                }
+                Action::Find => {
+                    let next = self.preview.borrow().next_found(&found);
+                    if let Some(next) = next {
+                        self.preview.borrow_mut().select_found_range(&next);
+                    }
+                    format!("{}개 가운데 하나를 찾았습니다.", found.len())
+                }
+            };
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+            invalidate(hwnd);
+            message
+        };
+        self.file_prompt.set(true);
+        crate::privacy_dialog::run_privacy(hwnd, &act);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+    }
+
+    /// Hangul's 개인 정보 바꾸기 > 바로 바꾸기: masks the selection with asterisks.
+    pub(super) fn privacy_replace_now(&self, hwnd: HWND) {
+        let Some((range, _)) = self.preview.borrow().selected_body_range() else {
+            return self.set_notice(hwnd, "바꿀 개인 정보를 먼저 선택하세요.");
+        };
+        let result = self.preview.borrow_mut().mask_ranges(&[range], '*');
+        match result {
+            Ok(_) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "선택한 개인 정보를 *로 바꿨습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "선택한 글자는 바꿀 수 없습니다."),
+        }
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

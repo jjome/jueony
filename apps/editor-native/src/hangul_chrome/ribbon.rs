@@ -390,7 +390,7 @@ const TOOLS: &[Item] = &[
     l(Icon::UserSettings, "사용자\n설정", Cmd(M::CustomizeToolbars)),
     l(Icon::Preferences, "환경\n설정", Cmd(M::AutoRecoverySettings)),
     Item::Sep,
-    la(Icon::PrivacyChange, "개인 정보\n바꾸기", Missing),
+    la(Icon::PrivacyChange, "개인 정보\n바꾸기", Menu(&[M::PrivacyReplaceNow, M::PrivacyFindReplace])),
     l(Icon::Asset, "업무\n관리", Cmd(M::Workspaces)),
     la(Icon::Assistant, "AI\n도우미", Menu(ASSISTANT)),
 ];

@@ -15,6 +15,35 @@ impl WindowState {
         self.apply_png_path(hwnd, (version, at, setup), &path);
     }
 
+    /// 차트: asks for labelled values, draws a bar chart and inserts it as a picture.
+    pub(super) fn insert_chart(&self, hwnd: HWND) {
+        let insertion = self.preview.borrow().picture_insertion();
+        let Ok((version, at, setup)) = insertion else {
+            return self.set_notice(hwnd, "본문에 캐럿을 놓고 차트를 넣으세요.");
+        };
+        let input = crate::story_dialog::edit_single_line(
+            hwnd, "차트 만들기", "항목과 값을 쉼표로 구분해 입력하세요 (예: 1분기:120, 2분기:150, 3분기:90)", "1분기:120, 2분기:150, 3분기:90",
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let input = match input {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let Some(items) = crate::chart_image::parse_chart_data(&input) else {
+            return self.set_notice(hwnd, "항목:값 형식으로 12개까지 입력하세요. 값은 0 이상의 숫자여야 합니다.");
+        };
+        let Some(png) = crate::chart_image::render_bar_chart(&items) else {
+            return self.set_notice(hwnd, "차트 그림을 만들 수 없습니다.");
+        };
+        let path = std::env::temp_dir().join(format!("jueony-chart-{}.png", std::process::id()));
+        if std::fs::write(&path, &png).is_err() {
+            return self.set_notice(hwnd, "차트 그림을 임시 파일로 저장할 수 없습니다.");
+        }
+        self.apply_png_path(hwnd, (version, at, setup), &path);
+        let _ = std::fs::remove_file(&path);
+    }
+
     pub(super) fn insert_table(&self, hwnd: HWND) {
         let base = self.preview.borrow().body_insertion();
         let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };

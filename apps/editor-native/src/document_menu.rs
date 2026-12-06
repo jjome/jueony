@@ -483,6 +483,8 @@ pub(crate) enum MenuCommand {
     TranslateChinese = 2407,
     /// Hangul's 맞춤법 through the AI model.
     SpellingCheck = 2408,
+    /// Hangul's 차트: a bar chart from entered values, inserted as a picture.
+    InsertChart = 2409,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -750,6 +752,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TranslateJapanese, w!("일본어로 번역")),
         (MenuCommand::TranslateChinese, w!("중국어로 번역")),
         (MenuCommand::SpellingCheck, w!("맞춤법 검사")),
+        (MenuCommand::InsertChart, w!("차트 넣기")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

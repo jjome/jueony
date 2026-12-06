@@ -33,6 +33,8 @@ mod page_number_dialog;
 #[cfg(windows)]
 mod header_footer_dialog;
 #[cfg(windows)]
+mod chart_image;
+#[cfg(windows)]
 mod paragraph_shape_dialog;
 #[cfg(windows)]
 mod document_menu;

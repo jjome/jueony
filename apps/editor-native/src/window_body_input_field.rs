@@ -95,6 +95,31 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 제목 차례 > 차례 만들기: lists the outline paragraphs with their pages at the caret.
+    pub(super) fn make_body_contents(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let levels = crate::contents_dialog::choose_contents(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(levels) = levels else { return };
+        let entries = self.preview.borrow().contents_entries(levels);
+        if entries.is_empty() {
+            return self.set_notice(hwnd, "차례로 모을 개요 문단이 없습니다. 제목 문단에 개요 수준을 먼저 정하세요.");
+        }
+        let result = self.preview.borrow_mut().insert_contents(&entries);
+        match result {
+            Ok(count) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("제목 {count}개로 차례를 만들었습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 차례를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
     /// Hangul's 개인 정보 바꾸기 > 찾아서 바꾸기: the dialog stays open and its buttons act here.
     pub(super) fn open_privacy_replace(&self, hwnd: HWND) {
         use crate::privacy_dialog::{Action, Request};

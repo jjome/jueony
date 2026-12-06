@@ -304,6 +304,8 @@ impl WindowState {
             MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),
             MenuCommand::PrivacyReplaceNow => self.privacy_replace_now(hwnd),
             MenuCommand::PrivacyFindReplace => self.open_privacy_replace(hwnd),
+            MenuCommand::MakeContents => self.make_body_contents(hwnd),
+            MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),
             MenuCommand::ToggleHanjaReading => {

@@ -563,6 +563,7 @@ impl WindowState {
             Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
             Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
             Action::QuickCorrectList => self.chrome_quick_correct_list(owner, hwnd, anchor),
+            Action::ApplyStyle(name) => self.apply_named_body_style(owner, name),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.

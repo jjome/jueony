@@ -7657,7 +7657,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn insert_character(&mut self, character: char) -> bool {
-        if character.is_control() || self.has_read_only_direct_objects() {
+        // Tab types a tab in body text, as in Hangul; other control characters are not text.
+        if (character.is_control() && character != '\t') || self.has_read_only_direct_objects() {
             return false;
         }
         self.cancel_pending_input();

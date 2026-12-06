@@ -71,6 +71,77 @@ impl Preview {
         Some((TextRange { paragraph, bytes }, syllable))
     }
 
+    /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
+    pub(crate) fn contents_entries(&self, levels: u8) -> Vec<(u8, String, u32)> {
+        let mut entries = Vec::new();
+        for section in 0.. {
+            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
+                break;
+            }
+            for index in 0.. {
+                let paragraph = Paragraph { section, index };
+                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
+                let Some(level) = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level) else { continue };
+                let text = text.trim();
+                if level >= levels || text.is_empty() {
+                    continue;
+                }
+                let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
+                entries.push((level, text.to_owned(), page));
+            }
+        }
+        entries
+    }
+
+    /// 차례 만들기 (문자열로 넣기): one paragraph per entry at the caret, indented by level, with the
+    /// page number after a tab. Returns how many lines went in.
+    pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)]) -> Result<usize, DocumentError> {
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let (mut version, mut at) = self.body_insertion()?;
+        // Start on a line of its own.
+        if at.byte > 0 {
+            let receipt = self.editor.split_paragraph(version, at)?;
+            version = receipt.version;
+            at = receipt.caret;
+        }
+        // Page numbers sit at the body's right edge after a dotted leader, as in Hangul.
+        let right_tab = self.editor.section_page_setup(version, at.paragraph.section).ok().map(|setup| {
+            let paper = match setup.orientation {
+                jueony_editor_native::PageOrientation::Portrait => setup.paper_width.0,
+                _ => setup.paper_height.0,
+            };
+            let margins = setup.margins.left.0 + setup.margins.right.0 + setup.margins.gutter.0;
+            jueony_editor_native::ParagraphTabs {
+                stops: vec![jueony_editor_native::ParagraphTabStop { position: paper.saturating_sub(margins), alignment: 1, leader: 3 }],
+                auto_left: false,
+                auto_right: false,
+            }
+        });
+        for (index, (level, text, page)) in entries.iter().enumerate() {
+            // The tab stop goes on while the line is still free of tabs, which the engine
+            // requires; a line that cannot take it keeps the plain tab.
+            if let Some(tabs) = right_tab.clone() {
+                if let Ok(next) = self.editor.set_paragraph_tabs(version, at.paragraph, tabs) {
+                    version = next;
+                }
+            }
+            let line = format!("{}{text}\t{page}", "  ".repeat(usize::from(*level)));
+            version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, replacement: &line })?;
+            at.byte += line.len();
+            let more_after = self.editor.paragraph(version, at.paragraph).is_ok_and(|text| text.len() > at.byte);
+            if index + 1 < entries.len() || more_after {
+                let receipt = self.editor.split_paragraph(version, at)?;
+                version = receipt.version;
+                at = receipt.caret;
+            }
+        }
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(entries.len())
+    }
+
     /// 개인 정보 바꾸기: every match of the chosen kinds (and `other` text) in the body, in order.
     pub(crate) fn privacy_ranges(&self, kinds: &[crate::privacy::Kind], other: Option<&str>) -> Vec<TextRange> {
         let mut found = Vec::new();

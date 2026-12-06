@@ -1223,6 +1223,26 @@ impl WindowState {
         }
     }
 
+    /// A click on the 서식 tab's style gallery applies that style at once, as in Hangul.
+    pub(super) fn apply_named_body_style(&self, hwnd: HWND, name: &str) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let captured = self.preview.borrow().capture_body_style_application();
+        let Ok(captured) = captured else {
+            return self.set_notice(hwnd, "스타일을 바꿀 일반 본문 문단에 커서를 놓으세요.");
+        };
+        let Some(id) = captured.declarations.iter().find(|(_, declared)| declared == name).map(|(id, _)| *id) else {
+            return self.set_notice(hwnd, &format!("이 문서에는 '{name}' 스타일이 없습니다."));
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            if preview.apply_body_style_selection(captured, id).is_err() {
+                preview.show_notice("현재 선택 문단에 스타일을 적용할 수 없습니다.");
+            }
+        });
+    }
+
     pub(super) fn choose_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

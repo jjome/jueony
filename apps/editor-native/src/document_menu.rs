@@ -526,6 +526,11 @@ pub(crate) enum MenuCommand {
     /// Hangul's 개인 정보 바꾸기 menu.
     PrivacyReplaceNow = 2439,
     PrivacyFindReplace = 2440,
+    /// Hangul's 제목 차례 menu.
+    MakeContents = 2441,
+    RefreshContents = 2442,
+    MarkContentsTitle = 2443,
+    HideContents = 2444,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -825,6 +830,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ExpandPhrase, w!("상용구 넣기	Alt+I")),
         (MenuCommand::PrivacyReplaceNow, w!("바로 바꾸기(&A)")),
         (MenuCommand::PrivacyFindReplace, w!("찾아서 바꾸기(&S)...")),
+        (MenuCommand::MakeContents, w!("차례 만들기(&T)...")),
+        (MenuCommand::RefreshContents, w!("차례 새로 고침(&R)")),
+        (MenuCommand::MarkContentsTitle, w!("제목 차례 표시(&C)	Ctrl+K,T")),
+        (MenuCommand::HideContents, w!("차례 숨기기(&H)	Ctrl+K,S")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1139,6 +1148,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
+    for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {
+        command.set_available(menu, false);
+    }
     for command in [MenuCommand::InputHelperOverlap, MenuCommand::InputHelperLoanword, MenuCommand::InputHelperRomanRegister] {
         command.set_available(menu, false);
     }

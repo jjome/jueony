@@ -56,6 +56,8 @@ pub(crate) enum Action {
     ArrangeList,
     /// 도구 > 빠른 교정: the list and its switches.
     QuickCorrectList,
+    /// 서식 > the style gallery: apply this style to the caret paragraph.
+    ApplyStyle(&'static str),
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -369,7 +371,7 @@ const TOOLS_CITE: &[Small] = &[s(Icon::Citation, "", Missing), s(Icon::Citation,
 
 const TOOLS: &[Item] = &[
     la(Icon::Index, "색인", Missing),
-    la(Icon::Contents, "제목\n차례", Missing),
+    la(Icon::Contents, "제목\n차례", Menu(&[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents])),
     Item::Sep,
     la(Icon::Citation, "인용", Cmd(M::ModelCitationRewrite)),
     Item::Stack(TOOLS_CITE),
@@ -746,7 +748,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                     icons::draw(canvas, if index == 0 { Icon::Style } else { Icon::StyleMark }, cell.left + 8.0, cell.top + 9.0, 16.0, true);
                     let font = if index % 2 == 0 && index < 2 { Font::Glyph } else { Font::Label };
                     canvas.text(name, Rect::new(cell.left + 30.0, cell.top, cell.right, cell.bottom), font, Align::Left, TEXT);
-                    push(hits, cell, Action::Command(MenuCommand::ParagraphStyle));
+                    push(hits, cell, Action::ApplyStyle(*name));
                 }
                 let scroll = Rect::new(rect.right - 16.0, rect.top, rect.right, rect.bottom);
                 canvas.vline(scroll.left, scroll.top, scroll.bottom, FIELD_EDGE);

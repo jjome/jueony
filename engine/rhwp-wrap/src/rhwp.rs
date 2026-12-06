@@ -645,7 +645,7 @@ impl EngineDocument {
         let original = match structurally_editable_paragraph(&self.core, first) {
             Err(EditDocumentError::UnsupportedContent) => typable_paragraph(&self.core, first, &(at.byte..at.byte))
                 .ok()
-                .filter(|paragraph| !paragraph.text.chars().any(char::is_control))
+                .filter(|paragraph| !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t'))
                 .ok_or(EditDocumentError::UnsupportedContent)?,
             other => other?,
         };
@@ -1065,6 +1065,7 @@ impl EngineDocument {
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
+        trim_tab_leaders(&mut page.text);
         if include_content {
             // Cell text boxes may lie under table cells, where the hit clip above stops.
             cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
@@ -1835,7 +1836,9 @@ fn replacement_source<'a>(
 ) -> Result<(&'a str, &'a str), EditDocumentError> {
     let before = original.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?;
     let selected = original.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?;
-    if replacement.chars().any(char::is_control) || selected.chars().any(char::is_control) {
+    // A tab is ordinary text in Hangul; the core stores it as its eight-unit tab character.
+    let refused = |ch: char| ch.is_control() && ch != '\t';
+    if replacement.chars().any(refused) || selected.chars().any(refused) {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok((before, selected))
@@ -1969,7 +1972,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
                 matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
-            }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(char::is_control);
+            }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
         other => other,
@@ -1990,7 +1993,7 @@ fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
 fn supports_plain_body_edit(paragraph: &Paragraph) -> bool {
     supports_body_text_edit(paragraph)
         && !has_unmapped_annotations(paragraph)
-        && !paragraph.text.chars().any(char::is_control)
+        && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
 }
 
 fn character_shapes_match(
@@ -2218,7 +2221,7 @@ fn collect_preview(
             let text = run.display_or_text();
             if !text.is_empty() {
                 let format = character_format_from_flags(run.style.bold, run.style.italic);
-                page.text.push(PageTextRun {
+                let base = PageTextRun {
                     text: text.to_owned(),
                     bounds: page_rect(node.bbox),
                     baseline_y: node.bbox.y + run.baseline,
@@ -2235,7 +2238,8 @@ fn collect_preview(
                     color: page_background::rgb(run.style.color),
                     // 형광펜: white or an unset shade is no highlight.
                     highlight: (run.style.shade_color >> 24 == 0 && run.style.shade_color & 0x00FF_FFFF != 0x00FF_FFFF).then(|| page_background::rgb(run.style.shade_color)),
-                });
+                };
+                page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
             }
         }
         RenderNodeType::Table(table) => {
@@ -2617,5 +2621,68 @@ fn protected_selected_page_projects_only_requested_body_in_both_formats() {
         assert!(password_protected_page(&protected, format, &password, 2).unwrap().is_none());
         assert!(password_protected_page(&protected, format, &password, u32::MAX).unwrap().is_none());
         assert!(password_protected_page(&protected, format, &[b'b'; 16], 2).is_err());
+    }
+}
+
+/// A run with tabs, drawn as the layout placed it: the text after each tab starts where that
+/// tab's leader ends, and a dotted, dashed or solid leader is drawn as a run of its own marks.
+/// The marks are the Unicode leader characters U+2024, U+2012 and U+2015, which typed text rarely uses.
+/// Without leader positions for every tab the run stays whole.
+fn split_at_tabs(run: PageTextRun, leaders: &[::rhwp::renderer::TabLeaderInfo]) -> Vec<PageTextRun> {
+    let pieces: Vec<&str> = run.text.split('\t').collect();
+    if pieces.len() < 2 || leaders.len() != pieces.len() - 1 {
+        return vec![run];
+    }
+    let origin = run.bounds.x;
+    let right = run.bounds.x + run.bounds.width;
+    let piece = |text: String, from: f64, to: f64| PageTextRun {
+        text,
+        bounds: Rect { x: from, width: (to - from).max(0.0), ..run.bounds },
+        ..run.clone()
+    };
+    let mut out = Vec::new();
+    let mut start = origin;
+    for (index, text) in pieces.iter().enumerate() {
+        let end = leaders.get(index).map_or(right, |leader| origin + leader.start_x);
+        if !text.is_empty() {
+            out.push(piece((*text).to_owned(), start, end));
+        }
+        if let Some(leader) = leaders.get(index) {
+            let (from, to) = (origin + leader.start_x, origin + leader.end_x);
+            // About one mark per third of an em, as Hangul's leaders look.
+            let mark = match leader.fill_type { 1 => '―', 2 => '‒', 3 => '․', _ => ' ' };
+            let count = ((to - from) / (run.font_size * 0.3).max(1.0)).floor() as usize;
+            if mark != ' ' && count > 1 {
+                out.push(PageTextRun { underline: BodyUnderline::Off, highlight: None, ..piece(mark.to_string().repeat(count - 1), from, to) });
+            }
+            start = to;
+        }
+    }
+    out
+}
+
+/// A leader stops where the next text on its line starts: a right or centred tab puts that
+/// text before the tab stop the leader was laid out to.
+fn trim_tab_leaders(runs: &mut [PageTextRun]) {
+    let is_leader = |run: &PageTextRun| {
+        run.text.chars().count() > 1 && run.text.chars().all(|ch| matches!(ch, '―' | '‒' | '․'))
+    };
+    for index in 0..runs.len() {
+        if !is_leader(&runs[index]) {
+            continue;
+        }
+        let leader = runs[index].bounds;
+        let next = runs.iter().enumerate()
+            .filter(|(other, run)| *other != index && !is_leader(run)
+                && (run.baseline_y - runs[index].baseline_y).abs() < 1.0 && run.bounds.x > leader.x)
+            .map(|(_, run)| run.bounds.x)
+            .fold(f64::INFINITY, f64::min);
+        if next < leader.x + leader.width {
+            let width = (next - leader.x - runs[index].font_size * 0.15).max(0.0);
+            let mark = runs[index].text.chars().next().unwrap_or('․');
+            let count = (width / (runs[index].font_size * 0.3).max(1.0)).floor() as usize;
+            runs[index].bounds.width = width;
+            runs[index].text = mark.to_string().repeat(count.max(1));
+        }
     }
 }

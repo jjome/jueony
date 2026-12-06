@@ -476,6 +476,11 @@ pub(crate) enum MenuCommand {
     InsertInputField = 2402,
     /// Hangul's 새 메모: a memo at the caret.
     InsertBodyMemo = 2403,
+    /// Hangul's 번역 into English, Korean, Japanese and Chinese through the AI model.
+    TranslateEnglish = 2404,
+    TranslateKorean = 2405,
+    TranslateJapanese = 2406,
+    TranslateChinese = 2407,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -738,6 +743,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::BackBodyBookmark, w!("책갈피 이동 기록 뒤로")),
         (MenuCommand::ForwardBodyBookmark, w!("책갈피 이동 기록 앞으로")),
         (MenuCommand::InsertBodyMemo, w!("새 메모")),
+        (MenuCommand::TranslateEnglish, w!("영어로 번역")),
+        (MenuCommand::TranslateKorean, w!("한국어로 번역")),
+        (MenuCommand::TranslateJapanese, w!("일본어로 번역")),
+        (MenuCommand::TranslateChinese, w!("중국어로 번역")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

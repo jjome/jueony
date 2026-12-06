@@ -370,7 +370,7 @@ const TOOLS: &[Item] = &[
     la(Icon::QuickCorrect, "빠른\n교정", Missing),
     l(Icon::Dictionary, "낱말\n사전", Missing),
     Item::Sep,
-    la(Icon::Translate, "번역", Missing),
+    la(Icon::Translate, "번역", Menu(&[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese])),
     Item::Sep,
     la(Icon::Presentation, "프레젠테이션", Cmd(M::PrintPreview)),
     Item::Sep,

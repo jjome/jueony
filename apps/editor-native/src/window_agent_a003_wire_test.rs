@@ -2,7 +2,7 @@ use super::*;
 use crate::{model_dialog::chat_model_win32_test::decline_network_review, selection::Direction};
 use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText, TextPosition};
 use serde_json::{Value, json};
-use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, MF_BYCOMMAND};
+use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND};
 
 #[test]
 fn native_openai_a003_variable_length_menu() {
@@ -89,7 +89,7 @@ fn native_openai_a003_variable_length_menu() {
                     snapshot.version
                 };
                 let command = MenuCommand::ModelRewrite;
-                let main_menu = unsafe { GetMenu(owner) };
+                let main_menu = unsafe { crate::document_menu::document_menu(owner) };
                 let menu_state = unsafe {
                     GetMenuState(main_menu, command as u32, MF_BYCOMMAND)
                 };

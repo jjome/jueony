@@ -606,6 +606,57 @@ fn draw_bitmap(dc: HDC, placement: RECT, raster: &PrintRasterPage) -> WinResult<
 
 fn control(window: HWND, id: u16) -> WinResult<HWND> { unsafe { GetDlgItem(Some(window), i32::from(id)) } }
 
+/// Hangul's 미리 보기 takes over the editor window: cover the owner, put the commands in a
+/// toolbar along the top with 닫기 at the right, and give the rest to the page.
+fn fill_owner(window: HWND) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetClientRect, GetWindow, GetWindowRect, SWP_NOZORDER, SetWindowPos};
+    let Ok(owner) = (unsafe { GetWindow(window, GW_OWNER) }) else { return };
+    let mut frame = RECT::default();
+    if unsafe { GetWindowRect(owner, &mut frame) }.is_err() {
+        return;
+    }
+    let _ = unsafe {
+        SetWindowPos(window, None, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, SWP_NOZORDER)
+    };
+    let mut client = RECT::default();
+    let _ = unsafe { GetClientRect(window, &mut client) };
+    let dpi = window_dpi(window) as i32;
+    let s = |value: i32| value * dpi / 96;
+    let (gap, height) = (s(6), s(28));
+    let mut ids: Vec<u16> = vec![PRINT_PREVIEW, PREVIOUS, NEXT, ONE_UP, TWO_UP, FOUR_UP];
+    ids.extend(STOCKS.iter().map(|(id, _)| *id));
+    ids.extend(MARGINS.iter().map(|(id, _, _)| *id));
+    ids.extend([SAVE_COPY, SAVED_COPY]);
+    let close_width = s(72);
+    let right_limit = client.right - gap * 2 - close_width;
+    let (mut x, mut y) = (gap, gap);
+    for id in ids {
+        let Ok(button) = control(window, id) else { continue };
+        let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(button) }.max(1);
+        let width = s(18) + length * s(12);
+        if x + width > right_limit && x > gap {
+            x = gap;
+            y += height + gap;
+        }
+        let _ = unsafe { SetWindowPos(button, None, x, y, width, height, SWP_NOZORDER) };
+        x += width + gap;
+    }
+    if let Ok(close) = control(window, CLOSE) {
+        let _ = unsafe { SetWindowPos(close, None, client.right - gap - close_width, gap, close_width, height, SWP_NOZORDER) };
+    }
+    let top = y + height + gap;
+    let label = s(24);
+    if let Ok(viewport) = control(window, VIEWPORT) {
+        let _ = unsafe {
+            SetWindowPos(viewport, None, 0, top, client.right, (client.bottom - top - label).max(0), SWP_NOZORDER)
+        };
+    }
+    if let Ok(page) = control(window, PAGE_LABEL) {
+        let _ = unsafe { SetWindowPos(page, None, gap * 2, client.bottom - label + s(4), client.right / 2, label - s(6), SWP_NOZORDER) };
+    }
+}
+
 fn close_dialog(window: HWND, result: isize) -> WinResult<()> {
     let _ = unsafe { KillTimer(Some(window), RENDER_TIMER) };
     unsafe { EndDialog(window, result) }
@@ -620,6 +671,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let command = word.0 as u16;
     let result = match message {
         WM_INITDIALOG => {
+            fill_owner(window);
             if unsafe { SetTimer(Some(window), RENDER_TIMER, 30, None) } == 0 {
                 Err(Error::from_thread().into())
             } else {

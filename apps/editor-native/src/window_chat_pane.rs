@@ -12,7 +12,7 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                CheckMenuItem, DestroyWindow, SetWindowTextW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetMenu, GetParent,
+                CheckMenuItem, DestroyWindow, SetWindowTextW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetParent,
                 GetWindowTextLengthW, IDC_SIZEWE, IsChild, IsWindowVisible, LoadCursorW, MA_NOACTIVATEANDEAT,
                 MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED,
                 SB_BOTTOM, SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetCursor, WM_CANCELMODE,
@@ -103,6 +103,10 @@ pub(super) struct ChatPane {
     drag_width_snapshot: RefCell<Option<ChatPaneWidthSnapshot>>,
     view: Cell<PaneView>,
     saved_view: RefCell<Option<ChatPaneViewSnapshot>>,
+    /// Reserves the Hangul-style vertical ruler and scroll bar beside the document.
+    pub(super) chrome_margins: Cell<bool>,
+    /// Hangul's 탐색 pane, docked right of the document while open.
+    pub(super) find_pane: RefCell<Option<super::window_find_pane::FindPane>>,
 }
 
 impl Default for ChatPane {
@@ -113,6 +117,8 @@ impl Default for ChatPane {
             width: Cell::new(DEFAULT_WIDTH),
             work_tree: RefCell::new(None), reference_pane: RefCell::new(None),
             drag: Cell::new(None), drag_width_snapshot: RefCell::default(), view: Cell::default(), saved_view: RefCell::default(),
+            chrome_margins: Cell::new(false),
+            find_pane: RefCell::new(None),
         }
     }
 }
@@ -339,7 +345,7 @@ impl WindowState {
             accessibility.set_document_left(layout.document.start);
         }
         let Some(button) = self.chat_pane.workspace_button.get() else { return };
-        let mut top = 0;
+        let mut top = self.chrome_band_px(owner);
         let history = self.chat_pane.history_button.get();
         for (control, height) in [(Some(button), 44), (history, 30)] {
             let Some(control) = control else { continue };
@@ -368,6 +374,8 @@ impl WindowState {
     }
 
     pub(super) fn layout_chat_pane(&self, owner: HWND) {
+        self.layout_chrome(owner);
+        self.layout_find_pane(owner);
         self.layout_workspace_pane(owner);
         self.resize_document_tabs(owner);
         let summary_height = client_size(owner).map_or(0, |size| {
@@ -382,9 +390,10 @@ impl WindowState {
             if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {
                 let left = size.width as i32 - width - handle;
                 let height = size.height as i32;
+                let band = self.chrome_band_px(owner);
                 for (window, x, y, control_width) in [
-                    (controls.splitter, left, 0, handle),
-                    (controls.transcript, left + handle, summary_height, width),
+                    (controls.splitter, left, band, handle),
+                    (controls.transcript, left + handle, band + summary_height, width),
                 ] {
                     unsafe {
                         let _ = SetWindowPos(window, None, x, y, control_width, height - y, SWP_NOACTIVATE | SWP_NOZORDER);
@@ -476,7 +485,7 @@ impl WindowState {
 
     fn update_focus_menu(&self, owner: HWND) {
         let checked = if self.chat_pane.view.get().focused { MF_CHECKED } else { MF_UNCHECKED };
-        unsafe { CheckMenuItem(GetMenu(owner), MenuCommand::DocumentFocusView as u32, (MF_BYCOMMAND | checked).0); }
+        unsafe { CheckMenuItem(crate::document_menu::document_menu(owner), MenuCommand::DocumentFocusView as u32, (MF_BYCOMMAND | checked).0); }
     }
 
     fn open_chat_pane(&self, owner: HWND) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -633,7 +642,17 @@ impl ChatPane {
 
     fn layout(&self, width: u32, dpi: u32) -> workspace_layout::WorkspaceLayout {
         let right = (self.controls.get().is_some() || self.history_summary.present()).then(|| self.width.get());
-        workspace_layout(width as i32, dpi, self.workspace_button.get().is_some(), right, self.view.get().focused)
+        let mut layout = workspace_layout(width as i32, dpi, self.workspace_button.get().is_some(), right, self.view.get().focused);
+        if self.find_pane.borrow().is_some() {
+            let reserved = scale(super::window_find_pane::PANE_DIP, dpi);
+            layout.document.end = (layout.document.end - reserved).max(layout.document.start);
+        }
+        if self.chrome_margins.get() {
+            let start = (layout.document.start + scale(crate::hangul_chrome::ruler_width() as i32, dpi)).min(layout.document.end);
+            let end = (layout.document.end - scale(crate::hangul_chrome::V_SCROLL as i32, dpi)).max(start);
+            layout.document = start..end;
+        }
+        layout
     }
 }
 impl Controls {
@@ -904,7 +923,7 @@ mod tests {
 
     fn focused_menu(owner: HWND) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::GetMenuState;
-        let state = unsafe { GetMenuState(GetMenu(owner), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
+        let state = unsafe { GetMenuState(crate::document_menu::document_menu(owner), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
         assert_ne!(state, u32::MAX);
         state & MF_CHECKED.0 != 0
     }

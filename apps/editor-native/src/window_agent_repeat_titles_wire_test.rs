@@ -55,8 +55,8 @@ fn exercise_titles(assign: bool) {
         let owner = window.hwnd;
         let state = &window.state;
         if assign {
-            use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, MF_BYCOMMAND};
-            let native = unsafe { GetMenu(owner) };
+            use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND};
+            let native = unsafe { crate::document_menu::document_menu(owner) };
             for (id, command) in [
                 (1693, MenuCommand::ModelAssignTitles), (1661, MenuCommand::ModelRepeatTitles),
                 (1642, MenuCommand::ModelCellWidth), (1812, MenuCommand::ModelRowHeight),

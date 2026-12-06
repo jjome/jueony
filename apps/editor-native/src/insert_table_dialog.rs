@@ -7,11 +7,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
@@ -96,9 +94,22 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         let state = unsafe { &*(parameter.0 as *const DialogState) };
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+        hd::place(window, owner, &LAYOUT);
+        hd::fill_combo(window, WIDTH_MODE, &["단에 맞춤", "임의 값"], 0);
+        hd::fill_combo(window, 0x7480, &["자동"], 0);
+        let _ = unsafe { SetDlgItemTextW(window, 0x7481, w!("22.6")) };
         if let Err(error) = initialize(window) {
             fail(window, state, error);
         }
+        return 1;
+    }
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    // CBN_SELCHANGE on the width mode.
+    if message == WM_COMMAND && word.0 as u16 == WIDTH_MODE && word.0 >> 16 == 1 {
+        width_mode_changed(window);
         return 1;
     }
     let command = (message == WM_COMMAND && word.0 >> 16 == 0).then_some(word.0 as u16);
@@ -118,7 +129,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND) -> WinResult<()> {
-    for (id, initial) in [(ROWS, w!("2")), (COLUMNS, w!("2")), (WIDTH, w!(""))] {
+    for (id, initial) in [(ROWS, w!("5")), (COLUMNS, w!("5")), (WIDTH, w!(""))] {
         let field = unsafe { GetDlgItem(Some(window), id.into())? };
         unsafe {
             SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_LENGTH)), None);
@@ -195,41 +206,57 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
+const WIDTH_MODE: u16 = 584;
+
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
+
+/// Hangul 2024's 표 만들기 dialog (client pixels at 100%).
+static LAYOUT: Layout = Layout { width: 438, height: 284, controls: &CONTROLS, decor: &[Decor::Frame([16, 10, 321, 262])] };
+
+static CONTROLS: [Control; 24] = [
+    c(ACCEPT, Kind::DefaultButton, [346, 11, 82, 28], "만들기(&D)"),
+    c(CANCEL, Kind::Button, [346, 46, 82, 28], "취소"),
+    off(0, Kind::Button, [346, 94, 82, 28], "표마당(&A)..."),
+    off(0, Kind::Button, [346, 129, 82, 28], "표속성(&P)..."),
+    c(0, Kind::Section, [32, 24, 290, 16], "줄/칸"),
+    c(0, Kind::Label, [44, 46, 44, 23], "줄 개수"),
+    field(ROWS, [89, 49, 64, 18], ""),
+    c(ROWS + SPIN, Kind::Spin, [160, 45, 15, 25], ""),
+    c(0, Kind::Label, [44, 77, 44, 23], "칸 개수"),
+    field(COLUMNS, [89, 80, 64, 18], ""),
+    c(COLUMNS + SPIN, Kind::Spin, [160, 76, 15, 25], ""),
+    c(0, Kind::Section, [32, 111, 290, 16], "크기 지정"),
+    c(0, Kind::Label, [44, 133, 24, 23], "너비"),
+    c(WIDTH_MODE, Kind::Combo, [69, 133, 141, 23], ""),
+    Control { enabled: false, ..field(WIDTH, [222, 136, 44, 18], "mm") },
+    Control { enabled: false, ..c(WIDTH + SPIN, Kind::Spin, [295, 132, 15, 25], "") },
+    c(0, Kind::Label, [44, 164, 24, 23], "높이"),
+    off(0x7480, Kind::Combo, [69, 164, 141, 23], ""),
+    Control { enabled: false, ..field(0x7481, [222, 167, 44, 18], "mm") },
+    off(0x7481 + SPIN, Kind::Spin, [295, 163, 15, 25], ""),
+    c(0, Kind::Section, [32, 199, 290, 16], "기타"),
+    off(0, Kind::Check, [44, 218, 200, 20], "글자처럼 취급"),
+    off(0, Kind::Check, [44, 242, 200, 20], "마우스 끌기로 만들기"),
+    c(STATUS, Kind::Status, [180, 218, 150, 44], ""),
+];
+
 fn native_template() -> Vec<u32> {
-    const STATIC: u16 = 0x0082;
-    const EDIT: u16 = 0x0081;
-    const BUTTON: u16 = 0x0080;
-    const LABEL: u16 = u16::MAX;
-    const TAB: u32 = WS_TABSTOP.0;
-    const NUMBER: u32 = TAB | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
-    let controls = [
-        (LABEL, STATIC, [12, 14, 45, 12], 0, "줄 수"),
-        (ROWS, EDIT, [58, 11, 54, 15], NUMBER, ""),
-        (LABEL, STATIC, [122, 14, 45, 12], 0, "칸 수"),
-        (COLUMNS, EDIT, [170, 11, 54, 15], NUMBER, ""),
-        (LABEL, STATIC, [12, 35, 62, 12], 0, "너비 (mm)"),
-        (WIDTH, EDIT, [76, 32, 54, 15], NUMBER, ""),
-        (LABEL, STATIC, [139, 35, 85, 12], 0, "비우면 기본 너비"),
-        (LABEL, STATIC, [12, 56, 212, 22], 0, "줄과 칸은 각각 1~256, 전체 칸은 4,096개까지 만들 수 있습니다."),
-        (STATUS, STATIC, [12, 81, 212, 24], 0, ""),
-        (ACCEPT, BUTTON, [88, 113, 64, 18], TAB | BS_DEFPUSHBUTTON as u32, "만들기"),
-        (CANCEL, BUTTON, [160, 113, 64, 18], TAB, "취소"),
-    ];
-    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 236, 142, 0, 0];
-    units.extend("표 만들기".encode_utf16().chain([0, 9]));
-    units.extend("Segoe UI".encode_utf16().chain([0]));
-    for (id, class, bounds, style, text) in controls {
-        if units.len() % 2 != 0 {
-            units.push(0);
+    hd::template("표 만들기", &LAYOUT)
+}
+
+/// 너비: 단에 맞춤 leaves the width to the editor's default; 임의 값 enables the millimetre field.
+fn width_mode_changed(window: HWND) {
+    let custom = hd::combo_selection(window, WIDTH_MODE) == Some(1);
+    for id in [WIDTH, WIDTH + SPIN] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), id.into()) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, custom) };
         }
-        let style = style | (WS_CHILD | WS_VISIBLE).0;
-        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
-        units.extend(bounds);
-        units.extend([id, 0xffff, class]);
-        units.extend(text.encode_utf16().chain([0, 0]));
     }
-    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+    if !custom {
+        let _ = unsafe { SetDlgItemTextW(window, WIDTH.into(), w!("")) };
+    } else if read_field(window, WIDTH).ok().flatten().is_none_or(|text| text.trim().is_empty()) {
+        let _ = unsafe { SetDlgItemTextW(window, WIDTH.into(), w!("148.0")) };
+    }
 }
 
 #[cfg(test)]

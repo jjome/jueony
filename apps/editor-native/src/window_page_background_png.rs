@@ -59,7 +59,7 @@ mod tests {
     use jueony_editor_native::{DocumentFormat, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SW_SHOWNOACTIVATE, SendMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetSubMenu, SW_SHOWNOACTIVATE, SendMessageW};
 
     #[test]
     fn native_first_page_png_background_approval_repaints_and_reopens() {
@@ -111,7 +111,7 @@ mod tests {
 
     fn exercise() {
         let window = Window::create().unwrap();
-        let file_menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 0) };
+        let file_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(window.hwnd), 0) };
         assert!((0..unsafe { GetMenuItemCount(Some(file_menu)) }).any(|index|
             (unsafe { GetMenuItemID(file_menu, index) }) == MenuCommand::SectionPngBackground as u32
         ));

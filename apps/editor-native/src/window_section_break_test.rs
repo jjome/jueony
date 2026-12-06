@@ -2,7 +2,7 @@ use super::*;
 use jueony_editor_native::{Paragraph, open};
 use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
+    GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
 };
 
 #[test]
@@ -17,7 +17,7 @@ fn exercise_section_break_menu() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
-    let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
     let ids = (0..unsafe { GetMenuItemCount(Some(menu)) })
         .map(|position| unsafe { GetMenuItemID(menu, position) })
         .collect::<Vec<_>>();

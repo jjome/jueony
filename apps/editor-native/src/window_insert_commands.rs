@@ -44,14 +44,15 @@ impl WindowState {
 
     pub(super) fn insert_symbol(&self, hwnd: HWND) {
         if self.tsf_is_composing() { return; }
-        let symbol = match choose_symbol(hwnd) {
-            Ok(Some(symbol)) => symbol,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
+        // Hangul's 문자표: 넣기 inserts everything collected in 입력 문자 (or the selected glyph).
+        let Some(text) = crate::symbol_table_dialog::choose_characters(hwnd) else { return };
         if self.tsf_is_composing() { return; }
         let mut preview = self.preview.borrow_mut();
-        if preview.insert_character(symbol) {
+        let mut inserted = false;
+        for symbol in text.chars() {
+            inserted |= preview.insert_character(symbol);
+        }
+        if inserted {
             self.sync_active_tsf(&mut preview);
             invalidate(hwnd);
         }

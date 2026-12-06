@@ -2,7 +2,7 @@ use super::*;
 use jueony_editor_native::{PageLength, open};
 use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
+    GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
 };
 
 #[test]
@@ -10,7 +10,10 @@ fn hidden_win32_equal_columns_menu_round_trips_both_formats() {
     #[cfg(feature = "native-isolated-desktop-tests")]
     on_test_desktop("SectionColumns", |_| exercise_equal_columns_menu());
     #[cfg(not(feature = "native-isolated-desktop-tests"))]
-    exercise_equal_columns_menu();
+    {
+        let _window_class = super::TEST_WINDOW_CLASS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        exercise_equal_columns_menu();
+    }
 }
 
 fn columns_fixture() -> rhwp_wrap::Document {
@@ -33,7 +36,7 @@ fn exercise_equal_columns_menu() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
-    let file_menu = unsafe { GetSubMenu(GetMenu(hwnd), 0) };
+    let file_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 0) };
     let ids = (0..unsafe { GetMenuItemCount(Some(file_menu)) })
         .map(|position| unsafe { GetMenuItemID(file_menu, position) })
         .collect::<Vec<_>>();
@@ -162,7 +165,7 @@ fn section_columns_dialog_discovers_current_values_and_validates_or_cancels() {
 fn exercise_columns_dialog() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
-    let menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 0) };
+    let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(window.hwnd), 0) };
     assert!((0..unsafe { GetMenuItemCount(Some(menu)) }).any(|position| {
         (unsafe { GetMenuItemID(menu, position) }) == MenuCommand::SectionColumnsDialog as u32
     }));

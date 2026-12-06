@@ -75,7 +75,7 @@ mod tests {
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GW_ENABLEDPOPUP, GetMenu, GetMenuItemID, GetMenuItemCount, GetSubMenu, GetWindow,
+        GW_ENABLEDPOPUP, GetMenuItemID, GetMenuItemCount, GetSubMenu, GetWindow,
         GetDlgItem, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, WM_COMMAND,
     };
 
@@ -96,7 +96,7 @@ mod tests {
     fn exercise() {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
-        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 0) };
+        let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 0) };
         let id = MenuCommand::AllSectionsPageSetup as u32;
         assert_eq!(id, 1549);
         assert!((0..unsafe { GetMenuItemCount(Some(menu)) }).any(|i| unsafe { GetMenuItemID(menu, i) } == id));

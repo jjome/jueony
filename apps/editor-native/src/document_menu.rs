@@ -4,10 +4,11 @@ use jueony_editor_native::TableDateStep;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenu, GetMenuItemCount, GetSubMenu, HMENU,
-        EnableMenuItem, MF_BYCOMMAND, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
+        AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, GetPropW, GetSubMenu, HMENU,
+        EnableMenuItem, MF_BYCOMMAND, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING, RemovePropW, SetPropW,
     },
 };
+use windows::Win32::Foundation::HANDLE;
 use windows::core::{PCWSTR, Result, w};
 
 #[repr(u16)]
@@ -467,6 +468,10 @@ pub(crate) enum MenuCommand {
     CurrentDocumentHistory = 1920,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
+    /// Hangul's 글자 모양 dialog (Alt+L).
+    CharacterShapeDialog = 2400,
+    /// Hangul's 문단 모양 dialog (Alt+T).
+    ParagraphShapeDialog = 2401,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -585,6 +590,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::BodySizeLarger, w!("글자 크게\tCtrl+] / Alt+Shift+E")),
         (MenuCommand::BodySizeSmaller, w!("글자 작게\tCtrl+[ / Alt+Shift+R")),
         (MenuCommand::NormalCharacterShape, w!("보통 모양\tAlt+Shift+C")),
+        (MenuCommand::CharacterShapeDialog, w!("글자 모양...\tAlt+L")),
+        (MenuCommand::ParagraphShapeDialog, w!("문단 모양...\tAlt+T")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphStyleRename, w!("문단 스타일 관리…")),
         (MenuCommand::DeleteUnusedParagraphStyle, w!("미사용 문단 스타일 삭제…")),
@@ -963,8 +970,55 @@ impl MenuCommand {
     }
 }
 
+/// The command title shown in the classic menu table, with any shortcut after the tab removed.
+pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS)
+        .find(|(candidate, _)| *candidate == command)
+        .and_then(|(_, title)| unsafe { title.to_string() }.ok())
+        .map(|title| title.split('\t').next().unwrap_or_default().to_owned())
+}
+
+/// The shortcut text after the tab of a classic menu title, if any.
+pub(crate) fn command_shortcut(command: MenuCommand) -> Option<String> {
+    MENUS.iter().flat_map(|(_, items)| items.iter())
+        .find(|(candidate, _)| *candidate == command)
+        .and_then(|(_, title)| unsafe { title.to_string() }.ok())
+        .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()))
+}
+
+/// The commands of one classic top-level menu, in menu order.
+pub(crate) fn menu_items(index: usize) -> &'static [(MenuCommand, PCWSTR)] {
+    MENUS.get(index).map_or(&[], |(_, items)| items)
+}
+
+/// The classic heading of one top-level menu without its mnemonic mark.
+pub(crate) fn menu_heading(index: usize) -> Option<String> {
+    let (heading, _) = MENUS.get(index)?;
+    let heading = unsafe { heading.to_string() }.ok()?;
+    Some(heading.split("(&").next().unwrap_or_default().to_owned())
+}
+
+pub(crate) const MENU_COUNT: usize = MENUS.len();
+
+const DOCUMENT_MENU_PROPERTY: PCWSTR = w!("JueonyDocumentMenu");
+
+/// The editor keeps its classic menu as command data behind the Hangul-style ribbon. The handle is
+/// stored on the window instead of being shown as a Win32 menu bar.
+pub(crate) fn document_menu(hwnd: HWND) -> HMENU {
+    HMENU(unsafe { GetPropW(hwnd, DOCUMENT_MENU_PROPERTY) }.0)
+}
+
+/// Destroys the stored classic menu during window teardown.
+pub(crate) fn release_document_menu(hwnd: HWND) {
+    if let Ok(handle) = unsafe { RemovePropW(hwnd, DOCUMENT_MENU_PROPERTY) } {
+        if !handle.0.is_null() {
+            let _ = unsafe { DestroyMenu(HMENU(handle.0)) };
+        }
+    }
+}
+
 pub(crate) fn edit_popup(hwnd: HWND, popup: WPARAM) -> Option<HMENU> {
-    let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    let menu = unsafe { GetSubMenu(document_menu(hwnd), 1) };
     (!menu.0.is_null() && menu.0.addr() == popup.0).then_some(menu)
 }
 
@@ -1089,8 +1143,8 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
 
 pub(crate) fn install_document_menu(hwnd: HWND) -> Result<HMENU> {
     let (menu, recent) = create_menu_bar()?;
-    // A successfully assigned menu is managed by its owner window.
-    unsafe { SetMenu(hwnd, Some(menu.0))? };
+    // The stored menu is released by release_document_menu when the window is destroyed.
+    unsafe { SetPropW(hwnd, DOCUMENT_MENU_PROPERTY, Some(HANDLE(menu.0.0)))? };
     std::mem::forget(menu);
     Ok(recent)
 }

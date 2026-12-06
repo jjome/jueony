@@ -1,0 +1,1160 @@
+//! Hangul 2024 style chrome around the document: ribbon band, rulers, scroll bar, document tab
+//! row and status bar. Each part is a child window painted by `hangul_chrome`; clicks become the
+//! same `WM_COMMAND` messages the classic menu sent, so commands and their checks are unchanged.
+
+use super::*;
+use crate::hangul_chrome::ribbon::{self, Action, BottomState, Hit, RulerPage, TopState, VRulerPage};
+use crate::hangul_chrome::{self, ChromePainter, Rect as ChromeRect};
+use windows::Win32::Graphics::Gdi::HBRUSH;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetDlgCtrlID, GetForegroundWindow, GetParent, GetSubMenu, HTCAPTION,
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IsZoomed, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS,
+    PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOMOVE,
+    SWP_NOSIZE, SendMessageW, GetSystemMetrics, TPM_LEFTALIGN, TPM_TOPALIGN, TrackPopupMenu, WM_NCHITTEST, WM_SYSCOMMAND,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+};
+use windows::core::PCWSTR;
+
+const CHROME_CLASS: PCWSTR = w!("JueonyHangulChrome");
+const FIRST_PART_ID: i32 = 0x5a01;
+const WM_MOUSELEAVE: u32 = 0x02a3;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Part {
+    Top,
+    HRuler,
+    VRuler,
+    VScroll,
+    Bottom,
+}
+
+const PARTS: [Part; 5] = [Part::Top, Part::HRuler, Part::VRuler, Part::VScroll, Part::Bottom];
+
+impl Part {
+    fn index(self) -> usize {
+        PARTS.iter().position(|part| *part == self).unwrap_or(0)
+    }
+
+    fn id(self) -> i32 {
+        FIRST_PART_ID + self.index() as i32
+    }
+
+    fn from_id(id: i32) -> Option<Self> {
+        PARTS.get(usize::try_from(id - FIRST_PART_ID).ok()?).copied()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Chrome {
+    painter: RefCell<Option<ChromePainter>>,
+    windows: Cell<Option<[HWND; 5]>>,
+    active_tab: Cell<usize>,
+    collapsed: Cell<bool>,
+    hits: RefCell<[Vec<Hit>; 5]>,
+    hot: Cell<Option<(usize, ChromeRect)>>,
+    /// While dragging the scroll thumb: the grab point inside the thumb as a track fraction.
+    thumb_drag: Cell<Option<f32>>,
+    page_count: Cell<Option<(DocumentVersion, u32)>>,
+    /// The menu row entry whose dropdown is open: usize::MAX for 파일, otherwise a tab index.
+    menu_open: Cell<Option<usize>>,
+    /// Rendered menu item icons, deleted with the chrome.
+    menu_icons: RefCell<Vec<(crate::hangul_chrome::icons::Icon, windows::Win32::Graphics::Gdi::HBITMAP)>>,
+}
+
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        for (_, bitmap) in self.menu_icons.get_mut().drain(..) {
+            let _ = unsafe { windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(bitmap.0)) };
+        }
+    }
+}
+
+fn register_class() -> bool {
+    static REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REGISTERED.get_or_init(|| unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return false };
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(chrome_proc),
+            hInstance: HINSTANCE(module.0),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: HBRUSH::default(),
+            lpszClassName: CHROME_CLASS,
+            ..Default::default()
+        };
+        RegisterClassW(&class) != 0
+    })
+}
+
+fn px(dip: f32, dpi: u32) -> i32 {
+    (dip * dpi.max(1) as f32 / 96.0).round() as i32
+}
+
+impl WindowState {
+    /// Creates the chrome child windows once the editor window exists.
+    pub(super) fn attach_chrome(&self, owner: HWND) {
+        if self.chrome.windows.get().is_some() || !register_class() {
+            return;
+        }
+        let instance = unsafe { GetModuleHandleW(None) }.ok().map(|module| HINSTANCE(module.0));
+        let mut handles = [HWND::default(); 5];
+        for part in PARTS {
+            let created = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(), CHROME_CLASS, None,
+                    WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 0, 0, Some(owner),
+                    Some(HMENU(std::ptr::without_provenance_mut(part.id() as usize))), instance, None,
+                )
+            };
+            match created {
+                Ok(handle) => handles[part.index()] = handle,
+                Err(_) => {
+                    for handle in handles.into_iter().filter(|handle| !handle.is_invalid()) {
+                        let _ = unsafe { DestroyWindow(handle) };
+                    }
+                    return;
+                }
+            }
+        }
+        if self.chrome.painter.borrow().is_none() {
+            self.chrome.painter.replace(ChromePainter::new().ok());
+        }
+        self.chrome.windows.set(Some(handles));
+        self.chat_pane.chrome_margins.set(true);
+        // DWM keeps drawing the thin window border and shadow around the extended client area.
+        #[repr(C)]
+        struct Margins { left: i32, right: i32, top: i32, bottom: i32 }
+        windows::core::link!("dwmapi.dll" "system" fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: *const Margins) -> windows::core::HRESULT);
+        let margins = Margins { left: 0, right: 0, top: 1, bottom: 0 };
+        let _ = unsafe { DwmExtendFrameIntoClientArea(owner, &margins) };
+        // Recompute the frame now that the drawn title row replaces the caption.
+        let _ = unsafe {
+            SetWindowPos(owner, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        };
+        self.layout_chat_pane(owner);
+    }
+
+    pub(super) fn chrome_attached(&self) -> bool {
+        self.chrome.windows.get().is_some()
+    }
+
+    /// Makes the whole window the client area, as Hangul does: the drawn title row replaces the
+    /// caption and the content reaches the window edges. A maximized window is inset by the
+    /// frame Windows places beyond the screen.
+    pub(super) fn chrome_nccalcsize(&self, owner: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        if wparam.0 == 0 || !self.chrome_attached() {
+            return None;
+        }
+        if unsafe { IsZoomed(owner) }.as_bool() {
+            let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+            let frame_x = unsafe { GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) };
+            let frame_y = unsafe { GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) };
+            let rect = &mut params.rgrc[0];
+            rect.left += frame_x;
+            rect.right -= frame_x;
+            rect.top += frame_y;
+            rect.bottom -= frame_y;
+        }
+        Some(LRESULT(0))
+    }
+
+    /// Resize edges around the window, the drawn title row as caption, and client elsewhere.
+    pub(super) fn chrome_nchittest(&self, owner: HWND, lparam: LPARAM) -> Option<LRESULT> {
+        if !self.chrome_attached() {
+            return None;
+        }
+        let code = self.chrome_frame_hit(owner, lparam).unwrap_or(HTCLIENT);
+        Some(LRESULT(code as isize))
+    }
+
+    /// The frame hit code for a screen point, or None for the client area.
+    fn chrome_frame_hit(&self, owner: HWND, lparam: LPARAM) -> Option<u32> {
+        let mut point = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(owner, &mut point) };
+        let mut client = RECT::default();
+        let _ = unsafe { GetClientRect(owner, &mut client) };
+        let dpi = dpi(owner);
+        if !unsafe { IsZoomed(owner) }.as_bool() {
+            let edge = px(6.0, dpi);
+            let left = point.x < edge;
+            let right = point.x >= client.right - edge;
+            let top = point.y < edge;
+            let bottom = point.y >= client.bottom - edge;
+            let code = match (top, bottom, left, right) {
+                (true, _, true, _) => Some(HTTOPLEFT),
+                (true, _, _, true) => Some(HTTOPRIGHT),
+                (_, true, true, _) => Some(HTBOTTOMLEFT),
+                (_, true, _, true) => Some(HTBOTTOMRIGHT),
+                (true, ..) => Some(HTTOP),
+                (_, true, ..) => Some(HTBOTTOM),
+                (_, _, true, _) => Some(HTLEFT),
+                (_, _, _, true) => Some(HTRIGHT),
+                _ => None,
+            };
+            if code.is_some() {
+                return code;
+            }
+        }
+        (point.y < px(hangul_chrome::TITLE_ROW, dpi)).then_some(HTCAPTION)
+    }
+
+    /// Whether a point over a chrome child belongs to the window frame (resize edge or plain title
+    /// row), so the child lets the editor window handle it.
+    fn chrome_passes_to_frame(&self, owner: HWND, hwnd: HWND, part: Part, lparam: LPARAM) -> bool {
+        match self.chrome_frame_hit(owner, lparam) {
+            Some(code) if code != HTCAPTION => true,
+            Some(_) => part == Part::Top && self.chrome_title_background(owner, hwnd, lparam),
+            None => false,
+        }
+    }
+
+    /// Whether a point of the top chrome is plain title row the window should drag by.
+    fn chrome_title_background(&self, owner: HWND, hwnd: HWND, lparam: LPARAM) -> bool {
+        let mut point = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) };
+        let scale = 96.0 / dpi(owner).max(1) as f32;
+        let (x, y) = (point.x as f32 * scale, point.y as f32 * scale);
+        y < hangul_chrome::TITLE_ROW && self.chrome_hit(Part::Top, x, y).is_none()
+    }
+
+    /// The native tab strip reserves the top only when the Hangul-style chrome is absent.
+    pub(super) fn publish_strip_height(&self, height: u32) {
+        if !self.chrome_attached() {
+            self.tab_height.set(height);
+        }
+    }
+
+    /// Height in pixels of the ribbon band above the ruler.
+    pub(super) fn chrome_band_px(&self, owner: HWND) -> i32 {
+        if self.chrome.windows.get().is_none() {
+            return 0;
+        }
+        px(ribbon::band_height(self.chrome.collapsed.get(), true), dpi(owner))
+    }
+
+    /// Height in pixels of everything above the document: band and horizontal ruler.
+    pub(super) fn chrome_top_px(&self, owner: HWND) -> u32 {
+        if self.chrome.windows.get().is_none() {
+            return 0;
+        }
+        (self.chrome_band_px(owner) + px(hangul_chrome::ruler_height(), dpi(owner))).max(0) as u32
+    }
+
+    /// Places the chrome windows around the document area and publishes the top offset.
+    pub(super) fn layout_chrome(&self, owner: HWND) {
+        let Some(handles) = self.chrome.windows.get() else { return };
+        let Some(size) = client_size(owner) else { return };
+        let dpi = dpi(owner);
+        let width = size.width as i32;
+        let height = size.height as i32;
+        let band = self.chrome_band_px(owner);
+        let top = self.chrome_top_px(owner) as i32;
+        let bottom = px(hangul_chrome::bottom_height(), dpi);
+        let left = self.document_client_left(owner);
+        let document_width = self.document_client_size(owner).map_or(0, |size| size.width as i32);
+        let ruler = px(hangul_chrome::ruler_width(), dpi);
+        let scroll = px(hangul_chrome::V_SCROLL, dpi);
+        let area_left = left - ruler;
+        let area_right = left + document_width + scroll;
+        let places = [
+            (0, 0, width, band),
+            (area_left, band, area_right - area_left - scroll, top - band),
+            (area_left, top, ruler, (height - bottom - top).max(0)),
+            (left + document_width, band, scroll, (height - bottom - band).max(0)),
+            (area_left, height - bottom, area_right - area_left, bottom),
+        ];
+        for (handle, (x, y, w, h)) in handles.into_iter().zip(places) {
+            let _ = unsafe { SetWindowPos(handle, None, x, y, w.max(0), h.max(0), SWP_NOACTIVATE | SWP_NOZORDER) };
+            let _ = unsafe { InvalidateRect(Some(handle), None, false) };
+        }
+        self.tab_height.set(top as u32);
+    }
+
+    /// Repaints the parts that follow the document view (rulers, scroll bar and status bar).
+    pub(super) fn refresh_chrome(&self) {
+        let Some(handles) = self.chrome.windows.get() else { return };
+        for part in [Part::Top, Part::HRuler, Part::VRuler, Part::VScroll, Part::Bottom] {
+            let _ = unsafe { InvalidateRect(Some(handles[part.index()]), None, false) };
+        }
+    }
+
+    pub(super) fn chrome_available(&self, command: MenuCommand) -> bool {
+        let Ok(preview) = self.preview.try_borrow() else { return true };
+        match command {
+            MenuCommand::Undo => preview.history_menu_availability().0,
+            MenuCommand::Redo => preview.history_menu_availability().1,
+            MenuCommand::CalculateTableCell => preview.calculation_target().is_some(),
+            MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
+                .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
+            _ => true,
+        }
+    }
+
+    /// Body margins of the shown section in page DIPs, for the corner marks.
+    pub(super) fn chrome_body_margins(&self, preview: &Preview) -> Option<[f32; 4]> {
+        if !self.chrome_attached() {
+            return None;
+        }
+        let (_, _, setup) = preview.current_page_setup().ok()?;
+        let dip = |millimetres: f32| millimetres * 96.0 / 25.4;
+        let margins = setup.margins;
+        Some([
+            dip(mm(margins.left)),
+            dip(mm(margins.top) + mm(margins.header)),
+            dip(mm(margins.right)),
+            dip(mm(margins.bottom) + mm(margins.footer)),
+        ])
+    }
+
+    fn document_page_geometry(&self, owner: HWND) -> Option<(crate::page::Page, Option<SectionPageSetup>)> {
+        let (width, height) = self.document_viewport(owner)?;
+        let preview = self.preview.try_borrow().ok()?;
+        let page = self.view.get().page(width, height, preview.sheet());
+        let setup = preview.current_page_setup().ok().map(|(_, _, setup)| setup);
+        Some((page, setup))
+    }
+
+    fn document_tab_labels(&self) -> (Vec<String>, usize) {
+        if let Ok(tabs) = self.tabs.try_borrow() {
+            if let Some(tabs) = tabs.as_ref() {
+                let active = tabs.session.active();
+                let entries = tabs.session.entries();
+                let index = entries.iter().position(|entry| entry.id == active).unwrap_or(0);
+                return (entries.iter().map(|entry| entry.label.clone()).collect(), index);
+            }
+        }
+        let label = self.preview.try_borrow().ok().and_then(|preview| {
+            preview.file_path().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned())
+        }).unwrap_or_else(|| "빈 문서 1".to_owned());
+        (vec![label], 0)
+    }
+
+    fn status_fields(&self) -> Vec<String> {
+        let Ok(preview) = self.preview.try_borrow() else { return Vec::new() };
+        let version = preview.document_version();
+        let pages = match self.chrome.page_count.get() {
+            Some((cached, count)) if cached == version => count,
+            _ => {
+                let count = preview.page_count().unwrap_or(1).max(1);
+                self.chrome.page_count.set(Some((version, count)));
+                count
+            }
+        };
+        let page = preview.page().map_or(1, |page| page.index + 1);
+        let paragraph = preview.tsf_text_snapshot().ok().map(|snapshot| {
+            snapshot.text.get(..snapshot.caret).map_or(0, |before| before.chars().count())
+        });
+        let column = paragraph.unwrap_or(0) + 1;
+        vec![
+            format!("{page}/{pages}쪽"),
+            "1단".to_owned(),
+            "1줄".to_owned(),
+            format!("{column}칸"),
+            format!("{}글자", paragraph.unwrap_or(0)),
+            "문자 입력".to_owned(),
+            "1/1 구역".to_owned(),
+            "삽입".to_owned(),
+            "변경 내용 [기록 중지]".to_owned(),
+            "타수 : 0타".to_owned(),
+        ]
+    }
+
+    fn paint_chrome(&self, owner: HWND, hwnd: HWND, part: Part) {
+        let mut paint = PAINTSTRUCT::default();
+        let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+        let mut client = RECT::default();
+        let _ = unsafe { GetClientRect(hwnd, &mut client) };
+        let dpi = dpi(owner);
+        let scale = dpi.max(1) as f32 / 96.0;
+        let hot = self.chrome.hot.get().filter(|(index, _)| *index == part.index()).map(|(_, rect)| rect);
+        let geometry = matches!(part, Part::HRuler | Part::VRuler | Part::VScroll)
+            .then(|| self.document_page_geometry(owner)).flatten();
+        let (format_font, format_size, format_spacing) = self.preview.try_borrow().ok()
+            .and_then(|preview| preview.caret_format_summary())
+            .map_or_else(|| ("함초롬바탕".to_owned(), "10.0".to_owned(), "160".to_owned()), |(font, size, spacing)| {
+                (font, format!("{:.1}", f64::from(size) / 100.0), spacing.to_string())
+            });
+        let style_name = self.preview.try_borrow().ok().and_then(|preview| preview.caret_style_name())
+            .unwrap_or_else(|| "바탕글".to_owned());
+        let title = {
+            let (labels, active) = self.document_tab_labels();
+            format!("{} - Jueony", labels.get(active).map_or("빈 문서 1", String::as_str))
+        };
+        let left = self.document_client_left(owner);
+        let ruler_px = px(hangul_chrome::ruler_width(), dpi);
+        let top_px = self.tab_height.get() as i32;
+        // Which of this part's sides lie on the window edge, where Hangul draws its 1px border.
+        let edges = {
+            let mut origin = POINT::default();
+            let _ = unsafe { windows::Win32::Graphics::Gdi::MapWindowPoints(Some(hwnd), Some(owner), std::slice::from_mut(&mut origin)) };
+            let mut owner_client = RECT::default();
+            let _ = unsafe { GetClientRect(owner, &mut owner_client) };
+            if unsafe { IsZoomed(owner) }.as_bool() {
+                [false; 4]
+            } else {
+                [origin.x <= 0, origin.y <= 0, origin.x + client.right >= owner_client.right, origin.y + client.bottom >= owner_client.bottom]
+            }
+        };
+        let mut painter = self.chrome.painter.borrow_mut();
+        if let Some(painter) = painter.as_mut() {
+            let hits = painter.paint(hdc, client.right, client.bottom, dpi, |canvas| { let hits = match part {
+                Part::Top => {
+                    let available = |command: MenuCommand| self.chrome_available(command);
+                    ribbon::paint_top(canvas, &TopState {
+                        custom_frame: true,
+                        title: &title,
+                        maximized: unsafe { IsZoomed(owner) }.as_bool(),
+                        active: unsafe { GetForegroundWindow() } == owner,
+                        active_tab: self.chrome.active_tab.get(),
+                        menu_open: self.chrome.menu_open.get(),
+                        collapsed: self.chrome.collapsed.get(),
+                        hot,
+                        style: &style_name,
+                        font: &format_font,
+                        size: &format_size,
+                        line_spacing: &format_spacing,
+                        available: &available,
+                    })
+                }
+                Part::HRuler => {
+                    // The ruler starts one vertical-ruler width left of the document area.
+                    let offset = ruler_px as f32 / scale;
+                    let page = geometry.as_ref().map(|(page, setup)| ruler_page(page, setup.as_ref(), offset));
+                    ribbon::paint_hruler(canvas, offset, page);
+                    Vec::new()
+                }
+                Part::VRuler => {
+                    let page = geometry.as_ref().map(|(page, setup)| vruler_page(page, setup.as_ref()));
+                    ribbon::paint_vruler(canvas, page);
+                    Vec::new()
+                }
+                Part::VScroll => {
+                    let thumb = self.document_viewport(owner).and_then(|(width, height)| {
+                        let preview = self.preview.try_borrow().ok()?;
+                        Some(self.view.get().vertical_thumb(width, height, preview.sheet()))
+                    });
+                    ribbon::paint_vscroll(canvas, thumb)
+                }
+                Part::Bottom => {
+                    let (tabs, active) = self.document_tab_labels();
+                    let status = self.status_fields();
+                    let notice = self.preview.try_borrow().ok().and_then(|preview| preview.notice().map(str::to_owned));
+                    let zoom = geometry.as_ref().map(|(page, _)| page.zoom).or_else(|| {
+                        let (width, height) = self.document_viewport(owner)?;
+                        let preview = self.preview.try_borrow().ok()?;
+                        Some(self.view.get().page(width, height, preview.sheet()).zoom)
+                    }).unwrap_or(1.0);
+                    let view = match self.view.get().preference() {
+                        jueony_editor_native::view_preferences::ViewPreferences::FitPage => 2,
+                        jueony_editor_native::view_preferences::ViewPreferences::FitWidth => 1,
+                        _ => 0,
+                    };
+                    ribbon::paint_bottom(canvas, &BottomState {
+                        tabs: &tabs, active, status: &status, notice: notice.as_deref(), zoom, view, hot,
+                    })
+                }
+            }; draw_window_edges(canvas, edges); hits });
+            if let Ok(hits) = hits {
+                if let Ok(mut stored) = self.chrome.hits.try_borrow_mut() {
+                    stored[part.index()] = hits;
+                }
+            }
+        }
+        let _ = (left, top_px);
+        let _ = unsafe { EndPaint(hwnd, &paint) };
+    }
+
+    fn chrome_hit(&self, part: Part, x: f32, y: f32) -> Option<Hit> {
+        let hits = self.chrome.hits.try_borrow().ok()?;
+        hits[part.index()].iter().find(|hit| hit.rect.contains(x, y)).copied()
+    }
+
+    fn chrome_point(&self, owner: HWND, lparam: LPARAM) -> (f32, f32) {
+        let scale = 96.0 / dpi(owner).max(1) as f32;
+        let x = (lparam.0 & 0xffff) as i16 as f32 * scale;
+        let y = ((lparam.0 >> 16) & 0xffff) as i16 as f32 * scale;
+        (x, y)
+    }
+
+    fn chrome_mouse_down(&self, owner: HWND, hwnd: HWND, part: Part, lparam: LPARAM) {
+        let (x, y) = self.chrome_point(owner, lparam);
+        let Some(hit) = self.chrome_hit(part, x, y) else {
+            if part == Part::VScroll {
+                self.chrome_scroll_to(owner, y);
+            }
+            return;
+        };
+        let scale = dpi(owner).max(1) as f32 / 96.0;
+        let anchor = POINT { x: (hit.rect.left * scale) as i32, y: (hit.rect.bottom * scale) as i32 };
+        match hit.action {
+            Action::Tab(index) => {
+                self.chrome.active_tab.set(index);
+                if self.chrome.collapsed.replace(false) {
+                    self.layout_chat_pane(owner);
+                }
+                let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+            }
+            Action::TabMenu(index) => {
+                let below = POINT { x: ((hit.rect.left - 8.0) * scale) as i32, y: (self.chrome_band_px(owner) as f32 - (hangul_chrome::RIBBON + hangul_chrome::FORMAT_BAR) * scale) as i32 };
+                self.chrome.menu_open.set(Some(index));
+                self.show_tab_menu(owner, hwnd, index, below);
+            }
+            Action::FileMenu => {
+                let below = POINT { x: 0, y: ((hangul_chrome::TITLE_ROW + hangul_chrome::MENU_ROW) * scale) as i32 };
+                self.chrome.menu_open.set(Some(usize::MAX));
+                self.show_file_menu(owner, hwnd, below);
+            }
+            Action::Command(command) => self.send_chrome_command(owner, command),
+            Action::Dropdown(commands) => {
+                if let Ok(menu) = unsafe { CreatePopupMenu() } {
+                    for command in commands {
+                        append_command(menu, *command, self.chrome_available(*command));
+                    }
+                    self.track_menu(owner, hwnd, menu, anchor);
+                    let _ = unsafe { DestroyMenu(menu) };
+                }
+            }
+            Action::Missing(label) => {
+                let name = label.replace('\n', " ");
+                let text: Vec<u16> = format!("'{name}' 기능은 아직 지원하지 않습니다.").encode_utf16().chain([0]).collect();
+                let title: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                        Some(owner), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()),
+                        windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                    )
+                };
+                self.refresh_chrome();
+            }
+            Action::FontList => self.chrome_font_list(owner, hwnd, anchor),
+            Action::SizeList => self.chrome_size_list(owner, hwnd, anchor),
+            Action::LineSpacingList => self.chrome_line_spacing_list(owner, hwnd, anchor),
+            Action::ColorList => self.chrome_color_list(owner, hwnd, anchor),
+            Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
+            Action::ViewToggle(label) => {
+                // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
+                hangul_chrome::toggle_view_flag(label);
+                self.layout_chat_pane(owner);
+                self.layout_chrome(owner);
+                let _ = unsafe { InvalidateRect(Some(owner), None, false) };
+                self.refresh_chrome();
+            }
+            Action::ToggleRibbon => {
+                self.chrome.collapsed.set(!self.chrome.collapsed.get());
+                self.layout_chat_pane(owner);
+            }
+            Action::DocumentTab(index) => {
+                let target = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.entries().get(index).map(|entry| entry.id));
+                if let Some(id) = target {
+                    self.request_tab(owner, id);
+                }
+                self.refresh_chrome();
+            }
+            Action::ZoomPrompt => {
+                self.prompt_zoom_percent(owner);
+                self.refresh_chrome();
+            }
+            Action::PageStep(step) if step.abs() >= 10 => {
+                self.send_chrome_command(owner, if step < 0 { MenuCommand::PreviousPage } else { MenuCommand::NextPage });
+            }
+            Action::PageStep(step) => {
+                self.change_view(owner, |view, width, height, sheet| view.scroll(0.0, step as f32, width, height, sheet));
+                self.refresh_chrome();
+            }
+            Action::ScrollThumb => {
+                let start = self.document_viewport(owner).and_then(|(width, height)| {
+                    let preview = self.preview.try_borrow().ok()?;
+                    Some(self.view.get().vertical_thumb(width, height, preview.sheet()).0)
+                }).unwrap_or(0.0);
+                let fraction = track_fraction(hwnd, owner, y);
+                self.chrome.thumb_drag.set(Some(fraction - start));
+                unsafe { SetCapture(hwnd) };
+            }
+            Action::ScrollTo(_) => self.chrome_scroll_to(owner, y),
+            Action::WindowMinimize => unsafe {
+                let _ = SendMessageW(owner, WM_SYSCOMMAND, Some(WPARAM(SC_MINIMIZE as usize)), Some(LPARAM(0)));
+            },
+            Action::WindowMaximize => unsafe {
+                let command = if IsZoomed(owner).as_bool() { SC_RESTORE } else { SC_MAXIMIZE };
+                let _ = SendMessageW(owner, WM_SYSCOMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)));
+            },
+            Action::WindowClose => unsafe {
+                let _ = PostMessageW(Some(owner), WM_CLOSE, WPARAM(0), LPARAM(0));
+            },
+            Action::HelpMenu => {
+                let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(owner), 5) };
+                self.track_menu(owner, hwnd, menu, anchor);
+            }
+        }
+    }
+
+    fn chrome_scroll_to(&self, owner: HWND, y: f32) {
+        let Some(handles) = self.chrome.windows.get() else { return };
+        let fraction = track_fraction(handles[Part::VScroll.index()], owner, y);
+        let thumb = self.document_viewport(owner).and_then(|(width, height)| {
+            let preview = self.preview.try_borrow().ok()?;
+            Some(self.view.get().vertical_thumb(width, height, preview.sheet()))
+        });
+        if let Some((start, length)) = thumb {
+            let steps = if fraction < start { -6.0 } else if fraction > start + length { 6.0 } else { 0.0 };
+            if steps != 0.0 {
+                self.change_view(owner, |view, width, height, sheet| view.scroll(0.0, steps, width, height, sheet));
+                self.refresh_chrome();
+            }
+        }
+    }
+
+    fn chrome_mouse_move(&self, owner: HWND, hwnd: HWND, part: Part, lparam: LPARAM) {
+        let (x, y) = self.chrome_point(owner, lparam);
+        if let Some(grab) = self.chrome.thumb_drag.get() {
+            let fraction = track_fraction(hwnd, owner, y) - grab;
+            self.change_view(owner, |view, width, height, sheet| view.set_vertical_fraction(fraction, width, height, sheet));
+            self.refresh_chrome();
+            return;
+        }
+        if !matches!(part, Part::Top | Part::Bottom) {
+            return;
+        }
+        let hot = self.chrome_hit(part, x, y).filter(|hit| !matches!(hit.action, Action::Tab(_))).map(|hit| (part.index(), hit.rect));
+        if hot != self.chrome.hot.get() {
+            self.chrome.hot.set(hot);
+            let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = unsafe { TrackMouseEvent(&mut track) };
+        }
+    }
+
+    fn send_chrome_command(&self, owner: HWND, command: MenuCommand) {
+        unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0))) };
+        self.refresh_chrome();
+    }
+
+    fn track_menu(&self, owner: HWND, source: HWND, menu: HMENU, anchor: POINT) {
+        if menu.is_invalid() {
+            return;
+        }
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        // Paint the highlighted menu row entry before the modal menu loop starts.
+        let _ = unsafe { InvalidateRect(Some(source), None, false) };
+        let _ = unsafe { UpdateWindow(source) };
+        let _ = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, None, owner, None) };
+        self.chrome.menu_open.set(None);
+        self.chrome.hot.set(None);
+        self.refresh_chrome();
+    }
+
+    /// The 파일 menu in Hangul 2024's order. Hangul commands this editor lacks are greyed; every
+    /// classic file command stays reachable under 기타 파일 명령.
+    fn show_file_menu(&self, owner: HWND, source: HWND, anchor: POINT) {
+        use FileEntry::*;
+        use MenuCommand as M;
+        const ENTRIES: &[FileEntry] = &[
+            Item("새 문서(&N)", M::New), Item("문서마당(&T)...", M::BusinessTemplates), Grey("문서 시작 도우미(&G)"),
+            Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
+            Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
+            Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), Grey("모바일 최적화 문서로 저장하기(&B)..."), Separator,
+            Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), Grey("CCL 넣기(&L)..."),
+            Grey("공공누리 넣기(&K)..."), Separator,
+            GreySub("점자로 바꾸기(&L)"),
+            Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
+            Separator,
+            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("인쇄(&P)...", M::Print),
+            Separator, Recent, Separator, Classic, Separator,
+            Item("문서 닫기(&C)", M::CloseTab), Item("끝(&X)", M::Close),
+        ];
+        self.show_hangul_menu(owner, source, anchor, ENTRIES);
+    }
+
+    /// Builds a Hangul-ordered dropdown. Borrowed classic popups (recent documents and attached
+    /// classic menus) are detached again before the dropdown is destroyed.
+    fn show_hangul_menu(&self, owner: HWND, source: HWND, anchor: POINT, entries: &[FileEntry]) {
+        use FileEntry::*;
+        let classic = crate::document_menu::document_menu(owner);
+        let recent = self.recent_menu.get();
+        let mut borrowed: Vec<HMENU> = recent.into_iter().collect();
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        let entries_iter = entries;
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+        for entry in entries_iter {
+            match entry {
+                Item(label, command) => {
+                    let shortcut = crate::document_menu::command_shortcut(*command);
+                    let text = wide(&match shortcut { Some(keys) => format!("{label}\t{keys}"), None => (*label).to_owned() });
+                    let flags = if self.chrome_available(*command) { MF_STRING } else { MF_STRING | MF_GRAYED };
+                    let _ = unsafe { AppendMenuW(menu, flags, *command as usize, PCWSTR(text.as_ptr())) };
+                    if let Some(icon) = file_menu_icon(*command) {
+                        self.set_menu_icon(owner, menu, *command, icon);
+                    }
+                }
+                Grey(label) => {
+                    let text = wide(label);
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(text.as_ptr())) };
+                }
+                GreySub(label) => {
+                    if let Ok(submenu) = unsafe { CreatePopupMenu() } {
+                        let text = wide(label);
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP | MF_GRAYED, submenu.0 as usize, PCWSTR(text.as_ptr())) };
+                    }
+                }
+                Sub(label, commands) => {
+                    if let Ok(submenu) = unsafe { CreatePopupMenu() } {
+                        for command in *commands {
+                            append_command(submenu, *command, self.chrome_available(*command));
+                        }
+                        let text = wide(label);
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
+                    }
+                }
+                Separator => unsafe { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); },
+                Recent => {
+                    if let Some(recent) = recent {
+                        let text = wide("최근 작업 문서(&R)");
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP, recent.0 as usize, PCWSTR(text.as_ptr())) };
+                    }
+                }
+                Classic => {
+                    if let Ok(submenu) = unsafe { CreatePopupMenu() } {
+                        for (command, title) in crate::document_menu::menu_items(0) {
+                            let _ = unsafe { AppendMenuW(submenu, MF_STRING, *command as usize, *title) };
+                        }
+                        let text = wide("기타 파일 명령");
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
+                    }
+                }
+                Attach(label, index) => {
+                    // The classic popup itself, so its WM_INITMENUPOPUP availability refresh still applies.
+                    let popup = unsafe { GetSubMenu(classic, *index as i32) };
+                    if !popup.is_invalid() {
+                        let text = wide(label);
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP, popup.0 as usize, PCWSTR(text.as_ptr())) };
+                        borrowed.push(popup);
+                    }
+                }
+                Checked(label) => {
+                    let text = wide(label);
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED, 0, PCWSTR(text.as_ptr())) };
+                }
+                Tabs => {
+                    let (labels, active) = self.document_tab_labels();
+                    for (index, label) in labels.iter().enumerate().take(9) {
+                        let text = wide(&format!("&{} {label}", index + 1));
+                        let checked = if index == active { windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else { Default::default() };
+                        let command = if index == active { 0 } else if index < active { MenuCommand::PreviousDocumentTab as usize } else { MenuCommand::NextDocumentTab as usize };
+                        let _ = unsafe { AppendMenuW(menu, MF_STRING | checked, command, PCWSTR(text.as_ptr())) };
+                    }
+                }
+            }
+        }
+        self.track_menu(owner, source, menu, anchor);
+        // Borrowed popups belong to the classic menu: detach them before destroying ours.
+        let count = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) };
+        for position in (0..count.max(0)).rev() {
+            if borrowed.contains(&unsafe { GetSubMenu(menu, position) }) {
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::RemoveMenu(menu, position as u32, windows::Win32::UI::WindowsAndMessaging::MF_BYPOSITION) };
+            }
+        }
+        let _ = unsafe { DestroyMenu(menu) };
+    }
+
+    /// Hangul 2024's 편집 and 보기 dropdowns; the classic menus hang below them.
+    fn show_hangul_tab_menu(&self, owner: HWND, source: HWND, index: usize, anchor: POINT) {
+        use FileEntry::*;
+        use MenuCommand as M;
+        const EDIT: &[FileEntry] = &[
+            Item("되돌리기(&U)", M::Undo), Item("다시 실행(&R)", M::Redo), Separator,
+            Item("오려 두기(&T)", M::Cut), Item("복사하기(&C)", M::Copy), Item("붙이기(&P)", M::Paste),
+            Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
+            Item("지우기(&E)", M::DeleteSelection), Grey("조판 부호 지우기(&Y)..."), Item("모두 선택(&L)", M::SelectAllBody), Separator,
+            Sub("찾기(&F)", &[M::Find, M::FindNext, M::PreviousCaretPosition, M::NextCaretPosition]),
+            Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), Grey("정렬(&B)..."), Separator,
+            Grey("고치기(&M)..."), Separator, Grey("OLE 연결(&L)..."), Grey("OLE 개체 속성(&E)..."), Separator,
+            Attach("기타 편집 명령", 1),
+        ];
+        const VIEW: &[FileEntry] = &[
+            Item("확대/축소(&S)...", M::SetZoomPercent), Checked("쪽 윤곽(&A)"), GreySub("표시/숨기기(&H)"),
+            Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
+            GreySub("한자 발음(&P)"), GreySub("격자(&G)"), GreySub("안내선(&D)"), GreySub("문서 보기 색(&C)"), Separator,
+            Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
+            Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
+            Sub("문서 창(&N)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Separator,
+            GreySub("편집 화면 나누기(&B)"), GreySub("창 배열(&O)"), Grey("창 목록(&F)..."), Separator,
+            Tabs, Separator, Attach("기타 보기 명령", 2),
+        ];
+        const INSERT: &[FileEntry] = &[
+            GreySub("도형(&G)"), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
+            Sub("표(&T)", &[M::InsertTable, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
+            GreySub("차트(&J)"), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
+            Item("수식(&S)...", M::InsertEquation), GreySub("개체(&O)"),
+            Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), Grey("문단 띠(&L)"), Separator,
+            GreySub("입력 도우미(&N)"),
+            Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
+            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote]),
+            Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStamp]), Grey("덧말 넣기(&A)..."),
+            Grey("문서 끼워 넣기(&F)..."), Separator,
+            Item("문자표(&C)...", M::InsertSymbol), GreySub("한자 입력(&H)"), Separator,
+            Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
+            Grey("상호 참조(&E)..."), Item("책갈피(&B)...", M::AddBodyBookmark), Grey("하이퍼링크(&Y)..."),
+        ];
+        const FORMAT: &[FileEntry] = &[
+            Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
+            Item("문단 번호 모양(&N)...", M::ParagraphNumbering), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
+            Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
+            Item("개요 번호 모양(&T)...", M::ParagraphOutline), Grey("개요 적용/해제(&O)"), Separator,
+            Grey("한 수준 증가(&A)"), Grey("한 수준 감소(&C)"), Separator,
+            Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
+            Grey("개체 속성(&P)..."),
+        ];
+        const PAGE: &[FileEntry] = &[
+            Item("편집 용지(&J)...", M::PageSetup), GreySub("글자 방향(&C)"),
+            Item("쪽 테두리/배경(&B)...", M::SectionSolidBackground), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
+            Item("머리말/꼬리말(&H)...", M::CreateHeader), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
+            Grey("새 번호로 시작(&W)..."), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
+            Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
+            Item("쪽 나누기(&P)", M::InsertPageBreak), Item("단 나누기(&D)", M::InsertColumnBreak), Separator,
+            Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog]),
+            Item("단 설정 나누기(&N)", M::InsertMultiColumnBreak), Item("구역 설정(&E)...", M::AllSectionsPageSetup),
+            Item("구역 나누기(&S)", M::InsertSectionBreak), Separator,
+            Item("쪽 복사하기(&K)", M::CaptureBodyPageText), Item("쪽 붙이기(&O)", M::PasteBodyPageText),
+            Item("쪽 지우기(&R)", M::RemoveBodyPage), Separator,
+            Grey("원고지(&A)..."), GreySub("라벨(&L)"),
+        ];
+        const SECURITY: &[FileEntry] = &[
+            Item("문서 암호 설정(&W)...", M::ProtectOriginal), Grey("문서 암호 변경/해제(&R)..."), Separator,
+            Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), Grey("배포용 문서 편집(&I)..."),
+            Grey("배포용 문서 암호 변경/해제(&H)..."), Separator,
+            GreySub("개인 정보 보호(&P)"), Separator,
+            Item("문서 보안 설정(&S)...", M::ResolveInterruptedConversions),
+        ];
+        const REVIEW: &[FileEntry] = &[
+            GreySub("교정 부호(&R)"), Separator,
+            Grey("변경 내용 추적(&C)"), Grey("변경 내용 표시 설정(&S)..."), Separator,
+            Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
+            Item("새 메모(&M)", M::EditBodyMemo), Grey("메모 모양(&F)..."), Checked("모든 메모 표시(&U)"),
+        ];
+        const TOOLS: &[FileEntry] = &[
+            Grey("맞춤법(&S)..."), Grey("사전(&H)..."), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),
+            GreySub("번역(&B)"), GreySub("빠른 교정(&Q)"), Separator,
+            Item("업무 관리(&D)...", M::Workspaces), GreySub("메일 머지(&M)"),
+            Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
+            GreySub("차례/색인(&C)"), GreySub("참고 문헌(&G)"),
+            Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
+            Grey("문서 찾기(&F)..."), GreySub("개인 정보 바꾸기(&E)"), Separator,
+            Sub("프레젠테이션(&P)", &[M::PrintPreview]), Separator,
+            Item("AI 도우미(&1)", M::ModelPrompt), Separator,
+            Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
+            Grey("COM 추가 기능 설정(&A)..."), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
+            Item("환경 설정(&U)...", M::AutoRecoverySettings), Grey("스킨 설정(&I)..."), Separator,
+            Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
+        ];
+        let entries = match index {
+            0 => EDIT,
+            1 => VIEW,
+            2 => INSERT,
+            3 => FORMAT,
+            4 => PAGE,
+            5 => SECURITY,
+            6 => REVIEW,
+            _ => TOOLS,
+        };
+        self.show_hangul_menu(owner, source, anchor, entries);
+    }
+
+    /// Shows a list as a popup under `anchor` and returns the chosen index.
+    fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
+        let menu = unsafe { CreatePopupMenu() }.ok()?;
+        for (index, item) in items.iter().enumerate() {
+            let text: Vec<u16> = item.encode_utf16().chain([0]).collect();
+            let flags = if checked == Some(index) { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
+        }
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let chosen = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
+        };
+        let _ = unsafe { DestroyMenu(menu) };
+        usize::try_from(chosen.0).ok().filter(|chosen| *chosen > 0).map(|chosen| chosen - 1)
+    }
+
+    /// Changes the selection's character shape the way the format bar does in Hangul.
+    fn chrome_change_shape(&self, owner: HWND, change: impl FnOnce(&mut crate::preview::CharacterShape, &crate::preview::CharacterShapeTarget)) {
+        let target = match self.preview.try_borrow().map(|preview| preview.character_shape_target()) {
+            Ok(Ok(target)) => target,
+            _ => return self.set_notice(owner, "글자 모양을 바꿀 본문에 캐럿을 놓으세요."),
+        };
+        let mut shape = target.shape.clone();
+        change(&mut shape, &target);
+        self.run_edit_key(owner, |preview| preview.apply_character_shape(&target, &shape));
+        self.refresh_chrome();
+    }
+
+    fn chrome_font_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        let Ok(Ok(target)) = self.preview.try_borrow().map(|preview| preview.character_shape_target()) else {
+            return self.set_notice(owner, "글꼴을 바꿀 본문에 캐럿을 놓으세요.");
+        };
+        let fonts = target.fonts.first().cloned().unwrap_or_default();
+        let names: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
+        let current = fonts.iter().position(|(id, _)| *id == target.shape.fonts[0]);
+        let Some(index) = self.chrome_choice(source, anchor, &names, current) else { return };
+        let name = names[index].clone();
+        self.chrome_change_shape(owner, |shape, target| {
+            for (slot, fonts) in target.fonts.iter().enumerate().take(7) {
+                if let Some((id, _)) = fonts.iter().find(|(_, candidate)| *candidate == name) {
+                    shape.fonts[slot] = *id;
+                }
+            }
+        });
+    }
+
+    fn chrome_size_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        const SIZES: [i32; 20] = [8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 72];
+        let current = self.preview.try_borrow().ok().and_then(|preview| preview.caret_format_summary()).map(|(_, size, _)| size);
+        let items: Vec<String> = SIZES.iter().map(|size| size.to_string()).collect();
+        let checked = current.and_then(|size| SIZES.iter().position(|candidate| candidate * 100 == size));
+        let Some(index) = self.chrome_choice(source, anchor, &items, checked) else { return };
+        let size = SIZES[index] * 100;
+        self.chrome_change_shape(owner, |shape, _| shape.size = size);
+    }
+
+    fn chrome_line_spacing_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        const SPACINGS: [i32; 9] = [100, 130, 150, 160, 180, 200, 250, 300, 400];
+        let Ok(Ok(target)) = self.preview.try_borrow().map(|preview| preview.paragraph_shape_target()) else {
+            return self.set_notice(owner, "줄 간격을 바꿀 본문 문단에 캐럿을 놓으세요.");
+        };
+        let items: Vec<String> = SPACINGS.iter().map(|spacing| format!("{spacing} %")).collect();
+        let checked = SPACINGS.iter().position(|spacing| *spacing == target.shape.line_spacing);
+        let Some(index) = self.chrome_choice(source, anchor, &items, checked) else { return };
+        let mut shape = target.shape;
+        shape.line_spacing = SPACINGS[index];
+        self.run_edit_key(owner, |preview| preview.apply_paragraph_shape(&target, &shape));
+        self.refresh_chrome();
+    }
+
+    fn chrome_color_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        const COLOURS: [(&str, [u8; 3]); 10] = [
+            ("검정", [0, 0, 0]), ("빨강", [255, 0, 0]), ("주황", [255, 132, 58]), ("노랑", [255, 215, 0]),
+            ("초록", [0, 128, 0]), ("파랑", [0, 0, 255]), ("남색", [0, 32, 96]), ("보라", [128, 0, 128]),
+            ("회색", [128, 128, 128]), ("흰색", [255, 255, 255]),
+        ];
+        let mut items: Vec<String> = COLOURS.iter().map(|(name, _)| (*name).to_owned()).collect();
+        items.push("다른 색...".to_owned());
+        let Some(index) = self.chrome_choice(source, anchor, &items, None) else { return };
+        let colour = if let Some((_, colour)) = COLOURS.get(index) {
+            *colour
+        } else {
+            use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CHOOSECOLORW, ChooseColorW};
+            let mut custom = [windows::Win32::Foundation::COLORREF(0x00FF_FFFF); 16];
+            let mut choose = CHOOSECOLORW {
+                lStructSize: size_of::<CHOOSECOLORW>() as u32,
+                hwndOwner: owner,
+                lpCustColors: custom.as_mut_ptr(),
+                Flags: CC_FULLOPEN,
+                ..Default::default()
+            };
+            if !unsafe { ChooseColorW(&mut choose) }.as_bool() {
+                return;
+            }
+            let value = choose.rgbResult.0;
+            [value as u8, (value >> 8) as u8, (value >> 16) as u8]
+        };
+        self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Shows an icon beside a menu item, rendering and caching it on first use.
+    fn set_menu_icon(&self, owner: HWND, menu: HMENU, command: MenuCommand, icon: crate::hangul_chrome::icons::Icon) {
+        use windows::Win32::UI::WindowsAndMessaging::{MENUITEMINFOW, MIIM_BITMAP, SetMenuItemInfoW};
+        let cached = self.chrome.menu_icons.borrow().iter().find(|(candidate, _)| *candidate == icon).map(|(_, bitmap)| *bitmap);
+        let bitmap = cached.or_else(|| {
+            let dpi = dpi(owner);
+            let bitmap = self.chrome.painter.borrow().as_ref()?.icon_bitmap(icon, px(16.0, dpi), dpi)?;
+            self.chrome.menu_icons.borrow_mut().push((icon, bitmap));
+            Some(bitmap)
+        });
+        if let Some(bitmap) = bitmap {
+            let info = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_BITMAP,
+                hbmpItem: bitmap,
+                ..Default::default()
+            };
+            let _ = unsafe { SetMenuItemInfoW(menu, command as u32, false, &info) };
+        }
+    }
+
+    fn show_tab_menu(&self, owner: HWND, source: HWND, index: usize, anchor: POINT) {
+        self.show_hangul_tab_menu(owner, source, index, anchor);
+    }
+}
+
+/// Draws Hangul's 1px #7F7F7F window border on the given sides (left, top, right, bottom).
+fn draw_window_edges(canvas: &crate::hangul_chrome::Canvas<'_>, edges: [bool; 4]) {
+    let colour = crate::hangul_chrome::rgb(127, 127, 127);
+    let (width, height) = (canvas.width, canvas.height);
+    // One device pixel in DIPs: the canvas is laid out in DIPs on a pixel-sized target.
+    let pixel = 1.0;
+    if edges[0] { canvas.fill(ChromeRect::new(0.0, 0.0, pixel, height), colour); }
+    if edges[1] { canvas.fill(ChromeRect::new(0.0, 0.0, width, pixel), colour); }
+    if edges[2] { canvas.fill(ChromeRect::new(width - pixel, 0.0, width, height), colour); }
+    if edges[3] { canvas.fill(ChromeRect::new(0.0, height - pixel, width, height), colour); }
+}
+
+fn append_command(menu: HMENU, command: MenuCommand, enabled: bool) {
+    let Some(title) = crate::document_menu::command_title(command) else { return };
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+    let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(title.as_ptr())) };
+}
+
+fn track_fraction(hwnd: HWND, owner: HWND, y_dip: f32) -> f32 {
+    let mut client = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut client) };
+    let scale = 96.0 / dpi(owner).max(1) as f32;
+    let height = client.bottom as f32 * scale;
+    // Matches paint_vscroll: the track runs from 33 DIPs below the top to 75 above the bottom.
+    let track = (height - 33.0 - 75.0).max(1.0);
+    ((y_dip - 33.0) / track).clamp(0.0, 1.0)
+}
+
+/// HWPUNIT (1/7200 inch) to millimetres.
+fn mm(length: jueony_editor_native::PageLength) -> f32 {
+    (f64::from(length.0) * 25.4 / 7200.0) as f32
+}
+
+fn ruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>, offset: f32) -> RulerPage {
+    let per_mm = 96.0 / 25.4 * page.zoom;
+    let (left_margin, right_margin) = setup.map_or((30.0, 30.0), |setup| (mm(setup.margins.left), mm(setup.margins.right)));
+    RulerPage {
+        left: offset + page.left,
+        right: offset + page.right,
+        body_left: offset + page.left + left_margin * per_mm,
+        body_right: offset + page.right - right_margin * per_mm,
+        per_cm: per_mm * 10.0,
+    }
+}
+
+fn vruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>) -> VRulerPage {
+    let per_mm = 96.0 / 25.4 * page.zoom;
+    let (top_margin, bottom_margin) = setup.map_or((35.0, 30.0), |setup| {
+        (mm(setup.margins.top) + mm(setup.margins.header), mm(setup.margins.bottom) + mm(setup.margins.footer))
+    });
+    VRulerPage {
+        top: page.top,
+        bottom: page.bottom,
+        body_top: page.top + top_margin * per_mm,
+        body_bottom: page.bottom - bottom_margin * per_mm,
+        per_cm: per_mm * 10.0,
+    }
+}
+
+fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::Icon> {
+    use crate::hangul_chrome::icons::Icon;
+    Some(match command {
+        MenuCommand::New => Icon::New,
+        MenuCommand::Open => Icon::Open,
+        MenuCommand::ImportPdfCopy | MenuCommand::ExportPdf => Icon::PdfDocument,
+        MenuCommand::ImportPdfOcrCopy => Icon::PictureDocument,
+        MenuCommand::Save => Icon::Save,
+        MenuCommand::SaveAs => Icon::SaveAs,
+        MenuCommand::CurrentDocumentHistory => Icon::Info,
+        MenuCommand::PageSetup => Icon::EditPaper,
+        MenuCommand::PrintPreview => Icon::Preview,
+        MenuCommand::Print => Icon::Print,
+        MenuCommand::Undo => Icon::Undo,
+        MenuCommand::Redo => Icon::Redo,
+        MenuCommand::Cut => Icon::Cut,
+        MenuCommand::Copy => Icon::Copy,
+        MenuCommand::Paste => Icon::Paste,
+        MenuCommand::CaptureBodyFormat => Icon::FormatPainter,
+        MenuCommand::SelectAllBody => Icon::SelectObject,
+        MenuCommand::SetZoomPercent => Icon::Magnifier,
+        MenuCommand::EditTextBox => Icon::InputHelper,
+        MenuCommand::InsertEquation => Icon::Equation,
+        MenuCommand::InsertSymbol => Icon::Symbol,
+        MenuCommand::AddBodyBookmark => Icon::Bookmark,
+        MenuCommand::ParagraphNumbering | MenuCommand::CreateBasicNumbering => Icon::Numbering,
+        MenuCommand::ParagraphBullet => Icon::Bullets,
+        MenuCommand::ParagraphOutline => Icon::Outline,
+        MenuCommand::ParagraphStyle => Icon::Style,
+        MenuCommand::PreviewStyleGallery => Icon::StyleAdd,
+        MenuCommand::SectionSolidBackground => Icon::PageBorder,
+        MenuCommand::CreateHeader => Icon::Header,
+        MenuCommand::PageNumberPlacement => Icon::PageNumber,
+        MenuCommand::InsertColumnBreak => Icon::ColumnBreak,
+        MenuCommand::InsertMultiColumnBreak => Icon::ColumnSetBreak,
+        MenuCommand::InsertSectionBreak => Icon::SectionBreak,
+        MenuCommand::RemoveBodyPage => Icon::EraseBreak,
+        MenuCommand::ProtectOriginal => Icon::Password,
+        MenuCommand::SavePasswordCopy => Icon::Distribute,
+        MenuCommand::EditBodyMemo => Icon::Memo,
+        MenuCommand::Workspaces => Icon::Asset,
+        MenuCommand::ModelPrompt => Icon::Assistant,
+        MenuCommand::CustomizeToolbars => Icon::UserSettings,
+        MenuCommand::AutoRecoverySettings => Icon::Preferences,
+        _ => return None,
+    })
+}
+
+enum FileEntry {
+    Item(&'static str, MenuCommand),
+    Grey(&'static str),
+    GreySub(&'static str),
+    Sub(&'static str, &'static [MenuCommand]),
+    Separator,
+    Recent,
+    Classic,
+    /// One classic top-level popup attached as a submenu (not copied).
+    Attach(&'static str, usize),
+    /// A checked state shown as in Hangul; it has no command.
+    Checked(&'static str),
+    /// The open document tabs, numbered as Hangul's window list.
+    Tabs,
+}
+
+
+unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let owner = unsafe { GetParent(hwnd) }.unwrap_or_default();
+    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+    let part = Part::from_id(unsafe { GetDlgCtrlID(hwnd) });
+    let (Some(state), Some(part)) = (state, part) else {
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+    match message {
+        WM_NCHITTEST if state.chrome_passes_to_frame(owner, hwnd, part, lparam) => {
+            return LRESULT(HTTRANSPARENT as isize);
+        }
+        WM_PAINT => state.paint_chrome(owner, hwnd, part),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_LBUTTONDOWN => state.chrome_mouse_down(owner, hwnd, part, lparam),
+        WM_MOUSEMOVE => state.chrome_mouse_move(owner, hwnd, part, lparam),
+        WM_LBUTTONUP => {
+            if state.chrome.thumb_drag.take().is_some() {
+                let _ = unsafe { ReleaseCapture() };
+            }
+        }
+        WM_CAPTURECHANGED => {
+            state.chrome.thumb_drag.set(None);
+        }
+        WM_MOUSELEAVE => {
+            if state.chrome.hot.take().is_some() {
+                let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+            }
+        }
+        WM_MOUSEWHEEL => {
+            // Wheel over the chrome scrolls the document like Hangul's rulers and scroll bar.
+            if matches!(part, Part::HRuler | Part::VRuler | Part::VScroll) {
+                return unsafe { SendMessageW(owner, message, Some(wparam), Some(lparam)) };
+            }
+        }
+        _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+    LRESULT(0)
+}

@@ -1,6 +1,8 @@
 #[path = "audit_dialog.rs"]
 mod audit_dialog;
 use crate::preview::TableFillKind;
+#[cfg(test)]
+use crate::page::STATUS_HEIGHT;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -45,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ERASEBKGND,
     WM_IME_STARTCOMPOSITION, WM_INITMENUPOPUP, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN,
-    WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
+    WM_ACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
@@ -121,6 +123,12 @@ mod window_hangul_shortcuts;
 mod window_quick_menu;
 #[path = "window_toolbar.rs"]
 mod window_toolbar;
+#[path = "window_shape_dialogs.rs"]
+mod window_shape_dialogs;
+#[path = "window_find_pane.rs"]
+mod window_find_pane;
+#[path = "window_chrome.rs"]
+mod window_chrome;
 #[path = "window_common_snippets.rs"]
 mod window_common_snippets;
 #[path = "window_special_input.rs"]
@@ -154,6 +162,11 @@ pub(crate) mod window_model_agent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_split_table_test.rs"]
 mod window_split_table_test;
+/// Window classes are per process: tests that create the editor window hold this so two of them
+/// never register the class at once.
+#[cfg(test)]
+pub(crate) static TEST_WINDOW_CLASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
@@ -230,7 +243,7 @@ use crate::{
     model_job::{ModelJob, ModelOutput, delete_saved_key, load_saved_key, provider_label, remember_key},
     model_session::{ModelCompletion, ModelSession},
     n_up::NUpMode,
-    page::{PageDirection, STATUS_HEIGHT, Sheet, View},
+    page::{PageDirection, Sheet, View},
     page_setup_dialog::edit_page_setup,
     picture_input::{inline_dimensions, read_png},
     pointer::ClientPoint,
@@ -248,7 +261,6 @@ use crate::{
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
-    symbol_dialog::choose_symbol,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
@@ -616,7 +628,7 @@ impl GroupPaintFrame {
         let right = x + bounds.width as f32 * page.zoom;
         let bottom = y + bounds.height as f32 * page.zoom;
         x >= page.left.max(0.0) && y >= page.top.max(0.0)
-            && right <= page.right.min(width) && bottom <= page.bottom.min(height - crate::page::STATUS_HEIGHT)
+            && right <= page.right.min(width) && bottom <= page.bottom.min(height - crate::hangul_chrome::bottom_height())
             && x < right && y < bottom
     }
 }
@@ -662,6 +674,7 @@ struct WindowState {
     cell_block_enter_held: Cell<bool>,
     tabs: RefCell<Option<WindowTabs>>,
     tab_height: Cell<u32>,
+    chrome: window_chrome::Chrome,
     chat_pane: window_chat_pane::ChatPane,
     view_profile: RefCell<Option<ProfileDirectory>>,
     document_protection: Cell<document_tab_session::TabProtection>,
@@ -928,6 +941,7 @@ impl Window {
             cell_block_enter_held: Cell::new(false),
             tabs: RefCell::new(None),
             tab_height: Cell::new(0),
+            chrome: window_chrome::Chrome::default(),
             chat_pane: window_chat_pane::ChatPane::default(),
             view_profile: RefCell::new(None),
             document_protection: Cell::default(),
@@ -990,7 +1004,12 @@ impl Window {
                 ..Default::default()
             };
             if RegisterClassW(&class) == 0 {
-                return Err(Error::from_thread());
+                let error = Error::from_thread();
+                // Another editor window of this process registered the identical class first; its
+                // later UnregisterClassW fails harmlessly while this window still uses the class.
+                if error.code() != windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
+                    return Err(error);
+                }
             }
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -1011,6 +1030,7 @@ impl Window {
                     let window = Self { hwnd, instance, state };
                     let recent = install_menu(hwnd)?;
                     window.state.recent_menu.set(Some(recent));
+                    window.state.attach_chrome(hwnd);
                     window.state.attach_tsf(hwnd);
                     window.state.accessibility.replace(PageAccessibility::attach(hwnd).ok());
                     Ok(window)
@@ -1080,6 +1100,22 @@ unsafe extern "system" fn window_proc(
     }
 
     match message {
+        WM_NCCALCSIZE => {
+            if let Some(result) = state.chrome_nccalcsize(hwnd, wparam, lparam) {
+                return result;
+            }
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        WM_NCHITTEST => {
+            if let Some(result) = state.chrome_nchittest(hwnd, lparam) {
+                return result;
+            }
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        WM_ACTIVATE => {
+            state.refresh_chrome();
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
             if let Ok(preview) = state.preview.try_borrow() {
@@ -1232,6 +1268,7 @@ unsafe extern "system" fn window_proc(
             state.stop_body_drag_edge(hwnd);
             window_google_account::retire_google_account_link(hwnd);
             window_chatgpt_account::retire_chatgpt_account_link(hwnd);
+            crate::document_menu::release_document_menu(hwnd);
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             state.synthetic_connection.take();
             if let Some(id) = state.model_session.retire_request() {
@@ -1535,7 +1572,7 @@ fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32, left: i32) -> Opti
     }
     origin.x = origin.x.checked_add(left)?;
     let width = i32::try_from(size.width).ok()?;
-    let height = i32::try_from(size.height).ok()? - (STATUS_HEIGHT * dpi as f32 / 96.0).ceil() as i32;
+    let height = i32::try_from(size.height).ok()? - (crate::hangul_chrome::bottom_height() * dpi as f32 / 96.0).ceil() as i32;
     (width > 0 && height > 0).then_some(RECT {
         left: origin.x,
         top: origin.y,
@@ -1664,7 +1701,7 @@ mod tests {
     use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetDlgItem, GetMenu, GetMenuItemCount, IDOK, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        GetDlgItem, GetMenuItemCount, IDOK, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
         SetDlgItemTextW, WM_COMMAND,
     };
 
@@ -1688,7 +1725,7 @@ mod tests {
                 unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetFocus(Some(hwnd)); }
                 assert_eq!(unsafe { GetFocus() }, hwnd);
                 window.draw_initial_frame().unwrap();
-                let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                let edit_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
                 assert!(!edit_menu.0.is_null());
                 let item = unsafe {
                     GetMenuState(edit_menu, MenuCommand::InsertSymbol as u32, MF_BYCOMMAND)
@@ -2279,7 +2316,7 @@ mod tests {
     }
 
     fn verify_document_menu(window: &Window) {
-        let menu = unsafe { GetMenu(window.hwnd) };
+        let menu = unsafe { crate::document_menu::document_menu(window.hwnd) };
         assert_eq!(unsafe { GetMenuItemCount(Some(menu)) }, 5);
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("menu-source.hwpx");

@@ -1,0 +1,660 @@
+//! Hangul 2024 style dialogs built on Win32 dialog templates.
+//!
+//! A dialog lists its controls with pixel rectangles measured from Hangul at 100% scale. The
+//! template only creates the controls; `open` places them in pixels, applies Hangul's font and
+//! white background, and paints section rules, field boxes and tab headers. Controls keep their
+//! numeric IDs, so callers and tests drive them exactly like ordinary dialog controls.
+
+use std::cell::RefCell;
+
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, LineTo,
+    MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, Rectangle, RoundRect, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT, WHITE_BRUSH,
+};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, NMHDR, ODS_DISABLED, ODS_SELECTED};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AdjustWindowRectEx, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetDlgItem, GetWindowLongW, GetWindowRect,
+    MoveWindow, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT,
+};
+use windows::core::PCWSTR;
+
+use crate::hangul_chrome::{ChromePainter, icons::Icon};
+
+/// A spin button's ID is its field's ID plus this.
+pub(crate) const SPIN: u16 = 100;
+pub(crate) const BUTTON: u16 = 0x0080;
+pub(crate) const EDIT: u16 = 0x0081;
+pub(crate) const STATIC: u16 = 0x0082;
+pub(crate) const COMBO: u16 = 0x0085;
+
+const WS_CHILD: u32 = 0x4000_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const WS_DISABLED: u32 = 0x0800_0000;
+const WS_TABSTOP: u32 = 0x0001_0000;
+const WS_GROUP: u32 = 0x0002_0000;
+const WS_VSCROLL: u32 = 0x0020_0000;
+const ES_AUTOHSCROLL: u32 = 0x0080;
+const SS_RIGHT: u32 = 0x0002;
+const SS_CENTER: u32 = 0x0001;
+const SS_CENTERIMAGE: u32 = 0x0200;
+const BS_DEFPUSHBUTTON: u32 = 0x0001;
+const BS_AUTOCHECKBOX: u32 = 0x0003;
+const BS_AUTORADIOBUTTON: u32 = 0x0009;
+const BS_OWNERDRAW: u32 = 0x000B;
+const CBS_DROPDOWNLIST: u32 = 0x0003;
+const UDS_ARROWKEYS: u32 = 0x0020;
+const UDS_HOTTRACK: u32 = 0x0100;
+
+/// What a control is. Positions are pixels at 96 DPI in client coordinates.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kind {
+    Label,
+    /// Right-aligned label, as Hangul puts captions before fields.
+    LabelRight,
+    /// Centred caption under an icon button.
+    Caption,
+    /// Bold section heading followed by a rule to `rule_end` (the control's width).
+    Section,
+    /// A numeric or text field without its own border; the box is painted around it.
+    Field,
+    /// A spin button that steps the field `id - SPIN`.
+    Spin,
+    Button,
+    DefaultButton,
+    Check,
+    Radio,
+    /// Radio that holds state for an icon button; it is never shown.
+    HiddenRadio,
+    Combo,
+    /// Square icon toggle button drawn with a ribbon icon.
+    IconButton(Icon),
+    /// A status line for validation messages.
+    Status,
+    /// A button the dialog draws itself (for example a colour swatch).
+    OwnerButton,
+    /// An area the dialog draws itself (for example a live preview). It reports clicks (STN_CLICKED).
+    OwnerStatic,
+    /// A list box inside a painted light frame.
+    List,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Control {
+    pub(crate) id: u16,
+    pub(crate) kind: Kind,
+    pub(crate) rect: [i32; 4],
+    pub(crate) text: &'static str,
+    pub(crate) enabled: bool,
+    /// Width of the unit text painted inside a field box (0 for none).
+    pub(crate) unit: &'static str,
+}
+
+pub(crate) const fn c(id: u16, kind: Kind, rect: [i32; 4], text: &'static str) -> Control {
+    Control { id, kind, rect, text, enabled: true, unit: "" }
+}
+
+pub(crate) const fn off(id: u16, kind: Kind, rect: [i32; 4], text: &'static str) -> Control {
+    Control { id, kind, rect, text, enabled: false, unit: "" }
+}
+
+/// A field with a unit painted inside its box. Its spin button uses ID `id + SPIN`.
+pub(crate) const fn field(id: u16, rect: [i32; 4], unit: &'static str) -> Control {
+    Control { id, kind: Kind::Field, rect, text: "", enabled: true, unit }
+}
+
+/// Painted decoration other than fields: tab headers and plain frames.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Decor {
+    /// Tab labels starting at (x, y); the first is active and underlined in blue.
+    Tabs { x: i32, y: i32, labels: &'static [&'static str] },
+    /// Light grey rectangle border.
+    Frame([i32; 4]),
+    /// Filled light grey rectangle.
+    Panel([i32; 4]),
+    /// A light horizontal rule (x, y, width).
+    Rule([i32; 3]),
+    /// A page drawing with text lines inside a grey panel, as in 편집 용지.
+    PagePreview([i32; 4]),
+}
+
+pub(crate) struct Layout {
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) controls: &'static [Control],
+    pub(crate) decor: &'static [Decor],
+}
+
+/// Labels without an ID get IDs from here so every control can be found and placed.
+const AUTO_ID: u16 = 0x7400;
+
+fn control_id(index: usize, control: &Control) -> u16 {
+    if control.id == 0 { AUTO_ID + index as u16 } else { control.id }
+}
+
+/// Builds an in-memory dialog template for `layout`. Controls start at zero size; `place`
+/// gives them their Hangul positions when the dialog opens.
+pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
+    // WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT
+    let style: u32 = 0x8000_0000 | 0x00C0_0000 | 0x0008_0000 | 0x80 | 0x40;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, layout.controls.len() as u16, 0, 0, 0, 0, 0, 0];
+    units.extend(title.encode_utf16().chain([0, 9]));
+    units.extend("맑은 고딕".encode_utf16().chain([0]));
+    for (index, control) in layout.controls.iter().enumerate() {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        let (class, mut style): (Option<u16>, u32) = match control.kind {
+            Kind::Label | Kind::Section => (Some(STATIC), SS_CENTERIMAGE),
+            Kind::LabelRight => (Some(STATIC), SS_RIGHT | SS_CENTERIMAGE),
+            Kind::Caption => (Some(STATIC), SS_CENTER | SS_CENTERIMAGE),
+            Kind::Status => (Some(STATIC), 0),
+            Kind::Field => (Some(EDIT), WS_TABSTOP | ES_AUTOHSCROLL),
+            Kind::Spin => (None, UDS_ARROWKEYS | UDS_HOTTRACK),
+            Kind::Button => (Some(BUTTON), WS_TABSTOP),
+            Kind::DefaultButton => (Some(BUTTON), WS_TABSTOP | BS_DEFPUSHBUTTON),
+            Kind::Check => (Some(BUTTON), WS_TABSTOP | BS_AUTOCHECKBOX),
+            Kind::Radio => (Some(BUTTON), WS_TABSTOP | BS_AUTORADIOBUTTON),
+            Kind::HiddenRadio => (Some(BUTTON), BS_AUTORADIOBUTTON),
+            Kind::Combo => (Some(COMBO), WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST),
+            Kind::IconButton(_) | Kind::OwnerButton => (Some(BUTTON), WS_TABSTOP | BS_OWNERDRAW),
+            Kind::OwnerStatic => (Some(STATIC), 0x000D | 0x0100),
+            // LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT
+            Kind::List => (Some(0x0083), WS_TABSTOP | WS_VSCROLL | 0x0001 | 0x0010 | 0x0040 | 0x0100),
+        };
+        if !matches!(control.kind, Kind::HiddenRadio) {
+            style |= WS_VISIBLE;
+        }
+        if !control.enabled {
+            style |= WS_DISABLED;
+        }
+        if matches!(control.kind, Kind::Radio | Kind::HiddenRadio) && index > 0
+            && !matches!(layout.controls[index - 1].kind, Kind::Radio | Kind::HiddenRadio)
+        {
+            style |= WS_GROUP;
+        }
+        let style = style | WS_CHILD;
+        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        // Zero-sized; `place` positions everything in pixels.
+        units.extend([0, 0, 0, 0]);
+        units.push(control_id(index, control));
+        match class {
+            Some(atom) => units.extend([0xffff, atom]),
+            None => units.extend("msctls_updown32".encode_utf16().chain([0])),
+        }
+        units.extend(control.text.encode_utf16().chain([0, 0]));
+    }
+    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+/// Per-dialog drawing resources, stored in a thread-local map by dialog handle.
+struct Resources {
+    dialog: HWND,
+    layout: &'static Layout,
+    font: HFONT,
+    bold: HFONT,
+    painter: Option<ChromePainter>,
+    /// The highlighted label of a `Decor::Tabs` strip.
+    active_tab: usize,
+}
+
+fn tab_label_width(label: &str) -> i32 {
+    label.chars().map(|ch| if ch.is_ascii() { 7 } else { 13 }).sum::<i32>()
+}
+
+/// The tab label under a client point (in device pixels), for dialogs whose tabs switch content.
+pub(crate) fn tab_at(dialog: HWND, point_x: i32, point_y: i32) -> Option<usize> {
+    let dpi = unsafe { GetDpiForWindow(dialog) }.max(96);
+    let (px, py) = (point_x * 96 / dpi as i32, point_y * 96 / dpi as i32);
+    with_resources(dialog, |resources| {
+        resources.layout.decor.iter().find_map(|decor| {
+            let Decor::Tabs { x, y, labels } = *decor else { return None };
+            if !(y - 4..=y + 24).contains(&py) {
+                return None;
+            }
+            let mut cursor = x;
+            for (index, label) in labels.iter().enumerate() {
+                let width = tab_label_width(label);
+                if (cursor - 10..cursor + width + 10).contains(&px) {
+                    return Some(index);
+                }
+                cursor += width + 21;
+            }
+            None
+        })
+    }).flatten()
+}
+
+/// Highlights tab `index` and repaints the strip.
+pub(crate) fn set_active_tab(dialog: HWND, index: usize) {
+    with_resources(dialog, |resources| resources.active_tab = index);
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(dialog), None, true) };
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<Resources>> = const { RefCell::new(Vec::new()) };
+}
+
+fn scale(value: i32, dpi: u32) -> i32 {
+    (i64::from(value) * i64::from(dpi.max(96)) / 96) as i32
+}
+
+fn make_font(dpi: u32, bold: bool) -> HFONT {
+    let mut font = LOGFONTW {
+        lfHeight: -scale(12, dpi),
+        lfWeight: if bold { 700 } else { 400 },
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
+    for (out, unit) in font.lfFaceName.iter_mut().zip("맑은 고딕".encode_utf16()) {
+        *out = unit;
+    }
+    unsafe { CreateFontIndirectW(&font) }
+}
+
+/// Call from WM_INITDIALOG: sizes and centres the dialog over its owner, places every control in
+/// pixels and applies Hangul's font.
+pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) {
+    let dpi = unsafe { GetDpiForWindow(dialog) }.max(96);
+    let font = make_font(dpi, false);
+    let bold = make_font(dpi, true);
+    for (index, control) in layout.controls.iter().enumerate() {
+        let Ok(child) = (unsafe { GetDlgItem(Some(dialog), i32::from(control_id(index, control))) }) else { continue };
+        let [x, y, w, h] = control.rect;
+        let h = if matches!(control.kind, Kind::Combo) { h + 200 } else { h };
+        // A section heading only covers its text so the painted rule after it stays visible.
+        let w = if matches!(control.kind, Kind::Section) {
+            control.text.chars().map(|ch| if ch.is_ascii() { 7 } else { 13 }).sum::<i32>() + 4
+        } else {
+            w
+        };
+        let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(y, dpi), scale(w, dpi), scale(h, dpi), false) };
+        let chosen = if matches!(control.kind, Kind::Section) { bold } else { font };
+        unsafe { SendMessageW(child, WM_SETFONT, Some(WPARAM(chosen.0 as usize)), Some(LPARAM(0))) };
+        if matches!(control.kind, Kind::List) {
+            // LB_SETITEMHEIGHT: Hangul's list rows are 24 pixels.
+            unsafe { SendMessageW(child, 0x01A0, Some(WPARAM(0)), Some(LPARAM(scale(24, dpi) as isize))) };
+        }
+        if matches!(control.kind, Kind::Spin) {
+            // UDM_SETRANGE32 0..1000 so the up arrow reports a positive delta.
+            unsafe { SendMessageW(child, 0x046F, Some(WPARAM(0)), Some(LPARAM(1000))) };
+            unsafe { SendMessageW(child, 0x0467, Some(WPARAM(0)), Some(LPARAM(500))) };
+        }
+    }
+    // Hangul opens with the first enabled input focused and selected; the templates list the
+    // buttons first, so the dialog manager would otherwise focus the default button.
+    let first_input = layout.controls.iter().enumerate()
+        .find(|(_, control)| control.enabled && matches!(control.kind, Kind::Field | Kind::Combo));
+    if let Some((index, control)) = first_input {
+        if let Ok(child) = unsafe { GetDlgItem(Some(dialog), i32::from(control_id(index, control))) } {
+            const WM_NEXTDLGCTL: u32 = 0x0028;
+            let _ = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(dialog), WM_NEXTDLGCTL, WPARAM(child.0 as usize), LPARAM(1))
+            };
+        }
+    }
+    // Client size and centring over the owner.
+    let style = WINDOW_STYLE(unsafe { GetWindowLongW(dialog, GWL_STYLE) } as u32);
+    let ex_style = WINDOW_EX_STYLE(unsafe { GetWindowLongW(dialog, GWL_EXSTYLE) } as u32);
+    let mut frame = RECT { left: 0, top: 0, right: scale(layout.width, dpi), bottom: scale(layout.height, dpi) };
+    let _ = unsafe { AdjustWindowRectEx(&mut frame, style, false, ex_style) };
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let mut anchor = RECT::default();
+    let center = owner.and_then(|owner| unsafe { GetWindowRect(owner, &mut anchor) }.ok().map(|_| anchor));
+    let (x, y) = center.map_or((100, 100), |r| ((r.left + r.right - width) / 2, (r.top + r.bottom - height) / 2));
+    let _ = unsafe { SetWindowPos(dialog, None, x.max(0), y.max(0), width, height, SWP_NOZORDER) };
+    let _ = SWP_NOSIZE;
+    OPEN.with_borrow_mut(|open| {
+        open.retain(|resources| resources.dialog != dialog);
+        open.push(Resources { dialog, layout, font, bold, painter: ChromePainter::new().ok(), active_tab: 0 });
+    });
+}
+
+/// Call from WM_DESTROY (or after the modal loop) to free the dialog's fonts.
+pub(crate) fn release(dialog: HWND) {
+    OPEN.with_borrow_mut(|open| {
+        open.retain(|resources| {
+            if resources.dialog != dialog {
+                return true;
+            }
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(resources.font.0));
+                let _ = DeleteObject(HGDIOBJ(resources.bold.0));
+            }
+            false
+        });
+    });
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16))
+}
+
+/// Handles the messages that give the dialog Hangul's look. Returns Some(result) when handled.
+pub(crate) fn handle(dialog: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> Option<isize> {
+    const WM_PAINT: u32 = 0x000F;
+    const WM_DESTROY: u32 = 0x0002;
+    const WM_CTLCOLORDLG: u32 = 0x0136;
+    const WM_CTLCOLORSTATIC: u32 = 0x0138;
+    const WM_CTLCOLORBTN: u32 = 0x0135;
+    const WM_DRAWITEM: u32 = 0x002B;
+    const WM_NOTIFY: u32 = 0x004E;
+    match message {
+        WM_CTLCOLORDLG | WM_CTLCOLORBTN => Some(unsafe { GetStockObject(WHITE_BRUSH) }.0 as isize),
+        WM_CTLCOLORSTATIC => {
+            let hdc = HDC(word.0 as *mut _);
+            unsafe {
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, rgb(34, 34, 34));
+            }
+            Some(unsafe { GetStockObject(WHITE_BRUSH) }.0 as isize)
+        }
+        WM_PAINT => {
+            paint(dialog);
+            Some(0)
+        }
+        WM_DRAWITEM => {
+            let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
+            // ODT_LISTBOX
+            if item.CtlType.0 == 2 {
+                draw_list_item(dialog, item);
+            } else {
+                draw_icon_button(dialog, item);
+            }
+            Some(1)
+        }
+        WM_NOTIFY => {
+            let header = unsafe { &*(parameter.0 as *const NMHDR) };
+            // UDN_DELTAPOS
+            if header.code == 0xFFFF_FD2E {
+                #[repr(C)]
+                struct NmUpDown { hdr: NMHDR, pos: i32, delta: i32 }
+                let notice = unsafe { &*(parameter.0 as *const NmUpDown) };
+                step_field(dialog, header.idFrom as u16, notice.delta);
+                return Some(1);
+            }
+            None
+        }
+        WM_DESTROY => {
+            release(dialog);
+            None
+        }
+        _ => None,
+    }
+}
+
+fn with_resources<T>(dialog: HWND, action: impl FnOnce(&mut Resources) -> T) -> Option<T> {
+    OPEN.with_borrow_mut(|open| open.iter_mut().find(|resources| resources.dialog == dialog).map(action))
+}
+
+fn paint(dialog: HWND) {
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(dialog, &mut paint) };
+    let dpi = unsafe { GetDpiForWindow(dialog) }.max(96);
+    let mut client = RECT::default();
+    let _ = unsafe { GetClientRect(dialog, &mut client) };
+    unsafe { FillRect(hdc, &client, HBRUSH(GetStockObject(WHITE_BRUSH).0)) };
+    with_resources(dialog, |resources| {
+        let s = |value: i32| scale(value, dpi);
+        let edge = unsafe { CreatePen(PS_SOLID, 1, rgb(217, 217, 217)) };
+        let field_edge = unsafe { CreatePen(PS_SOLID, 1, rgb(201, 201, 201)) };
+        let rule = unsafe { CreatePen(PS_SOLID, 1, rgb(224, 224, 224)) };
+        let accent = unsafe { CreatePen(PS_SOLID, s(2).max(2), rgb(20, 147, 234)) };
+        let panel = unsafe { CreateSolidBrush(rgb(235, 235, 235)) };
+        let old_pen = unsafe { SelectObject(hdc, HGDIOBJ(edge.0)) };
+        let old_brush = unsafe { SelectObject(hdc, GetStockObject(NULL_BRUSH)) };
+        for decor in resources.layout.decor {
+            match *decor {
+                Decor::Frame([x, y, w, h]) => unsafe {
+                    SelectObject(hdc, HGDIOBJ(edge.0));
+                    let _ = Rectangle(hdc, s(x), s(y), s(x + w), s(y + h));
+                },
+                Decor::Panel([x, y, w, h]) => unsafe {
+                    FillRect(hdc, &RECT { left: s(x), top: s(y), right: s(x + w), bottom: s(y + h) }, panel);
+                },
+                Decor::Rule([x, y, w]) => unsafe {
+                    SelectObject(hdc, HGDIOBJ(rule.0));
+                    let _ = MoveToEx(hdc, s(x), s(y), None);
+                    let _ = LineTo(hdc, s(x + w), s(y));
+                },
+                Decor::PagePreview([x, y, w, h]) => unsafe {
+                    FillRect(hdc, &RECT { left: s(x), top: s(y), right: s(x + w), bottom: s(y + h) }, panel);
+                    // A portrait page with body lines, centred in the panel.
+                    let (pw, ph) = (s(84), s(118));
+                    let (px, py) = (s(x) + (s(w) - pw) / 2, s(y) + (s(h) - ph) / 2);
+                    let ink = CreatePen(PS_SOLID, 1, rgb(60, 60, 60));
+                    SelectObject(hdc, HGDIOBJ(ink.0));
+                    SelectObject(hdc, GetStockObject(WHITE_BRUSH));
+                    let _ = Rectangle(hdc, px, py, px + pw, py + ph);
+                    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                    for row in 0..18 {
+                        let line_y = py + s(14) + row * s(5);
+                        let right = if row % 4 == 3 { px + pw - s(36) } else { px + pw - s(14) };
+                        let _ = MoveToEx(hdc, px + s(14), line_y, None);
+                        let _ = LineTo(hdc, right, line_y);
+                    }
+                    SelectObject(hdc, HGDIOBJ(edge.0));
+                    let _ = DeleteObject(HGDIOBJ(ink.0));
+                },
+                Decor::Tabs { x, y, labels } => unsafe {
+                    SelectObject(hdc, HGDIOBJ(resources.font.0));
+                    SetBkMode(hdc, TRANSPARENT);
+                    let mut cursor = x;
+                    let active = resources.active_tab;
+                    for (index, label) in labels.iter().enumerate() {
+                        let mut text: Vec<u16> = label.encode_utf16().collect();
+                        let width = tab_label_width(label);
+                        SetTextColor(hdc, if index == active { rgb(20, 147, 234) } else { rgb(34, 34, 34) });
+                        let mut area = RECT { left: s(cursor), top: s(y), right: s(cursor + width + 4), bottom: s(y + 20) };
+                        DrawTextW(hdc, &mut text, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                        if index == active {
+                            SelectObject(hdc, HGDIOBJ(accent.0));
+                            let _ = MoveToEx(hdc, s(cursor - 10), s(y + 22), None);
+                            let _ = LineTo(hdc, s(cursor + width + 10), s(y + 22));
+                        }
+                        if index + 1 < labels.len() {
+                            SelectObject(hdc, HGDIOBJ(rule.0));
+                            let _ = MoveToEx(hdc, s(cursor + width + 10), s(y + 5), None);
+                            let _ = LineTo(hdc, s(cursor + width + 10), s(y + 16));
+                        }
+                        cursor += width + 21;
+                    }
+                },
+            }
+        }
+        for (index, control) in resources.layout.controls.iter().enumerate() {
+            let [x, y, w, h] = control.rect;
+            match control.kind {
+                Kind::Section => unsafe {
+                    // The rule starts after the heading text and runs to the control's right edge.
+                    let text_width = control.text.chars().map(|ch| if ch.is_ascii() { 7 } else { 13 }).sum::<i32>();
+                    // A heading no wider than its text has no rule, as 프린터 선택 in 인쇄.
+                    if w > text_width + 8 {
+                        SelectObject(hdc, HGDIOBJ(rule.0));
+                        let _ = MoveToEx(hdc, s(x + text_width + 8), s(y + h / 2), None);
+                        let _ = LineTo(hdc, s(x + w), s(y + h / 2));
+                    }
+                },
+                Kind::List => unsafe {
+                    SelectObject(hdc, HGDIOBJ(edge.0));
+                    let _ = Rectangle(hdc, s(x - 1), s(y - 1), s(x + w + 1), s(y + h + 1));
+                },
+                Kind::Field => unsafe {
+                    SelectObject(hdc, HGDIOBJ(field_edge.0));
+                    let unit_width = if control.unit.is_empty() { 0 } else { 24 };
+                    let _ = RoundRect(hdc, s(x - 4), s(y - 3), s(x + w + unit_width + 4), s(y + h + 3), s(4), s(4));
+                    if !control.unit.is_empty() {
+                        SelectObject(hdc, HGDIOBJ(resources.font.0));
+                        SetBkMode(hdc, TRANSPARENT);
+                        SetTextColor(hdc, rgb(34, 34, 34));
+                        let mut text: Vec<u16> = control.unit.encode_utf16().collect();
+                        let mut area = RECT { left: s(x + w + 2), top: s(y), right: s(x + w + unit_width + 2), bottom: s(y + h) };
+                        DrawTextW(hdc, &mut text, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                    }
+                },
+                _ => {}
+            }
+            let _ = index;
+        }
+        unsafe {
+            SelectObject(hdc, old_pen);
+            SelectObject(hdc, old_brush);
+            let _ = DeleteObject(HGDIOBJ(edge.0));
+            let _ = DeleteObject(HGDIOBJ(field_edge.0));
+            let _ = DeleteObject(HGDIOBJ(rule.0));
+            let _ = DeleteObject(HGDIOBJ(accent.0));
+            let _ = DeleteObject(HGDIOBJ(panel.0));
+        }
+    });
+    let _ = unsafe { EndPaint(dialog, &paint) };
+}
+
+/// The icon toggle buttons hold their state in a "pressed" window property set by the caller.
+/// A list row as Hangul draws it: dark text with a light grey band for the selection.
+fn draw_list_item(dialog: HWND, item: &DRAWITEMSTRUCT) {
+    let rect = item.rcItem;
+    let hdc = item.hDC;
+    let selected = (item.itemState.0 & ODS_SELECTED.0) != 0;
+    let dpi = unsafe { GetDpiForWindow(dialog) }.max(96);
+    unsafe {
+        let band = CreateSolidBrush(if selected { rgb(229, 229, 229) } else { rgb(255, 255, 255) });
+        FillRect(hdc, &rect, band);
+        let _ = DeleteObject(HGDIOBJ(band.0));
+    }
+    if item.itemID == u32::MAX {
+        return;
+    }
+    // LB_GETTEXTLEN / LB_GETTEXT
+    let length = unsafe { SendMessageW(item.hwndItem, 0x018A, Some(WPARAM(item.itemID as usize)), None) }.0;
+    if length <= 0 {
+        return;
+    }
+    let mut text = vec![0_u16; length as usize + 1];
+    let read = unsafe {
+        SendMessageW(item.hwndItem, 0x0189, Some(WPARAM(item.itemID as usize)), Some(LPARAM(text.as_mut_ptr() as isize)))
+    }.0.max(0) as usize;
+    text.truncate(read);
+    let font = with_resources(dialog, |resources| resources.font);
+    unsafe {
+        let old = font.map(|font| SelectObject(hdc, HGDIOBJ(font.0)));
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, rgb(34, 34, 34));
+        // Text after a tab goes in a second column at 65% of the row, as 스타일's 단축키.
+        let (first, second) = match text.iter().position(|&unit| unit == 9) {
+            Some(tab) => (text[..tab].to_vec(), Some(text[tab + 1..].to_vec())),
+            None => (text, None),
+        };
+        let mut first = first;
+        let mut area = RECT { left: rect.left + scale(10, dpi), ..rect };
+        DrawTextW(hdc, &mut first, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        if let Some(mut second) = second {
+            let mut column = RECT { left: rect.left + (rect.right - rect.left) * 65 / 100, ..rect };
+            DrawTextW(hdc, &mut second, &mut column, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        }
+        if let Some(old) = old {
+            SelectObject(hdc, old);
+        }
+    }
+}
+
+fn draw_icon_button(dialog: HWND, item: &DRAWITEMSTRUCT) {
+    let id = item.CtlID as u16;
+    let pressed = is_pressed(item.hwndItem) || (item.itemState.0 & ODS_SELECTED.0) != 0;
+    let disabled = (item.itemState.0 & ODS_DISABLED.0) != 0;
+    let dpi = unsafe { GetDpiForWindow(dialog) }.max(96);
+    let rect = item.rcItem;
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    with_resources(dialog, |resources| {
+        let icon = resources.layout.controls.iter().find_map(|control| match control.kind {
+            Kind::IconButton(icon) if control.id == id => Some(icon),
+            _ => None,
+        });
+        let Some(icon) = icon else { return };
+        let Some(painter) = resources.painter.as_mut() else { return };
+        let _ = painter.paint(item.hDC, width, height, dpi, |canvas| {
+            use crate::hangul_chrome::{Rect, rgb as color};
+            canvas.clear(color(255, 255, 255));
+            let frame = Rect::new(0.0, 0.0, canvas.width, canvas.height);
+            if pressed {
+                canvas.fill(frame, color(224, 223, 223));
+                canvas.outline(frame, color(170, 170, 170), 1.0);
+            } else {
+                canvas.outline(frame, color(204, 204, 204), 1.0);
+            }
+            let size = 24.0;
+            crate::hangul_chrome::icons::draw(canvas, icon, (canvas.width - size) / 2.0, (canvas.height - size) / 2.0, size, !disabled);
+        });
+    });
+}
+
+const PRESSED: PCWSTR = windows::core::w!("JueonyPressed");
+
+fn is_pressed(button: HWND) -> bool {
+    !unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(button, PRESSED) }.0.is_null()
+}
+
+/// Marks an icon button as pressed (selected) or not and repaints it.
+pub(crate) fn set_pressed(dialog: HWND, id: u16, pressed: bool) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::WindowsAndMessaging::{RemovePropW, SetPropW};
+    let Ok(button) = (unsafe { GetDlgItem(Some(dialog), i32::from(id)) }) else { return };
+    unsafe {
+        if pressed {
+            let _ = SetPropW(button, PRESSED, Some(HANDLE(1 as *mut _)));
+        } else {
+            let _ = RemovePropW(button, PRESSED);
+        }
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true);
+    }
+}
+
+/// Steps the numeric field before a spin button: by 1 for whole numbers, by 0.5 otherwise.
+fn step_field(dialog: HWND, spin: u16, delta: i32) {
+    let field = spin.wrapping_sub(SPIN);
+    let Ok(edit) = (unsafe { GetDlgItem(Some(dialog), i32::from(field)) }) else { return };
+    let mut buffer = [0_u16; 64];
+    let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(edit, &mut buffer) } as usize;
+    let text = String::from_utf16_lossy(&buffer[..length]);
+    let Ok(value) = text.trim().parse::<f64>() else { return };
+    let decimals = text.trim().split_once('.').map_or(0, |(_, fraction)| fraction.len());
+    let step = if decimals == 0 { 1.0 } else { 0.5 };
+    let next = (value + f64::from(delta.signum()) * step).max(0.0);
+    let formatted = if decimals == 0 { format!("{next:.0}") } else { format!("{next:.decimals$}") };
+    let wide: Vec<u16> = formatted.encode_utf16().chain([0]).collect();
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
+}
+
+/// Fills a dropdown list and selects one entry.
+pub(crate) fn fill_combo(dialog: HWND, id: u16, entries: &[&str], selected: usize) {
+    const CB_ADDSTRING: u32 = 0x0143;
+    const CB_SETCURSEL: u32 = 0x014E;
+    let Ok(combo) = (unsafe { GetDlgItem(Some(dialog), i32::from(id)) }) else { return };
+    for entry in entries {
+        let wide: Vec<u16> = entry.encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(combo, CB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+    }
+    unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(selected)), None) };
+}
+
+/// The selected index of a dropdown list.
+pub(crate) fn combo_selection(dialog: HWND, id: u16) -> Option<usize> {
+    const CB_GETCURSEL: u32 = 0x0147;
+    let combo = unsafe { GetDlgItem(Some(dialog), i32::from(id)) }.ok()?;
+    usize::try_from(unsafe { SendMessageW(combo, CB_GETCURSEL, None, None) }.0).ok()
+}
+
+/// The standard bottom row of every Hangul dialog: 대화 상자 설정 and 구성….
+pub(crate) const fn settings_row(y: i32, width: i32) -> [Control; 3] {
+    [
+        c(0, Kind::Label, [16, y, 76, 23], "대화 상자 설정"),
+        c(0x73F0, Kind::Combo, [95, y, width - 155, 23], ""),
+        off(0x73F1, Kind::Button, [width - 52, y, 46, 23], "구성..."),
+    ]
+}
+
+pub(crate) fn fill_settings_row(dialog: HWND) {
+    fill_combo(dialog, 0x73F0, &["사용자 지정"], 0);
+}

@@ -2,15 +2,16 @@ use super::*;
 use crate::find_dialog::FindDirection;
 use jueony_editor_native::{DocumentFormat, FontWeight, PageOrientation, Paragraph, open};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
+    GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW,
 };
 
 #[test]
 fn hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats() {
+    let _window_class = super::TEST_WINDOW_CLASS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
-    let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    let edit_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
     let ids = (0..unsafe { GetMenuItemCount(Some(edit_menu)) })
         .map(|position| unsafe { GetMenuItemID(edit_menu, position) })
         .collect::<Vec<_>>();

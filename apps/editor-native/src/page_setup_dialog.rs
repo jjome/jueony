@@ -7,11 +7,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, CheckRadioButton, EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME,
-    DS_SETFONT, DialogBoxIndirectParamW, ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW,
+    BM_GETCHECK, DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW,
     SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult};
 
@@ -64,7 +62,7 @@ impl std::error::Error for PageSetupDialogError {
 pub(crate) fn edit_page_setup(
     owner: HWND, initial: SectionPageSetup,
 ) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
-    edit_page_setup_with_title(owner, initial, "용지 설정")
+    edit_page_setup_with_title(owner, initial, "편집 용지")
 }
 
 pub(crate) fn edit_page_setup_with_title(
@@ -143,9 +141,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         let state = unsafe { &*(parameter.0 as *const DialogState) };
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        initialize_hangul(window, state.initial);
         if let Err(error) = initialize(window, state.initial) {
             fail(window, state, error);
         }
+        return 1;
+    }
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    if message == WM_COMMAND && hangul_command(window, word) {
         return 1;
     }
     let id = word.0 as u16;
@@ -186,9 +191,30 @@ fn initialize(window: HWND, setup: SectionPageSetup) -> WinResult<()> {
     for ((id, _), length) in FIELDS.into_iter().zip(lengths) {
         let edit = control(window, id)?;
         unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_UNITS)), None) };
-        set_text(window, id, &format_mm(length))?;
+        set_text(window, id, &display_mm(length))?;
     }
     Ok(())
+}
+
+/// Hangul shows one decimal; an unchanged field keeps its exact stored length (see read_setup).
+fn display_mm(PageLength(units): PageLength) -> String {
+    format!("{:.1}", f64::from(units) * 25.4 / 7200.0)
+}
+
+fn initial_lengths(setup: SectionPageSetup) -> [PageLength; 9] {
+    let margins = setup.margins;
+    [
+        setup.paper_width, setup.paper_height, margins.left, margins.right, margins.top,
+        margins.bottom, margins.header, margins.footer, margins.gutter,
+    ]
+}
+
+/// The raw text of a field.
+fn field_text(window: HWND, id: u16) -> Option<String> {
+    let edit = control(window, id).ok()?;
+    let mut buffer = [0; MAX_FIELD_UNITS + 1];
+    let read = unsafe { GetWindowTextW(edit, &mut buffer) } as usize;
+    String::from_utf16(&buffer[..read]).ok()
 }
 
 enum InputError {
@@ -204,7 +230,12 @@ impl From<Error> for InputError {
 
 fn read_setup(window: HWND, initial: SectionPageSetup) -> Result<SectionPageSetup, InputError> {
     let mut lengths = [PageLength(0); FIELDS.len()];
-    for (value, (id, label)) in lengths.iter_mut().zip(FIELDS) {
+    let originals = initial_lengths(initial);
+    for ((value, (id, label)), original) in lengths.iter_mut().zip(FIELDS).zip(originals) {
+        if field_text(window, id).is_some_and(|text| text.trim() == display_mm(original)) {
+            *value = original;
+            continue;
+        }
         *value = read_number(window, id)?.ok_or_else(|| InputError::Field {
             id, message: format!("{label}에 0 이상의 수를 입력하세요. 소수점 아래는 세 자리까지 입력할 수 있습니다."),
         })?;
@@ -322,57 +353,160 @@ fn set_text(window: HWND, id: u16, text: &str) -> WinResult<()> {
     unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(terminated.as_ptr())) }
 }
 
+const PAPER_KIND: u16 = 572;
+const PORTRAIT_ICON: u16 = 575;
+const LANDSCAPE_ICON: u16 = 576;
+const BIND_ONE: u16 = 577;
+const BIND_TWO: u16 = 578;
+const BIND_TOP: u16 = 579;
+const SCOPE: u16 = 580;
+
+/// Paper kinds offered by Hangul's 종류 list, with their short and long edges in millimetres.
+const PAPER_KINDS: [(&str, f64, f64); 7] = [
+    ("A4(국배판) [210 x 297 mm]", 210.0, 297.0),
+    ("A3(국배2배판) [297 x 420 mm]", 297.0, 420.0),
+    ("A5(국배반판) [148 x 210 mm]", 148.0, 210.0),
+    ("B4(타블로이드) [257 x 364 mm]", 257.0, 364.0),
+    ("B5(46배판) [182 x 257 mm]", 182.0, 257.0),
+    ("Letter [215.9 x 279.4 mm]", 215.9, 279.4),
+    ("Legal [215.9 x 355.6 mm]", 215.9, 355.6),
+];
+const CUSTOM_KIND: &str = "사용자 정의";
+
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
+use crate::hangul_chrome::icons::Icon;
+
+/// Hangul 2024's 편집 용지 dialog, measured at 100% scale (client pixels).
+static LAYOUT: Layout = Layout {
+    width: 662,
+    height: 640,
+    controls: &CONTROLS,
+    decor: &[
+        Decor::Tabs { x: 26, y: 11, labels: &["기본", "줄 격자"] },
+        Decor::Frame([16, 40, 541, 556]),
+        Decor::PagePreview([211, 319, 150, 150]),
+        Decor::Rule([32, 547, 508]),
+    ],
+};
+
+static CONTROLS: [Control; 56] = {
+    let [settings_label, settings_combo, settings_button] = hd::settings_row(605, 562);
+    [
+        c(APPLY, Kind::DefaultButton, [568, 11, 92, 28], "설정(&D)"),
+        c(CANCEL, Kind::Button, [568, 46, 92, 28], "취소"),
+        c(0, Kind::Section, [32, 57, 508, 16], "용지 종류"),
+        c(0, Kind::Label, [44, 80, 26, 23], "종류"),
+        c(PAPER_KIND, Kind::Combo, [72, 80, 362, 23], ""),
+        off(0, Kind::Button, [441, 80, 46, 23], "등록..."),
+        off(0, Kind::Button, [492, 80, 39, 23], "삭제"),
+        c(0, Kind::Label, [44, 112, 24, 23], "폭"),
+        field(PAPER_SHORT, [77, 115, 44, 18], "mm"),
+        c(PAPER_SHORT + SPIN, Kind::Spin, [150, 111, 15, 25], ""),
+        c(0, Kind::Label, [184, 112, 28, 23], "길이"),
+        field(PAPER_LONG, [216, 115, 44, 18], "mm"),
+        c(PAPER_LONG + SPIN, Kind::Spin, [289, 111, 15, 25], ""),
+        c(0, Kind::Section, [32, 143, 198, 16], "용지 방향"),
+        c(0, Kind::Section, [250, 143, 290, 16], "제본"),
+        c(PORTRAIT, Kind::HiddenRadio, [0, 0, 0, 0], "세로"),
+        c(LANDSCAPE, Kind::HiddenRadio, [0, 0, 0, 0], "가로"),
+        c(PORTRAIT_ICON, Kind::IconButton(Icon::Portrait), [65, 163, 44, 44], "세로"),
+        c(0, Kind::Caption, [57, 209, 60, 18], "세로"),
+        c(LANDSCAPE_ICON, Kind::IconButton(Icon::Landscape), [155, 163, 44, 44], "가로"),
+        c(0, Kind::Caption, [147, 209, 60, 18], "가로"),
+        c(BIND_ONE, Kind::IconButton(Icon::BindOne), [283, 163, 44, 44], "한쪽"),
+        c(0, Kind::Caption, [275, 209, 60, 18], "한쪽"),
+        off(BIND_TWO, Kind::IconButton(Icon::BindTwo), [373, 163, 44, 44], "맞쪽"),
+        c(0, Kind::Caption, [365, 209, 60, 18], "맞쪽"),
+        off(BIND_TOP, Kind::IconButton(Icon::BindTop), [463, 163, 44, 44], "위로"),
+        c(0, Kind::Caption, [455, 209, 60, 18], "위로"),
+        c(0, Kind::Section, [32, 237, 508, 16], "용지 여백"),
+        c(0, Kind::LabelRight, [190, 259, 64, 23], "위쪽"),
+        field(TOP, [263, 262, 44, 18], "mm"),
+        c(TOP + SPIN, Kind::Spin, [336, 258, 15, 25], ""),
+        c(0, Kind::LabelRight, [190, 289, 64, 23], "머리말"),
+        field(HEADER, [263, 292, 44, 18], "mm"),
+        c(HEADER + SPIN, Kind::Spin, [336, 288, 15, 25], ""),
+        c(0, Kind::LabelRight, [120, 337, 84, 22], "왼쪽"),
+        field(LEFT, [119, 370, 44, 18], "mm"),
+        c(LEFT + SPIN, Kind::Spin, [192, 366, 15, 25], ""),
+        c(0, Kind::LabelRight, [120, 396, 84, 22], "제본"),
+        field(GUTTER, [119, 429, 44, 18], "mm"),
+        c(GUTTER + SPIN, Kind::Spin, [192, 425, 15, 25], ""),
+        c(0, Kind::Label, [367, 337, 60, 22], "오른쪽"),
+        field(RIGHT, [371, 370, 44, 18], "mm"),
+        c(RIGHT + SPIN, Kind::Spin, [444, 366, 15, 25], ""),
+        c(0, Kind::LabelRight, [190, 477, 64, 23], "꼬리말"),
+        field(FOOTER, [263, 480, 44, 18], "mm"),
+        c(FOOTER + SPIN, Kind::Spin, [336, 476, 15, 25], ""),
+        c(0, Kind::LabelRight, [190, 507, 64, 23], "아래쪽"),
+        field(BOTTOM, [263, 510, 44, 18], "mm"),
+        c(BOTTOM + SPIN, Kind::Spin, [336, 506, 15, 25], ""),
+        c(STATUS, Kind::Status, [370, 290, 175, 44], ""),
+        c(0, Kind::Label, [32, 557, 52, 23], "적용 범위"),
+        c(SCOPE, Kind::Combo, [86, 557, 150, 23], ""),
+        off(0, Kind::Check, [257, 557, 220, 23], "현재 설정 값을 새 문서에 적용"),
+        settings_label,
+        settings_combo,
+        settings_button,
+    ]
+};
+
 fn native_template(title: &str) -> Vec<u32> {
-    const STATIC: u16 = 0x0082;
-    const EDIT: u16 = 0x0081;
-    const BUTTON: u16 = 0x0080;
-    const LABEL: u16 = u16::MAX;
-    const TAB: u32 = WS_TABSTOP.0;
-    const NUMBER: u32 = TAB | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
-    const RADIO: u32 = BS_AUTORADIOBUTTON as u32;
-    let controls = [
-        (LABEL, STATIC, [12, 12, 58, 11], 0, "용지 방향"),
-        (PORTRAIT, BUTTON, [75, 10, 62, 14], RADIO | WS_GROUP.0 | TAB, "세로"),
-        (LANDSCAPE, BUTTON, [143, 10, 62, 14], RADIO, "가로"),
-        (LABEL, STATIC, [12, 33, 330, 11], WS_GROUP.0, "용지 규격 (mm)"),
-        (LABEL, STATIC, [12, 50, 85, 11], 0, "짧은 변"),
-        (PAPER_SHORT, EDIT, [103, 48, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [183, 50, 85, 11], 0, "긴 변"),
-        (PAPER_LONG, EDIT, [274, 48, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [12, 72, 330, 11], 0, "여백 (mm)"),
-        (LABEL, STATIC, [12, 90, 85, 11], 0, "왼쪽"),
-        (LEFT, EDIT, [103, 88, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [183, 90, 85, 11], 0, "오른쪽"),
-        (RIGHT, EDIT, [274, 88, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [12, 110, 85, 11], 0, "위쪽"),
-        (TOP, EDIT, [103, 108, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [183, 110, 85, 11], 0, "아래쪽"),
-        (BOTTOM, EDIT, [274, 108, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [12, 130, 85, 11], 0, "머리말"),
-        (HEADER, EDIT, [103, 128, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [183, 130, 85, 11], 0, "꼬리말"),
-        (FOOTER, EDIT, [274, 128, 66, 14], NUMBER, ""),
-        (LABEL, STATIC, [12, 150, 85, 11], 0, "제본"),
-        (GUTTER, EDIT, [103, 148, 66, 14], NUMBER, ""),
-        (STATUS, STATIC, [12, 171, 328, 22], 0, ""),
-        (APPLY, BUTTON, [194, 199, 68, 17], TAB | BS_DEFPUSHBUTTON as u32, "적용"),
-        (CANCEL, BUTTON, [272, 199, 68, 17], TAB, "취소"),
-    ];
-    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 352, 227, 0, 0];
-    units.extend(title.encode_utf16().chain([0, 9]));
-    units.extend("Segoe UI".encode_utf16().chain([0]));
-    for (id, class, bounds, style, text) in controls {
-        if units.len() % 2 != 0 {
-            units.push(0);
+    hd::template(title, &LAYOUT)
+}
+
+/// Shows the orientation on the icon buttons and selects the matching paper kind.
+fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
+    let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+    hd::place(window, owner, &LAYOUT);
+    hd::fill_settings_row(window);
+    hd::fill_combo(window, SCOPE, &["문서 전체"], 0);
+    let mut kinds: Vec<&str> = PAPER_KINDS.iter().map(|(name, _, _)| *name).collect();
+    kinds.push(CUSTOM_KIND);
+    let short = f64::from(setup.paper_width.0) * 25.4 / 7200.0;
+    let long = f64::from(setup.paper_height.0) * 25.4 / 7200.0;
+    let selected = PAPER_KINDS.iter()
+        .position(|(_, kind_short, kind_long)| (kind_short - short).abs() < 0.6 && (kind_long - long).abs() < 0.6)
+        .unwrap_or(PAPER_KINDS.len());
+    hd::fill_combo(window, PAPER_KIND, &kinds, selected);
+    show_orientation(window, setup.orientation);
+    hd::set_pressed(window, BIND_ONE, true);
+}
+
+fn show_orientation(window: HWND, orientation: PageOrientation) {
+    hd::set_pressed(window, PORTRAIT_ICON, orientation == PageOrientation::Portrait);
+    hd::set_pressed(window, LANDSCAPE_ICON, orientation == PageOrientation::Landscape);
+}
+
+/// Icon buttons and the paper kind list. Returns true when the command was handled.
+fn hangul_command(window: HWND, word: WPARAM) -> bool {
+    let id = word.0 as u16;
+    let code = (word.0 >> 16) as u16;
+    match id {
+        PORTRAIT_ICON | LANDSCAPE_ICON => {
+            let (selected, orientation) = if id == PORTRAIT_ICON {
+                (PORTRAIT, PageOrientation::Portrait)
+            } else {
+                (LANDSCAPE, PageOrientation::Landscape)
+            };
+            let _ = unsafe { CheckRadioButton(window, i32::from(PORTRAIT), i32::from(LANDSCAPE), i32::from(selected)) };
+            show_orientation(window, orientation);
+            true
         }
-        let style = style | (WS_CHILD | WS_VISIBLE).0;
-        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
-        units.extend(bounds);
-        units.extend([id, 0xffff, class]);
-        units.extend(text.encode_utf16().chain([0, 0]));
+        BIND_ONE => {
+            hd::set_pressed(window, BIND_ONE, true);
+            true
+        }
+        // CBN_SELCHANGE
+        PAPER_KIND if code == 1 => {
+            if let Some((_, short, long)) = hd::combo_selection(window, PAPER_KIND).and_then(|index| PAPER_KINDS.get(index)) {
+                let _ = set_text(window, PAPER_SHORT, &format!("{short:.1}"));
+                let _ = set_text(window, PAPER_LONG, &format!("{long:.1}"));
+            }
+            true
+        }
+        _ => false,
     }
-    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
 }
 
 #[cfg(test)]

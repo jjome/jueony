@@ -63,7 +63,7 @@ fn b079_first_table_caption_menu_appends_one_verified_digit() {
 fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static str) {
     use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
 
     on_caption_desktop(test_name, || {
         let (initial, edited_text) = if APPENDS { ("A1", "A12") } else { ("표 1", "표 2") };
@@ -128,7 +128,7 @@ fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static st
             let (point, _, _) = point_for(&window, table);
             let send = || command(hwnd, MenuCommand::EditFirstTableCaption);
             let assert_caption_menu = |available| {
-                let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
                 assert!(!menu.0.is_null());
                 unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0 as usize)), None); }
                 for command in [MenuCommand::EditObjectCaption, MenuCommand::EditFirstTableCaption] {

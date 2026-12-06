@@ -17,6 +17,24 @@ mod comparison_text;
 #[cfg(windows)]
 mod credential_session;
 #[cfg(windows)]
+mod hangul_chrome;
+#[cfg(windows)]
+mod hangul_dialog;
+#[cfg(windows)]
+mod character_shape_dialog;
+#[cfg(windows)]
+mod symbol_table_dialog;
+#[cfg(windows)]
+mod hangul_print_dialog;
+#[cfg(windows)]
+mod style_dialog;
+#[cfg(windows)]
+mod page_number_dialog;
+#[cfg(windows)]
+mod header_footer_dialog;
+#[cfg(windows)]
+mod paragraph_shape_dialog;
+#[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;
@@ -113,6 +131,8 @@ mod shortcut_matrix;
 #[cfg(windows)]
 mod story_dialog;
 #[cfg(windows)]
+// The earlier list dialog, kept for its desktop tests; 문자표 (symbol_table_dialog) replaced it.
+#[cfg_attr(not(test), allow(dead_code))]
 mod symbol_dialog;
 #[cfg(windows)]
 mod text_store;

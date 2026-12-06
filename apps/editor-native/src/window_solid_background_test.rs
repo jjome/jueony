@@ -2,7 +2,7 @@ use super::*;
 use jueony_editor_native::{BackgroundParity::{Even, Odd}, open};
 use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW};
+use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW};
 
 #[test]
 fn solid_background_menu_preserves_master_and_neighbor_in_both_formats() {
@@ -20,7 +20,7 @@ fn solid_background_menu_preserves_master_and_neighbor_in_both_formats() {
 
 fn exercise_master_line() {
     let window = Window::create().unwrap();
-    let file_menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 0) };
+    let file_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(window.hwnd), 0) };
     assert!((0..unsafe { GetMenuItemCount(Some(file_menu)) }).any(|position| {
         (unsafe { GetMenuItemID(file_menu, position) }) == MenuCommand::SectionSolidBackground as u32
     }));

@@ -60,10 +60,10 @@ fn exercise(wire: Wire) {
         let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(owner, || "section agent window steps".to_owned());
         if remove {
             // 통합 뒤에도 메뉴 1864는 새 문구로 설치되어 있다(1865·1866 머리말·꼬리말 항목 옆).
-            use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+            use windows::Win32::UI::WindowsAndMessaging::{GetMenuStringW, MF_BYCOMMAND};
             let mut label = [0u16; 64];
             let length = unsafe {
-                GetMenuStringW(GetMenu(owner), MenuCommand::ModelRemoveEmptySection as u32, Some(&mut label), MF_BYCOMMAND)
+                GetMenuStringW(crate::document_menu::document_menu(owner), MenuCommand::ModelRemoveEmptySection as u32, Some(&mut label), MF_BYCOMMAND)
             };
             assert_eq!(String::from_utf16_lossy(&label[..length.max(0) as usize]), "OpenAI 빈 본문 구역 삭제 제안…");
         }

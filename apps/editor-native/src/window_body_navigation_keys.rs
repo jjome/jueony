@@ -60,7 +60,7 @@ impl WindowState {
         let scale = f64::from(page.zoom);
         if scale > 0.0 && preview.move_body_viewport_edge([
             -f64::from(page.left) / scale, -f64::from(page.top) / scale,
-            f64::from(width) / scale, f64::from(height - STATUS_HEIGHT) / scale,
+            f64::from(width) / scale, f64::from(height - crate::hangul_chrome::bottom_height()) / scale,
         ], end).is_some() {
             self.sync_active_tsf(&mut preview);
             invalidate(hwnd);
@@ -116,7 +116,7 @@ impl WindowState {
             let x = destination.x as f32;
             let y = (destination.y + destination.height / 2.0) as f32;
             if !(0.0..width).contains(&(page.left + x * page.zoom))
-                || !(0.0..height - STATUS_HEIGHT).contains(&(page.top + y * page.zoom))
+                || !(0.0..height - crate::hangul_chrome::bottom_height()).contains(&(page.top + y * page.zoom))
             {
                 view.reveal_page_point(x, y, width, height, sheet);
             }

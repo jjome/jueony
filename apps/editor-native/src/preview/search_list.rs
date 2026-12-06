@@ -1,0 +1,88 @@
+//! Every body match of a query, for the 탐색 pane's result list.
+
+use super::*;
+
+/// One match: its range, one-based page and the surrounding text.
+#[derive(Clone, Debug)]
+pub(crate) struct SearchHit {
+    pub(crate) range: TextRange,
+    pub(crate) page: u32,
+    pub(crate) context: String,
+}
+
+impl Preview {
+    /// All body matches, or None when the body cannot be searched. The flag says the engine
+    /// stopped at its result limit.
+    pub(crate) fn body_search_hits(&self, query: &str) -> Option<(Vec<SearchHit>, bool)> {
+        let found = self.editor.find_body_text(self.version, query).ok()?;
+        let hits = found.ranges.iter().map(|range| {
+            let start = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+            let page = self.editor.caret_rect(self.version, start).map_or(0, |rect| rect.page_index) + 1;
+            let text = self.editor.paragraph(self.version, range.paragraph).unwrap_or("");
+            SearchHit { range: range.clone(), page, context: context(text, range.bytes.clone()) }
+        }).collect();
+        Some((hits, found.has_more))
+    }
+
+    /// Selects a listed match, as 다음 찾기 would, and returns its bounds for scrolling.
+    pub(crate) fn select_search_hit(&mut self, hit: &SearchHit) -> Option<[BodyCaretRect; 2]> {
+        let bounds = self.select_search_range(&hit.range, true).ok()?;
+        self.show_notice(format!("{}쪽의 검색 결과로 이동했습니다.", hit.page));
+        Some(bounds)
+    }
+}
+
+impl Preview {
+    /// Where each body paragraph ends on the shown page (x, y, height in page DIPs), for
+    /// 보기 > 문단 부호. Stops after a few thousand paragraphs so paint stays quick.
+    pub(crate) fn paragraph_end_marks(&self) -> Vec<[f32; 3]> {
+        const LIMIT: usize = 4000;
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        let mut marks = Vec::new();
+        let mut visited = 0;
+        for section in 0.. {
+            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
+                break;
+            }
+            for index in 0.. {
+                let paragraph = Paragraph { section, index };
+                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
+                visited += 1;
+                if visited > LIMIT {
+                    return marks;
+                }
+                let end = TextPosition { paragraph, byte: text.len() };
+                if let Ok(rect) = self.editor.caret_rect(self.version, end) {
+                    if rect.page_index == shown {
+                        marks.push([rect.x as f32, rect.y as f32, rect.height as f32]);
+                    } else if rect.page_index > shown {
+                        return marks;
+                    }
+                }
+            }
+        }
+        marks
+    }
+}
+
+/// Up to twelve characters either side of the match, on one line.
+fn context(text: &str, bytes: std::ops::Range<usize>) -> String {
+    let (Some(before), Some(found), Some(after)) = (text.get(..bytes.start), text.get(bytes.clone()), text.get(bytes.end..)) else {
+        return String::new();
+    };
+    let before: String = before.chars().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
+    let after: String = after.chars().take(12).collect();
+    format!("{before}[{found}]{after}").replace(['\r', '\n', '\t'], " ")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn context_marks_the_match_and_trims_long_neighbours() {
+        assert_eq!(super::context("hello abc world", 6..9), "hello [abc] world");
+        let long = "가".repeat(20) + "찾기" + &"나".repeat(20);
+        let start = "가".repeat(20).len();
+        let shown = super::context(&long, start..start + "찾기".len());
+        assert_eq!(shown, "가".repeat(12) + "[찾기]" + &"나".repeat(12));
+    }
+}

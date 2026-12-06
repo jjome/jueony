@@ -3,7 +3,8 @@ use std::cell::{Cell, UnsafeCell};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Controls::Dialogs::{
-    COMMON_DLG_ERRORS, CommDlgExtendedError, FINDMSGSTRINGW, FINDREPLACEW, FR_DIALOGTERM, FR_DOWN,
+    COMMON_DLG_ERRORS, CommDlgExtendedError, FINDMSGSTRINGW, FINDREPLACE_FLAGS, FINDREPLACEW, FR_DIALOGTERM, FR_DOWN,
+    FR_ENABLETEMPLATEHANDLE,
     FR_ENABLEHOOK, FR_FINDNEXT, FR_HIDEMATCHCASE, FR_HIDEWHOLEWORD, FR_MATCHCASE, FR_REPLACE,
     FR_REPLACEALL, FindTextW, ReplaceTextW,
 };
@@ -73,6 +74,96 @@ struct DialogStorage {
     request: UnsafeCell<FINDREPLACEW>,
     query: UnsafeCell<Field>,
     replacement: UnsafeCell<Field>,
+    /// Fixed global memory holding the Hangul-style dialog template.
+    template: windows::Win32::Foundation::HGLOBAL,
+}
+
+impl Drop for DialogStorage {
+    fn drop(&mut self) {
+        if !self.template.is_invalid() {
+            let _ = unsafe { windows::Win32::Foundation::GlobalFree(Some(self.template)) };
+        }
+    }
+}
+
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use windows::Win32::UI::Controls::{chx2, psh1, psh2, rad1, rad2};
+
+const OK: u16 = 1;
+const CLOSE: u16 = 2;
+
+/// Hangul 2024's 찾아 바꾸기 dialog (client pixels at 100%).
+static REPLACE_LAYOUT: Layout = Layout { width: 548, height: 271, controls: &REPLACE_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 258])] };
+
+static REPLACE_CONTROLS: [Control; 25] = [
+    c(psh1 as u16, Kind::Button, [445, 10, 94, 26], "바꾸기(&R)"),
+    c(OK, Kind::DefaultButton, [445, 43, 94, 26], "다음 찾기(&F)"),
+    c(psh2 as u16, Kind::Button, [445, 76, 94, 26], "모두 바꾸기(&A)"),
+    c(CLOSE, Kind::Button, [445, 115, 94, 26], "닫기"),
+    c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
+    field(edt1 as u16, [88, 27, 276, 18], ""),
+    c(0, Kind::Label, [32, 55, 52, 23], "바꿀 내용"),
+    field(edt2 as u16, [88, 58, 276, 18], ""),
+    c(0, Kind::Section, [32, 88, 384, 16], "선택 사항"),
+    off(0, Kind::Check, [44, 106, 110, 20], "대소문자 구별"),
+    off(0, Kind::Check, [44, 130, 110, 20], "여러 단어 찾기"),
+    off(0, Kind::Check, [44, 154, 110, 20], "아무개 문자"),
+    off(0, Kind::Check, [44, 178, 110, 20], "자소 단위 찾기"),
+    off(0, Kind::Check, [160, 106, 120, 20], "온전한 낱말"),
+    off(0, Kind::Check, [160, 130, 120, 20], "띄어쓰기 무시"),
+    off(0, Kind::Check, [160, 154, 120, 20], "한글로 한자 찾기"),
+    off(0, Kind::Check, [160, 178, 120, 20], "조사 자동 교정"),
+    c(0, Kind::Section, [32, 208, 384, 16], "찾을 방향"),
+    c(rad2 as u16, Kind::Radio, [44, 228, 66, 20], "아래로"),
+    c(rad1 as u16, Kind::Radio, [120, 228, 56, 20], "위로"),
+    off(0, Kind::Radio, [186, 228, 76, 20], "문서 전체"),
+    // chx1 marks where Jueony's search scope list goes; Windows hides both checkboxes.
+    c(chx1 as u16, Kind::Check, [300, 227, 110, 23], ""),
+    c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
+    c(0, Kind::Label, [272, 227, 26, 23], "범위"),
+    c(0, Kind::Label, [0, 0, 0, 0], ""),
+];
+
+/// The 찾기 dialog: the same layout without the replacement row and buttons.
+static FIND_LAYOUT: Layout = Layout { width: 548, height: 240, controls: &FIND_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 227])] };
+
+static FIND_CONTROLS: [Control; 22] = [
+    c(OK, Kind::DefaultButton, [445, 10, 94, 26], "다음 찾기(&F)"),
+    off(0, Kind::Button, [445, 43, 94, 26], "모두 찾기(&D)"),
+    c(CLOSE, Kind::Button, [445, 82, 94, 26], "닫기"),
+    c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
+    field(edt1 as u16, [88, 27, 276, 18], ""),
+    c(0, Kind::Section, [32, 57, 384, 16], "선택 사항"),
+    off(0, Kind::Check, [44, 75, 110, 20], "대소문자 구별"),
+    off(0, Kind::Check, [44, 99, 110, 20], "여러 단어 찾기"),
+    off(0, Kind::Check, [44, 123, 110, 20], "아무개 문자"),
+    off(0, Kind::Check, [44, 147, 110, 20], "자소 단위 찾기"),
+    off(0, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
+    off(0, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
+    off(0, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),
+    off(0, Kind::Check, [160, 147, 120, 20], "조사 자동 교정"),
+    c(0, Kind::Section, [32, 177, 384, 16], "찾을 방향"),
+    c(rad2 as u16, Kind::Radio, [44, 197, 66, 20], "아래로"),
+    c(rad1 as u16, Kind::Radio, [120, 197, 56, 20], "위로"),
+    off(0, Kind::Radio, [186, 197, 76, 20], "문서 전체"),
+    c(chx1 as u16, Kind::Check, [300, 196, 110, 23], ""),
+    c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
+    c(0, Kind::Label, [272, 196, 26, 23], "범위"),
+    c(0, Kind::Label, [0, 0, 0, 0], ""),
+];
+
+/// Copies a dialog template into fixed global memory, as FR_ENABLETEMPLATEHANDLE requires.
+fn template_handle(title: &str, layout: &Layout) -> windows::Win32::Foundation::HGLOBAL {
+    use windows::Win32::System::Memory::{GMEM_FIXED, GlobalAlloc};
+    let template = hd::template(title, layout);
+    let bytes = template.len() * size_of::<u32>();
+    match unsafe { GlobalAlloc(GMEM_FIXED, bytes) } {
+        Ok(memory) => {
+            unsafe { std::ptr::copy_nonoverlapping(template.as_ptr().cast::<u8>(), memory.0.cast::<u8>(), bytes) };
+            memory
+        }
+        Err(_) => windows::Win32::Foundation::HGLOBAL::default(),
+    }
 }
 
 pub(crate) struct FindDialog {
@@ -96,22 +187,31 @@ impl FindDialog {
         if message == 0 {
             return Err(FindDialogError::RegisterMessage(Error::from_thread()));
         }
+        let (title, layout): (&str, &'static Layout) = match mode {
+            FindDialogMode::Find => ("찾기", &FIND_LAYOUT),
+            FindDialogMode::Replace => ("찾아 바꾸기", &REPLACE_LAYOUT),
+        };
+        let template = template_handle(title, layout);
         let storage = Box::new(DialogStorage {
             request: UnsafeCell::new(FINDREPLACEW::default()),
             query: UnsafeCell::new(query),
             replacement: UnsafeCell::new(replacement),
+            template,
         });
         let request = storage.request.get();
+        let hangul = if template.is_invalid() { FINDREPLACE_FLAGS(0) } else { FR_ENABLETEMPLATEHANDLE };
         unsafe {
             // Windows writes both the request flags and the two fixed, heap-backed fields.
             request.write(FINDREPLACEW {
                 lStructSize: size_of::<FINDREPLACEW>() as u32,
                 hwndOwner: owner,
-                Flags: FR_DOWN | FR_MATCHCASE | FR_HIDEMATCHCASE | FR_HIDEWHOLEWORD | FR_ENABLEHOOK,
+                hInstance: windows::Win32::Foundation::HINSTANCE(template.0),
+                Flags: FR_DOWN | FR_MATCHCASE | FR_HIDEMATCHCASE | FR_HIDEWHOLEWORD | FR_ENABLEHOOK | hangul,
                 lpstrFindWhat: PWSTR(storage.query.get().cast()),
                 lpstrReplaceWith: PWSTR(storage.replacement.get().cast()),
                 wFindWhatLen: FIELD_CAPACITY as u16,
                 wReplaceWithLen: FIELD_CAPACITY as u16,
+                lCustData: LPARAM(std::ptr::from_ref(layout) as isize),
                 lpfnHook: Some(limit_edit_fields),
                 ..Default::default()
             });
@@ -237,16 +337,32 @@ fn read_field(window: HWND, id: u32, field: &UnsafeCell<Field>) -> Option<String
 }
 
 unsafe extern "system" fn limit_edit_fields(
-    window: HWND, message: u32, _wparam: WPARAM, _lparam: LPARAM,
+    window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM,
 ) -> usize {
+    if message != WM_INITDIALOG {
+        // Hangul look: white background, painted field boxes and section rules.
+        return match hd::handle(window, message, wparam, lparam) {
+            Some(0) => 1,
+            Some(result) => result as usize,
+            None => 0,
+        };
+    }
     if message == WM_INITDIALOG {
+        let request = unsafe { (lparam.0 as *const FINDREPLACEW).as_ref() };
+        let layout = request.and_then(|request| unsafe { (request.lCustData.0 as *const Layout).as_ref() });
+        if let (Some(request), Some(layout)) = (request, layout) {
+            if request.Flags.contains(FR_ENABLETEMPLATEHANDLE) {
+                hd::place(window, Some(request.hwndOwner), layout);
+            }
+        }
         for id in [edt1, edt2] {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), id as i32) } {
                 unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_UNITS)), None) };
             }
         }
         let _ = add_scope_control(window);
-        // Returning FALSE here would leave the modeless dialog hidden until a second activation.
+        // Hangul starts searching downwards; Windows only sets the radios in the find dialog.
+        let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, rad1 as i32, rad2 as i32, rad2 as i32) };        // Returning FALSE here would leave the modeless dialog hidden until a second activation.
         // TRUE lets the default procedure show it and focus the first field.
         return 1;
     }

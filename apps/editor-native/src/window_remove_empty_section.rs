@@ -31,7 +31,7 @@ pub(in crate::window) mod tests {
     use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu,
+        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenuItemCount, GetMenuItemID, GetSubMenu,
         GetWindow, IDNO, SendMessageW,
     };
 
@@ -51,7 +51,7 @@ pub(in crate::window) mod tests {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
-        let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        let edit_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
         assert!((0..unsafe { GetMenuItemCount(Some(edit_menu)) }).any(|i|
             (unsafe { GetMenuItemID(edit_menu, i) }) == MenuCommand::RemoveEmptySection as u32));
         let scratch = tempfile::tempdir().unwrap();

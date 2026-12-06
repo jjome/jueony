@@ -159,6 +159,12 @@ impl WindowState {
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };
+                renderer.set_body_margins(self.chrome_body_margins(&preview));
+                renderer.set_paragraph_marks(if self.chrome_attached() && crate::hangul_chrome::view_flag("문단 부호") {
+                    preview.paragraph_end_marks()
+                } else {
+                    Vec::new()
+                });
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
                         self.group_paint_frame.set(group_frame);
@@ -238,6 +244,7 @@ impl WindowState {
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
         self.recheck_ordered_restore_after_paint(hwnd);
+        self.refresh_chrome();
     }
 
     pub(super) fn publish_accessible_page(&self, page: Option<(DocumentVersion, &DocumentPage)>) {

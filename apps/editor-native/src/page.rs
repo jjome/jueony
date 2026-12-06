@@ -1,9 +1,13 @@
 use jueony_editor_native::view_preferences::{DocumentScroll, ViewPreferences, ZoomPercent};
 
 const DIP_PER_MM: f32 = 96.0 / 25.4;
-const GUTTER: f32 = 24.0;
+const GUTTER: f32 = 22.0;
+/// Extra room Hangul keeps on the left of a horizontally centred page.
+const HORIZONTAL_BIAS: f32 = 7.0;
 const SCROLL_STEP: f32 = 52.0;
-pub const STATUS_HEIGHT: f32 = 30.0;
+/// The document tab row and status bar below the document.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const STATUS_HEIGHT: f32 = crate::hangul_chrome::TAB_ROW + crate::hangul_chrome::STATUS_ROW;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PageDirection {
@@ -91,7 +95,7 @@ impl View {
     }
 
     pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {
-        let content_height = (height - STATUS_HEIGHT).max(1.0);
+        let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
         let zoom = match self.zoom {
             Zoom::Fit => ((width - 2.0 * GUTTER).max(1.0) / sheet.width)
                 .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height)
@@ -103,6 +107,8 @@ impl View {
         let page_width = sheet.width * zoom;
         let page_height = sheet.height * zoom;
         let (left, _) = position(width, page_width, self.scroll_x);
+        // Hangul centres a page that fits with its left gap 7 DIPs wider than the right one.
+        let left = if position(width, page_width, 0.0).1 == 0.0 { left + HORIZONTAL_BIAS / 2.0 } else { left };
         let (top, _) = position(content_height, page_height, self.scroll_y);
         Page {
             left,
@@ -147,12 +153,27 @@ impl View {
         let page = self.page(width, height, sheet);
         self.scroll(
             (page.left + x * page.zoom - width * 0.5) / SCROLL_STEP,
-            (page.top + y * page.zoom - (height - STATUS_HEIGHT) * 0.5) / SCROLL_STEP,
+            (page.top + y * page.zoom - (height - crate::hangul_chrome::bottom_height()) * 0.5) / SCROLL_STEP,
             width, height, sheet,
         );
         let revealed = self.page(width, height, sheet);
         (0.0..width).contains(&(revealed.left + x * revealed.zoom))
-            && (0.0..height - STATUS_HEIGHT).contains(&(revealed.top + y * revealed.zoom))
+            && (0.0..height - crate::hangul_chrome::bottom_height()).contains(&(revealed.top + y * revealed.zoom))
+    }
+
+    /// The vertical scroll thumb as (start, length) fractions of the scrollable height.
+    pub fn vertical_thumb(self, width: f32, height: f32, sheet: Sheet) -> (f32, f32) {
+        let (_, max_y) = self.scroll_limits(width, height, sheet);
+        let content = (height - crate::hangul_chrome::bottom_height()).max(1.0);
+        let total = content + max_y;
+        (self.scroll_y.clamp(0.0, max_y) / total, content / total)
+    }
+
+    /// Scrolls so the thumb starts at `fraction` of the scrollable height.
+    pub fn set_vertical_fraction(&mut self, fraction: f32, width: f32, height: f32, sheet: Sheet) {
+        let (_, max_y) = self.scroll_limits(width, height, sheet);
+        let content = (height - crate::hangul_chrome::bottom_height()).max(1.0);
+        self.scroll_y = (fraction * (content + max_y)).clamp(0.0, max_y);
     }
 
     pub fn saved_scroll(self) -> Option<DocumentScroll> {
@@ -168,7 +189,7 @@ impl View {
 
     fn scroll_limits(self, width: f32, height: f32, sheet: Sheet) -> (f32, f32) {
         let zoom = self.page(width, height, sheet).zoom;
-        let content_height = (height - STATUS_HEIGHT).max(1.0);
+        let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
         (position(width, sheet.width * zoom, 0.0).1, position(content_height, sheet.height * zoom, 0.0).1)
     }
 }
@@ -191,7 +212,7 @@ mod tests {
     fn fitted_page_preserves_a4_ratio_and_stays_above_the_status_bar() {
         for (width, height) in [(484.0, 360.0), (1080.0, 800.0), (3200.0, 2100.0)] {
             let page = View::fit().page(width, height, Sheet::A4);
-            assert!((page.left + page.right - width).abs() < 0.01);
+            assert!((page.left + page.right - width - HORIZONTAL_BIAS).abs() < 0.01);
             assert!(page.top >= 0.0 && page.bottom <= height - STATUS_HEIGHT);
             let ratio = (page.right - page.left) / (page.bottom - page.top);
             assert!((ratio - 210.0 / 297.0).abs() < 0.001);
@@ -208,6 +229,6 @@ mod tests {
         view.scroll(100.0, 100.0, 850.0, 500.0, Sheet::A4);
         let page = view.page(850.0, 500.0, Sheet::A4);
         assert!((page.right + GUTTER - 850.0).abs() < 0.01);
-        assert!((page.bottom + GUTTER - 470.0).abs() < 0.01);
+        assert!((page.bottom + GUTTER - (500.0 - STATUS_HEIGHT)).abs() < 0.01);
     }
 }

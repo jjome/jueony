@@ -259,7 +259,7 @@ impl WindowState {
                 let x = page.left + bound.x as f32 * page.zoom;
                 let top = page.top + bound.y as f32 * page.zoom;
                 let bottom = top + bound.height as f32 * page.zoom;
-                x < 0.0 || x >= width || top < 0.0 || bottom > height - STATUS_HEIGHT
+                x < 0.0 || x >= width || top < 0.0 || bottom > height - crate::hangul_chrome::bottom_height()
             });
             if clipped {
                 *view = View::fit();

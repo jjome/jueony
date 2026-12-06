@@ -146,7 +146,7 @@ impl WindowState {
         let x = (point.x - self.document_client_left(hwnd)) as f32 * dip;
         let y = (point.y as f32 - self.tab_height.get() as f32) * dip;
         let page = self.view.get().page(width, height, sheet);
-        let bottom = height - STATUS_HEIGHT;
+        let bottom = height - crate::hangul_chrome::bottom_height();
         if !(0.0..width).contains(&x) || !(page.left..page.right).contains(&x)
             || !(0.0..bottom).contains(&y)
         {

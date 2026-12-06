@@ -6,6 +6,15 @@ use jueony_editor_native::macro_replay::manual_model::{
     ManualReplayReview, ManualTarget, PreparedManualRequest,
 };
 use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
+#[path = "preview/character_shape.rs"]
+mod character_shape;
+pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
+#[path = "preview/search_list.rs"]
+mod search_list;
+pub(crate) use search_list::SearchHit;
+#[path = "preview/paragraph_shape.rs"]
+mod paragraph_shape;
+pub(crate) use paragraph_shape::{ParagraphShape, ParagraphShapeTarget};
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
 #[path = "preview/rectangle_set_view.rs"]
@@ -151,7 +160,7 @@ use jueony_editor_native::document_compare::{ComparisonSelection, ComparisonSide
 use crate::clipboard::{ClipboardCommand, ClipboardError, PasteFormat, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
-use crate::page::{PageDirection, STATUS_HEIGHT, Sheet, View};
+use crate::page::{PageDirection, Sheet, View};
 use crate::selection::{BodySelection, Direction, horizontal_span, text_span};
 use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 #[cfg(test)]
@@ -3372,6 +3381,18 @@ impl Preview {
         Ok(())
     }
 
+    fn body_width(&self, version: DocumentVersion, section: usize) -> Option<PageLength> {
+        let setup = self.editor.section_page_setup(version, section).ok()?;
+        let (short, long) = (setup.paper_width.0.min(setup.paper_height.0), setup.paper_width.0.max(setup.paper_height.0));
+        let paper = match setup.orientation {
+            jueony_editor_native::PageOrientation::Portrait => short,
+            jueony_editor_native::PageOrientation::Landscape => long,
+        };
+        let margins = setup.margins;
+        paper.checked_sub(margins.left.0)?.checked_sub(margins.right.0)?.checked_sub(margins.gutter.0)
+            .filter(|width| *width > 0).map(PageLength)
+    }
+
     pub(crate) fn insert_table(
         &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<(), DocumentError> {
@@ -3379,7 +3400,17 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let (version, at) = base;
-        let (version, table) = if let Some(width) = width {
+        // Hangul's 단에 맞춤 draws a solid grid across the body width; the plain engine path
+        // reuses the blank document's borderless fill, so prefer the bordered creation path.
+        let fitted = match width {
+            Some(_) => None,
+            None => self.body_width(version, at.paragraph.section).and_then(|width| {
+                self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, width).ok()
+            }),
+        };
+        let (version, table) = if let Some(receipt) = fitted {
+            (receipt.version, Some(receipt.table))
+        } else if let Some(width) = width {
             let receipt = self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, width)?;
             (receipt.version, Some(receipt.table))
         } else {
@@ -4021,7 +4052,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let sheet = page_sheet(page);
         let projected = view.page(width, height, sheet);
         let top = f64::from((-projected.top / projected.zoom).max(0.0));
-        let bottom = f64::from(((height - STATUS_HEIGHT - projected.top) / projected.zoom).min(sheet.height));
+        let bottom = f64::from(((height - crate::hangul_chrome::bottom_height() - projected.top) / projected.zoom).min(sheet.height));
         let left = f64::from((-projected.left / projected.zoom).max(0.0));
         let right = f64::from(((width - projected.left) / projected.zoom).min(sheet.width));
         let pointer_x = f64::from((pointer_x - projected.left) / projected.zoom);

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::UI::Controls::{ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TBBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, GW_OWNER, GetCursorPos, GetMenu, GetWindow,
+    AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, GW_OWNER, GetCursorPos, GetWindow,
     GetWindowRect, MF_BYCOMMAND, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SendMessageW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_WORKAREA,
     TrackPopupMenu, WINDOW_STYLE, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU,
@@ -171,7 +171,7 @@ impl WindowState {
             },
         };
         let checked = if shown { MF_CHECKED } else { MF_UNCHECKED };
-        unsafe { CheckMenuItem(GetMenu(hwnd), toolbar.toggle_command() as u32, (MF_BYCOMMAND | checked).0); }
+        unsafe { CheckMenuItem(crate::document_menu::document_menu(hwnd), toolbar.toggle_command() as u32, (MF_BYCOMMAND | checked).0); }
         let _ = unsafe { SetFocus(Some(hwnd)) };
     }
 
@@ -411,7 +411,7 @@ unsafe extern "system" fn palette_proc(palette: HWND, message: u32, wparam: WPAR
                     palettes.iter().find(|(_, _, window)| *window == palette.0 as isize).map(|(_, toolbar, _)| *toolbar)
                 });
                 if let Some(toolbar) = toolbar {
-                    unsafe { CheckMenuItem(GetMenu(owner), toolbar.toggle_command() as u32, (MF_BYCOMMAND | MF_UNCHECKED).0); }
+                    unsafe { CheckMenuItem(crate::document_menu::document_menu(owner), toolbar.toggle_command() as u32, (MF_BYCOMMAND | MF_UNCHECKED).0); }
                 }
                 let _ = unsafe { SetFocus(Some(owner)) };
             }
@@ -450,7 +450,7 @@ mod desktop_tests {
             window.draw_initial_frame().unwrap();
             let menu = |command: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
             let checked = |command: MenuCommand| {
-                let flags = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuState(GetMenu(hwnd), command as u32, MF_BYCOMMAND) };
+                let flags = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuState(crate::document_menu::document_menu(hwnd), command as u32, MF_BYCOMMAND) };
                 flags & MF_CHECKED.0 != 0
             };
 

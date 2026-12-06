@@ -9,7 +9,7 @@ use super::super::{
 use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, open};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_F5, VK_OEM_PLUS};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
+    GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
     SendMessageW, ShowWindow,
 };
 
@@ -75,7 +75,7 @@ fn saved_alignment(window: &Window, path: &Path) -> ParagraphAlignment {
 }
 
 fn edit_menu_enabled(window: &Window, command: MenuCommand) -> bool {
-    let menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 1) };
+    let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(window.hwnd), 1) };
     unsafe { SendMessageW(window.hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0 as usize)), Some(LPARAM(1))) };
     let state = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
     assert_ne!(state, u32::MAX, "{command:?} is on the edit menu");

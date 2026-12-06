@@ -53,19 +53,17 @@ impl WindowState {
 
     pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let target = self.preview.borrow().header_footer_target();
+        // Hangul's 머리말/꼬리말 dialog, which can also switch between header and footer.
+        let Some(kind) = crate::header_footer_dialog::choose_header_footer(hwnd, kind) else { return };
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let question: Vec<_> = format!("현재 구역의 모든 쪽에 적용할 빈 {name}을 만들까요?").encode_utf16().chain([0]).collect();
-        let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 만들기"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        } == IDYES;
-        if !confirmed { return; }
         let created = self.preview.borrow_mut().create_header_footer(target, kind);
         match created {
             Ok(()) => {
-                self.set_notice(hwnd, format!("{name}을 만들었습니다. 편집 메뉴에서 내용을 입력할 수 있습니다."));
+                self.set_notice(hwnd, format!("{name}을 만들었습니다."));
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                // Hangul moves straight into the new header or footer to type its text.
+                self.edit_header_footer(hwnd, kind);
             }
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),

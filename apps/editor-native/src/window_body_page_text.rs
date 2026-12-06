@@ -216,7 +216,7 @@ mod tests {
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenu, GetMenuItemID, GetSubMenu, GetWindow, GetWindowTextW, IDNO,
+        BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetMenuItemID, GetSubMenu, GetWindow, GetWindowTextW, IDNO,
         PM_REMOVE, PeekMessageW, SendMessageW, WM_QUIT,
     };
 
@@ -299,7 +299,7 @@ mod tests {
         let state = &window.state;
         let hwnd = window.hwnd;
         state.enable_document_tabs(hwnd).unwrap();
-        let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        let edit = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
         let command = MenuCommand::PasteBodyPagePaper;
         assert_eq!(command as u32, 1668);
         assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(edit)) })
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(MenuCommand::PasteBodyPageText as u32, 1622);
         assert_eq!(MenuCommand::CapturePngBodyPage as u32, 1627);
         assert_eq!(MenuCommand::AppendPngBodyPage as u32, 1628);
-        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
         for command in [MenuCommand::PasteBodyPageText, MenuCommand::CapturePngBodyPage, MenuCommand::AppendPngBodyPage] {
             assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) })
                 .any(|index| unsafe { GetMenuItemID(menu, index) } == command as u32));
@@ -795,7 +795,7 @@ mod tests {
         state.enable_document_tabs(hwnd).unwrap();
         assert!(state.create_document_tab(hwnd, None));
         let source_tab = state.active_document_tab();
-        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
         for command in [MenuCommand::CaptureBodyPageText, MenuCommand::PasteBodyPageText, MenuCommand::PasteBodyPageWeight] {
             assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) })
                 .any(|index| unsafe { GetMenuItemID(menu, index) } == command as u32));

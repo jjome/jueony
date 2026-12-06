@@ -104,6 +104,8 @@ pub(crate) struct DocumentTabs {
     left: i32,
     width: u32,
     height: u32,
+    /// Keeps the native strip hidden while another view (the Hangul-style tab row) shows the tabs.
+    concealed: bool,
 }
 
 impl DocumentTabs {
@@ -116,7 +118,7 @@ impl DocumentTabs {
         let dpi = unsafe { GetDpiForWindow(owner) };
         let font = TabFont::create(if dpi == 0 { BASE_DPI } else { dpi })?;
         let control = NativeControl::create(owner, &font)?;
-        Ok(Self { owner, control, font, rows: Vec::new(), selected: None, left: 0, width: 0, height: 0 })
+        Ok(Self { owner, control, font, rows: Vec::new(), selected: None, left: 0, width: 0, height: 0, concealed: false })
     }
 
     /// Fully validates a replacement on a hidden child before publishing it as the current list.
@@ -151,7 +153,7 @@ impl DocumentTabs {
         self.selected = selected;
         self.height = height;
         update_visibility(old.hwnd(), 0);
-        update_visibility(hwnd, height);
+        update_visibility(hwnd, if self.concealed { 0 } else { height });
         Ok(())
     }
 
@@ -186,8 +188,16 @@ impl DocumentTabs {
         self.left = left;
         self.width = width_px;
         self.height = height;
-        update_visibility(hwnd, height);
+        update_visibility(hwnd, if self.concealed { 0 } else { height });
         Ok(height)
+    }
+
+    /// Hides the native strip; selection still works through the stored rows.
+    pub(crate) fn conceal(&mut self) {
+        self.concealed = true;
+        if let Ok(hwnd) = self.current_control() {
+            update_visibility(hwnd, 0);
+        }
     }
 
     pub(crate) fn height_px(&self) -> u32 {

@@ -1,4 +1,4 @@
-use crate::page::{STATUS_HEIGHT, Sheet, View};
+use crate::page::{Sheet, View};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientPoint {
@@ -21,7 +21,7 @@ impl ClientPoint {
         let page = view.page(width as f32 / scale, height_dip, sheet);
         let x = ((page.left + x as f32 * page.zoom) * scale).round();
         let y = ((page.top + y as f32 * page.zoom) * scale).round();
-        let bottom = height.saturating_sub((STATUS_HEIGHT * scale).ceil() as u32);
+        let bottom = height.saturating_sub((crate::hangul_chrome::bottom_height() * scale).ceil() as u32);
         if !(0.0..width as f32).contains(&x) || !(0.0..bottom as f32).contains(&y) {
             return None;
         }
@@ -53,7 +53,7 @@ impl ClientPoint {
         let height_dip = height as f32 * dip_per_pixel;
         let x = self.x as f32 * dip_per_pixel;
         let y = self.y as f32 * dip_per_pixel;
-        if y >= height_dip - STATUS_HEIGHT {
+        if y >= height_dip - crate::hangul_chrome::bottom_height() {
             return None;
         }
         let page = view.page(width as f32 * dip_per_pixel, height_dip, sheet);

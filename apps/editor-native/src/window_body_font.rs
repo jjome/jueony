@@ -172,7 +172,7 @@ pub(super) mod tests {
         UI::{
             Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
             WindowsAndMessaging::{
-                EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, GetWindowLongPtrW, GWLP_USERDATA, KillTimer, PostMessageW,
+                EndMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, GetWindowLongPtrW, GWLP_USERDATA, KillTimer, PostMessageW,
                 SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND, WM_KEYDOWN,
             },
         },
@@ -522,7 +522,7 @@ pub(super) mod tests {
                     choose_last_popup_entry(hwnd, MenuCommand::FontLatin, before);
                 };
                 let menu_state = || {
-                    let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                    let edit = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
                     let position = unsafe { GetMenuItemCount(Some(edit)) } - 1;
                     let fonts = unsafe { GetSubMenu(edit, position) };
                     unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(edit.0.addr())), None); }
@@ -822,7 +822,7 @@ pub(super) mod tests {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+            let edit = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
             let fonts = unsafe { GetSubMenu(edit, GetMenuItemCount(Some(edit)) - 1) };
             assert_eq!(unsafe { GetMenuItemCount(Some(fonts)) }, 7);
             for language in 0..7 {

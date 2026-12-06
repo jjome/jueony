@@ -770,6 +770,7 @@ mod tests {
 
 /// Parse one-based page numbers and inclusive ranges into zero-based source indices.
 /// Overlaps contribute each page only at its first occurrence.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse_page_list(input: &str, count: u32) -> Option<Vec<u32>> {
     let parse = |value: &str| value.trim().parse::<u32>().ok().filter(|page| (1..=count).contains(page));
     // Disjoint half-open intervals keep repeated broad ranges from being scanned page by page.
@@ -841,4 +842,110 @@ fn preview_page_list_caps_unique_pages_and_preserves_order_through_overlap() {
     let repeated = "1-100000,".repeat(350) + "1-100000";
     let pages = parse_page_list(&repeated, 100_000).unwrap();
     assert!(pages.into_iter().eq(0..100_000));
+}
+
+/// Settings for a printer chosen in the Hangul-style 인쇄 dialog. `device_mode` comes from
+/// [`printer_device_mode`] for the same printer.
+pub(crate) fn printer_settings(
+    device_name: &str, device_mode: Vec<MaybeUninit<u32>>, pages: Range<u32>, page_count: u32,
+) -> Result<PrintSettings, PrintDialogError> {
+    if pages.is_empty() || pages.end > page_count {
+        return Err(PrintDialogError::InvalidRange);
+    }
+    if pages.len() > MAX_PREVIEW_PAGES {
+        return Err(PrintDialogError::TooManyPages);
+    }
+    if device_name.is_empty() || size_of_val(device_mode.as_slice()) < size_of::<DEVMODEW>() {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    Ok(PrintSettings { pages, device_name: device_name.encode_utf16().chain([0]).collect(), device_mode })
+}
+
+windows::core::link!("winspool.drv" "system" fn GetDefaultPrinterW(buffer: windows::core::PWSTR, size: *mut u32) -> windows::core::BOOL);
+windows::core::link!("winspool.drv" "system" fn EnumPrintersW(
+    flags: u32, name: PCWSTR, level: u32, buffer: *mut u8, size: u32, needed: *mut u32, returned: *mut u32,
+) -> windows::core::BOOL);
+windows::core::link!("winspool.drv" "system" fn OpenPrinterW(
+    name: PCWSTR, printer: *mut windows::Win32::Foundation::HANDLE, defaults: *const core::ffi::c_void,
+) -> windows::core::BOOL);
+windows::core::link!("winspool.drv" "system" fn ClosePrinter(printer: windows::Win32::Foundation::HANDLE) -> windows::core::BOOL);
+windows::core::link!("winspool.drv" "system" fn DocumentPropertiesW(
+    owner: HWND, printer: windows::Win32::Foundation::HANDLE, name: PCWSTR,
+    output: *mut DEVMODEW, input: *const DEVMODEW, mode: u32,
+) -> i32);
+
+/// Installed printers (local and connected) and the default one's name.
+pub(crate) fn installed_printers() -> (Vec<String>, Option<String>) {
+    // PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, PRINTER_INFO_4W.
+    const FLAGS: u32 = 0x2 | 0x4;
+    #[repr(C)]
+    struct PrinterInfo4 { name: windows::core::PWSTR, server: windows::core::PWSTR, attributes: u32 }
+    let (mut needed, mut count) = (0_u32, 0_u32);
+    unsafe { let _ = EnumPrintersW(FLAGS, PCWSTR::null(), 4, std::ptr::null_mut(), 0, &mut needed, &mut count); }
+    let mut names = Vec::new();
+    if needed > 0 {
+        // u64 words keep the PRINTER_INFO_4W records aligned.
+        let mut buffer = vec![0_u64; (needed as usize).div_ceil(8)];
+        let ok = unsafe {
+            EnumPrintersW(FLAGS, PCWSTR::null(), 4, buffer.as_mut_ptr().cast(), needed, &mut needed, &mut count)
+        };
+        if ok.as_bool() {
+            let records = unsafe { slice::from_raw_parts(buffer.as_ptr().cast::<PrinterInfo4>(), count as usize) };
+            names = records.iter().filter_map(|record| unsafe { record.name.to_string() }.ok()).collect();
+        }
+    }
+    let mut size = 0_u32;
+    unsafe { let _ = GetDefaultPrinterW(windows::core::PWSTR::null(), &mut size); }
+    let default = (size > 0).then(|| {
+        let mut buffer = vec![0_u16; size as usize];
+        let ok = unsafe { GetDefaultPrinterW(windows::core::PWSTR(buffer.as_mut_ptr()), &mut size) };
+        ok.as_bool().then(|| String::from_utf16_lossy(&buffer[..(size as usize).saturating_sub(1)]))
+    }).flatten();
+    (names, default)
+}
+
+/// The printer's driver configuration: its defaults, or `current` edited in the driver's own
+/// settings window when `prompt` is set. `Ok(None)` means the user cancelled that window.
+pub(crate) fn printer_device_mode(
+    owner: HWND, name: &str, current: Option<&[MaybeUninit<u32>]>, prompt: bool,
+) -> Result<Option<Vec<MaybeUninit<u32>>>, PrintDialogError> {
+    const DM_OUT_BUFFER: u32 = 2;
+    const DM_IN_PROMPT: u32 = 4;
+    const DM_IN_BUFFER: u32 = 8;
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut printer = windows::Win32::Foundation::HANDLE::default();
+    if !unsafe { OpenPrinterW(PCWSTR(wide.as_ptr()), &mut printer, std::ptr::null()) }.as_bool() {
+        return Err(PrintDialogError::OpenDevice);
+    }
+    let result = (|| {
+        let size = unsafe {
+            DocumentPropertiesW(owner, printer, PCWSTR(wide.as_ptr()), std::ptr::null_mut(), std::ptr::null(), 0)
+        };
+        if size <= 0 {
+            return Err(PrintDialogError::InvalidSettings);
+        }
+        let bytes = (size as usize).max(size_of::<DEVMODEW>());
+        let mut output = vec![MaybeUninit::new(0_u32); bytes.div_ceil(size_of::<u32>())];
+        let input = current.filter(|mode| size_of_val(*mode) >= size_of::<DEVMODEW>()).map(<[_]>::to_vec);
+        let mut mode = DM_OUT_BUFFER;
+        if input.is_some() {
+            mode |= DM_IN_BUFFER;
+        }
+        if prompt {
+            mode |= DM_IN_PROMPT;
+        }
+        let answer = unsafe {
+            DocumentPropertiesW(
+                if prompt { owner } else { HWND::default() }, printer, PCWSTR(wide.as_ptr()),
+                output.as_mut_ptr().cast(), input.as_ref().map_or(std::ptr::null(), |input| input.as_ptr().cast()), mode,
+            )
+        };
+        match answer {
+            1 => Ok(Some(output)),
+            2 if prompt => Ok(None),
+            _ => Err(PrintDialogError::InvalidSettings),
+        }
+    })();
+    unsafe { let _ = ClosePrinter(printer); }
+    result
 }

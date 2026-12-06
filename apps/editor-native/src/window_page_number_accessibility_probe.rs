@@ -9,7 +9,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DELETE, VK_HOME, VK_RETURN, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetDlgItem, GetForegroundWindow, GetMenu, GetMenuState, GetMenuStringW, GetSubMenu, GetWindowTextW,
+    DispatchMessageW, GetDlgItem, GetForegroundWindow, GetMenuState, GetMenuStringW, GetSubMenu, GetWindowTextW,
     IDCANCEL, IDOK, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, PostMessageW, WM_INITMENUPOPUP,
 };
 
@@ -242,7 +242,7 @@ fn verify_menu_entry(hwnd: HWND) {
     let id = MenuCommand::PageNumberPlacement as u32;
     let mut caption = [0_u16; 96];
     let (length, state) = unsafe {
-        let file_menu = GetSubMenu(GetMenu(hwnd), 0);
+        let file_menu = GetSubMenu(crate::document_menu::document_menu(hwnd), 0);
         assert!(!file_menu.0.is_null());
         SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(file_menu.0.addr())), None);
         (GetMenuStringW(file_menu, id, Some(&mut caption), MF_BYCOMMAND), GetMenuState(file_menu, id, MF_BYCOMMAND))

@@ -41,7 +41,20 @@ impl WindowState {
             Ok(count) => count,
             Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
         };
-        let settings = if choose_order {
+        let mut mode = mode;
+        let settings = if !choose_order && mode == NUpMode::One && matches!(scale, PrintScale::ActualSize) {
+            // The plain 인쇄 command opens Hangul's 인쇄 dialog, which also picks N-up and order.
+            let current = self.preview.borrow().page().map_or(0, |page| page.index);
+            match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current) {
+                Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => return self.preview_print(hwnd),
+                Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen })) => {
+                    mode = chosen;
+                    Ok(Some((settings, order)))
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            }
+        } else if choose_order {
             select_printer_with_order(hwnd, page_count)
         } else {
             select_printer(hwnd, page_count).map(|settings| settings.map(|settings| (settings, PageOrder::default())))
@@ -100,22 +113,9 @@ impl WindowState {
         if count == 0 {
             return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
         }
-        let input = match crate::story_dialog::edit_single_line(
-            hwnd, "인쇄 미리보기 범위", "문서 쪽 번호 또는 범위 (예: 1,3,5 또는 1-5)", &format!("1-{count}"),
-        ) {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let Some(pages) = crate::print_dialog::parse_page_list(&input, count) else {
-            return self.set_notice(hwnd, "문서에 있는 쪽 번호나 오름차순 범위를 입력하세요.");
-        };
-        let order = match crate::print_dialog::select_page_order(hwnd, "미리 보기") {
-            Ok(Some(order)) => order,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "쪽 순서 설정을 열 수 없습니다."),
-        };
-        let pages = match crate::print_workflow::ordered_pages(pages, order) {
+        // Hangul's 미리 보기 opens on the whole document at once; ranges are chosen in 인쇄.
+        let pages: Vec<u32> = (0..count).collect();
+        let pages = match crate::print_workflow::ordered_pages(pages, PageOrder::default()) {
             Ok(pages) => pages,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };

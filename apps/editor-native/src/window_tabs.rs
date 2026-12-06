@@ -27,12 +27,15 @@ impl WindowState {
 
     pub(super) fn enable_document_tabs(&self, hwnd: HWND) -> Result<(), DocumentTabsError> {
         let mut strip = DocumentTabs::attach(hwnd)?;
+        if self.chrome_attached() {
+            strip.conceal();
+        }
         let session = DocumentTabSession::new(&self.preview.borrow());
         if let Some(size) = self.document_client_size(hwnd) {
             strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd))?;
         }
         strip.replace(session.entries(), Some(session.active()))?;
-        self.tab_height.set(strip.height_px());
+        self.publish_strip_height(strip.height_px());
         self.tabs.replace(Some(WindowTabs { strip, session }));
         self.update_tab_name();
         self.png_tab_scope.borrow_mut().clear();
@@ -47,7 +50,7 @@ impl WindowState {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         if let Some(tabs) = session.as_mut() {
             if let Ok(height) = tabs.strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd)) {
-                self.tab_height.set(height);
+                self.publish_strip_height(height);
             }
         }
     }
@@ -76,7 +79,7 @@ impl WindowState {
         }
         let changed = session.refresh_labels(&preview, protected, |entries, id| strip.replace(entries, Some(id)));
         if matches!(changed, Ok(true)) {
-            self.tab_height.set(strip.height_px());
+            self.publish_strip_height(strip.height_px());
         }
     }
 
@@ -273,7 +276,7 @@ impl WindowState {
                 |entries, id| strip.replace(entries, Some(id)),
                 |document| self.exchange_tab(document),
             )?;
-            self.tab_height.set(strip.height_px());
+            self.publish_strip_height(strip.height_px());
             Ok::<_, DocumentTabsError>(())
         })();
         match result {
@@ -313,7 +316,7 @@ impl WindowState {
         }
     }
 
-    fn request_tab(&self, hwnd: HWND, id: DocumentTabId) {
+    pub(super) fn request_tab(&self, hwnd: HWND, id: DocumentTabId) {
         if self.file_prompt.get() || self.tab_change_blocked(hwnd) {
             return;
         }
@@ -374,7 +377,7 @@ impl WindowState {
                 |entries, id| strip.replace(entries, Some(id)),
                 |document| self.exchange_tab(document),
             )?;
-            self.tab_height.set(strip.height_px());
+            self.publish_strip_height(strip.height_px());
             Ok::<_, DocumentTabsError>(())
         })();
         match result {

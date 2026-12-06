@@ -84,7 +84,7 @@ fn native_openai_a002_body_paragraph_insert_menu() {
         let shape = seed.body_character_format_at(styled, at(0, 0)).unwrap();
         let command = MenuCommand::ModelBodyParagraphInsert;
         assert_eq!(command as u32, 1664);
-        let main_menu = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenu(owner) };
+        let main_menu = unsafe { crate::document_menu::document_menu(owner) };
         use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND};
         assert_ne!(unsafe { GetMenuState(main_menu, command as u32, MF_BYCOMMAND) }, u32::MAX);
 

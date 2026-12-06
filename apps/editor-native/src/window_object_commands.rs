@@ -19,7 +19,7 @@ impl WindowState {
         let x = page.left + x as f32 * page.zoom;
         let y = page.top + y as f32 * page.zoom;
         (x >= page.left.max(0.0) && x < page.right.min(width)
-            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::page::STATUS_HEIGHT))
+            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::hangul_chrome::bottom_height()))
             .then_some(rectangle)
     }
 

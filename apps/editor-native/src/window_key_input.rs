@@ -75,6 +75,13 @@ impl WindowState {
         {
             return true;
         }
+        // Without a chat pane to focus, F6 opens 스타일 as in Hangul.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift {
+            if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                self.menu_command(hwnd, WPARAM(MenuCommand::ParagraphStyle as usize), LPARAM(0));
+            }
+            return true;
+        }
         if key == VK_F3.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, Preview::expand_block_selection);
@@ -176,7 +183,11 @@ impl WindowState {
         }
         if let Some(mode) = find_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.open_find_dialog(hwnd, mode);
+                // Hangul's Ctrl+F opens the 탐색 pane; Ctrl+H keeps the 찾아 바꾸기 dialog.
+                match mode {
+                    FindDialogMode::Find => self.show_find_pane(hwnd),
+                    _ => self.open_find_dialog(hwnd, mode),
+                }
             }
             return true;
         }

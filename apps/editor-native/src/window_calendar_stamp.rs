@@ -451,7 +451,7 @@ mod tests {
             let (owner, state) = (window.hwnd, &window.state);
             let settings = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap().ensure().unwrap();
             let preference = settings.join("calendar-format.json");
-            let menu = unsafe { GetSubMenu(GetMenu(owner), 1) };
+            let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(owner), 1) };
             assert_ne!(unsafe { GetMenuState(menu, MenuCommand::InsertCalendarStamp as u32, MF_BYCOMMAND) }, u32::MAX);
             let initial = state.preview.borrow().document_version();
             dialog_response(owner, DateDots, DateIso, false, false);

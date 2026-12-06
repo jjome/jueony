@@ -24,7 +24,7 @@ use windows::core::PCWSTR;
 use windows::core::{Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
+use crate::page::{Page, Sheet, View};
 use crate::text_store::LocatedPreedit;
 
 mod picture;
@@ -150,6 +150,10 @@ pub struct Renderer {
     status_format: IDWriteTextFormat,
     surface: Option<Surface>,
     hwnd_target_type: D2D1_RENDER_TARGET_TYPE,
+    /// Body margins (left, top, right, bottom) in page DIPs for Hangul's corner marks.
+    body_margins: Option<[f32; 4]>,
+    /// Paragraph ends (x, y, height in page DIPs) shown by 보기 > 문단 부호.
+    paragraph_marks: Vec<[f32; 3]>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -196,6 +200,8 @@ impl Renderer {
                 text_formats: TextFormats::new(write),
                 status_format,
                 surface: None,
+                body_margins: None,
+                paragraph_marks: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -210,6 +216,16 @@ impl Renderer {
     #[cfg(test)]
     pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
         self.draw_in_viewport(hwnd, size, dpi, frame, 0, 0, size.width)
+    }
+
+    /// Sets the body margins used for the page corner marks, in page DIPs.
+    pub fn set_body_margins(&mut self, margins: Option<[f32; 4]>) {
+        self.body_margins = margins;
+    }
+
+    /// Sets the paragraph-end marks to draw; empty hides them.
+    pub fn set_paragraph_marks(&mut self, marks: Vec<[f32; 3]>) {
+        self.paragraph_marks = marks;
     }
 
     pub fn draw_in_viewport(
@@ -246,6 +262,8 @@ impl Renderer {
         }
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
+        surface.body_margins = self.body_margins;
+        surface.paragraph_marks.clone_from(&self.paragraph_marks);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -263,6 +281,8 @@ impl Renderer {
 }
 
 struct Surface {
+    body_margins: Option<[f32; 4]>,
+    paragraph_marks: Vec<[f32; 3]>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
     selection: ID2D1SolidColorBrush,
@@ -302,11 +322,13 @@ impl Surface {
         unsafe {
             let target = factory.CreateHwndRenderTarget(&properties, &hwnd_properties)?;
             Ok(Self {
+                body_margins: None,
+                paragraph_marks: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
-                outline: target.CreateSolidColorBrush(&rgb(159, 171, 185), None)?,
+                outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
                 selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
                 focus: target.CreateSolidColorBrush(&rgb(70, 109, 157), None)?,
-                shadow: target.CreateSolidColorBrush(&rgb(196, 205, 215), None)?,
+                shadow: target.CreateSolidColorBrush(&rgb(245, 245, 245), None)?,
                 status: target.CreateSolidColorBrush(&rgb(247, 249, 251), None)?,
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
                 equation_ink: target.CreateSolidColorBrush(&rgb(0, 0, 0), None)?,
@@ -371,7 +393,7 @@ impl Surface {
             let paper = page_rect(&page);
             let status = D2D_RECT_F {
                 left: 0.0,
-                top: (size.height - STATUS_HEIGHT).max(0.0),
+                top: (size.height - crate::hangul_chrome::bottom_height()).max(0.0),
                 right: view_width,
                 bottom: size.height,
             };
@@ -484,14 +506,19 @@ impl Surface {
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
-            self.target.Clear(Some(&rgb(227, 233, 240)));
+            self.target.Clear(Some(&rgb(245, 245, 245)));
             self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
                     self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
                 }
                 self.target.FillRectangle(&shadow, &self.shadow);
-                self.target.FillRectangle(&paper, &self.paper);
+                {
+                    // Fill whole device pixels so the paper edge meets the border without a blended column.
+                    let snap = |value: f32| (value / dip_per_pixel).round() * dip_per_pixel;
+                    let filled = D2D_RECT_F { left: snap(paper.left), top: snap(paper.top), right: snap(paper.right), bottom: snap(paper.bottom) };
+                    self.target.FillRectangle(&filled, &self.paper);
+                }
                 if let Some((bounds, [r, g, b])) = document_page.and_then(|document| document.solid_background) {
                     self.paper.SetColor(&rgb(r, g, b));
                     self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
@@ -501,13 +528,61 @@ impl Surface {
                 if let Some((bounds, brush)) = gradient {
                     self.target.FillRectangle(&bounds, &brush);
                 }
-                self.target.DrawRectangle(
-                    &paper,
-                    if frame.focused { &self.focus } else { &self.outline },
-                    1.0,
-                    None::<&ID2D1StrokeStyle>,
-                );
+                // A crisp one-pixel border just outside the paper, as Hangul draws it.
+                let pixel = dip_per_pixel;
+                let snap = |value: f32| (value / pixel).round() * pixel;
+                let edge = D2D_RECT_F {
+                    left: snap(paper.left) - pixel * 0.5,
+                    top: snap(paper.top) - pixel * 0.5,
+                    right: snap(paper.right) + pixel * 0.5,
+                    bottom: snap(paper.bottom) + pixel * 0.5,
+                };
+                self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                if let Some([left, top, right, bottom]) = self.body_margins {
+                    // Hangul marks the body corners with short grey angles outside the body.
+                    let arm = 18.4 * page.zoom;
+                    let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);
+                    let (r, b) = (paper.right - right * page.zoom, paper.bottom - bottom * page.zoom);
+                    self.paper.SetColor(&rgb(204, 204, 204));
+                    for (x, y, dx, dy) in [(l, t, -1.0, -1.0), (r, t, 1.0, -1.0), (l, b, -1.0, 1.0), (r, b, 1.0, 1.0)] {
+                        let x = x.round() - if dx < 0.0 { 1.0 } else { 0.0 };
+                        let y = y.round() - if dy < 0.0 { 1.0 } else { 0.0 };
+                        let horizontal = if dx < 0.0 { D2D_RECT_F { left: x - arm, top: y, right: x + 1.0, bottom: y + 1.0 } }
+                            else { D2D_RECT_F { left: x, top: y, right: x + arm + 1.0, bottom: y + 1.0 } };
+                        let vertical = if dy < 0.0 { D2D_RECT_F { left: x, top: y - arm, right: x + 1.0, bottom: y + 1.0 } }
+                            else { D2D_RECT_F { left: x, top: y, right: x + 1.0, bottom: y + arm + 1.0 } };
+                        self.target.FillRectangle(&horizontal, &self.paper);
+                        self.target.FillRectangle(&vertical, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.paragraph_marks.is_empty() {
+                    // Hangul's paragraph mark: a small blue return arrow just after the text.
+                    self.paper.SetColor(&rgb(90, 140, 220));
+                    let stroke = (page.zoom * 0.9).max(1.0);
+                    for &[x, y, height] in &self.paragraph_marks {
+                        let left = paper.left + (x + 1.5) * page.zoom;
+                        let mid = paper.top + (y + height * 0.62) * page.zoom;
+                        let top = paper.top + (y + height * 0.28) * page.zoom;
+                        let width = (height * 0.38) * page.zoom;
+                        let right = left + width;
+                        let arm = width * 0.35;
+                        for (from, to) in [
+                            ((right, top), (right, mid)),
+                            ((right, mid), (left, mid)),
+                            ((left, mid), (left + arm, mid - arm)),
+                            ((left, mid), (left + arm, mid + arm)),
+                        ] {
+                            self.target.DrawLine(
+                                windows_numerics::Vector2 { X: from.0, Y: from.1 },
+                                windows_numerics::Vector2 { X: to.0, Y: to.1 },
+                                &self.paper, stroke, None::<&ID2D1StrokeStyle>,
+                            );
+                        }
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 if let Some(background) = background {
                     background.draw(&self.target);
                 }
@@ -549,8 +624,14 @@ impl Surface {
                         self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }
                 }
+                let show_pictures = crate::hangul_chrome::view_flag("그림");
                 for picture in pictures {
-                    picture.draw(&self.target);
+                    if show_pictures {
+                        picture.draw(&self.target);
+                    } else {
+                        // Hangul keeps the layout and shows only the picture's frame.
+                        self.target.DrawRectangle(&picture.destination(), &self.outline, 1.0, None::<&ID2D1StrokeStyle>);
+                    }
                     if frame.painted_object_owners.is_some() {
                         match picture.fully_visible_owner(paper, viewport) {
                             Some(picture::PaintedPictureOwner::Inline(owner)) => painted_pictures.push(owner),
@@ -607,6 +688,12 @@ impl Surface {
                     );
                 }
                 if let Some(document) = document_page {
+                    // Each cell's edges, as Hangul shows a table's grid while editing.
+                    for cell in document.table_cells.iter().chain(&document.merged_cells) {
+                        self.target.DrawRectangle(
+                            &document_rect(cell.bounds, &page), &self.text, 1.0, None::<&ID2D1StrokeStyle>,
+                        );
+                    }
                     for bounds in &document.tables {
                         self.target.DrawRectangle(
                             &document_rect(*bounds, &page),

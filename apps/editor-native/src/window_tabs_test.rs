@@ -396,7 +396,7 @@ const CANCEL_TIMER_ID: usize = 112;
 #[test]
 fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_T, VK_W};
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetSubMenu};
 
     on_worker_desktop("g012_native_file_menu_and_tab_shortcuts_share_the_document_owner", || {
         let scratch = tempfile::tempdir().unwrap();
@@ -407,7 +407,7 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
-        let menu = unsafe { GetMenu(hwnd) };
+        let menu = unsafe { crate::document_menu::document_menu(hwnd) };
         let file = unsafe { GetSubMenu(menu, 0) };
         let count = unsafe { GetMenuItemCount(Some(file)) };
         assert!(count > 0);
@@ -453,11 +453,11 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
 #[test]
 fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuStringW, MF_BYCOMMAND};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuStringW, MF_BYCOMMAND};
 
     on_worker_desktop("g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items", || {
         let window = Window::create().unwrap();
-        let menu = unsafe { GetMenu(window.hwnd) };
+        let menu = unsafe { crate::document_menu::document_menu(window.hwnd) };
         let label = |command: MenuCommand| {
             let mut units = [0u16; 256];
             let count = unsafe { GetMenuStringW(menu, command as u32, Some(&mut units), MF_BYCOMMAND) };
@@ -2583,9 +2583,9 @@ fn g025_restart_probe() {
 const VIEW_RESTART_PROBE: &str = "window::window_tabs_test::startup_view_modes_restart_probe";
 
 fn document_focus_menu_checked(hwnd: HWND) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, MF_BYCOMMAND, MF_CHECKED};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND, MF_CHECKED};
 
-    let flags = unsafe { GetMenuState(GetMenu(hwnd), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
+    let flags = unsafe { GetMenuState(crate::document_menu::document_menu(hwnd), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
     assert_ne!(flags, u32::MAX);
     flags & MF_CHECKED.0 != 0
 }
@@ -3065,7 +3065,7 @@ fn native_inline_picture_highlight_restores_only_exact_saved_files() {
         }
     });
 }
-static TEST_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use super::TEST_WINDOW_CLASS as TEST_WINDOWS;
 
 #[test]
 fn native_document_tabs_isolate_document_state() {
@@ -4503,8 +4503,8 @@ fn table_cell_pointer_for(
 }
 
 pub(super) fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
-    let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
+    let menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
     assert!(!menu.0.is_null());
     unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0.addr())), None) };
     let state = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
@@ -5078,7 +5078,7 @@ fn nr16_native_tab_items_follow_editor_shortcuts_and_strip_replacement() {
         assert_ne!(expanded_strip, pair_strip);
         assert!(!unsafe { IsWindow(Some(pair_strip)) }.as_bool());
         assert_page(added, "");
-        let untitled = format!("제목 없음 {}", added.get());
+        let untitled = format!("빈 문서 {}", added.get());
         check_items(expanded_strip, &[names[0], names[1], &untitled], 2);
 
         command(hwnd, MenuCommand::CloseTab);

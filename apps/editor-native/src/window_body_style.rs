@@ -1232,21 +1232,43 @@ impl WindowState {
             return self.set_notice(hwnd, "스타일을 바꿀 일반 본문 문단에 커서를 놓으세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let point = match style_menu_position() {
-            Ok(point) => point,
-            Err(message) => return self.set_notice(hwnd, message),
+        // Hangul's 스타일 dialog, with the caret paragraph's shape in its 정보 sections.
+        let info = {
+            let preview = self.preview.borrow();
+            let shape = preview.paragraph_shape_target().ok().map(|target| target.shape);
+            let summary = preview.caret_format_summary();
+            shape.zip(summary).map(|(shape, (font, size, line_spacing))| crate::style_dialog::StyleInfo {
+                left: f64::from(shape.geometry.margin_left) / 200.0,
+                right: f64::from(shape.geometry.margin_right) / 200.0,
+                indent: f64::from(shape.geometry.indent) / 200.0,
+                alignment: match shape.alignment {
+                    jueony_editor_native::ParagraphAlignment::Justify => "양쪽",
+                    jueony_editor_native::ParagraphAlignment::Left => "왼쪽",
+                    jueony_editor_native::ParagraphAlignment::Right => "오른쪽",
+                    jueony_editor_native::ParagraphAlignment::Center => "가운데",
+                    jueony_editor_native::ParagraphAlignment::Distribute => "배분",
+                    jueony_editor_native::ParagraphAlignment::Split => "나눔",
+                },
+                line_spacing,
+                font,
+                size: f64::from(size) / 100.0,
+            })
         };
         self.file_prompt.set(true);
-        let choice = captured.choose(hwnd, point.x, point.y);
+        let choice = crate::style_dialog::choose_style(hwnd, captured.declarations.clone(), captured.current, info);
         self.file_prompt.set(false);
         match choice {
-            Ok(Some(id)) => self.run_formatting_edit(hwnd, scope, |preview| {
+            Some(crate::style_dialog::StyleChoice::Apply(id)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 if preview.apply_body_style_selection(captured, id).is_err() {
                     preview.show_notice("현재 선택 문단에 스타일을 적용할 수 없습니다.");
                 }
             }),
-            Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "스타일 메뉴를 열 수 없습니다."),
+            Some(crate::style_dialog::StyleChoice::Command(command)) => unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND, windows::Win32::Foundation::WPARAM(command as usize), windows::Win32::Foundation::LPARAM(0),
+                );
+            },
+            None => {}
         }
     }
 }
@@ -2982,7 +3004,7 @@ mod tests {
         use jueony_editor_native::{CharacterStyleSelection, Jueony};
         use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner};
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, WM_INITMENUPOPUP,
+            GetMenuState, GetSubMenu, MF_BYCOMMAND, WM_INITMENUPOPUP,
         };
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_F5;
 
@@ -3013,7 +3035,7 @@ mod tests {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+            let edit_menu = unsafe { GetSubMenu(crate::document_menu::document_menu(hwnd), 1) };
             let available = || {
                 unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(edit_menu.0.addr())), Some(LPARAM(0))) };
                 let flags = unsafe { GetMenuState(edit_menu, MenuCommand::CharacterStyle as u32, MF_BYCOMMAND) };

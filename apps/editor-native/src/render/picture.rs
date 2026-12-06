@@ -155,6 +155,11 @@ impl PictureCache {
 }
 
 impl DrawPicture {
+    /// Where the picture goes on screen, for the empty frame shown while 보기 > 그림 is off.
+    pub(super) fn destination(&self) -> D2D_RECT_F {
+        self.destination
+    }
+
     pub(super) fn fully_visible_owner(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<PaintedPictureOwner> {
         let bounds = self.destination;
         self.owner.filter(|_| {

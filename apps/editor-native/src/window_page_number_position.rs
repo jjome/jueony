@@ -1,4 +1,5 @@
 use super::{FileCommand, HWND, PREVIOUS_KEY_STATE, WindowState, pressed, window_paragraph_tabs::FormattingTarget};
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::{
@@ -251,29 +252,17 @@ impl WindowState {
             return;
         }
         let captured = self.preview.borrow().current_page_number_placement();
+        // Hangul's 쪽 번호 매기기 dialog opens in any document; a document the editor cannot
+        // number is reported after 넣기.
+        let current = captured.as_ref().ok().and_then(|captured| captured.2.map(|placement| placement.location));
+        self.file_prompt.set(true);
+        let chosen = crate::page_number_dialog::choose_page_number_location(hwnd, current);
+        self.file_prompt.set(false);
+        let Some(position) = chosen else { return };
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "편집 가능한 단일 구역의 일반 본문에서 쪽 번호 위치를 설정하세요. HWP는 두 쪽, HWPX는 한 쪽까지 지원합니다. 첫 번호는 지원되는 빈 HWPX 또는 HWP에서 변환한 HWPX의 저장된 커서가 있는 뒤쪽 문단에 넣을 수 있습니다.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let (current, initial) = match captured.2.map(|placement| placement.location) {
-            None => ("없음", ""),
-            Some(TopCenter) => ("위 가운데", "1"),
-            Some(BottomCenter) => ("아래 가운데", "2"),
-        };
-        let label = format!("현재 위치: {current} · 위 가운데: 1 · 아래 가운데: 2");
-        self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_labeled_single_line(hwnd, "쪽 번호 위치", &label, initial);
-        self.file_prompt.set(false);
-        let input = match input {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "쪽 번호 위치 창을 열 수 없습니다."),
-        };
-        let position = match input.trim() {
-            "1" => TopCenter,
-            "2" => BottomCenter,
-            _ => return self.set_notice(hwnd, "위 가운데는 1, 아래 가운데는 2를 입력하세요."),
-        };
         if self.tsf_is_composing() { return; }
         self.run_formatting_edit(hwnd, scope, |preview| {
             if let Err(_error) = preview.apply_page_number_placement(captured, position) {

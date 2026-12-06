@@ -500,6 +500,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             if state.initial_selection.is_some() {
                 unsafe { PostMessageW(Some(window), RESTORE_SELECTION, WPARAM(0), LPARAM(0))? };
+            } else {
+                // Start in the text field, as Hangul does, so typing goes straight into it.
+                const WM_NEXTDLGCTL: u32 = 0x0028;
+                unsafe { PostMessageW(Some(window), WM_NEXTDLGCTL, WPARAM(edit.0 as usize), LPARAM(1))? };
             }
             Ok(())
         })();

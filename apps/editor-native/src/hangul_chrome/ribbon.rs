@@ -50,6 +50,8 @@ pub(crate) enum Action {
     HighlightList,
     /// 보기 > 문서 보기 색.
     DocumentColourList,
+    /// 보기 > 안내선: the drawing and object-moving guides.
+    GuideList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -205,8 +207,8 @@ const VIEW: &[Item] = &[
     Item::Stack(VIEW_OBJECTS),
     Item::Sep,
     Item::Stack(VIEW_BARS),
-    la(Icon::Grid, "격자", Missing),
-    la(Icon::Guides, "안내선", Missing),
+    la(Icon::Grid, "격자", Act::Do(Action::ViewToggle("격자"))),
+    la(Icon::Guides, "안내선", Act::Do(Action::GuideList)),
     Item::Sep,
     la(Icon::HanjaShow, "한자\n발음 표시", Missing),
     Item::Sep,

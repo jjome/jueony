@@ -560,6 +560,7 @@ impl WindowState {
             Action::ColorList => self.chrome_color_list(owner, hwnd, anchor),
             Action::HighlightList => self.chrome_highlight_list(owner, hwnd, anchor),
             Action::DocumentColourList => self.chrome_document_colour_list(owner, hwnd, anchor),
+            Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
@@ -974,6 +975,32 @@ impl WindowState {
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.
+    fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
+        const GUIDES: [(&str, &str); 2] = [("그리기 안내선", "그리기 안내선 보기(&G)"), ("개체 이동 안내선", "개체 이동 안내선 보기(&V)")];
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        for (index, (flag, label)) in GUIDES.iter().enumerate() {
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let flags = if hangul_chrome::view_flag(flag) { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
+        }
+        // The guide settings dialog is not offered yet; Hangul's item is shown greyed.
+        let settings: Vec<u16> = "개체 이동 안내선 설정(&D)...".encode_utf16().chain([0]).collect();
+        let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, PCWSTR(settings.as_ptr())) };
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let chosen = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
+        };
+        let _ = unsafe { DestroyMenu(menu) };
+        if let Some((flag, _)) = usize::try_from(chosen.0).ok().and_then(|chosen| chosen.checked_sub(1)).and_then(|index| GUIDES.get(index)) {
+            hangul_chrome::toggle_view_flag(flag);
+            invalidate(owner);
+            self.refresh_chrome();
+        }
     }
 
     /// Hangul's 문서 보기 색: how the page is shown, with the current choice checked. The last

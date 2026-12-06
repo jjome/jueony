@@ -633,6 +633,25 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                if let Some([left, top, right, bottom]) = self.body_margins.filter(|_| crate::hangul_chrome::view_flag("격자")) {
+                    // 보기 > 격자: grey dots over the body, 6 mm across and 5 mm down, as Hangul shows.
+                    const ACROSS: f32 = 6.0 * 96.0 / 25.4;
+                    const DOWN: f32 = 5.0 * 96.0 / 25.4;
+                    self.paper.SetColor(&rgb(150, 150, 150));
+                    let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);
+                    let (r, b) = (paper.right - right * page.zoom, paper.bottom - bottom * page.zoom);
+                    let mut y = t;
+                    while y <= b {
+                        let mut x = l;
+                        while x <= r {
+                            let dot = D2D_RECT_F { left: x.round(), top: y.round(), right: x.round() + 1.0, bottom: y.round() + 1.0 };
+                            self.target.FillRectangle(&dot, &self.paper);
+                            x += ACROSS * page.zoom;
+                        }
+                        y += DOWN * page.zoom;
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
                     // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
                     self.paper.SetColor(&rgb(30, 110, 220));

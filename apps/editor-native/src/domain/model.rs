@@ -791,6 +791,13 @@ pub struct NestedGroupTextHit {
     pub bounds: PageRect,
 }
 
+/// An ellipse or a straight line to paint, in page DIPs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PageSimpleShape {
+    Ellipse { bounds: PageRect, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
+    Line { from: (f64, f64), to: (f64, f64), color: [u8; 3], width: f64 },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRect {
     pub x: f64,
@@ -937,6 +944,8 @@ pub struct DocumentPage {
     pub rotated_text_boxes: Vec<PageRotatedTextBox>,
     /// Direct text boxes in a cell paragraph of a direct body table.
     pub cell_text_boxes: Vec<PageCellTextBox>,
+    /// Unrotated body ellipses and straight lines with plain solid paint.
+    pub simple_shapes: Vec<PageSimpleShape>,
 }
 
 /// A direct text box anchored in a paragraph of one cell of a direct body table.

@@ -3563,6 +3563,12 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     first: runs.first, count: runs.count, utf16_len: runs.utf16_len,
                 }),
             }).collect(),
+            simple_shapes: page.simple_shapes.into_iter().map(|shape| match shape {
+                rhwp_wrap::PageSimpleShape::Ellipse { bounds, fill, stroke } =>
+                    crate::model::PageSimpleShape::Ellipse { bounds: page_rect(bounds), fill, stroke },
+                rhwp_wrap::PageSimpleShape::Line { from, to, color, width } =>
+                    crate::model::PageSimpleShape::Line { from, to, color, width },
+            }).collect(),
             cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
                 owner: crate::CellTextBoxAddress {
                     table: BodyObjectAddress {

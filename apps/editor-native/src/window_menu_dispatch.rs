@@ -320,7 +320,9 @@ impl WindowState {
             MenuCommand::ShapeRectangle => self.insert_body_shape(hwnd, 1),
             // Greyed in the menu: Jueony does not draw these shapes yet.
             MenuCommand::ShapeTextBox => self.insert_body_shape(hwnd, 0),
-            MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine
+            MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
+            MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
+            MenuCommand::ShapeVerticalTextBox
             | MenuCommand::ShapeArc | MenuCommand::ShapePolygon | MenuCommand::ShapeCurve => {}
             MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword

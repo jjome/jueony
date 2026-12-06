@@ -1063,6 +1063,7 @@ impl EngineDocument {
             basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set,
             rotated_text_boxes: Vec::new(),
             cell_text_boxes: Vec::new(),
+            simple_shapes: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -2271,6 +2272,37 @@ fn collect_preview(
                     rotated_story = Some((page.rotated_text_boxes.len(), page.text.len()));
                 }
                 page.rotated_text_boxes.push(rotated);
+            }
+        }
+        RenderNodeType::Ellipse(ellipse) if include_content => {
+            let plain = ellipse.section_index.is_some() && !ellipse.transform.has_transform() && ellipse.cell_index.is_none()
+                && ellipse.gradient.is_none() && ellipse.style.pattern.is_none() && ellipse.style.opacity == 1.0;
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+                let bounds = page_rect(node.bbox);
+                let inside = bounds.x >= clip.x && bounds.y >= clip.y
+                    && bounds.x + bounds.width <= clip.x + clip.width && bounds.y + bounds.height <= clip.y + clip.height;
+                if inside {
+                    let solid = |color: u32| (color >> 24 == 0).then(|| page_background::rgb(color));
+                    page.simple_shapes.push(crate::PageSimpleShape::Ellipse {
+                        bounds,
+                        fill: ellipse.style.fill_color.and_then(solid),
+                        stroke: ellipse.style.stroke_color.and_then(solid).filter(|_| ellipse.style.stroke_width > 0.0)
+                            .map(|color| (color, ellipse.style.stroke_width)),
+                    });
+                }
+            }
+        }
+        RenderNodeType::Line(line) if include_content => {
+            let plain = line.section_index.is_some() && !line.transform.has_transform() && line.cell_index.is_none()
+                && line.style.color >> 24 == 0 && line.style.width > 0.0;
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+                let inside = |x: f64, y: f64| x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height;
+                if inside(line.x1, line.y1) && inside(line.x2, line.y2) {
+                    page.simple_shapes.push(crate::PageSimpleShape::Line {
+                        from: (line.x1, line.y1), to: (line.x2, line.y2),
+                        color: page_background::rgb(line.style.color), width: line.style.width,
+                    });
+                }
             }
         }
         RenderNodeType::Equation(equation) if include_content => {

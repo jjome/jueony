@@ -1008,6 +1008,38 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                // Ellipses and straight lines in their own paint.
+                for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {
+                    match *shape {
+                        jueony_editor_native::PageSimpleShape::Ellipse { bounds, fill, stroke } => {
+                            let rect = document_rect(bounds, &page);
+                            let ellipse = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 { X: (rect.left + rect.right) / 2.0, Y: (rect.top + rect.bottom) / 2.0 },
+                                radiusX: (rect.right - rect.left) / 2.0,
+                                radiusY: (rect.bottom - rect.top) / 2.0,
+                            };
+                            if let Some([r, g, b]) = fill {
+                                self.paper.SetColor(&rgb(r, g, b));
+                                self.target.FillEllipse(&ellipse, &self.paper);
+                            }
+                            if let Some(([r, g, b], width)) = stroke {
+                                self.paper.SetColor(&rgb(r, g, b));
+                                self.target.DrawEllipse(&ellipse, &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>);
+                            }
+                        }
+                        jueony_editor_native::PageSimpleShape::Line { from, to, color: [r, g, b], width } => {
+                            let start = document_rect(jueony_editor_native::PageRect { x: from.0, y: from.1, width: 0.0, height: 0.0 }, &page);
+                            let end = document_rect(jueony_editor_native::PageRect { x: to.0, y: to.1, width: 0.0, height: 0.0 }, &page);
+                            self.paper.SetColor(&rgb(r, g, b));
+                            self.target.DrawLine(
+                                windows_numerics::Vector2 { X: start.left, Y: start.top },
+                                windows_numerics::Vector2 { X: end.left, Y: end.top },
+                                &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
+                            );
+                        }
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 // Text box frames, in each box's own line colour and width.
                 for item in document_page.into_iter().flat_map(|document| &document.text_boxes) {
                     if let Some(([r, g, b], width)) = item.stroke {

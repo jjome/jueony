@@ -476,7 +476,12 @@ impl Preview {
     /// body caret. Hangul draws it by dragging; a click there gives its default size.
     pub(crate) fn insert_shape(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
-        let size = if kind == 0 { (PageLength(17008), PageLength(5669)) } else { (PageLength(11339), PageLength(8504)) };
+        let size = match kind {
+            0 => (PageLength(17008), PageLength(5669)),
+            // A straight line lies flat; its height is the line's rise.
+            3 => (PageLength(11339), PageLength(0)),
+            _ => (PageLength(11339), PageLength(8504)),
+        };
         // Page DIPs (1/96 inch) to 1/7200 inch.
         let unit = |dips: f64| PageLength((dips.max(0.0) * 75.0).round() as u32);
         let offset = match self.editor.caret_rect(version, at) {
@@ -654,15 +659,21 @@ mod label_sheet_tests {
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+    use jueony_editor_native::PageSimpleShape;
 
     #[test]
     fn a_text_box_and_a_rectangle_are_drawn_after_insertion() {
-        for kind in [0, 1] {
+        for kind in [0, 1, 2, 3] {
             let mut preview = Preview::new().unwrap();
             preview.insert_character('가');
             assert_eq!(preview.insert_shape(kind, if kind == 0 { "상자" } else { "" }), Ok(()));
             let page = preview.page().unwrap();
-            assert!(if kind == 0 { !page.text_boxes.is_empty() } else { page.basic_rectangle.is_some() }, "{kind}");
+            assert!(match kind {
+                0 => !page.text_boxes.is_empty(),
+                1 => page.basic_rectangle.is_some(),
+                2 => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Ellipse { .. }]),
+                _ => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Line { .. }]),
+            }, "{kind} {:?}", page.simple_shapes);
         }
         let mut both = Preview::new().unwrap();
         both.insert_character('가');

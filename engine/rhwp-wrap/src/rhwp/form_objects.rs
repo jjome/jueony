@@ -186,15 +186,17 @@ impl EngineDocument {
         &mut self, at: TextPosition, kind: u8, size: (crate::PageLength, crate::PageLength),
         offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        if text.chars().any(char::is_control) || (kind == 1 && !text.is_empty()) {
+        if text.chars().any(char::is_control) || (kind != 0 && !text.is_empty()) {
             return Err(EditDocumentError::InvalidRange);
         }
         let shape_type = match kind {
             0 => "textbox",
             1 => "rectangle",
+            2 => "ellipse",
+            3 => "line",
             _ => return Err(EditDocumentError::InvalidRange),
         };
-        if size.0.0 < 283 || size.1.0 < 283 {
+        if size.0.0 < 283 || (kind != 3 && size.1.0 < 283) {
             return Err(EditDocumentError::InvalidRange);
         }
         let target = at.paragraph;
@@ -212,7 +214,7 @@ impl EngineDocument {
                 target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
                 // text box sits in front of the text, as Hangul places a drawn one.
-                false, if kind == 1 { "Square" } else { "InFrontOfText" }, shape_type, false, false, &[],
+                false, if kind == 0 { "InFrontOfText" } else { "Square" }, shape_type, false, false, &[],
             ).map_err(|_| EditDocumentError::EditFailed)?;
             if !text.is_empty() {
                 // The new box is the last shape control of its paragraph.
@@ -235,7 +237,7 @@ mod shape_tests {
 
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {
-        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape)] {
+        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape)] {
             let mut seed = new_document(NewDocument::default()).unwrap();
             let body = BodyParagraph { section: 0, paragraph: 0 };
             seed.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" }).unwrap();
@@ -259,3 +261,4 @@ mod shape_tests {
         }
     }
 }
+

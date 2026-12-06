@@ -1040,6 +1040,38 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn remove_control_codes(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: Option<(TextPosition, TextPosition)>, kinds: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.remove_control_codes(document, range, kinds)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_object_lock(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_object_lock(document, object, locked)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn locked_object_count(&self, document: &EngineDocument<E>) -> usize {
+        self.engine.locked_object_count(&document.document)
+    }
+
+    pub(crate) fn control_code_counts(&self, document: &EngineDocument<E>) -> [usize; 6] {
+        self.engine.control_code_counts(&document.document)
+    }
+
     pub(crate) fn insert_hyperlink(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, uri: &str,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -506,6 +506,23 @@ pub(crate) enum MenuCommand {
     InsertHyperlink = 2425,
     /// Hangul's 새 번호로 시작: restarts a numbering at the caret.
     InsertNewNumber = 2426,
+    /// Hangul's 조판 부호 지우기: removes chosen control codes.
+    RemoveControlCodes = 2427,
+    /// Hangul's 개체 선택 and 개체 보호 menus.
+    SelectObjectMode = 2428,
+    ProtectObject = 2429,
+    ReleaseProtectedObjects = 2430,
+    /// Hangul's 한자 입력 (F9) and 한자 발음 표시.
+    ConvertHanja = 2431,
+    ToggleHanjaReading = 2432,
+    /// Hangul's 입력 도우미 menu: 로마자로 바꾸기 and the items not offered yet.
+    RomanizeSelection = 2433,
+    InputHelperPhrases = 2434,
+    InputHelperOverlap = 2435,
+    InputHelperLoanword = 2436,
+    InputHelperRomanRegister = 2437,
+    /// Alt+I: the 상용구 준말 before the caret becomes its 본말.
+    ExpandPhrase = 2438,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -791,6 +808,18 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertFormEdit, w!("입력 상자")),
         (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
+        (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
+        (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),
+        (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
+        (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),
+        (MenuCommand::ConvertHanja, w!("한자로 바꾸기...	F9")),
+        (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
+        (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
+        (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),
+        (MenuCommand::InputHelperLoanword, w!("외래어 표기(&G)...")),
+        (MenuCommand::RomanizeSelection, w!("로마자로 바꾸기(&R)")),
+        (MenuCommand::InputHelperRomanRegister, w!("로마자 등록(&I)...")),
+        (MenuCommand::ExpandPhrase, w!("상용구 넣기	Alt+I")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1102,6 +1131,11 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
 
     MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
+    MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
+    MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
+    for command in [MenuCommand::InputHelperOverlap, MenuCommand::InputHelperLoanword, MenuCommand::InputHelperRomanRegister] {
+        command.set_available(menu, false);
+    }
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
     MenuCommand::ParagraphStyleNext.set_available(menu, preview.is_some_and(|preview| {

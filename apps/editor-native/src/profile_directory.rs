@@ -20,6 +20,8 @@ pub(crate) enum ProfileArea {
     MacroDefinitions,
     BusinessTemplates,
     ViewPreferences,
+    /// 상용구 (saved phrases).
+    Phrases,
 }
 
 impl ProfileArea {
@@ -32,6 +34,7 @@ impl ProfileArea {
             Self::MacroDefinitions => "MacroDefinitions",
             Self::BusinessTemplates => "BusinessTemplates",
             Self::ViewPreferences => "ViewPreferences",
+            Self::Phrases => "Phrases",
         }
     }
 }

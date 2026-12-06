@@ -780,6 +780,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 조판 부호 지우기: removes the kinds whose bit is set (각주, 그림, 새 번호, 수식, 양식 개체, 하이퍼링크) in the range or the whole body; true when something went.
+    fn remove_control_codes(&self, _document: &mut Self::Document, _range: Option<(TextPosition, TextPosition)>, _kinds: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 개체 보호하기 on one object, or with None (and `locked` false) every protected object.
+    fn set_object_lock(&self, _document: &mut Self::Document, _object: Option<BodyObjectAddress>, _locked: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// How many body objects are protected.
+    fn locked_object_count(&self, _document: &Self::Document) -> usize {
+        0
+    }
+
+    /// How many of each 조판 부호 지우기 kind the body holds.
+    fn control_code_counts(&self, _document: &Self::Document) -> [usize; 6] {
+        [0; 6]
+    }
+
     fn convert_tabular_text(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _delimiter: crate::TableDelimiter,
     ) -> Result<(), DocumentError> {

@@ -294,6 +294,21 @@ impl WindowState {
             MenuCommand::InsertFormEdit => self.insert_body_form_object(hwnd, 4),
             MenuCommand::InsertHyperlink => self.insert_body_hyperlink(hwnd),
             MenuCommand::InsertNewNumber => self.insert_body_new_number(hwnd),
+            MenuCommand::RemoveControlCodes => self.remove_body_control_codes(hwnd),
+            MenuCommand::SelectObjectMode => self.set_notice(hwnd, "개체를 누르면 선택됩니다. 여러 개체는 Shift를 누른 채 차례로 누르세요."),
+            MenuCommand::ProtectObject => self.protect_body_object(hwnd),
+            MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
+            MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),
+            MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),
+            MenuCommand::InputHelperPhrases => self.open_body_phrases(hwnd),
+            MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),
+            MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
+            | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),
+            MenuCommand::ToggleHanjaReading => {
+                crate::hangul_chrome::toggle_view_flag("한자 발음 표시");
+                invalidate(hwnd);
+                self.refresh_chrome();
+            }
             MenuCommand::AcceptTrackedChanges => self.accept_tracked_changes(hwnd),
             MenuCommand::RejectTrackedChanges => self.reject_tracked_changes(hwnd),
             MenuCommand::ShowOriginalText | MenuCommand::ShowFinalWithChanges | MenuCommand::ShowFinalText => self.show_tracked_view(hwnd, command),

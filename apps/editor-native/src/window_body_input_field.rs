@@ -37,6 +37,159 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 입력 도우미 > 상용구: pick a saved phrase to put at the caret, or save one.
+    pub(super) fn open_body_phrases(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
+        self.file_prompt.set(true);
+        let chosen = crate::phrases_dialog::choose_phrase(hwnd, &selection);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(text) = chosen else { return };
+        self.put_body_text(hwnd, &text.replace(['\r', '\n'], " "));
+    }
+
+    /// Alt+I: the 준말 just before the caret becomes its saved 본말; without one, 상용구 opens.
+    pub(super) fn expand_body_phrase(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let phrases = crate::phrases::load();
+        let before = self.preview.borrow().text_before_caret();
+        let Some((caret, before)) = before else { return self.open_body_phrases(hwnd) };
+        let Some((text, length)) = crate::phrases::expansion(&phrases, &before) else { return self.open_body_phrases(hwnd) };
+        let range = jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: caret.byte - length..caret.byte };
+        let text = text.replace(['\r', '\n'], " ");
+        let result = self.preview.borrow_mut().replace_body_range(range, &text);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에서는 상용구를 넣을 수 없습니다."),
+        }
+    }
+
+    /// Puts `text` over the selection or at the caret.
+    fn put_body_text(&self, hwnd: HWND, text: &str) {
+        let target = self.preview.borrow().selected_body_range().map(|(range, _)| range)
+            .or_else(|| self.preview.borrow().text_before_caret().map(|(caret, _)| jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: caret.byte..caret.byte }));
+        let Some(range) = target else { return self.set_notice(hwnd, "본문에 커서를 놓은 뒤 상용구를 넣으세요.") };
+        let result = self.preview.borrow_mut().replace_body_range(range, text);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에서는 상용구를 넣을 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 입력 도우미 > 로마자로 바꾸기: the selected Hangul in the Revised Romanization.
+    pub(super) fn romanize_body_selection(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((range, text)) = self.preview.borrow().selected_body_range().filter(|(_, text)| crate::romanize::has_hangul(text)) else {
+            return self.set_notice(hwnd, "로마자로 바꿀 한글을 먼저 선택하세요.");
+        };
+        let romanized = crate::romanize::romanize(&text, true);
+        let result = self.preview.borrow_mut().replace_body_range(range, &romanized);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("{text} → {romanized}"));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "선택한 글자는 로마자로 바꿀 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 한자 입력 (F9): picks a Hanja for the syllable before the caret or the selected one.
+    pub(super) fn convert_body_hanja(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((range, syllable)) = self.preview.borrow().hanja_target() else {
+            return self.set_notice(hwnd, "한자로 바꿀 한글 글자 뒤에 커서를 놓거나 그 글자를 선택하세요.");
+        };
+        if crate::hanja::candidates(syllable).is_empty() {
+            return self.set_notice(hwnd, &format!("'{syllable}'에 해당하는 한자가 없습니다."));
+        }
+        self.file_prompt.set(true);
+        let choice = crate::hanja_dialog::choose_hanja(hwnd, syllable);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((hanja, form)) = choice else { return };
+        let replacement = crate::hanja::formatted(hanja, syllable, form);
+        let result = self.preview.borrow_mut().replace_body_range(range, &replacement);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 개체 보호하기 on the selected picture, equation or drawing object.
+    pub(super) fn protect_body_object(&self, hwnd: HWND) {
+        let result = self.preview.borrow_mut().protect_focused_object();
+        match result {
+            Ok(true) => {
+                self.set_notice(hwnd, "선택한 개체를 보호했습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "선택한 개체는 이미 보호되어 있습니다."),
+            Err(_) => self.set_notice(hwnd, "보호할 개체를 먼저 선택하세요."),
+        }
+    }
+
+    /// Hangul's 모든 보호 개체 해제하기.
+    pub(super) fn release_body_objects(&self, hwnd: HWND) {
+        let result = self.preview.borrow_mut().release_protected_objects();
+        match result {
+            Ok(0) => self.set_notice(hwnd, "보호된 개체가 없습니다."),
+            Ok(count) => {
+                self.set_notice(hwnd, &format!("보호된 개체 {count}개를 모두 해제했습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "보호된 개체를 해제할 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 조판 부호 지우기: removes the chosen control codes from the selection, or from the
+    /// whole document when nothing is selected.
+    pub(super) fn remove_body_control_codes(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let kinds = crate::control_codes_dialog::choose_control_codes(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(kinds) = kinds else { return };
+        let result = self.preview.borrow_mut().remove_control_codes(kinds);
+        match result {
+            Ok((0, 0)) => self.set_notice(hwnd, "지울 조판 부호가 없습니다."),
+            Ok((removed, 0)) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("조판 부호 {removed}개를 지웠습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Ok((removed, kept)) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!(
+                    "조판 부호 {removed}개를 지웠습니다. 하이퍼링크와 개체가 함께 있는 문단의 {kept}개는 남겼습니다."
+                ));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "조판 부호를 지울 수 없습니다. 본문에서 다시 시도하세요."),
+        }
+    }
+
     /// Hangul's 새 번호로 시작: asks which numbering restarts and from which number.
     pub(super) fn insert_body_new_number(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

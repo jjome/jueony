@@ -51,6 +51,104 @@ impl Preview {
         Ok(())
     }
 
+    /// What 한자 입력 converts: a selected single Hangul syllable, or the syllable just before the
+    /// caret, with its range.
+    pub(crate) fn hanja_target(&self) -> Option<(TextRange, char)> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        let text = self.editor.paragraph(self.version, paragraph).ok()?;
+        let bytes = match self.selected_bytes().ok()?.filter(|bytes| !bytes.is_empty()) {
+            Some(bytes) => bytes,
+            None => {
+                let (start, _) = text.get(..self.caret.byte)?.char_indices().last()?;
+                start..self.caret.byte
+            }
+        };
+        let mut chars = text.get(bytes.clone())?.chars();
+        let syllable = chars.next().filter(|ch| crate::hanja::is_syllable(*ch) && chars.next().is_none())?;
+        Some((TextRange { paragraph, bytes }, syllable))
+    }
+
+    /// The body caret and the paragraph text before it, when nothing is selected.
+    pub(crate) fn text_before_caret(&self) -> Option<(TextPosition, String)> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes().ok()?.is_some_and(|bytes| !bytes.is_empty()) {
+            return None;
+        }
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
+        Some((self.caret, text.get(..self.caret.byte)?.to_owned()))
+    }
+
+    /// The selected body text within one paragraph, with its range.
+    pub(crate) fn selected_body_range(&self) -> Option<(TextRange, String)> {
+        let text = self.selected_body_text()?;
+        let bytes = self.selected_bytes().ok()??;
+        (!bytes.is_empty()).then(|| (TextRange { paragraph: self.caret.paragraph, bytes }, text))
+    }
+
+    /// Writes `replacement` over `range` and leaves the caret after it.
+    pub(crate) fn replace_body_range(&mut self, range: TextRange, replacement: &str) -> Result<(), DocumentError> {
+        let version = self.text_snapshot()?.version;
+        let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.start + replacement.len() };
+        let updated = self.editor.replace_text(ReplaceText { version, range, replacement })?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
+    /// The picture, equation or drawing object that is selected, if any.
+    pub(crate) fn focused_object(&self) -> Option<jueony_editor_native::BodyObjectAddress> {
+        self.picture_focus.map(|(_, _, owner)| owner)
+            .or(self.equation_focus.map(|(_, _, owner)| owner))
+            .or(self.rectangle_focus.as_ref().map(|(_, _, rectangle, _)| rectangle.owner))
+    }
+
+    /// 개체 보호하기 on the selected object. True when it was not protected before.
+    pub(crate) fn protect_focused_object(&mut self) -> Result<bool, DocumentError> {
+        let object = self.focused_object().ok_or(DocumentError::InvalidRange)?;
+        let version = self.version;
+        let updated = self.editor.set_object_lock(version, Some(object), true)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(updated != version)
+    }
+
+    /// 모든 보호 개체 해제하기: returns how many objects were released.
+    pub(crate) fn release_protected_objects(&mut self) -> Result<usize, DocumentError> {
+        let version = self.version;
+        let before = self.editor.locked_object_count(version)?;
+        let updated = self.editor.set_object_lock(version, None, false)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(before)
+    }
+
+    /// 조판 부호 지우기 over the selection in one paragraph, or the whole body when nothing is
+    /// selected. Returns how many marks went and how many of the chosen kinds remain.
+    pub(crate) fn remove_control_codes(&mut self, kinds: u8) -> Result<(usize, usize), DocumentError> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let paragraph = self.caret.paragraph;
+        let range = self.selected_bytes()?.filter(|bytes| !bytes.is_empty()).map(|bytes| {
+            (TextPosition { paragraph, byte: bytes.start }, TextPosition { paragraph, byte: bytes.end })
+        });
+        let chosen = |counts: [usize; 6]| counts.iter().enumerate().filter(|(kind, _)| kinds & (1 << kind) != 0).map(|(_, count)| count).sum::<usize>();
+        let before = chosen(self.editor.control_code_counts(version)?);
+        let updated = self.editor.remove_control_codes(version, range, kinds)?;
+        let after = chosen(self.editor.control_code_counts(updated)?);
+        if updated != version {
+            self.cancel_pending_input();
+            let caret = self.caret;
+            self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        }
+        Ok((before.saturating_sub(after), after))
+    }
+
     /// The selected body text within one paragraph, for 하이퍼링크's 표시할 문자열.
     pub(crate) fn selected_body_text(&self) -> Option<String> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() {

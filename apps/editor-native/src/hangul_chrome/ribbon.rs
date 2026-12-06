@@ -170,7 +170,7 @@ const EDIT: &[Item] = &[
     l(Icon::Copy, "복사하기", Cmd(M::Copy)),
     la(Icon::Paste, "붙이기", Split(M::Paste, PASTE)),
     l(Icon::FormatPainter, "모양\n복사", Cmd(M::CaptureBodyFormat)),
-    l(Icon::ClearMarks, "조판 부호\n지우기", Missing),
+    l(Icon::ClearMarks, "조판 부호\n지우기", Cmd(M::RemoveControlCodes)),
     Item::Sep,
     l(Icon::CharShape, "글자\n모양", Cmd(M::CharacterShapeDialog)),
     l(Icon::ParaShape, "문단\n모양", Cmd(M::ParagraphShapeDialog)),
@@ -187,8 +187,8 @@ const EDIT: &[Item] = &[
     la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
     la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
     Item::Sep,
-    la(Icon::SelectObject, "개체\n선택", Missing),
-    la(Icon::ProtectObject, "개체\n보호", Missing),
+    la(Icon::SelectObject, "개체\n선택", Menu(&[M::SelectObjectMode, M::SelectAllBody])),
+    la(Icon::ProtectObject, "개체\n보호", Menu(&[M::ProtectObject, M::ReleaseProtectedObjects])),
     Item::Sep,
     la(Icon::Find, "찾기", Split(M::Find, FIND)),
     la(Icon::Replace, "글자\n바꾸기", Split(M::Replace, REPLACE)),
@@ -212,7 +212,7 @@ const VIEW: &[Item] = &[
     la(Icon::Grid, "격자", Act::Do(Action::ViewToggle("격자"))),
     la(Icon::Guides, "안내선", Act::Do(Action::GuideList)),
     Item::Sep,
-    la(Icon::HanjaShow, "한자\n발음 표시", Missing),
+    la(Icon::HanjaShow, "한자\n발음 표시", Menu(&[M::ToggleHanjaReading])),
     Item::Sep,
     la(Icon::TaskPane, "작업\n창", Cmd(M::WorkspaceNavigationPane)),
     Item::Sep,
@@ -227,7 +227,7 @@ const VIEW: &[Item] = &[
     Item::Stack(VIEW_FIT),
 ];
 
-const INSERT_HELP: &[Small] = &[sa(Icon::InputHelper, "입력 도우미", Missing), sa(Icon::Hanja, "한자 입력", Missing)];
+const INSERT_HELP: &[Small] = &[sa(Icon::InputHelper, "입력 도우미", Menu(&[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister])), sa(Icon::Hanja, "한자 입력", Cmd(M::ConvertHanja))];
 const INSERT_LINKS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::BackBodyBookmark)), s(Icon::NextChange, "", Cmd(M::ForwardBodyBookmark))];
 
 const INSERT: &[Item] = &[

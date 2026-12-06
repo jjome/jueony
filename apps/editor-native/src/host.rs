@@ -1178,6 +1178,28 @@ impl Host {
         self.editing.insert_new_number(doc, version, at, kind, start)
     }
 
+    pub(crate) fn remove_control_codes(
+        &mut self, version: DocumentVersion, range: Option<(TextPosition, TextPosition)>, kinds: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_control_codes(doc, version, range, kinds)
+    }
+
+    pub(crate) fn set_object_lock(
+        &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_object_lock(doc, version, object, locked)
+    }
+
+    pub(crate) fn locked_object_count(&self, version: DocumentVersion) -> Result<usize, DocumentError> {
+        Ok(self.editing.locked_object_count(self.current_document(version)?))
+    }
+
+    pub(crate) fn control_code_counts(&self, version: DocumentVersion) -> Result<[usize; 6], DocumentError> {
+        Ok(self.editing.control_code_counts(self.current_document(version)?))
+    }
+
     pub(crate) fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_hyperlink(doc, version, range, uri)

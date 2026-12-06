@@ -18,6 +18,7 @@ Jueony의 자체 부분에는 [개인·비업무용 이용허락](LICENSE.txt)�
 | 포함 글꼴 및 기타 rhwp 구성요소 | OFL 등 자산별 라이선스 | 빌드의 `dist/THIRD_PARTY_LICENSES.rhwp.md`, `dist/fonts/FONTS.md`, 글꼴별 고지 |
 | Node.js 실행환경과 내장 구성요소 | Node.js MIT 및 배포본에 포함된 개별 고지 | 로컬 복원 환경의 `.tools/node-v24.22.3-win-x64/LICENSE` 또는 실행 묶음의 `runtime/LICENSE.Node.txt` |
 | Rust 표준 라이브러리 | Rust 배포본에 포함된 구성요소별 조건 | 실행 묶음의 `Rust-COPYRIGHT-library.html` |
+| Unicode Unihan 데이터베이스의 한자 한글 음(`kHangul`) | Unicode License v3, Copyright © 1991-2026 Unicode, Inc. | `apps/editor-native/resources/hanja/UNICODE-LICENSE.txt` |
 
 rhwp 소스 기준은 [커밋 1a76570](https://github.com/edwardkim/rhwp/tree/1a76570e833917d15817415a53c09ad61ab3203f)이다. 빌드 스크립트가 Studio 소스를 복사하고 Jueony의 화면·탭·저장 보호 연결을 추가한다. 이 수정은 rhwp 원본의 MIT 고지를 대체하지 않는다.
 

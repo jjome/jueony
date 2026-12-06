@@ -1,0 +1,80 @@
+//! 상용구: short forms (준말) that expand to saved text (본말), kept per user in
+//! `%LOCALAPPDATA%\Jueony\Phrases\phrases.tsv`.
+
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
+
+/// One saved phrase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Phrase {
+    pub(crate) short: String,
+    pub(crate) text: String,
+}
+
+fn file() -> Option<std::path::PathBuf> {
+    let directory = ProfileDirectory::for_current_user(ProfileArea::Phrases).ok()?.ensure().ok()?;
+    Some(directory.join("phrases.tsv"))
+}
+
+/// Reads the list from its text form: one `short<TAB>text` per line, tabs and line breaks in
+/// the text escaped as `\t` and `\n`.
+pub(crate) fn parse(source: &str) -> Vec<Phrase> {
+    source.lines().filter_map(|line| {
+        let (short, text) = line.split_once('\t')?;
+        let text = text.replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\");
+        (!short.is_empty()).then(|| Phrase { short: short.to_owned(), text })
+    }).collect()
+}
+
+pub(crate) fn format(phrases: &[Phrase]) -> String {
+    phrases.iter().map(|phrase| {
+        let text = phrase.text.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n");
+        format!("{}\t{}\n", phrase.short, text)
+    }).collect()
+}
+
+pub(crate) fn load() -> Vec<Phrase> {
+    file().and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()
+}
+
+pub(crate) fn save(phrases: &[Phrase]) -> bool {
+    file().is_some_and(|path| std::fs::write(path, format(phrases)).is_ok())
+}
+
+/// Adds or replaces the phrase for `short`.
+pub(crate) fn upsert(phrases: &mut Vec<Phrase>, short: &str, text: &str) {
+    match phrases.iter_mut().find(|phrase| phrase.short == short) {
+        Some(phrase) => phrase.text = text.to_owned(),
+        None => phrases.push(Phrase { short: short.to_owned(), text: text.to_owned() }),
+    }
+}
+
+/// The saved text for the word that ends at the caret, and that word's length in bytes.
+pub(crate) fn expansion<'a>(phrases: &'a [Phrase], before_caret: &str) -> Option<(&'a str, usize)> {
+    phrases.iter()
+        .filter(|phrase| before_caret.ends_with(&phrase.short))
+        .filter(|phrase| {
+            // The short form must be a whole word, not the end of a longer one.
+            before_caret[..before_caret.len() - phrase.short.len()].chars().last().is_none_or(char::is_whitespace)
+        })
+        .max_by_key(|phrase| phrase.short.len())
+        .map(|phrase| (phrase.text.as_str(), phrase.short.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Phrase, expansion, format, parse, upsert};
+
+    #[test]
+    fn phrases_round_trip_and_expand_whole_words() {
+        let mut phrases = Vec::new();
+        upsert(&mut phrases, "ㄱㅅ", "감사합니다.");
+        upsert(&mut phrases, "주소", "서울특별시\t중구\n세종대로");
+        upsert(&mut phrases, "ㄱㅅ", "고맙습니다.");
+        assert_eq!(phrases.len(), 2);
+        assert_eq!(parse(&format(&phrases)), phrases);
+        assert_eq!(expansion(&phrases, "인사 ㄱㅅ"), Some(("고맙습니다.", "ㄱㅅ".len())));
+        assert_eq!(expansion(&phrases, "ㄱㅅ"), Some(("고맙습니다.", "ㄱㅅ".len())));
+        assert_eq!(expansion(&phrases, "새주소"), None);
+        assert_eq!(expansion(&[Phrase { short: "a".into(), text: "b".into() }], "x"), None);
+    }
+}

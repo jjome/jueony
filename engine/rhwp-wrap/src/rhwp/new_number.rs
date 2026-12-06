@@ -28,6 +28,7 @@ impl EngineDocument {
         let scalar = typable_paragraph(&self.core, target, &(at.byte..at.byte))?
             .text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
         let before = self.new_numbers(target).len();
+        let links = super::control_codes::field_ids(&self.core, target);
         self.atomic_edit(|core| {
             let response = core.insert_new_number_native(target.section, target.paragraph, scalar, start)
                 .map_err(|_| EditDocumentError::EditFailed)?;
@@ -42,6 +43,7 @@ impl EngineDocument {
                 Some(Control::NewNumber(number)) if number.number == start => number.number_type = number_type,
                 _ => return Err(EditDocumentError::EditFailed),
             }
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
             Ok(())
         })?;
         if self.new_numbers(target).len() != before + 1 {

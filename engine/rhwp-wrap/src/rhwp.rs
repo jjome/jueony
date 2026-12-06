@@ -3,6 +3,7 @@ mod fields;
 mod form_objects;
 mod hyperlinks;
 mod new_number;
+pub(crate) mod control_codes;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -296,6 +297,8 @@ impl EngineDocument {
             DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
             DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
+            DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
+            DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),

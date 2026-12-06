@@ -1303,6 +1303,31 @@ impl Jueony {
         self.host.insert_new_number(version, at, kind, start)
     }
 
+    /// 조판 부호 지우기: removes the chosen kinds (bit n: 각주, 그림, 새 번호, 수식, 양식 개체,
+    /// 하이퍼링크) in `range`, or in the whole body when it is None.
+    pub fn remove_control_codes(
+        &mut self, version: DocumentVersion, range: Option<(TextPosition, TextPosition)>, kinds: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.remove_control_codes(version, range, kinds)
+    }
+
+    /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
+    pub fn set_object_lock(
+        &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_object_lock(version, object, locked)
+    }
+
+    /// How many body objects are protected.
+    pub fn locked_object_count(&self, version: DocumentVersion) -> Result<usize, DocumentError> {
+        self.host.locked_object_count(version)
+    }
+
+    /// How many of each 조판 부호 지우기 kind the body holds.
+    pub fn control_code_counts(&self, version: DocumentVersion) -> Result<[usize; 6], DocumentError> {
+        self.host.control_code_counts(version)
+    }
+
     /// Links a run of body text in one paragraph to an http or https address.
     pub fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_hyperlink(version, range, uri)

@@ -75,6 +75,13 @@ impl WindowState {
         {
             return true;
         }
+        // F9 opens 한자로 바꾸기 for the syllable before the caret, as in Hangul.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F9.0 && !control && !shift {
+            if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                self.menu_command(hwnd, WPARAM(MenuCommand::ConvertHanja as usize), LPARAM(0));
+            }
+            return true;
+        }
         // Without a chat pane to focus, F6 opens 스타일 as in Hangul.
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift {
             if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {

@@ -19,6 +19,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
+pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -904,6 +905,18 @@ pub enum DocumentEdit<'a> {
     InsertHyperlink {
         range: TextRange,
         uri: &'a str,
+    },
+    /// 조판 부호 지우기: remove each control whose bit is set in `kinds` (bit n names
+    /// `CONTROL_CODE_KINDS[n]`) inside `range`, or in the whole body when it is None.
+    RemoveControlCodes {
+        range: Option<(TextPosition, TextPosition)>,
+        kinds: u8,
+    },
+    /// 개체 보호하기 on one body object (anchor paragraph, control index), or with `None` and
+    /// `locked` false, 모든 보호 개체 해제하기.
+    SetObjectLock {
+        object: Option<(BodyParagraph, usize)>,
+        locked: bool,
     },
     /// 새 번호로 시작 at a body caret. `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
     InsertNewNumber {
@@ -2190,6 +2203,16 @@ impl Document {
     /// Positions of empty body 누름틀 with their prompt (guide) text.
     pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
         self.inner.empty_field_guides()
+    }
+
+    /// How many body objects are 보호 (locked).
+    pub fn locked_object_count(&self) -> usize {
+        self.inner.locked_object_count()
+    }
+
+    /// How many controls of each `CONTROL_CODE_KINDS` kind the body holds.
+    pub fn control_code_counts(&self) -> [usize; 6] {
+        self.inner.control_code_counts()
     }
 
     /// Each 새 번호 in a body paragraph: kind (0 쪽 … 5 수식 번호) and starting number.

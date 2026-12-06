@@ -2609,6 +2609,27 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn remove_control_codes(&self, document: &mut Document, range: Option<(TextPosition, TextPosition)>, kinds: u8) -> Result<bool, DocumentError> {
+        document.apply(DocumentEdit::RemoveControlCodes { range: range.map(|(start, end)| (engine_position(start), engine_position(end))), kinds })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn control_code_counts(&self, document: &Document) -> [usize; 6] {
+        document.control_code_counts()
+    }
+
+    fn set_object_lock(&self, document: &mut Document, object: Option<BodyObjectAddress>, locked: bool) -> Result<bool, DocumentError> {
+        let object = object.map(|owner| (body_paragraph(owner.anchor), owner.control));
+        document.apply(DocumentEdit::SetObjectLock { object, locked })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn locked_object_count(&self, document: &Document) -> usize {
+        document.locked_object_count()
+    }
+
     fn insert_hyperlink(&self, document: &mut Document, range: TextRange, uri: &str) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
         document.apply(DocumentEdit::InsertHyperlink { range, uri })

@@ -8,7 +8,7 @@ use super::window_equation_context::choose_canvas_context_command;
 use super::*;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_F4, VK_F7, VK_F8, VK_F10, VK_G, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
+    VK_F4, VK_F7, VK_F8, VK_F10, VK_G, VK_I, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 use jueony_editor_native::DocumentId;
@@ -70,6 +70,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, true) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphDistribute),
         (false, true, false) if system && key == VK_X.0 => HangulAlias::Menu(MenuCommand::Close),
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
+        (false, true, false) if system && key == VK_I.0 => HangulAlias::Menu(MenuCommand::ExpandPhrase),
         (false, true, false) if system && key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphShapeDialog),
         (false, true, false) if system && key == VK_C.0 => HangulAlias::FormatCopy,
         (false, true, false) if system && key == VK_INSERT.0 => HangulAlias::InsertStrip,

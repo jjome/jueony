@@ -983,6 +983,31 @@ impl Surface {
                     self.target.DrawTextLayout(span.origin, &span.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                 }
                 self.paper.SetColor(&rgb(255, 255, 255));
+                if crate::hangul_chrome::view_flag("한자 발음 표시") {
+                    // 한자 발음 표시: each Hanja's Korean reading in small blue type just above it.
+                    let texts = document_page.into_iter().flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()));
+                    self.paper.SetColor(&rgb(40, 90, 200));
+                    for (span, run) in spans.iter().zip(texts) {
+                        let mut utf16 = 0_u32;
+                        for ch in run.text.chars() {
+                            if let Some(reading) = crate::hanja::reading(ch) {
+                                let (mut x, mut y) = (0.0_f32, 0.0_f32);
+                                let mut hit = windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS::default();
+                                if span.layout.HitTestTextPosition(utf16, false.into(), &mut x, &mut y, &mut hit).is_ok() {
+                                    let left = span.origin.X + x;
+                                    let top = span.origin.Y + y - 13.0;
+                                    let bounds = D2D_RECT_F { left, top, right: left + hit.width.max(14.0), bottom: top + 14.0 };
+                                    let wide: Vec<u16> = reading.to_string().encode_utf16().collect();
+                                    self.target.DrawText(&wide, status_format, &bounds, &self.paper,
+                                        windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                        windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                                }
+                            }
+                            utf16 += ch.len_utf16() as u32;
+                        }
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 if let Some(item) = selected_text_box {
                     self.target.DrawRectangle(
                         &document_rect(item.bounds, &page), &self.focus, 1.0, None::<&ID2D1StrokeStyle>,

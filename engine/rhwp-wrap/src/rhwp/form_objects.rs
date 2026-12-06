@@ -59,6 +59,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, Control::Form(form) if form.form_type == form_type))
             .count();
         let name = format!("{stem}{}", taken + 1);
+        let links = super::control_codes::field_ids(&self.core, target);
         self.atomic_edit(|core| {
             // The core places inline objects through its equation command; the placeholder is
             // then swapped for the form object, and a typed-and-removed space lays the line
@@ -86,6 +87,7 @@ impl EngineDocument {
             paragraph.controls[slot] = Control::Form(Box::new(form));
             core.insert_text_native(target.section, target.paragraph, 0, " ").map_err(|_| EditDocumentError::EditFailed)?;
             core.delete_text_native(target.section, target.paragraph, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
             Ok(())
         })?;
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })

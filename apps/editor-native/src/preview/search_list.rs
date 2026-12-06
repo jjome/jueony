@@ -51,6 +51,38 @@ impl Preview {
         Ok(())
     }
 
+    /// The selected body text within one paragraph, for 하이퍼링크's 표시할 문자열.
+    pub(crate) fn selected_body_text(&self) -> Option<String> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return None;
+        }
+        let bytes = self.selected_bytes().ok()??;
+        self.editor.paragraph(self.version, self.caret.paragraph).ok()?.get(bytes).map(str::to_owned)
+    }
+
+    /// 하이퍼링크 넣기: links the selection (replaced by `display` when that was edited), or
+    /// types `display` at the caret and links it.
+    pub(crate) fn insert_hyperlink(&mut self, display: &str, uri: &str) -> Result<(), DocumentError> {
+        if display.is_empty() || display.contains(['\r', '\n']) || self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let mut version = self.text_snapshot()?.version;
+        let paragraph = self.caret.paragraph;
+        let text = self.editor.paragraph(version, paragraph)?.to_owned();
+        let range = match self.selected_bytes()?.filter(|bytes| !bytes.is_empty()) {
+            Some(bytes) if text.get(bytes.clone()) == Some(display) => bytes,
+            selected => {
+                let at = selected.unwrap_or(self.caret.byte..self.caret.byte);
+                version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph, bytes: at.clone() }, replacement: display })?;
+                at.start..at.start + display.len()
+            }
+        };
+        let updated = self.editor.insert_hyperlink(version, TextRange { paragraph, bytes: range.clone() }, uri)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: range.end } }));
+        Ok(())
+    }
+
     /// 양식 개체 menu: a form object of `kind` (Hangul's menu order) at the body caret.
     pub(crate) fn insert_form_object(&mut self, kind: u8) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;

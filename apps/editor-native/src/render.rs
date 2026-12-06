@@ -925,14 +925,19 @@ impl Surface {
                         }
                     }
                 }
-                for span in &spans {
-                    self.target.DrawTextLayout(
-                        span.origin,
-                        &span.layout,
-                        &self.text,
-                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                    );
+                // Each run in its own colour (links, 글자 색); black runs keep the text brush.
+                let colors = document_page.into_iter()
+                    .flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()).map(|run| run.color));
+                for (span, color) in spans.iter().zip(colors.chain(std::iter::repeat([0, 0, 0]))) {
+                    let brush = if color == [0, 0, 0] {
+                        &self.text
+                    } else {
+                        self.paper.SetColor(&rgb(color[0], color[1], color[2]));
+                        &self.paper
+                    };
+                    self.target.DrawTextLayout(span.origin, &span.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                 }
+                self.paper.SetColor(&rgb(255, 255, 255));
                 if let Some(item) = selected_text_box {
                     self.target.DrawRectangle(
                         &document_rect(item.bounds, &page), &self.focus, 1.0, None::<&ID2D1StrokeStyle>,
@@ -1397,6 +1402,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
+            color: [0, 0, 0],
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),

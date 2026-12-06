@@ -32,6 +32,8 @@ mod style_dialog;
 mod page_number_dialog;
 #[cfg(windows)]
 mod header_footer_dialog;
+mod hyperlink_dialog;
+mod color_palette;
 #[cfg(windows)]
 mod chart_image;
 #[cfg(windows)]

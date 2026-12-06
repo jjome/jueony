@@ -900,6 +900,11 @@ pub enum DocumentEdit<'a> {
         at: TextPosition,
         kind: u8,
     },
+    /// Link a run of body text to an http or https address (Hangul's 하이퍼링크).
+    InsertHyperlink {
+        range: TextRange,
+        uri: &'a str,
+    },
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
@@ -1250,6 +1255,8 @@ pub struct PageTextRun {
     pub font_weight: FontWeight,
     pub font_slant: FontSlant,
     pub underline: BodyUnderline,
+    /// The run's text colour as [red, green, blue].
+    pub color: [u8; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2175,6 +2182,11 @@ impl Document {
     /// Positions of empty body 누름틀 with their prompt (guide) text.
     pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
         self.inner.empty_field_guides()
+    }
+
+    /// Web addresses linked in a body paragraph, with the byte range of their text.
+    pub fn body_hyperlinks(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, String)> {
+        self.inner.body_hyperlinks(paragraph)
     }
 
     /// 양식 개체 drawn on a page, in page coordinates.

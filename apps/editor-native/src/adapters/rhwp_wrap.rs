@@ -2603,6 +2603,13 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_hyperlink(&self, document: &mut Document, range: TextRange, uri: &str) -> Result<(), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
+        document.apply(DocumentEdit::InsertHyperlink { range, uri })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
     fn form_marks(&self, document: &Document, page: u32) -> Vec<([f32; 4], u8, String, bool)> {
         document.form_marks(page).into_iter().map(|mark| {
             let b = mark.bounds;
@@ -3455,6 +3462,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 font_weight: app_weight(run.font_weight),
                 font_slant: app_slant(run.font_slant),
                 underline: app_underline(run.underline),
+                color: run.color,
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),

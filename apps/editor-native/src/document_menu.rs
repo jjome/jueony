@@ -502,6 +502,8 @@ pub(crate) enum MenuCommand {
     InsertFormComboBox = 2422,
     InsertFormRadioButton = 2423,
     InsertFormEdit = 2424,
+    /// Hangul's 하이퍼링크 (Ctrl+K,H): links the selection or new text to a web address.
+    InsertHyperlink = 2425,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -785,6 +787,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertFormComboBox, w!("콤보 상자")),
         (MenuCommand::InsertFormRadioButton, w!("라디오 단추")),
         (MenuCommand::InsertFormEdit, w!("입력 상자")),
+        (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

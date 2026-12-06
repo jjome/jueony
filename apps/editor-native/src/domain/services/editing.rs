@@ -1030,6 +1030,16 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn insert_hyperlink(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, uri: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_hyperlink(document, range.clone(), uri))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn form_marks(&self, document: &EngineDocument<E>, page: u32) -> Vec<([f32; 4], u8, String, bool)> {
         self.engine.form_marks(&document.document, page)
     }

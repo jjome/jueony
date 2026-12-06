@@ -245,7 +245,7 @@ const INSERT: &[Item] = &[
     l(Icon::Bookmark, "책갈피", Menu(BOOKMARK)),
     l(Icon::CrossRef, "상호\n참조", Missing),
     Item::Sep,
-    l(Icon::Hyperlink, "하이퍼링크", Missing),
+    l(Icon::Hyperlink, "하이퍼링크", Cmd(M::InsertHyperlink)),
     Item::Stack(INSERT_LINKS),
     Item::Sep,
     la(Icon::Symbol, "문자표", Cmd(M::InsertSymbol)),

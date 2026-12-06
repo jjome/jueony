@@ -1296,6 +1296,11 @@ impl Jueony {
         self.host.insert_form_object(version, at, kind)
     }
 
+    /// Links a run of body text in one paragraph to an http or https address.
+    pub fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_hyperlink(version, range, uri)
+    }
+
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
     pub fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
         self.host.form_marks(version, page)

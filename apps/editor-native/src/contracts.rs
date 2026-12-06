@@ -765,6 +765,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Links a run of body text in one paragraph to an http or https address (하이퍼링크).
+    fn insert_hyperlink(&self, _document: &mut Self::Document, _range: TextRange, _uri: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
     fn insert_form_object(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

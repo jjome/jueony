@@ -381,7 +381,7 @@ mod tests {
 
     fn run(bounds: PageRect, baseline_y: f64, font_family: &str) -> PageTextRun {
         PageTextRun { text: "private test payload".into(), bounds, baseline_y, font_family: font_family.into(),
-            font_size: 12.0, font_weight: FontWeight::Regular, font_slant: FontSlant::Upright, underline: BodyUnderline::Off }
+            font_size: 12.0, font_weight: FontWeight::Regular, font_slant: FontSlant::Upright, underline: BodyUnderline::Off, color: [0, 0, 0] }
     }
 
     fn cell(table: TableAddress, column: u16, bounds: PageRect) -> TableCellRegion {

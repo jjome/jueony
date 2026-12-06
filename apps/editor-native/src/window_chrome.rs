@@ -967,32 +967,10 @@ impl WindowState {
     }
 
     fn chrome_color_list(&self, owner: HWND, source: HWND, anchor: POINT) {
-        const COLOURS: [(&str, [u8; 3]); 10] = [
-            ("검정", [0, 0, 0]), ("빨강", [255, 0, 0]), ("주황", [255, 132, 58]), ("노랑", [255, 215, 0]),
-            ("초록", [0, 128, 0]), ("파랑", [0, 0, 255]), ("남색", [0, 32, 96]), ("보라", [128, 0, 128]),
-            ("회색", [128, 128, 128]), ("흰색", [255, 255, 255]),
-        ];
-        let mut items: Vec<String> = COLOURS.iter().map(|(name, _)| (*name).to_owned()).collect();
-        items.push("다른 색...".to_owned());
-        let Some(index) = self.chrome_choice(source, anchor, &items, None) else { return };
-        let colour = if let Some((_, colour)) = COLOURS.get(index) {
-            *colour
-        } else {
-            use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CHOOSECOLORW, ChooseColorW};
-            let mut custom = [windows::Win32::Foundation::COLORREF(0x00FF_FFFF); 16];
-            let mut choose = CHOOSECOLORW {
-                lStructSize: size_of::<CHOOSECOLORW>() as u32,
-                hwndOwner: owner,
-                lpCustColors: custom.as_mut_ptr(),
-                Flags: CC_FULLOPEN,
-                ..Default::default()
-            };
-            if !unsafe { ChooseColorW(&mut choose) }.as_bool() {
-                return;
-            }
-            let value = choose.rgbResult.0;
-            [value as u8, (value >> 8) as u8, (value >> 16) as u8]
-        };
+        // Hangul's palette of theme colours, their shades and the standard colours.
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
     }
 

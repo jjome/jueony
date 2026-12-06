@@ -895,6 +895,8 @@ pub struct PageTextRun {
     pub font_weight: FontWeight,
     pub font_slant: FontSlant,
     pub underline: BodyUnderline,
+    /// The run's text colour as [red, green, blue].
+    pub color: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

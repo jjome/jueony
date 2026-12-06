@@ -37,6 +37,28 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 하이퍼링크: asks what to show and where it leads, then links it at the caret.
+    pub(super) fn insert_body_hyperlink(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let selected = self.preview.borrow().selected_body_text().unwrap_or_default();
+        self.file_prompt.set(true);
+        let choice = crate::hyperlink_dialog::choose_hyperlink(hwnd, &selected);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = choice else { return };
+        let result = self.preview.borrow_mut().insert_hyperlink(&choice.display, &choice.address);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("{} 주소로 하이퍼링크를 넣었습니다.", choice.address));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 하이퍼링크를 넣을 수 없습니다. 본문 한 문단 안에서 누름틀이나 다른 링크와 떨어진 곳을 고르세요."),
+        }
+    }
+
     /// Hangul's 새 메모: asks for the memo text and attaches it at the caret.
     pub(super) fn insert_body_memo(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

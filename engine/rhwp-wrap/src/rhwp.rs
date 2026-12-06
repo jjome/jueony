@@ -1,6 +1,7 @@
 mod memos;
 mod fields;
 mod form_objects;
+mod hyperlinks;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -292,6 +293,7 @@ impl EngineDocument {
             DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
             DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
             DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
+            DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
@@ -409,7 +411,7 @@ impl EngineDocument {
         matches: impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let paragraph = marked_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let mut result = AppliedEdit { changed: false, affected_from: target, insertion_end: None };
         let Some(properties) = properties.filter(|_| !selected.is_empty()) else {
@@ -472,7 +474,7 @@ impl EngineDocument {
     }
 
     pub(super) fn body_font_range_ids(&self, range: TextRange) -> Result<([u16; 7], [bool; 7]), EditDocumentError> {
-        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let paragraph = marked_paragraph(&self.core, range.paragraph)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let start = before.chars().count();
         let count = selected.chars().count();
@@ -506,7 +508,7 @@ impl EngineDocument {
 
     fn body_character_shape_at(&self, position: TextPosition) -> Result<&CharShape, CharacterFormatQueryError> {
         let unsupported = CharacterFormatQueryError::UnsupportedContent;
-        let paragraph = structurally_editable_paragraph(&self.core, position.paragraph)
+        let paragraph = marked_paragraph(&self.core, position.paragraph)
             .map_err(|error| match error {
                 EditDocumentError::ParagraphNotFound => CharacterFormatQueryError::ParagraphNotFound,
                 _ => unsupported,
@@ -618,7 +620,19 @@ impl EngineDocument {
 
     fn split_paragraph(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         let first = at.paragraph;
-        let original = structurally_editable_paragraph(&self.core, first)?;
+        // Enter also splits a line holding 누름틀, links or form objects away from them; the
+        // core moves each with its text, and the count is checked after the split.
+        let original = match structurally_editable_paragraph(&self.core, first) {
+            Err(EditDocumentError::UnsupportedContent) => typable_paragraph(&self.core, first, &(at.byte..at.byte))
+                .ok()
+                .filter(|paragraph| !paragraph.text.chars().any(char::is_control))
+                .ok_or(EditDocumentError::UnsupportedContent)?,
+            other => other?,
+        };
+        let inline_marks = |paragraph: &Paragraph| {
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_))).count()
+        };
+        let original_marks = (inline_marks(original), original.field_ranges.len());
         let (prefix, suffix) = original
             .text
             .split_at_checked(at.byte)
@@ -650,6 +664,9 @@ impl EngineDocument {
             if paragraphs.len() != original_count + 1
                 || paragraphs[first.paragraph].text != prefix
                 || paragraphs[next.paragraph].text != suffix
+                || (inline_marks(&paragraphs[first.paragraph]) + inline_marks(&paragraphs[next.paragraph]),
+                    paragraphs[first.paragraph].field_ranges.len() + paragraphs[next.paragraph].field_ranges.len())
+                    != original_marks
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -676,13 +693,13 @@ impl EngineDocument {
     }
 
     fn join_paragraphs(&mut self, first: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
-        let previous = structurally_editable_paragraph(&self.core, first)?;
+        let previous = marked_paragraph(&self.core, first)?;
         let next = BodyParagraph {
             paragraph: first.paragraph + 1,
             ..first
         };
-        let following = structurally_editable_paragraph(&self.core, next)?;
-        if !following.controls.is_empty()
+        let following = marked_paragraph(&self.core, next)?;
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -698,12 +715,16 @@ impl EngineDocument {
         });
         let mut expected = previous.text.clone();
         expected.push_str(&following.text);
+        let (a, b) = (inline_mark_count(previous), inline_mark_count(following));
+        let marks = (a.0 + b.0, a.1 + b.1);
 
         self.atomic_edit(|core| {
             core.merge_paragraph_native(first.section, next.paragraph)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let paragraphs = &core.document().sections[first.section].paragraphs;
-            if paragraphs.len() != original_count - 1 || paragraphs[first.paragraph].text != expected {
+            if paragraphs.len() != original_count - 1 || paragraphs[first.paragraph].text != expected
+                || inline_mark_count(&paragraphs[first.paragraph]) != marks
+            {
                 return Err(EditDocumentError::EditFailed);
             }
             Ok(())
@@ -1920,6 +1941,25 @@ fn structurally_editable_paragraph(
     supports_plain_body_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
 }
 
+/// A paragraph that is plain apart from inline 누름틀, links, memos or form objects. Formatting
+/// and joining work on it; the core keeps each of those marks with its text.
+fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
+    match structurally_editable_paragraph(core, target) {
+        Err(EditDocumentError::UnsupportedContent) => {
+            let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let marked = paragraph.controls.iter().all(|control| {
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_))
+            }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(char::is_control);
+            marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
+        }
+        other => other,
+    }
+}
+
+fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_))).count(), paragraph.field_ranges.len())
+}
+
 fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
     paragraph.field_ranges.is_empty()
         && paragraph.controls.iter().all(|control| {
@@ -2166,7 +2206,13 @@ fn collect_preview(
                     font_size: run.style.font_size,
                     font_weight: format.weight,
                     font_slant: format.slant,
-                    underline: rendered_underline(run.style.underline, run.style.underline_shape, run.style.underline_color),
+                    underline: match rendered_underline(run.style.underline, run.style.underline_shape, run.style.underline_color) {
+                        // A solid line in the text's own colour (a link) is drawn with the text.
+                        BodyUnderline::Other if run.style.underline == UnderlineType::Bottom && run.style.underline_shape == 0
+                            && run.style.underline_color == run.style.color => BodyUnderline::Single,
+                        other => other,
+                    },
+                    color: page_background::rgb(run.style.color),
                 });
             }
         }

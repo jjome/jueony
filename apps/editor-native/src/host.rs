@@ -1171,6 +1171,11 @@ impl Host {
         self.editing.insert_form_object(doc, version, at, kind)
     }
 
+    pub(crate) fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_hyperlink(doc, version, range, uri)
+    }
+
     pub(crate) fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
         Ok(self.editing.form_marks(self.current_document(version)?, page))
     }

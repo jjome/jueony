@@ -467,6 +467,12 @@ fn paint(dialog: HWND) {
         }
         for (index, control) in resources.layout.controls.iter().enumerate() {
             let [x, y, w, h] = control.rect;
+            // Controls on a hidden tab page get no box or rule.
+            let shown = unsafe { GetDlgItem(Some(resources.dialog), i32::from(control_id(index, control))) }
+                .is_ok_and(|child| unsafe { GetWindowLongW(child, GWL_STYLE) } as u32 & WS_VISIBLE != 0);
+            if !shown && !matches!(control.kind, Kind::HiddenRadio) {
+                continue;
+            }
             match control.kind {
                 Kind::Section => unsafe {
                     // The rule starts after the heading text and runs to the control's right edge.

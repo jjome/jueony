@@ -102,8 +102,12 @@ impl EngineDocument {
 
 /// A paragraph holding form objects (and maybe 누름틀) but nothing else: its caret offsets are
 /// plain text offsets, since the core counts only notes as extra caret positions.
+/// Links (하이퍼링크) count the same way, so a linked line takes the caret too.
 pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
-    paragraph.controls.iter().any(|control| matches!(control, Control::Form(_)))
+    use ::rhwp::model::control::FieldType;
+    paragraph.controls.iter().any(|control| {
+        matches!(control, Control::Form(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink)
+    })
         && paragraph.controls.iter().all(|control| {
             matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_))
         })

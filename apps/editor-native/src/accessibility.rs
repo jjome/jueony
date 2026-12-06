@@ -281,7 +281,7 @@ mod tests {
             text: runs.iter().map(|(text, baseline_y)| PageTextRun {
                 text: (*text).into(), bounds, baseline_y: *baseline_y,
                 font_family: "Segoe UI".into(), font_size: 12.0, font_weight: FontWeight::Regular,
-                font_slant: FontSlant::Upright, underline: BodyUnderline::Off,
+                font_slant: FontSlant::Upright, underline: BodyUnderline::Off, color: [0, 0, 0],
             }).collect(),
             tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new(),
         }

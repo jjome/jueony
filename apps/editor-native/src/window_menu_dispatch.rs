@@ -292,6 +292,7 @@ impl WindowState {
             MenuCommand::InsertFormComboBox => self.insert_body_form_object(hwnd, 2),
             MenuCommand::InsertFormRadioButton => self.insert_body_form_object(hwnd, 3),
             MenuCommand::InsertFormEdit => self.insert_body_form_object(hwnd, 4),
+            MenuCommand::InsertHyperlink => self.insert_body_hyperlink(hwnd),
             MenuCommand::AcceptTrackedChanges => self.accept_tracked_changes(hwnd),
             MenuCommand::RejectTrackedChanges => self.reject_tracked_changes(hwnd),
             MenuCommand::ShowOriginalText | MenuCommand::ShowFinalWithChanges | MenuCommand::ShowFinalText => self.show_tracked_view(hwnd, command),

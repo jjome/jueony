@@ -1074,7 +1074,15 @@ impl Surface {
                     canvas_caret = Some(bounds);
                 } else if frame.focused && frame.text_box_caret.is_none() {
                     if let Some(caret) = carets.iter().find(|caret| Some(caret.position) == active) {
-                        self.target.FillRectangle(&caret.bounds, &self.text);
+                        // On a dark 문서 보기 색 the caret takes the light ink so it stays visible.
+                        if matches!(crate::hangul_chrome::view_colour(), 2 | 3) {
+                            let [red, green, blue] = crate::hangul_chrome::view_ink([0, 0, 0]);
+                            self.paper.SetColor(&rgb(red, green, blue));
+                            self.target.FillRectangle(&caret.bounds, &self.paper);
+                            self.paper.SetColor(&rgb(255, 255, 255));
+                        } else {
+                            self.target.FillRectangle(&caret.bounds, &self.text);
+                        }
                     }
                 }
                 self.target.PopAxisAlignedClip();

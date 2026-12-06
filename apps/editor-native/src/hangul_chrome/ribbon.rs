@@ -623,7 +623,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                 let width = (widest + arrow_extra + 8.0).max(38.0).round();
                 let rect = Rect::new(x, inner_top, x + width, inner_bottom);
                 let enabled = act_enabled(large.act, state);
-                if large.pressed {
+                if large.pressed || matches!(large.act, Act::Do(Action::ViewToggle(flag)) if crate::hangul_chrome::view_flag(flag)) {
                     canvas.round_fill(rect, 3.0, PRESSED);
                     canvas.round_outline(rect, 3.0, PRESSED_EDGE, 1.0);
                 }

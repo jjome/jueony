@@ -1,7 +1,7 @@
 use ::rhwp::model::{
     control::Control,
     raw_provenance::section_model_digest,
-    style::{Fill, FillType, SolidFill},
+    style::{BorderLine, BorderLineType, Fill, FillType, SolidFill},
 };
 use ::rhwp::serializer::doc_info::serialize_border_fill;
 
@@ -9,7 +9,7 @@ use super::{DocumentCore, EngineDocument, body_table, resolve_cell_paragraph};
 use super::cell_bold::cell_grid_bounds;
 use super::preservation::{copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild};
-use crate::{CellParagraph, EditDocumentError};
+use crate::{CellParagraph, EditDocumentError, TableAddress};
 
 impl EngineDocument {
     pub(crate) fn cell_fill(&self, target: CellParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
@@ -99,6 +99,92 @@ impl EngineDocument {
         })?;
         Ok(true)
     }
+
+    /// Makes a table a label sheet: every cell loses its borders (keeping its fill) and writes from
+    /// the top. False when it already was one.
+    pub(crate) fn make_label_table(&mut self, address: TableAddress) -> Result<bool, EditDocumentError> {
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::UnsupportedContent)?;
+        if !table.zones.is_empty() {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let document = self.core.document();
+        let mut info = document.doc_info.clone();
+        let mut ids = Vec::with_capacity(table.cells.len());
+        let mut appended = Vec::new();
+        for cell in &table.cells {
+            let current = cell.border_fill_id.checked_sub(1).and_then(|id| info.border_fills.get(usize::from(id)))
+                .ok_or(EditDocumentError::UnsupportedContent)?;
+            if current.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(current)) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let mut desired = current.clone();
+            desired.raw_data = None;
+            for line in &mut desired.borders {
+                *line = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+            }
+            let existing = info.border_fills.iter().position(|border| {
+                let mut border = border.clone();
+                if border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(&border)) {
+                    return false;
+                }
+                border.raw_data = None;
+                border == desired
+            });
+            let index = match existing {
+                Some(index) => index,
+                None => {
+                    info.border_fills.push(desired.clone());
+                    appended.push(desired);
+                    info.border_fills.len() - 1
+                }
+            };
+            ids.push(u16::try_from(index + 1).ok().filter(|&id| id < u16::MAX).ok_or(EditDocumentError::UnsupportedContent)?);
+        }
+        if table.cells.iter().zip(&ids).all(|(cell, id)| cell.border_fill_id == *id && cell.vertical_align == ::rhwp::model::table::VerticalAlign::Top) {
+            return Ok(false);
+        }
+        if !appended.is_empty() && !doc_info_can_rebuild(document) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let resources = document_resource_state_with_doc_info(document, &info);
+        let anchor = address.anchor;
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let Control::Table(model) = &mut expected.paragraphs[anchor.paragraph].controls[address.control] else {
+            return Err(EditDocumentError::UnsupportedContent);
+        };
+        for (cell, id) in model.cells.iter_mut().zip(&ids) {
+            cell.border_fill_id = *id;
+            cell.vertical_align = ::rhwp::model::table::VerticalAlign::Top;
+        }
+        let neighbors = other_section_state(document, anchor.section);
+        // The grid is compared only where it can be measured (a one-page document).
+        let bounds = cell_grid_bounds(&self.core, address).ok();
+        let cells: Vec<serde_json::Value> = ids.iter().enumerate().map(|(index, id)| serde_json::json!({ "cellIdx": index, "id": id })).collect();
+        let payload = serde_json::json!({ "cells": cells }).to_string();
+        self.atomic_edit(|core| {
+            core.document_mut().doc_info.border_fills.extend(appended);
+            core.apply_cell_border_fill_ids_native(anchor.section, anchor.paragraph, address.control, &payload)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            for index in 0..ids.len() {
+                core.set_cell_properties_native(anchor.section, anchor.paragraph, address.control, index, r#"{"verticalAlign":0}"#)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let document = core.document();
+            if section_model_digest(&document.sections[anchor.section]) != section_model_digest(&expected)
+                || other_section_state(document, anchor.section) != neighbors
+                || document_resource_state(document) != resources
+                || (bounds.is_some() && cell_grid_bounds(core, address).ok() != bounds)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        })?;
+        Ok(true)
+    }
 }
 
 fn plain_solid(fill: &Fill, solid: SolidFill) -> bool {
@@ -176,5 +262,83 @@ mod tests {
             assert_eq!(doc.set_cell_fill(neighbor, Some([18, 116, 177])), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
         }
+    }
+}
+
+#[cfg(test)]
+mod borderless_tests {
+    use super::*;
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, TextPosition, new_document, open_document};
+
+    #[test]
+    fn label_tables_lose_every_border_and_keep_it_after_saving() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 2, columns: 2 }).unwrap();
+        let table = seed.tables_in_paragraph(body).unwrap()[0];
+        assert_eq!(seed.make_label_table(table), Ok(true));
+        assert_eq!(seed.make_label_table(table), Ok(false));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+            let model = body_table(&reopened.inner.core, table).unwrap();
+            for cell in &model.cells {
+                let border = &reopened.inner.core.document().doc_info.border_fills[usize::from(cell.border_fill_id - 1)];
+                assert!(border.borders.iter().all(|line| line.line_type == BorderLineType::None), "{format:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod label_sheet_tests {
+    use ::rhwp::model::table::VerticalAlign;
+
+    use super::super::body_table;
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_label_sheet_table_takes_size_borders_and_top_alignment() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 4, columns: 2 }).unwrap();
+        let table = seed.tables_in_paragraph(body).unwrap()[0];
+        seed.make_label_table(table).unwrap();
+        for row in 0..4 {
+            for column in 0..2 {
+                seed.set_table_cell_size(table, (row, column), (PageLength(18000), PageLength(12000))).unwrap();
+            }
+        }
+        for column in 0..2 {
+            seed.set_table_cell_size(table, (3, column), (PageLength(18000), PageLength(8000))).unwrap();
+        }
+        // The core leaves its default line height per row in the table height, which the last row
+        // absorbs; shortening that row by it gives an exact grid.
+        let grid = super::super::cell_bold::cell_grid_bounds(&seed.inner.core, table).unwrap();
+        assert!((grid[0].height - 640.0).abs() < 0.5 && grid[1..].iter().all(|cell| (cell.height - 160.0).abs() < 0.5), "{grid:?}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+            let model = body_table(&reopened.inner.core, table).unwrap();
+            assert!(model.cells.iter().all(|cell| cell.vertical_align == VerticalAlign::Top), "{format:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod label_page_tests {
+    use crate::{BodyParagraph, NewDocument, TextPosition, new_document};
+
+    #[test]
+    fn splitting_after_a_label_table_keeps_it_borderless() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 2, columns: 2 }).unwrap();
+        let table = seed.tables_in_paragraph(body).unwrap()[0];
+        seed.make_label_table(table).unwrap();
+        assert!(seed.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [false; 4]));
+        let next = BodyParagraph { section: 0, paragraph: 1 };
+        seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: next, byte: 0 }, rows: 2, columns: 2 }).unwrap();
+        let second = seed.tables_in_paragraph(next).unwrap()[0];
+        seed.make_label_table(second).unwrap();
+        assert!(seed.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [false; 4]));
     }
 }

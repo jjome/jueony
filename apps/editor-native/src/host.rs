@@ -2219,6 +2219,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_cell_fill(document, version, cell, color)
     }
 
+    /// Takes every border off a table's cells (label sheets).
+    pub(crate) fn make_label_table(&mut self, version: DocumentVersion, table: TableAddress) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.make_label_table(document, version, table)
+    }
+
     pub(crate) fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.editing.cell_vertical_alignment(self.current_document(version)?, cell)
     }

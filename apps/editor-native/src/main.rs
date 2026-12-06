@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod label_dialog;
 mod accessibility;
 #[cfg(windows)]
 mod agent_review;

@@ -2163,6 +2163,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn make_label_table(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.make_label_table(document, table).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn cell_vertical_alignment(
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<crate::CellVerticalAlignment, DocumentError> {

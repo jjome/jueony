@@ -218,6 +218,94 @@ impl Preview {
         found
     }
 
+    /// 라벨 문서 만들기 on a blank document: A4 with the sheet's margins and `pages` borderless
+    /// tables of `columns` × `rows` labels of `size` (each in 1/7200 inch), caret in the first label.
+    pub(crate) fn build_label_sheet(
+        &mut self, margins: (PageLength, PageLength), columns: u16, rows: u16, size: (PageLength, PageLength), pages: u16,
+    ) -> Result<(), DocumentError> {
+        let (version, section, mut setup) = self.current_page_setup()?;
+        setup.paper_width = PageLength(59528);
+        setup.paper_height = PageLength(84188);
+        setup.orientation = jueony_editor_native::PageOrientation::Portrait;
+        setup.margins = jueony_editor_native::PageMargins {
+            left: margins.0, right: margins.0, top: margins.1, bottom: margins.1,
+            header: PageLength(0), footer: PageLength(0), gutter: PageLength(0),
+        };
+        self.apply_page_setup(version, section, setup)?;
+        let (version, at) = self.body_insertion()?;
+        let (mut version, table) = self.place_label_table(version, at, columns, rows, size)?;
+        for _ in 1..pages {
+            version = self.append_label_page(version, at.paragraph.section, columns, rows, size)?.0;
+        }
+        let first = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+        self.publish_cell_caret(version, first);
+        Ok(())
+    }
+
+    /// One page of labels: a borderless, top-aligned table at `at`.
+    fn place_label_table(
+        &mut self, version: DocumentVersion, at: TextPosition, columns: u16, rows: u16, size: (PageLength, PageLength),
+    ) -> Result<(DocumentVersion, jueony_editor_native::TableAddress), DocumentError> {
+        let mut version = self.editor.insert_table(version, at, rows, columns)?;
+        let table = match self.editor.tables(version, at.paragraph)?.as_slice() {
+            [table] => *table,
+            _ => return Err(DocumentError::InvalidRange),
+        };
+        version = self.editor.make_label_table(version, table)?;
+        for row in 0..rows {
+            for column in 0..columns {
+                version = self.editor.set_table_cell_size(version, CellParagraph { table, row, column, paragraph: 0 }, size)?;
+            }
+        }
+        // A new table keeps the core's default line height (1000 units) per row in its total height,
+        // and the last row takes up the difference; shortening that row makes the grid exact.
+        let leftover = 1000 * u32::from(rows);
+        if size.1.0 > leftover + 1000 {
+            for column in 0..columns {
+                let cell = CellParagraph { table, row: rows - 1, column, paragraph: 0 };
+                version = self.editor.set_table_cell_size(version, cell, (size.0, PageLength(size.1.0 - leftover)))?;
+            }
+        }
+        Ok((version, table))
+    }
+
+    /// Another page of labels after the last paragraph of `section`. Each page is its own table,
+    /// because a table may not be taller than the page body.
+    fn append_label_page(
+        &mut self, version: DocumentVersion, section: usize, columns: u16, rows: u16, size: (PageLength, PageLength),
+    ) -> Result<(DocumentVersion, jueony_editor_native::TableAddress), DocumentError> {
+        let last = (0..).map(|index| Paragraph { section, index })
+            .take_while(|paragraph| self.editor.paragraph(version, *paragraph).is_ok())
+            .last().ok_or(DocumentError::InvalidRange)?;
+        let text_length = self.editor.paragraph(version, last)?.len();
+        let plain_empty = text_length == 0 && self.editor.tables(version, last)?.is_empty();
+        let (version, at) = if plain_empty {
+            (version, TextPosition { paragraph: last, byte: 0 })
+        } else {
+            let receipt = self.editor.split_paragraph(version, TextPosition { paragraph: last, byte: text_length })?;
+            (receipt.version, receipt.caret)
+        };
+        self.place_label_table(version, at, columns, rows, size)
+    }
+
+    /// 라벨 새 쪽 추가하기: another page of labels shaped like the caret's label table.
+    pub(crate) fn add_label_page(&mut self) -> Result<(), DocumentError> {
+        let caret = self.cell_focus.map(|cell| cell.caret).ok_or(DocumentError::InvalidRange)?;
+        let cell = caret.paragraph;
+        let version = self.version;
+        let at = |row: u16, column: u16| CellParagraph { row, column, paragraph: 0, ..cell };
+        // The first row has the label size; the last one is shortened to fit the page.
+        let size = self.editor.table_cell_size(version, at(0, 0))?;
+        // The grid comes from the table's own cell list.
+        let cells = self.editor.table_cell_edges(version, cell.table)?.ok_or(DocumentError::InvalidRange)?;
+        let rows = cells.iter().map(|(row, _, _)| row + 1).max().ok_or(DocumentError::InvalidRange)?;
+        let columns = cells.iter().map(|(_, column, _)| column + 1).max().ok_or(DocumentError::InvalidRange)?;
+        let (version, table) = self.append_label_page(version, cell.table.anchor.section, columns, rows, size)?;
+        let first = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+        self.publish_cell_caret(version, first);
+        Ok(())
+    }
+
     /// The body text of `range`.
     pub(crate) fn range_text(&self, range: &TextRange) -> Option<String> {
         self.editor.paragraph(self.version, range.paragraph).ok()?.get(range.bytes.clone()).map(str::to_owned)
@@ -508,5 +596,24 @@ mod tests {
         let start = "가".repeat(20).len();
         let shown = super::context(&long, start..start + "찾기".len());
         assert_eq!(shown, "가".repeat(12) + "[찾기]" + &"나".repeat(12));
+    }
+}
+
+#[cfg(test)]
+mod label_sheet_tests {
+    use super::*;
+
+    #[test]
+    fn a_label_sheet_builds_pages_and_stays_saveable() {
+        let mut preview = Preview::new().unwrap();
+        let size = (PageLength(28346), PageLength(19488));
+        let built = preview.build_label_sheet((PageLength(1417), PageLength(2835)), 2, 4, size, 1);
+        assert_eq!(built, Ok(()));
+        assert!(preview.recovery_snapshot(preview.document_version()).is_ok(), "one page");
+        let edges = preview.cell_edge_styles();
+        assert!(!edges.is_empty() && edges.iter().all(|(_, _, _, sides)| *sides == [false; 4]), "{edges:?}");
+        let added = preview.add_label_page();
+        assert_eq!(added, Ok(()));
+        assert!(preview.recovery_snapshot(preview.document_version()).is_ok(), "two pages");
     }
 }

@@ -53,7 +53,7 @@ pub(crate) const STATUS_ROW: f32 = 26.0;
 /// The 보기 tab's check boxes and their Hangul defaults.
 pub(crate) const VIEW_FLAGS: [(&str, bool); 14] = [
     ("문단 부호", false), ("조판 부호", false), ("교정 부호", true),
-    ("그림", true), ("투명 선", false), ("메모", true),
+    ("그림", true), ("투명 선", true), ("메모", true),
     ("상황 선", true), ("문서 탭", true), ("눈금자", true),
     // 격자 and the 안내선 menu's two guides.
     ("격자", false), ("그리기 안내선", false), ("개체 이동 안내선", false),

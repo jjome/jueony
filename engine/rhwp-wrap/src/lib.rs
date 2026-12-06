@@ -3511,6 +3511,11 @@ impl Document {
         self.inner.set_cell_fill(target, color)
     }
 
+    /// Makes a table a label sheet: borderless cells that write from the top; false when it already was one.
+    pub fn make_label_table(&mut self, table: TableAddress) -> Result<bool, EditDocumentError> {
+        self.inner.make_label_table(table)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

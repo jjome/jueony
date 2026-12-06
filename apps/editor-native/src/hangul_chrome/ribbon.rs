@@ -202,7 +202,7 @@ const EDIT: &[Item] = &[
 ];
 
 const VIEW_MARKS: &[Small] = &[chk("문단 부호", false), chk("조판 부호", false), chk("교정 부호", true)];
-const VIEW_OBJECTS: &[Small] = &[chk("그림", true), chk("투명 선", false), chk("메모", true)];
+const VIEW_OBJECTS: &[Small] = &[chk("그림", true), chk("투명 선", true), chk("메모", true)];
 const VIEW_BARS: &[Small] = &[chk("상황 선", true), chk("문서 탭", true), chk("눈금자", true)];
 const VIEW_FIT: &[Small] = &[s(Icon::FitPage, "쪽 맞춤", Cmd(M::FitPage)), s(Icon::FitWidth, "폭 맞춤", Cmd(M::FitWidth))];
 
@@ -324,7 +324,7 @@ const PAGE: &[Item] = &[
     l(Icon::SectionSetting, "구역\n설정", Cmd(M::AllSectionsPageSetup)),
     l(Icon::SectionBreak, "구역\n나누기", Cmd(M::InsertSectionBreak)),
     Item::Sep,
-    la(Icon::Label, "라벨", Missing),
+    la(Icon::Label, "라벨", Menu(&[M::LabelDocument, M::LabelAddPage])),
     l(Icon::Manuscript, "원고지", Missing),
 ];
 

@@ -461,6 +461,48 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 라벨 문서 만들기: a new tab laid out as the chosen label sheet.
+    pub(super) fn make_label_document(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        self.file_prompt.set(true);
+        let choice = crate::label_dialog::choose_sheet(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = choice else { return };
+        if !self.create_document_tab(hwnd, None) {
+            return;
+        }
+        let length = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).round() as u32);
+        let sheet = choice.sheet;
+        let (width, height) = sheet.label_size();
+        let result = self.preview.borrow_mut().build_label_sheet(
+            (length(sheet.side), length(sheet.top)), sheet.columns, sheet.rows, (length(width), length(height)), choice.pages,
+        );
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "라벨 문서를 만들 수 없습니다."),
+        }
+        invalidate(hwnd);
+    }
+
+    /// Hangul's 라벨 새 쪽 추가하기: another page of labels below the caret's label table.
+    pub(super) fn add_label_page(&self, hwnd: HWND) {
+        let added = self.preview.borrow_mut().add_label_page();
+        match added {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                invalidate(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "라벨 문서의 표 안에 커서를 놓으세요."),
+        }
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

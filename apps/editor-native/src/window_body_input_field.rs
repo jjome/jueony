@@ -95,6 +95,58 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 색인 > 색인 표시: marks the selected (or typed) word for the index.
+    pub(super) fn mark_index_word(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let word = self.preview.borrow().selected_body_text().unwrap_or_default();
+        self.file_prompt.set(true);
+        let mark = crate::index_dialog::choose_mark(hwnd, word.trim());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((word, group)) = mark else { return };
+        crate::index_dialog::add_mark(word.clone(), group);
+        self.set_notice(hwnd, &format!("'{word}'을(를) 색인에 표시했습니다."));
+    }
+
+    /// Hangul's 색인 > 색인 만들기: the marked words with their pages, at the caret.
+    pub(super) fn make_index(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let marks = crate::index_dialog::marks();
+        if marks.is_empty() {
+            let text: Vec<u16> = "색인을 만들어 줄 색인 표시가 없습니다.".encode_utf16().chain([0]).collect();
+            let title: Vec<u16> = "색인 만들기".encode_utf16().chain([0]).collect();
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    Some(hwnd), windows::core::PCWSTR(text.as_ptr()), windows::core::PCWSTR(title.as_ptr()),
+                    windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+                )
+            };
+            return;
+        }
+        let lines = {
+            let preview = self.preview.borrow();
+            crate::index_dialog::lines(&marks, |word| {
+                let mut pages: Vec<u32> = preview.body_search_hits(word).map(|(hits, _)| hits.iter().map(|hit| hit.page).collect()).unwrap_or_default();
+                pages.sort_unstable();
+                pages.dedup();
+                pages
+            })
+        };
+        let result = self.preview.borrow_mut().insert_lines(&lines);
+        match result {
+            Ok(count) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("낱말 {count}개로 색인을 만들었습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 색인을 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
     /// Hangul's 인용 > 참고 문헌 추가하기: saves a new source and cites it at the caret.
     pub(super) fn add_citation(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

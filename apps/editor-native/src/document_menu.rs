@@ -537,6 +537,9 @@ pub(crate) enum MenuCommand {
     CitationAdd = 2446,
     CitationManage = 2447,
     CitationBibliography = 2448,
+    /// Hangul's 색인 menu.
+    IndexMake = 2449,
+    IndexMark = 2450,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -844,6 +847,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CitationAdd, w!("참고 문헌 추가하기(&A)...")),
         (MenuCommand::CitationManage, w!("참고 문헌 관리(&M)...")),
         (MenuCommand::CitationBibliography, w!("참고 문헌 목록 넣기")),
+        (MenuCommand::IndexMake, w!("색인 만들기(&M)...")),
+        (MenuCommand::IndexMark, w!("색인 표시(&I)...	Ctrl+K,I")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

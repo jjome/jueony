@@ -372,7 +372,7 @@ const REVIEW: &[Item] = &[
 const TOOLS_CITE: &[Small] = &[s(Icon::Citation, "", Cmd(M::CitationBibliography)), s(Icon::Citation, "", Act::Do(Action::CitationStyleList)), s(Icon::Citation, "", Off)];
 
 const TOOLS: &[Item] = &[
-    la(Icon::Index, "색인", Missing),
+    la(Icon::Index, "색인", Menu(&[M::IndexMake, M::IndexMark])),
     la(Icon::Contents, "제목\n차례", Menu(&[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents])),
     Item::Sep,
     la(Icon::Citation, "인용", Menu(&[M::CitationAdd, M::CitationManage])),

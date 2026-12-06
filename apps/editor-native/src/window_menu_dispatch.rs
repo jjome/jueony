@@ -309,6 +309,8 @@ impl WindowState {
             MenuCommand::CitationAdd => self.add_citation(hwnd),
             MenuCommand::CitationManage => self.manage_citations(hwnd),
             MenuCommand::CitationBibliography => self.insert_bibliography(hwnd),
+            MenuCommand::IndexMake => self.make_index(hwnd),
+            MenuCommand::IndexMark => self.mark_index_word(hwnd),
             MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),

@@ -492,6 +492,10 @@ pub(crate) enum MenuCommand {
     ShowOriginalText = 2413,
     ShowFinalWithChanges = 2414,
     ShowFinalText = 2415,
+    AcceptChangeAtCaret = 2416,
+    RejectChangeAtCaret = 2417,
+    PreviousTrackedChange = 2418,
+    NextTrackedChange = 2419,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -766,6 +770,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShowOriginalText, w!("원본")),
         (MenuCommand::ShowFinalWithChanges, w!("최종본 및 변경 내용")),
         (MenuCommand::ShowFinalText, w!("최종본")),
+        (MenuCommand::AcceptChangeAtCaret, w!("현재 문단 변경 내용 적용")),
+        (MenuCommand::RejectChangeAtCaret, w!("현재 문단 변경 내용 적용 안 함")),
+        (MenuCommand::PreviousTrackedChange, w!("이전 변경 내용")),
+        (MenuCommand::NextTrackedChange, w!("다음 변경 내용")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

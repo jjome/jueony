@@ -328,7 +328,7 @@ const SECURITY: &[Item] = &[
     l(Icon::DocumentSecurity, "문서\n보안 설정", Cmd(M::ResolveInterruptedConversions)),
 ];
 
-const REVIEW_STEPS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::PreviousBodyMemo)), s(Icon::NextChange, "", Cmd(M::NextBodyMemo))];
+const REVIEW_STEPS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::PreviousTrackedChange)), s(Icon::NextChange, "", Cmd(M::NextTrackedChange))];
 
 const REVIEW: &[Item] = &[
     la(Icon::ProofMark, "교정\n부호", Missing),
@@ -345,8 +345,8 @@ const REVIEW: &[Item] = &[
     lp(Icon::FinalChanges, "최종본 및\n변경 내용", Cmd(M::ShowFinalWithChanges)),
     l(Icon::Final, "최종본", Cmd(M::ShowFinalText)),
     Item::Sep,
-    la(Icon::Apply, "적용", Split(M::AcceptTrackedChanges, &[M::AcceptTrackedChanges])),
-    la(Icon::Reject, "적용\n안 함", Split(M::RejectTrackedChanges, &[M::RejectTrackedChanges])),
+    la(Icon::Apply, "적용", Split(M::AcceptChangeAtCaret, &[M::AcceptChangeAtCaret, M::AcceptTrackedChanges])),
+    la(Icon::Reject, "적용\n안 함", Split(M::RejectChangeAtCaret, &[M::RejectChangeAtCaret, M::RejectTrackedChanges])),
     Item::Stack(REVIEW_STEPS),
     Item::Sep,
     l(Icon::NewMemo, "새\n메모", Cmd(M::InsertBodyMemo)),

@@ -90,6 +90,51 @@ impl Preview {
         marks
     }
 
+    /// The paragraph holding the caret, for accepting or rejecting one change.
+    pub(crate) fn caret_paragraph(&self) -> Paragraph {
+        self.caret.paragraph
+    }
+
+    /// 적용 안 함 for one paragraph: puts its baseline text back. Ok(false) when unchanged.
+    pub(crate) fn reject_paragraph_change(
+        &mut self, baseline: &[(Paragraph, String)], paragraph: Paragraph,
+    ) -> Result<bool, DocumentError> {
+        let then = baseline.iter().find(|(old, _)| *old == paragraph).map(|(_, text)| text.as_str())
+            .ok_or(DocumentError::Unsupported)?;
+        let now = self.editor.paragraph(self.version, paragraph)?.to_owned();
+        if now == then {
+            return Ok(false);
+        }
+        let start = TextPosition { paragraph, byte: 0 };
+        let end = TextPosition { paragraph, byte: now.len() };
+        let receipt = self.editor.paste_body(self.version, start, end, then)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(true)
+    }
+
+    /// 이전/다음 변경 내용: selects the changed text of the next changed paragraph after (or
+    /// before) the caret's, wrapping around, and returns its bounds for scrolling.
+    pub(crate) fn select_tracked_change(
+        &mut self, baseline: &[(Paragraph, String)], forward: bool,
+    ) -> Option<[BodyCaretRect; 2]> {
+        let changes: Vec<TextRange> = self.body_paragraph_texts().into_iter().filter_map(|(paragraph, text)| {
+            let before = baseline.iter().find(|(old, _)| *old == paragraph).map_or("", |(_, text)| text.as_str());
+            changed_ranges(before, &text).map(|(_, inserted)| TextRange { paragraph, bytes: inserted })
+        }).collect();
+        let here = (self.caret.paragraph.section, self.caret.paragraph.index);
+        let key = |range: &TextRange| (range.paragraph.section, range.paragraph.index);
+        let target = if forward {
+            changes.iter().find(|range| key(range) > here).or_else(|| changes.first())
+        } else {
+            changes.iter().rev().find(|range| key(range) < here).or_else(|| changes.last())
+        }?.clone();
+        let bounds = self.select_search_range(&target, true).ok()?;
+        self.show_notice(format!("변경 내용 {}개 중 {}번째입니다.", changes.len(),
+            changes.iter().position(|range| *range == target).map_or(1, |index| index + 1)));
+        Some(bounds)
+    }
+
     /// 적용 안 함: puts each changed paragraph's text back as in the baseline. Paragraphs added
     /// or removed since then cannot be put back this way.
     pub(crate) fn reject_changes(&mut self, baseline: &[(Paragraph, String)]) -> Result<usize, DocumentError> {

@@ -1674,6 +1674,23 @@ struct ResolvedCellParagraph<'a> {
     index: usize,
 }
 
+impl EngineDocument {
+    /// Which edges (left, right, top, bottom) of each cell of a body table have a drawn
+    /// border line, so the editor can draw borderless edges as Hangul's 투명 선.
+    pub(crate) fn table_cell_edges(&self, address: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
+        let table = body_table(&self.core, address)?;
+        let fills = &self.core.document().doc_info.border_fills;
+        Some(table.cells.iter().map(|cell| {
+            let edges = usize::from(cell.border_fill_id).checked_sub(1).and_then(|index| fills.get(index)).map_or(
+                [false; 4],
+                // `width` is a size index whose 0 is the thinnest drawn line.
+                |fill| fill.borders.map(|line| line.line_type != ::rhwp::model::style::BorderLineType::None),
+            );
+            (cell.row, cell.col, edges)
+        }).collect())
+    }
+}
+
 fn body_table(core: &DocumentCore, address: TableAddress) -> Option<&Table> {
     let anchor = body_paragraph(core, address.anchor)?;
     match anchor.controls.get(address.control)? {

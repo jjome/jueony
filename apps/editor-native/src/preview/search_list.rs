@@ -51,6 +51,21 @@ impl Preview {
         Ok(())
     }
 
+    /// Border edges of every cell of the tables on the shown page.
+    pub(crate) fn cell_edge_styles(&self) -> Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])> {
+        let Some(page) = self.page() else { return Vec::new() };
+        let mut tables: Vec<jueony_editor_native::TableAddress> = Vec::new();
+        for cell in page.table_cells.iter().chain(&page.merged_cells) {
+            if !tables.contains(&cell.table) {
+                tables.push(cell.table);
+            }
+        }
+        tables.into_iter().flat_map(|table| {
+            self.editor.table_cell_edges(self.version, table).ok().flatten().unwrap_or_default()
+                .into_iter().map(move |(row, column, edges)| (table, row, column, edges))
+        }).collect()
+    }
+
     /// Memos anchored on the shown page: their anchor caret and text, for the margin boxes.
     pub(crate) fn memo_marks(&self) -> Vec<([f32; 3], String)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };

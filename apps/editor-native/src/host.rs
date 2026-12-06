@@ -1144,6 +1144,12 @@ impl Host {
         self.editing.insert_table(doc, version, at, rows, columns)
     }
 
+    pub(crate) fn table_cell_edges(
+        &self, version: DocumentVersion, table: TableAddress,
+    ) -> Result<Option<Vec<(u16, u16, [bool; 4])>>, DocumentError> {
+        Ok(self.editing.table_cell_edges(self.current_document(version)?, table))
+    }
+
     pub(crate) fn insert_memo(
         &mut self, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
     ) -> Result<DocumentVersion, DocumentError> {

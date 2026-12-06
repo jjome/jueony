@@ -996,6 +996,10 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn table_cell_edges(&self, document: &EngineDocument<E>, table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
+        self.engine.table_cell_edges(&document.document, table)
+    }
+
     pub(crate) fn insert_memo(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
     ) -> Result<DocumentVersion, DocumentError> {

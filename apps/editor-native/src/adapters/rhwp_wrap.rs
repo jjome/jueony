@@ -2581,6 +2581,10 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn table_cell_edges(&self, document: &Document, table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
+        document.table_cell_edges(engine_table(table))
+    }
+
     fn insert_memo(&self, document: &mut Document, at: TextPosition, text: &str, author: &str) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::InsertMemo { at: engine_position(at), text, author })
             .map(|_| ())

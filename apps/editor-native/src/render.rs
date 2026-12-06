@@ -158,6 +158,8 @@ pub struct Renderer {
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
     memos: Vec<([f32; 3], String)>,
+    /// Border edges per table cell (left, right, top, bottom drawn); empty draws every edge.
+    cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -208,6 +210,7 @@ impl Renderer {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                cell_edges: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -240,6 +243,10 @@ impl Renderer {
     }
 
     /// Sets the memos (anchor, text) drawn as boxes in the right margin.
+    pub fn set_cell_edges(&mut self, edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>) {
+        self.cell_edges = edges;
+    }
+
     pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
         self.memos = memos;
     }
@@ -282,6 +289,7 @@ impl Renderer {
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
+        surface.cell_edges.clone_from(&self.cell_edges);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -303,6 +311,7 @@ struct Surface {
     paragraph_marks: Vec<[f32; 3]>,
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
+    cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
     selection: ID2D1SolidColorBrush,
@@ -346,6 +355,7 @@ impl Surface {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                cell_edges: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
                 selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
@@ -756,12 +766,47 @@ impl Surface {
                 }
                 if let Some(document) = document_page {
                     // Each cell's edges, as Hangul shows a table's grid while editing.
+                    // With border data, only edges that have a line are drawn; the rest appear as
+                    // dotted red 투명 선 when that view is on, as in Hangul.
+                    let show_hidden = crate::hangul_chrome::view_flag("투명 선");
                     for cell in document.table_cells.iter().chain(&document.merged_cells) {
-                        self.target.DrawRectangle(
-                            &document_rect(cell.bounds, &page), &self.text, 1.0, None::<&ID2D1StrokeStyle>,
-                        );
+                        let rect = document_rect(cell.bounds, &page);
+                        let known = self.cell_edges.iter()
+                            .find(|(table, row, column, _)| *table == cell.table && *row == cell.row && *column == cell.column)
+                            .map(|(_, _, _, edges)| *edges);
+                        let Some(edges) = known else {
+                            self.target.DrawRectangle(&rect, &self.text, 1.0, None::<&ID2D1StrokeStyle>);
+                            continue;
+                        };
+                        let sides = [
+                            ((rect.left, rect.top), (rect.left, rect.bottom)),
+                            ((rect.right, rect.top), (rect.right, rect.bottom)),
+                            ((rect.left, rect.top), (rect.right, rect.top)),
+                            ((rect.left, rect.bottom), (rect.right, rect.bottom)),
+                        ];
+                        for (drawn, (from, to)) in edges.into_iter().zip(sides) {
+                            if drawn {
+                                self.target.DrawLine(
+                                    windows_numerics::Vector2 { X: from.0, Y: from.1 },
+                                    windows_numerics::Vector2 { X: to.0, Y: to.1 },
+                                    &self.text, 1.0, None::<&ID2D1StrokeStyle>,
+                                );
+                            } else if show_hidden {
+                                // Dots every 3 pixels along the edge.
+                                self.paper.SetColor(&rgb(230, 60, 60));
+                                let length = (to.0 - from.0).abs().max((to.1 - from.1).abs());
+                                let steps = (length / 3.0) as i32;
+                                for step in 0..=steps {
+                                    let t = if steps == 0 { 0.0 } else { step as f32 / steps as f32 };
+                                    let x = from.0 + (to.0 - from.0) * t;
+                                    let y = from.1 + (to.1 - from.1) * t;
+                                    self.target.FillRectangle(&D2D_RECT_F { left: x - 0.5, top: y - 0.5, right: x + 0.5, bottom: y + 0.5 }, &self.paper);
+                                }
+                                self.paper.SetColor(&rgb(255, 255, 255));
+                            }
+                        }
                     }
-                    for bounds in &document.tables {
+                    for bounds in document.tables.iter().filter(|_| self.cell_edges.is_empty()) {
                         self.target.DrawRectangle(
                             &document_rect(*bounds, &page),
                             &self.text,

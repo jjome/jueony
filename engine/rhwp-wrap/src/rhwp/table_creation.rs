@@ -310,6 +310,18 @@ mod tests {
     }
 
     #[test]
+    fn bordered_creation_reports_every_cell_edge_as_drawn() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let receipt = document.insert_table_with_width(at, 2, 3, CUSTOM).unwrap();
+        let edges = document.table_cell_edges(receipt.table).unwrap();
+        assert_eq!(edges.len(), 6);
+        assert!(edges.iter().all(|(_, _, sides)| *sides == [true; 4]));
+        let missing = crate::TableAddress { anchor: FIRST, control: receipt.table.control + 9 };
+        assert!(document.table_cell_edges(missing).is_none());
+    }
+
+    #[test]
     fn sized_creation_keeps_exact_odd_width_and_existing_content_in_both_formats() {
         let mut source = new_document(NewDocument::default()).unwrap();
         let core = &mut source.inner.core;

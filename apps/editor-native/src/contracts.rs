@@ -740,6 +740,11 @@ pub(crate) trait DocumentEngine {
         columns: u16,
     ) -> Result<(), DocumentError>;
 
+    /// Each cell's (row, column, [left, right, top, bottom] drawn) of a body table, if known.
+    fn table_cell_edges(&self, _document: &Self::Document, _table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
+        None
+    }
+
     /// Inserts a 메모 at a body caret.
     fn insert_memo(&self, _document: &mut Self::Document, _at: TextPosition, _text: &str, _author: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

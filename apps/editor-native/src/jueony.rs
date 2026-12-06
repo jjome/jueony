@@ -1268,6 +1268,13 @@ impl Jueony {
         self.host.insert_table(version, at, rows, columns)
     }
 
+    /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.
+    pub fn table_cell_edges(
+        &self, version: DocumentVersion, table: TableAddress,
+    ) -> Result<Option<Vec<(u16, u16, [bool; 4])>>, DocumentError> {
+        self.host.table_cell_edges(version, table)
+    }
+
     /// Inserts a 메모 at a body caret with this text and author name.
     pub fn insert_memo(
         &mut self, version: DocumentVersion, at: TextPosition, text: &str, author: &str,

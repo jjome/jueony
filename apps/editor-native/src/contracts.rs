@@ -167,6 +167,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Empty 누름틀 positions and the prompt text drawn in their place.
+    fn empty_field_guides(&self, _document: &Self::Document) -> Vec<(TextPosition, String)> {
+        Vec::new()
+    }
+
     fn body_field_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
         Err(DocumentError::Unsupported)
     }

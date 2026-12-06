@@ -160,6 +160,7 @@ impl WindowState {
                     painted_object_owners: Some(&painted_object_owners),
                 };
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
+                renderer.set_field_guides(if self.chrome_attached() { preview.field_guide_marks() } else { Vec::new() });
                 renderer.set_paragraph_marks(if self.chrome_attached() && crate::hangul_chrome::view_flag("문단 부호") {
                     preview.paragraph_end_marks()
                 } else {

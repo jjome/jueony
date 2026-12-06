@@ -42,6 +42,16 @@ impl Preview {
         Ok(())
     }
 
+    /// Empty 누름틀 on the shown page with their prompt text, placed at the field's caret.
+    pub(crate) fn field_guide_marks(&self) -> Vec<([f32; 3], String)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        let Ok(guides) = self.editor.empty_field_guides(self.version) else { return Vec::new() };
+        guides.into_iter().filter_map(|(at, guide)| {
+            let rect = self.editor.caret_rect(self.version, at).ok()?;
+            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], guide))
+        }).collect()
+    }
+
     /// Where each body paragraph ends on the shown page (x, y, height in page DIPs), for
     /// 보기 > 문단 부호. Stops after a few thousand paragraphs so paint stays quick.
     pub(crate) fn paragraph_end_marks(&self) -> Vec<[f32; 3]> {

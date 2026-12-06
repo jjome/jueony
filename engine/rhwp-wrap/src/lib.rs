@@ -2148,6 +2148,11 @@ impl Document {
         self.inner.body_fields()
     }
 
+    /// Positions of empty body 누름틀 with their prompt (guide) text.
+    pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
+        self.inner.empty_field_guides()
+    }
+
     /// Reads one direct, unmerged root-table field from this document snapshot.
     pub fn cell_input_field(&self, address: CellInputFieldAddress) -> Option<CellInputField<'_>> {
         self.inner.cell_input_field(address)

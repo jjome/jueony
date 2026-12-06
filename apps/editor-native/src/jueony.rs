@@ -1700,6 +1700,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.body_fields(version)
     }
 
+    /// Empty body 누름틀 positions and the prompt text Hangul draws in their place.
+    pub fn empty_field_guides(&self, version: DocumentVersion) -> Result<Vec<(TextPosition, String)>, DocumentError> {
+        self.host.empty_field_guides(version)
+    }
+
     pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
         self.host.body_field_view_text(version, address)
     }

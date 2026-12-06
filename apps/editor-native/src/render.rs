@@ -154,6 +154,8 @@ pub struct Renderer {
     body_margins: Option<[f32; 4]>,
     /// Paragraph ends (x, y, height in page DIPs) shown by 보기 > 문단 부호.
     paragraph_marks: Vec<[f32; 3]>,
+    /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
+    field_guides: Vec<([f32; 3], String)>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -202,6 +204,7 @@ impl Renderer {
                 surface: None,
                 body_margins: None,
                 paragraph_marks: Vec::new(),
+                field_guides: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -226,6 +229,11 @@ impl Renderer {
     /// Sets the paragraph-end marks to draw; empty hides them.
     pub fn set_paragraph_marks(&mut self, marks: Vec<[f32; 3]>) {
         self.paragraph_marks = marks;
+    }
+
+    /// Sets the empty 누름틀 prompts to draw on the shown page.
+    pub fn set_field_guides(&mut self, guides: Vec<([f32; 3], String)>) {
+        self.field_guides = guides;
     }
 
     pub fn draw_in_viewport(
@@ -264,6 +272,7 @@ impl Renderer {
         surface.resize(size, dpi)?;
         surface.body_margins = self.body_margins;
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
+        surface.field_guides.clone_from(&self.field_guides);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -283,6 +292,7 @@ impl Renderer {
 struct Surface {
     body_margins: Option<[f32; 4]>,
     paragraph_marks: Vec<[f32; 3]>,
+    field_guides: Vec<([f32; 3], String)>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
     selection: ID2D1SolidColorBrush,
@@ -324,6 +334,7 @@ impl Surface {
             Ok(Self {
                 body_margins: None,
                 paragraph_marks: Vec::new(),
+                field_guides: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
                 selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
@@ -554,6 +565,20 @@ impl Surface {
                             else { D2D_RECT_F { left: x, top: y, right: x + 1.0, bottom: y + arm + 1.0 } };
                         self.target.FillRectangle(&horizontal, &self.paper);
                         self.target.FillRectangle(&vertical, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.field_guides.is_empty() {
+                    // An empty 누름틀 shows its prompt in red until something is typed in it.
+                    self.paper.SetColor(&rgb(220, 40, 40));
+                    for ([x, y, height], guide) in &self.field_guides {
+                        let text: Vec<u16> = guide.encode_utf16().collect();
+                        let left = paper.left + x * page.zoom;
+                        let top = paper.top + y * page.zoom;
+                        let bounds = D2D_RECT_F { left, top, right: paper.right, bottom: top + height * page.zoom };
+                        self.target.DrawText(&text, status_format, &bounds, &self.paper,
+                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

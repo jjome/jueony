@@ -166,6 +166,29 @@ impl EngineDocument {
         Ok(fields)
     }
 
+    /// Empty body 누름틀 and their prompt text, which Hangul shows in their place.
+    pub(crate) fn empty_field_guides(&self) -> Vec<(crate::TextPosition, String)> {
+        let mut guides = Vec::new();
+        for (section, value) in self.core.document().sections.iter().enumerate() {
+            for (paragraph, owner) in value.paragraphs.iter().enumerate() {
+                for range in &owner.field_ranges {
+                    let Some(Control::Field(field)) = owner.controls.get(range.control_idx) else { continue };
+                    if field.field_type != FieldType::ClickHere || range.start_char_idx != range.end_char_idx {
+                        continue;
+                    }
+                    let Some(bytes) = range_bytes(&owner.text, range) else { continue };
+                    let guide = field.guide_text().unwrap_or("").to_owned();
+                    if guide.is_empty() {
+                        continue;
+                    }
+                    let anchor = BodyParagraph { section, paragraph };
+                    guides.push((crate::TextPosition { paragraph: anchor, byte: bytes.start }, guide));
+                }
+            }
+        }
+        guides
+    }
+
     fn supported_body_field(&self, address: BodyFieldAddress) -> Result<(&Paragraph, &FieldRange, Range<usize>), BodyFieldError> {
         let anchor = address.anchor;
         let owner = super::body_paragraph(&self.core, anchor).ok_or(BodyFieldError::NotFound)?;
@@ -415,7 +438,9 @@ mod tests {
         document.apply(crate::DocumentEdit::InsertInputField { at, guide: "여기에 입력" }).unwrap();
         let field = document.body_fields().unwrap().pop().unwrap();
         assert_eq!(field.range, TextRange { paragraph: anchor, bytes: at.byte..at.byte });
+        assert_eq!(document.empty_field_guides(), vec![(at, "여기에 입력".to_owned())]);
         assert!(document.replace_body_field_value(field.address, "홍길동").unwrap());
+        assert!(document.empty_field_guides().is_empty());
         assert_eq!(document.paragraph_text(anchor).unwrap(), "Name: 홍길동");
         assert!(document.apply(crate::DocumentEdit::InsertInputField { at, guide: "줄\n바꿈" }).is_err());
     }

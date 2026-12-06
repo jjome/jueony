@@ -663,7 +663,7 @@ mod shape_tests {
 
     #[test]
     fn a_text_box_and_a_rectangle_are_drawn_after_insertion() {
-        for kind in [0, 1, 2, 3] {
+        for kind in [0, 1, 2, 3, 4, 5] {
             let mut preview = Preview::new().unwrap();
             preview.insert_character('가');
             assert_eq!(preview.insert_shape(kind, if kind == 0 { "상자" } else { "" }), Ok(()));
@@ -672,7 +672,8 @@ mod shape_tests {
                 0 => !page.text_boxes.is_empty(),
                 1 => page.basic_rectangle.is_some(),
                 2 => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Ellipse { .. }]),
-                _ => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Line { .. }]),
+                3 => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Line { .. }]),
+                _ => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Path { .. }]),
             }, "{kind} {:?}", page.simple_shapes);
         }
         let mut both = Preview::new().unwrap();

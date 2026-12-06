@@ -791,11 +791,12 @@ pub struct NestedGroupTextHit {
     pub bounds: PageRect,
 }
 
-/// An ellipse or a straight line to paint, in page DIPs.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// An ellipse, straight line or flattened path to paint, in page DIPs.
+#[derive(Clone, Debug, PartialEq)]
 pub enum PageSimpleShape {
     Ellipse { bounds: PageRect, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
     Line { from: (f64, f64), to: (f64, f64), color: [u8; 3], width: f64 },
+    Path { points: Vec<(f64, f64)>, closed: bool, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

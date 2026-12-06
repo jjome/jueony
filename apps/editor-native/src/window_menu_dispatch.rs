@@ -318,12 +318,13 @@ impl WindowState {
             MenuCommand::LabelDocument => self.make_label_document(hwnd),
             MenuCommand::LabelAddPage => self.add_label_page(hwnd),
             MenuCommand::ShapeRectangle => self.insert_body_shape(hwnd, 1),
-            // Greyed in the menu: Jueony does not draw these shapes yet.
             MenuCommand::ShapeTextBox => self.insert_body_shape(hwnd, 0),
             MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
             MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
-            MenuCommand::ShapeVerticalTextBox
-            | MenuCommand::ShapeArc | MenuCommand::ShapePolygon | MenuCommand::ShapeCurve => {}
+            MenuCommand::ShapeArc => self.insert_body_shape(hwnd, 4),
+            MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
+            // Greyed in the menu: no vertical text and no 곡선 in the core yet.
+            MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeCurve => {}
             MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),

@@ -1195,9 +1195,8 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
-    // Jueony inserts 가로 글상자, 직사각형, 타원 and 직선; the other shapes are not drawn yet.
-    for command in [MenuCommand::ShapeVerticalTextBox,
-        MenuCommand::ShapeArc, MenuCommand::ShapePolygon, MenuCommand::ShapeCurve] {
+    // 세로 글상자 needs vertical text and the core has no 곡선, so those two wait.
+    for command in [MenuCommand::ShapeVerticalTextBox, MenuCommand::ShapeCurve] {
         command.set_available(menu, false);
     }
     for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {

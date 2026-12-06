@@ -3568,6 +3568,8 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     crate::model::PageSimpleShape::Ellipse { bounds: page_rect(bounds), fill, stroke },
                 rhwp_wrap::PageSimpleShape::Line { from, to, color, width } =>
                     crate::model::PageSimpleShape::Line { from, to, color, width },
+                rhwp_wrap::PageSimpleShape::Path { points, closed, fill, stroke } =>
+                    crate::model::PageSimpleShape::Path { points, closed, fill, stroke },
             }).collect(),
             cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
                 owner: crate::CellTextBoxAddress {

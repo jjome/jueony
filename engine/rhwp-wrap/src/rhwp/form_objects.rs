@@ -194,6 +194,8 @@ impl EngineDocument {
             1 => "rectangle",
             2 => "ellipse",
             3 => "line",
+            4 => "arc",
+            5 => "polygon",
             _ => return Err(EditDocumentError::InvalidRange),
         };
         if size.0.0 < 283 || (kind != 3 && size.1.0 < 283) {
@@ -208,13 +210,17 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)?
             .chars()
             .count();
+        // A 다각형 starts as a closed triangle in its box, as a drawn one ends where it began.
+        let (w, h) = (size.0.0 as i32, size.1.0 as i32);
+        let triangle = [(w / 2, 0), (w, h), (0, h), (w / 2, 0)].map(|(x, y)| ::rhwp::model::Point { x, y });
+        let points: &[::rhwp::model::Point] = if kind == 5 { &triangle } else { &[] };
         let links = super::control_codes::field_ids(&self.core, target);
         self.atomic_edit(|core| {
             core.create_shape_control_native(
                 target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
                 // text box sits in front of the text, as Hangul places a drawn one.
-                false, if kind == 0 { "InFrontOfText" } else { "Square" }, shape_type, false, false, &[],
+                false, if kind == 0 { "InFrontOfText" } else { "Square" }, shape_type, false, false, points,
             ).map_err(|_| EditDocumentError::EditFailed)?;
             if !text.is_empty() {
                 // The new box is the last shape control of its paragraph.
@@ -237,7 +243,7 @@ mod shape_tests {
 
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {
-        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape)] {
+        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape)] {
             let mut seed = new_document(NewDocument::default()).unwrap();
             let body = BodyParagraph { section: 0, paragraph: 0 };
             seed.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" }).unwrap();
@@ -261,4 +267,5 @@ mod shape_tests {
         }
     }
 }
+
 

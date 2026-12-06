@@ -2305,6 +2305,26 @@ fn collect_preview(
                 }
             }
         }
+        RenderNodeType::Path(path) if include_content => {
+            let plain = path.section_index.is_some() && !path.transform.has_transform() && path.cell_index.is_none()
+                && path.gradient.is_none() && path.style.pattern.is_none() && path.style.opacity == 1.0
+                && path.connector_endpoints.is_none();
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+                let (points, closed) = flatten_path(&path.commands);
+                let inside = points.iter().all(|&(x, y)| {
+                    x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height
+                });
+                if inside && points.len() >= 2 && points.len() <= 4096 {
+                    let solid = |color: u32| (color >> 24 == 0).then(|| page_background::rgb(color));
+                    page.simple_shapes.push(crate::PageSimpleShape::Path {
+                        points, closed,
+                        fill: path.style.fill_color.and_then(solid).filter(|_| closed),
+                        stroke: path.style.stroke_color.and_then(solid).filter(|_| path.style.stroke_width > 0.0)
+                            .map(|color| (color, path.style.stroke_width)),
+                    });
+                }
+            }
+        }
         RenderNodeType::Equation(equation) if include_content => {
             if let Some(equation) = hit_clip.and_then(|clip| objects::preview_equation(core, node, equation, clip)) {
                 page.equations.push(equation);
@@ -2718,4 +2738,61 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
             runs[index].text = mark.to_string().repeat(count.max(1));
         }
     }
+}
+
+/// A path's commands as points: curves and arcs are sampled, so a painter only joins lines.
+fn flatten_path(commands: &[::rhwp::renderer::PathCommand]) -> (Vec<(f64, f64)>, bool) {
+    use ::rhwp::renderer::PathCommand;
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    let mut closed = false;
+    let mut current = (0.0, 0.0);
+    let mut curve = |points: &mut Vec<(f64, f64)>, from: (f64, f64), c1: (f64, f64), c2: (f64, f64), to: (f64, f64)| {
+        for step in 1..=16 {
+            let t = f64::from(step) / 16.0;
+            let u = 1.0 - t;
+            let x = u * u * u * from.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * to.0;
+            let y = u * u * u * from.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * to.1;
+            points.push((x, y));
+        }
+    };
+    for command in commands {
+        match *command {
+            PathCommand::MoveTo(x, y) => {
+                // One figure only; a second one is not drawn here.
+                if !points.is_empty() {
+                    break;
+                }
+                current = (x, y);
+                points.push(current);
+            }
+            PathCommand::LineTo(x, y) => {
+                current = (x, y);
+                points.push(current);
+            }
+            PathCommand::CurveTo(x1, y1, x2, y2, x, y) => {
+                curve(&mut points, current, (x1, y1), (x2, y2), (x, y));
+                current = (x, y);
+            }
+            PathCommand::ArcTo(rx, ry, rotation, large, sweep, x, y) => {
+                let mut from = current;
+                for part in ::rhwp::renderer::svg_arc_to_beziers(current.0, current.1, rx, ry, rotation, large, sweep, x, y) {
+                    match part {
+                        PathCommand::CurveTo(x1, y1, x2, y2, x, y) => {
+                            curve(&mut points, from, (x1, y1), (x2, y2), (x, y));
+                            from = (x, y);
+                        }
+                        PathCommand::LineTo(x, y) => {
+                            points.push((x, y));
+                            from = (x, y);
+                        }
+                        _ => {}
+                    }
+                }
+                current = (x, y);
+                points.push(current);
+            }
+            PathCommand::ClosePath => closed = true,
+        }
+    }
+    (points, closed)
 }

@@ -902,7 +902,7 @@ pub enum DocumentEdit<'a> {
         kind: u8,
     },
     /// Insert a drawing object anchored at a body caret, in front of the text at `offset`
-    /// (x, y from the paper corner). `kind`: 0 가로 글상자, 1 직사각형, 2 타원, 3 직선.
+    /// (x, y from the paper corner). `kind`: 0 가로 글상자, 1 직사각형, 2 타원, 3 직선, 4 호, 5 다각형.
     InsertShape {
         at: TextPosition,
         kind: u8,
@@ -1111,10 +1111,12 @@ pub struct Page {
 }
 
 /// An ellipse or a straight line to paint, in page DIPs.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PageSimpleShape {
     Ellipse { bounds: Rect, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
     Line { from: (f64, f64), to: (f64, f64), color: [u8; 3], width: f64 },
+    /// A 호, 다각형 or other path, flattened to points; `fill` only when closed.
+    Path { points: Vec<(f64, f64)>, closed: bool, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
 }
 
 /// A direct text box anchored in a paragraph of one cell of a direct body table.

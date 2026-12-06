@@ -1010,8 +1010,8 @@ impl Surface {
                 }
                 // Ellipses and straight lines in their own paint.
                 for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {
-                    match *shape {
-                        jueony_editor_native::PageSimpleShape::Ellipse { bounds, fill, stroke } => {
+                    match shape {
+                        &jueony_editor_native::PageSimpleShape::Ellipse { bounds, fill, stroke } => {
                             let rect = document_rect(bounds, &page);
                             let ellipse = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
                                 point: windows_numerics::Vector2 { X: (rect.left + rect.right) / 2.0, Y: (rect.top + rect.bottom) / 2.0 },
@@ -1027,7 +1027,7 @@ impl Surface {
                                 self.target.DrawEllipse(&ellipse, &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>);
                             }
                         }
-                        jueony_editor_native::PageSimpleShape::Line { from, to, color: [r, g, b], width } => {
+                        &jueony_editor_native::PageSimpleShape::Line { from, to, color: [r, g, b], width } => {
                             let start = document_rect(jueony_editor_native::PageRect { x: from.0, y: from.1, width: 0.0, height: 0.0 }, &page);
                             let end = document_rect(jueony_editor_native::PageRect { x: to.0, y: to.1, width: 0.0, height: 0.0 }, &page);
                             self.paper.SetColor(&rgb(r, g, b));
@@ -1036,6 +1036,20 @@ impl Surface {
                                 windows_numerics::Vector2 { X: end.left, Y: end.top },
                                 &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
                             );
+                        }
+                        jueony_editor_native::PageSimpleShape::Path { points, closed, stroke, .. } => {
+                            // Stroked as joined segments; a closed figure also joins its ends.
+                            if let Some(([r, g, b], width)) = *stroke {
+                                self.paper.SetColor(&rgb(r, g, b));
+                                let at = |(x, y): (f64, f64)| {
+                                    let corner = document_rect(jueony_editor_native::PageRect { x, y, width: 0.0, height: 0.0 }, &page);
+                                    windows_numerics::Vector2 { X: corner.left, Y: corner.top }
+                                };
+                                let ends = if *closed { points.first().copied() } else { None };
+                                for pair in points.windows(2).map(|pair| (pair[0], pair[1])).chain(points.last().copied().zip(ends)) {
+                                    self.target.DrawLine(at(pair.0), at(pair.1), &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>);
+                                }
+                            }
                         }
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));

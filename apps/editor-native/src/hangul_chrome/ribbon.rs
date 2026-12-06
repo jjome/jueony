@@ -337,9 +337,9 @@ const SECURITY: &[Item] = &[
     l(Icon::DistributePassword, "배포용 문서\n암호 변경/해제", Off),
     Item::Sep,
     l(Icon::ProtectText, "선택\n글자 보호", Off),
-    l(Icon::PrivacyFind, "개인 정보\n찾아서 보호", Missing),
-    l(Icon::PrivacyRelease, "개인 정보\n보호 해제", Off),
-    l(Icon::PrivacyPassword, "개인 정보\n보호 암호 변경", Off),
+    l(Icon::PrivacyFind, "개인 정보\n찾아서 보호", Cmd(M::PrivacyProtect)),
+    l(Icon::PrivacyRelease, "개인 정보\n보호 해제", Cmd(M::PrivacyRelease)),
+    l(Icon::PrivacyPassword, "개인 정보\n보호 암호 변경", Cmd(M::PrivacyPasswordChange)),
     Item::Sep,
     l(Icon::DocumentSecurity, "문서\n보안 설정", Cmd(M::ResolveInterruptedConversions)),
 ];

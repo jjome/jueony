@@ -287,7 +287,7 @@ impl WindowState {
             message
         };
         self.file_prompt.set(true);
-        crate::privacy_dialog::run_privacy(hwnd, &act);
+        crate::privacy_dialog::run_privacy(hwnd, false, &act);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
     }
@@ -306,6 +306,139 @@ impl WindowState {
             }
             Err(_) => self.set_notice(hwnd, "선택한 글자는 바꿀 수 없습니다."),
         }
+    }
+
+    /// Hangul's 개인 정보 찾아서 보호: like 찾아서 바꾸기, but the first 보호하기 sets a password and
+    /// the hidden details are kept so 보호 해제 can put them back.
+    pub(super) fn open_privacy_protect(&self, hwnd: HWND) {
+        use crate::privacy_dialog::{Action, Request};
+        use crate::privacy_password::{Mode, ask};
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let act = |request: &Request| -> String {
+            let found = self.preview.borrow().privacy_ranges(&request.kinds, request.other.as_deref());
+            if found.is_empty() {
+                return "찾는 개인 정보가 문서에 없습니다.".to_owned();
+            }
+            let targets: Vec<jueony_editor_native::TextRange> = match request.action {
+                Action::Find => {
+                    let next = self.preview.borrow().next_found(&found);
+                    if let Some(next) = next {
+                        self.preview.borrow_mut().select_found_range(&next);
+                    }
+                    invalidate(hwnd);
+                    return format!("{}개 가운데 하나를 찾았습니다.", found.len());
+                }
+                Action::ReplaceAll => found.clone(),
+                Action::Replace => {
+                    let selected = self.preview.borrow().selected_body_range().map(|(range, _)| range);
+                    match selected.filter(|range| found.contains(range)) {
+                        Some(range) => vec![range],
+                        None => {
+                            let next = self.preview.borrow().next_found(&found);
+                            if let Some(next) = next {
+                                self.preview.borrow_mut().select_found_range(&next);
+                            }
+                            invalidate(hwnd);
+                            return format!("{}개 가운데 하나를 찾았습니다.", found.len());
+                        }
+                    }
+                }
+            };
+            if crate::privacy::protection(|protection| protection.password.is_none()) {
+                let Some(values) = ask(request.window, Mode::Set) else { return "암호를 설정해야 개인 정보를 보호할 수 있습니다.".to_owned() };
+                crate::privacy::protection(|protection| protection.password = Some(values[0].clone()));
+            }
+            // Each detail's place among the same mask text, counted before anything changes.
+            let mut records = Vec::new();
+            for range in &targets {
+                let Some(original) = self.preview.borrow().range_text(range) else { continue };
+                let masked = crate::privacy::masked(&original, request.mask);
+                let key = |range: &jueony_editor_native::TextRange| (range.paragraph.section, range.paragraph.index, range.bytes.start);
+                let before = self.preview.borrow().body_search_hits(&masked)
+                    .map_or(0, |(hits, _)| hits.iter().filter(|hit| key(&hit.range) < key(range)).count());
+                let earlier = records.iter().filter(|(text, _, _): &&(String, usize, String)| *text == masked).count();
+                records.push((masked, before + earlier, original));
+            }
+            let result = self.preview.borrow_mut().mask_ranges(&targets, request.mask);
+            let message = match result {
+                Ok(count) => {
+                    crate::privacy::protection(|protection| {
+                        for (masked, index, original) in records {
+                            protection.add(&masked, index, original);
+                        }
+                    });
+                    format!("{count}개를 보호했습니다.")
+                }
+                Err(_) => "보호할 수 없는 위치가 있어 보호하지 않았습니다.".to_owned(),
+            };
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+            invalidate(hwnd);
+            message
+        };
+        self.file_prompt.set(true);
+        crate::privacy_dialog::run_privacy(hwnd, true, &act);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+    }
+
+    /// Hangul's 개인 정보 보호 해제: with the password, every protected detail comes back.
+    pub(super) fn release_privacy(&self, hwnd: HWND) {
+        if self.file_prompt.get() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if crate::privacy::protection(|protection| protection.is_empty()) {
+            return self.set_notice(hwnd, "보호한 개인 정보가 없습니다.");
+        }
+        self.file_prompt.set(true);
+        let typed = crate::privacy_password::ask(hwnd, crate::privacy_password::Mode::Release);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(typed) = typed else { return };
+        if crate::privacy::protection(|protection| protection.password.as_deref() != Some(typed[0].as_str())) {
+            return self.set_notice(hwnd, "암호가 맞지 않습니다.");
+        }
+        let records = crate::privacy::protection(crate::privacy::Protection::take);
+        let (mut restored, mut missing) = (0, 0);
+        for (masked, originals) in records {
+            for original in originals {
+                let hit = self.preview.borrow().body_search_hits(&masked).and_then(|(hits, _)| hits.into_iter().next());
+                let result = hit.map(|hit| self.preview.borrow_mut().replace_body_range(hit.range, &original));
+                match result {
+                    Some(Ok(())) => restored += 1,
+                    _ => missing += 1,
+                }
+            }
+        }
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+        let notice = if missing == 0 { format!("개인 정보 {restored}개의 보호를 해제했습니다.") } else { format!("{restored}개를 되돌렸고, 문서에서 찾지 못한 {missing}개는 되돌리지 못했습니다.") };
+        self.set_notice(hwnd, notice);
+    }
+
+    /// Hangul's 개인 정보 보호 암호 변경.
+    pub(super) fn change_privacy_password(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        if crate::privacy::protection(|protection| protection.password.is_none()) {
+            return self.set_notice(hwnd, "설정한 개인 정보 보호 암호가 없습니다.");
+        }
+        self.file_prompt.set(true);
+        let typed = crate::privacy_password::ask(hwnd, crate::privacy_password::Mode::Change);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(typed) = typed else { return };
+        let changed = crate::privacy::protection(|protection| {
+            let matches = protection.password.as_deref() == Some(typed[0].as_str());
+            if matches {
+                protection.password = Some(typed[1].clone());
+            }
+            matches
+        });
+        self.set_notice(hwnd, if changed { "개인 정보 보호 암호를 바꿨습니다." } else { "현재 암호가 맞지 않습니다." });
     }
 
     /// Hangul's 빠른 교정 내용 (Shift+F8).

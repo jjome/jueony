@@ -64,6 +64,39 @@ static CONTROLS: [Control; 27] = [
         "[개인 정보 바꾸기]를 이용하여 다른 문자로 바꾼 정보는 문서를 저장하거나 닫으면 원래의 정보로 되돌릴 수 없습니다."),
 ];
 
+static PROTECT_LAYOUT: Layout = Layout { width: 488, height: 418, controls: &PROTECT_CONTROLS, decor: &[] };
+
+static PROTECT_CONTROLS: [Control; 27] = [
+    c(FIND, Kind::DefaultButton, [384, 14, 92, 26], "찾기(&F)"),
+    c(REPLACE, Kind::Button, [384, 46, 92, 26], "보호하기(&H)"),
+    c(REPLACE_ALL, Kind::Button, [384, 78, 92, 26], "모두 보호(&A)"),
+    c(CLOSE, Kind::Button, [384, 110, 92, 26], "닫기"),
+    c(0, Kind::Section, [16, 14, 356, 16], "개인 정보 선택 사항"),
+    c(2310, Kind::Check, [28, 40, 116, 20], "전화번호"),
+    c(2311, Kind::Check, [28, 64, 116, 20], "전자 우편"),
+    c(2312, Kind::Check, [28, 88, 116, 20], "IP 주소"),
+    c(2313, Kind::Check, [28, 112, 116, 20], "생년월일"),
+    c(2314, Kind::Check, [28, 136, 116, 20], "주민등록번호"),
+    c(2315, Kind::Check, [28, 160, 116, 20], "외국인등록번호"),
+    c(2316, Kind::Check, [160, 40, 120, 20], "신용카드 번호"),
+    off(0, Kind::Check, [160, 64, 120, 20], "주소"),
+    c(2317, Kind::Check, [160, 88, 120, 20], "계좌 번호"),
+    off(0, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
+    c(OTHER_CHECK, Kind::Check, [160, 136, 56, 20], "기타"),
+    field(OTHER_TEXT, [222, 137, 146, 18], ""),
+    off(0, Kind::Button, [28, 192, 120, 24], "사용자 정의 설정..."),
+    off(0, Kind::Button, [156, 192, 120, 24], "표시 형식 선택..."),
+    c(0, Kind::Section, [16, 230, 356, 16], "보호 문자 선택"),
+    c(MASK_FIRST, Kind::Radio, [28, 254, 120, 20], "******"),
+    c(MASK_FIRST + 1, Kind::Radio, [28, 278, 120, 20], "~~~~~~"),
+    c(MASK_FIRST + 2, Kind::Radio, [28, 302, 120, 20], "XXXXXX"),
+    c(MASK_CUSTOM, Kind::Radio, [28, 326, 130, 20], "사용자 정의 문자"),
+    field(MASK_TEXT, [164, 327, 36, 18], ""),
+    c(STATUS, Kind::Status, [210, 326, 266, 20], ""),
+    c(0, Kind::Status, [16, 360, 460, 40],
+        "보호한 정보는 이 문서를 연 동안 [개인 정보 보호 해제]로 되돌릴 수 있으며, 문서를 저장하고 닫으면 되돌릴 수 없습니다."),
+];
+
 /// What a button asks the document to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -78,16 +111,21 @@ pub(crate) struct Request {
     pub(crate) kinds: Vec<Detail>,
     pub(crate) other: Option<String>,
     pub(crate) mask: char,
+    /// The dialog, as the owner of any prompt the action needs.
+    pub(crate) window: HWND,
 }
 
 struct State<'a> {
     act: &'a dyn Fn(&Request) -> String,
+    layout: &'static Layout,
 }
 
-/// Shows 개인 정보 바꾸기; `act` carries out each button and returns the line to show.
-pub(crate) fn run_privacy(owner: HWND, act: &dyn Fn(&Request) -> String) {
-    let state = State { act };
-    let template = hd::template("개인 정보 바꾸기", &LAYOUT);
+/// Shows 개인 정보 바꾸기, or 개인 정보 보호하기 when `protect`; `act` carries out each button and
+/// returns the line to show.
+pub(crate) fn run_privacy(owner: HWND, protect: bool, act: &dyn Fn(&Request) -> String) {
+    let layout: &'static Layout = if protect { &PROTECT_LAYOUT } else { &LAYOUT };
+    let state = State { act, layout };
+    let template = hd::template(if protect { "개인 정보 보호하기" } else { "개인 정보 바꾸기" }, layout);
     let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
     unsafe {
         DialogBoxIndirectParamW(
@@ -132,14 +170,15 @@ fn request(window: HWND, action: Action) -> Result<Request, &'static str> {
         Some(3) => text(window, MASK_TEXT).chars().next().ok_or("사용자 정의 문자를 적으세요.")?,
         _ => '*',
     };
-    Ok(Request { action, kinds, other, mask })
+    Ok(Request { action, kinds, other, mask, window })
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
-        hd::place(window, owner, &LAYOUT);
+        let layout = unsafe { (parameter.0 as *const State<'static>).as_ref() }.map_or(&LAYOUT, |state| state.layout);
+        hd::place(window, owner, layout);
         let _ = unsafe { CheckRadioButton(window, i32::from(MASK_FIRST), i32::from(MASK_CUSTOM), i32::from(MASK_FIRST)) };
         // Hangul starts with 기타 checked and its box ready for text.
         let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(OTHER_CHECK), BST_CHECKED) };

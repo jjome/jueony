@@ -218,6 +218,11 @@ impl Preview {
         found
     }
 
+    /// The body text of `range`.
+    pub(crate) fn range_text(&self, range: &TextRange) -> Option<String> {
+        self.editor.paragraph(self.version, range.paragraph).ok()?.get(range.bytes.clone()).map(str::to_owned)
+    }
+
     /// Selects a found range, as 찾기 does, and returns its bounds for scrolling.
     pub(crate) fn select_found_range(&mut self, range: &TextRange) -> Option<[BodyCaretRect; 2]> {
         self.select_search_range(range, true).ok()

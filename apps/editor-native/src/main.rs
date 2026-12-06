@@ -43,6 +43,7 @@ mod phrases;
 mod phrases_dialog;
 mod privacy;
 mod privacy_dialog;
+mod privacy_password;
 mod contents_dialog;
 mod cross_reference_dialog;
 mod citations;

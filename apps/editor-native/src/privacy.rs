@@ -140,6 +140,53 @@ pub(crate) fn masked(found: &str, mask: char) -> String {
     found.chars().map(|ch| if ch.is_alphanumeric() { mask } else { ch }).collect()
 }
 
+/// 개인 정보 찾아서 보호: the password and the details hidden behind each mask text, kept for this
+/// session so 보호 해제 can put them back.
+#[derive(Default)]
+pub(crate) struct Protection {
+    pub(crate) password: Option<String>,
+    /// Each mask text with the originals it hides, in document order.
+    records: Vec<(String, Vec<String>)>,
+}
+
+impl Protection {
+    /// Records that `original`, now shown as `masked`, is the `index`-th occurrence of that mask.
+    pub(crate) fn add(&mut self, masked: &str, index: usize, original: String) {
+        match self.records.iter_mut().find(|(text, _)| text == masked) {
+            Some((_, originals)) => originals.insert(index.min(originals.len()), original),
+            None => self.records.push((masked.to_owned(), vec![original])),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Takes every record, leaving nothing protected.
+    pub(crate) fn take(&mut self) -> Vec<(String, Vec<String>)> {
+        std::mem::take(&mut self.records)
+    }
+}
+
+thread_local! {
+    static PROTECTION: std::cell::RefCell<Protection> = std::cell::RefCell::new(Protection::default());
+}
+
+pub(crate) fn protection<R>(change: impl FnOnce(&mut Protection) -> R) -> R {
+    PROTECTION.with_borrow_mut(change)
+}
+
+/// Hangul asks for a protection password of at least five characters, typed twice alike.
+pub(crate) fn password_problem(password: &str, confirmation: &str) -> Option<&'static str> {
+    if password.chars().count() < 5 {
+        Some("암호는 5자 이상 입력하세요.")
+    } else if password != confirmation {
+        Some("암호가 일치하지 않습니다.")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{KINDS, Kind, find, masked};
@@ -160,5 +207,26 @@ mod tests {
         assert_eq!(other.len(), 2);
         assert_eq!(masked("010-1234-5678", '*'), "***-****-****");
         assert_eq!(masked("a.b@x.kr", 'X'), "X.X@X.XX");
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::{Protection, password_problem};
+
+    #[test]
+    fn protected_details_keep_document_order_per_mask() {
+        let mut protection = Protection::default();
+        protection.add("***-****-****", 0, "010-2222-2222".to_owned());
+        protection.add("***-****-****", 0, "010-1111-1111".to_owned());
+        protection.add("*@*.**", 0, "a@b.kr".to_owned());
+        assert!(!protection.is_empty());
+        let records = protection.take();
+        assert_eq!(records[0].1, ["010-1111-1111", "010-2222-2222"]);
+        assert_eq!(records[1].1, ["a@b.kr"]);
+        assert!(protection.is_empty());
+        assert_eq!(password_problem("1234", "1234"), Some("암호는 5자 이상 입력하세요."));
+        assert_eq!(password_problem("12345", "12346"), Some("암호가 일치하지 않습니다."));
+        assert_eq!(password_problem("12345", "12345"), None);
     }
 }

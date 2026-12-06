@@ -540,6 +540,10 @@ pub(crate) enum MenuCommand {
     /// Hangul's 색인 menu.
     IndexMake = 2449,
     IndexMark = 2450,
+    /// Hangul's 보안 tab: 개인 정보 찾아서 보호, 보호 해제 and 보호 암호 변경.
+    PrivacyProtect = 2451,
+    PrivacyRelease = 2452,
+    PrivacyPasswordChange = 2453,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -849,6 +853,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CitationBibliography, w!("참고 문헌 목록 넣기")),
         (MenuCommand::IndexMake, w!("색인 만들기(&M)...")),
         (MenuCommand::IndexMark, w!("색인 표시(&I)...	Ctrl+K,I")),
+        (MenuCommand::PrivacyProtect, w!("개인 정보 찾아서 보호(&P)...")),
+        (MenuCommand::PrivacyRelease, w!("개인 정보 보호 해제(&R)...")),
+        (MenuCommand::PrivacyPasswordChange, w!("개인 정보 보호 암호 변경(&C)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

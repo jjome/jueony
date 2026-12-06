@@ -184,8 +184,11 @@ impl EngineDocument {
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) anchored at `at`; text wraps around a rectangle and passes under a text box.
     pub(super) fn insert_shape(
         &mut self, at: TextPosition, kind: u8, size: (crate::PageLength, crate::PageLength),
-        offset: (crate::PageLength, crate::PageLength),
+        offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        if text.chars().any(char::is_control) || (kind == 1 && !text.is_empty()) {
+            return Err(EditDocumentError::InvalidRange);
+        }
         let shape_type = match kind {
             0 => "textbox",
             1 => "rectangle",
@@ -211,6 +214,13 @@ impl EngineDocument {
                 // text box sits in front of the text, as Hangul places a drawn one.
                 false, if kind == 1 { "Square" } else { "InFrontOfText" }, shape_type, false, false, &[],
             ).map_err(|_| EditDocumentError::EditFailed)?;
+            if !text.is_empty() {
+                // The new box is the last shape control of its paragraph.
+                let control = core.document().sections[target.section].paragraphs[target.paragraph].controls.iter()
+                    .rposition(|control| matches!(control, Control::Shape(_))).ok_or(EditDocumentError::EditFailed)?;
+                core.insert_text_in_cell_native(target.section, target.paragraph, control, 0, 0, 0, text)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             super::control_codes::repoint_field_ranges(core, target, &links)?;
             Ok(())
         })?;
@@ -220,6 +230,7 @@ impl EngineDocument {
 
 #[cfg(test)]
 mod shape_tests {
+    use ::rhwp::model::control::Control;
     use crate::{BodyObjectKind, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
 
     #[test]
@@ -231,12 +242,19 @@ mod shape_tests {
             seed.apply(DocumentEdit::InsertShape {
                 at: TextPosition { paragraph: body, byte: 6 }, kind,
                 size: (PageLength(11339), PageLength(5669)), offset: (PageLength(8504), PageLength(8504)),
+                text: if kind == 0 { "상자 글" } else { "" },
             }).unwrap();
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
                 let objects = reopened.body_objects(body).unwrap();
                 assert!(objects.iter().any(|object| object.kind == expected), "{kind} {format:?} {objects:?}");
                 assert_eq!(reopened.paragraph_text(body).unwrap(), "본문");
+                if kind == 0 {
+                    let object = objects.iter().find(|object| object.kind == expected).unwrap();
+                    let Control::Shape(shape) = &reopened.inner.core.document().sections[0].paragraphs[0].controls[object.address.control] else { panic!() };
+                    let story = &shape.drawing().unwrap().text_box.as_ref().unwrap().paragraphs[0].text;
+                    assert_eq!(story, "상자 글", "{format:?}");
+                }
             }
         }
     }

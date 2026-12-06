@@ -1293,9 +1293,9 @@ impl Jueony {
     /// 도형: a 가로 글상자 (0) or 직사각형 (1) in front of the text, anchored at `at`.
     pub fn insert_shape(
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
-        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength),
+        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.insert_shape(version, at, kind, size, offset)
+        self.host.insert_shape(version, at, kind, size, offset, text)
     }
 
     pub fn insert_form_object(

@@ -2601,9 +2601,9 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
-    fn insert_shape(&self, document: &mut Document, at: TextPosition, kind: u8, size: (PageLength, PageLength), offset: (PageLength, PageLength)) -> Result<(), DocumentError> {
+    fn insert_shape(&self, document: &mut Document, at: TextPosition, kind: u8, size: (PageLength, PageLength), offset: (PageLength, PageLength), text: &str) -> Result<(), DocumentError> {
         let length = |value: PageLength| rhwp_wrap::PageLength(value.0);
-        document.apply(DocumentEdit::InsertShape { at: engine_position(at), kind, size: (length(size.0), length(size.1)), offset: (length(offset.0), length(offset.1)) })
+        document.apply(DocumentEdit::InsertShape { at: engine_position(at), kind, size: (length(size.0), length(size.1)), offset: (length(offset.0), length(offset.1)), text })
             .map(|_| ())
             .map_err(edit_error)
     }

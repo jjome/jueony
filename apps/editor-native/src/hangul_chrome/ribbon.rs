@@ -715,9 +715,9 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                         let cell = Rect::sized(rect.left + 4.0 + col as f32 * 22.0, rect.top + 4.0 + row as f32 * 22.0, 20.0, 20.0);
                         if row == 0 && col < 4 {
                             mini_shape(canvas, col, cell);
-                            // 직사각형 is the shape Jueony inserts; an empty 가로 글상자 cannot take the caret yet.
+                            // The first two are the shapes Jueony inserts: 가로 글상자 and 직사각형.
                             let action = match col {
-                                0 => Action::Missing("가로 글상자"),
+                                0 => Action::Command(M::ShapeTextBox),
                                 1 => Action::Command(M::ShapeRectangle),
                                 2 => Action::Missing("타원"),
                                 _ => Action::Missing("직선"),

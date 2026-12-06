@@ -908,6 +908,8 @@ pub enum DocumentEdit<'a> {
         kind: u8,
         size: (PageLength, PageLength),
         offset: (PageLength, PageLength),
+        /// The text box's first text; empty for a rectangle.
+        text: &'a str,
     },
     /// Link a run of body text to an http or https address (Hangul's 하이퍼링크).
     InsertHyperlink {

@@ -508,7 +508,21 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let result = self.preview.borrow_mut().insert_shape(kind);
+        // Hangul types into a new 글상자 straight away; Jueony asks for its first text, after
+        // which the box is edited in place with F2.
+        let text = if kind == 0 {
+            self.file_prompt.set(true);
+            let typed = crate::story_dialog::edit_single_line(hwnd, "가로 글상자", "글상자에 넣을 내용", "");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            match typed {
+                Ok(Some(text)) if !text.trim().is_empty() => text,
+                _ => return,
+            }
+        } else {
+            String::new()
+        };
+        let result = self.preview.borrow_mut().insert_shape(kind, &text);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

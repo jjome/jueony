@@ -295,7 +295,7 @@ impl EngineDocument {
             DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
             DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
             DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
-            DocumentEdit::InsertShape { at, kind, size, offset } => self.insert_shape(at, kind, size, offset),
+            DocumentEdit::InsertShape { at, kind, size, offset, text } => self.insert_shape(at, kind, size, offset, text),
             DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),

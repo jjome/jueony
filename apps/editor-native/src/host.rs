@@ -1166,10 +1166,10 @@ impl Host {
 
     pub(crate) fn insert_shape(
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
-        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength),
+        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_shape(doc, version, at, kind, size, offset)
+        self.editing.insert_shape(doc, version, at, kind, size, offset, text)
     }
 
     pub(crate) fn insert_form_object(

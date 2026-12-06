@@ -288,8 +288,7 @@ impl WindowState {
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             // 도형 shapes Jueony does not draw yet.
-            // An empty text box cannot take the caret yet, so 가로 글상자 waits too.
-            MenuCommand::ShapeTextBox | MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine
+            MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine
             | MenuCommand::ShapeArc | MenuCommand::ShapePolygon | MenuCommand::ShapeCurve => false,
             _ => true,
         }

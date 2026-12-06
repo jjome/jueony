@@ -474,14 +474,14 @@ impl Preview {
 
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the
     /// body caret. Hangul draws it by dragging; a click there gives its default size.
-    pub(crate) fn insert_shape(&mut self, kind: u8) -> Result<(), DocumentError> {
+    pub(crate) fn insert_shape(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
         let size = if kind == 0 { (PageLength(17008), PageLength(5669)) } else { (PageLength(11339), PageLength(8504)) };
         // Page DIPs (1/96 inch) to 1/7200 inch.
         let unit = |dips: f64| PageLength((dips.max(0.0) * 75.0).round() as u32);
         let offset = match self.editor.caret_rect(version, at) {
-            // A rectangle starts just below the caret line so it does not cover the text there.
-            Ok(caret) => (unit(caret.x), unit(if kind == 1 { caret.y + caret.height + 4.0 } else { caret.y })),
+            // A shape starts just below the caret line so it does not cover the text there.
+            Ok(caret) => (unit(caret.x), unit(caret.y + caret.height + 4.0)),
             // A paragraph that already holds a shape has no measured caret: the new shape goes 5 mm
             // below the last one inserted in this document, or at the body corner.
             Err(_) => match LAST_SHAPE.get().filter(|(document, _)| *document == version.document) {
@@ -492,7 +492,7 @@ impl Preview {
                 }
             },
         };
-        let updated = self.editor.insert_shape(version, at, kind, size, offset)?;
+        let updated = self.editor.insert_shape(version, at, kind, size, offset, text)?;
         LAST_SHAPE.set(Some((version.document, (offset.0.0, offset.1.0 + size.1.0))));
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
@@ -660,14 +660,14 @@ mod shape_tests {
         for kind in [0, 1] {
             let mut preview = Preview::new().unwrap();
             preview.insert_character('가');
-            assert_eq!(preview.insert_shape(kind), Ok(()));
+            assert_eq!(preview.insert_shape(kind, if kind == 0 { "상자" } else { "" }), Ok(()));
             let page = preview.page().unwrap();
             assert!(if kind == 0 { !page.text_boxes.is_empty() } else { page.basic_rectangle.is_some() }, "{kind}");
         }
         let mut both = Preview::new().unwrap();
         both.insert_character('가');
-        assert_eq!(both.insert_shape(1), Ok(()));
-        assert_eq!(both.insert_shape(0), Ok(()), "a text box beside a rectangle");
+        assert_eq!(both.insert_shape(1, ""), Ok(()));
+        assert_eq!(both.insert_shape(0, "상자"), Ok(()), "a text box beside a rectangle");
         let page = both.page().unwrap();
         assert!(!page.text_boxes.is_empty() && page.basic_rectangle.is_some(), "both shapes are drawn");
     }

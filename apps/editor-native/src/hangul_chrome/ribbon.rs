@@ -384,7 +384,7 @@ const TOOLS: &[Item] = &[
     Item::Sep,
     la(Icon::Spelling, "맞춤법", Split(M::SpellingCheck, &[M::SpellingCheck])),
     la(Icon::QuickCorrect, "빠른\n교정", Act::Do(Action::QuickCorrectList)),
-    l(Icon::Dictionary, "낱말\n사전", Missing),
+    l(Icon::Dictionary, "낱말\n사전", Cmd(M::WordDictionary)),
     Item::Sep,
     la(Icon::Translate, "번역", Menu(&[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese])),
     Item::Sep,

@@ -441,6 +441,26 @@ impl WindowState {
         self.set_notice(hwnd, if changed { "개인 정보 보호 암호를 바꿨습니다." } else { "현재 암호가 맞지 않습니다." });
     }
 
+    /// 낱말 사전: looks the selected word (or the one before the caret) up in 표준국어대사전.
+    pub(super) fn open_word_dictionary(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        let selected = self.preview.borrow().selected_body_text();
+        let word = selected.or_else(|| {
+            let before = self.preview.borrow().text_before_caret().map(|(_, text)| text)?;
+            before.split_whitespace().last().map(str::to_owned)
+        }).unwrap_or_default();
+        self.file_prompt.set(true);
+        let chosen = crate::dictionary_dialog::ask_word(hwnd, word.trim());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(chosen) = chosen else { return };
+        if !super::window_google_account::launch_default_browser(hwnd, &crate::dictionary_dialog::lookup_url(&chosen)) {
+            self.set_notice(hwnd, "브라우저를 열 수 없습니다.");
+        }
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

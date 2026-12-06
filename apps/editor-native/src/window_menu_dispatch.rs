@@ -314,6 +314,7 @@ impl WindowState {
             MenuCommand::PrivacyProtect => self.open_privacy_protect(hwnd),
             MenuCommand::PrivacyRelease => self.release_privacy(hwnd),
             MenuCommand::PrivacyPasswordChange => self.change_privacy_password(hwnd),
+            MenuCommand::WordDictionary => self.open_word_dictionary(hwnd),
             MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),

@@ -56,6 +56,7 @@ mod inplace_editor;
 #[cfg(windows)]
 mod paragraph_shape_dialog;
 #[cfg(windows)]
+mod dictionary_dialog;
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;

@@ -544,6 +544,8 @@ pub(crate) enum MenuCommand {
     PrivacyProtect = 2451,
     PrivacyRelease = 2452,
     PrivacyPasswordChange = 2453,
+    /// 낱말 사전 (Hangul: 한컴 사전).
+    WordDictionary = 2454,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -856,6 +858,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrivacyProtect, w!("개인 정보 찾아서 보호(&P)...")),
         (MenuCommand::PrivacyRelease, w!("개인 정보 보호 해제(&R)...")),
         (MenuCommand::PrivacyPasswordChange, w!("개인 정보 보호 암호 변경(&C)...")),
+        (MenuCommand::WordDictionary, w!("낱말 사전(&D)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

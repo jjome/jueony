@@ -52,6 +52,8 @@ pub(crate) enum Action {
     DocumentColourList,
     /// 보기 > 안내선: the drawing and object-moving guides.
     GuideList,
+    /// 보기 > 창 배열: tile, cascade or minimise the editor windows.
+    ArrangeList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -215,7 +217,7 @@ const VIEW: &[Item] = &[
     la(Icon::TaskPane, "작업\n창", Cmd(M::WorkspaceNavigationPane)),
     Item::Sep,
     la(Icon::SplitView, "편집 화면\n나누기", Missing),
-    la(Icon::Arrange, "창\n배열", Missing),
+    la(Icon::Arrange, "창\n배열", Act::Do(Action::ArrangeList)),
     la(Icon::SwitchWindow, "창\n전환", Menu(&[M::NextDocumentTab, M::PreviousDocumentTab])),
     Item::Sep,
     l(Icon::ZoomOut, "축소", Cmd(M::ZoomOut)),

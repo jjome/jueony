@@ -561,6 +561,7 @@ impl WindowState {
             Action::HighlightList => self.chrome_highlight_list(owner, hwnd, anchor),
             Action::DocumentColourList => self.chrome_document_colour_list(owner, hwnd, anchor),
             Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
+            Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
@@ -975,6 +976,45 @@ impl WindowState {
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Hangul's 창 배열 menu: lay the editor's windows out side by side, one above another,
+    /// overlapping, or minimise them all.
+    fn chrome_arrange_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        use windows::Win32::Foundation::{LPARAM, TRUE};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CascadeWindows, EnumThreadWindows, GetClassNameW, IsWindowVisible, MDITILE_HORIZONTAL, MDITILE_VERTICAL,
+            SW_MINIMIZE, ShowWindow, TileWindows,
+        };
+        let items = ["가로 배열(&H)", "세로 배열(&V)", "겹치게 배열(&O)", "모두 아이콘으로(&I)\tCtrl+W,M"].map(str::to_owned);
+        let Some(choice) = self.chrome_choice(source, anchor, &items, None) else { return };
+        // Every visible editor window on this thread.
+        unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> windows::core::BOOL {
+            let mut class = [0_u16; 64];
+            let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+            if unsafe { IsWindowVisible(window) }.as_bool() && String::from_utf16_lossy(&class[..length]) == "JueonyNativeWindow" {
+                unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
+            }
+            TRUE
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        let thread = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(owner, None) };
+        let _ = unsafe { EnumThreadWindows(thread, Some(collect), LPARAM(&mut windows as *mut Vec<HWND> as isize)) };
+        if windows.is_empty() {
+            windows.push(owner);
+        }
+        unsafe {
+            match choice {
+                0 => { TileWindows(None, MDITILE_VERTICAL, None, Some(&windows)); }
+                1 => { TileWindows(None, MDITILE_HORIZONTAL, None, Some(&windows)); }
+                2 => { CascadeWindows(None, Default::default(), None, Some(&windows)); }
+                _ => {
+                    for window in &windows {
+                        let _ = ShowWindow(*window, SW_MINIMIZE);
+                    }
+                }
+            }
+        }
     }
 
     /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.

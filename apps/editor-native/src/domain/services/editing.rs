@@ -996,6 +996,16 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn insert_memo(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_memo(document, at, text, author))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_input_field(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, guide: &str,
     ) -> Result<DocumentVersion, DocumentError> {

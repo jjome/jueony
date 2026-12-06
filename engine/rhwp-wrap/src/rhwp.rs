@@ -289,6 +289,7 @@ impl EngineDocument {
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
             DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
+            DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
@@ -710,6 +711,26 @@ impl EngineDocument {
             changed: true,
             affected_from: first,
             insertion_end,
+        })
+    }
+
+    fn insert_memo(&mut self, at: TextPosition, text: &str, author: &str) -> Result<AppliedEdit, EditDocumentError> {
+        let target = at.paragraph;
+        let body = editable_paragraph(&self.core, target)?.text.as_str();
+        let start = body
+            .get(..at.byte)
+            .ok_or(EditDocumentError::InvalidRange)?
+            .chars()
+            .count();
+        self.atomic_edit(|core| {
+            core.insert_comment_at_cursor_v1(target.section, target.paragraph, start, text, author)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            Ok(())
+        })?;
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: target,
+            insertion_end: None,
         })
     }
 

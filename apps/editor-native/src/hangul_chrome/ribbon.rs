@@ -349,7 +349,7 @@ const REVIEW: &[Item] = &[
     la(Icon::Reject, "적용\n안 함", Missing),
     Item::Stack(REVIEW_STEPS),
     Item::Sep,
-    l(Icon::NewMemo, "새\n메모", Cmd(M::EditBodyMemo)),
+    l(Icon::NewMemo, "새\n메모", Cmd(M::InsertBodyMemo)),
     la(Icon::MemoMenu, "메모", Menu(MEMO)),
 ];
 

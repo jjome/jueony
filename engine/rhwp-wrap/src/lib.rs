@@ -888,6 +888,12 @@ pub enum DocumentEdit<'a> {
         at: TextPosition,
         guide: &'a str,
     },
+    /// Insert a 메모 (Hangul MEMO field) at a body caret with this text and author.
+    InsertMemo {
+        at: TextPosition,
+        text: &'a str,
+        author: &'a str,
+    },
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },

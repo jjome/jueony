@@ -740,6 +740,11 @@ pub(crate) trait DocumentEngine {
         columns: u16,
     ) -> Result<(), DocumentError>;
 
+    /// Inserts a 메모 at a body caret.
+    fn insert_memo(&self, _document: &mut Self::Document, _at: TextPosition, _text: &str, _author: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Inserts an empty 누름틀 at a body caret, with `guide` as its prompt text.
     fn insert_input_field(&self, _document: &mut Self::Document, _at: TextPosition, _guide: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

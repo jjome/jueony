@@ -156,6 +156,8 @@ pub struct Renderer {
     paragraph_marks: Vec<[f32; 3]>,
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
     field_guides: Vec<([f32; 3], String)>,
+    /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
+    memos: Vec<([f32; 3], String)>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -205,6 +207,7 @@ impl Renderer {
                 body_margins: None,
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
+                memos: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -234,6 +237,11 @@ impl Renderer {
     /// Sets the empty 누름틀 prompts to draw on the shown page.
     pub fn set_field_guides(&mut self, guides: Vec<([f32; 3], String)>) {
         self.field_guides = guides;
+    }
+
+    /// Sets the memos (anchor, text) drawn as boxes in the right margin.
+    pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
+        self.memos = memos;
     }
 
     pub fn draw_in_viewport(
@@ -273,6 +281,7 @@ impl Renderer {
         surface.body_margins = self.body_margins;
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
         surface.field_guides.clone_from(&self.field_guides);
+        surface.memos.clone_from(&self.memos);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -293,6 +302,7 @@ struct Surface {
     body_margins: Option<[f32; 4]>,
     paragraph_marks: Vec<[f32; 3]>,
     field_guides: Vec<([f32; 3], String)>,
+    memos: Vec<([f32; 3], String)>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
     selection: ID2D1SolidColorBrush,
@@ -335,6 +345,7 @@ impl Surface {
                 body_margins: None,
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
+                memos: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
                 selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
@@ -565,6 +576,37 @@ impl Surface {
                             else { D2D_RECT_F { left: x, top: y, right: x + 1.0, bottom: y + arm + 1.0 } };
                         self.target.FillRectangle(&horizontal, &self.paper);
                         self.target.FillRectangle(&vertical, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.memos.is_empty() {
+                    // Hangul's memo: a yellow box in the right margin, joined to its anchor.
+                    let right_margin = self.body_margins.map_or(85.0, |[_, _, right, _]| right);
+                    let box_left = paper.right - (right_margin - 6.0) * page.zoom;
+                    let box_right = paper.right - 6.0 * page.zoom;
+                    let mut next_top = paper.top;
+                    for ([x, y, height], text) in &self.memos {
+                        let anchor_x = paper.left + x * page.zoom;
+                        let anchor_y = paper.top + (y + height) * page.zoom;
+                        let top = (paper.top + y * page.zoom).max(next_top);
+                        let bounds = D2D_RECT_F { left: box_left, top, right: box_right, bottom: top + 44.0 * page.zoom };
+                        self.paper.SetColor(&rgb(240, 150, 30));
+                        self.target.DrawLine(
+                            windows_numerics::Vector2 { X: anchor_x, Y: anchor_y },
+                            windows_numerics::Vector2 { X: box_left, Y: anchor_y },
+                            &self.paper, 1.0, None::<&ID2D1StrokeStyle>,
+                        );
+                        self.paper.SetColor(&rgb(255, 244, 196));
+                        self.target.FillRectangle(&bounds, &self.paper);
+                        self.paper.SetColor(&rgb(240, 150, 30));
+                        self.target.DrawRectangle(&bounds, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                        self.paper.SetColor(&rgb(60, 60, 60));
+                        let inner = D2D_RECT_F { left: bounds.left + 4.0, top: bounds.top + 2.0, right: bounds.right - 4.0, bottom: bounds.bottom - 2.0 };
+                        let wide: Vec<u16> = text.encode_utf16().collect();
+                        self.target.DrawText(&wide, status_format, &inner, &self.paper,
+                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                        next_top = bounds.bottom + 4.0 * page.zoom;
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

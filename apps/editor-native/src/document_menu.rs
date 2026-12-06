@@ -474,6 +474,8 @@ pub(crate) enum MenuCommand {
     ParagraphShapeDialog = 2401,
     /// Hangul's 누름틀 넣기: an empty input field at the caret.
     InsertInputField = 2402,
+    /// Hangul's 새 메모: a memo at the caret.
+    InsertBodyMemo = 2403,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -735,6 +737,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextBodyBookmark, w!("다음 책갈피로 이동")),
         (MenuCommand::BackBodyBookmark, w!("책갈피 이동 기록 뒤로")),
         (MenuCommand::ForwardBodyBookmark, w!("책갈피 이동 기록 앞으로")),
+        (MenuCommand::InsertBodyMemo, w!("새 메모")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

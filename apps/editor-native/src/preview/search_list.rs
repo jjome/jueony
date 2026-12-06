@@ -42,6 +42,25 @@ impl Preview {
         Ok(())
     }
 
+    /// 새 메모: a memo with `text` at the body caret.
+    pub(crate) fn insert_memo(&mut self, text: &str) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.insert_memo(version, at, text, "사용자")?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        Ok(())
+    }
+
+    /// Memos anchored on the shown page: their anchor caret and text, for the margin boxes.
+    pub(crate) fn memo_marks(&self) -> Vec<([f32; 3], String)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        let Ok(memos) = self.editor.body_memos(self.version) else { return Vec::new() };
+        memos.into_iter().filter_map(|memo| {
+            let rect = self.editor.caret_rect(self.version, memo.position).ok()?;
+            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], memo.text))
+        }).collect()
+    }
+
     /// Empty 누름틀 on the shown page with their prompt text, placed at the field's caret.
     pub(crate) fn field_guide_marks(&self) -> Vec<([f32; 3], String)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };

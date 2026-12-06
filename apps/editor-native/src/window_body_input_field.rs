@@ -19,6 +19,34 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 새 메모: asks for the memo text and attaches it at the caret.
+    pub(super) fn insert_body_memo(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.preview.borrow().body_insertion().is_err() {
+            return self.set_notice(hwnd, "메모는 선택을 풀고 본문 문단에 커서를 놓은 뒤 넣을 수 있습니다.");
+        }
+        self.file_prompt.set(true);
+        let text = crate::story_dialog::edit_single_line(hwnd, "새 메모", "메모 내용", "");
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let text = match text {
+            Ok(Some(text)) if !text.trim().is_empty() => text,
+            Ok(_) => return,
+            Err(_) => return self.set_notice(hwnd, "새 메모 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().insert_memo(text.trim());
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "메모를 넣었습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 메모를 넣을 수 없습니다."),
+        }
+    }
+
     pub(super) fn edit_body_input_field(&self, hwnd: HWND) {
         let cell = self.preview.borrow().cell_input_field_view()
             .map(|(focus, value)| (focus, value.to_owned()));

@@ -430,6 +430,19 @@ mod tests {
     }
 
     #[test]
+    fn inserted_memo_is_listed_with_its_text_and_author() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.inner.core.insert_text_native(0, 0, 0, "검토할 문장").unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let at = crate::TextPosition { paragraph: anchor, byte: "검토할".len() };
+        document.apply(crate::DocumentEdit::InsertMemo { at, text: "다시 확인", author: "사용자" }).unwrap();
+        let memo = document.body_memos().unwrap().pop().unwrap();
+        assert_eq!((memo.position, memo.text.as_str(), memo.author.as_str()), (at, "다시 확인", "사용자"));
+        assert_eq!(document.paragraph_text(anchor).unwrap(), "검토할 문장");
+        assert!(document.apply(crate::DocumentEdit::InsertMemo { at, text: "", author: "사용자" }).is_err());
+    }
+
+    #[test]
     fn inserted_input_field_is_listed_and_takes_a_value() {
         let mut document = new_document(NewDocument::default()).unwrap();
         document.inner.core.insert_text_native(0, 0, 0, "Name: ").unwrap();

@@ -623,18 +623,31 @@ fn fill_owner(window: HWND) {
     let _ = unsafe { GetClientRect(window, &mut client) };
     let dpi = window_dpi(window) as i32;
     let s = |value: i32| value * dpi / 96;
-    let (gap, height) = (s(6), s(28));
+    // Hangul's preview ribbon: icon buttons with their label underneath on a white band.
+    let (gap, height) = (s(2), s(62));
     let mut ids: Vec<u16> = vec![PRINT_PREVIEW, PREVIOUS, NEXT, ONE_UP, TWO_UP, FOUR_UP];
     ids.extend(STOCKS.iter().map(|(id, _)| *id));
     ids.extend(MARGINS.iter().map(|(id, _, _)| *id));
     ids.extend([SAVE_COPY, SAVED_COPY]);
-    let close_width = s(72);
+    for id in ids.iter().copied().chain([CLOSE]) {
+        if let Ok(button) = control(window, id) {
+            use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, SetWindowLongW};
+            // BS_OWNERDRAW replaces the push button look.
+            let style = unsafe { GetWindowLongW(button, GWL_STYLE) };
+            unsafe { SetWindowLongW(button, GWL_STYLE, (style & !0xF) | 0xB) };
+        }
+    }
+    let close_width = s(56);
     let right_limit = client.right - gap * 2 - close_width;
-    let (mut x, mut y) = (gap, gap);
+    let (mut x, mut y) = (s(6), s(4));
     for id in ids {
         let Ok(button) = control(window, id) else { continue };
-        let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(button) }.max(1);
-        let width = s(18) + length * s(12);
+        let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(button) }.max(1) as usize;
+        let mut text = vec![0_u16; length + 1];
+        let read = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(button, &mut text) }.max(0) as usize;
+        // Hangul syllables are about 12 pixels wide in the label font, Latin letters about 7.
+        let label: i32 = String::from_utf16_lossy(&text[..read]).chars().map(|ch| if ch.is_ascii() { 7 } else { 12 }).sum();
+        let width = (s(16) + s(label)).max(s(46));
         if x + width > right_limit && x > gap {
             x = gap;
             y += height + gap;
@@ -643,9 +656,9 @@ fn fill_owner(window: HWND) {
         x += width + gap;
     }
     if let Ok(close) = control(window, CLOSE) {
-        let _ = unsafe { SetWindowPos(close, None, client.right - gap - close_width, gap, close_width, height, SWP_NOZORDER) };
+        let _ = unsafe { SetWindowPos(close, None, client.right - s(6) - close_width, s(4), close_width, height, SWP_NOZORDER) };
     }
-    let top = y + height + gap;
+    let top = y + height + s(6);
     let label = s(24);
     if let Ok(viewport) = control(window, VIEWPORT) {
         let _ = unsafe {
@@ -655,6 +668,52 @@ fn fill_owner(window: HWND) {
     if let Ok(page) = control(window, PAGE_LABEL) {
         let _ = unsafe { SetWindowPos(page, None, gap * 2, client.bottom - label + s(4), client.right / 2, label - s(6), SWP_NOZORDER) };
     }
+}
+
+thread_local! {
+    static TOOLBAR_PAINTER: std::cell::RefCell<Option<crate::hangul_chrome::ChromePainter>> = const { std::cell::RefCell::new(None) };
+}
+
+/// One preview toolbar button in the ribbon's style: icon above, label below.
+fn draw_toolbar_button(window: HWND, item: &DRAWITEMSTRUCT) {
+    use crate::hangul_chrome::icons::{self, Icon};
+    use crate::hangul_chrome::{Align, Font, Rect, rgb};
+    let id = item.CtlID as u16;
+    let icon = match id {
+        PRINT_PREVIEW => Icon::Print,
+        PREVIOUS => Icon::PreviousChange,
+        NEXT => Icon::NextChange,
+        ONE_UP => Icon::ViewPage,
+        TWO_UP => Icon::ViewWidth,
+        FOUR_UP => Icon::ViewFit,
+        SAVE_COPY => Icon::PdfDocument,
+        SAVED_COPY => Icon::Open,
+        CLOSE => Icon::Reject,
+        id if (MARGIN_FIRST..MARGIN_FIRST + MARGINS.len() as u16).contains(&id) => Icon::PageMargin,
+        _ => Icon::EditPaper,
+    };
+    let disabled = item.itemState.0 & windows::Win32::UI::Controls::ODS_DISABLED.0 != 0;
+    let pressed = item.itemState.0 & windows::Win32::UI::Controls::ODS_SELECTED.0 != 0;
+    let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(item.hwndItem) }.max(0) as usize;
+    let mut buffer = vec![0_u16; length + 1];
+    let read = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(item.hwndItem, &mut buffer) }.max(0) as usize;
+    let label = String::from_utf16_lossy(&buffer[..read]);
+    let (width, height) = (item.rcItem.right - item.rcItem.left, item.rcItem.bottom - item.rcItem.top);
+    TOOLBAR_PAINTER.with_borrow_mut(|painter| {
+        if painter.is_none() {
+            *painter = crate::hangul_chrome::ChromePainter::new().ok();
+        }
+        let Some(painter) = painter.as_mut() else { return };
+        let _ = painter.paint(item.hDC, width, height, window_dpi(window), |canvas| {
+            canvas.clear(rgb(255, 255, 255));
+            if pressed {
+                canvas.fill(Rect::new(0.0, 0.0, canvas.width, canvas.height), rgb(224, 223, 223));
+            }
+            icons::draw(canvas, icon, (canvas.width - 24.0) / 2.0, 6.0, 24.0, !disabled);
+            let colour = if disabled { rgb(170, 170, 170) } else { rgb(34, 34, 34) };
+            canvas.text(&label, Rect::new(0.0, 34.0, canvas.width, canvas.height - 4.0), Font::Label, Align::Center, colour);
+        });
+    });
 }
 
 fn close_dialog(window: HWND, result: isize) -> WinResult<()> {
@@ -697,6 +756,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             if state.export.borrow().is_some() { Ok(()) }
             else { close_dialog(window, CLOSE as isize).map_err(Into::into) }
         }
+        WM_DRAWITEM if word.0 != usize::from(VIEWPORT) => {
+            if let Some(item) = unsafe { (parameter.0 as *const DRAWITEMSTRUCT).as_ref() } {
+                draw_toolbar_button(window, item);
+            }
+            return 1;
+        }
+        // A white band behind the toolbar, as Hangul's ribbon.
+        0x0136 => return unsafe { windows::Win32::Graphics::Gdi::GetStockObject(windows::Win32::Graphics::Gdi::WHITE_BRUSH) }.0 as isize,
         WM_DRAWITEM if word.0 == usize::from(VIEWPORT) => {
             let item = parameter.0 as *const DRAWITEMSTRUCT;
             let Some(item) = (unsafe { item.as_ref() }) else { return 0 };

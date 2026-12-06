@@ -54,6 +54,8 @@ pub(crate) enum Action {
     GuideList,
     /// 보기 > 창 배열: tile, cascade or minimise the editor windows.
     ArrangeList,
+    /// 도구 > 빠른 교정: the list and its switches.
+    QuickCorrectList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -377,7 +379,7 @@ const TOOLS: &[Item] = &[
     la(Icon::Macro, "스크립트\n매크로", Menu(MACRO)),
     Item::Sep,
     la(Icon::Spelling, "맞춤법", Split(M::SpellingCheck, &[M::SpellingCheck])),
-    la(Icon::QuickCorrect, "빠른\n교정", Missing),
+    la(Icon::QuickCorrect, "빠른\n교정", Act::Do(Action::QuickCorrectList)),
     l(Icon::Dictionary, "낱말\n사전", Missing),
     Item::Sep,
     la(Icon::Translate, "번역", Menu(&[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese])),

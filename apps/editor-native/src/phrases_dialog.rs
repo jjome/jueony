@@ -23,6 +23,9 @@ const TEXT: u16 = 2202;
 const ADD: u16 = 2203;
 const REMOVE: u16 = 2204;
 const STATUS: u16 = 2205;
+const SHORT_LABEL: u16 = 2206;
+const TEXT_LABEL: u16 = 2207;
+const HEADING: u16 = 2208;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 static LAYOUT: Layout = Layout { width: 470, height: 318, controls: &CONTROLS, decor: &[] };
@@ -32,17 +35,19 @@ static CONTROLS: [Control; 12] = [
     c(ADD, Kind::Button, [378, 48, 80, 26], "등록(&A)"),
     c(REMOVE, Kind::Button, [378, 82, 80, 26], "지우기(&R)"),
     c(CLOSE, Kind::Button, [378, 116, 80, 26], "닫기"),
-    c(0, Kind::Section, [16, 14, 350, 16], "상용구 목록"),
+    c(HEADING, Kind::Section, [16, 14, 350, 16], "상용구 목록"),
     c(LIST, Kind::List, [18, 38, 346, 168], ""),
-    c(0, Kind::LabelRight, [16, 222, 44, 20], "준말"),
+    c(SHORT_LABEL, Kind::LabelRight, [8, 222, 56, 20], "준말"),
     field(SHORT, [68, 222, 120, 20], ""),
-    c(0, Kind::LabelRight, [16, 254, 44, 20], "본말"),
+    c(TEXT_LABEL, Kind::LabelRight, [8, 254, 56, 20], "본말"),
     field(TEXT, [68, 254, 296, 20], ""),
     c(0, Kind::Label, [16, 288, 60, 20], ""),
     c(STATUS, Kind::Status, [68, 288, 390, 20], ""),
 ];
 
 struct State {
+    /// 빠른 교정 내용 instead of 상용구: 틀린 말 → 맞는 말, nothing to put in.
+    corrections: bool,
     selection: String,
     phrases: RefCell<Vec<Phrase>>,
     insert: RefCell<Option<String>>,
@@ -50,16 +55,30 @@ struct State {
 
 /// Shows 상용구; returns the text to put at the caret when 넣기 is chosen.
 pub(crate) fn choose_phrase(owner: HWND, selection: &str) -> Option<String> {
-    let state = State { selection: selection.to_owned(), phrases: RefCell::new(phrases::load()), insert: RefCell::new(None) };
-    let template = hd::template("상용구", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    let state = State { corrections: false, selection: selection.to_owned(), phrases: RefCell::new(phrases::load()), insert: RefCell::new(None) };
+    run(owner, &state, "상용구");
+    state.insert.into_inner()
+}
+
+/// Shows 빠른 교정 내용: the 틀린 말 → 맞는 말 pairs applied after a typed space.
+pub(crate) fn edit_corrections(owner: HWND) {
+    let state = State { corrections: true, selection: String::new(), phrases: RefCell::new(phrases::load_corrections()), insert: RefCell::new(None) };
+    run(owner, &state, "빠른 교정 내용");
+}
+
+fn run(owner: HWND, state: &State, title: &str) {
+    let template = hd::template(title, &LAYOUT);
+    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
     unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+            Some(dialog_proc), LPARAM((state as *const State) as isize),
         )
     };
-    state.insert.into_inner()
+}
+
+fn store(state: &State) -> bool {
+    if state.corrections { phrases::save_corrections(&state.phrases.borrow()) } else { phrases::save(&state.phrases.borrow()) }
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -107,7 +126,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some(state) = state(window) {
             fill(window, state, Some(0));
             set_text(window, TEXT, &state.selection);
-            let hint = if state.phrases.borrow().is_empty() {
+            let hint = if state.corrections {
+                set_text(window, HEADING, "빠른 교정 사용자 사전");
+                set_text(window, SHORT_LABEL, "틀린 말");
+                set_text(window, TEXT_LABEL, "맞는 말");
+                // Nothing is put in from here; corrections apply as you type.
+                if let Ok(insert) = unsafe { GetDlgItem(Some(window), i32::from(INSERT)) } {
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::ShowWindow(insert, windows::Win32::UI::WindowsAndMessaging::SW_HIDE) };
+                }
+                "틀린 말 뒤에 띄어쓰기를 하면 맞는 말로 바뀝니다."
+            } else if state.phrases.borrow().is_empty() {
                 "준말과 본말을 적고 등록하세요. 본문에서 준말 뒤에 Alt+I를 누르면 본말로 바뀝니다."
             } else {
                 "본문에서 준말 뒤에 Alt+I를 누르면 본말로 바뀝니다."
@@ -132,7 +160,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { EndDialog(window, CLOSE as isize) };
         }
         // 넣기, or a double click on a phrase (LBN_DBLCLK).
-        (INSERT, 0) | (LIST, 2) => {
+        (INSERT, 0) | (LIST, 2) if !state.corrections => {
             let chosen = selected(window).and_then(|index| state.phrases.borrow().get(index).map(|phrase| phrase.text.clone()));
             match chosen {
                 Some(text) => {
@@ -145,21 +173,21 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (ADD, 0) => {
             let (short, body) = (text(window, SHORT).trim().to_owned(), text(window, TEXT));
             if short.is_empty() || short.chars().any(char::is_whitespace) || body.is_empty() {
-                set_text(window, STATUS, "띄어쓰기 없는 준말과 본말을 모두 적으세요.");
+                set_text(window, STATUS, if state.corrections { "띄어쓰기 없는 틀린 말과 맞는 말을 모두 적으세요." } else { "띄어쓰기 없는 준말과 본말을 모두 적으세요." });
             } else {
                 phrases::upsert(&mut state.phrases.borrow_mut(), &short, &body);
-                let saved = phrases::save(&state.phrases.borrow());
+                let saved = store(state);
                 let index = state.phrases.borrow().iter().position(|phrase| phrase.short == short);
                 fill(window, state, index);
-                set_text(window, STATUS, if saved { "상용구를 등록했습니다." } else { "상용구를 저장하지 못했습니다." });
+                set_text(window, STATUS, if saved { "등록했습니다." } else { "저장하지 못했습니다." });
             }
         }
         (REMOVE, 0) => {
             if let Some(index) = selected(window).filter(|index| *index < state.phrases.borrow().len()) {
                 state.phrases.borrow_mut().remove(index);
-                let saved = phrases::save(&state.phrases.borrow());
+                let saved = store(state);
                 fill(window, state, Some(index.saturating_sub(1)));
-                set_text(window, STATUS, if saved { "상용구를 지웠습니다." } else { "상용구를 저장하지 못했습니다." });
+                set_text(window, STATUS, if saved { "지웠습니다." } else { "저장하지 못했습니다." });
             }
         }
         // LBN_SELCHANGE: show the chosen phrase in the fields.

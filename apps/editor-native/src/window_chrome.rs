@@ -562,6 +562,7 @@ impl WindowState {
             Action::DocumentColourList => self.chrome_document_colour_list(owner, hwnd, anchor),
             Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
             Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
+            Action::QuickCorrectList => self.chrome_quick_correct_list(owner, hwnd, anchor),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
@@ -976,6 +977,38 @@ impl WindowState {
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Hangul's 빠른 교정 menu: 빠른 교정 내용, and the 동작 and 효과음 switches checked when on.
+    fn chrome_quick_correct_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        let items: [(&str, Option<bool>); 4] = [
+            ("빠른 교정 내용(&R)...\tShift+F8", None),
+            ("빠른 교정 동작(&A)", Some(crate::phrases::quick_correct_enabled())),
+            // Switching the input method automatically is left to Windows.
+            ("입력기 자동 실행(&I)", Some(false)),
+            ("빠른 교정 효과음(&S)", Some(crate::phrases::quick_correct_sound())),
+        ];
+        for (index, (label, checked)) in items.iter().enumerate() {
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let mut flags = MF_STRING;
+            if *checked == Some(true) { flags |= MF_CHECKED; }
+            if index == 2 { flags |= MF_GRAYED; }
+            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
+        }
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let chosen = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
+        };
+        let _ = unsafe { DestroyMenu(menu) };
+        match chosen.0 {
+            1 => self.open_quick_corrections(owner),
+            2 => crate::phrases::toggle_quick_correct(),
+            4 => crate::phrases::toggle_quick_correct_sound(),
+            _ => {}
+        }
     }
 
     /// Hangul's 창 배열 menu: lay the editor's windows out side by side, one above another,

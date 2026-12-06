@@ -11,8 +11,63 @@ pub(crate) struct Phrase {
 }
 
 fn file() -> Option<std::path::PathBuf> {
+    named_file("phrases.tsv")
+}
+
+fn named_file(name: &str) -> Option<std::path::PathBuf> {
     let directory = ProfileDirectory::for_current_user(ProfileArea::Phrases).ok()?.ensure().ok()?;
-    Some(directory.join("phrases.tsv"))
+    Some(directory.join(name))
+}
+
+/// 빠른 교정: Jueony's own starting list of 틀린 말 → 맞는 말, used until the user saves one.
+const DEFAULT_CORRECTIONS: [(&str, &str); 11] = [
+    ("(c)", "©"), ("(r)", "®"), ("(tm)", "™"), ("->", "→"), ("<-", "←"), ("=>", "⇒"), ("...", "…"),
+    ("1/2", "½"), ("teh", "the"), ("adn", "and"), ("taht", "that"),
+];
+
+thread_local! {
+    /// 빠른 교정 동작: on by default, as in Hangul.
+    static QUICK_CORRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub(crate) fn quick_correct_enabled() -> bool {
+    QUICK_CORRECT.get()
+}
+
+pub(crate) fn toggle_quick_correct() {
+    QUICK_CORRECT.set(!QUICK_CORRECT.get());
+}
+
+thread_local! {
+    /// 빠른 교정 효과음: a short sound when a word is corrected, on by default as in Hangul.
+    static QUICK_CORRECT_SOUND: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub(crate) fn quick_correct_sound() -> bool {
+    QUICK_CORRECT_SOUND.get()
+}
+
+pub(crate) fn toggle_quick_correct_sound() {
+    QUICK_CORRECT_SOUND.set(!QUICK_CORRECT_SOUND.get());
+}
+
+/// The 빠른 교정 list: the user's saved one, or Jueony's starting list.
+pub(crate) fn load_corrections() -> Vec<Phrase> {
+    match named_file("quick_correct.tsv").and_then(|path| std::fs::read_to_string(path).ok()) {
+        Some(source) => parse(&source),
+        None => DEFAULT_CORRECTIONS.iter().map(|(short, text)| Phrase { short: (*short).to_owned(), text: (*text).to_owned() }).collect(),
+    }
+}
+
+pub(crate) fn save_corrections(corrections: &[Phrase]) -> bool {
+    named_file("quick_correct.tsv").is_some_and(|path| std::fs::write(path, format(corrections)).is_ok())
+}
+
+/// The correction for the word just typed before a space: (replacement, word length in bytes).
+pub(crate) fn correction<'a>(corrections: &'a [Phrase], before_space: &str) -> Option<(&'a str, usize)> {
+    let word_start = before_space.char_indices().rev().find(|(_, ch)| ch.is_whitespace()).map_or(0, |(at, ch)| at + ch.len_utf8());
+    let word = &before_space[word_start..];
+    corrections.iter().find(|entry| entry.short == word).map(|entry| (entry.text.as_str(), word.len()))
 }
 
 /// Reads the list from its text form: one `short<TAB>text` per line, tabs and line breaks in
@@ -62,7 +117,16 @@ pub(crate) fn expansion<'a>(phrases: &'a [Phrase], before_caret: &str) -> Option
 
 #[cfg(test)]
 mod tests {
-    use super::{Phrase, expansion, format, parse, upsert};
+    use super::{Phrase, correction, expansion, format, parse, upsert};
+
+    #[test]
+    fn quick_correct_replaces_a_whole_typed_word() {
+        let list = vec![Phrase { short: "(c)".into(), text: "©".into() }, Phrase { short: "teh".into(), text: "the".into() }];
+        assert_eq!(correction(&list, "see teh"), Some(("the", 3)));
+        assert_eq!(correction(&list, "(c)"), Some(("©", 3)));
+        assert_eq!(correction(&list, "seteh"), None);
+        assert_eq!(correction(&list, "tea"), None);
+    }
 
     #[test]
     fn phrases_round_trip_and_expand_whole_words() {

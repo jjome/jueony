@@ -72,6 +72,40 @@ impl WindowState {
         }
     }
 
+    /// 빠른 교정: after a typed space, a word in the correction list becomes its 맞는 말.
+    pub(super) fn apply_quick_correct(&self, hwnd: HWND) {
+        if !crate::phrases::quick_correct_enabled() {
+            return;
+        }
+        let Some((caret, before)) = self.preview.borrow().text_before_caret() else { return };
+        let Some(word_end) = before.strip_suffix(' ').map(str::len) else { return };
+        let corrections = crate::phrases::load_corrections();
+        let Some((fix, length)) = crate::phrases::correction(&corrections, &before[..word_end]) else { return };
+        let range = jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: word_end - length..word_end };
+        let fix = fix.to_owned();
+        let result = self.preview.borrow_mut().replace_before_caret(range, &fix);
+        if result.is_ok() {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            invalidate(hwnd);
+            if crate::phrases::quick_correct_sound() {
+                #[link(name = "user32")]
+                unsafe extern "system" { fn MessageBeep(kind: u32) -> i32; }
+                let _ = unsafe { MessageBeep(0) };
+            }
+        }
+    }
+
+    /// Hangul's 빠른 교정 내용 (Shift+F8).
+    pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        self.file_prompt.set(true);
+        crate::phrases_dialog::edit_corrections(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+    }
+
     /// Puts `text` over the selection or at the caret.
     fn put_body_text(&self, hwnd: HWND, text: &str) {
         let target = self.preview.borrow().selected_body_range().map(|(range, _)| range)

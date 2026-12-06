@@ -21,11 +21,17 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let mut typed = false;
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             if preview.committed_unit(input.0 as u16) {
                 self.sync_active_tsf(&mut preview);
                 invalidate(hwnd);
+                typed = true;
             }
+        }
+        // 빠른 교정 runs once a word is ended by a space.
+        if typed && input.0 == 0x20 {
+            self.apply_quick_correct(hwnd);
         }
     }
 
@@ -73,6 +79,13 @@ impl WindowState {
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
             && self.focus_chat_splitter(hwnd)
         {
+            return true;
+        }
+        // Shift+F8 opens 빠른 교정 내용, as in Hangul.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F8.0 && !control && shift {
+            if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                self.open_quick_corrections(hwnd);
+            }
             return true;
         }
         // F9 opens 한자로 바꾸기 for the syllable before the caret, as in Hangul.

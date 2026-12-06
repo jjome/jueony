@@ -87,6 +87,18 @@ impl Preview {
         (!bytes.is_empty()).then(|| (TextRange { paragraph: self.caret.paragraph, bytes }, text))
     }
 
+    /// Writes `replacement` over `range`, which ends before the caret in its paragraph, and keeps
+    /// the caret where it was relative to the text after the range (빠른 교정).
+    pub(crate) fn replace_before_caret(&mut self, range: TextRange, replacement: &str) -> Result<(), DocumentError> {
+        let version = self.text_snapshot()?.version;
+        let byte = self.caret.byte.checked_sub(range.bytes.len()).ok_or(DocumentError::InvalidRange)? + replacement.len();
+        let caret = TextPosition { paragraph: range.paragraph, byte };
+        let updated = self.editor.replace_text(ReplaceText { version, range, replacement })?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
     /// Writes `replacement` over `range` and leaves the caret after it.
     pub(crate) fn replace_body_range(&mut self, range: TextRange, replacement: &str) -> Result<(), DocumentError> {
         let version = self.text_snapshot()?.version;

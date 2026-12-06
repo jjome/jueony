@@ -616,9 +616,27 @@ fn fill_owner(window: HWND) {
     if unsafe { GetWindowRect(owner, &mut frame) }.is_err() {
         return;
     }
-    let _ = unsafe {
-        SetWindowPos(window, None, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, SWP_NOZORDER)
-    };
+    // Sit inside the editor as Hangul's preview mode does: no caption or border of its own,
+    // below the editor's title row, over its ribbon and page.
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, SWP_FRAMECHANGED, SetWindowLongW, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_DLGFRAME, WS_BORDER};
+        let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
+        let plain = style & !(WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0 | WS_DLGFRAME.0 | WS_BORDER.0);
+        unsafe { SetWindowLongW(window, GWL_STYLE, plain as i32) };
+        let ex = unsafe { GetWindowLongW(window, windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) } as u32;
+        // WS_EX_DLGMODALFRAME draws the dialog's own frame; drop it too.
+        unsafe { SetWindowLongW(window, windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE, (ex & !0x0001) as i32) };
+        let mut area = RECT::default();
+        let _ = unsafe { GetClientRect(owner, &mut area) };
+        let mut origin = windows::Win32::Foundation::POINT { x: area.left, y: area.top };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(owner, &mut origin) };
+        let title = (crate::hangul_chrome::TITLE_ROW * window_dpi(owner) as f32 / 96.0).round() as i32;
+        frame = RECT { left: origin.x, top: origin.y + title, right: origin.x + area.right, bottom: origin.y + area.bottom };
+        let _ = unsafe {
+            SetWindowPos(window, None, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                SWP_NOZORDER | SWP_FRAMECHANGED)
+        };
+    }
     let mut client = RECT::default();
     let _ = unsafe { GetClientRect(window, &mut client) };
     let dpi = window_dpi(window) as i32;

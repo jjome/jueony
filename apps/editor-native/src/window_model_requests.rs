@@ -5,15 +5,32 @@ use super::*;
 mod command_labels;
 
 thread_local! {
-    /// 번역: the target language for the next selection rewrite request.
+    /// 번역 and 맞춤법: what the next selection rewrite request should do to the text,
+    /// phrased to follow "아래 본문을".
     static TRANSLATION: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 impl WindowState {
-    /// Hangul's 번역: asks the connected AI model to translate the selection into `language`,
+    /// Hangul's 번역: asks the connected AI model to translate the selection,
     /// shown for review like any other rewrite.
     pub(super) fn translate_selection(&self, hwnd: HWND, language: &'static str) {
-        TRANSLATION.set(Some(language));
+        let task = match language {
+            "영어" => "영어로 정확하고 자연스럽게 번역해",
+            "일본어" => "일본어로 정확하고 자연스럽게 번역해",
+            "중국어" => "중국어로 정확하고 자연스럽게 번역해",
+            _ => "한국어로 정확하고 자연스럽게 번역해",
+        };
+        self.rewrite_selection_with(hwnd, task);
+    }
+
+    /// Hangul's 맞춤법: the AI model corrects only spelling and spacing of the selection,
+    /// and the corrected paragraph is reviewed before it replaces the text.
+    pub(super) fn check_selection_spelling(&self, hwnd: HWND) {
+        self.rewrite_selection_with(hwnd, "뜻과 문체는 그대로 두고 맞춤법, 띄어쓰기, 문장 부호만 바로잡아");
+    }
+
+    fn rewrite_selection_with(&self, hwnd: HWND, task: &'static str) {
+        TRANSLATION.set(Some(task));
         self.run_model_command(hwnd, ModelCommand::Rewrite, None);
         TRANSLATION.set(None);
     }
@@ -797,11 +814,11 @@ impl WindowState {
             Some(edit) => {
                 let translation = TRANSLATION.take();
                 let translated;
-                let instruction = if let Some(language) = translation.filter(|_| !citation_rewrite) {
+                let instruction = if let Some(task) = translation.filter(|_| !citation_rewrite) {
                     translated = if provider != ProviderId::HyperClovaChatCompletions {
-                        format!("아래 본문을 {language}로 정확하고 자연스럽게 번역해 replace_body_text 도구의 슬롯 0에 교체 문단으로 제안해 주세요.")
+                        format!("아래 본문을 {task} replace_body_text 도구의 슬롯 0에 교체 문단으로 제안해 주세요.")
                     } else {
-                        format!("아래 본문을 {language}로 정확하고 자연스럽게 번역한 한 문단만 제안해 주세요. replace_body_text 도구가 제공되면 슬롯 0에 제안하고, 도구가 없으면 일반 텍스트로 답해 주세요.")
+                        format!("아래 본문을 {task} 한 문단만 제안해 주세요. replace_body_text 도구가 제공되면 슬롯 0에 제안하고, 도구가 없으면 일반 텍스트로 답해 주세요.")
                     };
                     translated.as_str()
                 } else if citation_rewrite {

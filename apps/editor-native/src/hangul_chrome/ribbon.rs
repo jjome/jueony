@@ -366,7 +366,7 @@ const TOOLS: &[Item] = &[
     Item::Sep,
     la(Icon::Macro, "스크립트\n매크로", Menu(MACRO)),
     Item::Sep,
-    la(Icon::Spelling, "맞춤법", Missing),
+    la(Icon::Spelling, "맞춤법", Split(M::SpellingCheck, &[M::SpellingCheck])),
     la(Icon::QuickCorrect, "빠른\n교정", Missing),
     l(Icon::Dictionary, "낱말\n사전", Missing),
     Item::Sep,

@@ -280,6 +280,7 @@ impl WindowState {
             MenuCommand::TranslateKorean => self.translate_selection(hwnd, "한국어"),
             MenuCommand::TranslateJapanese => self.translate_selection(hwnd, "일본어"),
             MenuCommand::TranslateChinese => self.translate_selection(hwnd, "중국어"),
+            MenuCommand::SpellingCheck => self.check_selection_spelling(hwnd),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),

@@ -559,6 +559,7 @@ impl WindowState {
             Action::LineSpacingList => self.chrome_line_spacing_list(owner, hwnd, anchor),
             Action::ColorList => self.chrome_color_list(owner, hwnd, anchor),
             Action::HighlightList => self.chrome_highlight_list(owner, hwnd, anchor),
+            Action::DocumentColourList => self.chrome_document_colour_list(owner, hwnd, anchor),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
@@ -973,6 +974,24 @@ impl WindowState {
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Hangul's 문서 보기 색: how the page is shown, with the current choice checked. The last
+    /// item picks the 사용자 색 paper from the palette.
+    fn chrome_document_colour_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        let mut items: Vec<String> = hangul_chrome::VIEW_COLOURS.iter().map(|name| (*name).to_owned()).collect();
+        items.push("사용자 색 설정...".to_owned());
+        let Some(index) = self.chrome_choice(source, anchor, &items, Some(hangul_chrome::view_colour())) else { return };
+        if index == hangul_chrome::VIEW_COLOURS.len() {
+            let mut point = anchor;
+            let _ = unsafe { ClientToScreen(source, &mut point) };
+            let Some(paper) = crate::color_palette::pick_colour(owner, point) else { return };
+            hangul_chrome::set_view_colour(hangul_chrome::VIEW_COLOURS.len() - 1, Some(paper));
+        } else {
+            hangul_chrome::set_view_colour(index, None);
+        }
+        invalidate(owner);
+        self.refresh_chrome();
     }
 
     /// Hangul's 형광펜: the same palette; white takes the shade away.

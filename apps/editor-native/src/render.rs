@@ -581,9 +581,21 @@ impl Surface {
                     // Fill whole device pixels so the paper edge meets the border without a blended column.
                     let snap = |value: f32| (value / dip_per_pixel).round() * dip_per_pixel;
                     let filled = D2D_RECT_F { left: snap(paper.left), top: snap(paper.top), right: snap(paper.right), bottom: snap(paper.bottom) };
+                    // 문서 보기 색 can show the paper dark or in a chosen colour.
+                    let [pr, pg, pb] = crate::hangul_chrome::view_paper();
+                    self.paper.SetColor(&rgb(pr, pg, pb));
                     self.target.FillRectangle(&filled, &self.paper);
+                    self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if let Some((bounds, [r, g, b])) = document_page.and_then(|document| document.solid_background) {
+                if let Some((bounds, colour)) = document_page.and_then(|document| document.solid_background) {
+                    // A page background follows 문서 보기 색 too: dark modes and 사용자 색 replace
+                    // a white one, and 회색조 shows it grey.
+                    let [r, g, b] = match crate::hangul_chrome::view_colour() {
+                        2 | 3 => crate::hangul_chrome::view_paper(),
+                        6 if colour == [255, 255, 255] => crate::hangul_chrome::view_paper(),
+                        1 => crate::hangul_chrome::view_ink(colour),
+                        _ => colour,
+                    };
                     self.paper.SetColor(&rgb(r, g, b));
                     self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
                     self.paper.SetColor(&rgb(255, 255, 255));
@@ -910,7 +922,7 @@ impl Surface {
                 }
                 // 형광펜 shades go under the selection and the text.
                 for run in document_page.into_iter().flat_map(|document| &document.text) {
-                    if let Some([red, green, blue]) = run.highlight {
+                    if let Some([red, green, blue]) = run.highlight.filter(|_| !matches!(crate::hangul_chrome::view_colour(), 2 | 3)).map(|shade| if crate::hangul_chrome::view_colour() == 1 { crate::hangul_chrome::view_ink(shade) } else { shade }) {
                         self.paper.SetColor(&rgb(red, green, blue));
                         self.target.FillRectangle(&document_rect(run.bounds, &page), &self.paper);
                     }
@@ -937,6 +949,7 @@ impl Surface {
                 let colors = document_page.into_iter()
                     .flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()).map(|run| run.color));
                 for (span, color) in spans.iter().zip(colors.chain(std::iter::repeat([0, 0, 0]))) {
+                    let color = crate::hangul_chrome::view_ink(color);
                     let brush = if color == [0, 0, 0] {
                         &self.text
                     } else {

@@ -48,6 +48,8 @@ pub(crate) enum Action {
     ColorList,
     /// 형광펜: shade the selection from the colour palette.
     HighlightList,
+    /// 보기 > 문서 보기 색.
+    DocumentColourList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -197,7 +199,7 @@ const VIEW_FIT: &[Small] = &[s(Icon::FitPage, "쪽 맞춤", Cmd(M::FitPage)), s(
 const VIEW: &[Item] = &[
     lp(Icon::PageOutline, "쪽\n윤곽", Missing),
     Item::Sep,
-    la(Icon::DocumentColor, "문서\n보기 색", Missing),
+    la(Icon::DocumentColor, "문서\n보기 색", Act::Do(Action::DocumentColourList)),
     Item::Sep,
     Item::Stack(VIEW_MARKS),
     Item::Stack(VIEW_OBJECTS),

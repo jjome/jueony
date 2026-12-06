@@ -83,6 +83,51 @@ pub(crate) fn toggle_view_flag(label: &str) {
     }
 }
 
+/// 보기 > 문서 보기 색, in Hangul's menu order. These change only how the page is shown.
+pub(crate) const VIEW_COLOURS: [&str; 7] = ["컬러", "회색조", "고대비", "어둡게", "밝게", "기본 테마", "사용자 색"];
+
+thread_local! {
+    /// The chosen 문서 보기 색 and the paper colour for 사용자 색.
+    static VIEW_COLOUR: std::cell::Cell<(usize, [u8; 3])> = const { std::cell::Cell::new((0, [255, 255, 255])) };
+}
+
+pub(crate) fn view_colour() -> usize {
+    VIEW_COLOUR.get().0
+}
+
+/// Chooses a 문서 보기 색; `paper` sets the 사용자 색 paper.
+pub(crate) fn set_view_colour(mode: usize, paper: Option<[u8; 3]>) {
+    let (_, user) = VIEW_COLOUR.get();
+    VIEW_COLOUR.set((mode.min(VIEW_COLOURS.len() - 1), paper.unwrap_or(user)));
+}
+
+/// The paper colour the page is drawn with under the current 문서 보기 색.
+pub(crate) fn view_paper() -> [u8; 3] {
+    match VIEW_COLOUR.get() {
+        (2, _) => [0, 0, 0],
+        (3, _) => [51, 51, 51],
+        (6, user) => user,
+        _ => [255, 255, 255],
+    }
+}
+
+/// A text or shade colour as shown under the current 문서 보기 색, as Hangul maps it: grey
+/// levels for 회색조, white on black for 고대비, light grey on dark for 어둡게 and softer ink
+/// for 밝게.
+pub(crate) fn view_ink([red, green, blue]: [u8; 3]) -> [u8; 3] {
+    let grey = || {
+        let level = (0.299 * f32::from(red) + 0.587 * f32::from(green) + 0.114 * f32::from(blue)).round() as u8;
+        [level; 3]
+    };
+    match VIEW_COLOUR.get().0 {
+        1 => grey(),
+        2 => [255, 255, 255],
+        3 => [204, 204, 204],
+        4 => [red, green, blue].map(|channel| (f32::from(channel) * 0.7 + 255.0 * 0.3).round() as u8),
+        _ => [red, green, blue],
+    }
+}
+
 /// Ruler sizes as shown: zero while 눈금자 is off.
 pub(crate) fn ruler_height() -> f32 {
     if view_flag("눈금자") { RULER } else { 0.0 }

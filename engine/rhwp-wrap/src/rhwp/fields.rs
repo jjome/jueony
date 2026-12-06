@@ -430,6 +430,44 @@ mod tests {
     }
 
     #[test]
+    fn typing_away_from_fields_keeps_them_in_both_formats() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.inner.core.insert_text_native(0, 0, 0, "이름: 끝메모 문단").unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let second = BodyParagraph { section: 0, paragraph: 1 };
+        let split = crate::TextPosition { paragraph: anchor, byte: "이름: 끝".len() };
+        document.apply(crate::DocumentEdit::SplitParagraph { at: split }).unwrap();
+        let field_at = crate::TextPosition { paragraph: anchor, byte: "이름: ".len() };
+        document.apply(crate::DocumentEdit::InsertInputField { at: field_at, guide: "입력" }).unwrap();
+        let memo_at = crate::TextPosition { paragraph: second, byte: "메모".len() };
+        document.apply(crate::DocumentEdit::InsertMemo { at: memo_at, text: "확인", author: "사용자" }).unwrap();
+        // Typing in the memo's paragraph, away from the memo, is accepted too.
+        let memo_text = document.paragraph_text(second).unwrap().to_owned();
+        let tail = crate::TextRange { paragraph: second, bytes: memo_text.len()..memo_text.len() };
+        let result = document.apply(crate::DocumentEdit::ReplaceText { range: tail, replacement: "입니다" });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(document.paragraph_text(second).unwrap(), "메모 문단입니다");
+        let text = document.paragraph_text(anchor).unwrap().to_owned();
+        assert_eq!(text, "이름: 끝");
+        // Typing at the end, well away from both, is accepted.
+        let end = crate::TextRange { paragraph: anchor, bytes: text.len()..text.len() };
+        document.apply(crate::DocumentEdit::ReplaceText { range: end, replacement: "입니다" }).unwrap();
+        assert_eq!(document.paragraph_text(anchor).unwrap(), "이름: 끝입니다");
+        // Touching the field's place is still refused.
+        let at_field = crate::TextRange { paragraph: anchor, bytes: field_at.byte..field_at.byte };
+        assert!(document.apply(crate::DocumentEdit::ReplaceText { range: at_field, replacement: "x" }).is_err());
+        let field = document.body_fields().unwrap().pop().unwrap();
+        assert_eq!(field.range.bytes, field_at.byte..field_at.byte);
+        assert_eq!(document.body_memos().unwrap().pop().unwrap().position, memo_at);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "이름: 끝입니다", "{format:?}");
+            assert_eq!(reopened.body_fields().unwrap().len(), 1, "{format:?}");
+            assert_eq!(reopened.body_memos().unwrap().len(), 1, "{format:?}");
+        }
+    }
+
+    #[test]
     fn inserted_memo_is_listed_with_its_text_and_author() {
         let mut document = new_document(NewDocument::default()).unwrap();
         document.inner.core.insert_text_native(0, 0, 0, "검토할 문장").unwrap();

@@ -548,7 +548,7 @@ impl EngineDocument {
         &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let original = editable_paragraph(&self.core, target)?.text.as_str();
+        let original = typable_paragraph(&self.core, target, &range.bytes)?.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
 
         let insertion_end = Some(TextPosition {
@@ -1878,6 +1878,30 @@ impl BodyReplacementPlan {
 fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
     supports_body_text_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
+}
+
+/// Typing also works in a paragraph holding fields (누름틀, 메모, 교정 부호) when the edit stays
+/// clear of every field: the core's own text edits move the field marks with the text. An
+/// edit that touches a field's span or its ends is still refused, as are other controls.
+fn typable_paragraph<'a>(
+    core: &'a DocumentCore, target: BodyParagraph, bytes: &Range<usize>,
+) -> Result<&'a Paragraph, EditDocumentError> {
+    let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+    if supports_body_text_edit(paragraph) {
+        return Ok(paragraph);
+    }
+    let only_fields = paragraph.controls.iter().all(|control| {
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_))
+    });
+    let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
+    let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
+        return Err(EditDocumentError::InvalidRange);
+    };
+    // Keep one character of distance from each field so the core never has to decide
+    // whether new text belongs inside or outside it.
+    let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx);
+    (only_fields && clear && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
+        .ok_or(EditDocumentError::UnsupportedContent)
 }
 
 fn structurally_editable_paragraph(

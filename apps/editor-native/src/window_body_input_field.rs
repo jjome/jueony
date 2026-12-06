@@ -10,7 +10,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, "누름틀을 넣었습니다. 이 문단의 글자는 이제 누름틀 편집으로만 고칠 수 있습니다.");
+                self.set_notice(hwnd, "누름틀을 넣었습니다. 누름틀 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
                 self.refresh_file_view(hwnd);
                 // The caret sits in the new field, so its value can be typed straight away.
                 self.edit_body_input_field(hwnd);
@@ -40,7 +40,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, "메모를 넣었습니다. 이 문단에는 이제 글자를 직접 입력할 수 없습니다. 메모를 지우면 다시 입력할 수 있습니다.");
+                self.set_notice(hwnd, "메모를 넣었습니다. 메모 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 메모를 넣을 수 없습니다."),

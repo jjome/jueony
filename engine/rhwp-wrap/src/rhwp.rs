@@ -2,6 +2,7 @@ mod memos;
 mod fields;
 mod form_objects;
 mod hyperlinks;
+mod new_number;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -294,6 +295,7 @@ impl EngineDocument {
             DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
             DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
             DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
+            DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
@@ -352,6 +354,21 @@ impl EngineDocument {
 
     pub(super) fn body_text_color_at(&self, at: TextPosition) -> Result<[u8; 4], CharacterFormatQueryError> {
         Ok(self.body_character_shape_at(at)?.text_color.to_le_bytes())
+    }
+
+    /// 형광펜: the shade behind the text. White means none, as in Hangul.
+    pub(super) fn set_body_shade_color(&mut self, range: TextRange, rgb: [u8; 3])
+        -> Result<AppliedEdit, EditDocumentError>
+    {
+        let [red, green, blue] = rgb;
+        let expected = u32::from_le_bytes([red, green, blue, 0]);
+        let properties = serde_json::json!({ "shadeColor": format!("#{red:02X}{green:02X}{blue:02X}") }).to_string();
+        let mods = ::rhwp::model::style::CharShapeMods { shade_color: Some(expected), ..Default::default() };
+        self.apply_body_format(range, Some(&properties), Some(mods), |shape| Ok(shape.shade_color & 0x00FF_FFFF == expected))
+    }
+
+    pub(super) fn body_shade_color_at(&self, at: TextPosition) -> Result<[u8; 4], CharacterFormatQueryError> {
+        Ok(self.body_character_shape_at(at)?.shade_color.to_le_bytes())
     }
 
     pub(super) fn body_script_at(&self, at: TextPosition) -> Result<crate::BodyScript, CharacterFormatQueryError> {
@@ -630,7 +647,7 @@ impl EngineDocument {
             other => other?,
         };
         let inline_marks = |paragraph: &Paragraph| {
-            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_))).count()
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_))).count()
         };
         let original_marks = (inline_marks(original), original.field_ranges.len());
         let (prefix, suffix) = original
@@ -699,7 +716,7 @@ impl EngineDocument {
             ..first
         };
         let following = marked_paragraph(&self.core, next)?;
-        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_)))
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -1920,7 +1937,7 @@ fn typable_paragraph<'a>(
         return Ok(paragraph);
     }
     let only_fields = paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -1948,7 +1965,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(char::is_control);
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
@@ -1957,7 +1974,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 }
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
-    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_))).count(), paragraph.field_ranges.len())
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_))).count(), paragraph.field_ranges.len())
 }
 
 fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
@@ -2213,6 +2230,8 @@ fn collect_preview(
                         other => other,
                     },
                     color: page_background::rgb(run.style.color),
+                    // 형광펜: white or an unset shade is no highlight.
+                    highlight: (run.style.shade_color >> 24 == 0 && run.style.shade_color & 0x00FF_FFFF != 0x00FF_FFFF).then(|| page_background::rgb(run.style.shade_color)),
                 });
             }
         }

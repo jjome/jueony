@@ -905,6 +905,12 @@ pub enum DocumentEdit<'a> {
         range: TextRange,
         uri: &'a str,
     },
+    /// 새 번호로 시작 at a body caret. `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
+    InsertNewNumber {
+        at: TextPosition,
+        kind: u8,
+        start: u16,
+    },
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
@@ -1257,6 +1263,8 @@ pub struct PageTextRun {
     pub underline: BodyUnderline,
     /// The run's text colour as [red, green, blue].
     pub color: [u8; 3],
+    /// The 형광펜 shade behind the run, if any.
+    pub highlight: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2182,6 +2190,11 @@ impl Document {
     /// Positions of empty body 누름틀 with their prompt (guide) text.
     pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
         self.inner.empty_field_guides()
+    }
+
+    /// Each 새 번호 in a body paragraph: kind (0 쪽 … 5 수식 번호) and starting number.
+    pub fn new_numbers(&self, paragraph: BodyParagraph) -> Vec<(u8, u16)> {
+        self.inner.new_numbers(paragraph)
     }
 
     /// Web addresses linked in a body paragraph, with the byte range of their text.
@@ -4013,6 +4026,16 @@ impl Document {
 
     pub fn set_body_text_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_text_color(range, rgb)
+    }
+
+    /// The 형광펜 shade behind body text ([255, 255, 255] means none).
+    pub fn body_shade_color_at(&self, at: TextPosition) -> Result<[u8; 4], CharacterFormatQueryError> {
+        self.inner.body_shade_color_at(at)
+    }
+
+    /// Sets the 형광펜 shade behind body text; white removes it.
+    pub fn set_body_shade_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_shade_color(range, rgb)
     }
 
     pub fn body_script_at(&self, at: TextPosition) -> Result<BodyScript, CharacterFormatQueryError> {

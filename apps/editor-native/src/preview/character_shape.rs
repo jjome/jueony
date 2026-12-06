@@ -78,6 +78,21 @@ impl Preview {
         Ok(CharacterShapeTarget { version: self.version, range, shape, fonts })
     }
 
+    /// 형광펜: shades the target's text with `rgb`; white removes the shade.
+    pub(crate) fn apply_highlight(&mut self, target: &CharacterShapeTarget, rgb: [u8; 3]) {
+        if target.version != self.version {
+            return self.show_notice("문서가 바뀌어 형광펜을 칠하지 않았습니다.");
+        }
+        if target.range.bytes.is_empty() {
+            return self.show_notice("형광펜을 칠할 본문을 먼저 선택하세요.");
+        }
+        match self.editor.set_body_shade_color(self.version, target.range.clone(), rgb) {
+            Ok(version) if version != self.version => self.refresh_formatted_body(version),
+            Ok(_) => {}
+            Err(_) => self.show_notice("이 본문에는 형광펜을 칠할 수 없습니다."),
+        }
+    }
+
     /// Applies every property of `after` that differs from the target's shape.
     pub(crate) fn apply_character_shape(&mut self, target: &CharacterShapeTarget, after: &CharacterShape) {
         if target.version != self.version {

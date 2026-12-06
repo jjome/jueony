@@ -106,10 +106,10 @@ impl EngineDocument {
 pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
     use ::rhwp::model::control::FieldType;
     paragraph.controls.iter().any(|control| {
-        matches!(control, Control::Form(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink)
+        matches!(control, Control::Form(_) | Control::NewNumber(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink)
     })
         && paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_))
         })
 }
 
@@ -117,7 +117,7 @@ pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragrap
 /// but not inside, so typing beside a form never removes it.
 pub(super) fn edit_keeps_forms(paragraph: &::rhwp::model::paragraph::Paragraph, start: usize, end: usize) -> bool {
     paragraph.controls.iter().zip(paragraph.control_text_positions())
-        .all(|(control, position)| !matches!(control, Control::Form(_)) || start == end || position <= start || position >= end)
+        .all(|(control, position)| !matches!(control, Control::Form(_) | Control::NewNumber(_)) || start == end || position <= start || position >= end)
 }
 
 fn collect(node: &RenderNode, marks: &mut Vec<FormMark>) {

@@ -1171,6 +1171,13 @@ impl Host {
         self.editing.insert_form_object(doc, version, at, kind)
     }
 
+    pub(crate) fn insert_new_number(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, start: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_new_number(doc, version, at, kind, start)
+    }
+
     pub(crate) fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_hyperlink(doc, version, range, uri)
@@ -2683,6 +2690,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_body_text_color(doc, version, range, rgb)
+    }
+
+    pub(crate) fn body_shade_color_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u8; 4], DocumentError> {
+        self.editing.body_shade_color_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_shade_color(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        rgb: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_shade_color(doc, version, range, rgb)
     }
 
     pub(crate) fn body_script_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyScript, DocumentError> {

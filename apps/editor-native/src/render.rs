@@ -908,6 +908,14 @@ impl Surface {
                         }
                     }
                 }
+                // 형광펜 shades go under the selection and the text.
+                for run in document_page.into_iter().flat_map(|document| &document.text) {
+                    if let Some([red, green, blue]) = run.highlight {
+                        self.paper.SetColor(&rgb(red, green, blue));
+                        self.target.FillRectangle(&document_rect(run.bounds, &page), &self.paper);
+                    }
+                }
+                self.paper.SetColor(&rgb(255, 255, 255));
                 if let Some((selected, _)) = selected {
                     self.target.FillRectangle(&selected, &self.selection);
                 }
@@ -1402,7 +1410,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
-            color: [0, 0, 0],
+            color: [0, 0, 0], highlight: None,
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),

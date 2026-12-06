@@ -46,6 +46,8 @@ pub(crate) enum Action {
     SizeList,
     LineSpacingList,
     ColorList,
+    /// 형광펜: shade the selection from the colour palette.
+    HighlightList,
     ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
@@ -296,7 +298,7 @@ const PAGE: &[Item] = &[
     la(Icon::Footer, "꼬리말", Split(M::CreateFooter, FOOTER)),
     l(Icon::PageBorder, "쪽 테두리/\n배경", Menu(BORDER)),
     l(Icon::PageNumber, "쪽 번호\n매기기", Cmd(M::PageNumberPlacement)),
-    l(Icon::NewNumber, "새 번호로\n시작", Missing),
+    l(Icon::NewNumber, "새 번호로\n시작", Cmd(M::InsertNewNumber)),
     l(Icon::HidePage, "현재 쪽만\n감추기", Cmd(M::HideBodyPage)),
     la(Icon::LineNumbers, "줄\n번호", Cmd(M::SectionLineNumbers)),
     Item::Sep,
@@ -771,7 +773,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                     (Icon::Underline, Action::Command(MenuCommand::Underline), true), (Icon::Strike, Action::ToggleStrike, true),
                     (Icon::Superscript, Action::Command(MenuCommand::BodySuperscript), false),
                     (Icon::Subscript, Action::Command(MenuCommand::BodySubscript), false),
-                    (Icon::Highlight, Action::Missing("형광펜"), true), (Icon::FontColor, Action::ColorList, true),
+                    (Icon::Highlight, Action::HighlightList, true), (Icon::FontColor, Action::ColorList, true),
                 ] {
                     let button = Rect::sized(bx, row2, if arrow { 30.0 } else { 22.0 }, 22.0);
                     let enabled = match action { Action::Command(command) => (state.available)(command), _ => true };

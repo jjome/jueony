@@ -1296,6 +1296,13 @@ impl Jueony {
         self.host.insert_form_object(version, at, kind)
     }
 
+    /// 새 번호로 시작 at a body caret; `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
+    pub fn insert_new_number(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, start: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_new_number(version, at, kind, start)
+    }
+
     /// Links a run of body text in one paragraph to an http or https address.
     pub fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_hyperlink(version, range, uri)
@@ -2968,6 +2975,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         -> Result<DocumentVersion, DocumentError>
     {
         self.host.set_body_text_color(version, range, rgb)
+    }
+
+    pub fn body_shade_color_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u8; 4], DocumentError> {
+        self.host.body_shade_color_at(version, at)
+    }
+
+    pub fn set_body_shade_color(&mut self, version: DocumentVersion, range: TextRange, rgb: [u8; 3])
+        -> Result<DocumentVersion, DocumentError>
+    {
+        self.host.set_body_shade_color(version, range, rgb)
     }
 
     /// Reads the effective base font size in hundredths of a point.

@@ -110,7 +110,7 @@ pub(crate) fn page(
             font_size: run.font_size,
             font_weight: super::app_weight(run.font_weight),
             font_slant: super::app_slant(run.font_slant),
-            underline: super::app_underline(run.underline), color: run.color,
+            underline: super::app_underline(run.underline), color: run.color, highlight: run.highlight,
         }).collect(),
     }))
 }

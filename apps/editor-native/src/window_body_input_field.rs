@@ -37,6 +37,28 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 새 번호로 시작: asks which numbering restarts and from which number.
+    pub(super) fn insert_body_new_number(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let choice = crate::new_number_dialog::choose_new_number(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((kind, start)) = choice else { return };
+        let name = ["쪽 번호", "각주 번호", "미주 번호", "그림 번호", "표 번호", "수식 번호"][usize::from(kind.min(5))];
+        let result = self.preview.borrow_mut().insert_new_number(kind, start);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("{name}를 {start}부터 새로 시작합니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 새 번호를 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
     /// Hangul's 하이퍼링크: asks what to show and where it leads, then links it at the caret.
     pub(super) fn insert_body_hyperlink(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

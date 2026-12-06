@@ -80,4 +80,22 @@ mod tests {
             assert_eq!(reopened.body_hyperlinks(paragraph), vec![(moved.clone(), "https://example.com/a".to_owned())], "{format:?}");
         }
     }
+
+    #[test]
+    fn highlight_shades_runs_and_white_removes_it() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        let middle = TextRange { paragraph, bytes: "가".len().."가나".len() };
+        document.set_body_shade_color(middle.clone(), [255, 255, 0]).unwrap();
+        let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+        assert_eq!(page.text.iter().filter(|run| run.highlight == Some([255, 255, 0])).map(|run| run.text.as_str()).collect::<String>(), "나");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_shade_color_at(TextPosition { paragraph, byte: "가".len() }).unwrap()[..3], [255, 255, 0], "{format:?}");
+        }
+        document.set_body_shade_color(middle, [255, 255, 255]).unwrap();
+        let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+        assert!(page.text.iter().all(|run| run.highlight.is_none()));
+    }
 }

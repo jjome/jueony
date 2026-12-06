@@ -897,6 +897,8 @@ pub struct PageTextRun {
     pub underline: BodyUnderline,
     /// The run's text colour as [red, green, blue].
     pub color: [u8; 3],
+    /// The 형광펜 shade behind the run, if any.
+    pub highlight: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -775,6 +775,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 새 번호로 시작 at a body caret; `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
+    fn insert_new_number(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _start: u16) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn convert_tabular_text(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _delimiter: crate::TableDelimiter,
     ) -> Result<(), DocumentError> {
@@ -1552,6 +1557,14 @@ pub(crate) trait DocumentEngine {
     }
 
     fn set_body_text_color(&self, _: &mut Self::Document, _: TextRange, _: [u8; 3]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_shade_color_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u8; 4], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_shade_color(&self, _: &mut Self::Document, _: TextRange, _: [u8; 3]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

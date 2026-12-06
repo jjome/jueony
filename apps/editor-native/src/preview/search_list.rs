@@ -92,6 +92,15 @@ impl Preview {
         Ok(())
     }
 
+    /// 새 번호로 시작: restarts `kind` numbering at `start` from the body caret.
+    pub(crate) fn insert_new_number(&mut self, kind: u8, start: u16) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.insert_new_number(version, at, kind, start)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        Ok(())
+    }
+
     /// Form objects on the shown page: [x, y, width, height] in page DIPs, kind, label, checked.
     pub(crate) fn form_marks(&self) -> Vec<([f32; 4], u8, String, bool)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };

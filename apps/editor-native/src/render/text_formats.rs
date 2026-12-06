@@ -349,7 +349,7 @@ mod tests {
                 font_weight: weight,
                 font_slant: slant,
                 underline: BodyUnderline::Off,
-                color: [0, 0, 0],
+                color: [0, 0, 0], highlight: None,
             }
         }).collect();
         DocumentPage {

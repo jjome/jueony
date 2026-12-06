@@ -558,6 +558,7 @@ impl WindowState {
             Action::SizeList => self.chrome_size_list(owner, hwnd, anchor),
             Action::LineSpacingList => self.chrome_line_spacing_list(owner, hwnd, anchor),
             Action::ColorList => self.chrome_color_list(owner, hwnd, anchor),
+            Action::HighlightList => self.chrome_highlight_list(owner, hwnd, anchor),
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
@@ -972,6 +973,19 @@ impl WindowState {
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
         self.chrome_change_shape(owner, |shape, _| shape.color = colour);
+    }
+
+    /// Hangul's 형광펜: the same palette; white takes the shade away.
+    fn chrome_highlight_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
+        let target = match self.preview.try_borrow().map(|preview| preview.character_shape_target()) {
+            Ok(Ok(target)) => target,
+            _ => return self.set_notice(owner, "형광펜을 칠할 본문을 선택하세요."),
+        };
+        self.run_edit_key(owner, |preview| preview.apply_highlight(&target, colour));
+        self.refresh_chrome();
     }
 
     /// Shows an icon beside a menu item, rendering and caching it on first use.

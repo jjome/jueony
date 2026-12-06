@@ -2603,6 +2603,12 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_new_number(&self, document: &mut Document, at: TextPosition, kind: u8, start: u16) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::InsertNewNumber { at: engine_position(at), kind, start })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
     fn insert_hyperlink(&self, document: &mut Document, range: TextRange, uri: &str) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
         document.apply(DocumentEdit::InsertHyperlink { range, uri })
@@ -3342,6 +3348,15 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_text_color(range, rgb).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_shade_color_at(&self, document: &Document, at: TextPosition) -> Result<[u8; 4], DocumentError> {
+        document.body_shade_color_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_shade_color(&self, document: &mut Document, range: TextRange, rgb: [u8; 3]) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_shade_color(range, rgb).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn body_script_at(&self, document: &Document, at: TextPosition) -> Result<crate::BodyScript, DocumentError> {
         document.body_script_at(engine_position(at)).map(|script| match script {
             rhwp_wrap::BodyScript::Normal => crate::BodyScript::Normal,
@@ -3462,7 +3477,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 font_weight: app_weight(run.font_weight),
                 font_slant: app_slant(run.font_slant),
                 underline: app_underline(run.underline),
-                color: run.color,
+                color: run.color, highlight: run.highlight,
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),

@@ -1,0 +1,83 @@
+//! 새 번호로 시작: restarts page, note, picture, table or equation numbering at the caret.
+
+use ::rhwp::model::control::{AutoNumberType, Control};
+
+use super::{typable_paragraph, EngineDocument};
+use crate::{AppliedEdit, EditDocumentError, TextPosition};
+
+/// The kinds in Hangul's dialog order: 쪽, 각주, 미주, 그림, 표, 수식 번호.
+fn number_type(kind: u8) -> Option<AutoNumberType> {
+    Some(match kind {
+        0 => AutoNumberType::Page,
+        1 => AutoNumberType::Footnote,
+        2 => AutoNumberType::Endnote,
+        3 => AutoNumberType::Picture,
+        4 => AutoNumberType::Table,
+        5 => AutoNumberType::Equation,
+        _ => return None,
+    })
+}
+
+impl EngineDocument {
+    pub(super) fn insert_new_number(&mut self, at: TextPosition, kind: u8, start: u16) -> Result<AppliedEdit, EditDocumentError> {
+        let number_type = number_type(kind).ok_or(EditDocumentError::InvalidRange)?;
+        if start == 0 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = at.paragraph;
+        let scalar = typable_paragraph(&self.core, target, &(at.byte..at.byte))?
+            .text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let before = self.new_numbers(target).len();
+        self.atomic_edit(|core| {
+            let response = core.insert_new_number_native(target.section, target.paragraph, scalar, start)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let index: usize = response.split("\"controlIdx\":").nth(1)
+                .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse().ok())
+                .ok_or(EditDocumentError::EditFailed)?;
+            let paragraph = core.document_mut().sections.get_mut(target.section)
+                .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                .ok_or(EditDocumentError::EditFailed)?;
+            match paragraph.controls.get_mut(index) {
+                Some(Control::NewNumber(number)) if number.number == start => number.number_type = number_type,
+                _ => return Err(EditDocumentError::EditFailed),
+            }
+            Ok(())
+        })?;
+        if self.new_numbers(target).len() != before + 1 {
+            return Err(EditDocumentError::EditFailed);
+        }
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+
+    /// Each 새 번호 in a body paragraph: its kind (dialog order) and starting number.
+    pub(crate) fn new_numbers(&self, target: crate::BodyParagraph) -> Vec<(u8, u16)> {
+        let Some(paragraph) = super::body_paragraph(&self.core, target) else { return Vec::new() };
+        paragraph.controls.iter().filter_map(|control| match control {
+            Control::NewNumber(number) => (0..6).find(|&kind| number_type(kind) == Some(number.number_type)).map(|kind| (kind, number.number)),
+            _ => None,
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange};
+
+    #[test]
+    fn a_new_number_keeps_its_kind_and_start_and_the_line_stays_editable() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가나" }).unwrap();
+        assert!(document.apply(DocumentEdit::InsertNewNumber { at: TextPosition { paragraph, byte: 0 }, kind: 6, start: 1 }).is_err());
+        document.apply(DocumentEdit::InsertNewNumber { at: TextPosition { paragraph, byte: 0 }, kind: 4, start: 7 }).unwrap();
+        assert_eq!(document.new_numbers(paragraph), vec![(4, 7)]);
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: "가나".len().."가나".len() }, replacement: "다" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나다");
+        assert!(document.caret_rect(TextPosition { paragraph, byte: "가".len() }).is_ok());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.new_numbers(paragraph), vec![(4, 7)], "{format:?}");
+        }
+    }
+}

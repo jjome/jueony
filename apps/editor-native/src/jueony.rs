@@ -1290,6 +1290,14 @@ impl Jueony {
     }
 
     /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
+    /// 도형: a 가로 글상자 (0) or 직사각형 (1) in front of the text, anchored at `at`.
+    pub fn insert_shape(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
+        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_shape(version, at, kind, size, offset)
+    }
+
     pub fn insert_form_object(
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
     ) -> Result<DocumentVersion, DocumentError> {

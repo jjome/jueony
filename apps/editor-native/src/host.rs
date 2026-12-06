@@ -1164,6 +1164,14 @@ impl Host {
         self.editing.insert_input_field(doc, version, at, guide)
     }
 
+    pub(crate) fn insert_shape(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
+        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_shape(doc, version, at, kind, size, offset)
+    }
+
     pub(crate) fn insert_form_object(
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -549,6 +549,15 @@ pub(crate) enum MenuCommand {
     /// Hangul.s 라벨 menu.
     LabelDocument = 2455,
     LabelAddPage = 2456,
+    /// Hangul's 도형 gallery; only the shapes Jueony can draw are available.
+    ShapeTextBox = 2457,
+    ShapeVerticalTextBox = 2458,
+    ShapeRectangle = 2459,
+    ShapeEllipse = 2460,
+    ShapeLine = 2461,
+    ShapeArc = 2462,
+    ShapePolygon = 2463,
+    ShapeCurve = 2464,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -864,6 +873,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::WordDictionary, w!("낱말 사전(&D)...")),
         (MenuCommand::LabelDocument, w!("라벨 문서 만들기(&L)...")),
         (MenuCommand::LabelAddPage, w!("라벨 새 쪽 추가하기(&I)")),
+        (MenuCommand::ShapeTextBox, w!("가로 글상자")),
+        (MenuCommand::ShapeVerticalTextBox, w!("세로 글상자")),
+        (MenuCommand::ShapeRectangle, w!("직사각형")),
+        (MenuCommand::ShapeEllipse, w!("타원")),
+        (MenuCommand::ShapeLine, w!("직선")),
+        (MenuCommand::ShapeArc, w!("호")),
+        (MenuCommand::ShapePolygon, w!("다각형")),
+        (MenuCommand::ShapeCurve, w!("곡선")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1178,6 +1195,12 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
+    // Jueony inserts rectangles; an empty text box cannot take the caret yet and the other
+    // shapes are not drawn.
+    for command in [MenuCommand::ShapeTextBox, MenuCommand::ShapeVerticalTextBox, MenuCommand::ShapeEllipse, MenuCommand::ShapeLine,
+        MenuCommand::ShapeArc, MenuCommand::ShapePolygon, MenuCommand::ShapeCurve] {
+        command.set_available(menu, false);
+    }
     for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {
         command.set_available(menu, false);
     }

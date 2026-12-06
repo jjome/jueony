@@ -188,7 +188,7 @@ const EDIT: &[Item] = &[
     l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
     la(Icon::Columns, "단", Split(M::SectionColumnsDialog, COLUMNS)),
     Item::Sep,
-    la(Icon::Shape, "도형", Missing),
+    la(Icon::Shape, "도형", Menu(&[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve])),
     la(Icon::Picture, "그림", Split(M::InsertPng, PICTURE)),
     la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
     la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
@@ -715,6 +715,14 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                         let cell = Rect::sized(rect.left + 4.0 + col as f32 * 22.0, rect.top + 4.0 + row as f32 * 22.0, 20.0, 20.0);
                         if row == 0 && col < 4 {
                             mini_shape(canvas, col, cell);
+                            // 직사각형 is the shape Jueony inserts; an empty 가로 글상자 cannot take the caret yet.
+                            let action = match col {
+                                0 => Action::Missing("가로 글상자"),
+                                1 => Action::Command(M::ShapeRectangle),
+                                2 => Action::Missing("타원"),
+                                _ => Action::Missing("직선"),
+                            };
+                            push(hits, cell, action);
                         } else if row == 1 {
                             mini_curve(canvas, col, cell);
                         } else {
@@ -732,7 +740,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                         canvas.chevron(scroll.left + 8.0, y, MUTED);
                     }
                 }
-                push(hits, rect, Action::Missing("도형"));
+                push(hits, rect, Action::Dropdown(&[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]));
                 x = rect.right + 6.0;
             }
             Item::Styles => {

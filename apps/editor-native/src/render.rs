@@ -1008,6 +1008,16 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                // Text box frames, in each box's own line colour and width.
+                for item in document_page.into_iter().flat_map(|document| &document.text_boxes) {
+                    if let Some(([r, g, b], width)) = item.stroke {
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.DrawRectangle(
+                            &document_rect(item.bounds, &page), &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
+                        );
+                        self.paper.SetColor(&rgb(255, 255, 255));
+                    }
+                }
                 if let Some(item) = selected_text_box {
                     self.target.DrawRectangle(
                         &document_rect(item.bounds, &page), &self.focus, 1.0, None::<&ID2D1StrokeStyle>,

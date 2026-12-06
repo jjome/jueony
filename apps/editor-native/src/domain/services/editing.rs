@@ -1020,6 +1020,17 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn insert_shape(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8,
+        size: (crate::PageLength, crate::PageLength), offset: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_shape(document, at, kind, size, offset))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_form_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -2601,6 +2601,13 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_shape(&self, document: &mut Document, at: TextPosition, kind: u8, size: (PageLength, PageLength), offset: (PageLength, PageLength)) -> Result<(), DocumentError> {
+        let length = |value: PageLength| rhwp_wrap::PageLength(value.0);
+        document.apply(DocumentEdit::InsertShape { at: engine_position(at), kind, size: (length(size.0), length(size.1)), offset: (length(offset.0), length(offset.1)) })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
     fn insert_form_object(&self, document: &mut Document, at: TextPosition, kind: u8) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::InsertFormObject { at: engine_position(at), kind })
             .map(|_| ())
@@ -3577,6 +3584,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 restorable_second_paragraph: item.restorable_second_paragraph,
                 restorable_middle_paragraph: item.restorable_middle_paragraph,
                 restorable_plain_paragraph_count: item.restorable_plain_paragraph_count,
+                stroke: item.stroke,
                 captioned_story_paragraphs: item.captioned_story_paragraphs,
                 story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
                     first: runs.first,

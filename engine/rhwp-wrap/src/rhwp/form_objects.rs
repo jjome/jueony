@@ -179,3 +179,65 @@ mod tests {
         }
     }
 }
+
+impl EngineDocument {
+    /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) anchored at `at`; text wraps around a rectangle and passes under a text box.
+    pub(super) fn insert_shape(
+        &mut self, at: TextPosition, kind: u8, size: (crate::PageLength, crate::PageLength),
+        offset: (crate::PageLength, crate::PageLength),
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let shape_type = match kind {
+            0 => "textbox",
+            1 => "rectangle",
+            _ => return Err(EditDocumentError::InvalidRange),
+        };
+        if size.0.0 < 283 || size.1.0 < 283 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = at.paragraph;
+        // A shape is anchored, not typed, so any body paragraph takes one, even one that already
+        // holds shapes or pictures.
+        let start = super::body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?
+            .text
+            .get(..at.byte)
+            .ok_or(EditDocumentError::InvalidRange)?
+            .chars()
+            .count();
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            core.create_shape_control_native(
+                target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
+                // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
+                // text box sits in front of the text, as Hangul places a drawn one.
+                false, if kind == 1 { "Square" } else { "InFrontOfText" }, shape_type, false, false, &[],
+            ).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use crate::{BodyObjectKind, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn text_boxes_and_rectangles_are_inserted_and_saved() {
+        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape)] {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            let body = BodyParagraph { section: 0, paragraph: 0 };
+            seed.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" }).unwrap();
+            seed.apply(DocumentEdit::InsertShape {
+                at: TextPosition { paragraph: body, byte: 6 }, kind,
+                size: (PageLength(11339), PageLength(5669)), offset: (PageLength(8504), PageLength(8504)),
+            }).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+                let objects = reopened.body_objects(body).unwrap();
+                assert!(objects.iter().any(|object| object.kind == expected), "{kind} {format:?} {objects:?}");
+                assert_eq!(reopened.paragraph_text(body).unwrap(), "본문");
+            }
+        }
+    }
+}

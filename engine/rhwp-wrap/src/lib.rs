@@ -901,6 +901,14 @@ pub enum DocumentEdit<'a> {
         at: TextPosition,
         kind: u8,
     },
+    /// Insert a drawing object anchored at a body caret, in front of the text at `offset`
+    /// (x, y from the paper corner). `kind`: 0 가로 글상자, 1 직사각형.
+    InsertShape {
+        at: TextPosition,
+        kind: u8,
+        size: (PageLength, PageLength),
+        offset: (PageLength, PageLength),
+    },
     /// Link a run of body text to an http or https address (Hangul's 하이퍼링크).
     InsertHyperlink {
         range: TextRange,
@@ -1175,6 +1183,8 @@ pub struct PageTextBox {
     /// is a supported edit target; two to sixteen paragraphs.
     pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
+    /// The frame line (colour and width in DIPs), when the box has a visible one.
+    pub stroke: Option<([u8; 3], f64)>,
 }
 
 /// A contiguous range of page text runs covering the verified one-paragraph story.

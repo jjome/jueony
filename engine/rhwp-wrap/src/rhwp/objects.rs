@@ -957,6 +957,8 @@ pub(super) fn preview_text_box(
     {
         return None;
     }
+    let stroke = rectangle.style.stroke_color.filter(|color| color >> 24 == 0)
+        .map(|color| (super::page_background::rgb(color), rectangle.style.stroke_width));
     let anchor = BodyParagraph { section: rectangle.section_index?, paragraph: rectangle.para_index? };
     let control = rectangle.control_index?;
     let host = body_paragraph(core, anchor)?;
@@ -1015,7 +1017,7 @@ pub(super) fn preview_text_box(
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
         restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
-        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None,
+        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None, stroke,
     })
 }
 

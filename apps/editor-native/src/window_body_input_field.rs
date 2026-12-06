@@ -503,6 +503,22 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 도형 gallery: 가로 글상자 (0) or 직사각형 (1) at the caret.
+    pub(super) fn insert_body_shape(&self, hwnd: HWND, kind: u8) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let result = self.preview.borrow_mut().insert_shape(kind);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                invalidate(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 도형을 넣을 수 없습니다."),
+        }
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

@@ -1039,6 +1039,8 @@ pub struct PageTextBox {
     /// Two to sixteen paragraphs of a captioned direct text box story; see the engine flag.
     pub captioned_story_paragraphs: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
+    /// The frame line (colour and width in DIPs), when the box has a visible one.
+    pub stroke: Option<([u8; 3], f64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

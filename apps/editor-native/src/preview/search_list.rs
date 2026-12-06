@@ -10,6 +10,12 @@ pub(crate) struct SearchHit {
     pub(crate) context: String,
 }
 
+thread_local! {
+    /// The document and (x, bottom) in 1/7200 inch of the last shape inserted, so the next one
+    /// can go below it when the caret cannot be measured.
+    static LAST_SHAPE: std::cell::Cell<Option<(jueony_editor_native::DocumentId, (u32, u32))>> = const { std::cell::Cell::new(None) };
+}
+
 impl Preview {
     /// All body matches, or None when the body cannot be searched. The flag says the engine
     /// stopped at its result limit.
@@ -466,6 +472,33 @@ impl Preview {
         Ok(())
     }
 
+    /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the
+    /// body caret. Hangul draws it by dragging; a click there gives its default size.
+    pub(crate) fn insert_shape(&mut self, kind: u8) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let size = if kind == 0 { (PageLength(17008), PageLength(5669)) } else { (PageLength(11339), PageLength(8504)) };
+        // Page DIPs (1/96 inch) to 1/7200 inch.
+        let unit = |dips: f64| PageLength((dips.max(0.0) * 75.0).round() as u32);
+        let offset = match self.editor.caret_rect(version, at) {
+            // A rectangle starts just below the caret line so it does not cover the text there.
+            Ok(caret) => (unit(caret.x), unit(if kind == 1 { caret.y + caret.height + 4.0 } else { caret.y })),
+            // A paragraph that already holds a shape has no measured caret: the new shape goes 5 mm
+            // below the last one inserted in this document, or at the body corner.
+            Err(_) => match LAST_SHAPE.get().filter(|(document, _)| *document == version.document) {
+                Some((_, (x, bottom))) => (PageLength(x), PageLength(bottom + 1417)),
+                None => {
+                    let (_, _, setup) = self.current_page_setup()?;
+                    (PageLength(setup.margins.left.0 + setup.margins.gutter.0), PageLength(setup.margins.top.0 + setup.margins.header.0))
+                }
+            },
+        };
+        let updated = self.editor.insert_shape(version, at, kind, size, offset)?;
+        LAST_SHAPE.set(Some((version.document, (offset.0.0, offset.1.0 + size.1.0))));
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
+        Ok(())
+    }
+
     /// 양식 개체 menu: a form object of `kind` (Hangul's menu order) at the body caret.
     pub(crate) fn insert_form_object(&mut self, kind: u8) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
@@ -615,5 +648,27 @@ mod label_sheet_tests {
         let added = preview.add_label_page();
         assert_eq!(added, Ok(()));
         assert!(preview.recovery_snapshot(preview.document_version()).is_ok(), "two pages");
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn a_text_box_and_a_rectangle_are_drawn_after_insertion() {
+        for kind in [0, 1] {
+            let mut preview = Preview::new().unwrap();
+            preview.insert_character('가');
+            assert_eq!(preview.insert_shape(kind), Ok(()));
+            let page = preview.page().unwrap();
+            assert!(if kind == 0 { !page.text_boxes.is_empty() } else { page.basic_rectangle.is_some() }, "{kind}");
+        }
+        let mut both = Preview::new().unwrap();
+        both.insert_character('가');
+        assert_eq!(both.insert_shape(1), Ok(()));
+        assert_eq!(both.insert_shape(0), Ok(()), "a text box beside a rectangle");
+        let page = both.page().unwrap();
+        assert!(!page.text_boxes.is_empty() && page.basic_rectangle.is_some(), "both shapes are drawn");
     }
 }

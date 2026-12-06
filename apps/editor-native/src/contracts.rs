@@ -771,6 +771,10 @@ pub(crate) trait DocumentEngine {
     }
 
     /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
+    fn insert_shape(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _size: (PageLength, PageLength), _offset: (PageLength, PageLength)) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_form_object(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }

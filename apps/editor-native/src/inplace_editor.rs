@@ -1,0 +1,128 @@
+//! A borderless one-line editor laid over a region of the page, for typing header and footer
+//! text where it appears, as Hangul does. Enter or clicking elsewhere applies; Esc cancels.
+
+use std::cell::RefCell;
+
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, HFONT, HGDIOBJ, LOGFONTW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GWLP_USERDATA, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW,
+    GetWindowTextW, IDCANCEL, IDOK, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_SETFONT,
+};
+use windows::core::PCWSTR;
+
+const EDIT: u16 = 100;
+
+struct State {
+    rect: RECT,
+    initial: String,
+    font_pixels: i32,
+    result: RefCell<Option<String>>,
+    font: RefCell<Option<HFONT>>,
+    done: std::cell::Cell<bool>,
+}
+
+/// Edits `initial` in a borderless box over `rect` (screen pixels). Returns the new text, or
+/// None when cancelled.
+pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels: i32) -> Option<String> {
+    let state = State {
+        rect, initial: initial.to_owned(), font_pixels, result: RefCell::new(None), font: RefCell::new(None),
+        done: std::cell::Cell::new(false),
+    };
+    let template = template();
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+        )
+    };
+    if let Some(font) = state.font.borrow_mut().take() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
+    }
+    state.result.into_inner()
+}
+
+fn template() -> Vec<u32> {
+    // WS_POPUP | WS_BORDER | DS_SETFONT; one auto-scrolling edit, no caption or buttons.
+    let style: u32 = 0x8000_0000 | 0x0080_0000 | 0x40;
+    let mut units: Vec<u16> = vec![style as u16, (style >> 16) as u16, 0, 0, 1, 0, 0, 100, 12, 0, 0];
+    units.extend("".encode_utf16().chain([0]));
+    units.extend([9]);
+    units.extend("맑은 고딕".encode_utf16().chain([0]));
+    if units.len() % 2 != 0 {
+        units.push(0);
+    }
+    // WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL
+    let edit: u32 = 0x4000_0000 | 0x1000_0000 | 0x0001_0000 | 0x0080;
+    units.extend([edit as u16, (edit >> 16) as u16, 0, 0, 0, 0, 100, 12, EDIT, 0xFFFF, 0x0081, 0, 0]);
+    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+fn state(window: HWND) -> Option<&'static State> {
+    unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const State).as_ref() }
+}
+
+fn finish(window: HWND, apply: bool) {
+    let Some(state) = state(window) else { return };
+    // Closing can deactivate the box after Esc; the first decision stands.
+    if state.done.replace(true) {
+        return;
+    }
+    if apply && state.result.borrow().is_none() {
+        if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) } {
+            let length = unsafe { GetWindowTextLengthW(edit) }.max(0) as usize;
+            let mut buffer = vec![0_u16; length + 1];
+            let read = unsafe { GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
+            *state.result.borrow_mut() = Some(String::from_utf16_lossy(&buffer[..read]));
+        }
+    }
+    let _ = unsafe { EndDialog(window, if apply { IDOK.0 as isize } else { IDCANCEL.0 as isize }) };
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    match message {
+        WM_INITDIALOG => {
+            unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, parameter.0) };
+            let Some(state) = state(window) else { return 1 };
+            let rect = state.rect;
+            let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+            let _ = unsafe { SetWindowPos(window, None, rect.left, rect.top, width, height, SWP_NOZORDER) };
+            if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) } {
+                let mut face = LOGFONTW { lfHeight: -state.font_pixels.max(8), lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+                for (out, unit) in face.lfFaceName.iter_mut().zip("함초롬바탕".encode_utf16()) {
+                    *out = unit;
+                }
+                let font = unsafe { CreateFontIndirectW(&face) };
+                *state.font.borrow_mut() = Some(font);
+                unsafe { SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0))) };
+                let _ = unsafe { SetWindowPos(edit, None, 2, 1, width - 6, height - 4, SWP_NOZORDER) };
+                let wide: Vec<u16> = state.initial.encode_utf16().chain([0]).collect();
+                let _ = unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
+                let _ = unsafe { SetFocus(Some(edit)) };
+                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+            }
+            0
+        }
+        // Enter sends IDOK and Esc IDCANCEL through the dialog manager.
+        WM_COMMAND if word.0 & 0xFFFF == IDOK.0 as usize => {
+            finish(window, true);
+            1
+        }
+        WM_COMMAND if word.0 & 0xFFFF == IDCANCEL.0 as usize => {
+            finish(window, false);
+            1
+        }
+        // Clicking elsewhere leaves the header with what was typed, as in Hangul.
+        WM_ACTIVATE if word.0 & 0xFFFF == 0 => {
+            finish(window, true);
+            0
+        }
+        WM_DESTROY => 0,
+        _ => 0,
+    }
+}

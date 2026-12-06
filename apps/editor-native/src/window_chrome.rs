@@ -307,6 +307,33 @@ impl WindowState {
         ])
     }
 
+    /// The header (or footer) band of the shown page in screen pixels, between the body's side
+    /// margins, and the page zoom, for typing header text in place.
+    pub(super) fn header_band_screen_rect(&self, owner: HWND, footer: bool) -> Option<(RECT, f32)> {
+        let (page, setup) = self.document_page_geometry(owner)?;
+        let margins = setup?.margins;
+        let dip = |length: jueony_editor_native::PageLength| mm(length) * 96.0 / 25.4;
+        let paper_height = (page.bottom - page.top) / page.zoom;
+        let (top, bottom) = if footer {
+            (paper_height - dip(margins.bottom) - dip(margins.footer), paper_height - dip(margins.bottom))
+        } else {
+            (dip(margins.top), dip(margins.top) + dip(margins.header))
+        };
+        let paper_width = (page.right - page.left) / page.zoom;
+        let scale = dpi(owner) as f32 / 96.0;
+        let origin_x = self.document_client_left(owner) as f32;
+        let origin_y = self.tab_height.get() as f32;
+        let px = |x: f32| (origin_x + (page.left + x * page.zoom) * scale).round() as i32;
+        let py = |y: f32| (origin_y + (page.top + y * page.zoom) * scale).round() as i32;
+        let mut corner = POINT { x: px(dip(margins.left)), y: py(top) };
+        let mut far = POINT { x: px(paper_width - dip(margins.right)), y: py(bottom.max(top + 12.0)) };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(owner, &mut corner);
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(owner, &mut far);
+        }
+        Some((RECT { left: corner.x, top: corner.y, right: far.x, bottom: far.y }, page.zoom * scale))
+    }
+
     fn document_page_geometry(&self, owner: HWND) -> Option<(crate::page::Page, Option<SectionPageSetup>)> {
         let (width, height) = self.document_viewport(owner)?;
         let preview = self.preview.try_borrow().ok()?;

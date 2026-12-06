@@ -12,10 +12,19 @@ impl WindowState {
         };
         let owner = self.preview.borrow().story_view_owner();
         let restored = self.restored_story_selection(address);
-        let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
-            restored.map(|selection| (selection.anchor, selection.focus))) {
-            Ok(result) => result,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        // Hangul types header and footer text on the page itself: a one-line header gets an
+        // editor laid over its band; longer ones keep the separate editor.
+        let band = (!original.contains('\n'))
+            .then(|| self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer)).flatten();
+        let (edited, range) = if let Some((rect, zoom)) = band {
+            let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
+            (crate::inplace_editor::edit_in_place(hwnd, rect, &original, font), None)
+        } else {
+            match edit_story_text(hwnd, kind, address.pages, &original,
+                restored.map(|selection| (selection.anchor, selection.focus))) {
+                Ok(result) => result,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
         };
         let current = self.preview.borrow();
         let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())

@@ -51,19 +51,21 @@ pub(crate) const TAB_ROW: f32 = 29.0;
 pub(crate) const STATUS_ROW: f32 = 26.0;
 
 /// The 보기 tab's check boxes and their Hangul defaults.
-pub(crate) const VIEW_FLAGS: [(&str, bool); 12] = [
+pub(crate) const VIEW_FLAGS: [(&str, bool); 13] = [
     ("문단 부호", false), ("조판 부호", false), ("교정 부호", true),
     ("그림", true), ("투명 선", false), ("메모", true),
     ("상황 선", true), ("문서 탭", true), ("눈금자", true),
     // 격자 and the 안내선 menu's two guides.
     ("격자", false), ("그리기 안내선", false), ("개체 이동 안내선", false),
+    // 쪽 윤곽: the page edge, shadow and grey surround.
+    ("쪽 윤곽", true),
 ];
 
 thread_local! {
-    static VIEW_STATE: std::cell::Cell<[bool; 12]> = const {
-        let mut state = [false; 12];
+    static VIEW_STATE: std::cell::Cell<[bool; 13]> = const {
+        let mut state = [false; 13];
         let mut index = 0;
-        while index < 12 {
+        while index < 13 {
             state[index] = VIEW_FLAGS[index].1;
             index += 1;
         }

@@ -199,7 +199,7 @@ const VIEW_BARS: &[Small] = &[chk("상황 선", true), chk("문서 탭", true), 
 const VIEW_FIT: &[Small] = &[s(Icon::FitPage, "쪽 맞춤", Cmd(M::FitPage)), s(Icon::FitWidth, "폭 맞춤", Cmd(M::FitWidth))];
 
 const VIEW: &[Item] = &[
-    lp(Icon::PageOutline, "쪽\n윤곽", Missing),
+    l(Icon::PageOutline, "쪽\n윤곽", Act::Do(Action::ViewToggle("쪽 윤곽"))),
     Item::Sep,
     la(Icon::DocumentColor, "문서\n보기 색", Act::Do(Action::DocumentColourList)),
     Item::Sep,

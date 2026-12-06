@@ -570,13 +570,16 @@ impl Surface {
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
-            self.target.Clear(Some(&rgb(245, 245, 245)));
+            // With 쪽 윤곽 off Hangul shows the page without its grey surround.
+            self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") { rgb(245, 245, 245) } else { rgb(255, 255, 255) }));
             self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
                     self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
                 }
-                self.target.FillRectangle(&shadow, &self.shadow);
+                if crate::hangul_chrome::view_flag("쪽 윤곽") {
+                    self.target.FillRectangle(&shadow, &self.shadow);
+                }
                 {
                     // Fill whole device pixels so the paper edge meets the border without a blended column.
                     let snap = |value: f32| (value / dip_per_pixel).round() * dip_per_pixel;
@@ -613,9 +616,11 @@ impl Surface {
                     right: snap(paper.right) + pixel * 0.5,
                     bottom: snap(paper.bottom) + pixel * 0.5,
                 };
-                self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
+                if crate::hangul_chrome::view_flag("쪽 윤곽") {
+                    self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
+                }
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                if let Some([left, top, right, bottom]) = self.body_margins {
+                if let Some([left, top, right, bottom]) = self.body_margins.filter(|_| crate::hangul_chrome::view_flag("쪽 윤곽")) {
                     // Hangul marks the body corners with short grey angles outside the body.
                     let arm = 18.4 * page.zoom;
                     let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);

@@ -95,6 +95,20 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 상호 참조: puts a reference to a heading or bookmark at the caret as text.
+    pub(super) fn insert_cross_reference(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let targets = self.preview.borrow().reference_targets();
+        self.file_prompt.set(true);
+        let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(text) = chosen else { return };
+        self.put_body_text(hwnd, &text);
+    }
+
     /// Hangul's 제목 차례 > 차례 만들기: lists the outline paragraphs with their pages at the caret.
     pub(super) fn make_body_contents(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

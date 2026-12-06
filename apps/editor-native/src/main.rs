@@ -44,6 +44,7 @@ mod phrases_dialog;
 mod privacy;
 mod privacy_dialog;
 mod contents_dialog;
+mod cross_reference_dialog;
 #[cfg(windows)]
 mod chart_image;
 #[cfg(windows)]

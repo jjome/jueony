@@ -71,6 +71,40 @@ impl Preview {
         Some((TextRange { paragraph, bytes }, syllable))
     }
 
+    /// 상호 참조 targets by kind (Hangul's order): 개요 headings at 5, 책갈피 at 6, the rest empty.
+    pub(crate) fn reference_targets(&self) -> Vec<Vec<crate::cross_reference_dialog::Target>> {
+        use crate::cross_reference_dialog::Target;
+        let caret = (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte);
+        let target = |label: String, text: String, at: TextPosition| Target {
+            page: self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1),
+            above: (at.paragraph.section, at.paragraph.index, at.byte) < caret,
+            label, text,
+        };
+        let mut headings = Vec::new();
+        for section in 0.. {
+            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
+                break;
+            }
+            for index in 0.. {
+                let paragraph = Paragraph { section, index };
+                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
+                let Some(level) = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level) else { continue };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let label = format!("{}{}", "  ".repeat(usize::from(level)), text.trim());
+                headings.push(target(label, text.trim().to_owned(), TextPosition { paragraph, byte: 0 }));
+            }
+        }
+        let bookmarks = self.editor.body_bookmarks(self.version).unwrap_or_default().into_iter()
+            .map(|bookmark| target(bookmark.name.clone(), bookmark.name, bookmark.position))
+            .collect();
+        let mut all = vec![Vec::new(); 5];
+        all.push(headings);
+        all.push(bookmarks);
+        all
+    }
+
     /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
     pub(crate) fn contents_entries(&self, levels: u8) -> Vec<(u8, String, u32)> {
         let mut entries = Vec::new();

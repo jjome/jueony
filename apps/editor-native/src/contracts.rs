@@ -167,6 +167,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Body control codes and Hangul's names for them, for 보기 > 조판 부호.
+    fn control_marks(&self, _document: &Self::Document) -> Vec<(TextPosition, &'static str)> {
+        Vec::new()
+    }
+
     /// Empty 누름틀 positions and the prompt text drawn in their place.
     fn empty_field_guides(&self, _document: &Self::Document) -> Vec<(TextPosition, String)> {
         Vec::new()

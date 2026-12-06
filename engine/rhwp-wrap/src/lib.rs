@@ -2756,6 +2756,11 @@ impl Document {
     }
 
     /// List top-level tables hosted directly by this paragraph.
+    /// Body control codes (section definitions, tables, fields and so on) with Hangul's names.
+    pub fn control_marks(&self) -> Vec<(TextPosition, &'static str)> {
+        self.inner.control_marks()
+    }
+
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.
     pub fn table_cell_edges(&self, table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
         self.inner.table_cell_edges(table)

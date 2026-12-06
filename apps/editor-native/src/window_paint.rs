@@ -161,6 +161,11 @@ impl WindowState {
                 };
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });
+                renderer.set_control_marks(if self.chrome_attached() && crate::hangul_chrome::view_flag("조판 부호") {
+                    preview.control_mark_positions()
+                } else {
+                    Vec::new()
+                });
                 renderer.set_memos(if self.chrome_attached() && crate::hangul_chrome::view_flag("메모") {
                     preview.memo_marks()
                 } else {

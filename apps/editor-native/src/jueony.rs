@@ -1714,6 +1714,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.body_fields(version)
     }
 
+    /// Body control codes with Hangul's names, for 보기 > 조판 부호.
+    pub fn control_marks(&self, version: DocumentVersion) -> Result<Vec<(TextPosition, &'static str)>, DocumentError> {
+        self.host.control_marks(version)
+    }
+
     /// Empty body 누름틀 positions and the prompt text Hangul draws in their place.
     pub fn empty_field_guides(&self, version: DocumentVersion) -> Result<Vec<(TextPosition, String)>, DocumentError> {
         self.host.empty_field_guides(version)

@@ -1567,6 +1567,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.body_fields(self.current_document(version)?)
     }
 
+    pub(crate) fn control_marks(&self, version: DocumentVersion) -> Result<Vec<(TextPosition, &'static str)>, DocumentError> {
+        Ok(self.editing.control_marks(self.current_document(version)?))
+    }
+
     pub(crate) fn empty_field_guides(&self, version: DocumentVersion) -> Result<Vec<(TextPosition, String)>, DocumentError> {
         Ok(self.editing.empty_field_guides(self.current_document(version)?))
     }

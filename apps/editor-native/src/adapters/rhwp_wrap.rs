@@ -2916,6 +2916,12 @@ impl DocumentEngine for RhwpWrap {
         Ok(crate::field_editing::CellInputField { address, bytes: field.bytes, value: field.value })
     }
 
+    fn control_marks(&self, document: &Document) -> Vec<(TextPosition, &'static str)> {
+        document.control_marks().into_iter().map(|(at, name)| {
+            (TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte }, name)
+        }).collect()
+    }
+
     fn empty_field_guides(&self, document: &Document) -> Vec<(TextPosition, String)> {
         document.empty_field_guides().into_iter().map(|(at, guide)| {
             (TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte }, guide)

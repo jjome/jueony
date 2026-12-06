@@ -1431,6 +1431,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_fields(&document.document)
     }
 
+    pub(crate) fn control_marks(&self, document: &EngineDocument<E>) -> Vec<(TextPosition, &'static str)> {
+        self.engine.control_marks(&document.document)
+    }
+
     pub(crate) fn empty_field_guides(&self, document: &EngineDocument<E>) -> Vec<(TextPosition, String)> {
         self.engine.empty_field_guides(&document.document)
     }

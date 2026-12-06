@@ -319,6 +319,9 @@ mod tests {
         assert!(edges.iter().all(|(_, _, sides)| *sides == [true; 4]));
         let missing = crate::TableAddress { anchor: FIRST, control: receipt.table.control + 9 };
         assert!(document.table_cell_edges(missing).is_none());
+        let marks = document.control_marks();
+        assert!(marks.iter().any(|(_, name)| *name == "구역 나누기"), "{marks:?}");
+        assert!(marks.iter().any(|(_, name)| *name == "표"), "{marks:?}");
     }
 
     #[test]

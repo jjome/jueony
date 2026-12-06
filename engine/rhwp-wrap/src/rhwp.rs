@@ -1675,6 +1675,46 @@ struct ResolvedCellParagraph<'a> {
 }
 
 impl EngineDocument {
+    /// Where each body control code sits and Hangul's name for it, for 보기 > 조판 부호.
+    pub(crate) fn control_marks(&self) -> Vec<(TextPosition, &'static str)> {
+        use ::rhwp::model::control::FieldType;
+        let mut marks = Vec::new();
+        for (section, value) in self.core.document().sections.iter().enumerate() {
+            for (paragraph, owner) in value.paragraphs.iter().enumerate() {
+                let positions = owner.control_text_positions();
+                for (control, position) in owner.controls.iter().zip(positions) {
+                    let name = match control {
+                        Control::SectionDef(_) => "구역 나누기",
+                        Control::ColumnDef(_) => "단 정의",
+                        Control::Table(_) => "표",
+                        Control::Shape(_) => "개체",
+                        Control::Picture(_) => "그림",
+                        Control::Header(_) => "머리말",
+                        Control::Footer(_) => "꼬리말",
+                        Control::Footnote(_) => "각주",
+                        Control::Endnote(_) => "미주",
+                        Control::AutoNumber(_) => "번호",
+                        Control::NewNumber(_) => "새 번호",
+                        Control::PageNumberPos(_) => "쪽 번호 위치",
+                        Control::Bookmark(_) => "책갈피",
+                        Control::Hyperlink(_) => "하이퍼링크",
+                        Control::PageHide(_) => "감추기",
+                        Control::HiddenComment(_) => "숨은 설명",
+                        Control::Field(field) if field.field_type == FieldType::ClickHere => "누름틀",
+                        Control::Field(field) if field.field_type == FieldType::Memo => "메모",
+                        Control::Field(_) => "필드",
+                        Control::Equation(_) => "수식",
+                        _ => "조판 부호",
+                    };
+                    let byte = owner.text.char_indices().map(|(byte, _)| byte)
+                        .chain(std::iter::once(owner.text.len())).nth(position).unwrap_or(owner.text.len());
+                    marks.push((TextPosition { paragraph: BodyParagraph { section, paragraph }, byte }, name));
+                }
+            }
+        }
+        marks
+    }
+
     /// Which edges (left, right, top, bottom) of each cell of a body table have a drawn
     /// border line, so the editor can draw borderless edges as Hangul's 투명 선.
     pub(crate) fn table_cell_edges(&self, address: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {

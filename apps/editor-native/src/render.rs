@@ -158,6 +158,8 @@ pub struct Renderer {
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
     memos: Vec<([f32; 3], String)>,
+    /// 조판 부호 markers (caret x, y, height in page DIPs, label).
+    control_marks: Vec<([f32; 3], String)>,
     /// Border edges per table cell (left, right, top, bottom drawn); empty draws every edge.
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -210,6 +212,7 @@ impl Renderer {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                control_marks: Vec::new(),
                 cell_edges: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
@@ -245,6 +248,11 @@ impl Renderer {
     /// Sets the memos (anchor, text) drawn as boxes in the right margin.
     pub fn set_cell_edges(&mut self, edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>) {
         self.cell_edges = edges;
+    }
+
+    /// Sets the 조판 부호 markers (caret, "[name]") drawn while that view is on.
+    pub fn set_control_marks(&mut self, marks: Vec<([f32; 3], String)>) {
+        self.control_marks = marks;
     }
 
     pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
@@ -289,6 +297,7 @@ impl Renderer {
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
+        surface.control_marks.clone_from(&self.control_marks);
         surface.cell_edges.clone_from(&self.cell_edges);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
@@ -311,6 +320,7 @@ struct Surface {
     paragraph_marks: Vec<[f32; 3]>,
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
+    control_marks: Vec<([f32; 3], String)>,
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
@@ -355,6 +365,7 @@ impl Surface {
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
+                control_marks: Vec::new(),
                 cell_edges: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
@@ -586,6 +597,20 @@ impl Surface {
                             else { D2D_RECT_F { left: x, top: y, right: x + 1.0, bottom: y + arm + 1.0 } };
                         self.target.FillRectangle(&horizontal, &self.paper);
                         self.target.FillRectangle(&vertical, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.control_marks.is_empty() {
+                    // 조판 부호: the control code's name in small blue brackets just above its line.
+                    self.paper.SetColor(&rgb(40, 90, 200));
+                    for ([x, y, _], label) in &self.control_marks {
+                        let left = paper.left + x * page.zoom;
+                        let bottom = paper.top + y * page.zoom;
+                        let bounds = D2D_RECT_F { left, top: bottom - 14.0, right: left + 160.0, bottom };
+                        let wide: Vec<u16> = label.encode_utf16().collect();
+                        self.target.DrawText(&wide, status_format, &bounds, &self.paper,
+                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

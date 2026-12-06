@@ -51,6 +51,26 @@ impl Preview {
         Ok(())
     }
 
+    /// Control codes on the shown page, placed at their caret, for 보기 > 조판 부호.
+    pub(crate) fn control_mark_positions(&self) -> Vec<([f32; 3], String)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        let Ok(marks) = self.editor.control_marks(self.version) else { return Vec::new() };
+        let mut placed: Vec<([f32; 3], String)> = Vec::new();
+        for (at, name) in marks {
+            let Ok(rect) = self.editor.caret_rect(self.version, at) else { continue };
+            if rect.page_index != shown {
+                continue;
+            }
+            let spot = [rect.x as f32, rect.y as f32, rect.height as f32];
+            // Codes at the same place read as one run, e.g. [구역 나누기][단 정의].
+            match placed.iter_mut().find(|(existing, _)| existing == &spot) {
+                Some((_, label)) => label.push_str(&format!("[{name}]")),
+                None => placed.push((spot, format!("[{name}]"))),
+            }
+        }
+        placed
+    }
+
     /// Border edges of every cell of the tables on the shown page.
     pub(crate) fn cell_edge_styles(&self) -> Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])> {
         let Some(page) = self.page() else { return Vec::new() };

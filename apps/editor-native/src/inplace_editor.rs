@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GWLP_USERDATA, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW,
     GetWindowTextW, IDCANCEL, IDOK, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_SETFONT,
+    WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_SETFONT, WM_TIMER,
 };
 use windows::core::PCWSTR;
 
@@ -106,7 +106,31 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { SetFocus(Some(edit)) };
                 unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
             }
+            // The page behind a modal box takes no clicks, so watch for a press outside it. The
+            // first read clears the "pressed since" bit left by the click that opened the box.
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0)) };
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(window), 1, 50, None) };
             0
+        }
+        WM_TIMER => {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+            // Held now, or pressed since the last check (a quick click between two ticks).
+            let pressed = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } as u16 & 0x8001 != 0;
+            if pressed {
+                let mut point = windows::Win32::Foundation::POINT::default();
+                let mut bounds = RECT::default();
+                let located = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point).is_ok()
+                        && windows::Win32::UI::WindowsAndMessaging::GetWindowRect(window, &mut bounds).is_ok()
+                };
+                let inside = (bounds.left..bounds.right).contains(&point.x) && (bounds.top..bounds.bottom).contains(&point.y);
+                let outside = located && !inside;
+                if outside {
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(window), 1) };
+                    finish(window, true);
+                }
+            }
+            1
         }
         // Enter sends IDOK and Esc IDCANCEL through the dialog manager.
         WM_COMMAND if word.0 & 0xFFFF == IDOK.0 as usize => {

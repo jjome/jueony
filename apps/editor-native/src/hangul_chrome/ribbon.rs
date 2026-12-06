@@ -238,7 +238,7 @@ const INSERT: &[Item] = &[
     l(Icon::Footnote, "각주", Menu(FOOTNOTE)),
     l(Icon::Endnote, "미주", Menu(ENDNOTE)),
     l(Icon::Memo, "메모", Menu(MEMO)),
-    la(Icon::ProofMark, "고정\n부호", Missing),
+    la(Icon::ProofMark, "교정\n부호", Missing),
     Item::Sep,
     l(Icon::Bookmark, "책갈피", Menu(BOOKMARK)),
     l(Icon::CrossRef, "상호\n참조", Missing),

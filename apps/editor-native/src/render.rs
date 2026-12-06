@@ -160,6 +160,8 @@ pub struct Renderer {
     memos: Vec<([f32; 3], String)>,
     /// 조판 부호 markers (caret x, y, height in page DIPs, label).
     control_marks: Vec<([f32; 3], String)>,
+    /// 변경 내용 추적: inserted text underlines and deletion points.
+    change_marks: crate::preview::ChangeMarks,
     /// Border edges per table cell (left, right, top, bottom drawn); empty draws every edge.
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -213,6 +215,7 @@ impl Renderer {
                 field_guides: Vec::new(),
                 memos: Vec::new(),
                 control_marks: Vec::new(),
+                change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
@@ -251,6 +254,11 @@ impl Renderer {
     }
 
     /// Sets the 조판 부호 markers (caret, "[name]") drawn while that view is on.
+    /// Sets the 변경 내용 추적 marks for the shown page.
+    pub fn set_change_marks(&mut self, marks: crate::preview::ChangeMarks) {
+        self.change_marks = marks;
+    }
+
     pub fn set_control_marks(&mut self, marks: Vec<([f32; 3], String)>) {
         self.control_marks = marks;
     }
@@ -298,6 +306,7 @@ impl Renderer {
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
         surface.control_marks.clone_from(&self.control_marks);
+        surface.change_marks.clone_from(&self.change_marks);
         surface.cell_edges.clone_from(&self.cell_edges);
         let carets = surface.paint(
             &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
@@ -321,6 +330,7 @@ struct Surface {
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
     control_marks: Vec<([f32; 3], String)>,
+    change_marks: crate::preview::ChangeMarks,
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
@@ -366,6 +376,7 @@ impl Surface {
                 field_guides: Vec::new(),
                 memos: Vec::new(),
                 control_marks: Vec::new(),
+                change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
@@ -597,6 +608,26 @@ impl Surface {
                             else { D2D_RECT_F { left: x, top: y, right: x + 1.0, bottom: y + arm + 1.0 } };
                         self.target.FillRectangle(&horizontal, &self.paper);
                         self.target.FillRectangle(&vertical, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
+                    // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
+                    self.paper.SetColor(&rgb(30, 110, 220));
+                    for [left, right, y, height] in &self.change_marks.inserted {
+                        let bottom = paper.top + (y + height) * page.zoom;
+                        self.target.FillRectangle(&D2D_RECT_F {
+                            left: paper.left + left * page.zoom, top: bottom - 2.0,
+                            right: paper.left + right * page.zoom, bottom,
+                        }, &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(220, 40, 40));
+                    for [x, y, height] in &self.change_marks.deleted {
+                        let left = paper.left + x * page.zoom;
+                        self.target.FillRectangle(&D2D_RECT_F {
+                            left: left - 1.0, top: paper.top + y * page.zoom,
+                            right: left + 1.0, bottom: paper.top + (y + height) * page.zoom,
+                        }, &self.paper);
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

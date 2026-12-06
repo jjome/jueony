@@ -12,6 +12,9 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
 pub(crate) use search_list::SearchHit;
+#[path = "preview/track_changes.rs"]
+mod track_changes;
+pub(crate) use track_changes::ChangeMarks;
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;
 pub(crate) use paragraph_shape::{ParagraphShape, ParagraphShapeTarget};

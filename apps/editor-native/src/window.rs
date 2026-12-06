@@ -125,6 +125,8 @@ mod window_quick_menu;
 mod window_toolbar;
 #[path = "window_shape_dialogs.rs"]
 mod window_shape_dialogs;
+#[path = "window_track_changes.rs"]
+mod window_track_changes;
 #[path = "window_find_pane.rs"]
 mod window_find_pane;
 #[path = "window_chrome.rs"]

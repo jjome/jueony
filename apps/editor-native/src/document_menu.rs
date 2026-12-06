@@ -485,6 +485,13 @@ pub(crate) enum MenuCommand {
     SpellingCheck = 2408,
     /// Hangul's 차트: a bar chart from entered values, inserted as a picture.
     InsertChart = 2409,
+    /// 검토 > 변경 내용 추적 and its views and 적용 / 적용 안 함.
+    TrackChangesToggle = 2410,
+    AcceptTrackedChanges = 2411,
+    RejectTrackedChanges = 2412,
+    ShowOriginalText = 2413,
+    ShowFinalWithChanges = 2414,
+    ShowFinalText = 2415,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -753,6 +760,12 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TranslateChinese, w!("중국어로 번역")),
         (MenuCommand::SpellingCheck, w!("맞춤법 검사")),
         (MenuCommand::InsertChart, w!("차트 넣기")),
+        (MenuCommand::TrackChangesToggle, w!("변경 내용 추적")),
+        (MenuCommand::AcceptTrackedChanges, w!("변경 내용 모두 적용")),
+        (MenuCommand::RejectTrackedChanges, w!("변경 내용 모두 적용 안 함")),
+        (MenuCommand::ShowOriginalText, w!("원본")),
+        (MenuCommand::ShowFinalWithChanges, w!("최종본 및 변경 내용")),
+        (MenuCommand::ShowFinalText, w!("최종본")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

@@ -355,7 +355,7 @@ impl WindowState {
             "문자 입력".to_owned(),
             "1/1 구역".to_owned(),
             "삽입".to_owned(),
-            "변경 내용 [기록 중지]".to_owned(),
+            if self.tracking_changes() { "변경 내용 [기록 중]".to_owned() } else { "변경 내용 [기록 중지]".to_owned() },
             "타수 : 0타".to_owned(),
         ]
     }

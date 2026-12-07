@@ -1,7 +1,7 @@
 //! Reading and applying the 글자 모양 (character shape) of the selected body text.
 
 use super::*;
-use jueony_editor_native::{BodyScript, BodyUnderline, FontSlant, FontWeight};
+use jueony_editor_native::{BodyScript, BodyUnderline, DocumentId, FontSlant, FontWeight};
 
 /// The character shape shown and edited by the 글자 모양 dialog.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +28,41 @@ pub(crate) struct CharacterShapeTarget {
     pub(crate) fonts: Vec<Vec<(u16, String)>>,
 }
 
+/// A 글자 모양 chosen at the caret with nothing selected, waiting for typing.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingShape {
+    at: TextPosition,
+    document: DocumentId,
+    /// The shape the typed text would otherwise get.
+    before: CharacterShape,
+    after: CharacterShape,
+}
+
 impl Preview {
+    /// The shape waiting at the caret, if the caret is still where it was chosen.
+    fn pending_shape_here(&self) -> Option<CharacterShape> {
+        let pending = self.pending_shape.as_ref()?;
+        (self.cell_focus.is_none() && pending.document == self.version.document
+            && pending.at == TextPosition { paragraph: self.caret.paragraph, byte: self.caret.byte }
+            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty()))
+            .then(|| pending.after.clone())
+    }
+
+    /// Gives the waiting shape to text just typed from `start` to the caret.
+    /// Typing anywhere else drops it, as moving the caret does in Hangul.
+    pub(super) fn give_pending_shape(&mut self, start: usize) {
+        let Some(pending) = self.pending_shape.clone() else { return };
+        if self.cell_focus.is_some() || pending.document != self.version.document
+            || pending.at.paragraph != self.caret.paragraph || pending.at.byte != start || self.caret.byte <= start
+        {
+            self.pending_shape = None;
+            return;
+        }
+        let range = TextRange { paragraph: pending.at.paragraph, bytes: start..self.caret.byte };
+        let target = CharacterShapeTarget { version: self.version, range, shape: pending.before.clone(), fonts: Vec::new() };
+        self.apply_character_shape(&target, &pending.after);
+    }
+
     /// The caret's font name, size (hundredths of a point) and line spacing for the format bar.
     /// The caret paragraph's style name, for the format bar's style box.
     pub(crate) fn caret_style_name(&self) -> Option<String> {
@@ -51,10 +85,11 @@ impl Preview {
             return None;
         }
         let at = TextPosition { paragraph: self.caret.paragraph, byte: self.caret.byte };
-        let ids = self.editor.body_font_ids_at(self.version, at).ok()?;
+        let pending = self.pending_shape_here().map(|shape| (shape.fonts, shape.size));
+        let ids = match pending { Some((fonts, _)) => fonts, None => self.editor.body_font_ids_at(self.version, at).ok()? };
         let name = self.editor.font_declarations(self.version, slot).ok()?
             .into_iter().find(|(id, _)| *id == ids[slot]).map(|(_, name)| name)?;
-        let size = self.editor.body_font_size_at(self.version, at).ok()?;
+        let size = match pending { Some((_, size)) => size, None => self.editor.body_font_size_at(self.version, at).ok()? };
         let spacing = self.editor.body_percent_line_spacing(self.version, self.caret.paragraph).unwrap_or(160);
         Some((name, size, spacing))
     }
@@ -79,6 +114,11 @@ impl Preview {
             strike: self.editor.body_strike_at(self.version, at)?.unwrap_or(false),
             script: self.editor.body_script_at(self.version, at)?,
             color: [color[0], color[1], color[2]],
+        };
+        // A shape chosen at the caret with nothing selected is what the next typing gets.
+        let shape = match self.pending_shape_here().filter(|_| range.bytes.is_empty()) {
+            Some(pending) => pending,
+            None => shape,
         };
         let fonts = (0..7).map(|language| self.editor.font_declarations(self.version, language).unwrap_or_default()).collect();
         Ok(CharacterShapeTarget { version: self.version, range, shape, fonts })
@@ -107,9 +147,14 @@ impl Preview {
         let before = &target.shape;
         let range = target.range.clone();
         if range.bytes.is_empty() {
-            if after != before {
-                self.show_notice("글자 모양을 바꿀 본문을 먼저 선택하세요.");
-            }
+            // As in Hangul, a change with nothing selected applies to the text typed next here.
+            let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+            let base = self.pending_shape.as_ref()
+                .filter(|pending| pending.at == at && pending.document == self.version.document)
+                .map_or_else(|| before.clone(), |pending| pending.before.clone());
+            self.pending_shape = (*after != base).then(|| PendingShape {
+                at, document: self.version.document, before: base, after: after.clone(),
+            });
             return;
         }
         let mut version = self.version;
@@ -161,5 +206,36 @@ impl Preview {
         if failed {
             self.show_notice("일부 글자 모양은 이 문서에 적용할 수 없습니다.");
         }
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    fn bold_at(preview: &Preview, byte: usize) -> bool {
+        let at = TextPosition { paragraph: preview.caret.paragraph, byte };
+        preview.editor.body_character_format_at(preview.version, at).unwrap().weight == FontWeight::Bold
+    }
+
+    #[test]
+    fn a_shape_chosen_with_nothing_selected_goes_to_the_next_typing_only() {
+        let mut preview = Preview::new().unwrap();
+        assert!(preview.insert_character('a'));
+        preview.toggle_character_format(CharacterCommand::Bold);
+        assert!(preview.character_shape_target().unwrap().shape.bold, "the format bar shows the waiting bold");
+        assert!(!bold_at(&preview, 0), "text already there keeps its shape");
+        assert!(preview.insert_character('b'));
+        assert!(preview.insert_character('c'));
+        assert!(bold_at(&preview, 1) && bold_at(&preview, 2), "typed text takes the waiting bold");
+        let target = preview.character_shape_target().unwrap();
+        let mut larger = target.shape.clone();
+        larger.size += 500;
+        preview.apply_character_shape(&target, &larger);
+        assert_eq!(preview.caret_format_summary().map(|(_, size, _)| size), Some(larger.size));
+        preview.caret.byte = 0;
+        assert_ne!(preview.caret_format_summary().map(|(_, size, _)| size), Some(larger.size), "moving away drops it");
+        assert!(preview.insert_character('z'));
+        assert!(!bold_at(&preview, 0), "typing elsewhere does not take it");
     }
 }

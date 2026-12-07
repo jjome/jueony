@@ -303,6 +303,8 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+    /// 글자 모양 chosen with nothing selected: Hangul gives it to the text typed next at that spot.
+    pending_shape: Option<character_shape::PendingShape>,
     cell_search: Option<cell_search::CellSearch>,
     body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
     read_only_body_span: Option<ReadOnlyBodySpan>,
@@ -560,6 +562,7 @@ impl Preview {
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
+            pending_shape: None,
             cell_search: None,
             body_span_overlay: None,
             read_only_body_span: None,
@@ -5115,6 +5118,19 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn toggle_character_format(&mut self, command: CharacterCommand) {
+        // With nothing selected Hangul switches the format for the text typed next at the caret.
+        let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
+        if empty && self.cell_focus.is_none() {
+            if let Ok(target) = self.character_shape_target() {
+                let mut after = target.shape.clone();
+                match command {
+                    CharacterCommand::Bold => after.bold = !after.bold,
+                    CharacterCommand::Italic => after.italic = !after.italic,
+                    CharacterCommand::Underline => after.underline = !after.underline,
+                }
+                return self.apply_character_shape(&target, &after);
+            }
+        }
         let bytes = match self.selected_bytes() {
             Ok(Some(bytes)) => bytes,
             _ => return self.show_notice("서식을 바꿀 한 문단의 본문을 선택하세요."),
@@ -6791,6 +6807,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             caret: TextPosition { paragraph, byte: edit.caret },
         });
         self.apply_edit(result);
+        self.give_pending_shape(edit.bytes.start);
         self.restore_tsf_anchor(&edit);
     }
 
@@ -7664,7 +7681,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.cancel_pending_input();
         let at = self.active_byte();
         match self.active_selection() {
-            Ok(range) => self.replace(range.unwrap_or(at..at), character.encode_utf8(&mut [0; 4])),
+            Ok(range) => {
+                let start = range.as_ref().map_or(at, |range| range.start);
+                self.replace(range.unwrap_or(at..at), character.encode_utf8(&mut [0; 4]));
+                self.give_pending_shape(start);
+            }
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         true

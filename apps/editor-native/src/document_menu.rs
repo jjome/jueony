@@ -568,6 +568,11 @@ pub(crate) enum MenuCommand {
     ProofMarkThinking = 2471,
     ProofMarkPraise = 2472,
     ProofMarkLine = 2473,
+    ProofMarkSpace = 2474,
+    ProofMarkInsert = 2475,
+    ProofMarkSymbol = 2476,
+    ProofMarkLineBreak = 2477,
+    ProofMarkLineSpace = 2478,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -900,6 +905,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ProofMarkThinking, w!("생각표")),
         (MenuCommand::ProofMarkPraise, w!("칭찬표")),
         (MenuCommand::ProofMarkLine, w!("줄표")),
+        (MenuCommand::ProofMarkSpace, w!("띄움표")),
+        (MenuCommand::ProofMarkInsert, w!("넣음표...")),
+        (MenuCommand::ProofMarkSymbol, w!("부호 넣음표...")),
+        (MenuCommand::ProofMarkLineBreak, w!("줄 바꿈표")),
+        (MenuCommand::ProofMarkLineSpace, w!("줄 비움표")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

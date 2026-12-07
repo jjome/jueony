@@ -538,13 +538,14 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.preview.borrow().selected_body_range().is_none() {
+        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
         // 고침표 asks for the new wording, as Hangul's 내용 입력 does.
-        let text = if kind == 1 {
+        let text = if matches!(kind, 1 | 10 | 11) {
+            let label = match kind { 1 => "고칠 내용", 10 => "넣을 내용", _ => "넣을 부호" };
             self.file_prompt.set(true);
-            let typed = crate::story_dialog::edit_single_line(hwnd, "교정 부호", "고칠 내용", "");
+            let typed = crate::story_dialog::edit_single_line(hwnd, "교정 부호", label, "");
             self.file_prompt.set(false);
             let _ = unsafe { SetFocus(Some(hwnd)) };
             match typed {

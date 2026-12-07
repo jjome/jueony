@@ -331,6 +331,11 @@ impl WindowState {
             MenuCommand::ProofMarkThinking => self.insert_proof_mark(hwnd, 6),
             MenuCommand::ProofMarkPraise => self.insert_proof_mark(hwnd, 7),
             MenuCommand::ProofMarkLine => self.insert_proof_mark(hwnd, 8),
+            MenuCommand::ProofMarkSpace => self.insert_proof_mark(hwnd, 9),
+            MenuCommand::ProofMarkInsert => self.insert_proof_mark(hwnd, 10),
+            MenuCommand::ProofMarkSymbol => self.insert_proof_mark(hwnd, 11),
+            MenuCommand::ProofMarkLineBreak => self.insert_proof_mark(hwnd, 12),
+            MenuCommand::ProofMarkLineSpace => self.insert_proof_mark(hwnd, 13),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             // Greyed in the menu: no vertical text and no 곡선 in the core yet.
             MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeCurve => {}

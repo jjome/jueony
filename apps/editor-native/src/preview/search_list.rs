@@ -559,7 +559,13 @@ impl Preview {
 
     /// 교정 부호: marks the selected body text with proofreading mark `kind` (0: 뺌표).
     pub(crate) fn insert_proof_mark(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
-        let (range, _) = self.selected_body_range().ok_or(DocumentError::InvalidRange)?;
+        // Caret marks (9 and up) sit at the caret; the others cover the selection.
+        let range = if kind >= 9 {
+            let (at, _) = self.text_before_caret().ok_or(DocumentError::InvalidRange)?;
+            TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }
+        } else {
+            self.selected_body_range().ok_or(DocumentError::InvalidRange)?.0
+        };
         let version = self.text_snapshot()?.version;
         let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.end };
         let updated = self.editor.insert_proof_mark(version, range, kind, text)?;

@@ -163,7 +163,22 @@ pub(crate) const PROOF_MARKS: [(&str, &str, &[u8; 4]); 9] = [
 ];
 
 /// The mark kind and 고침표 text a field command names, if it is one Jueony places.
+/// Hangul's caret marks (kinds 9 to 13), all `$RevisionSign` fields that hold no text:
+/// 띄움표, 넣음표, 부호 넣음표, 줄 바꿈표 and 줄 비움표, with the number Hangul writes for each.
+/// 넣음표 and 부호 넣음표 carry their wording as `?<text>` before the number.
+const SIGN_NUMBERS: [u8; 5] = [1, 15, 14, 2, 3];
+
+/// The mark kind and its text that a field command names, if it is one Jueony places.
 fn proof_kind(command: &str) -> Option<(u8, String)> {
+    if let Some(rest) = command.strip_prefix("$RevisionSign") {
+        let (text, number) = match rest.strip_prefix('?') {
+            Some(rest) => rest.rsplit_once(';').and_then(|(head, _)| head.rsplit_once(';'))?,
+            None => ("", rest.strip_prefix(';')?.strip_suffix(';')?),
+        };
+        let number: u8 = number.parse().ok()?;
+        let index = SIGN_NUMBERS.iter().position(|value| *value == number)?;
+        return Some((9 + index as u8, text.to_owned()));
+    }
     PROOF_MARKS.iter().position(|(stem, _, _)| {
         command.strip_prefix(stem).is_some_and(|rest| rest == ";" || rest.starts_with('?'))
     }).map(|kind| {
@@ -173,17 +188,26 @@ fn proof_kind(command: &str) -> Option<(u8, String)> {
 }
 
 impl EngineDocument {
-    /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`);
-    /// `text` is a 고침표's new wording. The text stays; the mark is a field around it.
+    /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`),
+    /// or places caret mark `kind` 9 to 13 (see `SIGN_NUMBERS`) at an empty `range`. `text` is
+    /// the wording of 고침표, 넣음표 and 부호 넣음표. The text stays; the mark is a field.
     pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8, text: &str) -> Result<AppliedEdit, EditDocumentError> {
-        let (stem, raw_type, code) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
-        let command = if kind == 1 {
-            if text.is_empty() || text.contains([';', '?']) || text.chars().any(char::is_control) {
-                return Err(EditDocumentError::InvalidRange);
+        let sign = kind.checked_sub(9).map(usize::from);
+        let wording = matches!(kind, 1 | 10 | 11);
+        if text.contains([';', '?']) || text.chars().any(char::is_control) || wording == text.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (command, raw_type, code) = match sign {
+            Some(index) => {
+                let number = SIGN_NUMBERS.get(index).ok_or(EditDocumentError::InvalidRange)?;
+                let command = if wording { format!("$RevisionSign?{text};{number};") } else { format!("$RevisionSign;{number};") };
+                (command, "PROOFREADING_MARKS_SIGN", b"%sig")
             }
-            format!("{stem}?{text};")
-        } else {
-            format!("{stem};")
+            None => {
+                let (stem, raw_type, code) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
+                let command = if wording { format!("{stem}?{text};") } else { format!("{stem};") };
+                (command, raw_type, code)
+            }
         };
         let target = range.paragraph;
         let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
@@ -191,7 +215,8 @@ impl EngineDocument {
         let (Some(start), Some(end)) = (scalar(range.bytes.start), scalar(range.bytes.end)) else {
             return Err(EditDocumentError::InvalidRange);
         };
-        if start >= end {
+        // A caret mark sits at one point; the others cover text.
+        if (sign.is_some() && start != end) || (sign.is_none() && start >= end) {
             return Err(EditDocumentError::InvalidRange);
         }
         let before: Vec<u32> = super::control_codes::field_ids(&self.core, target).into_iter().flatten().collect();
@@ -201,10 +226,15 @@ impl EngineDocument {
             .filter(|control| matches!(control, Control::Field(field) if proof_kind(&field.command).is_some()))
             .count();
         self.atomic_edit(|core| {
-            // The core wraps a range in a field through its link command; the new field is
-            // then given the proofreading mark's identity.
-            core.insert_hyperlink_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, "http://proof.invalid")
-                .map_err(|_| EditDocumentError::EditFailed)?;
+            // The core makes the field through its link command (or, for a point, its empty
+            // 누름틀); the new field is then given the proofreading mark's identity.
+            if sign.is_some() {
+                core.insert_click_here_field_at(target.section, target.paragraph, start, "", "", "", true)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            } else {
+                core.insert_hyperlink_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, "http://proof.invalid")
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             let paragraph = core.document_mut().sections.get_mut(target.section)
                 .and_then(|section| section.paragraphs.get_mut(target.paragraph))
                 .ok_or(EditDocumentError::EditFailed)?;
@@ -219,8 +249,8 @@ impl EngineDocument {
             field.command = command;
             field.raw_type = Some(raw_type.to_owned());
             field.ctrl_data_name = None;
-            // Hangul writes the mark with only its dirty bit (0x8000) set.
-            field.properties = 0x8000;
+            // Hangul sets the dirty bit (0x8000) on marks over text and nothing on caret marks.
+            field.properties = if sign.is_some() { 0 } else { 0x8000 };
             field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;
             // Hangul gives these fields large instance-like IDs.
             field.field_id = 0x4B70_0000 + field.memo_index;
@@ -252,13 +282,14 @@ mod proof_tests {
 
     #[test]
     fn every_proof_mark_wraps_its_text_and_survives_saving() {
-        for kind in 0..super::PROOF_MARKS.len() as u8 {
+        for kind in 0..14u8 {
             let mut seed = new_document(NewDocument::default()).unwrap();
             let body = BodyParagraph { section: 0, paragraph: 0 };
             seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "교정 부호 시험" }).unwrap();
-            let text = if kind == 1 { "고친말" } else { "" };
-            seed.apply(DocumentEdit::InsertProofMark { range: TextRange { paragraph: body, bytes: 7..13 }, kind, text }).unwrap();
-            let expected = vec![(7..13, kind, text.to_owned())];
+            let text = match kind { 1 => "고친말", 10 => "넣을말", 11 => ",", _ => "" };
+            let bytes = if kind >= 9 { 10..10 } else { 7..13 };
+            seed.apply(DocumentEdit::InsertProofMark { range: TextRange { paragraph: body, bytes: bytes.clone() }, kind, text }).unwrap();
+            let expected = vec![(bytes, kind, text.to_owned())];
             assert_eq!(seed.inner.body_proof_marks(body), expected);
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let reopened = open_document(&seed.encode(format).unwrap()).unwrap();

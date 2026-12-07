@@ -799,7 +799,7 @@ impl Surface {
                                 }
                                 text_left = left + mark + 4.0;
                             }
-                            100..=108 => {
+                            100..=113 => {
                                 // 교정 부호, in red as Hangul draws them round or beside the text.
                                 self.paper.SetColor(&rgb(230, 40, 40));
                                 let D2D_RECT_F { left, top, right, bottom } = bounds;
@@ -872,7 +872,44 @@ impl Surface {
                                         self.target.DrawEllipse(&ring, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
                                     }
                                     // 줄표: a straight line under the text.
-                                    _ => line(&self.target, &self.paper, (left, bottom + 1.0), (right, bottom + 1.0), 1.0),
+                                    108 => line(&self.target, &self.paper, (left, bottom + 1.0), (right, bottom + 1.0), 1.0),
+                                    // Caret marks, drawn at the caret point.
+                                    _ => {
+                                        let x = (left + right) / 2.0;
+                                        match kind {
+                                            // 띄움표: a V over the gap.
+                                            109 => {
+                                                line(&self.target, &self.paper, (x - 3.0, top), (x, middle), 1.0);
+                                                line(&self.target, &self.paper, (x, middle), (x + 3.0, top), 1.0);
+                                            }
+                                            // 줄 바꿈표: a hook down from the line and on to the next.
+                                            112 => {
+                                                line(&self.target, &self.paper, (x - 5.0, top), (x, top), 1.0);
+                                                line(&self.target, &self.paper, (x, top), (x, bottom), 1.0);
+                                                line(&self.target, &self.paper, (x, bottom), (x + 5.0, bottom), 1.0);
+                                            }
+                                            // 줄 비움표: a small cross.
+                                            113 => {
+                                                line(&self.target, &self.paper, (x - 3.0, middle - 3.0), (x + 3.0, middle + 3.0), 1.0);
+                                                line(&self.target, &self.paper, (x - 3.0, middle + 3.0), (x + 3.0, middle - 3.0), 1.0);
+                                            }
+                                            // 넣음표 (a bow) and 부호 넣음표 (a peak) under the gap, with the wording above.
+                                            _ => {
+                                                if *kind == 110 {
+                                                    line(&self.target, &self.paper, (x - 4.0, bottom - 3.0), (x, bottom), 1.0);
+                                                    line(&self.target, &self.paper, (x, bottom), (x + 4.0, bottom - 3.0), 1.0);
+                                                } else {
+                                                    line(&self.target, &self.paper, (x - 3.0, bottom), (x, middle), 1.0);
+                                                    line(&self.target, &self.paper, (x, middle), (x + 3.0, bottom), 1.0);
+                                                }
+                                                let wide: Vec<u16> = label.encode_utf16().collect();
+                                                let area = D2D_RECT_F { left: x - 4.0, top: top - 15.0, right: x + 200.0, bottom: top };
+                                                self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                                    windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                                            }
+                                        }
+                                    }
                                 }
                                 self.paper.SetColor(&rgb(255, 255, 255));
                             }

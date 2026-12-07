@@ -307,6 +307,7 @@ impl Renderer {
             )?);
         }
         let surface = self.surface.as_mut().expect("surface initialized");
+        let panes = pane_count(split().mode);
         surface.resize(size, dpi)?;
         surface.body_margins = self.body_margins;
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
@@ -316,11 +317,19 @@ impl Renderer {
         surface.control_marks.clone_from(&self.control_marks);
         surface.change_marks.clone_from(&self.change_marks);
         surface.cell_edges.clone_from(&self.cell_edges);
-        let carets = surface.paint(
-            &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
-            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            self.target_probe.as_mut(),
-        )?;
+        // 편집 화면 나누기 paints each pane in turn; the first one's carets drive input.
+        let mut carets = Vec::new();
+        for pane in 0..panes {
+            let drawn = surface.paint(
+                &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width,
+                direct_objects.filter(|_| pane == 0), (pane, panes),
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                self.target_probe.as_mut().filter(|_| pane + 1 == panes),
+            )?;
+            if pane == 0 {
+                carets = drawn;
+            }
+        }
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if let Some(error) = self.target_probe.as_mut().and_then(|probe| probe.inject_after_draw.take()) {
             if let Some(receipt) = frame.painted_object_owners {
@@ -429,6 +438,7 @@ impl Surface {
         top_pixels: u32,
         content_left: i32, content_width: u32,
         direct_objects: Option<&DirectObjectHighlight>,
+        (pane, panes): (usize, usize),
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
@@ -454,15 +464,33 @@ impl Surface {
             let mut page = frame.view.page(view_width, view_height, frame.sheet);
             page.top += top;
             page.bottom += top;
-            let paper = page_rect(&page);
             let status = D2D_RECT_F {
                 left: 0.0,
                 top: (size.height - crate::hangul_chrome::bottom_height()).max(0.0),
                 right: view_width,
                 bottom: size.height,
             };
-            let viewport = D2D_RECT_F { top, bottom: status.top, ..status };
-            let clipped_viewport = (top_pixels != 0 || content_width != self.size.width).then_some(viewport);
+            let full_view = D2D_RECT_F { top, bottom: status.top, ..status };
+            // 편집 화면 나누기: this pane's part of the view, and the page moved so the pane starts
+            // where the first one does, less its own scroll.
+            let split_state = split();
+            let rects = pane_rects(if panes > 1 { split_state.mode } else { 0 }, full_view);
+            let viewport = rects.get(pane).copied().unwrap_or(full_view);
+            let shift_x = viewport.left - rects[0].left;
+            let shift_y = viewport.top - rects[0].top - split_state.scroll.get(pane).copied().unwrap_or(0.0);
+            page.left += shift_x;
+            page.right += shift_x;
+            page.top += shift_y;
+            page.bottom += shift_y;
+            let paper = page_rect(&page);
+            if panes > 1 {
+                let offset = content_left as f32 * dip_per_pixel;
+                let pixels = |value: f32| (value / dip_per_pixel).round() as i32;
+                let mut stored = PANES.get();
+                stored[pane] = [pixels(viewport.left + offset), pixels(viewport.top), pixels(viewport.right + offset), pixels(viewport.bottom)];
+                PANES.set(stored);
+            }
+            let clipped_viewport = (top_pixels != 0 || content_width != self.size.width || panes > 1).then_some(viewport);
             let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
             let document_page = frame.document_page.filter(|_| draw_body);
             let selected_text_box = document_page.and_then(|document| {
@@ -569,9 +597,11 @@ impl Surface {
             let mut painted_floating_pictures = Vec::new();
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
-            self.target.BeginDraw();
-            // With 쪽 윤곽 off Hangul shows the page without its grey surround.
-            self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") { rgb(245, 245, 245) } else { rgb(255, 255, 255) }));
+            if pane == 0 {
+                self.target.BeginDraw();
+                // With 쪽 윤곽 off Hangul shows the page without its grey surround.
+                self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") { rgb(245, 245, 245) } else { rgb(255, 255, 255) }));
+            }
             self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
@@ -1290,6 +1320,22 @@ impl Surface {
                     self.target.PopAxisAlignedClip();
                 }
             }
+            if pane + 1 < panes {
+                return Ok(carets);
+            }
+            if panes > 1 {
+                // The grey bars between panes, as Hangul draws them.
+                self.status.SetColor(&rgb(200, 200, 200));
+                let middle_y = (full_view.top + full_view.bottom) / 2.0;
+                let middle_x = (full_view.left + full_view.right) / 2.0;
+                if split_state.mode != 2 {
+                    self.target.FillRectangle(&D2D_RECT_F { top: middle_y - 2.0, bottom: middle_y + 2.0, ..full_view }, &self.status);
+                }
+                if split_state.mode != 1 {
+                    self.target.FillRectangle(&D2D_RECT_F { left: middle_x - 2.0, right: middle_x + 2.0, ..full_view }, &self.status);
+                }
+                self.status.SetColor(&rgb(247, 249, 251));
+            }
             self.target.FillRectangle(&status, &self.status);
             self.target.DrawText(
                 &label,
@@ -1305,7 +1351,9 @@ impl Surface {
             self.target.EndDraw(None, None)?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             sampled.transpose()?;
-            if let Some(receipt) = frame.painted_object_owners {
+            // With split panes the painted objects of the first pane are not the last ones drawn, so
+            // none are reported.
+            if let Some(receipt) = frame.painted_object_owners.filter(|_| panes == 1) {
                 receipt.replace(PaintedObjectOwners {
                     equations: painted_equations,
                     pictures: painted_pictures,
@@ -1712,5 +1760,73 @@ mod tests {
             left: 42.0, right: 70.0, top: 12.0, bottom: 26.0,
         }));
         assert!(selected_line(anchor, D2D_RECT_F { top: 28.0, bottom: 42.0, ..active }).is_none());
+    }
+}
+
+/// 편집 화면 나누기: 0 나누지 않음, 1 가로로 나누기 (top and bottom), 2 세로로 나누기 (left and
+/// right), 3 가로 세로 나누기 (four panes). Each pane after the first keeps its own vertical
+/// scroll in DIPs; the first pane is the editing view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Split {
+    pub(crate) mode: u8,
+    pub(crate) scroll: [f32; 4],
+}
+
+thread_local! {
+    static SPLIT: std::cell::Cell<Split> = const { std::cell::Cell::new(Split { mode: 0, scroll: [0.0; 4] }) };
+    /// The panes as last painted, in client pixels, for routing the wheel.
+    static PANES: std::cell::Cell<[[i32; 4]; 4]> = const { std::cell::Cell::new([[0; 4]; 4]) };
+}
+
+pub(crate) fn split() -> Split {
+    SPLIT.get()
+}
+
+/// Sets 편집 화면 나누기; every pane starts at the first pane's position.
+pub(crate) fn set_split_mode(mode: u8) {
+    SPLIT.set(Split { mode: mode.min(3), scroll: [0.0; 4] });
+}
+
+/// The pane (1 to 3) under a client point, if the view is split there.
+pub(crate) fn split_pane_at(x: i32, y: i32) -> Option<usize> {
+    let count = pane_count(split().mode);
+    let panes = PANES.get();
+    (1..count).find(|index| {
+        let [left, top, right, bottom] = panes[*index];
+        x >= left && x < right && y >= top && y < bottom
+    })
+}
+
+/// Scrolls pane `index` by `delta` DIPs (positive moves the content up).
+pub(crate) fn scroll_split_pane(index: usize, delta: f32) {
+    let mut split = split();
+    if let Some(scroll) = split.scroll.get_mut(index) {
+        *scroll = (*scroll + delta).clamp(-4000.0, 4000.0);
+        SPLIT.set(split);
+    }
+}
+
+const fn pane_count(mode: u8) -> usize {
+    match mode {
+        1 | 2 => 2,
+        3 => 4,
+        _ => 1,
+    }
+}
+
+/// Pane rectangles inside `view`, with a 4-DIP divider between them.
+fn pane_rects(mode: u8, view: D2D_RECT_F) -> Vec<D2D_RECT_F> {
+    let middle_y = (view.top + view.bottom) / 2.0;
+    let middle_x = (view.left + view.right) / 2.0;
+    let top = D2D_RECT_F { bottom: middle_y - 2.0, ..view };
+    let bottom = D2D_RECT_F { top: middle_y + 2.0, ..view };
+    match mode {
+        1 => vec![top, bottom],
+        2 => vec![D2D_RECT_F { right: middle_x - 2.0, ..view }, D2D_RECT_F { left: middle_x + 2.0, ..view }],
+        3 => vec![
+            D2D_RECT_F { right: middle_x - 2.0, ..top }, D2D_RECT_F { left: middle_x + 2.0, ..top },
+            D2D_RECT_F { right: middle_x - 2.0, ..bottom }, D2D_RECT_F { left: middle_x + 2.0, ..bottom },
+        ],
+        _ => vec![view],
     }
 }

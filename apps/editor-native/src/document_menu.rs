@@ -573,6 +573,11 @@ pub(crate) enum MenuCommand {
     ProofMarkSymbol = 2476,
     ProofMarkLineBreak = 2477,
     ProofMarkLineSpace = 2478,
+    /// Hangul's 편집 화면 나누기 menu.
+    SplitNone = 2479,
+    SplitHorizontal = 2480,
+    SplitVertical = 2481,
+    SplitBoth = 2482,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -910,6 +915,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ProofMarkSymbol, w!("부호 넣음표...")),
         (MenuCommand::ProofMarkLineBreak, w!("줄 바꿈표")),
         (MenuCommand::ProofMarkLineSpace, w!("줄 비움표")),
+        (MenuCommand::SplitNone, w!("나누지 않음(&N)")),
+        (MenuCommand::SplitHorizontal, w!("가로로 나누기(&H)")),
+        (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
+        (MenuCommand::SplitBoth, w!("가로 세로 나누기(&B)")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

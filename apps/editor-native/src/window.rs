@@ -1189,6 +1189,7 @@ unsafe extern "system" fn window_proc(
             };
             state.layout_chat_pane(hwnd);
         }
+        WM_MOUSEWHEEL if state.wheel_split_pane(hwnd, wparam, lparam) => {}
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
             || state.picture_context_menu(hwnd, wparam, lparam)

@@ -222,7 +222,7 @@ const VIEW: &[Item] = &[
     Item::Sep,
     la(Icon::TaskPane, "작업\n창", Cmd(M::WorkspaceNavigationPane)),
     Item::Sep,
-    la(Icon::SplitView, "편집 화면\n나누기", Missing),
+    la(Icon::SplitView, "편집 화면\n나누기", Menu(&[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth])),
     la(Icon::Arrange, "창\n배열", Act::Do(Action::ArrangeList)),
     la(Icon::SwitchWindow, "창\n전환", Menu(&[M::NextDocumentTab, M::PreviousDocumentTab])),
     Item::Sep,

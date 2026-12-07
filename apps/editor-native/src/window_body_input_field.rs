@@ -580,6 +580,26 @@ impl WindowState {
         }
     }
 
+    /// 편집 화면 나누기: the wheel over a pane other than the first scrolls only that pane.
+    pub(super) fn wheel_split_pane(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+        if crate::render::split().mode == 0 {
+            return false;
+        }
+        let mut point = windows::Win32::Foundation::POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point) };
+        let Some(pane) = crate::render::split_pane_at(point.x, point.y) else { return false };
+        let notches = f32::from((wparam.0 >> 16) as u16 as i16) / 120.0;
+        crate::render::scroll_split_pane(pane, -notches * 48.0);
+        invalidate(hwnd);
+        true
+    }
+
+    /// Hangul's 편집 화면 나누기 menu: 0 나누지 않음, 1 가로로, 2 세로로, 3 가로 세로.
+    pub(super) fn set_edit_split(&self, hwnd: HWND, mode: u8) {
+        crate::render::set_split_mode(mode);
+        invalidate(hwnd);
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

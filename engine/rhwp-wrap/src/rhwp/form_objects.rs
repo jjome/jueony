@@ -196,7 +196,7 @@ impl EngineDocument {
             2 => "ellipse",
             3 => "line",
             4 => "arc",
-            5 => "polygon",
+            5 | 6 => "polygon",
             _ => return Err(EditDocumentError::InvalidRange),
         };
         if size.0.0 < 283 || (kind != 3 && size.1.0 < 283) {
@@ -214,7 +214,9 @@ impl EngineDocument {
         // A 다각형 starts as a closed triangle in its box, as a drawn one ends where it began.
         let (w, h) = (size.0.0 as i32, size.1.0 as i32);
         let triangle = [(w / 2, 0), (w, h), (0, h), (w / 2, 0)].map(|(x, y)| ::rhwp::model::Point { x, y });
-        let points: &[::rhwp::model::Point] = if kind == 5 { &triangle } else { &[] };
+        // A 곡선 starts as a wave through its box; it is made as a polygon, then turned into a curve.
+        let wave = [(0, h), (w / 3, 0), (w * 2 / 3, h), (w, 0)].map(|(x, y)| ::rhwp::model::Point { x, y });
+        let points: &[::rhwp::model::Point] = match kind { 5 => &triangle, 6 => &wave, _ => &[] };
         let links = super::control_codes::field_ids(&self.core, target);
         self.atomic_edit(|core| {
             core.create_shape_control_native(
@@ -230,6 +232,24 @@ impl EngineDocument {
                 core.insert_text_in_cell_native(target.section, target.paragraph, control, 0, 0, 0, text)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
+            if kind == 6 {
+                let paragraph = core.document_mut().sections.get_mut(target.section)
+                    .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                    .ok_or(EditDocumentError::EditFailed)?;
+                let shape = paragraph.controls.iter_mut().rev().find_map(|control| match control {
+                    Control::Shape(shape) => Some(shape),
+                    _ => None,
+                }).ok_or(EditDocumentError::EditFailed)?;
+                let ::rhwp::model::shape::ShapeObject::Polygon(polygon) = shape.as_ref() else { return Err(EditDocumentError::EditFailed) };
+                let mut common = polygon.common.clone();
+                let mut drawing = polygon.drawing.clone();
+                let points = polygon.points.clone();
+                // '$cur', Hangul's id for a curve.
+                common.ctrl_id = 0x2463_7572;
+                drawing.shape_attr.ctrl_id = 0x2463_7572;
+                let segment_types = vec![1; points.len().saturating_sub(1)];
+                **shape = ::rhwp::model::shape::ShapeObject::Curve(::rhwp::model::shape::CurveShape { common, drawing, points, segment_types });
+            }
             super::control_codes::repoint_field_ranges(core, target, &links)?;
             Ok(())
         })?;
@@ -244,7 +264,7 @@ mod shape_tests {
 
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {
-        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape)] {
+        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape), (6, BodyObjectKind::Shape)] {
             let mut seed = new_document(NewDocument::default()).unwrap();
             let body = BodyParagraph { section: 0, paragraph: 0 };
             seed.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" }).unwrap();
@@ -268,5 +288,6 @@ mod shape_tests {
         }
     }
 }
+
 
 

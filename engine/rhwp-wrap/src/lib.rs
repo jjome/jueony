@@ -902,7 +902,7 @@ pub enum DocumentEdit<'a> {
         kind: u8,
     },
     /// Insert a drawing object anchored at a body caret, in front of the text at `offset`
-    /// (x, y from the paper corner). `kind`: 0 가로 글상자, 1 직사각형, 2 타원, 3 직선, 4 호, 5 다각형.
+    /// (x, y from the paper corner). `kind`: 0 가로 글상자, 1 직사각형, 2 타원, 3 직선, 4 호, 5 다각형, 6 곡선.
     InsertShape {
         at: TextPosition,
         kind: u8,

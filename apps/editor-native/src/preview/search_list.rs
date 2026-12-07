@@ -709,7 +709,7 @@ mod shape_tests {
 
     #[test]
     fn a_text_box_and_a_rectangle_are_drawn_after_insertion() {
-        for kind in [0, 1, 2, 3, 4, 5] {
+        for kind in [0, 1, 2, 3, 4, 5, 6] {
             let mut preview = Preview::new().unwrap();
             preview.insert_character('가');
             assert_eq!(preview.insert_shape(kind, if kind == 0 { "상자" } else { "" }), Ok(()));

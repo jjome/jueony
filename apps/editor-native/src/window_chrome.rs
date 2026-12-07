@@ -288,7 +288,7 @@ impl WindowState {
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             // 도형 shapes Jueony does not draw yet.
-            MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeCurve => false,
+            MenuCommand::ShapeVerticalTextBox => false,
             _ => true,
         }
     }

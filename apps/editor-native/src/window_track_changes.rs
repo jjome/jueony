@@ -34,7 +34,7 @@ impl WindowState {
         } else {
             let texts = self.preview.borrow().body_paragraph_texts();
             BASELINE.set(Some(texts));
-            SHOW_MARKS.set(true);
+            SHOW_MARKS.set(crate::hangul_chrome::review_view() != MenuCommand::ShowFinalText);
             self.set_notice(hwnd, "변경 내용 추적을 시작했습니다. 이제부터 바뀐 내용을 표시합니다.");
             self.refresh_chrome();
         }
@@ -138,10 +138,12 @@ impl WindowState {
     /// 원본 shows the text as it was when tracking started; 최종본 hides the marks and the
     /// views with 변경 내용 show them.
     pub(super) fn show_tracked_view(&self, hwnd: HWND, view: MenuCommand) {
-        if !self.tracking_or_notice(hwnd) {
-            return;
-        }
+        // As in Hangul the view is chosen even before tracking starts; the button stays pressed.
+        crate::hangul_chrome::set_review_view(view);
+        self.refresh_chrome();
+        let tracking = BASELINE.with_borrow(Option::is_some);
         match view {
+            MenuCommand::ShowOriginalText if !tracking => SHOW_MARKS.set(false),
             MenuCommand::ShowOriginalText => {
                 let text = BASELINE.with_borrow(|baseline| baseline.as_ref().map(|baseline| {
                     baseline.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\r\n")

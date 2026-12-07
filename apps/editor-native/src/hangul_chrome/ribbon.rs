@@ -43,6 +43,8 @@ pub(crate) enum Action {
     HelpMenu,
     /// 글꼴 언어: which script the font box shows and changes.
     FontLanguageList,
+    /// A greyed button: clicking it does nothing.
+    Disabled,
     /// Format bar lists applied to the selection or caret paragraph.
     FontList,
     SizeList,
@@ -184,8 +186,8 @@ const EDIT: &[Item] = &[
     l(Icon::ParaShape, "문단\n모양", Cmd(M::ParagraphShapeDialog)),
     la(Icon::Style, "스타일", Split(M::ParagraphStyle, STYLE)),
     Item::Sep,
-    lp(Icon::Portrait, "세로", Cmd(M::PageSetup)),
-    l(Icon::Landscape, "가로", Cmd(M::PageSetup)),
+    lp(Icon::Portrait, "세로", Cmd(M::PagePortrait)),
+    l(Icon::Landscape, "가로", Cmd(M::PageLandscape)),
     la(Icon::PageMargin, "쪽\n여백", Split(M::PageSetup, MARGIN)),
     l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
     la(Icon::Columns, "단", Split(M::SectionColumnsDialog, COLUMNS)),
@@ -301,8 +303,8 @@ const FORMAT: &[Item] = &[
 
 const PAGE: &[Item] = &[
     l(Icon::EditPaper, "편집\n용지", Cmd(M::PageSetup)),
-    lp(Icon::Portrait, "세로", Cmd(M::PageSetup)),
-    l(Icon::Landscape, "가로", Cmd(M::PageSetup)),
+    lp(Icon::Portrait, "세로", Cmd(M::PagePortrait)),
+    l(Icon::Landscape, "가로", Cmd(M::PageLandscape)),
     la(Icon::PageMargin, "쪽\n여백", Split(M::PageSetup, MARGIN)),
     Item::Sep,
     la(Icon::TextDirection, "글자\n방향", Missing),
@@ -356,11 +358,11 @@ const REVIEW: &[Item] = &[
     Item::Sep,
     la(Icon::TrackChanges, "변경\n내용 추적", Split(M::TrackChangesToggle, &[M::TrackChangesToggle])),
     l(Icon::ShowChanges, "안내문에\n표시", Cmd(M::ShowFinalWithChanges)),
-    la(Icon::ViewChanges, "변경\n내용 보기", Menu(&[M::ShowOriginalText, M::ShowFinalWithChanges, M::ShowFinalText])),
+    la(Icon::ViewChanges, "변경\n내용 보기", Menu(&[M::ShowOriginalText, M::ShowOriginalWithChanges, M::ShowFinalWithChanges, M::ShowFinalText])),
     Item::Sep,
     l(Icon::Original, "원본", Cmd(M::ShowOriginalText)),
-    l(Icon::OriginalChanges, "원본 및\n변경 내용", Cmd(M::ShowFinalWithChanges)),
-    lp(Icon::FinalChanges, "최종본 및\n변경 내용", Cmd(M::ShowFinalWithChanges)),
+    l(Icon::OriginalChanges, "원본 및\n변경 내용", Cmd(M::ShowOriginalWithChanges)),
+    l(Icon::FinalChanges, "최종본 및\n변경 내용", Cmd(M::ShowFinalWithChanges)),
     l(Icon::Final, "최종본", Cmd(M::ShowFinalText)),
     Item::Sep,
     la(Icon::Apply, "적용", Split(M::AcceptChangeAtCaret, &[M::AcceptChangeAtCaret, M::AcceptTrackedChanges])),
@@ -433,6 +435,12 @@ pub(crate) struct TopState<'a> {
     pub(crate) size: &'a str,
     pub(crate) line_spacing: &'a str,
     pub(crate) available: &'a dyn Fn(MenuCommand) -> bool,
+    /// Whether the caret's section is turned to 가로, for the 세로·가로 buttons.
+    pub(crate) landscape: bool,
+    /// Bold, italic, underline and strike at the caret or selection, shown pressed as in Hangul.
+    pub(crate) marks: [bool; 4],
+    /// The caret paragraph's alignment button.
+    pub(crate) alignment: Option<MenuCommand>,
 }
 
 /// Height of the ribbon band for the collapse state.
@@ -449,7 +457,9 @@ fn act_action(act: Act, label: &'static str) -> Action {
     match act {
         Act::Cmd(command) => Action::Command(command),
         Act::Menu(commands) => Action::Dropdown(commands),
-        Act::Missing | Act::Off => Action::Missing(label),
+        Act::Missing => Action::Missing(label),
+        // A greyed button does nothing when clicked, as in Hangul.
+        Act::Off => Action::Disabled,
         Act::Split(command, _) => Action::Command(command),
         Act::View => Action::ViewToggle(label),
         Act::Do(action) => action,
@@ -635,7 +645,18 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                 let width = (widest + arrow_extra + 8.0).max(38.0).round();
                 let rect = Rect::new(x, inner_top, x + width, inner_bottom);
                 let enabled = act_enabled(large.act, state);
-                if large.pressed || matches!(large.act, Act::Do(Action::ViewToggle(flag)) if crate::hangul_chrome::view_flag(flag)) {
+                let pressed = match large.act {
+                    Act::Cmd(MenuCommand::PagePortrait) => !state.landscape,
+                    Act::Cmd(MenuCommand::PageLandscape) => state.landscape,
+                    Act::Cmd(
+                        view @ (MenuCommand::ShowOriginalText | MenuCommand::ShowOriginalWithChanges | MenuCommand::ShowFinalText),
+                    ) => crate::hangul_chrome::review_view() == view,
+                    Act::Cmd(MenuCommand::ShowFinalWithChanges) if large.label.starts_with("최종본") => {
+                        crate::hangul_chrome::review_view() == MenuCommand::ShowFinalWithChanges
+                    }
+                    _ => large.pressed,
+                };
+                if pressed || matches!(large.act, Act::Do(Action::ViewToggle(flag)) if crate::hangul_chrome::view_flag(flag)) {
                     canvas.round_fill(rect, 3.0, PRESSED);
                     canvas.round_outline(rect, 3.0, PRESSED_EDGE, 1.0);
                 }
@@ -756,11 +777,13 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                     let col = (index % 2) as f32;
                     let row = (index / 2) as f32;
                     let cell = Rect::sized(rect.left + 1.0 + col * cell_width, rect.top + 1.0 + row * 34.0, cell_width, 34.0);
-                    if index == 0 {
+                    // Hangul marks the caret paragraph's style in the gallery.
+                    let current = *name == state.style;
+                    if current {
                         canvas.fill(cell, PRESSED);
                     }
-                    icons::draw(canvas, if index == 0 { Icon::Style } else { Icon::StyleMark }, cell.left + 8.0, cell.top + 9.0, 16.0, true);
-                    let font = if index % 2 == 0 && index < 2 { Font::Glyph } else { Font::Label };
+                    icons::draw(canvas, if current { Icon::Style } else { Icon::StyleMark }, cell.left + 8.0, cell.top + 9.0, 16.0, true);
+                    let font = if current { Font::Glyph } else { Font::Label };
                     canvas.text(name, Rect::new(cell.left + 30.0, cell.top, cell.right, cell.bottom), font, Align::Left, TEXT);
                     push(hits, cell, Action::ApplyStyle(*name));
                 }
@@ -800,6 +823,18 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                     (Icon::Highlight, Action::HighlightList, true), (Icon::FontColor, Action::ColorList, true),
                 ] {
                     let button = Rect::sized(bx, row2, if arrow { 30.0 } else { 22.0 }, 22.0);
+                    let on = match action {
+                        Action::Command(MenuCommand::Bold) => state.marks[0],
+                        Action::Command(MenuCommand::Italic) => state.marks[1],
+                        Action::Command(MenuCommand::Underline) => state.marks[2],
+                        Action::ToggleStrike => state.marks[3],
+                        _ => false,
+                    };
+                    if on {
+                        let pressed = Rect::sized(bx, row2, 22.0, 22.0);
+                        canvas.fill(pressed, PRESSED);
+                        canvas.outline(pressed, PRESSED_EDGE, 1.0);
+                    }
                     let enabled = match action { Action::Command(command) => (state.available)(command), _ => true };
                     icons::draw(canvas, icon, bx + 3.0, row2 + 3.0, 16.0, enabled);
                     if arrow {
@@ -916,17 +951,24 @@ fn paint_format_bar(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &
     push(hits, Rect::new(size.left, size.top, size.right - 14.0, size.bottom), Action::SizeList);
     push(hits, Rect::new(size.right - 14.0, size.top, size.right, (size.top + size.bottom) / 2.0), Action::Command(MenuCommand::BodySizeLarger));
     push(hits, Rect::new(size.right - 14.0, (size.top + size.bottom) / 2.0, size.right, size.bottom), Action::Command(MenuCommand::BodySizeSmaller));
+    for (icon_x, on) in [(744.0, state.marks[0]), (772.0, state.marks[1]), (800.0, state.marks[2]), (844.0, state.marks[3])] {
+        if on {
+            let pressed = Rect::new(icon_x - 11.0, field_top, icon_x + 12.0, field_top + 23.0);
+            canvas.fill(pressed, PRESSED);
+            canvas.outline(pressed, PRESSED_EDGE, 1.0);
+        }
+    }
     button(canvas, hits, 744.0, None, Icon::Bold, Action::Command(MenuCommand::Bold), true);
     button(canvas, hits, 772.0, None, Icon::Italic, Action::Command(MenuCommand::Italic), true);
     button(canvas, hits, 800.0, Some(818.0), Icon::Underline, Action::Command(MenuCommand::Underline), true);
     button(canvas, hits, 844.0, Some(862.0), Icon::Strike, Action::ToggleStrike, true);
     button(canvas, hits, 887.0, Some(906.0), Icon::FontColor, Action::ColorList, true);
-    for (index, (icon_x, icon, command)) in [
+    for (icon_x, icon, command) in [
         (931.0, Icon::AlignJustify, MenuCommand::ParagraphJustify), (959.0, Icon::AlignLeft, MenuCommand::ParagraphLeft),
         (987.0, Icon::AlignCenter, MenuCommand::ParagraphCenter), (1015.0, Icon::AlignRight, MenuCommand::ParagraphRight),
         (1043.0, Icon::AlignDistribute, MenuCommand::ParagraphDistribute), (1071.0, Icon::AlignSplit, MenuCommand::ParagraphSplit),
-    ].into_iter().enumerate() {
-        if index == 0 {
+    ] {
+        if state.alignment == Some(command) {
             let pressed = Rect::new(icon_x - 11.0, field_top, icon_x + 12.0, field_top + 23.0);
             canvas.fill(pressed, PRESSED);
             canvas.outline(pressed, PRESSED_EDGE, 1.0);

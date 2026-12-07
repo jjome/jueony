@@ -23,6 +23,29 @@ impl WindowState {
         }
     }
 
+    /// 쪽 탭의 세로·가로: Hangul turns the caret's section at once, without the 편집 용지 dialog.
+    pub(super) fn set_page_orientation(&self, hwnd: HWND, orientation: jueony_editor_native::PageOrientation) {
+        let captured = self.preview.borrow().current_page_setup();
+        let Ok((version, section, original)) = captured else {
+            return self.set_notice(hwnd, "현재 구역의 용지 설정을 읽을 수 없습니다.");
+        };
+        if original.orientation == orientation {
+            return;
+        }
+        let updated = jueony_editor_native::SectionPageSetup { orientation, ..original };
+        let applied = self.preview.borrow_mut().apply_page_setup(version, section, updated);
+        match applied {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.view.set(View::fit());
+                self.refresh_file_view(hwnd);
+                self.refresh_chrome();
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 구역에 용지 방향을 적용할 수 없습니다."),
+        }
+    }
+
     pub(super) fn change_section_columns(&self, hwnd: HWND) {
         let captured = {
             let preview = self.preview.borrow();

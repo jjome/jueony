@@ -579,6 +579,11 @@ pub(crate) enum MenuCommand {
     SplitVertical = 2481,
     SplitBoth = 2482,
     ManuscriptDocument = 2483,
+    /// 쪽 탭의 세로·가로: turn the current section's paper without the dialog.
+    PagePortrait = 2484,
+    PageLandscape = 2485,
+    /// 검토 탭의 원본 및 변경 내용 보기.
+    ShowOriginalWithChanges = 2486,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -921,6 +926,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
         (MenuCommand::SplitBoth, w!("가로 세로 나누기(&B)")),
         (MenuCommand::ManuscriptDocument, w!("원고지(&M)...")),
+        (MenuCommand::PagePortrait, w!("세로(&P)")),
+        (MenuCommand::PageLandscape, w!("가로(&L)")),
+        (MenuCommand::ShowOriginalWithChanges, w!("원본 및 변경 내용(&W)")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

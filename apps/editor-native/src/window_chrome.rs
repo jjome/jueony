@@ -401,6 +401,19 @@ impl WindowState {
         let hot = self.chrome.hot.get().filter(|(index, _)| *index == part.index()).map(|(_, rect)| rect);
         let geometry = matches!(part, Part::HRuler | Part::VRuler | Part::VScroll)
             .then(|| self.document_page_geometry(owner)).flatten();
+        let (format_marks, format_alignment) = self.preview.try_borrow().ok().map(|preview| {
+            let marks = preview.character_shape_target().ok()
+                .map_or([false; 4], |target| [target.shape.bold, target.shape.italic, target.shape.underline, target.shape.strike]);
+            let alignment = preview.paragraph_shape_target().ok().map(|target| match target.shape.alignment {
+                jueony_editor_native::ParagraphAlignment::Justify => MenuCommand::ParagraphJustify,
+                jueony_editor_native::ParagraphAlignment::Left => MenuCommand::ParagraphLeft,
+                jueony_editor_native::ParagraphAlignment::Right => MenuCommand::ParagraphRight,
+                jueony_editor_native::ParagraphAlignment::Center => MenuCommand::ParagraphCenter,
+                jueony_editor_native::ParagraphAlignment::Distribute => MenuCommand::ParagraphDistribute,
+                jueony_editor_native::ParagraphAlignment::Split => MenuCommand::ParagraphSplit,
+            });
+            (marks, alignment)
+        }).unwrap_or(([false; 4], None));
         let (format_font, format_size, format_spacing) = self.preview.try_borrow().ok()
             .and_then(|preview| preview.caret_format_summary_in(self.chrome.font_language.get().saturating_sub(1)))
             .map_or_else(|| ("함초롬바탕".to_owned(), "10.0".to_owned(), "160".to_owned()), |(font, size, spacing)| {
@@ -447,6 +460,10 @@ impl WindowState {
                         size: &format_size,
                         line_spacing: &format_spacing,
                         available: &available,
+                        marks: format_marks,
+                        alignment: format_alignment,
+                        landscape: self.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
+                            .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape),
                     })
                 }
                 Part::HRuler => {
@@ -560,6 +577,7 @@ impl WindowState {
                 self.refresh_chrome();
             }
             Action::FontLanguageList => self.chrome_font_language_list(hwnd, anchor),
+            Action::Disabled => {}
             Action::FontList => self.chrome_font_list(owner, hwnd, anchor),
             Action::SizeList => self.chrome_size_list(owner, hwnd, anchor),
             Action::LineSpacingList => self.chrome_line_spacing_list(owner, hwnd, anchor),

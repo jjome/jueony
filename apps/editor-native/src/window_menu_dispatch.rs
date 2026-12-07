@@ -341,6 +341,8 @@ impl WindowState {
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),
             MenuCommand::SplitBoth => self.set_edit_split(hwnd, 3),
             MenuCommand::ManuscriptDocument => self.make_manuscript_document(hwnd),
+            MenuCommand::PagePortrait => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Portrait),
+            MenuCommand::PageLandscape => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Landscape),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             MenuCommand::ShapeCurve => self.insert_body_shape(hwnd, 6),
             MenuCommand::ShapeVerticalTextBox => self.insert_body_shape(hwnd, 7),
@@ -354,7 +356,9 @@ impl WindowState {
             }
             MenuCommand::AcceptTrackedChanges => self.accept_tracked_changes(hwnd),
             MenuCommand::RejectTrackedChanges => self.reject_tracked_changes(hwnd),
-            MenuCommand::ShowOriginalText | MenuCommand::ShowFinalWithChanges | MenuCommand::ShowFinalText => self.show_tracked_view(hwnd, command),
+            MenuCommand::ShowOriginalText | MenuCommand::ShowOriginalWithChanges | MenuCommand::ShowFinalWithChanges | MenuCommand::ShowFinalText => {
+                self.show_tracked_view(hwnd, command)
+            }
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),

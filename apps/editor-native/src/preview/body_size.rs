@@ -3,6 +3,9 @@ use jueony_editor_native::{BodyScript, DocumentError, DocumentVersion, TextPosit
 
 impl Preview {
     pub(crate) fn adjust_selected_body_size(&mut self, delta: i32) {
+        if self.change_caret_shape(|shape| shape.size = (shape.size + delta).clamp(100, 20_000)) {
+            return;
+        }
         match self.edit_selected_body_size(delta) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => {}
@@ -29,6 +32,18 @@ impl Preview {
     }
 
     pub(crate) fn change_selected_body_script(&mut self, requested: Option<BodyScript>) {
+        let handled = self.change_caret_shape(|shape| {
+            shape.script = match (requested, shape.script) {
+                (Some(target), current) if target == current => BodyScript::Normal,
+                (Some(target), _) => target,
+                (None, BodyScript::Normal) => BodyScript::Superscript,
+                (None, BodyScript::Superscript) => BodyScript::Subscript,
+                (None, BodyScript::Subscript) => BodyScript::Normal,
+            };
+        });
+        if handled {
+            return;
+        }
         match self.edit_selected_body_script(requested) {
             Ok(version) => self.refresh_formatted_body(version),
             Err(_) => self.show_notice("첨자를 바꿀 한 문단의 동일한 글자 모양 범위를 선택하세요."),

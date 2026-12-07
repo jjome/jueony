@@ -48,6 +48,20 @@ impl Preview {
             .then(|| pending.after.clone())
     }
 
+    /// With only a caret, changes the shape the next typing gets and returns true;
+    /// with a selection returns false so the caller changes the selected text.
+    pub(super) fn change_caret_shape(&mut self, change: impl FnOnce(&mut CharacterShape)) -> bool {
+        let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
+        if !empty || self.cell_focus.is_some() {
+            return false;
+        }
+        let Ok(target) = self.character_shape_target() else { return false };
+        let mut after = target.shape.clone();
+        change(&mut after);
+        self.apply_character_shape(&target, &after);
+        true
+    }
+
     /// Gives the waiting shape to text just typed from `start` to the caret.
     /// Typing anywhere else drops it, as moving the caret does in Hangul.
     pub(super) fn give_pending_shape(&mut self, start: usize) {

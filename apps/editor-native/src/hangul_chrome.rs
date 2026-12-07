@@ -580,3 +580,18 @@ impl Canvas<'_> {
         self.path(&[(cx - 3.5, cy - 1.5), (cx, cy + 2.0), (cx + 3.5, cy - 1.5)], colour, false, false, 1.0);
     }
 }
+
+thread_local! {
+    /// 검토 탭에서 고른 변경 내용 보기: 원본, 원본 및 변경 내용, 최종본 및 변경 내용 or 최종본.
+    static REVIEW_VIEW: std::cell::Cell<crate::document_menu::MenuCommand> =
+        const { std::cell::Cell::new(crate::document_menu::MenuCommand::ShowFinalWithChanges) };
+}
+
+/// The 변경 내용 보기 button shown pressed.
+pub(crate) fn review_view() -> crate::document_menu::MenuCommand {
+    REVIEW_VIEW.get()
+}
+
+pub(crate) fn set_review_view(view: crate::document_menu::MenuCommand) {
+    REVIEW_VIEW.set(view);
+}

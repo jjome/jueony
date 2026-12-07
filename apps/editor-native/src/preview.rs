@@ -5355,6 +5355,24 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok((paragraph, color))
     }
 
+    /// Stores or removes the caret paragraph's solid border or background, for 문단 모양's
+    /// 테두리/배경 tab. Leaves the document alone when it already has that value.
+    pub(crate) fn store_paragraph_decoration(&mut self, color: Option<[u8; 3]>, border: bool) -> Result<(), DocumentError> {
+        let (paragraph, current) = self.paragraph_decoration_target(border)?;
+        if current == color {
+            return Ok(());
+        }
+        let updated = match (color, border) {
+            (Some(color), _) => return self.set_paragraph_decoration(paragraph, color, border),
+            (None, true) => self.editor.clear_paragraph_solid_border(self.version, paragraph)?,
+            (None, false) => self.editor.clear_paragraph_solid_background(self.version, paragraph)?,
+        };
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_paragraph_decoration(&mut self, paragraph: Paragraph, color: [u8; 3], border: bool) -> Result<(), DocumentError> {
         let updated = if border {
             self.editor.set_paragraph_solid_border(self.version, paragraph, color)?

@@ -32,10 +32,34 @@ impl WindowState {
         if !self.begin_file_prompt(hwnd) {
             return;
         }
-        let result = crate::paragraph_shape_dialog::edit_paragraph_shape(hwnd, target);
+        let tabs = self.preview.try_borrow().ok()
+            .and_then(|preview| preview.current_paragraph_tabs().ok()).map(|(_, _, tabs)| tabs);
+        let decoration = self.preview.try_borrow().ok().and_then(|preview| {
+            let border = preview.paragraph_decoration_target(true).ok()?.1;
+            let fill = preview.paragraph_decoration_target(false).ok()?.1;
+            Some((border, fill))
+        });
+        let result = crate::paragraph_shape_dialog::edit_paragraph_shape(hwnd, target, tabs, decoration);
         self.end_file_prompt(hwnd);
-        if let Some(shape) = result {
-            self.run_edit_key(hwnd, |preview| preview.apply_paragraph_shape(&target, &shape));
+        if let Some((shape, tabs, chosen)) = result {
+            self.run_edit_key(hwnd, |preview| {
+                preview.apply_paragraph_shape(&target, &shape);
+                // 탭 설정 is stored after the shape, against the version that edit produced.
+                if let Some(tabs) = tabs {
+                    let stored = preview.current_paragraph_tabs()
+                        .and_then(|(version, paragraph, _)| preview.apply_paragraph_tabs(version, paragraph, tabs));
+                    if stored.is_err() {
+                        preview.show_notice("현재 문단에 탭 설정을 적용할 수 없습니다.");
+                    }
+                }
+                if let Some((border, fill)) = chosen {
+                    let stored = preview.store_paragraph_decoration(border, true)
+                        .and_then(|()| preview.store_paragraph_decoration(fill, false));
+                    if stored.is_err() {
+                        preview.show_notice("현재 문단에 테두리/배경을 적용할 수 없습니다.");
+                    }
+                }
+            });
         }
     }
 }

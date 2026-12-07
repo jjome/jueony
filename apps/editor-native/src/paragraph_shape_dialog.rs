@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use jueony_editor_native::{ParagraphAlignment, ParagraphBreaking, ParagraphOptions};
+use jueony_editor_native::{ParagraphAlignment, ParagraphBreaking, ParagraphOptions, ParagraphTabStop, ParagraphTabs};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DEFAULT_CHARSET, DT_LEFT, DT_RIGHT, DT_CENTER, DT_WORDBREAK, DeleteObject, DrawTextW, FillRect,
@@ -56,6 +56,33 @@ const AUTO_SPACE_NUMBER: u16 = 1126;
 const FONT_LINE_HEIGHT: u16 = 1127;
 const VERTICAL_ALIGN: u16 = 1128;
 const UNAVAILABLE: u16 = 1139;
+/// The 탭 설정 tab's controls use 1140–1179 (and the position field's spin at +SPIN).
+const TABS: u16 = 1140;
+const TAB_KIND: u16 = 1150;
+const TAB_LEADER: u16 = 1154;
+const TAB_POSITION: u16 = 1155;
+const TAB_ADD: u16 = 1156;
+const TAB_LIST: u16 = 1157;
+const TAB_DELETE: u16 = 1158;
+const TAB_CLEAR: u16 = 1159;
+const TAB_AUTO_LEFT: u16 = 1160;
+const TAB_AUTO_RIGHT: u16 = 1161;
+const TAB_LAST: u16 = 1179;
+/// 탭 종류 in the stored order, and 채울 모양 by its stored line code.
+const TAB_KINDS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
+const TAB_LEADERS: [&str; 4] = ["없음", "실선", "파선", "점선"];
+const MAX_TAB_STOPS: usize = 32;
+/// The 테두리/배경 tab's controls use 1180–1199.
+const DECOR: u16 = 1180;
+const BORDER_KIND: u16 = 1190;
+const BORDER_COLOUR: u16 = 1191;
+const FILL_KIND: u16 = 1192;
+const FILL_COLOUR: u16 = 1193;
+const DECOR_LAST: u16 = 1199;
+
+/// A paragraph's solid border colour and solid background colour; `None` means it has none.
+pub(crate) type Decoration = (Option<[u8; 3]>, Option<[u8; 3]>);
+const MAX_TAB_UNITS: u32 = 283_465;
 const VERTICAL_ALIGNMENTS: [&str; 4] = ["글꼴 기준", "위쪽", "가운데", "아래"];
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
@@ -80,7 +107,7 @@ static LAYOUT: Layout = Layout { width: 551, height: 606, controls: &CONTROLS, d
     Decor::Frame([33, 421, 399, 118]),
 ] };
 
-static CONTROLS: [Control; 67] = {
+static CONTROLS: [Control; 95] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(576, 457);
     [
         c(APPLY, Kind::DefaultButton, [460, 11, 81, 28], "설정(&D)"),
@@ -145,6 +172,34 @@ static CONTROLS: [Control; 67] = {
         c(EXTENDED + 3, Kind::Section, [32, 280, 400, 16], "세로 정렬"),
         c(EXTENDED + 4, Kind::Label, [44, 304, 30, 23], "정렬"),
         c(VERTICAL_ALIGN, Kind::Combo, [87, 304, 134, 23], ""),
+        c(TABS, Kind::Section, [32, 58, 400, 16], "탭 종류"),
+        c(TAB_KIND, Kind::Radio, [44, 80, 60, 20], "왼쪽"),
+        c(TAB_KIND + 1, Kind::Radio, [110, 80, 70, 20], "오른쪽"),
+        c(TAB_KIND + 2, Kind::Radio, [186, 80, 70, 20], "가운데"),
+        c(TAB_KIND + 3, Kind::Radio, [262, 80, 70, 20], "소수점"),
+        c(TABS + 1, Kind::Label, [44, 112, 52, 23], "채울 모양"),
+        c(TAB_LEADER, Kind::Combo, [100, 112, 121, 23], ""),
+        c(TABS + 2, Kind::Label, [243, 112, 52, 23], "탭 위치"),
+        field(TAB_POSITION, [300, 115, 46, 18], "pt"),
+        c(TAB_POSITION + SPIN, Kind::Spin, [373, 111, 15, 25], ""),
+        c(TAB_ADD, Kind::Button, [394, 111, 38, 25], "추가"),
+        c(TABS + 3, Kind::Section, [32, 148, 400, 16], "탭 목록"),
+        c(TAB_LIST, Kind::List, [44, 172, 300, 120], ""),
+        c(TAB_DELETE, Kind::Button, [352, 172, 80, 25], "지우기"),
+        c(TAB_CLEAR, Kind::Button, [352, 202, 80, 25], "모두 지우기"),
+        c(TABS + 4, Kind::Section, [32, 304, 400, 16], "자동 탭"),
+        c(TAB_AUTO_LEFT, Kind::Check, [44, 328, 220, 20], "내어 쓰기용 자동 탭"),
+        c(TAB_AUTO_RIGHT, Kind::Check, [44, 352, 220, 20], "문단 오른쪽 끝 자동 탭"),
+        c(DECOR, Kind::Section, [32, 58, 400, 16], "테두리"),
+        c(DECOR + 1, Kind::Label, [44, 84, 30, 23], "종류"),
+        c(BORDER_KIND, Kind::Combo, [87, 84, 134, 23], ""),
+        c(DECOR + 2, Kind::Label, [243, 84, 30, 23], "색"),
+        c(BORDER_COLOUR, Kind::OwnerButton, [280, 84, 60, 23], "테두리 색"),
+        c(DECOR + 3, Kind::Section, [32, 126, 400, 16], "배경"),
+        c(DECOR + 4, Kind::Label, [44, 152, 30, 23], "면 색"),
+        c(FILL_KIND, Kind::Combo, [87, 152, 134, 23], ""),
+        c(DECOR + 5, Kind::Label, [243, 152, 30, 23], "색"),
+        c(FILL_COLOUR, Kind::OwnerButton, [280, 152, 60, 23], "면 색"),
         c(UNAVAILABLE, Kind::Label, [44, 200, 380, 23], "이 탭의 설정은 아직 Jueony에서 바꿀 수 없습니다."),
         c(PREVIEW, Kind::OwnerStatic, [34, 422, 397, 116], ""),
         settings_label,
@@ -157,11 +212,35 @@ struct State {
     target: ParagraphShapeTarget,
     alignment: Cell<ParagraphAlignment>,
     tab: Cell<usize>,
-    result: RefCell<Option<ParagraphShape>>,
+    /// The paragraph's tab stops as edited on 탭 설정; `None` when they cannot be edited here.
+    tabs: RefCell<Option<ParagraphTabs>>,
+    /// Whether 테두리/배경 can be edited for this paragraph, and the colours its buttons show.
+    decorated: bool,
+    initial_decoration: Option<Decoration>,
+    border_colour: Cell<[u8; 3]>,
+    fill_colour: Cell<[u8; 3]>,
+    result: RefCell<Option<ShapeChoice>>,
 }
 
-pub(crate) fn edit_paragraph_shape(owner: HWND, target: ParagraphShapeTarget) -> Option<ParagraphShape> {
-    let state = State { alignment: Cell::new(target.shape.alignment), tab: Cell::new(0), target, result: RefCell::new(None) };
+/// What 설정 returns: the shape, the tab stops when 탭 설정 changed them, and the border and
+/// background when 테두리/배경 changed them.
+pub(crate) type ShapeChoice = (ParagraphShape, Option<ParagraphTabs>, Option<Decoration>);
+
+/// Shows 문단 모양. `tabs` are the paragraph's tab stops and `decoration` its solid border and
+/// background; either is `None` when this paragraph's cannot be edited.
+pub(crate) fn edit_paragraph_shape(
+    owner: HWND, target: ParagraphShapeTarget, tabs: Option<ParagraphTabs>, decoration: Option<Decoration>,
+) -> Option<ShapeChoice> {
+    let tabs = tabs.filter(|tabs| tabs.stops.iter().all(|stop| stop.alignment < 4 && stop.leader < 4));
+    let initial = tabs.clone();
+    let state = State {
+        alignment: Cell::new(target.shape.alignment), tab: Cell::new(0), target, tabs: RefCell::new(tabs),
+        decorated: decoration.is_some(),
+        initial_decoration: decoration,
+        border_colour: Cell::new(decoration.and_then(|(border, _)| border).unwrap_or([0, 0, 0])),
+        fill_colour: Cell::new(decoration.and_then(|(_, fill)| fill).unwrap_or([229, 229, 229])),
+        result: RefCell::new(None),
+    };
     let template = hd::template("문단 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -170,7 +249,9 @@ pub(crate) fn edit_paragraph_shape(owner: HWND, target: ParagraphShapeTarget) ->
             Some(dialog_proc), LPARAM((&state as *const State) as isize),
         )
     };
-    state.result.into_inner()
+    state.result.into_inner().map(|(shape, tabs, chosen)| {
+        (shape, tabs.filter(|tabs| Some(tabs) != initial.as_ref()), chosen.filter(|chosen| Some(*chosen) != decoration))
+    })
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -287,23 +368,172 @@ fn read_options(window: HWND, options: Option<ParagraphOptions>) -> Option<Parag
     Some(options)
 }
 
-/// Shows the controls of tab `tab`: 0 기본, 1 확장; 탭 설정 and 테두리/배경 show a notice.
+fn tab_row(stop: &ParagraphTabStop) -> String {
+    let kind = TAB_KINDS[usize::from(stop.alignment.min(3))];
+    let leader = TAB_LEADERS[usize::from(stop.leader.min(3))];
+    format!("{:.1} pt\t{kind} · {leader}", f64::from(stop.position) / 100.0)
+}
+
+fn show_tab_list(window: HWND, state: &State, selected: Option<usize>) {
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(TAB_LIST)) }) else { return };
+    // LB_RESETCONTENT, LB_ADDSTRING, LB_SETCURSEL
+    unsafe { SendMessageW(list, 0x0184, None, None) };
+    if let Some(tabs) = state.tabs.borrow().as_ref() {
+        for stop in &tabs.stops {
+            let row: Vec<u16> = tab_row(stop).encode_utf16().chain([0]).collect();
+            unsafe { SendMessageW(list, 0x0180, None, Some(LPARAM(row.as_ptr() as isize))) };
+        }
+        if let Some(row) = selected.filter(|&row| row < tabs.stops.len()) {
+            unsafe { SendMessageW(list, 0x0186, Some(WPARAM(row)), None) };
+        }
+    }
+}
+
+fn initialize_tabs(window: HWND, state: &State) {
+    hd::fill_combo(window, TAB_LEADER, &TAB_LEADERS, 0);
+    let _ = unsafe { CheckRadioButton(window, i32::from(TAB_KIND), i32::from(TAB_KIND + 3), i32::from(TAB_KIND)) };
+    set_text(window, TAB_POSITION, "40.0");
+    let tabs = state.tabs.borrow();
+    match tabs.as_ref() {
+        Some(tabs) => {
+            set_check(window, TAB_AUTO_LEFT, tabs.auto_left);
+            set_check(window, TAB_AUTO_RIGHT, tabs.auto_right);
+        }
+        None => {
+            for id in (TAB_KIND..=TAB_AUTO_RIGHT).chain([TAB_POSITION + SPIN]) {
+                enable(window, id, false);
+            }
+        }
+    }
+    drop(tabs);
+    show_tab_list(window, state, None);
+}
+
+/// 추가: puts a stop of the chosen kind at 탭 위치, replacing one already there.
+fn add_tab(window: HWND, state: &State) -> Result<(), &'static str> {
+    let position = get_number(window, TAB_POSITION).map(|points| (points * 100.0).round())
+        .filter(|units| (1.0..=f64::from(MAX_TAB_UNITS)).contains(units))
+        .ok_or("탭 위치에 0보다 큰 수를 입력하세요.")? as u32;
+    let alignment = (0..4_u16).find(|&kind| checked(window, TAB_KIND + kind)).unwrap_or(0) as u8;
+    let leader = hd::combo_selection(window, TAB_LEADER).map_or(0, |index| index.min(3) as u8);
+    let stop = ParagraphTabStop { position, alignment, leader };
+    let row = {
+        let mut tabs = state.tabs.borrow_mut();
+        let Some(tabs) = tabs.as_mut() else { return Ok(()) };
+        match tabs.stops.binary_search_by_key(&position, |stop| stop.position) {
+            Ok(row) => {
+                tabs.stops[row] = stop;
+                row
+            }
+            Err(_) if tabs.stops.len() >= MAX_TAB_STOPS => return Err("탭은 32개까지 넣을 수 있습니다."),
+            Err(row) => {
+                tabs.stops.insert(row, stop);
+                row
+            }
+        }
+    };
+    show_tab_list(window, state, Some(row));
+    Ok(())
+}
+
+fn remove_tabs(window: HWND, state: &State, all: bool) {
+    let row = unsafe { GetDlgItem(Some(window), i32::from(TAB_LIST)) }
+        .map_or(-1, |list| unsafe { SendMessageW(list, 0x0188, None, None) }.0);
+    {
+        let mut tabs = state.tabs.borrow_mut();
+        let Some(tabs) = tabs.as_mut() else { return };
+        if all {
+            tabs.stops.clear();
+        } else if row >= 0 && (row as usize) < tabs.stops.len() {
+            tabs.stops.remove(row as usize);
+        } else {
+            return;
+        }
+    }
+    show_tab_list(window, state, (!all).then_some(row.max(0) as usize));
+}
+
+/// The stops as edited, with the 자동 탭 boxes read from the dialog.
+fn read_tabs(window: HWND, state: &State) -> Option<ParagraphTabs> {
+    let mut tabs = state.tabs.borrow().clone()?;
+    tabs.auto_left = checked(window, TAB_AUTO_LEFT);
+    tabs.auto_right = checked(window, TAB_AUTO_RIGHT);
+    Some(tabs)
+}
+
+fn initialize_decoration(window: HWND, state: &State, decoration: Option<Decoration>) {
+    let (border, fill) = decoration.unwrap_or((None, None));
+    hd::fill_combo(window, BORDER_KIND, &["없음", "실선"], usize::from(border.is_some()));
+    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(fill.is_some()));
+    if !state.decorated {
+        for id in [BORDER_KIND, BORDER_COLOUR, FILL_KIND, FILL_COLOUR] {
+            enable(window, id, false);
+        }
+    }
+}
+
+fn read_decoration(window: HWND, state: &State) -> Option<Decoration> {
+    if !state.decorated {
+        return None;
+    }
+    let on = |id: u16| hd::combo_selection(window, id) == Some(1);
+    Some((on(BORDER_KIND).then(|| state.border_colour.get()), on(FILL_KIND).then(|| state.fill_colour.get())))
+}
+
+/// A colour button: the chosen colour inside a grey edge.
+fn draw_colour(item: &DRAWITEMSTRUCT, [r, g, b]: [u8; 3]) {
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, FrameRect};
+    let colour = COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16));
+    unsafe {
+        FillRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(WHITE_BRUSH).0));
+        let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
+        let fill = CreateSolidBrush(colour);
+        FillRect(item.hDC, &inner, fill);
+        let _ = DeleteObject(HGDIOBJ(fill.0));
+        let edge = CreateSolidBrush(COLORREF(0x00AD_ADAD));
+        FrameRect(item.hDC, &item.rcItem, edge);
+        let _ = DeleteObject(HGDIOBJ(edge.0));
+    }
+}
+
+/// Opens the palette under a colour button and turns that border or background on.
+fn choose_colour(window: HWND, state: &State, id: u16) {
+    let Ok(button) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return };
+    let mut rect = RECT::default();
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(button, &mut rect) }.is_err() {
+        return;
+    }
+    let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
+    let Some(colour) = crate::color_palette::pick_colour(window, anchor) else { return };
+    let (cell, kind) = if id == BORDER_COLOUR { (&state.border_colour, BORDER_KIND) } else { (&state.fill_colour, FILL_KIND) };
+    cell.set(colour);
+    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(kind)) } {
+        // CB_SETCURSEL
+        unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(1)), None) };
+    }
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true) };
+}
+
+/// Shows the controls of tab `tab`: 0 기본, 1 확장, 2 탭 설정, 3 테두리/배경.
 fn show_tab(window: HWND, tab: usize) {
     let mut child = unsafe { GetWindow(window, GW_CHILD) };
     while let Ok(control) = child {
         let id = unsafe { GetDlgCtrlID(control) } as u16;
-        let shared = matches!(id, APPLY | CANCEL | PREVIEW | 0x73F0 | 0x73F1) || (!(EXTENDED..=UNAVAILABLE).contains(&id) && {
+        let shared = matches!(id, APPLY | CANCEL | PREVIEW | 0x73F0 | 0x73F1) || (!(EXTENDED..=DECOR_LAST).contains(&id) && {
             let mut buffer = [0_u16; 16];
             let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
             String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정"
         });
         if !shared {
             let page = match id {
-                UNAVAILABLE => 2,
+                UNAVAILABLE => 4,
+                DECOR..=DECOR_LAST => 3,
                 EXTENDED..UNAVAILABLE => 1,
+                TABS..=TAB_LAST => 2,
+                id if id == TAB_POSITION + SPIN => 2,
                 _ => 0,
             };
-            let visible = page == tab.min(2);
+            let visible = page == tab.min(3);
             let _ = unsafe { ShowWindow(control, if visible { SW_SHOW } else { SW_HIDE }) };
         }
         child = unsafe { GetWindow(control, GW_HWNDNEXT) };
@@ -345,6 +575,8 @@ fn initialize(window: HWND, state: &State) {
         unsafe { SendMessageW(grid, BM_SETCHECK, Some(WPARAM(usize::from(breaking.grid))), None) };
     }
     show_options(window, shape.options);
+    initialize_tabs(window, state);
+    initialize_decoration(window, state, state.initial_decoration);
     first_line_mode(window);
     show_alignment(window, shape.alignment);
     show_tab(window, 0);
@@ -438,6 +670,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             draw_preview(window, item, state);
             return 1;
         }
+        if matches!(item.CtlID as u16, BORDER_COLOUR | FILL_COLOUR) {
+            let cell = if item.CtlID as u16 == BORDER_COLOUR { &state.border_colour } else { &state.fill_colour };
+            draw_colour(item, cell.get());
+            return 1;
+        }
     }
     if let Some(result) = hd::handle(window, message, word, parameter) {
         return result;
@@ -464,7 +701,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         APPLY => match read(window, state) {
             Ok(shape) => {
-                *state.result.borrow_mut() = Some(shape);
+                *state.result.borrow_mut() = Some((shape, read_tabs(window, state), read_decoration(window, state)));
                 let _ = unsafe { EndDialog(window, APPLY as isize) };
             }
             Err(message) => {
@@ -473,6 +710,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
         },
         NORMAL | INDENT | HANGING => first_line_mode(window),
+        TAB_ADD => {
+            if let Err(message) = add_tab(window, state) {
+                let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+                unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("문단 모양"), MB_ICONWARNING) };
+            }
+        }
+        BORDER_COLOUR | FILL_COLOUR => choose_colour(window, state, id),
+        TAB_DELETE => remove_tabs(window, state, false),
+        TAB_CLEAR => remove_tabs(window, state, true),
         id if (ALIGN_FIRST..ALIGN_FIRST + 6).contains(&id) => {
             let alignment = ALIGNMENTS[usize::from(id - ALIGN_FIRST)].0;
             state.alignment.set(alignment);

@@ -491,6 +491,38 @@ pub enum PortableStylePackage {
     Character(PortableParagraphStyleDefinition),
 }
 
+/// 문단 모양's 확장 tab: the paragraph kind and the 기타 and 세로 정렬 settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphOptions {
+    /// 문단 종류: 0 없음, 1 개요 문단, 2 번호 문단, 3 글머리표 문단. Read-only.
+    pub kind: u8,
+    /// Zero-based 수준 of a numbered paragraph. Read-only.
+    pub level: u8,
+    pub widow_orphan: bool,
+    pub keep_with_next: bool,
+    pub keep_lines: bool,
+    pub page_break_before: bool,
+    /// 세로 정렬: 0 글꼴 기준, 1 위쪽, 2 가운데, 3 아래.
+    pub vertical_align: u8,
+    pub font_line_height: bool,
+    pub single_line: bool,
+    pub auto_space_korean_english: bool,
+    pub auto_space_korean_number: bool,
+}
+
+/// A paragraph's 줄 나눔 기준, as 문단 모양 shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphBreaking {
+    /// 한글 단위: `true` for 어절, `false` for 글자.
+    pub korean_by_word: bool,
+    /// 영어 단위: 0 단어, 1 하이픈, 2 글자.
+    pub english: u8,
+    /// 최소 공백, 25–100 percent.
+    pub minimum_space: u8,
+    /// 편집 용지의 줄 격자 사용.
+    pub grid: bool,
+}
+
 /// Paragraph distances in the document model's native units (1/14400 inch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphGeometry {
@@ -2859,6 +2891,30 @@ impl Document {
         &mut self, paragraph: BodyParagraph, percent: i32,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_percent_line_spacing(paragraph, percent)
+    }
+
+    /// Reads a body paragraph's 줄 나눔 기준 (문단 모양's line-breaking settings).
+    pub fn body_paragraph_breaking(&self, paragraph: BodyParagraph) -> Result<ParagraphBreaking, EditDocumentError> {
+        self.inner.body_paragraph_breaking(paragraph)
+    }
+
+    /// Changes a body paragraph's 줄 나눔 기준 and reflows that paragraph.
+    pub fn set_body_paragraph_breaking(
+        &mut self, paragraph: BodyParagraph, breaking: ParagraphBreaking,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_breaking(paragraph, breaking)
+    }
+
+    /// Reads a body paragraph's 문단 모양 확장 settings.
+    pub fn body_paragraph_options(&self, paragraph: BodyParagraph) -> Result<ParagraphOptions, EditDocumentError> {
+        self.inner.body_paragraph_options(paragraph)
+    }
+
+    /// Changes a body paragraph's 문단 모양 확장 settings; the kind and level must stay as read.
+    pub fn set_body_paragraph_options(
+        &mut self, paragraph: BodyParagraph, options: ParagraphOptions,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_options(paragraph, options)
     }
 
     pub fn set_body_paragraph_alignment(

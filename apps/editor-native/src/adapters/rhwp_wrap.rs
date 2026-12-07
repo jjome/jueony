@@ -8,7 +8,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, SectionPageSetup, TableAddress, TableCellRegion,
+    PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -1386,6 +1386,60 @@ impl DocumentEngine for RhwpWrap {
                 spacing_after: geometry.spacing_after,
             })
             .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_breaking(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphBreaking, DocumentError> {
+        document.body_paragraph_breaking(body_paragraph(paragraph)).map(|breaking| ParagraphBreaking {
+            korean_by_word: breaking.korean_by_word,
+            english: breaking.english,
+            minimum_space: breaking.minimum_space,
+            grid: breaking.grid,
+        }).map_err(edit_error)
+    }
+
+    fn set_paragraph_breaking(
+        &self, document: &mut Document, paragraph: Paragraph, breaking: ParagraphBreaking,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_breaking(body_paragraph(paragraph), rhwp_wrap::ParagraphBreaking {
+            korean_by_word: breaking.korean_by_word,
+            english: breaking.english,
+            minimum_space: breaking.minimum_space,
+            grid: breaking.grid,
+        }).map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_options(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
+        document.body_paragraph_options(body_paragraph(paragraph)).map(|options| ParagraphOptions {
+            kind: options.kind,
+            level: options.level,
+            widow_orphan: options.widow_orphan,
+            keep_with_next: options.keep_with_next,
+            keep_lines: options.keep_lines,
+            page_break_before: options.page_break_before,
+            vertical_align: options.vertical_align,
+            font_line_height: options.font_line_height,
+            single_line: options.single_line,
+            auto_space_korean_english: options.auto_space_korean_english,
+            auto_space_korean_number: options.auto_space_korean_number,
+        }).map_err(edit_error)
+    }
+
+    fn set_paragraph_options(
+        &self, document: &mut Document, paragraph: Paragraph, options: ParagraphOptions,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_options(body_paragraph(paragraph), rhwp_wrap::ParagraphOptions {
+            kind: options.kind,
+            level: options.level,
+            widow_orphan: options.widow_orphan,
+            keep_with_next: options.keep_with_next,
+            keep_lines: options.keep_lines,
+            page_break_before: options.page_break_before,
+            vertical_align: options.vertical_align,
+            font_line_height: options.font_line_height,
+            single_line: options.single_line,
+            auto_space_korean_english: options.auto_space_korean_english,
+            auto_space_korean_number: options.auto_space_korean_number,
+        }).map(|edit| edit.changed).map_err(edit_error)
     }
 
     fn cell_caret_rect(&self, document: &Document, at: CellTextPosition) -> Result<PageCaretRect, DocumentError> {

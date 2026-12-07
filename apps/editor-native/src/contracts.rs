@@ -6,7 +6,7 @@ use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -432,6 +432,26 @@ pub(crate) trait DocumentEngine {
 
     fn set_paragraph_geometry(
         &self, _: &mut Self::Document, _: Paragraph, _: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_breaking(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphBreaking, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_breaking(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphBreaking,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_options(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphOptions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_options(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphOptions,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

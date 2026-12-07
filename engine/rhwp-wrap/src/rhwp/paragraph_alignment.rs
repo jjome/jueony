@@ -16,7 +16,7 @@ use super::preservation::{
 };
 use super::{EngineDocument, structurally_editable_paragraph};
 use crate::{
-    AppliedEdit, BasicNumbering, BasicNumberingPattern, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry,
+    AppliedEdit, BasicNumbering, BasicNumberingPattern, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions,
     ParagraphNumbering, ParagraphOutline, ParagraphTabStop, ParagraphTabs,
 };
 
@@ -2195,9 +2195,142 @@ impl EngineDocument {
         &mut self, target: BodyParagraph, mods: &ParaShapeMods, appended: Option<AppendedParagraphResource>,
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let (source_id, current_shape) = supported_shape(&self.core, target)?;
+        let (_, current_shape) = supported_shape(&self.core, target)?;
         let mut desired = mods.apply_to(current_shape);
         if let Some(percent) = mods.line_spacing { desired.line_spacing_v2 = percent as u32; }
+        let reflows = mods.indent.is_some() || mods.line_spacing.is_some();
+        self.apply_desired_paragraph_shape(target, desired, reflows, mods.line_spacing.is_some(), appended, apply)
+    }
+
+    /// The 줄 나눔 기준 of a body paragraph: 한글 단위, 영어 단위, 최소 공백 and 줄 격자.
+    pub(crate) fn body_paragraph_breaking(&self, target: BodyParagraph) -> Result<ParagraphBreaking, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let english = match shape.break_latin_word.as_deref() {
+            Some("HYPHENATION") => 1,
+            Some("BREAK_WORD") => 2,
+            Some(_) => 0,
+            None => ((shape.attr1 >> 5) & 0x03).min(2) as u8,
+        };
+        Ok(ParagraphBreaking {
+            korean_by_word: (shape.attr1 >> 7) & 1 == 0,
+            english,
+            minimum_space: 100 - (((shape.attr1 >> 9) & 0x7f).min(75) as u8),
+            grid: (shape.attr1 >> 8) & 1 == 1,
+        })
+    }
+
+    pub(crate) fn set_body_paragraph_breaking(
+        &mut self, target: BodyParagraph, breaking: ParagraphBreaking,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if breaking.english > 2 || !(25..=100).contains(&breaking.minimum_space) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if self.body_paragraph_breaking(target)? == breaking {
+            return Ok(applied(target, false));
+        }
+        let (_, current) = supported_shape(&self.core, target)?;
+        let mut desired = current.clone();
+        desired.raw_data = None;
+        let condense = u32::from(100 - breaking.minimum_space);
+        desired.attr1 = (desired.attr1 & !((0x03 << 5) | (1 << 7) | (1 << 8) | (0x7f << 9)))
+            | (u32::from(breaking.english) << 5)
+            | (u32::from(!breaking.korean_by_word) << 7)
+            | (u32::from(breaking.grid) << 8)
+            | (condense << 9);
+        if desired.break_latin_word.is_some() {
+            let lexical = ["KEEP_WORD", "HYPHENATION", "BREAK_WORD"][usize::from(breaking.english)];
+            desired.break_latin_word = Some(lexical.to_string());
+        }
+        let staged = desired.clone();
+        self.apply_desired_paragraph_shape(target, desired, true, false, None, move |core| {
+            let info = &mut core.document_mut().doc_info;
+            let index = info.para_shapes.iter().position(|shape| shape == &staged).unwrap_or(info.para_shapes.len());
+            let id = u16::try_from(index).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            if index == info.para_shapes.len() {
+                info.para_shapes.push(staged);
+                info.raw_stream_dirty = true;
+            }
+            core.set_para_shape_id_native(target.section, target.paragraph, id)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
+    /// 문단 모양's 확장 settings of a body paragraph.
+    pub(crate) fn body_paragraph_options(&self, target: BodyParagraph) -> Result<ParagraphOptions, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let bit = |value: u32, index: u32| (value >> index) & 1 == 1;
+        Ok(ParagraphOptions {
+            kind: ((shape.attr1 >> 23) & 0x03) as u8,
+            level: shape.para_level,
+            widow_orphan: bit(shape.attr1, 16),
+            keep_with_next: bit(shape.attr1, 17),
+            keep_lines: bit(shape.attr1, 18),
+            page_break_before: bit(shape.attr1, 19),
+            vertical_align: ((shape.attr1 >> 20) & 0x03) as u8,
+            font_line_height: bit(shape.attr1, 22),
+            single_line: shape.attr2 & 0x03 == 1,
+            auto_space_korean_english: bit(shape.attr2, 4),
+            auto_space_korean_number: bit(shape.attr2, 5),
+        })
+    }
+
+    /// Changes the 확장 settings that 문단 모양 edits. The paragraph kind and level are read-only here.
+    pub(crate) fn set_body_paragraph_options(
+        &mut self, target: BodyParagraph, options: ParagraphOptions,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if options.vertical_align > 3 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let current = self.body_paragraph_options(target)?;
+        if options.kind != current.kind || options.level != current.level {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let changed = |wanted: bool, had: bool| (wanted != had).then_some(wanted);
+        let mods = ParaShapeMods {
+            widow_orphan: changed(options.widow_orphan, current.widow_orphan),
+            keep_with_next: changed(options.keep_with_next, current.keep_with_next),
+            keep_lines: changed(options.keep_lines, current.keep_lines),
+            page_break_before: changed(options.page_break_before, current.page_break_before),
+            font_line_height: changed(options.font_line_height, current.font_line_height),
+            single_line: changed(options.single_line, current.single_line),
+            auto_space_kr_en: changed(options.auto_space_korean_english, current.auto_space_korean_english),
+            auto_space_kr_num: changed(options.auto_space_korean_number, current.auto_space_korean_number),
+            vertical_align: (options.vertical_align != current.vertical_align).then_some(options.vertical_align),
+            ..ParaShapeMods::default()
+        };
+        let mut properties = serde_json::Map::new();
+        let mut put = |key: &str, value: Option<serde_json::Value>| {
+            if let Some(value) = value {
+                properties.insert(key.to_owned(), value);
+            }
+        };
+        put("widowOrphan", mods.widow_orphan.map(Into::into));
+        put("keepWithNext", mods.keep_with_next.map(Into::into));
+        put("keepLines", mods.keep_lines.map(Into::into));
+        put("pageBreakBefore", mods.page_break_before.map(Into::into));
+        put("fontLineHeight", mods.font_line_height.map(Into::into));
+        put("singleLine", mods.single_line.map(Into::into));
+        put("autoSpaceKrEn", mods.auto_space_kr_en.map(Into::into));
+        put("autoSpaceKrNum", mods.auto_space_kr_num.map(Into::into));
+        put("verticalAlign", mods.vertical_align.map(Into::into));
+        if properties.is_empty() {
+            return Ok(applied(target, false));
+        }
+        let properties = serde_json::Value::Object(properties).to_string();
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let desired = mods.apply_to(shape);
+        self.apply_desired_paragraph_shape(target, desired, true, false, None, |core| {
+            core.apply_para_format_native(target.section, target.paragraph, &properties)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
+    fn apply_desired_paragraph_shape(
+        &mut self, target: BodyParagraph, desired: ParaShape, reflows: bool, single_page: bool,
+        appended: Option<AppendedParagraphResource>,
+        apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source_id, current_shape) = supported_shape(&self.core, target)?;
         if &desired == current_shape {
             return Ok(applied(target, false));
         }
@@ -2280,9 +2413,9 @@ impl EngineDocument {
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             if (shift_following && core.page_count() != 1)
                 || !same_target_shape(shape, &desired)
-                || (mods.line_spacing.is_some() && core.page_count() != 1)
+                || (single_page && core.page_count() != 1)
                 || !matches_section(&mut expected, &document.sections[target.section], target.paragraph,
-                    mods.indent.is_some() || mods.line_spacing.is_some())
+                    reflows)
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
@@ -4943,6 +5076,72 @@ mod tests {
             // The base style stays refused whatever its link.
             let base = document.next_paragraph_style(0).unwrap().unwrap_or(0);
             assert_eq!(document.set_next_paragraph_style(0, base), Err(EditDocumentError::UnsupportedContent));
+        }
+    }
+}
+
+#[cfg(test)]
+mod breaking_tests {
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, EditDocumentError, NewDocument, ParagraphBreaking, ParagraphOptions, TextRange};
+
+    #[test]
+    fn paragraph_breaking_changes_and_survives_saving() {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "가나다라 abcdef",
+        }).unwrap();
+        let original = document.body_paragraph_breaking(first).unwrap();
+        let wanted = ParagraphBreaking {
+            korean_by_word: !original.korean_by_word,
+            english: 2,
+            minimum_space: 60,
+            grid: !original.grid,
+        };
+        assert_eq!(document.set_body_paragraph_breaking(first, ParagraphBreaking { minimum_space: 10, ..wanted }),
+            Err(EditDocumentError::InvalidRange));
+        assert!(document.set_body_paragraph_breaking(first, wanted).unwrap().changed);
+        assert_eq!(document.body_paragraph_breaking(first).unwrap(), wanted);
+        assert!(!document.set_body_paragraph_breaking(first, wanted).unwrap().changed);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_breaking(first).unwrap(), wanted, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn paragraph_options_change_and_survive_saving() {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "가나다라 abc 123",
+        }).unwrap();
+        let original = document.body_paragraph_options(first).unwrap();
+        assert_eq!(original.kind, 0);
+        let wanted = ParagraphOptions {
+            widow_orphan: !original.widow_orphan,
+            keep_with_next: !original.keep_with_next,
+            keep_lines: !original.keep_lines,
+            page_break_before: !original.page_break_before,
+            vertical_align: 2,
+            font_line_height: !original.font_line_height,
+            single_line: !original.single_line,
+            auto_space_korean_english: !original.auto_space_korean_english,
+            auto_space_korean_number: !original.auto_space_korean_number,
+            ..original
+        };
+        assert_eq!(document.set_body_paragraph_options(first, ParagraphOptions { vertical_align: 4, ..wanted }),
+            Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.set_body_paragraph_options(first, ParagraphOptions { kind: 2, ..wanted }),
+            Err(EditDocumentError::UnsupportedContent));
+        assert!(document.set_body_paragraph_options(first, wanted).unwrap().changed);
+        assert_eq!(document.body_paragraph_options(first).unwrap(), wanted);
+        assert!(!document.set_body_paragraph_options(first, wanted).unwrap().changed);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_options(first).unwrap(), wanted, "{format:?}");
         }
     }
 }

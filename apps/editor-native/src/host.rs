@@ -18,7 +18,7 @@ use crate::model::{
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength,
-    Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
+    Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
@@ -498,6 +498,28 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
+    }
+
+    pub(crate) fn paragraph_breaking(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphBreaking, DocumentError> {
+        self.editing.paragraph_breaking(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_breaking(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, breaking: ParagraphBreaking,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_breaking(doc, version, paragraph, breaking)
+    }
+
+    pub(crate) fn paragraph_options(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
+        self.editing.paragraph_options(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_options(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, options: ParagraphOptions,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_options(doc, version, paragraph, options)
     }
 
     pub(crate) fn new_basic_bullet_characters(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {

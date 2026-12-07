@@ -11,7 +11,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
     TextRange,
@@ -412,6 +412,42 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, doc| {
             engine.set_paragraph_geometry(doc, paragraph, geometry).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_breaking(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphBreaking, DocumentError> {
+        self.engine.paragraph_breaking(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_breaking(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        breaking: ParagraphBreaking,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_breaking(doc, paragraph, breaking).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_options(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphOptions, DocumentError> {
+        self.engine.paragraph_options(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_options(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        options: ParagraphOptions,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_options(doc, paragraph, options).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

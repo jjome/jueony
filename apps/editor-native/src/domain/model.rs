@@ -240,6 +240,33 @@ pub struct ParagraphGeometry {
     pub spacing_after: i32,
 }
 
+/// A paragraph's 줄 나눔 기준: 한글 단위 (어절 when `korean_by_word`), 영어 단위 (0 단어, 1 하이픈,
+/// 2 글자), 최소 공백 in percent (25–100) and whether it follows the page's line grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphBreaking {
+    pub korean_by_word: bool,
+    pub english: u8,
+    pub minimum_space: u8,
+    pub grid: bool,
+}
+
+/// 문단 모양's 확장 settings. `kind` (0 없음, 1 개요, 2 번호, 3 글머리표) and `level` are read-only;
+/// `vertical_align` is 0 글꼴 기준, 1 위쪽, 2 가운데, 3 아래.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphOptions {
+    pub kind: u8,
+    pub level: u8,
+    pub widow_orphan: bool,
+    pub keep_with_next: bool,
+    pub keep_lines: bool,
+    pub page_break_before: bool,
+    pub vertical_align: u8,
+    pub font_line_height: bool,
+    pub single_line: bool,
+    pub auto_space_korean_english: bool,
+    pub auto_space_korean_number: bool,
+}
+
 /// A document-local definition ID and zero-based numbering level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphNumbering {

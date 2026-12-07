@@ -13,7 +13,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -568,6 +568,28 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
+    }
+
+    pub fn paragraph_breaking(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphBreaking, DocumentError> {
+        self.host.paragraph_breaking(version, paragraph)
+    }
+
+    /// Changes one body paragraph's 줄 나눔 기준. Equal settings leave the version unchanged.
+    pub fn set_paragraph_breaking(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, breaking: ParagraphBreaking,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_breaking(version, paragraph, breaking)
+    }
+
+    pub fn paragraph_options(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
+        self.host.paragraph_options(version, paragraph)
+    }
+
+    /// Changes one body paragraph's 문단 모양 확장 settings. Equal settings leave the version unchanged.
+    pub fn set_paragraph_options(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, options: ParagraphOptions,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_options(version, paragraph, options)
     }
 
     pub fn set_adjacent_paragraph_geometries(

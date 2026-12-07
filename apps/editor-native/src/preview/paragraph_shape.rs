@@ -1,7 +1,7 @@
 //! Reading and applying the 문단 모양 (paragraph shape) of the caret's body paragraph.
 
 use super::*;
-use jueony_editor_native::ParagraphGeometry;
+use jueony_editor_native::{ParagraphBreaking, ParagraphGeometry, ParagraphOptions};
 
 /// The paragraph shape shown and edited by the 문단 모양 dialog. Lengths are in paragraph units
 /// (200 per point); line spacing is a percentage.
@@ -10,6 +10,10 @@ pub(crate) struct ParagraphShape {
     pub(crate) alignment: ParagraphAlignment,
     pub(crate) geometry: ParagraphGeometry,
     pub(crate) line_spacing: i32,
+    /// 줄 나눔 기준, when the engine can change it for this paragraph.
+    pub(crate) breaking: Option<ParagraphBreaking>,
+    /// 확장 settings, when the engine can change them for this paragraph.
+    pub(crate) options: Option<ParagraphOptions>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +33,8 @@ impl Preview {
             alignment: self.editor.paragraph_alignment(self.version, paragraph)?,
             geometry: self.editor.paragraph_geometry(self.version, paragraph)?,
             line_spacing: self.editor.body_percent_line_spacing(self.version, paragraph).unwrap_or(160),
+            breaking: self.editor.paragraph_breaking(self.version, paragraph).ok(),
+            options: self.editor.paragraph_options(self.version, paragraph).ok(),
         };
         Ok(ParagraphShapeTarget { version: self.version, paragraph, shape })
     }
@@ -54,6 +60,18 @@ impl Preview {
         }
         if after.line_spacing != before.line_spacing {
             match self.editor.set_body_percent_line_spacing(version, target.paragraph, after.line_spacing) {
+                Ok(next) => version = next,
+                Err(_) => failed = true,
+            }
+        }
+        if let Some(breaking) = after.breaking.filter(|breaking| Some(*breaking) != before.breaking) {
+            match self.editor.set_paragraph_breaking(version, target.paragraph, breaking) {
+                Ok(next) => version = next,
+                Err(_) => failed = true,
+            }
+        }
+        if let Some(options) = after.options.filter(|options| Some(*options) != before.options) {
+            match self.editor.set_paragraph_options(version, target.paragraph, options) {
                 Ok(next) => version = next,
                 Err(_) => failed = true,
             }

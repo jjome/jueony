@@ -330,14 +330,15 @@ impl Preview {
     }
 
     /// Masks each range with `mask` as one undoable edit; returns how many were masked.
-    pub(crate) fn mask_ranges(&mut self, ranges: &[TextRange], mask: char) -> Result<usize, DocumentError> {
+    /// With `whole`, every character is masked, as 개인 정보 보호 does; otherwise separators stay.
+    pub(crate) fn mask_ranges(&mut self, ranges: &[TextRange], mask: char, whole: bool) -> Result<usize, DocumentError> {
         if ranges.is_empty() {
             return Ok(0);
         }
         let version = self.text_snapshot()?.version;
         let replacements: Vec<String> = ranges.iter().map(|range| {
             let text = self.editor.paragraph(version, range.paragraph).ok().and_then(|text| text.get(range.bytes.clone())).unwrap_or("");
-            crate::privacy::masked(text, mask)
+            if whole { text.chars().map(|_| mask).collect() } else { crate::privacy::masked(text, mask) }
         }).collect();
         let requests: Vec<ReplaceText<'_>> = ranges.iter().zip(&replacements)
             .map(|(range, replacement)| ReplaceText { version, range: range.clone(), replacement })

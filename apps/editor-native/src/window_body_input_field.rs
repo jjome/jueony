@@ -252,7 +252,7 @@ impl WindowState {
                 return "찾는 개인 정보가 문서에 없습니다.".to_owned();
             }
             let message = match request.action {
-                Action::ReplaceAll => match self.preview.borrow_mut().mask_ranges(&found, request.mask) {
+                Action::ReplaceAll => match self.preview.borrow_mut().mask_ranges(&found, request.mask, false) {
                     Ok(count) => format!("{count}개를 바꿨습니다."),
                     Err(_) => "바꿀 수 없는 위치가 있어 바꾸지 않았습니다.".to_owned(),
                 },
@@ -260,7 +260,7 @@ impl WindowState {
                     // The selected match is masked; otherwise the next one is found first.
                     let selected = self.preview.borrow().selected_body_range().map(|(range, _)| range);
                     match selected.filter(|range| found.contains(range)) {
-                        Some(range) => match self.preview.borrow_mut().mask_ranges(&[range], request.mask) {
+                        Some(range) => match self.preview.borrow_mut().mask_ranges(&[range], request.mask, false) {
                             Ok(_) => "1개를 바꿨습니다. 다시 누르면 다음 것을 찾습니다.".to_owned(),
                             Err(_) => "이 위치는 바꿀 수 없습니다.".to_owned(),
                         },
@@ -297,7 +297,7 @@ impl WindowState {
         let Some((range, _)) = self.preview.borrow().selected_body_range() else {
             return self.set_notice(hwnd, "바꿀 개인 정보를 먼저 선택하세요.");
         };
-        let result = self.preview.borrow_mut().mask_ranges(&[range], '*');
+        let result = self.preview.borrow_mut().mask_ranges(&[range], '*', false);
         match result {
             Ok(_) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -354,14 +354,15 @@ impl WindowState {
             let mut records = Vec::new();
             for range in &targets {
                 let Some(original) = self.preview.borrow().range_text(range) else { continue };
-                let masked = crate::privacy::masked(&original, request.mask);
+                // Protection masks every character, as Hangul does.
+                let masked: String = original.chars().map(|_| request.mask).collect();
                 let key = |range: &jueony_editor_native::TextRange| (range.paragraph.section, range.paragraph.index, range.bytes.start);
                 let before = self.preview.borrow().body_search_hits(&masked)
                     .map_or(0, |(hits, _)| hits.iter().filter(|hit| key(&hit.range) < key(range)).count());
                 let earlier = records.iter().filter(|(text, _, _): &&(String, usize, String)| *text == masked).count();
                 records.push((masked, before + earlier, original));
             }
-            let result = self.preview.borrow_mut().mask_ranges(&targets, request.mask);
+            let result = self.preview.borrow_mut().mask_ranges(&targets, request.mask, true);
             let message = match result {
                 Ok(count) => {
                     crate::privacy::protection(|protection| {
@@ -369,6 +370,15 @@ impl WindowState {
                             protection.add(&masked, index, original);
                         }
                     });
+                    // Hangul reports the result in a message box over the dialog.
+                    let text: Vec<u16> = format!("개인 정보 보호하기를 {count}번 했습니다.").encode_utf16().chain([0]).collect();
+                    let title: Vec<u16> = "개인 정보 보호하기".encode_utf16().chain([0]).collect();
+                    unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                            Some(request.window), windows::core::PCWSTR(text.as_ptr()), windows::core::PCWSTR(title.as_ptr()),
+                            windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+                        )
+                    };
                     format!("{count}개를 보호했습니다.")
                 }
                 Err(_) => "보호할 수 없는 위치가 있어 보호하지 않았습니다.".to_owned(),

@@ -60,6 +60,8 @@ struct State {
     current: u8,
     /// One entry per declaration: that style's stored shapes, when the engine can read them.
     details: Vec<Option<ParagraphStyleDetails>>,
+    /// The 단축키 column, one entry per declaration.
+    keys: Vec<String>,
     selected: Cell<usize>,
     result: RefCell<Option<StyleChoice>>,
 }
@@ -121,9 +123,10 @@ static CONTROLS: [Control; 44] = [
 /// Shows 스타일 over `owner`. `details` holds one entry per declaration.
 pub(crate) fn choose_style(
     owner: HWND, declarations: Vec<(u8, String)>, current: u8, details: Vec<Option<ParagraphStyleDetails>>,
+    keys: Vec<String>,
 ) -> Option<StyleChoice> {
     let selected = declarations.iter().position(|(id, _)| *id == current).unwrap_or(0);
-    let state = State { declarations, current, details, selected: Cell::new(selected), result: RefCell::new(None) };
+    let state = State { declarations, current, details, keys, selected: Cell::new(selected), result: RefCell::new(None) };
     let template = hd::template("스타일", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -163,9 +166,10 @@ fn first_line(indent: f64) -> String {
 
 fn initialize(window: HWND, state: &State) {
     if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(STYLES)) } {
-        for (_, name) in &state.declarations {
+        for (index, (_, name)) in state.declarations.iter().enumerate() {
+            let key = state.keys.get(index).map_or("-", String::as_str);
             // The draw routine puts the text after the tab in the 단축키 column.
-            let row: Vec<u16> = format!("{name}\t-").encode_utf16().chain([0]).collect();
+            let row: Vec<u16> = format!("{name}\t{key}").encode_utf16().chain([0]).collect();
             unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(row.as_ptr() as isize))) };
         }
         unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(state.selected.get())), None) };

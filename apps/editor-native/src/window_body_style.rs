@@ -11,9 +11,17 @@ thread_local! {
     static STYLE_TEST_ANCHOR: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) };
 }
 
+/// The style each Ctrl+digit applies, indexed by the digit, as in Hangul.
+const DEFAULT_STYLE_KEYS: [&str; 10] = ["개요 8", "바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6", "개요 7"];
+
+/// What 스타일's 단축키 column shows for a style name.
+pub(super) fn default_style_key_label(name: &str) -> String {
+    DEFAULT_STYLE_KEYS.iter().position(|key| *key == name).map_or_else(|| "-".to_owned(), |digit| format!("Ctrl+{digit}"))
+}
+
 pub(super) fn default_style_shortcut(message: u32, key: super::WPARAM) -> Option<&'static str> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
-    const NAMES: [&str; 10] = ["개요 8", "바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6", "개요 7"];
+    const NAMES: [&str; 10] = DEFAULT_STYLE_KEYS;
     if message != super::WM_KEYDOWN || !super::pressed(VK_CONTROL.0)
         || super::pressed(VK_MENU.0) || super::pressed(VK_SHIFT.0)
     {
@@ -1258,7 +1266,8 @@ impl WindowState {
             captured.declarations.iter().map(|(id, _)| preview.paragraph_style_details(*id)).collect()
         };
         self.file_prompt.set(true);
-        let choice = crate::style_dialog::choose_style(hwnd, captured.declarations.clone(), captured.current, details);
+        let keys = captured.declarations.iter().map(|(_, name)| default_style_key_label(name)).collect();
+        let choice = crate::style_dialog::choose_style(hwnd, captured.declarations.clone(), captured.current, details, keys);
         self.file_prompt.set(false);
         match choice {
             Some(crate::style_dialog::StyleChoice::Apply(id)) => self.run_formatting_edit(hwnd, scope, |preview| {

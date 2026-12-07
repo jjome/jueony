@@ -2,7 +2,7 @@
 pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
-pub use model::{ParagraphStyleBasics, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
+pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
 pub use model::{PageNumberLocation, PageNumberPlacement};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
@@ -154,7 +154,7 @@ pub use model::{
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterTemplate, HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
-    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
+    PageBinding, PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionLineNumbers, SectionPageSetup, BodyCharacterMetrics, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,

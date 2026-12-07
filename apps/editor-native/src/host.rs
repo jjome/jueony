@@ -203,6 +203,12 @@ impl Host {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn paragraph_style_details(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<crate::ParagraphStyleDetails, DocumentError> {
+        self.engine().paragraph_style_details(self.current_document(version)?.engine_document(), id)
+    }
+
     #[cfg(windows)]
     pub(crate) fn stored_paragraph_style_basics(
         &self, version: DocumentVersion, paragraph: Paragraph,
@@ -3198,6 +3204,19 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_section_page_gradient(document, version, section, parity, color)
+    }
+
+    pub(crate) fn section_page_binding(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageBinding, DocumentError> {
+        self.editing.section_page_binding(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_range_page_binding(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, binding: crate::PageBinding,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_range_page_binding(doc, version, sections, binding)
     }
 
     pub(crate) fn section_page_setup(

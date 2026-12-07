@@ -1,14 +1,14 @@
 use ::rhwp::model::{
     control::Control,
     document::Section,
-    page::{PageAreas, PageDef},
+    page::{BindingMethod, PageAreas, PageDef},
     raw_provenance::{record_digest, section_model_digest},
 };
 
 use super::columns::{column_owner, read_columns};
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::{supports_plain_body_edit, EngineDocument};
-use crate::{EditDocumentError, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
+use crate::{EditDocumentError, PageBinding, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
 
 impl EngineDocument {
     pub(crate) fn section_page_setup(&self, section: usize) -> Result<SectionPageSetup, PageSetupError> {
@@ -37,6 +37,80 @@ impl EngineDocument {
             return Err(PageSetupError::SectionNotFound);
         }
         self.set_page_setup_for_indices(sections, setup)
+    }
+
+    pub(crate) fn section_page_binding(&self, section: usize) -> Result<PageBinding, PageSetupError> {
+        let section = self.core.document().sections.get(section).ok_or(PageSetupError::SectionNotFound)?;
+        Ok(read_binding(&section.section_def.page_def))
+    }
+
+    /// Stores 제본 (한쪽, 맞쪽 or 위로) for a run of sections, as one edit.
+    pub(crate) fn set_section_range_page_binding(
+        &mut self, sections: std::ops::Range<usize>, binding: PageBinding,
+    ) -> Result<bool, PageSetupError> {
+        let document = self.core.document();
+        if sections.is_empty() || sections.end > document.sections.len() {
+            return Err(PageSetupError::SectionNotFound);
+        }
+        let code: u32 = match binding {
+            PageBinding::OneSide => 0,
+            PageBinding::Facing => 1,
+            PageBinding::Top => 2,
+        };
+        let mut plans = Vec::new();
+        for index in sections {
+            let original = &document.sections[index];
+            if read_binding(&original.section_def.page_def) == binding {
+                continue;
+            }
+            let current = read_page_setup(&original.section_def.page_def);
+            if !valid_geometry(current) || !supports_page_edit(original, current, current) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            let mut expected = copy_section_model(original);
+            if !raw_section_can_rebuild(original, &expected) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            let page = &mut expected.section_def.page_def;
+            page.binding = match binding {
+                PageBinding::OneSide => BindingMethod::SingleSided,
+                PageBinding::Facing => BindingMethod::DuplexSided,
+                PageBinding::Top => BindingMethod::TopFlip,
+            };
+            page.attr = (page.attr & !0x07) | u32::from(page.landscape) | (code << 1);
+            let page = page.clone();
+            for control in &mut expected.paragraphs[0].controls {
+                if let Control::SectionDef(owner) = control {
+                    owner.page_def = page;
+                    break;
+                }
+            }
+            plans.push((index, expected));
+        }
+        if plans.is_empty() {
+            return Ok(false);
+        }
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            let failed = EditDocumentError::EditFailed;
+            for (index, expected) in plans {
+                let neighbors = other_section_state(core.document(), index);
+                core.set_page_def_native(index, &format!("{{\"binding\":{code}}}")).map_err(|_| failed)?;
+                let document = core.document();
+                let current = document.sections.get(index).ok_or(failed)?;
+                if !matches_updated_section(expected, current, false)
+                    || other_section_state(document, index) != neighbors
+                    || document_resource_state(document) != resources
+                {
+                    return Err(failed);
+                }
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PageSetupError::RecoveryFailed,
+            _ => PageSetupError::UpdateFailed,
+        })?;
+        Ok(true)
     }
 
     fn set_page_setup_for_indices(
@@ -90,6 +164,14 @@ impl EngineDocument {
             _ => PageSetupError::UpdateFailed,
         })?;
         Ok(true)
+    }
+}
+
+fn read_binding(page: &PageDef) -> PageBinding {
+    match page.binding {
+        BindingMethod::SingleSided => PageBinding::OneSide,
+        BindingMethod::DuplexSided => PageBinding::Facing,
+        BindingMethod::TopFlip => PageBinding::Top,
     }
 }
 
@@ -225,6 +307,26 @@ mod tests {
         0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
         0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn binding_is_stored_survives_saving_and_mirrors_even_pages() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::new_document(NewDocument::default()).unwrap();
+            assert_eq!(document.section_page_binding(0), Ok(crate::PageBinding::OneSide));
+            assert_eq!(document.set_section_range_page_binding(0..1, crate::PageBinding::OneSide), Ok(false));
+            assert_eq!(document.set_section_range_page_binding(0..2, crate::PageBinding::Facing), Err(PageSetupError::SectionNotFound));
+            let setup = document.section_page_setup(0).unwrap();
+            assert_eq!(document.set_section_range_page_binding(0..1, crate::PageBinding::Facing), Ok(true));
+            assert_eq!(document.section_page_binding(0), Ok(crate::PageBinding::Facing));
+            assert_eq!(document.section_page_setup(0), Ok(setup), "{format:?}");
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_page_binding(0), Ok(crate::PageBinding::Facing), "{format:?}");
+            assert_eq!(reopened.section_page_setup(0), Ok(setup), "{format:?}");
+            assert_eq!(document.set_section_range_page_binding(0..1, crate::PageBinding::Top), Ok(true));
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_page_binding(0), Ok(crate::PageBinding::Top), "{format:?}");
+        }
+    }
 
     #[test]
     fn letter_landscape_roundtrip_preserves_the_next_sections_header_and_footer() {

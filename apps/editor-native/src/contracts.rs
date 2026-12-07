@@ -1571,6 +1571,18 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError>;
 
+    /// A section's 제본.
+    fn section_page_binding(&self, _document: &Self::Document, _section: usize) -> Result<crate::PageBinding, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Stores 제본 for a run of sections; false when nothing changed.
+    fn set_section_range_page_binding(
+        &self, _document: &mut Self::Document, _sections: std::ops::Range<usize>, _binding: crate::PageBinding,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

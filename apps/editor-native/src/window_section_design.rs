@@ -6,20 +6,34 @@ impl WindowState {
         let Ok((version, section, original)) = captured else {
             return self.set_notice(hwnd, "현재 구역의 용지 설정을 읽을 수 없습니다.");
         };
-        let updated = match edit_page_setup(hwnd, original) {
-            Ok(Some(updated)) => updated,
+        // 제본 is offered only where the engine can read it for this section.
+        let binding = self.preview.borrow().current_page_binding();
+        let chosen = match binding {
+            Some(binding) => crate::page_setup_dialog::edit_page_setup_with_binding(hwnd, original, binding)
+                .map(|choice| choice.map(|(setup, binding)| (setup, Some(binding)))),
+            None => edit_page_setup(hwnd, original).map(|choice| choice.map(|setup| (setup, None))),
+        };
+        let (updated, chosen) = match chosen {
+            Ok(Some(chosen)) => chosen,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let applied = self.preview.borrow_mut().apply_page_setup(version, section, updated);
-        match applied {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(View::fit());
-                self.refresh_file_view(hwnd);
+        let mut changed = match applied {
+            Ok(changed) => changed,
+            Err(_) => return self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        };
+        if let Some(chosen) = chosen.filter(|chosen| Some(*chosen) != binding) {
+            let bound = self.preview.borrow_mut().apply_page_binding(section, chosen);
+            match bound {
+                Ok(bound) => changed |= bound,
+                Err(_) => self.set_notice(hwnd, "현재 구역에 제본 방식을 적용할 수 없습니다."),
             }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        }
+        if changed {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.view.set(View::fit());
+            self.refresh_file_view(hwnd);
         }
     }
 

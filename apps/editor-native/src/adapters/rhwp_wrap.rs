@@ -448,6 +448,26 @@ original: &str, script: Option<&str>,
         ))
     }
 
+    pub(crate) fn paragraph_style_details(
+        document: &Document, id: u8,
+    ) -> Result<crate::ParagraphStyleDetails, DocumentError> {
+        let details = document.paragraph_style_details(id).map_err(|_| DocumentError::Unsupported)?;
+        Ok(crate::ParagraphStyleDetails {
+            margin_left: details.margin_left,
+            margin_right: details.margin_right,
+            indent: details.indent,
+            alignment: details.alignment,
+            line_spacing: details.line_spacing,
+            line_spacing_percent: details.line_spacing_percent,
+            font: details.font,
+            font_size: details.font_size,
+            ratio: details.ratio,
+            spacing: details.spacing,
+            next: details.next,
+            heading: details.heading,
+        })
+    }
+
     pub(crate) fn stored_paragraph_style_basics(
         document: &Document, id: u8,
     ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
@@ -2196,6 +2216,25 @@ impl DocumentEngine for RhwpWrap {
 
     fn replace_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         doc.replace_section_page_gradient(section, parity.map(engine_background_parity), color).map_err(page_setup_error)
+    }
+
+    fn section_page_binding(&self, document: &Document, section: usize) -> Result<crate::PageBinding, DocumentError> {
+        document.section_page_binding(section).map(|binding| match binding {
+            rhwp_wrap::PageBinding::OneSide => crate::PageBinding::OneSide,
+            rhwp_wrap::PageBinding::Facing => crate::PageBinding::Facing,
+            rhwp_wrap::PageBinding::Top => crate::PageBinding::Top,
+        }).map_err(page_setup_error)
+    }
+
+    fn set_section_range_page_binding(
+        &self, document: &mut Document, sections: std::ops::Range<usize>, binding: crate::PageBinding,
+    ) -> Result<bool, DocumentError> {
+        let binding = match binding {
+            crate::PageBinding::OneSide => rhwp_wrap::PageBinding::OneSide,
+            crate::PageBinding::Facing => rhwp_wrap::PageBinding::Facing,
+            crate::PageBinding::Top => rhwp_wrap::PageBinding::Top,
+        };
+        document.set_section_range_page_binding(sections, binding).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {

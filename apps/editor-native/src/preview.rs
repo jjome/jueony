@@ -1383,6 +1383,26 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn current_page_binding(&self) -> Option<jueony_editor_native::PageBinding> {
+        self.editor.section_page_binding(self.version, self.active_section()).ok()
+    }
+
+    /// Stores 제본 for the caret's section. `Ok(false)` when it already had that value.
+    pub(crate) fn apply_page_binding(
+        &mut self, section: usize, binding: jueony_editor_native::PageBinding,
+    ) -> Result<bool, DocumentError> {
+        if self.active_section() != section {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.version;
+        let updated = self.editor.set_section_range_page_binding(version, section..section + 1, binding)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
     pub(crate) fn apply_all_section_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {

@@ -224,6 +224,11 @@ impl Preview {
         Ok(())
     }
 
+    /// One declared paragraph style's stored shapes, for the 스타일 dialog's 정보 sections.
+    pub(crate) fn paragraph_style_details(&self, id: u8) -> Option<jueony_editor_native::ParagraphStyleDetails> {
+        self.editor.paragraph_style_details(self.version, id).ok()
+    }
+
     pub(crate) fn gallery_paragraph_style(&self) -> Result<jueony_editor_native::ParagraphStyleBasics, DocumentError> {
         self.check_body_style_target()?;
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)

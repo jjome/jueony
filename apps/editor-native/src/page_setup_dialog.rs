@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
-use jueony_editor_native::{PageLength, PageMargins, PageOrientation, SectionPageSetup};
+use jueony_editor_native::{PageBinding, PageLength, PageMargins, PageOrientation, SectionPageSetup};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, CheckRadioButton, EM_SETLIMITTEXT, EM_SETSEL};
@@ -68,6 +68,19 @@ pub(crate) fn edit_page_setup(
 pub(crate) fn edit_page_setup_with_title(
     owner: HWND, initial: SectionPageSetup, title: &str,
 ) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
+    Ok(run(owner, initial, title, None)?.map(|(setup, _)| setup))
+}
+
+/// 편집 용지 with 제본 open to choice: returns the page setup and the chosen 제본.
+pub(crate) fn edit_page_setup_with_binding(
+    owner: HWND, initial: SectionPageSetup, binding: PageBinding,
+) -> Result<Option<(SectionPageSetup, PageBinding)>, PageSetupDialogError> {
+    Ok(run(owner, initial, "편집 용지", Some(binding))?.map(|(setup, chosen)| (setup, chosen.unwrap_or(binding))))
+}
+
+fn run(
+    owner: HWND, initial: SectionPageSetup, title: &str, binding: Option<PageBinding>,
+) -> Result<Option<(SectionPageSetup, Option<PageBinding>)>, PageSetupDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -76,6 +89,7 @@ pub(crate) fn edit_page_setup_with_title(
     }
     let state = DialogState {
         initial,
+        binding: Cell::new(binding),
         applied: Cell::new(None),
         failure: RefCell::new(None),
     };
@@ -92,7 +106,7 @@ pub(crate) fn edit_page_setup_with_title(
         return Err(PageSetupDialogError::Windows(error));
     }
     match result {
-        result if result == APPLY as isize => Ok(state.applied.get()),
+        result if result == APPLY as isize => Ok(state.applied.get().map(|setup| (setup, state.binding.get()))),
         result if result == CANCEL as isize => Ok(None),
         _ => Err(PageSetupDialogError::Windows(Error::from_thread())),
     }
@@ -133,6 +147,8 @@ pub(crate) unsafe extern "system" fn apply_landscape_in_test(
 
 struct DialogState {
     initial: SectionPageSetup,
+    /// The chosen 제본; `None` where the caller keeps it fixed at 한쪽.
+    binding: Cell<Option<PageBinding>>,
     applied: Cell<Option<SectionPageSetup>>,
     failure: RefCell<Option<Error>>,
 }
@@ -142,6 +158,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let state = unsafe { &*(parameter.0 as *const DialogState) };
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         initialize_hangul(window, state.initial);
+        show_binding(window, state.binding.get());
         if let Err(error) = initialize(window, state.initial) {
             fail(window, state, error);
         }
@@ -415,9 +432,9 @@ static CONTROLS: [Control; 56] = {
         c(0, Kind::Caption, [147, 209, 60, 18], "가로"),
         c(BIND_ONE, Kind::IconButton(Icon::BindOne), [283, 163, 44, 44], "한쪽"),
         c(0, Kind::Caption, [275, 209, 60, 18], "한쪽"),
-        off(BIND_TWO, Kind::IconButton(Icon::BindTwo), [373, 163, 44, 44], "맞쪽"),
+        c(BIND_TWO, Kind::IconButton(Icon::BindTwo), [373, 163, 44, 44], "맞쪽"),
         c(0, Kind::Caption, [365, 209, 60, 18], "맞쪽"),
-        off(BIND_TOP, Kind::IconButton(Icon::BindTop), [463, 163, 44, 44], "위로"),
+        c(BIND_TOP, Kind::IconButton(Icon::BindTop), [463, 163, 44, 44], "위로"),
         c(0, Kind::Caption, [455, 209, 60, 18], "위로"),
         c(0, Kind::Section, [32, 237, 508, 16], "용지 여백"),
         c(0, Kind::LabelRight, [190, 259, 64, 23], "위쪽"),
@@ -470,7 +487,19 @@ fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
         .unwrap_or(PAPER_KINDS.len());
     hd::fill_combo(window, PAPER_KIND, &kinds, selected);
     show_orientation(window, setup.orientation);
-    hd::set_pressed(window, BIND_ONE, true);
+}
+
+/// Presses the chosen 제본 button; with no choice on offer only 한쪽 stays available.
+fn show_binding(window: HWND, binding: Option<PageBinding>) {
+    let chosen = binding.unwrap_or(PageBinding::OneSide);
+    for (id, value) in [(BIND_ONE, PageBinding::OneSide), (BIND_TWO, PageBinding::Facing), (BIND_TOP, PageBinding::Top)] {
+        hd::set_pressed(window, id, value == chosen);
+        if binding.is_none() && id != BIND_ONE {
+            if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, false) };
+            }
+        }
+    }
 }
 
 fn show_orientation(window: HWND, orientation: PageOrientation) {
@@ -493,8 +522,16 @@ fn hangul_command(window: HWND, word: WPARAM) -> bool {
             show_orientation(window, orientation);
             true
         }
-        BIND_ONE => {
-            hd::set_pressed(window, BIND_ONE, true);
+        BIND_ONE | BIND_TWO | BIND_TOP => {
+            let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const DialogState).as_ref() };
+            if let Some(state) = state.filter(|state| state.binding.get().is_some()) {
+                state.binding.set(Some(match id {
+                    BIND_TWO => PageBinding::Facing,
+                    BIND_TOP => PageBinding::Top,
+                    _ => PageBinding::OneSide,
+                }));
+                show_binding(window, state.binding.get());
+            }
             true
         }
         // CBN_SELCHANGE

@@ -1252,30 +1252,13 @@ impl WindowState {
             return self.set_notice(hwnd, "스타일을 바꿀 일반 본문 문단에 커서를 놓으세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        // Hangul's 스타일 dialog, with the caret paragraph's shape in its 정보 sections.
-        let info = {
+        // Hangul's 스타일 dialog shows the shapes of whichever style is chosen in its list.
+        let details = {
             let preview = self.preview.borrow();
-            let shape = preview.paragraph_shape_target().ok().map(|target| target.shape);
-            let summary = preview.caret_format_summary();
-            shape.zip(summary).map(|(shape, (font, size, line_spacing))| crate::style_dialog::StyleInfo {
-                left: f64::from(shape.geometry.margin_left) / 200.0,
-                right: f64::from(shape.geometry.margin_right) / 200.0,
-                indent: f64::from(shape.geometry.indent) / 200.0,
-                alignment: match shape.alignment {
-                    jueony_editor_native::ParagraphAlignment::Justify => "양쪽",
-                    jueony_editor_native::ParagraphAlignment::Left => "왼쪽",
-                    jueony_editor_native::ParagraphAlignment::Right => "오른쪽",
-                    jueony_editor_native::ParagraphAlignment::Center => "가운데",
-                    jueony_editor_native::ParagraphAlignment::Distribute => "배분",
-                    jueony_editor_native::ParagraphAlignment::Split => "나눔",
-                },
-                line_spacing,
-                font,
-                size: f64::from(size) / 100.0,
-            })
+            captured.declarations.iter().map(|(id, _)| preview.paragraph_style_details(*id)).collect()
         };
         self.file_prompt.set(true);
-        let choice = crate::style_dialog::choose_style(hwnd, captured.declarations.clone(), captured.current, info);
+        let choice = crate::style_dialog::choose_style(hwnd, captured.declarations.clone(), captured.current, details);
         self.file_prompt.set(false);
         match choice {
             Some(crate::style_dialog::StyleChoice::Apply(id)) => self.run_formatting_edit(hwnd, scope, |preview| {

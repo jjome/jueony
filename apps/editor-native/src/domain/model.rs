@@ -14,6 +14,24 @@ pub struct ParagraphTabs {
     pub auto_right: bool,
 }
 
+
+/// One paragraph style's stored shapes, as Hangul's 스타일 dialog lists them. Margins and the
+/// first-line indent are in the stored paragraph units (200 per point), the size in 1/100 pt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphStyleDetails {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub alignment: &'static str,
+    pub line_spacing: i32,
+    pub line_spacing_percent: bool,
+    pub font: String,
+    pub font_size: i32,
+    pub ratio: u8,
+    pub spacing: i8,
+    pub next: Option<String>,
+    pub heading: &'static str,
+}
 /// Basic attributes of a stored, document-local paragraph style.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParagraphStyleBasics {
@@ -738,6 +756,14 @@ pub struct FormatBodyText {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize))]
 pub struct PageLength(pub u32);
+
+/// 편집 용지's 제본: 한쪽, 맞쪽 (even pages mirror the left and right margins) or 위로.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageBinding {
+    OneSide,
+    Facing,
+    Top,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]

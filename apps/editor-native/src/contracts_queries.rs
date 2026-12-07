@@ -212,6 +212,11 @@ pub(crate) trait DocumentStyleReads: DocumentEngine {
         &self, document: &Self::Document, owner: crate::BodyObjectAddress,
     ) -> Option<(crate::view_preferences::DocumentContentFingerprint, crate::PageLength, crate::PageLength)>;
 
+    /// The stored shapes of one paragraph style, for the 스타일 dialog.
+    fn paragraph_style_details(&self, _document: &Self::Document, _style: u8) -> Result<crate::ParagraphStyleDetails, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     #[cfg(windows)]
     fn stored_paragraph_style_basics(&self, document: &Self::Document, style: u8) -> Result<crate::ParagraphStyleBasics, DocumentError>;
 

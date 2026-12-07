@@ -3184,6 +3184,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_page_binding(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageBinding, DocumentError> {
+        self.engine.section_page_binding(&document.document, section)
+    }
+
+    pub(crate) fn set_section_range_page_binding(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, sections: std::ops::Range<usize>,
+        binding: crate::PageBinding,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_range_page_binding(document, sections, binding)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,

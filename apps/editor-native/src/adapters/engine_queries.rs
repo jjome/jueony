@@ -248,6 +248,10 @@ impl crate::contracts::DocumentStyleReads for RhwpWrap {
         RhwpWrap::inline_png_view_stamp(document, owner)
     }
 
+    fn paragraph_style_details(&self, document: &Document, style: u8) -> Result<crate::ParagraphStyleDetails, DocumentError> {
+        RhwpWrap::paragraph_style_details(document, style)
+    }
+
     #[cfg(windows)]
     fn stored_paragraph_style_basics(&self, document: &Document, style: u8) -> Result<crate::ParagraphStyleBasics, DocumentError> {
         RhwpWrap::stored_paragraph_style_basics(document, style)

@@ -461,6 +461,24 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+/// One paragraph style's stored shapes, as Hangul's 스타일 dialog lists them. Margins and the
+/// first-line indent are in the stored paragraph units (200 per point), the size in 1/100 pt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphStyleDetails {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub alignment: &'static str,
+    pub line_spacing: i32,
+    pub line_spacing_percent: bool,
+    pub font: String,
+    pub font_size: i32,
+    pub ratio: u8,
+    pub spacing: i8,
+    pub next: Option<String>,
+    pub heading: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParagraphStyleBasics {
     pub id: u8,
@@ -1079,6 +1097,14 @@ pub struct PageMargins {
     pub header: PageLength,
     pub footer: PageLength,
     pub gutter: PageLength,
+}
+
+/// 편집 용지's 제본: 한쪽, 맞쪽 (even pages mirror the left and right margins) or 위로.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageBinding {
+    OneSide,
+    Facing,
+    Top,
 }
 
 /// The paper stock dimensions and margins for an existing section.
@@ -2504,6 +2530,11 @@ impl Document {
     /// Returns the stored paragraph- and character-shape record IDs for a paragraph style.
     pub fn paragraph_style_shape_ids(&self, id: u8) -> Result<(u16, u16), EditDocumentError> {
         self.inner.paragraph_style_shape_ids(id)
+    }
+
+    /// The stored shapes of one paragraph style, for the 스타일 dialog.
+    pub fn paragraph_style_details(&self, id: u8) -> Result<ParagraphStyleDetails, EditDocumentError> {
+        self.inner.paragraph_style_details(id)
     }
 
     pub fn paragraph_style_basics(&self, id: u8) -> Result<ParagraphStyleBasics, EditDocumentError> {
@@ -4320,6 +4351,18 @@ impl Document {
     /// Read source-validated visible body table cells, including nested and merged cells.
     pub fn project_table_cells(&self, range: PageRange) -> Result<Vec<TableCellPage>, LayoutDocumentError> {
         self.inner.project_table_cells(range)
+    }
+
+    /// Read a section's 제본.
+    pub fn section_page_binding(&self, section: usize) -> Result<PageBinding, PageSetupError> {
+        self.inner.section_page_binding(section)
+    }
+
+    /// Store 제본 for a run of sections. Returns false when nothing changed.
+    pub fn set_section_range_page_binding(
+        &mut self, sections: std::ops::Range<usize>, binding: PageBinding,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_range_page_binding(sections, binding)
     }
 
     /// Read the exact stored paper geometry of a zero-based section.

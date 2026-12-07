@@ -335,6 +335,13 @@ impl Jueony {
         self.host.paragraph_style(version, paragraph)
     }
 
+    /// The stored shapes of one paragraph style, for the 스타일 dialog.
+    pub fn paragraph_style_details(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<crate::ParagraphStyleDetails, DocumentError> {
+        self.host.paragraph_style_details(version, id)
+    }
+
     #[cfg(windows)]
     pub fn stored_paragraph_style_basics(
         &self, version: DocumentVersion, paragraph: Paragraph,
@@ -3504,6 +3511,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.host.set_section_page_setup_with_recording(version, section, setup, publish)
+    }
+
+    /// A section's 제본 (한쪽, 맞쪽 or 위로).
+    pub fn section_page_binding(&self, version: DocumentVersion, section: usize) -> Result<crate::PageBinding, DocumentError> {
+        self.host.section_page_binding(version, section)
+    }
+
+    /// Stores 제본 for a run of sections in one history entry.
+    pub fn set_section_range_page_binding(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, binding: crate::PageBinding,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_range_page_binding(version, sections, binding)
     }
 
     pub fn set_all_section_page_setup(

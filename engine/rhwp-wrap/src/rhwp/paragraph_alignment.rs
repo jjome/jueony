@@ -1958,6 +1958,47 @@ impl EngineDocument {
         style_shapes(&self.core.document().doc_info, id)
     }
 
+    /// What Hangul's 스타일 dialog shows for one paragraph style.
+    pub(crate) fn paragraph_style_details(&self, id: u8) -> Result<crate::ParagraphStyleDetails, EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        let (para, chars) = style_shapes(resources, id)?;
+        let paragraph = &resources.para_shapes[usize::from(para)];
+        let character = &resources.char_shapes[usize::from(chars)];
+        let style = &resources.styles[usize::from(id)];
+        let font = resources.font_faces.first()
+            .and_then(|faces| faces.get(usize::from(character.font_ids[0])))
+            .map(|face| face.name.clone())
+            .unwrap_or_default();
+        let next = style_shapes(resources, style.next_style_id).ok()
+            .map(|_| resources.styles[usize::from(style.next_style_id)].local_name.clone());
+        Ok(crate::ParagraphStyleDetails {
+            margin_left: paragraph.margin_left,
+            margin_right: paragraph.margin_right,
+            indent: paragraph.indent,
+            alignment: match paragraph.alignment {
+                Alignment::Justify => "양쪽",
+                Alignment::Left => "왼쪽",
+                Alignment::Right => "오른쪽",
+                Alignment::Center => "가운데",
+                Alignment::Distribute => "배분",
+                Alignment::Split => "나눔",
+            },
+            line_spacing: paragraph.line_spacing,
+            line_spacing_percent: matches!(paragraph.line_spacing_type, ::rhwp::model::style::LineSpacingType::Percent),
+            font,
+            font_size: character.base_size,
+            ratio: character.ratios[0],
+            spacing: character.spacings[0],
+            next,
+            heading: match paragraph.head_type {
+                ::rhwp::model::style::HeadType::None => "없음",
+                ::rhwp::model::style::HeadType::Outline => "개요",
+                ::rhwp::model::style::HeadType::Number => "문단 번호",
+                _ => "글머리표",
+            },
+        })
+    }
+
     pub(crate) fn paragraph_style_basics(&self, id: u8) -> Result<crate::ParagraphStyleBasics, EditDocumentError> {
         let resources = &self.core.document().doc_info;
         let (para, chars) = style_shapes(resources, id)?;
@@ -3470,6 +3511,30 @@ mod tests {
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    #[test]
+    fn style_details_list_what_the_style_dialog_shows() {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let body = document.paragraph_style_details(0).unwrap();
+        assert_eq!((body.alignment, body.line_spacing, body.line_spacing_percent), ("양쪽", 160, true));
+        assert_eq!((body.margin_left, body.margin_right, body.indent), (0, 0, 0));
+        assert_eq!((body.font_size, body.ratio, body.spacing, body.heading), (1000, 100, 0, "없음"));
+        assert!(!body.font.is_empty());
+        let names = document.paragraph_style_declarations();
+        assert_eq!(body.next.as_deref(), names.iter().find(|(id, _)| *id == 0).map(|(_, name)| name.as_str()));
+        let outline = names.iter().find(|(_, name)| name == "개요 1").map(|(id, _)| *id).unwrap();
+        assert_eq!(document.paragraph_style_details(outline).unwrap().heading, "개요");
+        let id = document.create_paragraph_style(0, "합성 정보").unwrap();
+        let resources = &mut document.inner.core.document_mut().doc_info;
+        let (para, chars) = style_shapes(resources, id).unwrap();
+        resources.para_shapes[usize::from(para)].margin_left = 2000;
+        resources.para_shapes[usize::from(para)].alignment = Alignment::Center;
+        resources.char_shapes[usize::from(chars)].ratios[0] = 90;
+        resources.char_shapes[usize::from(chars)].spacings[0] = -5;
+        let made = document.paragraph_style_details(id).unwrap();
+        assert_eq!((made.margin_left, made.alignment, made.ratio, made.spacing), (2000, "가운데", 90, -5));
+        assert_eq!(document.paragraph_style_details(250), Err(EditDocumentError::InvalidRange));
+    }
 
     #[test]
     fn n013_basic_style_match_preserves_resources_and_references_on_reopen() {

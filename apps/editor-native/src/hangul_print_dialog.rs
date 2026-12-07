@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     SetBkMode, SetTextColor, TRANSPARENT, WHITE_BRUSH, NULL_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked};
+use windows::Win32::UI::Controls::{BST_CHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -25,7 +25,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::n_up::NUpMode;
-use crate::print_dialog::{PrintDialogError, PrintSettings, installed_printers, printer_device_mode, printer_settings};
+use crate::print_dialog::{PrintDialogError, PrintSettings, installed_printers, printer_device_mode, printer_settings, set_copies};
 use crate::print_workflow::{PageOrder, PageParity};
 
 const PRINT: u16 = IDOK.0 as u16;
@@ -48,6 +48,7 @@ const REVERSE: u16 = 1413;
 const PRESET: u16 = 1414;
 const PAPER: u16 = 1415;
 const BASIC_KIND: u16 = 1416;
+const COLLATE: u16 = 1417;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const TILE: i32 = 80;
 
@@ -106,9 +107,9 @@ static CONTROLS: [Control; 43] = [
     off(0, Kind::Check, [66, 422, 200, 20], "쪽 번호 기준으로 인쇄"),
     c(0, Kind::Section, [278, 239, 196, 16], "인쇄 매수"),
     c(0, Kind::Label, [292, 256, 30, 22], "매수"),
-    Control { enabled: false, ..field(COPIES, [322, 260, 58, 18], "") },
-    off(COPIES + SPIN, Kind::Spin, [386, 256, 15, 25], ""),
-    off(0, Kind::Check, [292, 425, 100, 20], "한 부씩 인쇄"),
+    field(COPIES, [322, 260, 58, 18], ""),
+    c(COPIES + SPIN, Kind::Spin, [386, 256, 15, 25], ""),
+    c(COLLATE, Kind::Check, [292, 425, 100, 20], "한 부씩 인쇄"),
     c(0, Kind::Section, [32, 452, 440, 16], "인쇄 방식"),
     c(BASIC, Kind::Radio, [46, 476, 80, 20], "기본 인쇄"),
     off(0, Kind::Radio, [46, 505, 80, 20], "나눠 찍기"),
@@ -223,6 +224,7 @@ fn initialize(window: HWND, state: &State) {
     hd::fill_combo(window, PAPER, &["프린터 설정에 따름"], 0);
     hd::fill_combo(window, PRESET, &["사용자 지정"], 0);
     set_text(window, COPIES, "1");
+    let _ = unsafe { CheckDlgButton(window, i32::from(COLLATE), BST_CHECKED) };
     match state.selected.get() {
         Some(index) => choose_printer(window, state, index),
         None => {
@@ -259,9 +261,13 @@ fn accept(window: HWND, state: &State) {
         Err(message) => return warn(window, message),
     };
     let Some(index) = state.selected.get() else { return };
-    let Some(mode) = state.device_mode.borrow().clone() else {
+    let Some(mut mode) = state.device_mode.borrow().clone() else {
         return warn(window, "선택한 프린터의 설정을 읽을 수 없습니다.");
     };
+    let Some(copies) = get_text(window, COPIES).trim().parse::<u16>().ok().filter(|copies| (1..=9999).contains(copies)) else {
+        return warn(window, "매수에 1~9999 사이의 수를 입력하세요.");
+    };
+    set_copies(&mut mode, copies, checked(window, COLLATE));
     let layout = if !checked(window, NUP) {
         NUpMode::One
     } else if hd::combo_selection(window, NUP_COUNT) == Some(1) {

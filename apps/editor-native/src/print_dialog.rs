@@ -466,6 +466,24 @@ mod tests {
     };
 
     #[test]
+    fn copies_and_collation_land_in_the_public_device_mode_fields() {
+        let mut mode = vec![MaybeUninit::new(0_u32); size_of::<DEVMODEW>().div_ceil(4)];
+        set_copies(&mut mode, 3, true);
+        // SAFETY: the buffer was zero-initialised and is at least one DEVMODEW long.
+        let read = unsafe { mode.as_ptr().cast::<DEVMODEW>().read_unaligned() };
+        assert_eq!(read.dmFields.0 & 0x8100, 0x8100);
+        assert_eq!(unsafe { read.Anonymous1.Anonymous1.dmCopies }, 3);
+        assert_eq!(read.dmCollate.0, 1);
+        set_copies(&mut mode, 0, false);
+        let read = unsafe { mode.as_ptr().cast::<DEVMODEW>().read_unaligned() };
+        assert_eq!(unsafe { read.Anonymous1.Anonymous1.dmCopies }, 1);
+        assert_eq!(read.dmCollate.0, 0);
+        let mut short = vec![MaybeUninit::new(0_u32); 4];
+        set_copies(&mut short, 5, true);
+        assert!(short.iter().all(|word| unsafe { word.assume_init() } == 0));
+    }
+
+    #[test]
     #[cfg(feature = "native-isolated-desktop-tests")]
     fn page_order_dialog_accepts_radio_checkbox_and_cancel_clicks() {
         crate::window::on_test_desktop("PrintOrder", |_| exercise_page_order_dialog());
@@ -859,6 +877,27 @@ pub(crate) fn printer_settings(
         return Err(PrintDialogError::InvalidSettings);
     }
     Ok(PrintSettings { pages, device_name: device_name.encode_utf16().chain([0]).collect(), device_mode })
+}
+
+/// Writes 매수 and 한 부씩 인쇄 into a printer's DEVMODE, which the driver applies to the job.
+pub(crate) fn set_copies(device_mode: &mut [MaybeUninit<u32>], copies: u16, collate: bool) {
+    const DM_COPIES: u32 = 0x0100;
+    const DM_COLLATE: u32 = 0x8000;
+    // Fixed public DEVMODEW layout: dmFields, then the printer union's dmCopies, then dmCollate.
+    const FIELDS: usize = offset_of!(DEVMODEW, dmFields);
+    const COPIES: usize = FIELDS + 4 + 10;
+    const COLLATE: usize = offset_of!(DEVMODEW, dmCollate);
+    if size_of_val(device_mode) < size_of::<DEVMODEW>() {
+        return;
+    }
+    // SAFETY: the buffer is at least one DEVMODEW long and every offset lies in its public part.
+    unsafe {
+        let bytes = device_mode.as_mut_ptr().cast::<u8>();
+        let fields = bytes.add(FIELDS).cast::<u32>();
+        fields.write_unaligned(fields.read_unaligned() | DM_COPIES | DM_COLLATE);
+        bytes.add(COPIES).cast::<i16>().write_unaligned(copies.clamp(1, 9999) as i16);
+        bytes.add(COLLATE).cast::<i16>().write_unaligned(i16::from(collate));
+    }
 }
 
 windows::core::link!("winspool.drv" "system" fn GetDefaultPrinterW(buffer: windows::core::PWSTR, size: *mut u32) -> windows::core::BOOL);

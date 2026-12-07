@@ -54,17 +54,9 @@ impl WindowState {
         let Ok((target, (count, gap))) = captured else {
             return self.set_notice(hwnd, "현재 본문 구역의 단 설정을 읽을 수 없습니다.");
         };
-        let value = crate::story_dialog::edit_single_line(
-            hwnd, "구역 단 설정", "단 수(1–255), 간격(HWPUNIT, 1단이면 0)", &format!("{count}, {}", gap.0),
-        );
-        let value = match value {
-            Ok(Some(value)) => value,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "구역 단 설정 창을 열 수 없습니다."),
-        };
-        let Some((count, gap)) = parse_section_columns(&value) else {
-            return self.set_notice(hwnd, "단 수와 간격을 쉼표로 구분한 정수로 입력하세요. 1단의 간격은 0입니다.");
-        };
+        // Hangul's 단 설정 dialog: common shapes, count and the gap in millimetres.
+        let Some((count, gap)) = crate::column_dialog::choose_columns(hwnd, count, gap.0) else { return };
+        let gap = jueony_editor_native::PageLength(gap);
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");

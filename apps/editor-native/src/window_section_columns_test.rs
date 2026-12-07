@@ -188,18 +188,19 @@ fn exercise_columns_dialog() {
             window.state.sync_active_tsf(&mut preview);
             preview.body_insertion().unwrap()
         };
-        for (sample, accept) in [("2, 900", false), ("1, 200", true), ("3, 32767", true)] {
-            submit_columns_dialog(&window, "1, 0", sample, accept);
+        // Cancel, then a gap wider than a section stores, which keeps the dialog open until cancelled.
+        for (sample, accept) in [(("2", "3.175"), false), (("3", "200"), true)] {
+            submit_columns_dialog(&window, ("1", "8.0"), sample, accept);
             let preview = window.state.preview.borrow();
             assert_eq!(preview.body_insertion().unwrap(), (base, caret));
             assert!(preview.dirty_version().is_none());
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
         }
-        submit_columns_dialog(&window, "1, 0", "2, 900", true);
+        submit_columns_dialog(&window, ("1", "8.0"), ("2", "3.175"), true);
         let edited = window.state.preview.borrow().body_insertion().unwrap();
         assert_eq!(edited.0.revision, base.revision + 1);
         assert_eq!(edited.1, caret);
-        submit_columns_dialog(&window, "2, 900", "2, 900", true);
+        submit_columns_dialog(&window, ("2", "3.2"), ("2", "3.2"), true);
         assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), edited);
         let output = scratch.path().join(format!("updated.{suffix}"));
         window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -225,26 +226,43 @@ fn exercise_columns_dialog() {
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
-fn submit_columns_dialog(window: &Window, initial: &'static str, input: &'static str, accept: bool) {
+fn submit_columns_dialog(
+    window: &Window, initial: (&'static str, &'static str), input: (&'static str, &'static str), accept: bool,
+) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetDlgItemTextW, IDCANCEL, IDOK, KillTimer, SetDlgItemTextW, SetTimer,
+        FindWindowExW, GetDlgItemTextW, IDCANCEL, IDOK, IsWindow, KillTimer, SetDlgItemTextW, SetTimer,
     };
+    type Entry = ((&'static str, &'static str), (&'static str, &'static str), bool);
     thread_local! {
-        static ENTRY: Cell<Option<(&'static str, &'static str, bool)>> = const { Cell::new(None) };
+        static ENTRY: Cell<Option<Entry>> = const { Cell::new(None) };
         static PASSED: Cell<bool> = const { Cell::new(false) };
     }
+    // 단 설정's 단 개수 and 간격 fields.
+    const COUNT: i32 = 3320;
+    const GAP: i32 = 3350;
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
         let Some((initial, input, accept)) = ENTRY.get() else { return };
-        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("구역 단 설정")) }) else { return };
-        let mut original = [0; 32];
-        let size = unsafe { GetDlgItemTextW(dialog, 610, &mut original) } as usize;
-        let input: Vec<_> = input.encode_utf16().chain([0]).collect();
-        let entered = unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(input.as_ptr())) }.is_ok();
-        PASSED.set(entered && String::from_utf16_lossy(&original[..size]) == initial);
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("단 설정")) }) else { return };
+        let read = |id: i32| {
+            let mut buffer = [0; 32];
+            let size = unsafe { GetDlgItemTextW(dialog, id, &mut buffer) } as usize;
+            String::from_utf16_lossy(&buffer[..size])
+        };
+        let shown = (read(COUNT), read(GAP));
+        let write = |id: i32, value: &str| {
+            let wide: Vec<_> = value.encode_utf16().chain([0]).collect();
+            unsafe { SetDlgItemTextW(dialog, id, PCWSTR(wide.as_ptr())) }.is_ok()
+        };
+        let entered = write(COUNT, input.0) && write(GAP, input.1);
+        PASSED.set(entered && shown.0 == initial.0 && shown.1 == initial.1);
         ENTRY.set(None);
         let _ = unsafe { KillTimer(Some(owner), timer) };
         let command = if accept { IDOK } else { IDCANCEL };
         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
+        // An entry the dialog refuses keeps it open; close it as the user would.
+        if unsafe { IsWindow(Some(dialog)) }.as_bool() {
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None) };
+        }
     }
     ENTRY.set(Some((initial, input, accept)));
     PASSED.set(false);

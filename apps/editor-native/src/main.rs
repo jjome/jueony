@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 mod label_dialog;
+mod column_dialog;
 mod manuscript_dialog;
 mod accessibility;
 #[cfg(windows)]

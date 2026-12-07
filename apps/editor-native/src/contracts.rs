@@ -1724,4 +1724,14 @@ pub(crate) trait DocumentEngine {
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
+
+    fn body_character_effects_at(&self, _: &Self::Document, _: TextPosition) -> Result<crate::BodyCharacterEffects, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_character_effects(
+        &self, _: &mut Self::Document, _: TextRange, _: crate::BodyCharacterEffects,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

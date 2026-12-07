@@ -18,6 +18,8 @@ pub(crate) struct CharacterShape {
     pub(crate) color: [u8; 3],
     /// 장평, 자간, 상대 크기 and 글자 위치 per language slot.
     pub(crate) metrics: jueony_editor_native::BodyCharacterMetrics,
+    /// 확장 settings; `None` where the engine cannot read them, and then they are left alone.
+    pub(crate) effects: Option<jueony_editor_native::BodyCharacterEffects>,
 }
 
 /// Where a 글자 모양 change applies and what it started from.
@@ -131,6 +133,7 @@ impl Preview {
             script: self.editor.body_script_at(self.version, at)?,
             color: [color[0], color[1], color[2]],
             metrics: self.editor.body_character_metrics_at(self.version, at).unwrap_or_default(),
+            effects: self.editor.body_character_effects_at(self.version, at).ok(),
         };
         // A shape chosen at the caret with nothing selected is what the next typing gets.
         let shape = match self.pending_shape_here().filter(|_| range.bytes.is_empty()) {
@@ -219,6 +222,10 @@ impl Preview {
         }
         if after.metrics != before.metrics {
             let result = self.editor.set_body_character_metrics(version, range.clone(), after.metrics);
+            failed |= !step(&mut version, result);
+        }
+        if let Some(effects) = after.effects.filter(|effects| Some(*effects) != before.effects) {
+            let result = self.editor.set_body_character_effects(version, range.clone(), effects);
             failed |= !step(&mut version, result);
         }
         if version != self.version {

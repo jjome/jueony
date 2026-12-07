@@ -3612,6 +3612,26 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_character_metrics(range, metrics).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_character_effects_at(&self, document: &Document, at: TextPosition) -> Result<crate::BodyCharacterEffects, DocumentError> {
+        document.body_character_effects_at(engine_position(at)).map_err(character_query_error).map(|effects| crate::BodyCharacterEffects {
+            outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
+            shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
+            underline_color: effects.underline_color, strike_shape: effects.strike_shape,
+            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning,
+        })
+    }
+
+    fn set_body_character_effects(&self, document: &mut Document, range: TextRange, effects: crate::BodyCharacterEffects) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        let effects = rhwp_wrap::BodyCharacterEffects {
+            outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
+            shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
+            underline_color: effects.underline_color, strike_shape: effects.strike_shape,
+            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning,
+        };
+        document.set_body_character_effects(range, effects).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
         document.editable_body_paragraphs().map(|entry| (
             Paragraph { section: entry.paragraph.section, index: entry.paragraph.paragraph },

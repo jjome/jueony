@@ -3558,6 +3558,27 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_character_effects_at(
+        &self, document: &EngineDocument<E>, at: TextPosition,
+    ) -> Result<crate::BodyCharacterEffects, DocumentError> {
+        self.engine.body_character_effects_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_character_effects(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, effects: crate::BodyCharacterEffects,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_character_effects(document, range, effects)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,

@@ -1577,6 +1577,23 @@ pub enum PictureError {
     RecoveryFailed,
 }
 
+/// 글자 모양's 확장 settings: 외곽선 (0–6), 그림자 (0 없음, 1 비연속, 2 연속) with its offsets
+/// (−100–100 %) and colour, 밑줄 and 취소선 모양 (0–10) with their colours, 강조점 (0–6) and 커닝.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BodyCharacterEffects {
+    pub outline: u8,
+    pub shadow: u8,
+    pub shadow_x: i8,
+    pub shadow_y: i8,
+    pub shadow_color: [u8; 3],
+    pub underline_shape: u8,
+    pub underline_color: [u8; 3],
+    pub strike_shape: u8,
+    pub strike_color: [u8; 3],
+    pub emphasis: u8,
+    pub kerning: bool,
+}
+
 /// Per-language 글자 모양 metrics: 장평 (50–200 %), 자간 (−50–50 %), 상대 크기 (10–250 %)
 /// and 글자 위치 (−100–100 %), in the seven language slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -4310,6 +4327,16 @@ impl Document {
     /// Sets 장평, 자간, 상대 크기 and 글자 위치 for every language slot over `range`.
     pub fn set_body_character_metrics(&mut self, range: TextRange, metrics: BodyCharacterMetrics) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_character_metrics(range, metrics)
+    }
+
+    /// 글자 모양's 확장 settings at a body position.
+    pub fn body_character_effects_at(&self, position: TextPosition) -> Result<BodyCharacterEffects, CharacterFormatQueryError> {
+        self.inner.body_character_effects_at(position)
+    }
+
+    /// Sets 글자 모양's 확장 settings over `range`.
+    pub fn set_body_character_effects(&mut self, range: TextRange, effects: BodyCharacterEffects) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_character_effects(range, effects)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

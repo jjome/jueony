@@ -3167,6 +3167,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_body_character_metrics(version, range, metrics)
     }
 
+    /// 글자 모양's 확장 settings at a body position.
+    pub fn body_character_effects_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyCharacterEffects, DocumentError> {
+        self.host.body_character_effects_at(version, at)
+    }
+
+    /// Sets 글자 모양's 확장 settings over `range`.
+    pub fn set_body_character_effects(
+        &mut self, version: DocumentVersion, range: TextRange, effects: crate::BodyCharacterEffects,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_character_effects(version, range, effects)
+    }
+
     /// Write the selected style as a declaration in a new, blank HWPX document.
     /// The selected paragraph style must use resources equivalent to those in a blank document.
     pub fn export_paragraph_style_copy(

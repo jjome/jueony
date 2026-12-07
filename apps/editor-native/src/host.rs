@@ -2886,6 +2886,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_body_character_metrics(doc, version, range, metrics)
     }
 
+    pub(crate) fn body_character_effects_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyCharacterEffects, DocumentError> {
+        self.editing.body_character_effects_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_character_effects(
+        &mut self, version: DocumentVersion, range: TextRange, effects: crate::BodyCharacterEffects,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_character_effects(doc, version, range, effects)
+    }
+
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)

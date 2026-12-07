@@ -1086,6 +1086,12 @@ unsafe extern "system" fn window_proc(
     let Some(state) = state else {
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
+    // 편집 화면 나누기: a click or drag in another pane acts on the same spot in the document.
+    let lparam = if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONDOWN | 0x0203) {
+        crate::render::split_translate(lparam)
+    } else {
+        lparam
+    };
 
     if matches!(message, WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERMENULOOP | WM_INITMENUPOPUP | WM_COMMAND
         | WM_CLOSE | WM_NCDESTROY | WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_IME_STARTCOMPOSITION)

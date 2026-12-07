@@ -489,6 +489,9 @@ impl Surface {
                 let mut stored = PANES.get();
                 stored[pane] = [pixels(viewport.left + offset), pixels(viewport.top), pixels(viewport.right + offset), pixels(viewport.bottom)];
                 PANES.set(stored);
+                let mut shifts = SHIFTS.get();
+                shifts[pane] = [pixels(shift_x), pixels(shift_y)];
+                SHIFTS.set(shifts);
             }
             let clipped_viewport = (top_pixels != 0 || content_width != self.size.width || panes > 1).then_some(viewport);
             let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
@@ -1776,6 +1779,8 @@ thread_local! {
     static SPLIT: std::cell::Cell<Split> = const { std::cell::Cell::new(Split { mode: 0, scroll: [0.0; 4] }) };
     /// The panes as last painted, in client pixels, for routing the wheel.
     static PANES: std::cell::Cell<[[i32; 4]; 4]> = const { std::cell::Cell::new([[0; 4]; 4]) };
+    /// Each pane's offset from the first pane's content, in client pixels.
+    static SHIFTS: std::cell::Cell<[[i32; 2]; 4]> = const { std::cell::Cell::new([[0; 2]; 4]) };
 }
 
 pub(crate) fn split() -> Split {
@@ -1829,4 +1834,14 @@ fn pane_rects(mode: u8, view: D2D_RECT_F) -> Vec<D2D_RECT_F> {
         ],
         _ => vec![view],
     }
+}
+
+/// A mouse point in another pane, moved to where the same spot is in the first pane, so
+/// clicks and drags edit the document there as in the first pane.
+pub(crate) fn split_translate(lparam: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LPARAM {
+    let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+    let Some(pane) = split_pane_at(x, y) else { return lparam };
+    let [dx, dy] = SHIFTS.get()[pane];
+    let (x, y) = ((x - dx) as i16 as u16 as isize, (y - dy) as i16 as u16 as isize);
+    windows::Win32::Foundation::LPARAM((y << 16) | x)
 }

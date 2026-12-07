@@ -585,6 +585,7 @@ impl WindowState {
             Action::HighlightList => self.chrome_highlight_list(owner, hwnd, anchor),
             Action::DocumentColourList => self.chrome_document_colour_list(owner, hwnd, anchor),
             Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
+            Action::TextDirectionList => self.chrome_text_direction_list(hwnd, anchor),
             Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
             Action::QuickCorrectList => self.chrome_quick_correct_list(owner, hwnd, anchor),
             Action::ApplyStyle(name) => self.apply_named_body_style(owner, name),
@@ -1095,6 +1096,26 @@ impl WindowState {
     }
 
     /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.
+    /// Hangul's 글자 방향 list. Sections here are written across the page, so 가로쓰기 is the
+    /// checked choice; the two 세로쓰기 layouts are shown greyed until the engine can lay them out.
+    fn chrome_text_direction_list(&self, source: HWND, anchor: POINT) {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        let items = [("가로쓰기(&H)", MF_STRING | MF_CHECKED), ("세로쓰기 - 영문 눕힘(&V)", MF_STRING | MF_GRAYED),
+            ("세로쓰기 - 영문 세움(&U)", MF_STRING | MF_GRAYED)];
+        for (index, (label, flags)) in items.into_iter().enumerate() {
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
+        }
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let _ = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
+        };
+        let _ = unsafe { DestroyMenu(menu) };
+        self.refresh_chrome();
+    }
+
     fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
         const GUIDES: [(&str, &str); 2] = [("그리기 안내선", "그리기 안내선 보기(&G)"), ("개체 이동 안내선", "개체 이동 안내선 보기(&V)")];

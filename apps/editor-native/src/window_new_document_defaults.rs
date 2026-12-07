@@ -47,6 +47,19 @@ impl WindowState {
         self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
     }
 
+    /// 편집 용지's 현재 설정 값을 새 문서에 적용: keeps this paper for documents made later.
+    pub(super) fn save_new_document_paper(&self, hwnd: HWND, paper: jueony_editor_native::SectionPageSetup) {
+        let Some((directory, store, expected)) = self.new_document_defaults_setting() else {
+            return self.set_notice(hwnd, "새 문서 용지 기본값을 읽을 수 없습니다.");
+        };
+        let profile = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
+        let defaults = jueony_editor_native::view_preferences::NewDocumentDefaults { paper: Some(paper), ..expected.value() };
+        if profile.as_ref() != Some(&directory) || store.save_new_document_defaults_if_current(&expected, defaults).is_err() {
+            return self.set_notice(hwnd, "용지 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
+        }
+        self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
+    }
+
     pub(super) fn change_new_document_font_defaults(&self, hwnd: HWND) {
         use crate::new_document_fonts_dialog::{FontDefaultsChange, edit};
 

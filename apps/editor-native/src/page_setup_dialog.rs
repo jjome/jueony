@@ -68,19 +68,21 @@ pub(crate) fn edit_page_setup(
 pub(crate) fn edit_page_setup_with_title(
     owner: HWND, initial: SectionPageSetup, title: &str,
 ) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
-    Ok(run(owner, initial, title, None)?.map(|(setup, _)| setup))
+    Ok(run(owner, initial, title, None)?.map(|(setup, _, _)| setup))
 }
 
-/// 편집 용지 with 제본 open to choice: returns the page setup and the chosen 제본.
+/// 편집 용지 with 제본 open to choice: returns the page setup, the chosen 제본 and whether
+/// 현재 설정 값을 새 문서에 적용 was ticked.
 pub(crate) fn edit_page_setup_with_binding(
     owner: HWND, initial: SectionPageSetup, binding: PageBinding,
-) -> Result<Option<(SectionPageSetup, PageBinding)>, PageSetupDialogError> {
-    Ok(run(owner, initial, "편집 용지", Some(binding))?.map(|(setup, chosen)| (setup, chosen.unwrap_or(binding))))
+) -> Result<Option<(SectionPageSetup, PageBinding, bool)>, PageSetupDialogError> {
+    Ok(run(owner, initial, "편집 용지", Some(binding))?
+        .map(|(setup, chosen, new_document)| (setup, chosen.unwrap_or(binding), new_document)))
 }
 
 fn run(
     owner: HWND, initial: SectionPageSetup, title: &str, binding: Option<PageBinding>,
-) -> Result<Option<(SectionPageSetup, Option<PageBinding>)>, PageSetupDialogError> {
+) -> Result<Option<(SectionPageSetup, Option<PageBinding>, bool)>, PageSetupDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -90,6 +92,7 @@ fn run(
     let state = DialogState {
         initial,
         binding: Cell::new(binding),
+        new_document: Cell::new(false),
         applied: Cell::new(None),
         failure: RefCell::new(None),
     };
@@ -106,7 +109,7 @@ fn run(
         return Err(PageSetupDialogError::Windows(error));
     }
     match result {
-        result if result == APPLY as isize => Ok(state.applied.get().map(|setup| (setup, state.binding.get()))),
+        result if result == APPLY as isize => Ok(state.applied.get().map(|setup| (setup, state.binding.get(), state.new_document.get()))),
         result if result == CANCEL as isize => Ok(None),
         _ => Err(PageSetupDialogError::Windows(Error::from_thread())),
     }
@@ -149,6 +152,8 @@ struct DialogState {
     initial: SectionPageSetup,
     /// The chosen 제본; `None` where the caller keeps it fixed at 한쪽.
     binding: Cell<Option<PageBinding>>,
+    /// 현재 설정 값을 새 문서에 적용, read when 설정 is pressed.
+    new_document: Cell<bool>,
     applied: Cell<Option<SectionPageSetup>>,
     failure: RefCell<Option<Error>>,
 }
@@ -182,6 +187,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     let result = match read_setup(window, state.initial) {
         Ok(candidate) => {
+            let ticked = control(window, NEW_DOCUMENT)
+                .is_ok_and(|check| unsafe { SendMessageW(check, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize);
+            state.new_document.set(ticked);
             state.applied.set(Some(candidate));
             unsafe { EndDialog(window, APPLY as isize) }
         }
@@ -377,6 +385,7 @@ const BIND_ONE: u16 = 577;
 const BIND_TWO: u16 = 578;
 const BIND_TOP: u16 = 579;
 const SCOPE: u16 = 580;
+const NEW_DOCUMENT: u16 = 581;
 
 /// Paper kinds offered by Hangul's 종류 list, with their short and long edges in millimetres.
 const PAPER_KINDS: [(&str, f64, f64); 7] = [
@@ -461,7 +470,7 @@ static CONTROLS: [Control; 56] = {
         c(STATUS, Kind::Status, [370, 290, 175, 44], ""),
         c(0, Kind::Label, [32, 557, 52, 23], "적용 범위"),
         c(SCOPE, Kind::Combo, [86, 557, 150, 23], ""),
-        off(0, Kind::Check, [257, 557, 220, 23], "현재 설정 값을 새 문서에 적용"),
+        c(NEW_DOCUMENT, Kind::Check, [257, 557, 220, 23], "현재 설정 값을 새 문서에 적용"),
         settings_label,
         settings_combo,
         settings_button,
@@ -494,6 +503,12 @@ fn show_binding(window: HWND, binding: Option<PageBinding>) {
     let chosen = binding.unwrap_or(PageBinding::OneSide);
     for (id, value) in [(BIND_ONE, PageBinding::OneSide), (BIND_TWO, PageBinding::Facing), (BIND_TOP, PageBinding::Top)] {
         hd::set_pressed(window, id, value == chosen);
+        if binding.is_none() {
+            // Only the 편집 용지 command itself stores a new-document default.
+            if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(NEW_DOCUMENT)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(check, false) };
+            }
+        }
         if binding.is_none() && id != BIND_ONE {
             if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
                 let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, false) };

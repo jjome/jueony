@@ -10,10 +10,10 @@ impl WindowState {
         let binding = self.preview.borrow().current_page_binding();
         let chosen = match binding {
             Some(binding) => crate::page_setup_dialog::edit_page_setup_with_binding(hwnd, original, binding)
-                .map(|choice| choice.map(|(setup, binding)| (setup, Some(binding)))),
-            None => edit_page_setup(hwnd, original).map(|choice| choice.map(|setup| (setup, None))),
+                .map(|choice| choice.map(|(setup, binding, new_document)| (setup, Some(binding), new_document))),
+            None => edit_page_setup(hwnd, original).map(|choice| choice.map(|setup| (setup, None, false))),
         };
-        let (updated, chosen) = match chosen {
+        let (updated, chosen, new_document) = match chosen {
             Ok(Some(chosen)) => chosen,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
@@ -34,6 +34,9 @@ impl WindowState {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.view.set(View::fit());
             self.refresh_file_view(hwnd);
+        }
+        if new_document {
+            self.save_new_document_paper(hwnd, updated);
         }
     }
 

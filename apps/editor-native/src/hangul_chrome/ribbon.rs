@@ -56,6 +56,8 @@ pub(crate) enum Action {
     DocumentColourList,
     /// 보기 > 안내선: the drawing and object-moving guides.
     GuideList,
+    /// The 쪽 tab's 글자 방향 list.
+    TextDirectionList,
     /// 보기 > 창 배열: tile, cascade or minimise the editor windows.
     ArrangeList,
     /// 도구 > 빠른 교정: the list and its switches.
@@ -307,7 +309,7 @@ const PAGE: &[Item] = &[
     l(Icon::Landscape, "가로", Cmd(M::PageLandscape)),
     la(Icon::PageMargin, "쪽\n여백", Split(M::PageSetup, MARGIN)),
     Item::Sep,
-    la(Icon::TextDirection, "글자\n방향", Missing),
+    la(Icon::TextDirection, "글자\n방향", Act::Do(Action::TextDirectionList)),
     Item::Sep,
     l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
     la(Icon::Header, "머리말", Split(M::CreateHeader, HEADER)),

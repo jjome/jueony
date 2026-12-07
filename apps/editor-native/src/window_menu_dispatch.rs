@@ -322,7 +322,15 @@ impl WindowState {
             MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
             MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
             MenuCommand::ShapeArc => self.insert_body_shape(hwnd, 4),
-            MenuCommand::ProofMarkDelete => self.insert_proof_mark(hwnd, 0),
+            MenuCommand::ProofMarkClipping => self.insert_proof_mark(hwnd, 0),
+            MenuCommand::ProofMarkChange => self.insert_proof_mark(hwnd, 1),
+            MenuCommand::ProofMarkErase => self.insert_proof_mark(hwnd, 2),
+            MenuCommand::ProofMarkAttach => self.insert_proof_mark(hwnd, 3),
+            MenuCommand::ProofMarkLineAttach => self.insert_proof_mark(hwnd, 4),
+            MenuCommand::ProofMarkSawtooth => self.insert_proof_mark(hwnd, 5),
+            MenuCommand::ProofMarkThinking => self.insert_proof_mark(hwnd, 6),
+            MenuCommand::ProofMarkPraise => self.insert_proof_mark(hwnd, 7),
+            MenuCommand::ProofMarkLine => self.insert_proof_mark(hwnd, 8),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             // Greyed in the menu: no vertical text and no 곡선 in the core yet.
             MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeCurve => {}

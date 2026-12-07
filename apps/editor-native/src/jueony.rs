@@ -1343,11 +1343,11 @@ impl Jueony {
 
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
     /// 교정 부호: marks `range` with proofreading mark `kind` (0: 뺌표).
-    pub fn insert_proof_mark(&mut self, version: DocumentVersion, range: TextRange, kind: u8) -> Result<DocumentVersion, DocumentError> {
-        self.host.insert_proof_mark(version, range, kind)
+    pub fn insert_proof_mark(&mut self, version: DocumentVersion, range: TextRange, kind: u8, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_proof_mark(version, range, kind, text)
     }
 
-    pub fn body_proof_marks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u8)>, DocumentError> {
+    pub fn body_proof_marks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u8, String)>, DocumentError> {
         self.host.body_proof_marks(version, paragraph)
     }
 

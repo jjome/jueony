@@ -2648,14 +2648,14 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
-    fn insert_proof_mark(&self, document: &mut Document, range: TextRange, kind: u8) -> Result<(), DocumentError> {
+    fn insert_proof_mark(&self, document: &mut Document, range: TextRange, kind: u8, text: &str) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
-        document.apply(DocumentEdit::InsertProofMark { range, kind })
+        document.apply(DocumentEdit::InsertProofMark { range, kind, text })
             .map(|_| ())
             .map_err(edit_error)
     }
 
-    fn body_proof_marks(&self, document: &Document, paragraph: Paragraph) -> Vec<(std::ops::Range<usize>, u8)> {
+    fn body_proof_marks(&self, document: &Document, paragraph: Paragraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         document.body_proof_marks(engine_position(TextPosition { paragraph, byte: 0 }).paragraph)
     }
 

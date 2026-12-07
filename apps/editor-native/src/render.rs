@@ -799,16 +799,81 @@ impl Surface {
                                 }
                                 text_left = left + mark + 4.0;
                             }
-                            100 => {
-                                // 교정 부호 뺌표: a red rounded box round the text with a small loop
-                                // at its top right, as Hangul draws it.
+                            100..=108 => {
+                                // 교정 부호, in red as Hangul draws them round or beside the text.
                                 self.paper.SetColor(&rgb(230, 40, 40));
-                                let rounded = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT { rect: bounds, radiusX: 3.0, radiusY: 3.0 };
-                                self.target.DrawRoundedRectangle(&rounded, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
-                                let (right, top) = (bounds.right, bounds.top);
-                                line(&self.target, &self.paper, (right - 2.0, top), (right + 3.0, top - 5.0), 1.0);
-                                line(&self.target, &self.paper, (right + 3.0, top - 5.0), (right + 6.0, top - 2.0), 1.0);
-                                line(&self.target, &self.paper, (right + 6.0, top - 2.0), (right + 2.0, top - 1.0), 1.0);
+                                let D2D_RECT_F { left, top, right, bottom } = bounds;
+                                let loop_at = |target: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, x: f32, y: f32| {
+                                    line(target, brush, (x - 2.0, y), (x + 3.0, y - 5.0), 1.0);
+                                    line(target, brush, (x + 3.0, y - 5.0), (x + 6.0, y - 2.0), 1.0);
+                                    line(target, brush, (x + 6.0, y - 2.0), (x + 2.0, y - 1.0), 1.0);
+                                };
+                                match kind {
+                                    // 뺌표: a rounded box with a small loop at its top right.
+                                    100 => {
+                                        let rounded = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT { rect: bounds, radiusX: 3.0, radiusY: 3.0 };
+                                        self.target.DrawRoundedRectangle(&rounded, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                        loop_at(&self.target, &self.paper, right, top);
+                                    }
+                                    // 고침표: an arch over the text with the new wording above it.
+                                    101 => {
+                                        line(&self.target, &self.paper, (left, middle), (left + 3.0, top), 1.0);
+                                        line(&self.target, &self.paper, (left + 3.0, top), (right - 3.0, top), 1.0);
+                                        line(&self.target, &self.paper, (right - 3.0, top), (right, middle), 1.0);
+                                        let wide: Vec<u16> = label.encode_utf16().collect();
+                                        let area = D2D_RECT_F { left, top: top - 15.0, right: right + 200.0, bottom: top };
+                                        self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                                    }
+                                    // 지움표: a line through the text ending in a small loop.
+                                    102 => {
+                                        line(&self.target, &self.paper, (left, middle), (right + 4.0, middle), 1.0);
+                                        loop_at(&self.target, &self.paper, right + 4.0, middle);
+                                    }
+                                    // 붙임표: a bow under the text drawing it together.
+                                    103 => {
+                                        line(&self.target, &self.paper, (left, bottom - 3.0), (left + 3.0, bottom), 1.0);
+                                        line(&self.target, &self.paper, (left + 3.0, bottom), (right - 3.0, bottom), 1.0);
+                                        line(&self.target, &self.paper, (right - 3.0, bottom), (right, bottom - 3.0), 1.0);
+                                    }
+                                    // 줄 붙임표: brackets round the text.
+                                    104 => {
+                                        line(&self.target, &self.paper, (left + 3.0, top), (left, middle), 1.0);
+                                        line(&self.target, &self.paper, (left, middle), (left + 3.0, bottom), 1.0);
+                                        line(&self.target, &self.paper, (right - 3.0, top), (right, middle), 1.0);
+                                        line(&self.target, &self.paper, (right, middle), (right - 3.0, bottom), 1.0);
+                                    }
+                                    // 톱니표: a saw-tooth line under the text.
+                                    105 => {
+                                        let mut x = left;
+                                        let mut up = true;
+                                        while x < right {
+                                            let next = (x + 3.0).min(right);
+                                            let (from, to) = if up { (bottom + 2.0, bottom - 1.0) } else { (bottom - 1.0, bottom + 2.0) };
+                                            line(&self.target, &self.paper, (x, from), (next, to), 1.0);
+                                            x = next;
+                                            up = !up;
+                                        }
+                                    }
+                                    // 생각표: a question mark and a wave above the start.
+                                    106 => {
+                                        let wide: Vec<u16> = "?~".encode_utf16().collect();
+                                        let area = D2D_RECT_F { left: left - 2.0, top: top - 14.0, right: left + 40.0, bottom: top + 1.0 };
+                                        self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                                    }
+                                    // 칭찬표: a small ring under the start of the text.
+                                    107 => {
+                                        let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                                            point: windows_numerics::Vector2 { X: left + 3.0, Y: bottom + 2.0 }, radiusX: 3.0, radiusY: 3.0,
+                                        };
+                                        self.target.DrawEllipse(&ring, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                    }
+                                    // 줄표: a straight line under the text.
+                                    _ => line(&self.target, &self.paper, (left, bottom + 1.0), (right, bottom + 1.0), 1.0),
+                                }
                                 self.paper.SetColor(&rgb(255, 255, 255));
                             }
                             _ => {
@@ -843,7 +908,7 @@ impl Surface {
                                 }
                             }
                         }
-                        if !label.is_empty() {
+                        if !label.is_empty() && *kind < 100 {
                             // An empty combo or edit box shows its name in red.
                             let placeholder = matches!(kind, 2 | 4) && *checked;
                             self.paper.SetColor(&if placeholder { rgb(230, 30, 30) } else { rgb(0, 0, 0) });

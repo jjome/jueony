@@ -147,17 +147,44 @@ mod tab_tests {
 }
 
 
-/// Hangul's 교정 부호 kinds Jueony places: the field command and its HWPX field type.
-pub(crate) const PROOF_MARKS: [(&str, &str); 1] = [
-    // 뺌표: the text is marked to be taken out, as Hangul saves it.
-    ("$RevisionClipping;", "PROOFREADING_MARKS_CLIPPING"),
+/// Hangul's 교정 부호 kinds Jueony places, in Jueony's order: the command (고침표 adds
+/// `?<new text>` before its `;`), the HWPX field type, and the code Hangul writes for the
+/// field in HWP paragraph text. All were read from documents Hangul 2024 saved.
+pub(crate) const PROOF_MARKS: [(&str, &str, &[u8; 4]); 9] = [
+    ("$RevisionClipping", "PROOFREADING_MARKS_CLIPPING", b"%%*C"), // 뺌표
+    ("$RevisionSimpleChange", "PROOFREADING_MARKS_SIMPLECHANGE", b"%%*c"), // 고침표
+    ("$RevisionDelete", "PROOFREADING_MARKS_DELETE", b"%%*d"), // 지움표
+    ("$RevisionAttach", "PROOFREADING_MARKS_ATTACH", b"%%*a"), // 붙임표
+    ("$RevisionLineAttach", "PROOFREADING_MARKS_LINEATTACH", b"%%*A"), // 줄 붙임표
+    ("$RevisionSawtooth", "PROOFREADING_MARKS_SAWTOOTH", b"%%*S"), // 톱니표
+    ("$RevisionThinking", "PROOFREADING_MARKS_THINKING", b"%%*T"), // 생각표
+    ("$RevisionPraise", "PROOFREADING_MARKS_PRAISE", b"%%*P"), // 칭찬표
+    ("$RevisionLine", "PROOFREADING_MARKS_LINE", b"%%*L"), // 줄표
 ];
 
+/// The mark kind and 고침표 text a field command names, if it is one Jueony places.
+fn proof_kind(command: &str) -> Option<(u8, String)> {
+    PROOF_MARKS.iter().position(|(stem, _, _)| {
+        command.strip_prefix(stem).is_some_and(|rest| rest == ";" || rest.starts_with('?'))
+    }).map(|kind| {
+        let text = command.split_once('?').map_or("", |(_, rest)| rest.trim_end_matches(';'));
+        (kind as u8, text.to_owned())
+    })
+}
+
 impl EngineDocument {
-    /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`).
-    /// The text stays; the mark is a field around it, as Hangul stores it.
-    pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8) -> Result<AppliedEdit, EditDocumentError> {
-        let (command, raw_type) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
+    /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`);
+    /// `text` is a 고침표's new wording. The text stays; the mark is a field around it.
+    pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        let (stem, raw_type, code) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
+        let command = if kind == 1 {
+            if text.is_empty() || text.contains([';', '?']) || text.chars().any(char::is_control) {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            format!("{stem}?{text};")
+        } else {
+            format!("{stem};")
+        };
         let target = range.paragraph;
         let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
         let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
@@ -171,7 +198,7 @@ impl EngineDocument {
         // Hangul numbers its proofreading marks across the document from 1.
         let number = 1 + self.core.document().sections.iter().flat_map(|section| section.paragraphs.iter())
             .flat_map(|paragraph| paragraph.controls.iter())
-            .filter(|control| matches!(control, Control::Field(field) if PROOF_MARKS.iter().any(|(command, _)| field.command == *command)))
+            .filter(|control| matches!(control, Control::Field(field) if proof_kind(&field.command).is_some()))
             .count();
         self.atomic_edit(|core| {
             // The core wraps a range in a field through its link command; the new field is
@@ -186,10 +213,10 @@ impl EngineDocument {
                 _ => None,
             }).ok_or(EditDocumentError::EditFailed)?;
             field.field_type = FieldType::Unknown;
-            // '%%*C': the code Hangul gives a 뺌표 in the paragraph text; the core writes the
-            // field's own ID there, and Hangul ignores the mark without it.
-            field.ctrl_id = 0x2525_2a43;
-            field.command = command.to_owned();
+            // The core writes the field's own ID in the paragraph text, where Hangul expects the
+            // mark's code; without it Hangul ignores the mark.
+            field.ctrl_id = u32::from_be_bytes(*code);
+            field.command = command;
             field.raw_type = Some(raw_type.to_owned());
             field.ctrl_data_name = None;
             // Hangul writes the mark with only its dirty bit (0x8000) set.
@@ -202,16 +229,21 @@ impl EngineDocument {
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
     }
 
-    /// The proofreading marks in a body paragraph: byte range and kind.
-    pub(crate) fn body_proof_marks(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, u8)> {
+    /// The proofreading marks in a body paragraph: byte range, kind and 고침표 text.
+    pub(crate) fn body_proof_marks(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         let Some(paragraph) = super::body_paragraph(&self.core, target) else { return Vec::new() };
         let byte = |scalar: usize| paragraph.text.char_indices().map(|(at, _)| at).chain(std::iter::once(paragraph.text.len())).nth(scalar);
         paragraph.field_ranges.iter().filter_map(|range| {
             let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
-            let kind = PROOF_MARKS.iter().position(|(command, _)| field.command == *command)?;
-            Some((byte(range.start_char_idx)?..byte(range.end_char_idx)?, kind as u8))
+            let (kind, text) = proof_kind(&field.command)?;
+            Some((byte(range.start_char_idx)?..byte(range.end_char_idx)?, kind, text))
         }).collect()
     }
+}
+
+/// Whether a field is one of the 교정 부호 Jueony knows.
+pub(super) fn is_proof_mark(command: &str) -> bool {
+    proof_kind(command).is_some()
 }
 
 #[cfg(test)]
@@ -219,17 +251,21 @@ mod proof_tests {
     use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange};
 
     #[test]
-    fn a_delete_mark_wraps_the_text_and_survives_saving() {
-        let mut seed = new_document(NewDocument::default()).unwrap();
-        let body = BodyParagraph { section: 0, paragraph: 0 };
-        seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "교정 부호 시험" }).unwrap();
-        seed.apply(DocumentEdit::InsertProofMark { range: TextRange { paragraph: body, bytes: 7..13 }, kind: 0 }).unwrap();
-        assert_eq!(seed.inner.body_proof_marks(body), vec![(7..13, 0)]);
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
-            assert_eq!(reopened.paragraph_text(body).unwrap(), "교정 부호 시험", "{format:?}");
-            assert_eq!(reopened.inner.body_proof_marks(body), vec![(7..13, 0)], "{format:?}");
-            assert!(reopened.inner.body_hyperlinks(body).is_empty(), "{format:?}");
+    fn every_proof_mark_wraps_its_text_and_survives_saving() {
+        for kind in 0..super::PROOF_MARKS.len() as u8 {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            let body = BodyParagraph { section: 0, paragraph: 0 };
+            seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "교정 부호 시험" }).unwrap();
+            let text = if kind == 1 { "고친말" } else { "" };
+            seed.apply(DocumentEdit::InsertProofMark { range: TextRange { paragraph: body, bytes: 7..13 }, kind, text }).unwrap();
+            let expected = vec![(7..13, kind, text.to_owned())];
+            assert_eq!(seed.inner.body_proof_marks(body), expected);
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.paragraph_text(body).unwrap(), "교정 부호 시험", "{kind} {format:?}");
+                assert_eq!(reopened.inner.body_proof_marks(body), expected, "{kind} {format:?}");
+                assert!(reopened.inner.body_hyperlinks(body).is_empty(), "{kind} {format:?}");
+            }
         }
     }
 }

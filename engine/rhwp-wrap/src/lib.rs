@@ -916,10 +916,12 @@ pub enum DocumentEdit<'a> {
         range: TextRange,
         uri: &'a str,
     },
-    /// 교정 부호: mark a run of body text with a proofreading mark (0: 뺌표).
+    /// 교정 부호: mark a run of body text with proofreading mark `kind` (0 뺌표, 1 고침표 with
+    /// `text` as the new wording, 2 지움표, 3 붙임표, 4 줄 붙임표, 5 톱니표, 6 생각표, 7 칭찬표, 8 줄표).
     InsertProofMark {
         range: TextRange,
         kind: u8,
+        text: &'a str,
     },
     /// 조판 부호 지우기: remove each control whose bit is set in `kinds` (bit n names
     /// `CONTROL_CODE_KINDS[n]`) inside `range`, or in the whole body when it is None.
@@ -2253,8 +2255,8 @@ impl Document {
         self.inner.body_hyperlinks(paragraph)
     }
 
-    /// 교정 부호 marks in a body paragraph: byte range and kind (0: 뺌표).
-    pub fn body_proof_marks(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u8)> {
+    /// 교정 부호 marks in a body paragraph: byte range, kind and 고침표 text.
+    pub fn body_proof_marks(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u8, String)> {
         self.inner.body_proof_marks(paragraph)
     }
 

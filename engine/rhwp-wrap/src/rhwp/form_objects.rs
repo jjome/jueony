@@ -109,7 +109,7 @@ pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragrap
     use ::rhwp::model::control::FieldType;
     paragraph.controls.iter().any(|control| {
         matches!(control, Control::Form(_) | Control::NewNumber(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
-            || super::hyperlinks::PROOF_MARKS.iter().any(|(command, _)| field.command == *command))
+            || super::hyperlinks::is_proof_mark(&field.command))
     })
         && paragraph.controls.iter().all(|control| {
             matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_))

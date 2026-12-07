@@ -1094,16 +1094,16 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn insert_proof_mark(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, kind: u8,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, kind: u8, text: &str,
     ) -> Result<DocumentVersion, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, document| engine.insert_proof_mark(document, range.clone(), kind))
+        self.record_change(document, |engine, document| engine.insert_proof_mark(document, range.clone(), kind, text))
             .map(|(version, ())| version)
     }
 
-    pub(crate) fn body_proof_marks(&self, document: &EngineDocument<E>, paragraph: crate::Paragraph) -> Vec<(std::ops::Range<usize>, u8)> {
+    pub(crate) fn body_proof_marks(&self, document: &EngineDocument<E>, paragraph: crate::Paragraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         self.engine.body_proof_marks(&document.document, paragraph)
     }
 

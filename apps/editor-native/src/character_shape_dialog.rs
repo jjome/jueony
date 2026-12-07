@@ -71,17 +71,17 @@ static CONTROLS: [Control; 42] = {
         c(0, Kind::Label, [208, 109, 28, 23], "글꼴"),
         c(FONT, Kind::Combo, [237, 109, 324, 23], ""),
         c(0, Kind::Label, [44, 140, 52, 23], "상대크기"),
-        Control { enabled: false, ..field(RELATIVE, [102, 143, 46, 18], "%") },
-        off(RELATIVE + SPIN, Kind::Spin, [173, 139, 15, 25], ""),
+        field(RELATIVE, [102, 143, 46, 18], "%"),
+        c(RELATIVE + SPIN, Kind::Spin, [173, 139, 15, 25], ""),
         c(0, Kind::Label, [208, 140, 28, 23], "장평"),
-        Control { enabled: false, ..field(WIDTH, [242, 143, 46, 18], "%") },
-        off(WIDTH + SPIN, Kind::Spin, [313, 139, 15, 25], ""),
+        field(WIDTH, [242, 143, 46, 18], "%"),
+        c(WIDTH + SPIN, Kind::Spin, [313, 139, 15, 25], ""),
         c(0, Kind::Label, [44, 170, 52, 23], "글자 위치"),
-        Control { enabled: false, ..field(POSITION, [102, 173, 46, 18], "%") },
-        off(POSITION + SPIN, Kind::Spin, [173, 169, 15, 25], ""),
+        field(POSITION, [102, 173, 46, 18], "%"),
+        c(POSITION + SPIN, Kind::Spin, [173, 169, 15, 25], ""),
         c(0, Kind::Label, [208, 170, 28, 23], "자간"),
-        Control { enabled: false, ..field(SPACING, [242, 173, 46, 18], "%") },
-        off(SPACING + SPIN, Kind::Spin, [313, 169, 15, 25], ""),
+        field(SPACING, [242, 173, 46, 18], "%"),
+        c(SPACING + SPIN, Kind::Spin, [313, 169, 15, 25], ""),
         c(0, Kind::Section, [32, 202, 541, 16], "속성"),
         c(BOLD, Kind::IconButton(Icon::Bold), [46, 225, 39, 39], "진하게"),
         c(ITALIC, Kind::IconButton(Icon::Italic), [91, 225, 39, 39], "기울임"),
@@ -109,11 +109,13 @@ struct State {
     target: CharacterShapeTarget,
     shape: RefCell<CharacterShape>,
     result: RefCell<Option<CharacterShape>>,
+    /// The 언어 entry whose metrics the four fields show.
+    shown: std::cell::Cell<usize>,
 }
 
 /// Shows the dialog and returns the edited shape on 설정, or None on 취소.
 pub(crate) fn edit_character_shape(owner: HWND, target: CharacterShapeTarget) -> Option<CharacterShape> {
-    let state = State { shape: RefCell::new(target.shape.clone()), target, result: RefCell::new(None) };
+    let state = State { shape: RefCell::new(target.shape.clone()), target, result: RefCell::new(None), shown: std::cell::Cell::new(0) };
     let template = hd::template("글자 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -145,6 +147,45 @@ fn get_text(window: HWND, id: u16) -> String {
 
 fn font_names(target: &CharacterShapeTarget, language: usize) -> Vec<String> {
     target.fonts.get(language).map(|fonts| fonts.iter().map(|(_, name)| name.clone()).collect()).unwrap_or_default()
+}
+
+/// Shows the 상대크기, 장평, 글자 위치 and 자간 of the 언어 entry; 대표 shows the Hangul slot.
+fn show_metrics(window: HWND, state: &State, entry: usize) {
+    let metrics = state.shape.borrow().metrics;
+    let language = slot(entry);
+    set_text(window, RELATIVE, &metrics.relative_sizes[language].to_string());
+    set_text(window, WIDTH, &metrics.ratios[language].to_string());
+    set_text(window, POSITION, &metrics.offsets[language].to_string());
+    set_text(window, SPACING, &metrics.spacings[language].to_string());
+    state.shown.set(entry);
+}
+
+/// Stores the four fields into the shown 언어 entry; 대표 sets every language, as in Hangul.
+fn store_metrics(window: HWND, state: &State) -> Result<(), &'static str> {
+    let read = |id: u16, range: std::ops::RangeInclusive<i32>, message: &'static str| {
+        get_text(window, id).trim().parse::<i32>().ok().filter(|value| range.contains(value)).ok_or(message)
+    };
+    let relative = read(RELATIVE, 10..=250, "상대크기에 10~250 사이의 수를 입력하세요.")?;
+    let width = read(WIDTH, 50..=200, "장평에 50~200 사이의 수를 입력하세요.")?;
+    let position = read(POSITION, -100..=100, "글자 위치에 -100~100 사이의 수를 입력하세요.")?;
+    let spacing = read(SPACING, -50..=50, "자간에 -50~50 사이의 수를 입력하세요.")?;
+    let entry = state.shown.get();
+    let mut shape = state.shape.borrow_mut();
+    let shown = slot(entry);
+    let unchanged = i32::from(shape.metrics.relative_sizes[shown]) == relative && i32::from(shape.metrics.ratios[shown]) == width
+        && i32::from(shape.metrics.offsets[shown]) == position && i32::from(shape.metrics.spacings[shown]) == spacing;
+    if unchanged {
+        // Fields left as shown change nothing, so other languages keep their own values under 대표.
+        return Ok(());
+    }
+    let slots: Vec<usize> = if entry == 0 { (0..7).collect() } else { vec![slot(entry)] };
+    for language in slots {
+        shape.metrics.relative_sizes[language] = relative as u8;
+        shape.metrics.ratios[language] = width as u8;
+        shape.metrics.offsets[language] = position as i8;
+        shape.metrics.spacings[language] = spacing as i8;
+    }
+    Ok(())
 }
 
 /// The language slot shown for a 언어 entry: 대표 shows the Hangul slot.
@@ -188,9 +229,7 @@ fn initialize(window: HWND, state: &State) {
     hd::fill_combo(window, LANGUAGE, &LANGUAGES, 0);
     let shape = state.shape.borrow().clone();
     set_text(window, SIZE, &format!("{:.1}", f64::from(shape.size) / 100.0));
-    for (id, value) in [(RELATIVE, "100"), (WIDTH, "100"), (POSITION, "0"), (SPACING, "0")] {
-        set_text(window, id, value);
-    }
+    show_metrics(window, state, 0);
     fill_fonts(window, state);
     show_toggles(window, &shape);
 }
@@ -201,6 +240,7 @@ fn read_fields(window: HWND, state: &State) -> Result<(), &'static str> {
     if !(1.0..=200.0).contains(&size) {
         return Err("기준 크기에 1~200 사이의 수를 입력하세요.");
     }
+    store_metrics(window, state)?;
     let mut shape = state.shape.borrow_mut();
     shape.size = (size * 100.0).round() as i32;
     let entry = hd::combo_selection(window, LANGUAGE).unwrap_or(0);
@@ -347,7 +387,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 };
             }
         },
-        LANGUAGE if code == 1 => fill_fonts(window, state),
+        LANGUAGE if code == 1 => {
+            // Keep what was typed for the language shown, then show the chosen one.
+            if store_metrics(window, state).is_ok() {
+                show_metrics(window, state, hd::combo_selection(window, LANGUAGE).unwrap_or(0));
+            }
+            fill_fonts(window, state);
+        }
         SIZE if code == 0x0300 => {
             // EN_CHANGE: follow the typed size in the preview.
             if let Ok(size) = get_text(window, SIZE).trim().parse::<f64>() {

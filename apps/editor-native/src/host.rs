@@ -2830,6 +2830,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_body_font_ids(doc, version, range, font_ids)
     }
 
+    pub(crate) fn body_character_metrics_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyCharacterMetrics, DocumentError> {
+        self.editing.body_character_metrics_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_character_metrics(
+        &mut self, version: DocumentVersion, range: TextRange, metrics: crate::BodyCharacterMetrics,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_character_metrics(doc, version, range, metrics)
+    }
+
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)

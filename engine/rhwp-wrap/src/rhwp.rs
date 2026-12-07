@@ -13,6 +13,7 @@ mod cell_search_geometry;
 pub use cell_search_geometry::ReadBodySectionSpan;
 mod nested_cell;
 mod body_fonts;
+mod body_metrics;
 mod character_style;
 mod character_style_link;
 mod columns;

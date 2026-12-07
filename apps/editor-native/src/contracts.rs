@@ -1663,4 +1663,14 @@ pub(crate) trait DocumentEngine {
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
+
+    fn body_character_metrics_at(&self, _: &Self::Document, _: TextPosition) -> Result<crate::BodyCharacterMetrics, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_character_metrics(
+        &self, _: &mut Self::Document, _: TextRange, _: crate::BodyCharacterMetrics,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

@@ -1499,6 +1499,16 @@ pub enum PictureError {
     RecoveryFailed,
 }
 
+/// Per-language 글자 모양 metrics: 장평 (50–200 %), 자간 (−50–50 %), 상대 크기 (10–250 %)
+/// and 글자 위치 (−100–100 %), in the seven language slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyCharacterMetrics {
+    pub ratios: [u8; 7],
+    pub spacings: [i8; 7],
+    pub relative_sizes: [u8; 7],
+    pub offsets: [i8; 7],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterFormatQueryError {
     ParagraphNotFound,
@@ -4168,6 +4178,16 @@ impl Document {
     /// Apply existing font references without changing other character properties.
     pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_font_ids(range, font_ids)
+    }
+
+    /// 글자 모양's 장평, 자간, 상대 크기 and 글자 위치 at a body position.
+    pub fn body_character_metrics_at(&self, position: TextPosition) -> Result<BodyCharacterMetrics, CharacterFormatQueryError> {
+        self.inner.body_character_metrics_at(position)
+    }
+
+    /// Sets 장평, 자간, 상대 크기 and 글자 위치 for every language slot over `range`.
+    pub fn set_body_character_metrics(&mut self, range: TextRange, metrics: BodyCharacterMetrics) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_character_metrics(range, metrics)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

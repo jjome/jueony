@@ -1135,3 +1135,19 @@ mod tests {
         assert!(!can_replace(7..11));
     }
 }
+
+/// 글자 모양's per-language 장평 (50–200 %), 자간 (−50–50 %), 상대 크기 (10–250 %) and
+/// 글자 위치 (−100–100 %), in the seven language slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyCharacterMetrics {
+    pub ratios: [u8; 7],
+    pub spacings: [i8; 7],
+    pub relative_sizes: [u8; 7],
+    pub offsets: [i8; 7],
+}
+
+impl Default for BodyCharacterMetrics {
+    fn default() -> Self {
+        Self { ratios: [100; 7], spacings: [0; 7], relative_sizes: [100; 7], offsets: [0; 7] }
+    }
+}

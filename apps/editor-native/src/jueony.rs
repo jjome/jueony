@@ -3108,6 +3108,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_body_font_ids(version, range, font_ids)
     }
 
+    /// 글자 모양's 장평, 자간, 상대 크기 and 글자 위치 at a body position.
+    pub fn body_character_metrics_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::BodyCharacterMetrics, DocumentError> {
+        self.host.body_character_metrics_at(version, at)
+    }
+
+    /// Sets 장평, 자간, 상대 크기 and 글자 위치 for every language slot over `range`.
+    pub fn set_body_character_metrics(
+        &mut self, version: DocumentVersion, range: TextRange, metrics: crate::BodyCharacterMetrics,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_character_metrics(version, range, metrics)
+    }
+
     /// Write the selected style as a declaration in a new, blank HWPX document.
     /// The selected paragraph style must use resources equivalent to those in a blank document.
     pub fn export_paragraph_style_copy(

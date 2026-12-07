@@ -3471,6 +3471,20 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_font_ids(range, font_ids).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_character_metrics_at(&self, document: &Document, at: TextPosition) -> Result<crate::BodyCharacterMetrics, DocumentError> {
+        document.body_character_metrics_at(engine_position(at)).map_err(character_query_error).map(|metrics| crate::BodyCharacterMetrics {
+            ratios: metrics.ratios, spacings: metrics.spacings, relative_sizes: metrics.relative_sizes, offsets: metrics.offsets,
+        })
+    }
+
+    fn set_body_character_metrics(&self, document: &mut Document, range: TextRange, metrics: crate::BodyCharacterMetrics) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        let metrics = rhwp_wrap::BodyCharacterMetrics {
+            ratios: metrics.ratios, spacings: metrics.spacings, relative_sizes: metrics.relative_sizes, offsets: metrics.offsets,
+        };
+        document.set_body_character_metrics(range, metrics).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
         document.editable_body_paragraphs().map(|entry| (
             Paragraph { section: entry.paragraph.section, index: entry.paragraph.paragraph },

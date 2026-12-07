@@ -91,11 +91,7 @@ fn location_code(location: crate::PageNumberLocation) -> u8 {
 }
 
 fn location_from_code(code: u8) -> Option<crate::PageNumberLocation> {
-    match code {
-        2 => Some(crate::PageNumberLocation::TopCenter),
-        5 => Some(crate::PageNumberLocation::BottomCenter),
-        _ => None,
-    }
+    crate::PageNumberLocation::from_code(code)
 }
 
 fn location_label(code: u8) -> &'static str {

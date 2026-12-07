@@ -1999,10 +1999,7 @@ impl DocumentEngine for RhwpWrap {
     fn page_number_placement(&self, document: &Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {
         document.page_number_placement().map(|placement| placement.map(|value| crate::PageNumberPlacement {
             owner: app_paragraph(value.owner),
-            location: match value.location {
-                rhwp_wrap::PageNumberLocation::TopCenter => crate::PageNumberLocation::TopCenter,
-                rhwp_wrap::PageNumberLocation::BottomCenter => crate::PageNumberLocation::BottomCenter,
-            },
+            location: crate::PageNumberLocation::from_code(value.location as u8).unwrap_or(crate::PageNumberLocation::BottomCenter),
         })).map_err(edit_error)
     }
 
@@ -2014,8 +2011,12 @@ impl DocumentEngine for RhwpWrap {
         previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<bool, DocumentError> {
         let location = |location| match location {
+            crate::PageNumberLocation::TopLeft => rhwp_wrap::PageNumberLocation::TopLeft,
             crate::PageNumberLocation::TopCenter => rhwp_wrap::PageNumberLocation::TopCenter,
+            crate::PageNumberLocation::TopRight => rhwp_wrap::PageNumberLocation::TopRight,
+            crate::PageNumberLocation::BottomLeft => rhwp_wrap::PageNumberLocation::BottomLeft,
             crate::PageNumberLocation::BottomCenter => rhwp_wrap::PageNumberLocation::BottomCenter,
+            crate::PageNumberLocation::BottomRight => rhwp_wrap::PageNumberLocation::BottomRight,
         };
         let previous = previous.map(|value| rhwp_wrap::PageNumberPlacement {
             owner: body_paragraph(value.owner),

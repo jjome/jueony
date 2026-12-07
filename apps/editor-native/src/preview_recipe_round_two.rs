@@ -161,7 +161,7 @@ impl Preview {
         let editor = &self.editor;
         let value = match kind {
             Kind::PageNumber => self.current_page_number_placement().ok().and_then(|(_, _, current)| current)
-                .map(|placement| if placement.location == PageNumberLocation::TopCenter { "위" } else { "아래" }.to_owned()),
+                .map(|placement| if placement.location.is_top() { "위" } else { "아래" }.to_owned()),
             Kind::PageHide => self.capture_page_hide().ok().map(|(_, plan)| format_hide_flags(plan.flags())),
             Kind::Gradient => self.recipe_section().ok()
                 .and_then(|(version, section)| editor.section_page_gradient(version, section, None).ok().flatten())

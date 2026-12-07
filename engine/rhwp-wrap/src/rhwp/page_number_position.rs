@@ -12,11 +12,28 @@ use crate::{BodyParagraph, Document, DocumentFormat, EditDocumentError, NewDocum
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
 
-/// Centered decimal page numbers with the standard dash decoration.
+/// Decimal page numbers with the standard dash decoration, at the left, centre or right of the top
+/// or bottom of every page. The values are the stored HWP position codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageNumberLocation {
+    TopLeft = 1,
     TopCenter = 2,
+    TopRight = 3,
+    BottomLeft = 4,
     BottomCenter = 5,
+    BottomRight = 6,
+}
+
+impl PageNumberLocation {
+    pub(crate) const ALL: [Self; 6] = [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
+
+    fn from_code(code: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|location| *location as u64 == code)
+    }
+
+    fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +109,17 @@ fn body_pages(document: &Document, current: Option<PageNumberPlacement>) -> Resu
             let expected_number = format!("- {} -", index + 1);
             let matches = |run: &crate::PageTextRun| {
                 let halfway = page.size.x + page.size.width / 2.0;
-                let centered = (run.bounds.x + run.bounds.width / 2.0 - halfway).abs() < 1.0;
+                let offset = run.bounds.x + run.bounds.width / 2.0 - halfway;
+                let centered = match placement.location {
+                    PageNumberLocation::TopCenter | PageNumberLocation::BottomCenter => offset.abs() < 1.0,
+                    PageNumberLocation::TopLeft | PageNumberLocation::BottomLeft => offset < -1.0,
+                    PageNumberLocation::TopRight | PageNumberLocation::BottomRight => offset > 1.0,
+                };
                 let y = run.bounds.y - page.size.y;
-                let in_band = match placement.location {
-                    PageNumberLocation::TopCenter => y >= 0.0 && y < page.size.height / 4.0,
-                    PageNumberLocation::BottomCenter => y > page.size.height * 0.75 && y < page.size.height,
+                let in_band = if placement.location.is_top() {
+                    y >= 0.0 && y < page.size.height / 4.0
+                } else {
+                    y > page.size.height * 0.75 && y < page.size.height
                 };
                 run.text == expected_number && centered && in_band
             };
@@ -124,11 +147,7 @@ impl Document {
         if state["exists"].as_bool() == Some(false) { return Ok(None); }
         let paragraph = state["paragraphIdx"].as_u64().and_then(|id| usize::try_from(id).ok()).ok_or(UNSUPPORTED)?;
         let host = section.paragraphs.get(paragraph).ok_or(UNSUPPORTED)?;
-        let location = match state["position"].as_u64() {
-            Some(2) => PageNumberLocation::TopCenter,
-            Some(5) => PageNumberLocation::BottomCenter,
-            _ => return Err(UNSUPPORTED),
-        };
+        let location = state["position"].as_u64().and_then(PageNumberLocation::from_code).ok_or(UNSUPPORTED)?;
         let supported = host.controls.iter().any(|control| {
             matches!(control, Control::PageNumberPos(value)
                 if value.format == 0 && value.position == location as u8 && value.dash_char == '-'

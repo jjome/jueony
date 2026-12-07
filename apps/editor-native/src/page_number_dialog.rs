@@ -1,12 +1,12 @@
-//! Hangul 2024's 쪽 번호 매기기 dialog. The editor places centred decimal numbers at the top or
-//! bottom of the page, so those two positions are live and the rest are shown disabled.
+//! Hangul 2024's 쪽 번호 매기기 dialog. The editor places decimal numbers at the left, centre or right
+//! of the top or bottom of the page; 안쪽, 바깥쪽 and 없음 are shown disabled.
 
 use std::cell::Cell;
 
 use jueony_editor_native::PageNumberLocation;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject,
+    CreateFontIndirectW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject,
     DrawTextW, FillRect, FrameRect, GetStockObject, HBRUSH, HGDIOBJ, InvalidateRect, LOGFONTW, SelectObject,
     SetBkMode, SetTextColor, TRANSPARENT, WHITE_BRUSH,
 };
@@ -25,7 +25,17 @@ const INSERT: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const TOP_LEFT: u16 = 1600;
 const TOP: u16 = 1601;
+const TOP_RIGHT: u16 = 1602;
+const BOTTOM_LEFT: u16 = 1605;
 const BOTTOM: u16 = 1606;
+const BOTTOM_RIGHT: u16 = 1607;
+
+/// The live position radios with the place each one chooses.
+const POSITIONS: [(u16, PageNumberLocation); 6] = [
+    (TOP_LEFT, PageNumberLocation::TopLeft), (TOP, PageNumberLocation::TopCenter), (TOP_RIGHT, PageNumberLocation::TopRight),
+    (BOTTOM_LEFT, PageNumberLocation::BottomLeft), (BOTTOM, PageNumberLocation::BottomCenter),
+    (BOTTOM_RIGHT, PageNumberLocation::BottomRight),
+];
 const NONE: u16 = 1610;
 const PAGE: u16 = 1611;
 const SHAPE: u16 = 1612;
@@ -50,14 +60,14 @@ static CONTROLS: [Control; 24] = [
     c(INSERT, Kind::DefaultButton, [457, 10, 82, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [457, 45, 82, 28], "취소"),
     c(0, Kind::Section, [32, 24, 400, 16], "번호 위치"),
-    off(TOP_LEFT, Kind::Radio, [42, 45, 16, 20], ""),
+    c(TOP_LEFT, Kind::Radio, [42, 45, 16, 20], ""),
     c(TOP, Kind::Radio, [93, 45, 16, 20], ""),
-    off(1602, Kind::Radio, [144, 45, 16, 20], ""),
+    c(TOP_RIGHT, Kind::Radio, [144, 45, 16, 20], ""),
     off(1603, Kind::Radio, [180, 45, 80, 20], "안쪽 위"),
     off(1604, Kind::Radio, [302, 45, 90, 20], "바깥쪽 위"),
-    off(1605, Kind::Radio, [42, 224, 16, 20], ""),
+    c(BOTTOM_LEFT, Kind::Radio, [42, 224, 16, 20], ""),
     c(BOTTOM, Kind::Radio, [93, 224, 16, 20], ""),
-    off(1607, Kind::Radio, [144, 224, 16, 20], ""),
+    c(BOTTOM_RIGHT, Kind::Radio, [144, 224, 16, 20], ""),
     off(1608, Kind::Radio, [180, 224, 80, 20], "안쪽 아래"),
     off(1609, Kind::Radio, [302, 224, 90, 20], "바깥쪽 아래"),
     off(NONE, Kind::Radio, [42, 247, 110, 20], "쪽 번호 없음"),
@@ -69,8 +79,8 @@ static CONTROLS: [Control; 24] = [
     c(0, Kind::Label, [44, 331, 52, 20], "시작 번호"),
     Control { enabled: false, ..field(START, [102, 334, 60, 18], "") },
     off(START + SPIN, Kind::Spin, [166, 330, 15, 25], ""),
-    c(0, Kind::Status, [30, 372, 404, 36], "쪽 번호는 구역의 쪽마다 가운데에 아라비아 숫자로 넣습니다. 위나 아래 가운데를 고르세요."),
-    c(0, Kind::Status, [30, 412, 404, 36], "다른 위치, 번호 모양과 시작 번호는 이 편집기에서 아직 바꿀 수 없습니다."),
+    c(0, Kind::Status, [30, 372, 404, 36], "쪽 번호는 구역의 쪽마다 아라비아 숫자로 넣습니다. 위나 아래의 왼쪽, 가운데, 오른쪽을 고르세요."),
+    c(0, Kind::Status, [30, 412, 404, 36], "안쪽·바깥쪽 위치, 번호 모양과 시작 번호는 이 편집기에서 아직 바꿀 수 없습니다."),
 ];
 
 /// Shows 쪽 번호 매기기 and returns the chosen position on 넣기.
@@ -114,12 +124,16 @@ fn draw_page(window: HWND, item: &DRAWITEMSTRUCT, location: PageNumberLocation) 
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(0x0022_2222));
         let band = 20 * dpi / 96;
-        let mut area = match location {
-            PageNumberLocation::TopCenter => RECT { bottom: rect.top + band, ..rect },
-            PageNumberLocation::BottomCenter => RECT { top: rect.bottom - band, ..rect },
+        let inset = 8 * dpi / 96;
+        let row = if location.is_top() { RECT { bottom: rect.top + band, ..rect } } else { RECT { top: rect.bottom - band, ..rect } };
+        let mut area = RECT { left: row.left + inset, right: row.right - inset, ..row };
+        let align = match location {
+            PageNumberLocation::TopLeft | PageNumberLocation::BottomLeft => DT_LEFT,
+            PageNumberLocation::TopRight | PageNumberLocation::BottomRight => DT_RIGHT,
+            _ => DT_CENTER,
         };
         let mut text: Vec<u16> = "-1-".encode_utf16().collect();
-        DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        DrawTextW(hdc, &mut text, &mut area, align | DT_SINGLELINE | DT_VCENTER);
         SelectObject(hdc, old);
         let _ = DeleteObject(HGDIOBJ(handle.0));
     }
@@ -135,7 +149,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
         if let Some((location, _)) = state(window) {
-            let id = if location.get() == PageNumberLocation::TopCenter { TOP } else { BOTTOM };
+            let id = POSITIONS.iter().find(|(_, place)| *place == location.get()).map_or(BOTTOM, |(id, _)| *id);
             let _ = unsafe { CheckRadioButton(window, i32::from(TOP_LEFT), i32::from(NONE), i32::from(id)) };
         }
         hd::fill_combo(window, SHAPE, &["1,2,3"], 0);
@@ -169,8 +183,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             accepted.set(true);
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
-        TOP | BOTTOM => {
-            location.set(if checked(window, TOP) { PageNumberLocation::TopCenter } else { PageNumberLocation::BottomCenter });
+        id if POSITIONS.iter().any(|(radio, _)| *radio == id) => {
+            if let Some((_, place)) = POSITIONS.iter().find(|(radio, _)| checked(window, *radio)) {
+                location.set(*place);
+            }
             if let Ok(page) = unsafe { GetDlgItem(Some(window), i32::from(PAGE)) } {
                 let _ = unsafe { InvalidateRect(Some(page), None, true) };
             }

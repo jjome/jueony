@@ -203,6 +203,16 @@ fn n021_plain_two_page_hwp_page_number_roundtrip() {
     document.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(document.encode(format).unwrap(), before_bytes);
 
+    // The left and right corners are placed, read back and laid out like the centre positions.
+    for corner in [PageNumberLocation::TopLeft, PageNumberLocation::TopRight, PageNumberLocation::BottomLeft, PageNumberLocation::BottomRight] {
+        assert_eq!(document.set_page_number_placement(second, None, corner), Ok(true), "{corner:?}");
+        let placement = Some(PageNumberPlacement { owner: second, location: corner });
+        let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(reopened.page_number_placement(), Ok(placement), "{corner:?}");
+        assert_eq!(body_pages(&reopened, placement).map(|pages| pages.len()), Ok(2), "{corner:?}");
+        document.restore_checkpoint(&checkpoint).unwrap();
+    }
+
     seed.inner.core.insert_page_break_native(0, 1, 2).unwrap();
     let unsupported_bytes = seed.encode(format).unwrap();
     let mut unsupported = open_document(&unsupported_bytes).unwrap();

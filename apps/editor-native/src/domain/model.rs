@@ -32,11 +32,15 @@ pub struct ParagraphStyleOwners {
     pub next_style_sources: Vec<u8>,
 }
 
-/// Supported positions for centered decimal page numbers.
+/// Supported positions for decimal page numbers; the values are the stored HWP position codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageNumberLocation {
+    TopLeft = 1,
     TopCenter = 2,
+    TopRight = 3,
+    BottomLeft = 4,
     BottomCenter = 5,
+    BottomRight = 6,
 }
 
 /// The owning body paragraph and current location of a page number.
@@ -1176,5 +1180,20 @@ pub struct BodyCharacterMetrics {
 impl Default for BodyCharacterMetrics {
     fn default() -> Self {
         Self { ratios: [100; 7], spacings: [0; 7], relative_sizes: [100; 7], offsets: [0; 7] }
+    }
+}
+
+impl PageNumberLocation {
+    /// Every supported position, in Hangul's dialog order: the top row, then the bottom row.
+    pub const ALL: [Self; 6] =
+        [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
+
+    /// The position stored as HWP code `code`.
+    pub fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|location| *location as u8 == code)
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
     }
 }

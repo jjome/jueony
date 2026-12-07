@@ -1150,6 +1150,10 @@ impl Host {
         Ok(self.editing.table_cell_edges(self.current_document(version)?, table))
     }
 
+    pub(crate) fn table_line_color(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        Ok(self.editing.table_line_color(self.current_document(version)?, table))
+    }
+
     pub(crate) fn insert_memo(
         &mut self, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1211,6 +1215,11 @@ impl Host {
     pub(crate) fn insert_hyperlink(&mut self, version: DocumentVersion, range: TextRange, uri: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_hyperlink(doc, version, range, uri)
+    }
+
+    pub(crate) fn make_manuscript(&mut self, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.make_manuscript(doc, version, columns, rows, cell, color)
     }
 
     pub(crate) fn insert_proof_mark(&mut self, version: DocumentVersion, range: TextRange, kind: u8, text: &str) -> Result<DocumentVersion, DocumentError> {

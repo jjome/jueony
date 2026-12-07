@@ -2589,6 +2589,10 @@ impl DocumentEngine for RhwpWrap {
         document.table_cell_edges(engine_table(table))
     }
 
+    fn table_line_color(&self, document: &Document, table: TableAddress) -> Option<[u8; 3]> {
+        document.table_line_color(engine_table(table))
+    }
+
     fn insert_memo(&self, document: &mut Document, at: TextPosition, text: &str, author: &str) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::InsertMemo { at: engine_position(at), text, author })
             .map(|_| ())
@@ -2644,6 +2648,12 @@ impl DocumentEngine for RhwpWrap {
     fn insert_hyperlink(&self, document: &mut Document, range: TextRange, uri: &str) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
         document.apply(DocumentEdit::InsertHyperlink { range, uri })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
+    fn make_manuscript(&self, document: &mut Document, columns: u16, rows: u16, cell: PageLength, color: [u8; 3]) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::MakeManuscript { columns, rows, cell: rhwp_wrap::PageLength(cell.0), color })
             .map(|_| ())
             .map_err(edit_error)
     }
@@ -3520,7 +3530,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 font_weight: app_weight(run.font_weight),
                 font_slant: app_slant(run.font_slant),
                 underline: app_underline(run.underline),
-                color: run.color, highlight: run.highlight,
+                color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing,
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),

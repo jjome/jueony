@@ -224,6 +224,29 @@ impl Preview {
         found
     }
 
+    /// 원고지 on a blank document: `paper` (width, height in 1/7200 inch), then a grid of
+    /// `columns` cells across the body and up to `rows` rows that fit, ruled in `color`; the
+    /// caret goes to the first cell.
+    pub(crate) fn build_manuscript(
+        &mut self, paper: (PageLength, PageLength), columns: u16, rows: u16, color: [u8; 3],
+    ) -> Result<(), DocumentError> {
+        let (version, section, mut setup) = self.current_page_setup()?;
+        setup.paper_width = paper.0;
+        setup.paper_height = paper.1;
+        setup.orientation = jueony_editor_native::PageOrientation::Portrait;
+        self.apply_page_setup(version, section, setup)?;
+        let margins = setup.margins;
+        let body_width = paper.0.0.saturating_sub(margins.left.0 + margins.right.0 + margins.gutter.0);
+        let body_height = paper.1.0.saturating_sub(margins.top.0 + margins.bottom.0 + margins.header.0 + margins.footer.0);
+        let cell = body_width / u32::from(columns.max(1));
+        let rows = rows.min(u16::try_from(body_height / cell.max(1)).unwrap_or(u16::MAX)).max(1);
+        let updated = self.editor.make_manuscript(self.version, columns, rows, PageLength(cell), color)?;
+        self.cancel_pending_input();
+        let caret = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
     /// 라벨 문서 만들기 on a blank document: A4 with the sheet's margins and `pages` borderless
     /// tables of `columns` × `rows` labels of `size` (each in 1/7200 inch), caret in the first label.
     pub(crate) fn build_label_sheet(
@@ -609,6 +632,45 @@ impl Preview {
             self.editor.table_cell_edges(self.version, table).ok().flatten().unwrap_or_default()
                 .into_iter().map(move |(row, column, edges)| (table, row, column, edges))
         }).collect()
+    }
+
+    /// The whole body as plain text, for 원고지's 현재 문서에서 내용을 가져다 채움.
+    pub(crate) fn body_plain_text(&self) -> Option<String> {
+        // Each paragraph of the body in order; objects and tables carry no plain text.
+        let end = self.editor.body_document_edge(self.version, true)?;
+        let mut lines: Vec<String> = Vec::new();
+        for section in 0..=end.paragraph.section {
+            let last = (section == end.paragraph.section).then_some(end.paragraph.index);
+            for index in 0.. {
+                if last.is_some_and(|last| index > last) {
+                    break;
+                }
+                match self.editor.paragraph(self.version, Paragraph { section, index }) {
+                    Ok(text) => lines.push(text.to_owned()),
+                    Err(_) if last.is_some() => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        let text = lines.join("\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Tables on the shown page ruled in a colour other than black (a 원고지).
+    pub(crate) fn table_line_colors(&self) -> Vec<(jueony_editor_native::TableAddress, [u8; 3])> {
+        let Some(page) = self.page() else { return Vec::new() };
+        let mut out: Vec<(jueony_editor_native::TableAddress, [u8; 3])> = Vec::new();
+        let mut seen: Vec<jueony_editor_native::TableAddress> = Vec::new();
+        for cell in page.table_cells.iter().chain(&page.merged_cells) {
+            if seen.contains(&cell.table) {
+                continue;
+            }
+            seen.push(cell.table);
+            if let Ok(Some(color)) = self.editor.table_line_color(self.version, cell.table) {
+                out.push((cell.table, color));
+            }
+        }
+        out
     }
 
     /// Memos anchored on the shown page: their anchor caret and text, for the margin boxes.

@@ -1275,6 +1275,11 @@ impl Jueony {
         self.host.table_cell_edges(version, table)
     }
 
+    /// The colour of a body table's cell lines, when it is not black.
+    pub fn table_line_color(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.table_line_color(version, table)
+    }
+
     /// Inserts a 메모 at a body caret with this text and author name.
     pub fn insert_memo(
         &mut self, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
@@ -1342,6 +1347,11 @@ impl Jueony {
     }
 
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
+    /// 원고지: turns a blank document into a manuscript sheet.
+    pub fn make_manuscript(&mut self, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3]) -> Result<DocumentVersion, DocumentError> {
+        self.host.make_manuscript(version, columns, rows, cell, color)
+    }
+
     /// 교정 부호: marks `range` with proofreading mark `kind` (0: 뺌표).
     pub fn insert_proof_mark(&mut self, version: DocumentVersion, range: TextRange, kind: u8, text: &str) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_proof_mark(version, range, kind, text)

@@ -578,6 +578,7 @@ pub(crate) enum MenuCommand {
     SplitHorizontal = 2480,
     SplitVertical = 2481,
     SplitBoth = 2482,
+    ManuscriptDocument = 2483,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -919,6 +920,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SplitHorizontal, w!("가로로 나누기(&H)")),
         (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
         (MenuCommand::SplitBoth, w!("가로 세로 나누기(&B)")),
+        (MenuCommand::ManuscriptDocument, w!("원고지(&M)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

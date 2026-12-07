@@ -103,6 +103,12 @@ impl EngineDocument {
     /// Makes a table a label sheet: every cell loses its borders (keeping its fill) and writes from
     /// the top. False when it already was one.
     pub(crate) fn make_label_table(&mut self, address: TableAddress) -> Result<bool, EditDocumentError> {
+        self.restyle_table_cells(address, None)
+    }
+
+    /// Gives every cell of a table plain `line`s (thin, solid, in that colour) or none, and top
+    /// alignment, keeping each cell's fill. False when nothing changed.
+    pub(crate) fn restyle_table_cells(&mut self, address: TableAddress, line: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::UnsupportedContent)?;
         if !table.zones.is_empty() {
             return Err(EditDocumentError::UnsupportedContent);
@@ -119,8 +125,11 @@ impl EngineDocument {
             }
             let mut desired = current.clone();
             desired.raw_data = None;
-            for line in &mut desired.borders {
-                *line = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+            for border in &mut desired.borders {
+                *border = match line {
+                    Some([r, g, b]) => BorderLine { line_type: BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]) },
+                    None => BorderLine { line_type: BorderLineType::None, width: 0, color: 0 },
+                };
             }
             let existing = info.border_fills.iter().position(|border| {
                 let mut border = border.clone();

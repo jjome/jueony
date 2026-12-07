@@ -907,6 +907,8 @@ pub struct PageTextRun {
     pub color: [u8; 3],
     /// The 형광펜 shade behind the run, if any.
     pub highlight: Option<[u8; 3]>,
+    /// 자간: extra advance after each character, in DIPs.
+    pub letter_spacing: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

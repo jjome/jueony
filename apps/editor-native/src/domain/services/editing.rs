@@ -1000,6 +1000,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_edges(&document.document, table)
     }
 
+    pub(crate) fn table_line_color(&self, document: &EngineDocument<E>, table: TableAddress) -> Option<[u8; 3]> {
+        self.engine.table_line_color(&document.document, table)
+    }
+
     pub(crate) fn insert_memo(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str, author: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1090,6 +1094,16 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.insert_hyperlink(document, range.clone(), uri))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn make_manuscript(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.make_manuscript(document, columns, rows, cell, color))
             .map(|(version, ())| version)
     }
 

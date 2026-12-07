@@ -500,6 +500,38 @@ impl WindowState {
         invalidate(hwnd);
     }
 
+    /// Hangul's 원고지: a new tab ruled as the chosen manuscript sheet.
+    pub(super) fn make_manuscript_document(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        self.file_prompt.set(true);
+        let choice = crate::manuscript_dialog::choose_sheet(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((sheet, fill)) = choice else { return };
+        // 현재 문서에서 내용을 가져다 채움: the text of the document shown now.
+        let text = if fill { self.preview.borrow().body_plain_text() } else { None };
+        if !self.create_document_tab(hwnd, None) {
+            return;
+        }
+        let length = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).round() as u32);
+        let result = self.preview.borrow_mut().build_manuscript(
+            (length(sheet.paper.0), length(sheet.paper.1)), sheet.columns, sheet.rows, sheet.color,
+        );
+        match result {
+            Ok(()) => {
+                if let Some(text) = text {
+                    self.preview.borrow_mut().apply_paste_choice(&text);
+                }
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "원고지를 만들 수 없습니다."),
+        }
+        invalidate(hwnd);
+    }
+
     /// Hangul's 라벨 새 쪽 추가하기: another page of labels below the caret's label table.
     pub(super) fn add_label_page(&self, hwnd: HWND) {
         let added = self.preview.borrow_mut().add_label_page();

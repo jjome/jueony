@@ -178,6 +178,10 @@ pub(crate) trait DocumentEngine {
     }
 
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
+    fn make_manuscript(&self, _document: &mut Self::Document, _columns: u16, _rows: u16, _cell: PageLength, _color: [u8; 3]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_proof_mark(&self, _document: &mut Self::Document, _range: TextRange, _kind: u8, _text: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -760,6 +764,11 @@ pub(crate) trait DocumentEngine {
 
     /// Each cell's (row, column, [left, right, top, bottom] drawn) of a body table, if known.
     fn table_cell_edges(&self, _document: &Self::Document, _table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
+        None
+    }
+
+    /// The colour of a body table's cell lines, when it is not black.
+    fn table_line_color(&self, _document: &Self::Document, _table: TableAddress) -> Option<[u8; 3]> {
         None
     }
 

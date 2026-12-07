@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 mod label_dialog;
+mod manuscript_dialog;
 mod accessibility;
 #[cfg(windows)]
 mod agent_review;

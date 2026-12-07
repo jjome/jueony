@@ -298,6 +298,8 @@ impl EngineDocument {
             DocumentEdit::InsertShape { at, kind, size, offset, text } => self.insert_shape(at, kind, size, offset, text),
             DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
             DocumentEdit::InsertProofMark { range, kind, text } => self.insert_proof_mark(range, kind, text),
+            DocumentEdit::MakeManuscript { columns, rows, cell, color } => self.make_manuscript(columns, rows, cell.0, color)
+                .map(|_| AppliedEdit { changed: true, affected_from: BodyParagraph { section: 0, paragraph: 0 }, insertion_end: None }),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
@@ -1782,6 +1784,17 @@ impl EngineDocument {
             (cell.row, cell.col, edges)
         }).collect())
     }
+
+    /// The colour of a body table's drawn cell lines when it is not black (a 원고지 is ruled in red or green).
+    pub(crate) fn table_line_color(&self, address: TableAddress) -> Option<[u8; 3]> {
+        let table = body_table(&self.core, address)?;
+        let fills = &self.core.document().doc_info.border_fills;
+        let cell = table.cells.first()?;
+        let fill = usize::from(cell.border_fill_id).checked_sub(1).and_then(|index| fills.get(index))?;
+        let line = fill.borders.iter().find(|line| line.line_type != ::rhwp::model::style::BorderLineType::None)?;
+        let color = page_background::rgb(line.color);
+        (color != [0, 0, 0]).then_some(color)
+    }
 }
 
 fn body_table(core: &DocumentCore, address: TableAddress) -> Option<&Table> {
@@ -2243,6 +2256,7 @@ fn collect_preview(
                     color: page_background::rgb(run.style.color),
                     // 형광펜: white or an unset shade is no highlight.
                     highlight: (run.style.shade_color >> 24 == 0 && run.style.shade_color & 0x00FF_FFFF != 0x00FF_FFFF).then(|| page_background::rgb(run.style.shade_color)),
+                    letter_spacing: run.style.letter_spacing,
                 };
                 page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
             }

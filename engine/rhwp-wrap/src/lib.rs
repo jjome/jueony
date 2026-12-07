@@ -916,6 +916,14 @@ pub enum DocumentEdit<'a> {
         range: TextRange,
         uri: &'a str,
     },
+    /// 원고지: turn a blank document into a manuscript sheet of `columns` by `rows` square
+    /// cells of `cell` (1/7200 inch) ruled in `color`.
+    MakeManuscript {
+        columns: u16,
+        rows: u16,
+        cell: PageLength,
+        color: [u8; 3],
+    },
     /// 교정 부호: mark a run of body text with proofreading mark `kind` (0 뺌표, 1 고침표 with
     /// `text` as the new wording, 2 지움표, 3 붙임표, 4 줄 붙임표, 5 톱니표, 6 생각표, 7 칭찬표, 8 줄표).
     InsertProofMark {
@@ -1308,6 +1316,8 @@ pub struct PageTextRun {
     pub color: [u8; 3],
     /// The 형광펜 shade behind the run, if any.
     pub highlight: Option<[u8; 3]>,
+    /// 자간: extra advance after each character, in DIPs.
+    pub letter_spacing: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2870,6 +2880,11 @@ impl Document {
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.
     pub fn table_cell_edges(&self, table: TableAddress) -> Option<Vec<(u16, u16, [bool; 4])>> {
         self.inner.table_cell_edges(table)
+    }
+
+    /// The colour of a body table's cell lines, when it is not black.
+    pub fn table_line_color(&self, table: TableAddress) -> Option<[u8; 3]> {
+        self.inner.table_line_color(table)
     }
 
     pub fn tables_in_paragraph(

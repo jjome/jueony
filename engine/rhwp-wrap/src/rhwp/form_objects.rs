@@ -306,3 +306,125 @@ mod shape_tests {
 
 
 
+
+impl EngineDocument {
+    /// 원고지: turns a blank one-paragraph section 0 into a manuscript sheet of `columns` by
+    /// `rows` square cells of `cell` (1/7200 inch) ruled in `color`. Text is sized and spaced
+    /// so each full-width character takes one cell and each line one row; the grid is a
+    /// table behind the text from the body top.
+    pub(crate) fn make_manuscript(
+        &mut self, columns: u16, rows: u16, cell: u32, color: [u8; 3],
+    ) -> Result<crate::TableAddress, EditDocumentError> {
+        let anchor = crate::BodyParagraph { section: 0, paragraph: 0 };
+        {
+            let section = self.core.document().sections.first().ok_or(EditDocumentError::InvalidRange)?;
+            if section.paragraphs.len() != 1 || !section.paragraphs[0].text.is_empty() || cell < 1000 {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+        }
+        // A full-width character advances by its size; 50% spacing makes that 1.5 times it.
+        let font = cell * 2 / 3;
+        self.atomic_edit(|core| {
+            core.create_table_native(0, 0, 0, rows, columns).map_err(|_| EditDocumentError::EditFailed)?;
+            // The writing goes in the empty paragraph after the table: its characters and lines
+            // get the cell's size.
+            let text_paragraph = core.document().sections[0].paragraphs.len().checked_sub(1).filter(|index| *index > 0)
+                .ok_or(EditDocumentError::EditFailed)?;
+            // The table's own paragraph shrinks to a 1 pt line: the core lays an empty paragraph
+            // holding only a floating table out with no height, Hangul with its line's.
+            core.insert_text_native(0, 0, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_char_format_native(0, 0, 0, 1, r#"{"fontSize":100}"#).map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_para_format_native(0, 0, r#"{"lineSpacing":200,"lineSpacingType":"Fixed","spacingBefore":0,"spacingAfter":0}"#)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            core.delete_text_native(0, 0, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
+            core.insert_text_native(0, text_paragraph, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_char_format_native(0, text_paragraph, 0, 1, &format!(r#"{{"fontSize":{font},"spacings":[50,50,50,50,50,50,50]}}"#))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            // A fixed line spacing is kept in half units.
+            let pitch = cell * 2;
+            core.apply_para_format_native(0, text_paragraph, &format!(r#"{{"lineSpacing":{pitch},"lineSpacingType":"Fixed"}}"#))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            core.delete_text_native(0, text_paragraph, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
+            let page = core.document().sections[0].section_def.page_def.clone();
+            // The ruling: thin solid lines in the sheet's colour on every cell edge, as a new
+            // border fill made from the one the core gave the cells.
+            let first_fill = core.document().sections[0].paragraphs[0].controls.iter().find_map(|control| match control {
+                Control::Table(table) => table.cells.first().map(|item| item.border_fill_id),
+                _ => None,
+            }).ok_or(EditDocumentError::EditFailed)?;
+            let mut ruling = core.document().doc_info.border_fills.get(usize::from(first_fill).saturating_sub(1))
+                .cloned().ok_or(EditDocumentError::EditFailed)?;
+            ruling.raw_data = None;
+            let [r, g, b] = color;
+            for border in &mut ruling.borders {
+                *border = ::rhwp::model::style::BorderLine {
+                    line_type: ::rhwp::model::style::BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]),
+                };
+            }
+            core.document_mut().doc_info.border_fills.push(ruling);
+            let ruling_id = u16::try_from(core.document().doc_info.border_fills.len()).map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraph = &mut core.document_mut().sections[0].paragraphs[0];
+            let Some(Control::Table(table)) = paragraph.controls.iter_mut().find(|control| matches!(control, Control::Table(_))) else {
+                return Err(EditDocumentError::EditFailed);
+            };
+            for item in &mut table.cells {
+                item.border_fill_id = ruling_id;
+            }
+            let common = &mut table.common;
+            common.treat_as_char = false;
+            common.vert_rel_to = ::rhwp::model::shape::VertRelTo::Paper;
+            common.horz_rel_to = ::rhwp::model::shape::HorzRelTo::Paper;
+            common.text_wrap = ::rhwp::model::shape::TextWrap::BehindText;
+            common.allow_overlap = true;
+            // The grid starts at the body top with the first written line, moved so each
+            // character sits in the middle of its cell: spacing leaves the gap after each glyph.
+            common.vertical_offset = (page.margin_top + page.margin_header + cell * 2 / 5).saturating_sub(1500);
+            common.horizontal_offset = page.margin_left.saturating_sub(cell / 5);
+            common.attr = (common.attr & !(0x1 | 0x18 | 0x300 | 0xE0_0000)) | (1 << 14) | (4 << 21);
+            // The header bytes kept from creation would win over these fields when saved as HWP.
+            table.raw_ctrl_data.clear();
+            table.raw_ctrl_seal = None;
+            Ok(())
+        })?;
+        let control = self.core.document().sections[0].paragraphs[0].controls.iter()
+            .position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
+        let address = crate::TableAddress { anchor, control };
+        // Every cell becomes `cell` square in one resize. A new table keeps the core's default
+        // line height (1000) per row in its total height, which the last row would take up, so
+        // that row is made shorter by it to keep the grid exact.
+        let leftover = 1000 * u32::from(rows);
+        let updates: Vec<serde_json::Value> = {
+            let section = &self.core.document().sections[0];
+            let Some(Control::Table(table)) = section.paragraphs[0].controls.get(control) else { return Err(EditDocumentError::EditFailed) };
+            table.cells.iter().enumerate().map(|(index, item)| {
+                let height = if item.row + 1 == rows && cell > leftover + 300 { cell - leftover } else { cell };
+                serde_json::json!({ "cellIdx": index, "widthDelta": i64::from(cell) - i64::from(item.width), "heightDelta": i64::from(height) - i64::from(item.height) })
+            }).collect()
+        };
+        let updates = serde_json::Value::Array(updates).to_string();
+        self.atomic_edit(|core| {
+            core.resize_table_cells_by_cell_path_native(0, 0, &[(control, 0, 0)], &updates)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })?;
+        Ok(address)
+    }
+}
+
+#[cfg(test)]
+mod manuscript_tests {
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange, new_document, open_document};
+
+    #[test]
+    fn a_manuscript_sheet_takes_writing_and_survives_saving() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let table = seed.inner.make_manuscript(20, 20, 2126, [230, 40, 40]).unwrap();
+        let text_paragraph = BodyParagraph { section: 0, paragraph: 1 };
+        seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: text_paragraph, bytes: 0..0 }, replacement: "가나다라마바사아자차카타파하가나다라마바사아자" }).unwrap();
+        assert_eq!(seed.table_line_color(table), Some([230, 40, 40]));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_text(text_paragraph).unwrap().starts_with("가나다"), "{format:?}");
+        }
+    }
+}
+

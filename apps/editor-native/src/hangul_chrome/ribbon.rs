@@ -325,7 +325,7 @@ const PAGE: &[Item] = &[
     l(Icon::SectionBreak, "구역\n나누기", Cmd(M::InsertSectionBreak)),
     Item::Sep,
     la(Icon::Label, "라벨", Menu(&[M::LabelDocument, M::LabelAddPage])),
-    l(Icon::Manuscript, "원고지", Missing),
+    l(Icon::Manuscript, "원고지", Cmd(M::ManuscriptDocument)),
 ];
 
 const SECURITY: &[Item] = &[

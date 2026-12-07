@@ -2,9 +2,9 @@ use std::collections::VecDeque;
 
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
-    IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout,
+    IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
 };
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{Interface, PCWSTR, Result, w};
 
 const MAX_FORMATS: usize = 64;
 const MAX_CACHED_FAMILY_BYTES: usize = 512;
@@ -29,6 +29,7 @@ struct BodyLayoutStyle {
     font: FontStyle,
     geometry: [u32; 3],
     underline: bool,
+    spacing_bits: u32,
 }
 
 struct CachedBodyLayout {
@@ -86,12 +87,13 @@ impl TextFormats {
     pub(super) fn body_layout(
         &mut self, text: &str, family: &str, size: f32,
         (weight, slant): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
-        (width, height, zoom): (f32, f32, f32), underline: bool,
+        (width, height, zoom): (f32, f32, f32), (underline, spacing): (bool, f32),
     ) -> Result<IDWriteTextLayout> {
         let style = BodyLayoutStyle {
             font: FontStyle { size_bits: size.to_bits(), weight, slant },
             geometry: [width.to_bits(), height.to_bits(), zoom.to_bits()],
             underline,
+            spacing_bits: spacing.to_bits(),
         };
         let cacheable = self.system_fonts.is_some()
             && text.len() <= MAX_BODY_TEXT_BYTES && family.len() <= MAX_CACHED_FAMILY_BYTES;
@@ -108,6 +110,11 @@ impl TextFormats {
         let layout = self.layout(&wide, family, size, (weight, slant), (width, height))?;
         if underline && !wide.is_empty() {
             unsafe { layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })? };
+        }
+        // 자간: Hangul adds the spacing after every character.
+        if spacing != 0.0 && !wide.is_empty() {
+            let spaced: IDWriteTextLayout1 = layout.cast()?;
+            unsafe { spaced.SetCharacterSpacing(0.0, spacing, 0.0, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })? };
         }
         if cacheable {
             if self.body_layouts.len() == MAX_BODY_LAYOUTS {
@@ -349,7 +356,7 @@ mod tests {
                 font_weight: weight,
                 font_slant: slant,
                 underline: BodyUnderline::Off,
-                color: [0, 0, 0], highlight: None,
+                color: [0, 0, 0], highlight: None, letter_spacing: 0.0,
             }
         }).collect();
         DocumentPage {

@@ -1236,12 +1236,16 @@ impl Surface {
                             ((rect.left, rect.top), (rect.right, rect.top)),
                             ((rect.left, rect.bottom), (rect.right, rect.bottom)),
                         ];
+                        let ruled = table_line_color(cell.table);
+                        if let Some([r, g, b]) = ruled {
+                            self.paper.SetColor(&rgb(r, g, b));
+                        }
                         for (drawn, (from, to)) in edges.into_iter().zip(sides) {
                             if drawn {
                                 self.target.DrawLine(
                                     windows_numerics::Vector2 { X: from.0, Y: from.1 },
                                     windows_numerics::Vector2 { X: to.0, Y: to.1 },
-                                    &self.text, 1.0, None::<&ID2D1StrokeStyle>,
+                                    if ruled.is_some() { &self.paper } else { &self.text }, 1.0, None::<&ID2D1StrokeStyle>,
                                 );
                             } else if show_hidden {
                                 // Dots every 3 pixels along the edge.
@@ -1254,9 +1258,11 @@ impl Surface {
                                     let y = from.1 + (to.1 - from.1) * t;
                                     self.target.FillRectangle(&D2D_RECT_F { left: x - 0.5, top: y - 0.5, right: x + 0.5, bottom: y + 0.5 }, &self.paper);
                                 }
-                                self.paper.SetColor(&rgb(255, 255, 255));
+                                let [r, g, b] = ruled.unwrap_or([255, 255, 255]);
+                                self.paper.SetColor(&rgb(r, g, b));
                             }
                         }
+                        self.paper.SetColor(&rgb(255, 255, 255));
                     }
                     for bounds in document.tables.iter().filter(|_| self.cell_edges.is_empty()) {
                         self.target.DrawRectangle(
@@ -1641,7 +1647,7 @@ impl TextSpan {
                     (page.bottom - page.top).max(1.0),
                     page.zoom,
                 ),
-                run.underline == BodyUnderline::Single,
+                (run.underline == BodyUnderline::Single, (run.letter_spacing as f32 * page.zoom)),
             )?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
@@ -1701,7 +1707,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
-            color: [0, 0, 0], highlight: None,
+            color: [0, 0, 0], highlight: None, letter_spacing: 0.0,
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),
@@ -1775,7 +1781,17 @@ pub(crate) struct Split {
     pub(crate) scroll: [f32; 4],
 }
 
+/// Line colours of tables ruled in a colour other than black (a 원고지), set before each paint.
+pub fn set_table_line_colors(colors: Vec<(jueony_editor_native::TableAddress, [u8; 3])>) {
+    TABLE_COLORS.with(|cell| *cell.borrow_mut() = colors);
+}
+
+fn table_line_color(table: jueony_editor_native::TableAddress) -> Option<[u8; 3]> {
+    TABLE_COLORS.with(|cell| cell.borrow().iter().find(|(address, _)| *address == table).map(|(_, color)| *color))
+}
+
 thread_local! {
+    static TABLE_COLORS: std::cell::RefCell<Vec<(jueony_editor_native::TableAddress, [u8; 3])>> = const { std::cell::RefCell::new(Vec::new()) };
     static SPLIT: std::cell::Cell<Split> = const { std::cell::Cell::new(Split { mode: 0, scroll: [0.0; 4] }) };
     /// The panes as last painted, in client pixels, for routing the wheel.
     static PANES: std::cell::Cell<[[i32; 4]; 4]> = const { std::cell::Cell::new([[0; 4]; 4]) };

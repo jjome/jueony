@@ -340,6 +340,7 @@ impl WindowState {
             MenuCommand::SplitHorizontal => self.set_edit_split(hwnd, 1),
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),
             MenuCommand::SplitBoth => self.set_edit_split(hwnd, 3),
+            MenuCommand::ManuscriptDocument => self.make_manuscript_document(hwnd),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             MenuCommand::ShapeCurve => self.insert_body_shape(hwnd, 6),
             MenuCommand::ShapeVerticalTextBox => self.insert_body_shape(hwnd, 7),

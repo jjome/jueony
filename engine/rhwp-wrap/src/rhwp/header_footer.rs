@@ -18,7 +18,7 @@ use super::preservation::{
 };
 use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use super::paragraph_alignment::{raw_shape_can_rebuild, same_target_shape};
-use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
+use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, ParagraphAlignment};
 
 #[path = "header_footer_form.rs"]
 mod form;
@@ -105,7 +105,7 @@ impl EngineDocument {
             return Err(HeaderFooterError::UnsupportedContent);
         }
         for address in self.section_header_footers(section_index)? {
-            plain_paragraph(&self.core, address)?;
+            plain_or_field_paragraph(&self.core, address)?;
         }
 
         let mut expected = copy_section_model(section);
@@ -136,6 +136,62 @@ impl EngineDocument {
             if other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
             {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => HeaderFooterError::RecoveryFailed,
+            _ => HeaderFooterError::UpdateFailed,
+        })?;
+        Ok(address)
+    }
+
+    /// Creates a header or footer already holding one of Hangul's 머리말/꼬리말 마당 layouts: a page
+    /// number, or a page number and the file name at opposite margins.
+    pub(crate) fn create_header_footer_from_template(
+        &mut self,
+        section_index: usize,
+        kind: HeaderFooterKind,
+        pages: HeaderFooterPages,
+        template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        let text = match template {
+            HeaderFooterTemplate::Empty => return self.create_header_footer(section_index, kind, pages),
+            HeaderFooterTemplate::PageNumberLeft | HeaderFooterTemplate::PageNumberCenter
+            | HeaderFooterTemplate::PageNumberRight => "\u{15}",
+            HeaderFooterTemplate::PageNumberAndFileName => "\u{15}\t\u{17}",
+            HeaderFooterTemplate::FileNameAndPageNumber => "\u{17}\t\u{15}",
+        };
+        let document = self.core.document();
+        let section = document.sections.get(section_index).ok_or(HeaderFooterError::SectionNotFound)?;
+        if direct_stories(section, section_index).any(|(address, _)| {
+            address.kind == kind && (address.pages == pages || address.pages == HeaderFooterPages::All || pages == HeaderFooterPages::All)
+        }) {
+            return Err(HeaderFooterError::AlreadyDeclared);
+        }
+        if !supports_story_creation(section) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        for address in self.section_header_footers(section_index)? {
+            plain_or_field_paragraph(&self.core, address)?;
+        }
+        let address = HeaderFooterAddress {
+            anchor: BodyParagraph { section: section_index, paragraph: 0 },
+            control: section.paragraphs[0].controls.len(),
+            kind,
+            pages,
+        };
+        let neighbors = other_section_state(document, section_index);
+        self.atomic_edit(|core| {
+            core.apply_hf_template_native(section_index, kind == HeaderFooterKind::Header, page_marker(pages), template as u8)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let created = direct_stories(&document.sections[section_index], section_index)
+                .find(|(found, _)| *found == address)
+                .map(|(_, story)| story)
+                .ok_or(EditDocumentError::EditFailed)?;
+            let [paragraph] = created.paragraphs else { return Err(EditDocumentError::EditFailed) };
+            if paragraph.text != text || other_section_state(document, section_index) != neighbors {
                 return Err(EditDocumentError::EditFailed);
             }
             Ok(())
@@ -790,6 +846,26 @@ fn plain_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<&
         return Err(HeaderFooterError::UnsupportedContent);
     }
     Ok(paragraph)
+}
+
+/// Accepts a plain story, and one that holds only the fields a 머리말/꼬리말 마당 layout writes.
+fn plain_or_field_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<(), HeaderFooterError> {
+    match plain_paragraph(core, target) {
+        Ok(_) => Ok(()),
+        Err(HeaderFooterError::UnsupportedContent) if field_story(core, target) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn field_story(core: &DocumentCore, target: HeaderFooterAddress) -> bool {
+    let Some(section) = core.document().sections.get(target.anchor.section) else { return false };
+    let mut stories = direct_stories(section, target.anchor.section).filter(|(address, _)| *address == target);
+    let (Some((_, story)), None) = (stories.next(), stories.next()) else { return false };
+    let [paragraph] = story.paragraphs else { return false };
+    // Saving turns the markers into an automatic number and a file name field.
+    story.has_known_marker() && !has_unmapped_annotations(paragraph)
+        && paragraph.controls.iter().all(|control| matches!(control, Control::AutoNumber(_) | Control::Field(_)))
+        && paragraph.text.chars().all(|ch| !ch.is_control() || matches!(ch, '\u{15}' | '\u{16}' | '\u{17}' | '\t'))
 }
 
 fn remove_story_paragraph(section: &mut Section, address: HeaderFooterAddress) -> Option<Paragraph> {
@@ -1552,6 +1628,42 @@ mod tests {
             assert_eq!(asset.data.load(), PNG);
             assert!(reopened.inner.core.document().sections[1].paragraphs[0].controls.iter().any(|control| matches!(control, Control::Picture(_))));
             assert!(open_document(&source_bytes).unwrap().section_header_footers(0).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn template_creation_writes_fields_survives_saving_and_allows_a_second_story() {
+        for format in FORMATS {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let header = document
+                .create_header_footer_from_template(0, HeaderFooterKind::Header, HeaderFooterPages::Odd, HeaderFooterTemplate::PageNumberAndFileName)
+                .unwrap();
+            assert_eq!(
+                document.create_header_footer_from_template(0, HeaderFooterKind::Header, HeaderFooterPages::All, HeaderFooterTemplate::PageNumberCenter),
+                Err(HeaderFooterError::AlreadyDeclared)
+            );
+            let footer = document
+                .create_header_footer_from_template(0, HeaderFooterKind::Footer, HeaderFooterPages::All, HeaderFooterTemplate::PageNumberCenter)
+                .unwrap();
+            let plain = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Even).unwrap();
+            // The first page shows its number in both the header and the footer.
+            let shown = |document: &crate::Document| {
+                let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+                page.text.iter().filter(|run| run.text.trim() == "1").map(|run| run.bounds.y).collect::<Vec<_>>()
+            };
+            let numbers = shown(&document);
+            assert_eq!(numbers.len(), 2, "{numbers:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(shown(&reopened).len(), 2);
+            assert_eq!(reopened.section_header_footers(0).unwrap(), [header, footer, plain]);
+            let stories: Vec<_> = direct_stories(&reopened.inner.core.document().sections[0], 0).collect();
+            // Saving stores the page number as an automatic number and the file name as a field.
+            assert!(matches!(&stories[0].1.paragraphs[0].controls[..], [Control::AutoNumber(_), Control::Field(_)]));
+            assert!(matches!(&stories[1].1.paragraphs[0].controls[..], [Control::AutoNumber(_)]));
+            assert!(stories[0].1.paragraphs[0].text.contains('\t'));
+            let shape = &reopened.inner.core.document().doc_info.para_shapes[usize::from(stories[1].1.paragraphs[0].para_shape_id)];
+            assert_eq!(shape.alignment, Alignment::Center);
+            assert_eq!(reopened.header_footer_text(plain), Ok(""));
         }
     }
 

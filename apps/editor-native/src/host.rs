@@ -16,7 +16,7 @@ use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength,
     Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
@@ -1737,6 +1737,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
         self.editing.page_header_footer(self.current_document(version)?, page, kind)
+    }
+
+    pub(crate) fn create_header_footer_from_template(
+        &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+        template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_header_footer_from_template(doc, version, section, kind, pages, template)
     }
 
     pub(crate) fn create_header_footer(

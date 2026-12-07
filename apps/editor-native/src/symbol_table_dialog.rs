@@ -14,7 +14,7 @@ use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetCursorPos, GetDlgItem, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, IDCANCEL, IDOK, LB_ADDSTRING, LB_GETCURSEL,
+    GetWindowTextLengthW, GetWindowTextW, BM_GETCHECK, IDCANCEL, IDOK, LB_ADDSTRING, LB_GETCURSEL,
     LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetWindowLongPtrW, SetWindowTextW, WINDOW_LONG_PTR_INDEX,
     WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_LBUTTONDOWN, WM_MOUSEWHEEL,
 };
@@ -30,6 +30,7 @@ const RECENT: u16 = 1302;
 const INPUT: u16 = 1303;
 const CODE: u16 = 1304;
 const CHOOSE: u16 = 1305;
+const ZOOM: u16 = 1306;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const COLUMNS: usize = 16;
 const CELL: i32 = 30;
@@ -58,6 +59,9 @@ const KS: &[Category] = &[
     ("러시아어", Source::Text("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя")),
     ("특수외국어", Source::Text("ÆÐªĦĲĿŁØŒºÞŦŊæđðħıĳĸŀłøœßþŧŋŉ")),
     ("분수/첨자", Source::Text("½⅓⅔¼¾⅛⅜⅝⅞¹²³⁴ⁿ₁₂₃₄")),
+    ("발음기호(서유럽)", Source::Range(0x0250, 0x02A8)),
+    ("서유럽어 추가", Source::Text("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿ")),
+    ("발음기호(중국)", Source::Range(0x3105, 0x3129)),
 ];
 
 /// Unicode blocks for the 유니코드 문자표 tab.
@@ -94,6 +98,21 @@ fn categories(tab: usize) -> &'static [Category] {
     if tab == 1 { UNICODE } else { KS }
 }
 
+/// The character Hangul shows beside a category name; the first visible one where it shows no other.
+fn sample(name: &str, source: &Source) -> char {
+    match name {
+        "기호1" => '※',
+        "기호2" => '㉾',
+        "영어/숫자" => 'Ａ',
+        "선문자" => '┼',
+        "단위기호" => '㎠',
+        "러시아어" => 'Ж',
+        "분수/첨자" => '⅔',
+        "그리스어" => 'α',
+        _ => characters(source).into_iter().find(|ch| !ch.is_whitespace()).unwrap_or(' '),
+    }
+}
+
 fn characters(source: &Source) -> Vec<char> {
     match *source {
         Source::Text(text) => text.chars().collect(),
@@ -123,7 +142,7 @@ static CONTROLS: [Control; 15] = [
     field(INPUT, [74, 524, 573, 18], ""),
     c(CHOOSE, Kind::Button, [655, 520, 34, 26], "선택"),
     off(0, Kind::Button, [694, 520, 46, 26], "등록..."),
-    off(0, Kind::Check, [211, 554, 120, 20], "선택 문자 확대"),
+    c(ZOOM, Kind::Check, [211, 554, 120, 20], "선택 문자 확대"),
 ];
 
 thread_local! {
@@ -211,7 +230,7 @@ fn fill_categories(window: HWND, state: &State) {
     let Some(list) = item(window, CATEGORY) else { return };
     unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
     for (name, source) in categories(state.tab.get()) {
-        let sample = characters(source).into_iter().find(|ch| !ch.is_whitespace()).unwrap_or(' ');
+        let sample = sample(name, source);
         let row: Vec<u16> = format!("{sample}   {name}").encode_utf16().chain([0]).collect();
         unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(row.as_ptr() as isize))) };
     }
@@ -341,6 +360,22 @@ fn draw(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
                 let mut text: Vec<u16> = ch.to_string().encode_utf16().collect();
                 DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
             }
+            if let Some(offset) = chosen.filter(|&offset| id == GRID && zoomed(window) && offset >= first && offset < first + rows * COLUMNS) {
+                // 선택 문자 확대 shows the chosen character at twice the size over its neighbours.
+                let slot = (offset - first) as i32;
+                let size = cell * 2;
+                let left = (rect.left + (slot % COLUMNS as i32) * cell - cell / 2).clamp(rect.left, rect.right - size - 1);
+                let cell_top = (top + (slot / COLUMNS as i32) * cell - cell / 2).clamp(rect.top, rect.bottom - size - 1);
+                let mut area = RECT { left, top: cell_top, right: left + size + 1, bottom: cell_top + size + 1 };
+                FillRect(hdc, &area, selected);
+                let large = glyph_font(window, 34);
+                let small = SelectObject(hdc, HGDIOBJ(large.0));
+                SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+                let mut text: Vec<u16> = glyphs[offset].to_string().encode_utf16().collect();
+                DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+                SelectObject(hdc, small);
+                let _ = DeleteObject(HGDIOBJ(large.0));
+            }
         }
         SelectObject(hdc, old_pen);
         SelectObject(hdc, old_font);
@@ -350,6 +385,10 @@ fn draw(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
         let _ = DeleteObject(HGDIOBJ(selected.0));
     }
     true
+}
+
+fn zoomed(window: HWND) -> bool {
+    item(window, ZOOM).is_some_and(|control| unsafe { SendMessageW(control, BM_GETCHECK, None, None) }.0 == 1)
 }
 
 fn select(window: HWND, state: &State, index: usize) {
@@ -426,6 +465,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     let _ = unsafe { EndDialog(window, CLOSE as isize) };
                 }
                 (INSERT, 0) => insert(window, state),
+                (ZOOM, 0) => repaint(window, GRID),
                 (CHOOSE, 0) => {
                     if let Some(&ch) = state.chars.borrow().get(state.selected.get()) {
                         append_input(window, ch);

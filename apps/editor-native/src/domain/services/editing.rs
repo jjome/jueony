@@ -10,7 +10,7 @@ use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
@@ -1705,6 +1705,19 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let (version, address) = self.record_change(document, |engine, document| {
             engine.create_header_footer(document, section, kind, pages)
+        })?;
+        Ok(HeaderFooterReceipt { version, address })
+    }
+
+    pub(crate) fn create_header_footer_from_template(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| {
+            engine.create_header_footer_from_template(document, section, kind, pages, template)
         })?;
         Ok(HeaderFooterReceipt { version, address })
     }

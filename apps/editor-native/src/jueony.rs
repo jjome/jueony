@@ -12,7 +12,7 @@ use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
-    FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
+    FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, HeaderFooterReceipt, PageCaretRect,
     PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
@@ -1886,6 +1886,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
         self.host.page_header_footer(version, page, kind)
+    }
+
+    /// Creates a header or footer holding one of the 머리말/꼬리말 마당 layouts.
+    pub fn create_header_footer_from_template(
+        &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+        template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        self.host.create_header_footer_from_template(version, section, kind, pages, template)
     }
 
     /// Creates one empty header or footer directly declared by the selected section.

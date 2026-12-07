@@ -153,7 +153,7 @@ pub use model::{
     CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
-    HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
+    HeaderFooterTemplate, HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionLineNumbers, SectionPageSetup, BodyCharacterMetrics, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,

@@ -324,6 +324,17 @@ pub enum HeaderFooterPages {
     Odd,
 }
 
+/// One of Hangul's 머리말/꼬리말 마당 layouts for a new header or footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderFooterTemplate {
+    Empty,
+    PageNumberLeft,
+    PageNumberCenter,
+    PageNumberRight,
+    PageNumberAndFileName,
+    FileNameAndPageNumber,
+}
+
 /// A single header or footer declared directly by the body section.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeaderFooterAddress {

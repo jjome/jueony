@@ -6,7 +6,7 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
-    DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
+    DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
     PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
@@ -3165,6 +3165,22 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError> {
         document.create_header_footer(section, engine_story_kind(kind), engine_story_pages(pages))
+            .map(footer_address).map_err(footer_error)
+    }
+
+    fn create_header_footer_from_template(
+        &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+        template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        let template = match template {
+            HeaderFooterTemplate::Empty => rhwp_wrap::HeaderFooterTemplate::Empty,
+            HeaderFooterTemplate::PageNumberLeft => rhwp_wrap::HeaderFooterTemplate::PageNumberLeft,
+            HeaderFooterTemplate::PageNumberCenter => rhwp_wrap::HeaderFooterTemplate::PageNumberCenter,
+            HeaderFooterTemplate::PageNumberRight => rhwp_wrap::HeaderFooterTemplate::PageNumberRight,
+            HeaderFooterTemplate::PageNumberAndFileName => rhwp_wrap::HeaderFooterTemplate::PageNumberAndFileName,
+            HeaderFooterTemplate::FileNameAndPageNumber => rhwp_wrap::HeaderFooterTemplate::FileNameAndPageNumber,
+        };
+        document.create_header_footer_from_template(section, engine_story_kind(kind), engine_story_pages(pages), template)
             .map(footer_address).map_err(footer_error)
     }
 

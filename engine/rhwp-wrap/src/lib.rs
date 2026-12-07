@@ -577,6 +577,18 @@ pub enum HeaderFooterPages {
     Odd,
 }
 
+/// One of Hangul's 머리말/꼬리말 마당 layouts for a new header or footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum HeaderFooterTemplate {
+    Empty = 0,
+    PageNumberLeft = 1,
+    PageNumberCenter = 2,
+    PageNumberRight = 3,
+    PageNumberAndFileName = 4,
+    FileNameAndPageNumber = 5,
+}
+
 /// A directly declared header or footer at its current body control address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderFooterAddress {
@@ -2144,6 +2156,13 @@ impl Document {
         &mut self, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, HeaderFooterError> {
         self.inner.create_header_footer(section, kind, pages)
+    }
+
+    /// Creates a declaration holding one of the 머리말/꼬리말 마당 layouts.
+    pub fn create_header_footer_from_template(
+        &mut self, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        self.inner.create_header_footer_from_template(section, kind, pages, template)
     }
 
     /// Read an unambiguous direct header or footer with a single plain paragraph.

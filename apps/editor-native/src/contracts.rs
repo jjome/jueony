@@ -5,7 +5,7 @@ use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
+    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate,
     PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
@@ -1010,6 +1010,13 @@ pub(crate) trait DocumentEngine {
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn create_header_footer_from_template(
+        &self, _document: &mut Self::Document, _section: usize, _kind: HeaderFooterKind, _pages: HeaderFooterPages,
+        _template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn delete_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

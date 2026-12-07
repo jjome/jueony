@@ -138,7 +138,7 @@ use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot, DraftTextBoxSelection,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
-    HeaderFooterPages, Jueony,
+    HeaderFooterPages, HeaderFooterTemplate, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
     TableAddress, TableColumnSide, TableDateStep, TableDimensions, TableValueEdit, TableValueOutcome, TableSpanEdit, TextPosition, TextRange, open,
 };
@@ -1519,12 +1519,13 @@ impl Preview {
     }
 
     pub(crate) fn create_header_footer(
-        &mut self, target: (DocumentVersion, usize), kind: HeaderFooterKind,
+        &mut self, target: (DocumentVersion, usize), kind: HeaderFooterKind, pages: HeaderFooterPages,
+        template: HeaderFooterTemplate,
     ) -> Result<(), DocumentError> {
         if self.header_footer_target() != target {
             return Err(DocumentError::StaleVersion);
         }
-        let receipt = self.editor.create_header_footer(target.0, target.1, kind, HeaderFooterPages::All)?;
+        let receipt = self.editor.create_header_footer_from_template(target.0, target.1, kind, pages, template)?;
         self.refresh_story_page(receipt.version);
         Ok(())
     }

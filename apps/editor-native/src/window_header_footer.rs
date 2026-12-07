@@ -63,16 +63,18 @@ impl WindowState {
     pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let target = self.preview.borrow().header_footer_target();
         // Hangul's 머리말/꼬리말 dialog, which can also switch between header and footer.
-        let Some(kind) = crate::header_footer_dialog::choose_header_footer(hwnd, kind) else { return };
+        let Some((kind, pages, template)) = crate::header_footer_dialog::choose_header_footer(hwnd, kind) else { return };
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let created = self.preview.borrow_mut().create_header_footer(target, kind);
+        let created = self.preview.borrow_mut().create_header_footer(target, kind, pages, template);
         match created {
             Ok(()) => {
                 self.set_notice(hwnd, format!("{name}을 만들었습니다."));
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 // Hangul moves straight into the new header or footer to type its text.
-                self.edit_header_footer(hwnd, kind);
+                if template == jueony_editor_native::HeaderFooterTemplate::Empty {
+                    self.edit_header_footer(hwnd, kind);
+                }
             }
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),

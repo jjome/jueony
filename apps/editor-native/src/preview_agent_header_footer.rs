@@ -244,7 +244,7 @@ impl Preview {
             None
         };
         self.check_header_footer_creation(tab, &review)?;
-        self.create_header_footer((review.version, review.caret.paragraph.section), review.kind)
+        self.create_header_footer((review.version, review.caret.paragraph.section), review.kind, HeaderFooterPages::All, jueony_editor_native::HeaderFooterTemplate::Empty)
     }
 }
 

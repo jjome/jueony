@@ -29,6 +29,8 @@ enum Part {
     Bottom,
 }
 
+/// Hangul's 글꼴 언어 list: 대표 changes every script, the rest one language slot each.
+const FONT_LANGUAGES: [&str; 8] = ["대표", "한글", "영문", "한자", "일어", "외국어", "기호", "사용자"];
 const PARTS: [Part; 5] = [Part::Top, Part::HRuler, Part::VRuler, Part::VScroll, Part::Bottom];
 
 impl Part {
@@ -50,6 +52,8 @@ pub(super) struct Chrome {
     painter: RefCell<Option<ChromePainter>>,
     windows: Cell<Option<[HWND; 5]>>,
     active_tab: Cell<usize>,
+    /// 글꼴 언어: 0 for 대표, otherwise the language slot plus one.
+    font_language: Cell<usize>,
     collapsed: Cell<bool>,
     hits: RefCell<[Vec<Hit>; 5]>,
     hot: Cell<Option<(usize, ChromeRect)>>,
@@ -398,7 +402,7 @@ impl WindowState {
         let geometry = matches!(part, Part::HRuler | Part::VRuler | Part::VScroll)
             .then(|| self.document_page_geometry(owner)).flatten();
         let (format_font, format_size, format_spacing) = self.preview.try_borrow().ok()
-            .and_then(|preview| preview.caret_format_summary())
+            .and_then(|preview| preview.caret_format_summary_in(self.chrome.font_language.get().saturating_sub(1)))
             .map_or_else(|| ("함초롬바탕".to_owned(), "10.0".to_owned(), "160".to_owned()), |(font, size, spacing)| {
                 (font, format!("{:.1}", f64::from(size) / 100.0), spacing.to_string())
             });
@@ -438,6 +442,7 @@ impl WindowState {
                         collapsed: self.chrome.collapsed.get(),
                         hot,
                         style: &style_name,
+                        language: FONT_LANGUAGES[self.chrome.font_language.get().min(7)],
                         font: &format_font,
                         size: &format_size,
                         line_spacing: &format_spacing,
@@ -554,6 +559,7 @@ impl WindowState {
                 };
                 self.refresh_chrome();
             }
+            Action::FontLanguageList => self.chrome_font_language_list(hwnd, anchor),
             Action::FontList => self.chrome_font_list(owner, hwnd, anchor),
             Action::SizeList => self.chrome_size_list(owner, hwnd, anchor),
             Action::LineSpacingList => self.chrome_line_spacing_list(owner, hwnd, anchor),
@@ -937,19 +943,31 @@ impl WindowState {
         self.refresh_chrome();
     }
 
+    fn chrome_font_language_list(&self, source: HWND, anchor: POINT) {
+        let items: Vec<String> = FONT_LANGUAGES.iter().map(|name| (*name).to_owned()).collect();
+        let Some(index) = self.chrome_choice(source, anchor, &items, Some(self.chrome.font_language.get())) else { return };
+        self.chrome.font_language.set(index);
+        self.refresh_chrome();
+    }
+
     fn chrome_font_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         let Ok(Ok(target)) = self.preview.try_borrow().map(|preview| preview.character_shape_target()) else {
             return self.set_notice(owner, "글꼴을 바꿀 본문에 캐럿을 놓으세요.");
         };
-        let fonts = target.fonts.first().cloned().unwrap_or_default();
+        let language = self.chrome.font_language.get();
+        let slot = language.saturating_sub(1).min(6);
+        let fonts = target.fonts.get(slot).cloned().unwrap_or_default();
         let names: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
-        let current = fonts.iter().position(|(id, _)| *id == target.shape.fonts[0]);
+        let current = fonts.iter().position(|(id, _)| *id == target.shape.fonts[slot]);
         let Some(index) = self.chrome_choice(source, anchor, &names, current) else { return };
         let name = names[index].clone();
         self.chrome_change_shape(owner, |shape, target| {
-            for (slot, fonts) in target.fonts.iter().enumerate().take(7) {
+            for (each, fonts) in target.fonts.iter().enumerate().take(7) {
+                if language != 0 && each != slot {
+                    continue;
+                }
                 if let Some((id, _)) = fonts.iter().find(|(_, candidate)| *candidate == name) {
-                    shape.fonts[slot] = *id;
+                    shape.fonts[each] = *id;
                 }
             }
         });

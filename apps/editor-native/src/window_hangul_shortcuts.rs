@@ -114,6 +114,8 @@ pub(super) enum ChordAction {
     Menu(MenuCommand),
     /// 머리말·꼬리말 편집과 만들기를 고르는 메뉴를 연다.
     HeaderFooter,
+    /// 보기 탭의 표시 전환(조판 부호·문단 부호·쪽 윤곽).
+    ViewToggle(&'static str),
 }
 
 /// 기존 연속키(Ctrl+N의 E·I·M·N·P·T, Ctrl+K의 D, Ctrl+Q의 F·A·L)는 원래 처리기에 남긴다.
@@ -126,6 +128,9 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
         (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
+        (LEAD_G, key) if key == VK_C.0 => ChordAction::ViewToggle("조판 부호"),
+        (LEAD_G, key) if key == VK_T.0 => ChordAction::ViewToggle("문단 부호"),
+        (LEAD_G, key) if key == VK_L.0 => ChordAction::ViewToggle("쪽 윤곽"),
         _ => return None,
     })
 }
@@ -362,6 +367,11 @@ impl WindowState {
                             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
                         }
                         Some(ChordAction::HeaderFooter) => self.choose_header_footer(hwnd),
+                        Some(ChordAction::ViewToggle(label)) => {
+                            crate::hangul_chrome::toggle_view_flag(label);
+                            let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+                            self.refresh_chrome();
+                        }
                         None => {}
                     }
                 }
@@ -651,6 +661,9 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_G, VK_P.0), Some(ChordAction::Menu(MenuCommand::FitPage)));
         assert_eq!(chord_action(LEAD_G, VK_W.0), Some(ChordAction::Menu(MenuCommand::FitWidth)));
         assert_eq!(chord_action(LEAD_G, VK_N.0), Some(ChordAction::Menu(MenuCommand::NextCellFootnote)));
+        assert_eq!(chord_action(LEAD_G, VK_C.0), Some(ChordAction::ViewToggle("조판 부호")));
+        assert_eq!(chord_action(LEAD_G, VK_T.0), Some(ChordAction::ViewToggle("문단 부호")));
+        assert_eq!(chord_action(LEAD_G, VK_L.0), Some(ChordAction::ViewToggle("쪽 윤곽")));
         for existing in [VK_E.0, VK_I.0, VK_M.0, VK_N.0, VK_P.0, VK_T.0] {
             assert_eq!(chord_action(LEAD_N, existing), None);
         }

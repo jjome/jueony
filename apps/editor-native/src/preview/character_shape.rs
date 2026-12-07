@@ -41,13 +41,19 @@ impl Preview {
     }
 
     pub(crate) fn caret_format_summary(&self) -> Option<(String, i32, i32)> {
+        self.caret_format_summary_in(0)
+    }
+
+    /// The caret's font in language `slot`, its size and its line spacing.
+    pub(crate) fn caret_format_summary_in(&self, slot: usize) -> Option<(String, i32, i32)> {
+        let slot = slot.min(6);
         if self.cell_focus.is_some() {
             return None;
         }
         let at = TextPosition { paragraph: self.caret.paragraph, byte: self.caret.byte };
         let ids = self.editor.body_font_ids_at(self.version, at).ok()?;
-        let name = self.editor.font_declarations(self.version, 0).ok()?
-            .into_iter().find(|(id, _)| *id == ids[0]).map(|(_, name)| name)?;
+        let name = self.editor.font_declarations(self.version, slot).ok()?
+            .into_iter().find(|(id, _)| *id == ids[slot]).map(|(_, name)| name)?;
         let size = self.editor.body_font_size_at(self.version, at).ok()?;
         let spacing = self.editor.body_percent_line_spacing(self.version, self.caret.paragraph).unwrap_or(160);
         Some((name, size, spacing))

@@ -41,6 +41,8 @@ pub(crate) enum Action {
     WindowClose,
     /// Open the classic help menu.
     HelpMenu,
+    /// 글꼴 언어: which script the font box shows and changes.
+    FontLanguageList,
     /// Format bar lists applied to the selection or caret paragraph.
     FontList,
     SizeList,
@@ -425,6 +427,8 @@ pub(crate) struct TopState<'a> {
     pub(crate) collapsed: bool,
     pub(crate) hot: Option<Rect>,
     pub(crate) style: &'a str,
+    /// 글꼴 언어 shown left of the font name.
+    pub(crate) language: &'a str,
     pub(crate) font: &'a str,
     pub(crate) size: &'a str,
     pub(crate) line_spacing: &'a str,
@@ -772,7 +776,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
             Item::CharacterBlock => {
                 let row1 = inner_top + 6.0;
                 let mut cx = x + 4.0;
-                for (index, (label, width)) in [("대표", 90.0), (state.font, 116.0), (state.size, 90.0)].into_iter().enumerate() {
+                for (index, (label, width)) in [(state.language, 90.0), (state.font, 116.0), (state.size, 90.0)].into_iter().enumerate() {
                     let field = Rect::sized(cx, row1, width, 22.0);
                     match index {
                         0 => combo(canvas, field, label, None),
@@ -780,7 +784,7 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
                         _ => spin_field(canvas, field, label, "pt", None),
                     }
                     push(hits, field, match index {
-                        0 => Action::Command(MenuCommand::CharacterShapeDialog),
+                        0 => Action::FontLanguageList,
                         1 => Action::FontList,
                         _ => Action::SizeList,
                     });
@@ -902,8 +906,8 @@ fn paint_format_bar(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &
     combo(canvas, style, state.style, Some(Icon::StyleMark));
     push(hits, style, Action::Dropdown(STYLE));
     let language = field(406.0, 497.0);
-    combo(canvas, language, "대표", None);
-    push(hits, language, Action::Missing("글꼴 언어"));
+    combo(canvas, language, state.language, None);
+    push(hits, language, Action::FontLanguageList);
     let font = field(501.0, 618.0);
     combo(canvas, font, state.font, Some(Icon::FontMark));
     push(hits, font, Action::FontList);
@@ -1069,7 +1073,9 @@ pub(crate) fn paint_vscroll(canvas: &Canvas<'_>, thumb: Option<(f32, f32)>) -> V
     // Split handle.
     let split = Rect::new(0.0, 2.0, width, 12.0);
     canvas.hline(split.left + 4.0, split.right - 4.0, 6.0, rgb(115, 115, 115));
-    push(&mut hits, split, Action::Missing("편집 화면 나누기"));
+    // Hangul splits the window in two from this handle and joins it again from the same place.
+    let toggle = if crate::render::split().mode == 0 { MenuCommand::SplitHorizontal } else { MenuCommand::SplitNone };
+    push(&mut hits, split, Action::Command(toggle));
     canvas.hline(0.0, width, 12.0, gap);
     let chevron = |y: f32, up: bool| {
         let cx = width / 2.0;

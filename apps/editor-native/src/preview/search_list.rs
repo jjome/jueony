@@ -479,6 +479,7 @@ impl Preview {
         let (version, at) = self.body_insertion()?;
         let size = match kind {
             0 => (PageLength(17008), PageLength(5669)),
+            7 => (PageLength(5669), PageLength(17008)),
             // A straight line lies flat; its height is the line's rise.
             3 => (PageLength(11339), PageLength(0)),
             _ => (PageLength(11339), PageLength(8504)),
@@ -710,13 +711,14 @@ mod shape_tests {
 
     #[test]
     fn a_text_box_and_a_rectangle_are_drawn_after_insertion() {
-        for kind in [0, 1, 2, 3, 4, 5, 6] {
+        for kind in [0, 1, 2, 3, 4, 5, 6, 7] {
             let mut preview = Preview::new().unwrap();
             preview.insert_character('가');
-            assert_eq!(preview.insert_shape(kind, if kind == 0 { "상자" } else { "" }), Ok(()));
+            assert_eq!(preview.insert_shape(kind, if matches!(kind, 0 | 7) { "상자" } else { "" }), Ok(()));
             let page = preview.page().unwrap();
             assert!(match kind {
                 0 => !page.text_boxes.is_empty(),
+                7 => page.text.iter().any(|run| run.text == "상"),
                 1 => page.basic_rectangle.is_some(),
                 2 => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Ellipse { .. }]),
                 3 => matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Line { .. }]),

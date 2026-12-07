@@ -187,11 +187,11 @@ impl EngineDocument {
         &mut self, at: TextPosition, kind: u8, size: (crate::PageLength, crate::PageLength),
         offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        if text.chars().any(char::is_control) || (kind != 0 && !text.is_empty()) {
+        if text.chars().any(char::is_control) || (!matches!(kind, 0 | 7) && !text.is_empty()) {
             return Err(EditDocumentError::InvalidRange);
         }
         let shape_type = match kind {
-            0 => "textbox",
+            0 | 7 => "textbox",
             1 => "rectangle",
             2 => "ellipse",
             3 => "line",
@@ -223,7 +223,7 @@ impl EngineDocument {
                 target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
                 // text box sits in front of the text, as Hangul places a drawn one.
-                false, if kind == 0 { "InFrontOfText" } else { "Square" }, shape_type, false, false, points,
+                false, if matches!(kind, 0 | 7) { "InFrontOfText" } else { "Square" }, shape_type, false, false, points,
             ).map_err(|_| EditDocumentError::EditFailed)?;
             if !text.is_empty() {
                 // The new box is the last shape control of its paragraph.
@@ -231,6 +231,19 @@ impl EngineDocument {
                     .rposition(|control| matches!(control, Control::Shape(_))).ok_or(EditDocumentError::EditFailed)?;
                 core.insert_text_in_cell_native(target.section, target.paragraph, control, 0, 0, 0, text)
                     .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if kind == 7 {
+                // 세로 글상자: the box's list writes top to bottom (direction 1 in bits 0 to 2).
+                let paragraph = core.document_mut().sections.get_mut(target.section)
+                    .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                    .ok_or(EditDocumentError::EditFailed)?;
+                let shape = paragraph.controls.iter_mut().rev().find_map(|control| match control {
+                    Control::Shape(shape) => Some(shape),
+                    _ => None,
+                }).ok_or(EditDocumentError::EditFailed)?;
+                let ::rhwp::model::shape::ShapeObject::Rectangle(rectangle) = shape.as_mut() else { return Err(EditDocumentError::EditFailed) };
+                let text_box = rectangle.drawing.text_box.as_mut().ok_or(EditDocumentError::EditFailed)?;
+                text_box.list_attr = (text_box.list_attr & !7) | 1;
             }
             if kind == 6 {
                 let paragraph = core.document_mut().sections.get_mut(target.section)
@@ -264,25 +277,27 @@ mod shape_tests {
 
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {
-        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape), (6, BodyObjectKind::Shape)] {
+        for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape), (6, BodyObjectKind::Shape), (7, BodyObjectKind::TextBox)] {
             let mut seed = new_document(NewDocument::default()).unwrap();
             let body = BodyParagraph { section: 0, paragraph: 0 };
             seed.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" }).unwrap();
             seed.apply(DocumentEdit::InsertShape {
                 at: TextPosition { paragraph: body, byte: 6 }, kind,
                 size: (PageLength(11339), PageLength(5669)), offset: (PageLength(8504), PageLength(8504)),
-                text: if kind == 0 { "상자 글" } else { "" },
+                text: if matches!(kind, 0 | 7) { "상자 글" } else { "" },
             }).unwrap();
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
                 let objects = reopened.body_objects(body).unwrap();
                 assert!(objects.iter().any(|object| object.kind == expected), "{kind} {format:?} {objects:?}");
                 assert_eq!(reopened.paragraph_text(body).unwrap(), "본문");
-                if kind == 0 {
+                if matches!(kind, 0 | 7) {
                     let object = objects.iter().find(|object| object.kind == expected).unwrap();
                     let Control::Shape(shape) = &reopened.inner.core.document().sections[0].paragraphs[0].controls[object.address.control] else { panic!() };
                     let story = &shape.drawing().unwrap().text_box.as_ref().unwrap().paragraphs[0].text;
                     assert_eq!(story, "상자 글", "{format:?}");
+                    let direction = shape.drawing().unwrap().text_box.as_ref().unwrap().list_attr & 7;
+                    assert_eq!(direction, if kind == 7 { 1 } else { 0 }, "{kind} {format:?}");
                 }
             }
         }

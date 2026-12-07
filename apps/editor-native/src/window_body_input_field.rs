@@ -520,9 +520,10 @@ impl WindowState {
         }
         // Hangul types into a new 글상자 straight away; Jueony asks for its first text, after
         // which the box is edited in place with F2.
-        let text = if kind == 0 {
+        let text = if matches!(kind, 0 | 7) {
             self.file_prompt.set(true);
-            let typed = crate::story_dialog::edit_single_line(hwnd, "가로 글상자", "글상자에 넣을 내용", "");
+            let title = if kind == 7 { "세로 글상자" } else { "가로 글상자" };
+            let typed = crate::story_dialog::edit_single_line(hwnd, title, "글상자에 넣을 내용", "");
             self.file_prompt.set(false);
             let _ = unsafe { SetFocus(Some(hwnd)) };
             match typed {

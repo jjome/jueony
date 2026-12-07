@@ -338,8 +338,7 @@ impl WindowState {
             MenuCommand::ProofMarkLineSpace => self.insert_proof_mark(hwnd, 13),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             MenuCommand::ShapeCurve => self.insert_body_shape(hwnd, 6),
-            // Greyed in the menu: no vertical text yet.
-            MenuCommand::ShapeVerticalTextBox => {}
+            MenuCommand::ShapeVerticalTextBox => self.insert_body_shape(hwnd, 7),
             MenuCommand::RefreshContents | MenuCommand::MarkContentsTitle | MenuCommand::HideContents => self.set_notice(hwnd, "이 차례 기능은 아직 준비 중입니다. 차례 만들기를 다시 실행하세요."),
             MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
             | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),

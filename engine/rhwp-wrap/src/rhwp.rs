@@ -2220,7 +2220,9 @@ fn collect_preview(
     let mut story = None;
     let mut rotated_story = None;
     match &node.node_type {
-        RenderNodeType::TextRun(run) if include_content && !run.is_vertical && run.rotation == 0.0 => {
+        // Vertical text comes one upright character per run, placed in its own box, so it is
+        // drawn like any other run; rotated characters are left out.
+        RenderNodeType::TextRun(run) if include_content && run.rotation == 0.0 => {
             let text = run.display_or_text();
             if !text.is_empty() {
                 let format = character_format_from_flags(run.style.bold, run.style.italic);

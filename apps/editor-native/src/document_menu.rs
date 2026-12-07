@@ -1229,10 +1229,6 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
         MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine] {
         command.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     }
-    // 세로 글상자 waits for vertical text.
-    for command in [MenuCommand::ShapeVerticalTextBox] {
-        command.set_available(menu, false);
-    }
     for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {
         command.set_available(menu, false);
     }

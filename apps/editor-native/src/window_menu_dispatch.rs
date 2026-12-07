@@ -322,6 +322,7 @@ impl WindowState {
             MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
             MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
             MenuCommand::ShapeArc => self.insert_body_shape(hwnd, 4),
+            MenuCommand::ProofMarkDelete => self.insert_proof_mark(hwnd, 0),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
             // Greyed in the menu: no vertical text and no 곡선 in the core yet.
             MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeCurve => {}

@@ -533,6 +533,25 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 교정 부호: marks the selected text with proofreading mark `kind` (0: 뺌표).
+    pub(super) fn insert_proof_mark(&self, hwnd: HWND, kind: u8) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.preview.borrow().selected_body_range().is_none() {
+            return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
+        }
+        let result = self.preview.borrow_mut().insert_proof_mark(kind);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                invalidate(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 글자에는 교정 부호를 넣을 수 없습니다."),
+        }
+    }
+
     /// Hangul's 빠른 교정 내용 (Shift+F8).
     pub(super) fn open_quick_corrections(&self, hwnd: HWND) {
         if self.file_prompt.get() {

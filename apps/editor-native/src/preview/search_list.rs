@@ -525,7 +525,47 @@ impl Preview {
     /// Form objects on the shown page: [x, y, width, height] in page DIPs, kind, label, checked.
     pub(crate) fn form_marks(&self) -> Vec<([f32; 4], u8, String, bool)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
-        self.editor.form_marks(self.version, shown).unwrap_or_default()
+        let mut marks = self.editor.form_marks(self.version, shown).unwrap_or_default();
+        // 교정 부호 ride along as kind 100 and up, drawn round their text.
+        marks.extend(self.proof_mark_bounds(shown).into_iter().map(|(bounds, kind)| (bounds, 100 + kind, String::new(), false)));
+        marks
+    }
+
+    /// Each 교정 부호 on page `shown` whose text lies on one line: its box and kind.
+    fn proof_mark_bounds(&self, shown: u32) -> Vec<([f32; 4], u8)> {
+        let mut found = Vec::new();
+        for section in 0.. {
+            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() || found.len() > 256 {
+                break;
+            }
+            for index in 0.. {
+                let paragraph = Paragraph { section, index };
+                if self.editor.paragraph(self.version, paragraph).is_err() {
+                    break;
+                }
+                let Ok(marks) = self.editor.body_proof_marks(self.version, paragraph) else { break };
+                for (bytes, kind) in marks {
+                    let at = |byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph, byte }).ok();
+                    let (Some(start), Some(end)) = (at(bytes.start), at(bytes.end)) else { continue };
+                    if start.page_index != shown || end.page_index != shown || (start.y - end.y).abs() > 0.5 {
+                        continue;
+                    }
+                    found.push(([start.x as f32 - 1.0, start.y as f32, (end.x - start.x) as f32 + 2.0, start.height as f32], kind));
+                }
+            }
+        }
+        found
+    }
+
+    /// 교정 부호: marks the selected body text with proofreading mark `kind` (0: 뺌표).
+    pub(crate) fn insert_proof_mark(&mut self, kind: u8) -> Result<(), DocumentError> {
+        let (range, _) = self.selected_body_range().ok_or(DocumentError::InvalidRange)?;
+        let version = self.text_snapshot()?.version;
+        let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.end };
+        let updated = self.editor.insert_proof_mark(version, range, kind)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
     }
 
     /// Control codes on the shown page, placed at their caret, for 보기 > 조판 부호.
@@ -682,5 +722,27 @@ mod shape_tests {
         assert_eq!(both.insert_shape(0, "상자"), Ok(()), "a text box beside a rectangle");
         let page = both.page().unwrap();
         assert!(!page.text_boxes.is_empty() && page.basic_rectangle.is_some(), "both shapes are drawn");
+    }
+}
+
+#[cfg(test)]
+mod proof_mark_tests {
+    use super::*;
+
+    #[test]
+    fn a_delete_mark_is_drawn_and_its_line_stays_editable() {
+        let mut preview = Preview::new().unwrap();
+        for ch in "교정 부호".chars() {
+            preview.insert_character(ch);
+        }
+        let paragraph = Paragraph { section: 0, index: 0 };
+        preview.select_found_range(&TextRange { paragraph, bytes: 0..6 });
+        assert_eq!(preview.insert_proof_mark(0), Ok(()));
+        let marks = preview.editor.body_proof_marks(preview.version, paragraph);
+        let caret = preview.editor.caret_rect(preview.version, TextPosition { paragraph, byte: 0 }).map(|_| ());
+        assert!(preview.form_marks().iter().any(|mark| mark.1 == 100), "the mark is drawn");
+        let end = TextPosition { paragraph, byte: preview.editor.paragraph(preview.version, paragraph).unwrap().len() };
+        let split = preview.editor.split_paragraph(preview.version, end).map(|_| ());
+        assert_eq!(split, Ok(()), "Enter after a marked run");
     }
 }

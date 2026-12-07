@@ -558,6 +558,8 @@ pub(crate) enum MenuCommand {
     ShapeArc = 2462,
     ShapePolygon = 2463,
     ShapeCurve = 2464,
+    /// Hangul's 교정 부호 gallery; Jueony places 뺌표.
+    ProofMarkDelete = 2465,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -881,6 +883,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShapeArc, w!("호")),
         (MenuCommand::ShapePolygon, w!("다각형")),
         (MenuCommand::ShapeCurve, w!("곡선")),
+        (MenuCommand::ProofMarkDelete, w!("뺌표")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1195,6 +1198,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
+    MenuCommand::ProofMarkDelete.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     // 세로 글상자 needs vertical text and the core has no 곡선, so those two wait.
     for command in [MenuCommand::ShapeVerticalTextBox, MenuCommand::ShapeCurve] {
         command.set_available(menu, false);

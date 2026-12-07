@@ -297,6 +297,7 @@ impl EngineDocument {
             DocumentEdit::InsertFormObject { at, kind } => self.insert_form_object(at, kind),
             DocumentEdit::InsertShape { at, kind, size, offset, text } => self.insert_shape(at, kind, size, offset, text),
             DocumentEdit::InsertHyperlink { range, uri } => self.insert_hyperlink(range, uri),
+            DocumentEdit::InsertProofMark { range, kind } => self.insert_proof_mark(range, kind),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),

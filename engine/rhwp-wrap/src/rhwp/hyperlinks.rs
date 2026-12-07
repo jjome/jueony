@@ -2,6 +2,8 @@
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
 
+use ::rhwp::model::control::{Control, FieldType};
+
 use super::{typable_paragraph, EngineDocument};
 use crate::{AppliedEdit, EditDocumentError, TextRange};
 
@@ -141,6 +143,94 @@ mod tab_tests {
         let tab = "제목".len();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: tab..tab + 1 }, replacement: " " }).unwrap();
         assert_eq!(document.paragraph_text(first).unwrap(), "제목 3둘째\t7");
+    }
+}
+
+
+/// Hangul's 교정 부호 kinds Jueony places: the field command and its HWPX field type.
+pub(crate) const PROOF_MARKS: [(&str, &str); 1] = [
+    // 뺌표: the text is marked to be taken out, as Hangul saves it.
+    ("$RevisionClipping;", "PROOFREADING_MARKS_CLIPPING"),
+];
+
+impl EngineDocument {
+    /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`).
+    /// The text stays; the mark is a field around it, as Hangul stores it.
+    pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8) -> Result<AppliedEdit, EditDocumentError> {
+        let (command, raw_type) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
+        let target = range.paragraph;
+        let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
+        let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
+        let (Some(start), Some(end)) = (scalar(range.bytes.start), scalar(range.bytes.end)) else {
+            return Err(EditDocumentError::InvalidRange);
+        };
+        if start >= end {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let before: Vec<u32> = super::control_codes::field_ids(&self.core, target).into_iter().flatten().collect();
+        // Hangul numbers its proofreading marks across the document from 1.
+        let number = 1 + self.core.document().sections.iter().flat_map(|section| section.paragraphs.iter())
+            .flat_map(|paragraph| paragraph.controls.iter())
+            .filter(|control| matches!(control, Control::Field(field) if PROOF_MARKS.iter().any(|(command, _)| field.command == *command)))
+            .count();
+        self.atomic_edit(|core| {
+            // The core wraps a range in a field through its link command; the new field is
+            // then given the proofreading mark's identity.
+            core.insert_hyperlink_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, "http://proof.invalid")
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraph = core.document_mut().sections.get_mut(target.section)
+                .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                .ok_or(EditDocumentError::EditFailed)?;
+            let field = paragraph.controls.iter_mut().find_map(|control| match control {
+                Control::Field(field) if !before.contains(&field.field_id) => Some(field),
+                _ => None,
+            }).ok_or(EditDocumentError::EditFailed)?;
+            field.field_type = FieldType::Unknown;
+            // '%%*C': the code Hangul gives a 뺌표 in the paragraph text; the core writes the
+            // field's own ID there, and Hangul ignores the mark without it.
+            field.ctrl_id = 0x2525_2a43;
+            field.command = command.to_owned();
+            field.raw_type = Some(raw_type.to_owned());
+            field.ctrl_data_name = None;
+            // Hangul writes the mark with only its dirty bit (0x8000) set.
+            field.properties = 0x8000;
+            field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;
+            // Hangul gives these fields large instance-like IDs.
+            field.field_id = 0x4B70_0000 + field.memo_index;
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+
+    /// The proofreading marks in a body paragraph: byte range and kind.
+    pub(crate) fn body_proof_marks(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, u8)> {
+        let Some(paragraph) = super::body_paragraph(&self.core, target) else { return Vec::new() };
+        let byte = |scalar: usize| paragraph.text.char_indices().map(|(at, _)| at).chain(std::iter::once(paragraph.text.len())).nth(scalar);
+        paragraph.field_ranges.iter().filter_map(|range| {
+            let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
+            let kind = PROOF_MARKS.iter().position(|(command, _)| field.command == *command)?;
+            Some((byte(range.start_char_idx)?..byte(range.end_char_idx)?, kind as u8))
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange};
+
+    #[test]
+    fn a_delete_mark_wraps_the_text_and_survives_saving() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "교정 부호 시험" }).unwrap();
+        seed.apply(DocumentEdit::InsertProofMark { range: TextRange { paragraph: body, bytes: 7..13 }, kind: 0 }).unwrap();
+        assert_eq!(seed.inner.body_proof_marks(body), vec![(7..13, 0)]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(body).unwrap(), "교정 부호 시험", "{format:?}");
+            assert_eq!(reopened.inner.body_proof_marks(body), vec![(7..13, 0)], "{format:?}");
+            assert!(reopened.inner.body_hyperlinks(body).is_empty(), "{format:?}");
+        }
     }
 }
 

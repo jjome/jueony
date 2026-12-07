@@ -178,6 +178,14 @@ pub(crate) trait DocumentEngine {
     }
 
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
+    fn insert_proof_mark(&self, _document: &mut Self::Document, _range: TextRange, _kind: u8) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_proof_marks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Vec<(std::ops::Range<usize>, u8)> {
+        Vec::new()
+    }
+
     fn form_marks(&self, _document: &Self::Document, _page: u32) -> Vec<([f32; 4], u8, String, bool)> {
         Vec::new()
     }

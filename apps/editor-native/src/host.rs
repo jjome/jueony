@@ -1213,6 +1213,15 @@ impl Host {
         self.editing.insert_hyperlink(doc, version, range, uri)
     }
 
+    pub(crate) fn insert_proof_mark(&mut self, version: DocumentVersion, range: TextRange, kind: u8) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_proof_mark(doc, version, range, kind)
+    }
+
+    pub(crate) fn body_proof_marks(&self, version: DocumentVersion, paragraph: crate::Paragraph) -> Result<Vec<(std::ops::Range<usize>, u8)>, DocumentError> {
+        Ok(self.editing.body_proof_marks(self.current_document(version)?, paragraph))
+    }
+
     pub(crate) fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
         Ok(self.editing.form_marks(self.current_document(version)?, page))
     }

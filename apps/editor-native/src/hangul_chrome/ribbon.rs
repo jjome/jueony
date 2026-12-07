@@ -254,7 +254,7 @@ const INSERT: &[Item] = &[
     l(Icon::Footnote, "각주", Menu(FOOTNOTE)),
     l(Icon::Endnote, "미주", Menu(ENDNOTE)),
     l(Icon::Memo, "메모", Menu(MEMO)),
-    la(Icon::ProofMark, "교정\n부호", Missing),
+    la(Icon::ProofMark, "교정\n부호", Menu(&[M::ProofMarkDelete])),
     Item::Sep,
     l(Icon::Bookmark, "책갈피", Menu(BOOKMARK)),
     l(Icon::CrossRef, "상호\n참조", Cmd(M::InsertCrossReference)),
@@ -347,7 +347,7 @@ const SECURITY: &[Item] = &[
 const REVIEW_STEPS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::PreviousTrackedChange)), s(Icon::NextChange, "", Cmd(M::NextTrackedChange))];
 
 const REVIEW: &[Item] = &[
-    la(Icon::ProofMark, "교정\n부호", Missing),
+    la(Icon::ProofMark, "교정\n부호", Menu(&[M::ProofMarkDelete])),
     Item::Sep,
     l(Icon::History, "문서\n이력 관리", Cmd(M::CurrentDocumentHistory)),
     l(Icon::Compare, "문서\n비교", Cmd(M::CompareBody)),

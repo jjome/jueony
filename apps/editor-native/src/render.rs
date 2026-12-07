@@ -799,6 +799,18 @@ impl Surface {
                                 }
                                 text_left = left + mark + 4.0;
                             }
+                            100 => {
+                                // 교정 부호 뺌표: a red rounded box round the text with a small loop
+                                // at its top right, as Hangul draws it.
+                                self.paper.SetColor(&rgb(230, 40, 40));
+                                let rounded = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT { rect: bounds, radiusX: 3.0, radiusY: 3.0 };
+                                self.target.DrawRoundedRectangle(&rounded, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                let (right, top) = (bounds.right, bounds.top);
+                                line(&self.target, &self.paper, (right - 2.0, top), (right + 3.0, top - 5.0), 1.0);
+                                line(&self.target, &self.paper, (right + 3.0, top - 5.0), (right + 6.0, top - 2.0), 1.0);
+                                line(&self.target, &self.paper, (right + 6.0, top - 2.0), (right + 2.0, top - 1.0), 1.0);
+                                self.paper.SetColor(&rgb(255, 255, 255));
+                            }
                             _ => {
                                 // A sunken grey box, as Hangul shows combo and edit boxes while designing.
                                 self.paper.SetColor(&rgb(240, 240, 240));

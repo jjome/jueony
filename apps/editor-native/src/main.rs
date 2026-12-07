@@ -45,6 +45,7 @@ mod phrases_dialog;
 mod privacy;
 mod privacy_dialog;
 mod privacy_password;
+mod proof_mark_dialog;
 mod contents_dialog;
 mod cross_reference_dialog;
 mod citations;

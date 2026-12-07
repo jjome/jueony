@@ -541,20 +541,23 @@ impl WindowState {
         if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
-        // 고침표 asks for the new wording, as Hangul's 내용 입력 does.
-        let text = if matches!(kind, 1 | 10 | 11) {
-            let label = match kind { 1 => "고칠 내용", 10 => "넣을 내용", _ => "넣을 부호" };
+        // Marks with wording open Hangul's 교정 부호 dialog for 내용 입력, as Hangul does.
+        let (kind, text) = if crate::proof_mark_dialog::needs_text(kind) {
+            let selection = self.preview.borrow().selected_body_range().is_some();
             self.file_prompt.set(true);
-            let typed = crate::story_dialog::edit_single_line(hwnd, "교정 부호", label, "");
+            let chosen = crate::proof_mark_dialog::choose_mark(hwnd, selection, Some(kind));
             self.file_prompt.set(false);
             let _ = unsafe { SetFocus(Some(hwnd)) };
-            match typed {
-                Ok(Some(text)) if !text.trim().is_empty() => text.trim().to_owned(),
-                _ => return,
+            match chosen {
+                Some(chosen) => chosen,
+                None => return,
             }
         } else {
-            String::new()
+            (kind, String::new())
         };
+        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
+            return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
+        }
         let result = self.preview.borrow_mut().insert_proof_mark(kind, &text);
         match result {
             Ok(()) => {

@@ -3399,6 +3399,34 @@ impl Preview {
             .filter(|width| *width > 0).map(PageLength)
     }
 
+    /// 표 만들기 with its 높이 (whole-table height) and 글자처럼 취급; without either it is [`Self::insert_table`].
+    pub(crate) fn insert_table_with_layout(
+        &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
+        height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<(), DocumentError> {
+        if height.is_none() && !treat_as_char {
+            return self.insert_table(base, dimensions, width);
+        }
+        if self.body_insertion()? != base {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, at) = base;
+        // 단에 맞춤 leaves the table's 1 mm outer margin on each side, as Hangul's 148.0 mm in a 150 mm column.
+        let fitted = || self.body_width(version, at.paragraph.section).and_then(|body| body.0.checked_sub(566)).map(PageLength);
+        let width = width.or_else(fitted).ok_or(DocumentError::InvalidTableWidth)?;
+        let receipt = self.editor.insert_table_with_layout(
+            version, at, dimensions.rows, dimensions.columns, width, height, treat_as_char,
+        )?;
+        let paragraph = CellParagraph { table: receipt.table, row: 0, column: 0, paragraph: 0 };
+        let cell = CellTextPosition { paragraph, byte: 0 };
+        if self.editor.cell_caret_rect(receipt.version, cell).is_ok() {
+            self.publish_cell_caret(receipt.version, cell);
+        } else {
+            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: at }));
+        }
+        Ok(())
+    }
+
     pub(crate) fn insert_table(
         &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<(), DocumentError> {
@@ -5541,7 +5569,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn replace_search_match(&mut self, query: &str, replacement: &str) -> Option<[BodyCaretRect; 2]> {
         let selected = self.selected_bytes().ok().flatten().filter(|range| {
             self.editor.paragraph(self.version, self.caret.paragraph).ok()
-                .and_then(|text| text.get(range.clone())) == Some(query)
+                .and_then(|text| text.get(range.clone()))
+                .is_some_and(|found| jueony_editor_native::search::matches_search(found, query))
         });
         let Some(selected) = selected else { return self.find_body(query, FindDirection::Forward) };
         if query == replacement {
@@ -5550,7 +5579,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let previous = self.version;
         self.cancel_pending_input();
-        self.replace(selected, replacement);
+        let (selected, replacement) = match self.editor.paragraph(self.version, self.caret.paragraph) {
+            Ok(text) => jueony_editor_native::search::particle_corrected(text, selected.clone(), replacement),
+            Err(_) => (selected, replacement.to_owned()),
+        };
+        self.replace(selected, &replacement);
         if self.version != previous {
             self.show_replace_count(1);
         }

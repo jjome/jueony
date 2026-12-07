@@ -1478,6 +1478,16 @@ impl Jueony {
         self.host.insert_table_with_width(version, at, rows, columns, width)
     }
 
+    /// Creates a table with 표 만들기's 높이 (the whole table's height, shared by its rows) and
+    /// 글자처럼 취급, as one undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_table_with_layout(
+        &mut self, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16, width: PageLength,
+        height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        self.host.insert_table_with_layout(version, at, rows, columns, width, height, treat_as_char)
+    }
+
     pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.host.tables(version, anchor)
     }

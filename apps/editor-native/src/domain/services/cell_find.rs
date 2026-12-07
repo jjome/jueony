@@ -107,11 +107,11 @@ impl<E: DocumentEngine> Editing<E> {
         for location in self.source_locations(document) {
             let DocumentSourceLocation::Cell(paragraph) = location else { continue };
             let text = self.source_text(document, location)?;
-            for (start, matched) in text.match_indices(needle) {
+            for bytes in crate::search::search_matches(text, needle) {
                 if matches.len() == MAX_BODY_MATCHES {
                     return Ok(CellTextMatches { version, matches, has_more: true });
                 }
-                let range = crate::CellTextRange { paragraph, bytes: start..start + matched.len() };
+                let range = crate::CellTextRange { paragraph, bytes };
                 matches.push(CellTextMatch { version, range });
             }
         }
@@ -125,7 +125,7 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         let text = self.source_text(document, DocumentSourceLocation::Cell(found.range.paragraph))?;
-        if needle.is_empty() || text.get(found.range.bytes.clone()) != Some(needle) {
+        if needle.is_empty() || !text.get(found.range.bytes.clone()).is_some_and(|found| crate::search::matches_search(found, needle)) {
             return Err(DocumentError::InvalidRange);
         }
         self.replace_cell_matches(document, &[found.range], needle, replacement)

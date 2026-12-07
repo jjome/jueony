@@ -16,10 +16,12 @@ use super::preservation::{
 };
 use super::table_rows::{complete_table_fragment, supports_simple_table};
 use super::{EngineDocument, body_table, scalar_json_field, structurally_editable_paragraph};
-use crate::{AppliedTableCreation, EditDocumentError, PageLength, TableAddress, TableCreationError, TextPosition};
+use crate::{AppliedTableCreation, EditDocumentError, PageLength, TableAddress, TableCreationError, TableCreationLayout, TextPosition};
 
 const MAX_AXIS: u16 = 256;
 const MAX_CELLS: u32 = 4096;
+/// The smallest row 표 만들기 accepts, 1 mm in HWPUNITs.
+const MIN_ROW_HEIGHT: u32 = 283;
 // Defaults used by the pinned native creation primitive, in HWPUNITs.
 const OUTER_HORIZONTAL_MARGIN: u32 = 283 * 2;
 const INNER_HORIZONTAL_PADDING: u32 = 510 * 2;
@@ -93,6 +95,58 @@ impl EngineDocument {
             RecoveryFailed => TableCreationError::Edit(RecoveryFailed),
             _ if would_change_layout => WouldChangeLayout,
             error => error.into(),
+        })
+    }
+
+    /// Creates a table as [`Self::insert_table_with_width`] does, then applies 표 만들기's 높이 and
+    /// 글자처럼 취급 in the same edit. Any failure leaves the document as it was.
+    pub(crate) fn insert_table_with_layout(
+        &mut self, at: TextPosition, rows: u16, columns: u16, width: PageLength, layout: TableCreationLayout,
+    ) -> Result<AppliedTableCreation, TableCreationError> {
+        if layout == TableCreationLayout::default() {
+            return self.insert_table_with_width(at, rows, columns, width);
+        }
+        if layout.height.is_some_and(|height| height.0 / u32::from(rows.max(1)) < MIN_ROW_HEIGHT) {
+            return Err(EditDocumentError::InvalidTableSize.into());
+        }
+        let snapshot = self.core.save_snapshot_native();
+        let result = self.insert_table_with_width(at, rows, columns, width).and_then(|created| {
+            self.apply_table_layout(created.table, rows, layout).map(|()| created).map_err(TableCreationError::from)
+        });
+        if result.is_err() && self.core.restore_snapshot_native(snapshot).is_err() {
+            self.core.discard_snapshot_native(snapshot);
+            return Err(EditDocumentError::RecoveryFailed.into());
+        }
+        self.core.discard_snapshot_native(snapshot);
+        result
+    }
+
+    fn apply_table_layout(&mut self, table: TableAddress, rows: u16, layout: TableCreationLayout) -> Result<(), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        let (section, paragraph, control) = (table.anchor.section, table.anchor.paragraph, table.control);
+        self.atomic_edit(|core| {
+            if layout.treat_as_char {
+                core.set_table_properties_native(section, paragraph, control, r#"{"treatAsChar":true}"#)
+                    .map_err(|_| EditFailed)?;
+            }
+            let row_height = layout.height.map(|height| height.0 / u32::from(rows));
+            if let Some(row_height) = row_height {
+                let current = body_table(core, table).ok_or(EditFailed)?;
+                let updates: Vec<String> = current.cells.iter().enumerate().map(|(index, cell)| {
+                    let wanted = i64::from(row_height) * i64::from(cell.row_span.max(1));
+                    format!(r#"{{"cellIdx":{index},"heightDelta":{}}}"#, wanted - i64::from(cell.height))
+                }).collect();
+                core.resize_table_cells_by_cell_path_native(section, paragraph, &[(control, 0, 0)], &format!("[{}]", updates.join(",")))
+                    .map_err(|_| EditFailed)?;
+            }
+            let result = body_table(core, table).ok_or(EditFailed)?;
+            let heights_match = row_height.is_none_or(|row_height| result.cells.iter().all(|cell| {
+                cell.height == row_height * u32::from(cell.row_span.max(1))
+            }));
+            if (layout.treat_as_char && !result.common.treat_as_char) || !heights_match {
+                return Err(EditFailed);
+            }
+            Ok(())
         })
     }
 }
@@ -307,6 +361,29 @@ mod tests {
             assert!((cell.bounds.width - width).abs() < 0.02);
         }
         assert_eq!(layout.pages[0].table_cells.iter().filter(|cell| cell.table == address).count(), usize::from(table.row_count) * widths.len());
+    }
+
+    #[test]
+    fn creation_layout_sets_row_heights_and_inline_placement_and_survives_saving() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let tiny = crate::TableCreationLayout { height: Some(PageLength(300)), treat_as_char: false };
+        assert_eq!(document.insert_table_with_layout(at, 3, 2, CUSTOM, tiny),
+            Err(TableCreationError::Edit(EditDocumentError::InvalidTableSize)));
+        let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true };
+        let receipt = document.insert_table_with_layout(at, 3, 2, CUSTOM, layout).unwrap();
+        let check = |document: &Document, label: &str| {
+            let tables = document.tables_in_paragraph(FIRST).unwrap();
+            let table = body_table(&document.inner.core, tables[0]).unwrap();
+            assert!(table.common.treat_as_char, "{label}");
+            assert!(table.cells.iter().all(|cell| cell.height == 2_000), "{label}");
+            assert_eq!(table.row_count, 3, "{label}");
+        };
+        check(&document, "edited");
+        assert_eq!(receipt.rows, 3);
+        for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+            check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
+        }
     }
 
     #[test]

@@ -56,6 +56,8 @@ pub mod business_template;
 pub mod business_review_bundle;
 #[cfg(windows)]
 pub mod macro_store;
+#[path = "domain/search.rs"]
+pub mod search;
 #[path = "domain/model.rs"]
 mod model;
 #[cfg(windows)]

@@ -53,6 +53,9 @@ impl std::error::Error for InsertTableDialogError {
 pub(crate) struct InsertTableOptions {
     pub(crate) dimensions: TableDimensions,
     pub(crate) width: Option<PageLength>,
+    /// 높이: the whole table's height when 임의 값 is chosen.
+    pub(crate) height: Option<PageLength>,
+    pub(crate) treat_as_char: bool,
 }
 
 /// Prompts for dimensions and optional width using this UI thread's owned modal.
@@ -97,8 +100,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
         hd::fill_combo(window, WIDTH_MODE, &["단에 맞춤", "임의 값"], 0);
-        hd::fill_combo(window, 0x7480, &["자동"], 0);
-        let _ = unsafe { SetDlgItemTextW(window, 0x7481, w!("22.6")) };
+        hd::fill_combo(window, HEIGHT_MODE, &["자동", "임의 값"], 0);
+        let _ = unsafe { SetDlgItemTextW(window, HEIGHT.into(), w!("22.6")) };
         if let Err(error) = initialize(window) {
             fail(window, state, error);
         }
@@ -110,6 +113,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     // CBN_SELCHANGE on the width mode.
     if message == WM_COMMAND && word.0 as u16 == WIDTH_MODE && word.0 >> 16 == 1 {
         width_mode_changed(window);
+        return 1;
+    }
+    if message == WM_COMMAND && word.0 as u16 == HEIGHT_MODE && word.0 >> 16 == 1 {
+        height_mode_changed(window);
         return 1;
     }
     let command = (message == WM_COMMAND && word.0 >> 16 == 0).then_some(word.0 as u16);
@@ -141,7 +148,12 @@ fn initialize(window: HWND) -> WinResult<()> {
 
 fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
     let width = read_field(window, WIDTH)?;
-    match options(read_axis(window, ROWS)?, read_axis(window, COLUMNS)?, width.as_deref()) {
+    let height = read_field(window, HEIGHT)?;
+    let custom_height = hd::combo_selection(window, HEIGHT_MODE) == Some(1);
+    let chosen = options(read_axis(window, ROWS)?, read_axis(window, COLUMNS)?, width.as_deref())
+        .and_then(|result| with_height(result, custom_height.then_some(height.as_deref().unwrap_or(""))))
+        .map(|result| InsertTableOptions { treat_as_char: is_checked(window, TREAT_AS_CHAR), ..result });
+    match chosen {
         Ok(result) => {
             state.accepted.set(Some(result));
             unsafe { EndDialog(window, ACCEPT as isize) }
@@ -198,7 +210,7 @@ fn options(rows: Option<u16>, columns: Option<u16>, width: Option<&str>) -> Resu
         input => Some(input.and_then(parse_mm).filter(|width| width.0 > 0)
             .ok_or((WIDTH, w!("너비는 밀리미터 단위의 양수로 입력하세요. 예 75.85")))?),
     };
-    Ok(InsertTableOptions { dimensions, width })
+    Ok(InsertTableOptions { dimensions, width, height: None, treat_as_char: false })
 }
 
 fn fail(window: HWND, state: &DialogState, error: Error) {
@@ -207,6 +219,9 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
 }
 
 const WIDTH_MODE: u16 = 584;
+const HEIGHT_MODE: u16 = 0x7480;
+const HEIGHT: u16 = 0x7481;
+const TREAT_AS_CHAR: u16 = 586;
 
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 
@@ -231,11 +246,11 @@ static CONTROLS: [Control; 24] = [
     Control { enabled: false, ..field(WIDTH, [222, 136, 44, 18], "mm") },
     Control { enabled: false, ..c(WIDTH + SPIN, Kind::Spin, [295, 132, 15, 25], "") },
     c(0, Kind::Label, [44, 164, 24, 23], "높이"),
-    off(0x7480, Kind::Combo, [69, 164, 141, 23], ""),
-    Control { enabled: false, ..field(0x7481, [222, 167, 44, 18], "mm") },
-    off(0x7481 + SPIN, Kind::Spin, [295, 163, 15, 25], ""),
+    c(HEIGHT_MODE, Kind::Combo, [69, 164, 141, 23], ""),
+    Control { enabled: false, ..field(HEIGHT, [222, 167, 44, 18], "mm") },
+    off(HEIGHT + SPIN, Kind::Spin, [295, 163, 15, 25], ""),
     c(0, Kind::Section, [32, 199, 290, 16], "기타"),
-    off(0, Kind::Check, [44, 218, 200, 20], "글자처럼 취급"),
+    c(TREAT_AS_CHAR, Kind::Check, [44, 218, 130, 20], "글자처럼 취급"),
     off(0, Kind::Check, [44, 242, 200, 20], "마우스 끌기로 만들기"),
     c(STATUS, Kind::Status, [180, 218, 150, 44], ""),
 ];
@@ -244,6 +259,31 @@ fn native_template() -> Vec<u32> {
     hd::template("표 만들기", &LAYOUT)
 }
 
+
+/// 높이: 자동 leaves the rows to their content; 임의 값 enables the millimetre field for the table.
+fn height_mode_changed(window: HWND) {
+    let custom = hd::combo_selection(window, HEIGHT_MODE) == Some(1);
+    for id in [HEIGHT, HEIGHT + SPIN] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), id.into()) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, custom) };
+        }
+    }
+}
+
+fn is_checked(window: HWND, id: u16) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::BM_GETCHECK;
+    unsafe { GetDlgItem(Some(window), id.into()) }
+        .is_ok_and(|control| unsafe { SendMessageW(control, BM_GETCHECK, None, None) }.0 == 1)
+}
+
+/// Adds a 임의 값 높이 (millimetres) to the chosen options.
+fn with_height(options: InsertTableOptions, height: Option<&str>) -> Result<InsertTableOptions, (u16, PCWSTR)> {
+    let Some(text) = height else { return Ok(options) };
+    let rows = u32::from(options.dimensions.rows);
+    let height = parse_mm(text.trim()).filter(|height| height.0 >= rows * 283)
+        .ok_or((HEIGHT, w!("높이는 줄마다 1mm 이상이 되도록 밀리미터로 입력하세요.")))?;
+    Ok(InsertTableOptions { height: Some(height), ..options })
+}
 /// 너비: 단에 맞춤 leaves the width to the editor's default; 임의 값 enables the millimetre field.
 fn width_mode_changed(window: HWND) {
     let custom = hd::combo_selection(window, WIDTH_MODE) == Some(1);
@@ -281,6 +321,17 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_height_needs_a_millimetre_per_row() {
+        let base = options(Some(5), Some(5), Some("")).unwrap();
+        assert_eq!(with_height(base, None).unwrap().height, None);
+        let tall = with_height(base, Some(" 22.6 ")).unwrap().height.unwrap();
+        assert_eq!(Some(tall), parse_mm("22.6"));
+        for invalid in ["", "4.9", "높이", "-3"] {
+            assert_eq!(with_height(base, Some(invalid)).unwrap_err().0, HEIGHT, "{invalid:?}");
+        }
+    }
+
+    #[test]
     fn an_optional_width_uses_exact_hwp_units_and_rejects_invalid_values() {
         assert_eq!(options(Some(2), Some(2), Some(" ")).unwrap().width, None);
         assert_eq!(options(Some(2), Some(2), Some("75.851")).unwrap().width, Some(PageLength(21_501)));
@@ -310,13 +361,13 @@ mod desktop_tests {
     fn owned_modal_accepts_only_valid_values_and_handles_native_cancel_keys() {
         on_test_desktop(|| {
             assert_eq!(fixture(Action::Key(VK_RETURN), check_defaults), Some(InsertTableOptions {
-                dimensions: TableDimensions { rows: 2, columns: 2 }, width: None,
+                dimensions: TableDimensions { rows: 2, columns: 2 }, width: None, height: None, treat_as_char: false,
             }));
             assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_input), Some(InsertTableOptions {
-                dimensions: TableDimensions { rows: 256, columns: 16 }, width: None,
+                dimensions: TableDimensions { rows: 256, columns: 16 }, width: None, height: None, treat_as_char: false,
             }));
             assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_width), Some(InsertTableOptions {
-                dimensions: TableDimensions { rows: 2, columns: 2 }, width: Some(PageLength(21_501)),
+                dimensions: TableDimensions { rows: 2, columns: 2 }, width: Some(PageLength(21_501)), height: None, treat_as_char: false,
             }));
             assert_eq!(fixture(Action::Key(VK_ESCAPE), set_nine_rows), None);
             assert_eq!(fixture(Action::Cancel, set_nine_rows), None);

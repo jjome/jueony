@@ -106,7 +106,10 @@ impl WindowState {
             };
             inputs.last_search = Some((document, direction));
         }
-        let bounds = preview.find_in_scope(inputs.scope, &inputs.query, direction);
+        jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
+        let bounds = jueony_editor_native::search::with_search_options(crate::find_dialog::last_options(), || {
+            preview.find_in_scope(inputs.scope, &inputs.query, direction)
+        });
         drop(inputs);
         self.finish_find(hwnd, preview, bounds);
     }
@@ -195,9 +198,10 @@ impl WindowState {
     pub(super) fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
         let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
             let dialog = slot.as_ref()?;
-            dialog.notification(message, lparam).map(|event| (event, dialog.scope()))
+            dialog.notification(message, lparam).map(|event| (event, dialog.scope(), dialog.options()))
         });
-        let Some((event, scope)) = event else { return false };
+        let Some((event, scope, options)) = event else { return false };
+        jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
         if matches!(event, FindDialogEvent::Closed) {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 preview.hide_cell_search_highlight();
@@ -215,7 +219,7 @@ impl WindowState {
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
         let mut inputs = self.find_inputs.borrow_mut();
         let document = preview.document_version().document;
-        let bounds = match event {
+        let bounds = jueony_editor_native::search::with_search_options(options, || match event {
             FindDialogEvent::Find { query, direction } => {
                 inputs.last_search = Some((document, direction));
                 inputs.query = query;
@@ -236,7 +240,7 @@ impl WindowState {
                 None
             }
             FindDialogEvent::Closed => None,
-        };
+        });
         drop(inputs);
         self.finish_find(hwnd, preview, bounds);
         true

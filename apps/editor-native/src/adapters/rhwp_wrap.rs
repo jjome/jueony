@@ -2800,6 +2800,23 @@ impl DocumentEngine for RhwpWrap {
         Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
     }
 
+    fn insert_table_with_layout(
+        &self, document: &mut Document, at: TextPosition, rows: u16, columns: u16, width: PageLength,
+        height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
+        use rhwp_wrap::TableCreationError;
+
+        let layout = rhwp_wrap::TableCreationLayout { height: height.map(|height| rhwp_wrap::PageLength(height.0)), treat_as_char };
+        let created = document.insert_table_with_layout(engine_position(at), rows, columns, rhwp_wrap::PageLength(width.0), layout)
+            .map_err(|error| match error {
+                TableCreationError::InvalidWidth => DocumentError::InvalidTableWidth,
+                TableCreationError::WouldChangeLayout => DocumentError::TableCreationWouldChangeLayout,
+                TableCreationError::Edit(error) => edit_error(error),
+            })?;
+        let dimensions = TableDimensions { rows: created.rows, columns: created.columns };
+        Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
+    }
+
     fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::ConvertDelimitedText {
             start: engine_position(start), end: engine_position(end), delimiter: engine_table_delimiter(delimiter),

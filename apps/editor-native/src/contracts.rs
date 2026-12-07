@@ -910,6 +910,18 @@ pub(crate) trait DocumentEngine {
         width: PageLength,
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError>;
 
+    /// Creates a table as [`Self::insert_table_with_width`] does, with 표 만들기's 높이 (the whole
+    /// table's height) and 글자처럼 취급 applied in the same edit.
+    fn insert_table_with_layout(
+        &self, document: &mut Self::Document, at: TextPosition, rows: u16, columns: u16, width: PageLength,
+        height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
+        if height.is_none() && !treat_as_char {
+            return self.insert_table_with_width(document, at, rows, columns, width);
+        }
+        Err(DocumentError::Unsupported)
+    }
+
     fn make_body_png_inline(
         &self, _document: &mut Self::Document, _owner: BodyObjectAddress,
     ) -> Result<bool, DocumentError> {

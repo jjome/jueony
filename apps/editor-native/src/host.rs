@@ -1394,6 +1394,15 @@ impl Host {
         self.editing.insert_table_with_width(doc, version, at, rows, columns, width)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_table_with_layout(
+        &mut self, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16, width: PageLength,
+        height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_with_layout(doc, version, at, rows, columns, width, height, treat_as_char)
+    }
+
     pub(crate) fn convert_tabular_text(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
         delimiter: crate::TableDelimiter,

@@ -59,7 +59,9 @@ impl WindowState {
         {
             return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
         }
-        let result = self.preview.borrow_mut().insert_table(base, options.dimensions, options.width);
+        let result = self.preview.borrow_mut().insert_table_with_layout(
+            base, options.dimensions, options.width, options.height, options.treat_as_char,
+        );
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

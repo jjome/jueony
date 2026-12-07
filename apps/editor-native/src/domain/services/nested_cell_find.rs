@@ -163,8 +163,8 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let version = doc.version();
         let matches = self.engine.nested_cell_sources(&doc.document).flat_map(|(address, text)| {
-            text.match_indices(needle).map(move |(start, matched)| NestedCellTextMatch {
-                version, address: address.clone(), bytes: start..start + matched.len(),
+            crate::search::search_matches(text, needle).into_iter().map(move |bytes| NestedCellTextMatch {
+                version, address: address.clone(), bytes,
             })
         });
         let mut matches: Vec<_> = matches.take(MAX_BODY_MATCHES + 1).collect();
@@ -191,7 +191,7 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         let current = self.nested_cell_text(doc, &found.address)?;
-        if needle.is_empty() || current.get(found.bytes()) != Some(needle) {
+        if needle.is_empty() || !current.get(found.bytes()).is_some_and(|found| crate::search::matches_search(found, needle)) {
             return Err(DocumentError::InvalidRange);
         }
         self.replace_nested_matches(doc, &[found], needle, replacement)

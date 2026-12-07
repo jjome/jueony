@@ -698,8 +698,8 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::InvalidRange);
         }
         let ranges = self.engine.editable_body_paragraphs(&document.document)
-            .flat_map(|(paragraph, text)| text.match_indices(needle).map(move |(start, matched)| {
-                TextRange { paragraph, bytes: start..start + matched.len() }
+            .flat_map(|(paragraph, text)| crate::search::search_matches(text, needle).into_iter().map(move |bytes| {
+                TextRange { paragraph, bytes }
             }));
         let mut ranges: Vec<_> = ranges.take(MAX_BODY_MATCHES + 1).collect();
         let has_more = ranges.len() > MAX_BODY_MATCHES;
@@ -729,6 +729,21 @@ impl<E: DocumentEngine> Editing<E> {
         }
         if found.ranges.is_empty() {
             return Ok(BodyReplacementReceipt { version, replaced: 0 });
+        }
+        if crate::search::active_search_options().correct_particles {
+            // 조사 자동 교정 gives each match its own text, so replace them one by one in one edit.
+            let mut corrected = Vec::with_capacity(found.ranges.len());
+            for range in &found.ranges {
+                let text = self.paragraph(document, range.paragraph)?;
+                let (bytes, text) = crate::search::particle_corrected(text, range.bytes.clone(), replacement);
+                corrected.push((TextRange { paragraph: range.paragraph, bytes }, text));
+            }
+            let replaced = corrected.len();
+            let requests = corrected.iter()
+                .map(|(range, text)| ReplaceText { version, range: range.clone(), replacement: text })
+                .collect();
+            let next = self.replace_batch(document, version, requests)?;
+            return Ok(BodyReplacementReceipt { version: next, replaced: if next == version { 0 } else { replaced } });
         }
         let (version, replaced) = self.record_optional_change(document, |engine, document| {
             let count = engine.replace_body_ranges(document, &found.ranges, replacement)?;
@@ -1302,6 +1317,20 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let (version, (table, dimensions, width)) = self.record_change(document, |engine, document| {
             engine.insert_table_with_width(document, at, rows, columns, width)
+        })?;
+        Ok(TableCreationReceipt { version, table, dimensions, width })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_table_with_layout(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16,
+        width: PageLength, height: Option<PageLength>, treat_as_char: bool,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, (table, dimensions, width)) = self.record_change(document, |engine, document| {
+            engine.insert_table_with_layout(document, at, rows, columns, width, height, treat_as_char)
         })?;
         Ok(TableCreationReceipt { version, table, dimensions, width })
     }

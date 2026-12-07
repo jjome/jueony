@@ -770,6 +770,14 @@ pub struct AppliedTableColumnInsertion {
     pub columns: u16,
 }
 
+/// 표 만들기's 높이 and 글자처럼 취급 for a new table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TableCreationLayout {
+    /// The whole table's height, shared equally by its rows; `None` keeps the automatic height.
+    pub height: Option<PageLength>,
+    pub treat_as_char: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedTableCreation {
     pub table: TableAddress,
@@ -3420,6 +3428,14 @@ impl Document {
         width: PageLength,
     ) -> Result<AppliedTableCreation, TableCreationError> {
         self.inner.insert_table_with_width(at, rows, columns, width)
+    }
+
+    /// Creates a table like [`Self::insert_table_with_width`] and applies 표 만들기's 높이 and
+    /// 글자처럼 취급 in the same edit.
+    pub fn insert_table_with_layout(
+        &mut self, at: TextPosition, rows: u16, columns: u16, width: PageLength, layout: TableCreationLayout,
+    ) -> Result<AppliedTableCreation, TableCreationError> {
+        self.inner.insert_table_with_layout(at, rows, columns, width, layout)
     }
 
     /// List direct body objects and their stored properties in control order.

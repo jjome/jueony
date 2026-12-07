@@ -11,10 +11,11 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, chx1, edt1, edt2};
 use windows::Win32::UI::WindowsAndMessaging::{
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DestroyWindow,
-    GetDlgItem, GetWindowRect, GetWindowTextLengthW, HMENU, IsWindow, RegisterWindowMessageW,
+    BM_GETCHECK, BM_SETCHECK, GetDlgItem, GetWindowRect, GetWindowTextLengthW, HMENU, IsWindow, RegisterWindowMessageW,
     SendMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETFONT, WM_INITDIALOG, WM_SETFONT,
     WS_CHILD, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
+use jueony_editor_native::search::SearchOptions;
 use windows::core::{Error, PWSTR, Result, w};
 
 const MAX_FIELD_UNITS: usize = 4096;
@@ -92,6 +93,64 @@ use windows::Win32::UI::Controls::{chx2, psh1, psh2, rad1, rad2};
 const OK: u16 = 1;
 const CLOSE: u16 = 2;
 
+// Hangul's 선택 사항 and 문서 전체; Windows' own find controls use lower IDs.
+const OPTION_CASE: u16 = 1910;
+const OPTION_WORDS: u16 = 1911;
+const OPTION_WILDCARDS: u16 = 1912;
+const OPTION_WHOLE_WORD: u16 = 1914;
+const OPTION_SPACES: u16 = 1915;
+const OPTION_HANJA: u16 = 1916;
+const OPTION_PARTICLES: u16 = 1917;
+const WHOLE_DOCUMENT: u16 = 1918;
+
+thread_local! {
+    /// The last 선택 사항, kept between openings as Hangul does. 조사 자동 교정 starts on.
+    static LAST_OPTIONS: Cell<SearchOptions> = const { Cell::new(SearchOptions {
+        match_case: false, whole_word: false, multiple_words: false, wildcards: false, ignore_spaces: false,
+        hanja_by_reading: false, correct_particles: true,
+    }) };
+}
+
+/// The 선택 사항 last used, for repeating a search after the dialog has closed.
+pub(crate) fn last_options() -> SearchOptions {
+    LAST_OPTIONS.with(Cell::get)
+}
+
+fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 7] {
+    [
+        (OPTION_CASE, &mut options.match_case),
+        (OPTION_WORDS, &mut options.multiple_words),
+        (OPTION_WILDCARDS, &mut options.wildcards),
+        (OPTION_WHOLE_WORD, &mut options.whole_word),
+        (OPTION_SPACES, &mut options.ignore_spaces),
+        (OPTION_HANJA, &mut options.hanja_by_reading),
+        (OPTION_PARTICLES, &mut options.correct_particles),
+    ]
+}
+
+fn is_checked(window: HWND, id: u16) -> bool {
+    unsafe { GetDlgItem(Some(window), i32::from(id)) }
+        .is_ok_and(|control| unsafe { SendMessageW(control, BM_GETCHECK, None, None) }.0 == 1)
+}
+
+fn show_options(window: HWND) {
+    let mut options = LAST_OPTIONS.with(Cell::get);
+    for (id, on) in option_boxes(&mut options) {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            unsafe { SendMessageW(control, BM_SETCHECK, Some(WPARAM(usize::from(*on))), None) };
+        }
+    }
+}
+
+fn read_options(window: HWND) -> SearchOptions {
+    let mut options = LAST_OPTIONS.with(Cell::get);
+    for (id, on) in option_boxes(&mut options) {
+        *on = is_checked(window, id);
+    }
+    LAST_OPTIONS.with(|last| last.set(options));
+    options
+}
+
 /// Hangul 2024's 찾아 바꾸기 dialog (client pixels at 100%).
 static REPLACE_LAYOUT: Layout = Layout { width: 548, height: 271, controls: &REPLACE_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 258])] };
 
@@ -105,18 +164,18 @@ static REPLACE_CONTROLS: [Control; 25] = [
     c(0, Kind::Label, [32, 55, 52, 23], "바꿀 내용"),
     field(edt2 as u16, [88, 58, 276, 18], ""),
     c(0, Kind::Section, [32, 88, 384, 16], "선택 사항"),
-    off(0, Kind::Check, [44, 106, 110, 20], "대소문자 구별"),
-    off(0, Kind::Check, [44, 130, 110, 20], "여러 단어 찾기"),
-    off(0, Kind::Check, [44, 154, 110, 20], "아무개 문자"),
+    c(OPTION_CASE, Kind::Check, [44, 106, 110, 20], "대소문자 구별"),
+    c(OPTION_WORDS, Kind::Check, [44, 130, 110, 20], "여러 단어 찾기"),
+    c(OPTION_WILDCARDS, Kind::Check, [44, 154, 110, 20], "아무개 문자"),
     off(0, Kind::Check, [44, 178, 110, 20], "자소 단위 찾기"),
-    off(0, Kind::Check, [160, 106, 120, 20], "온전한 낱말"),
-    off(0, Kind::Check, [160, 130, 120, 20], "띄어쓰기 무시"),
-    off(0, Kind::Check, [160, 154, 120, 20], "한글로 한자 찾기"),
-    off(0, Kind::Check, [160, 178, 120, 20], "조사 자동 교정"),
+    c(OPTION_WHOLE_WORD, Kind::Check, [160, 106, 120, 20], "온전한 낱말"),
+    c(OPTION_SPACES, Kind::Check, [160, 130, 120, 20], "띄어쓰기 무시"),
+    c(OPTION_HANJA, Kind::Check, [160, 154, 120, 20], "한글로 한자 찾기"),
+    c(OPTION_PARTICLES, Kind::Check, [160, 178, 120, 20], "조사 자동 교정"),
     c(0, Kind::Section, [32, 208, 384, 16], "찾을 방향"),
     c(rad2 as u16, Kind::Radio, [44, 228, 66, 20], "아래로"),
     c(rad1 as u16, Kind::Radio, [120, 228, 56, 20], "위로"),
-    off(0, Kind::Radio, [186, 228, 76, 20], "문서 전체"),
+    c(WHOLE_DOCUMENT, Kind::Radio, [186, 228, 76, 20], "문서 전체"),
     // chx1 marks where Jueony's search scope list goes; Windows hides both checkboxes.
     c(chx1 as u16, Kind::Check, [300, 227, 110, 23], ""),
     c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
@@ -134,18 +193,18 @@ static FIND_CONTROLS: [Control; 22] = [
     c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
     field(edt1 as u16, [88, 27, 276, 18], ""),
     c(0, Kind::Section, [32, 57, 384, 16], "선택 사항"),
-    off(0, Kind::Check, [44, 75, 110, 20], "대소문자 구별"),
-    off(0, Kind::Check, [44, 99, 110, 20], "여러 단어 찾기"),
-    off(0, Kind::Check, [44, 123, 110, 20], "아무개 문자"),
+    c(OPTION_CASE, Kind::Check, [44, 75, 110, 20], "대소문자 구별"),
+    c(OPTION_WORDS, Kind::Check, [44, 99, 110, 20], "여러 단어 찾기"),
+    c(OPTION_WILDCARDS, Kind::Check, [44, 123, 110, 20], "아무개 문자"),
     off(0, Kind::Check, [44, 147, 110, 20], "자소 단위 찾기"),
-    off(0, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
-    off(0, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
-    off(0, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),
-    off(0, Kind::Check, [160, 147, 120, 20], "조사 자동 교정"),
+    c(OPTION_WHOLE_WORD, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
+    c(OPTION_SPACES, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
+    c(OPTION_HANJA, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),
+    c(OPTION_PARTICLES, Kind::Check, [160, 147, 120, 20], "조사 자동 교정"),
     c(0, Kind::Section, [32, 177, 384, 16], "찾을 방향"),
     c(rad2 as u16, Kind::Radio, [44, 197, 66, 20], "아래로"),
     c(rad1 as u16, Kind::Radio, [120, 197, 56, 20], "위로"),
-    off(0, Kind::Radio, [186, 197, 76, 20], "문서 전체"),
+    c(WHOLE_DOCUMENT, Kind::Radio, [186, 197, 76, 20], "문서 전체"),
     c(chx1 as u16, Kind::Check, [300, 196, 110, 23], ""),
     c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
     c(0, Kind::Label, [272, 196, 26, 23], "범위"),
@@ -247,6 +306,14 @@ impl FindDialog {
         }
     }
 
+    /// The 선택 사항 ticked now; they also become the defaults of the next opening.
+    pub(crate) fn options(&self) -> SearchOptions {
+        match self.window() {
+            Some(window) => read_options(window),
+            None => LAST_OPTIONS.with(Cell::get),
+        }
+    }
+
     pub(crate) fn set_scope(&self, scope: FindScope) {
         if let Some(control) = self.window().and_then(|window| unsafe { GetDlgItem(Some(window), SCOPE_CONTROL) }.ok()) {
             unsafe { SendMessageW(control, CB_SETCURSEL, Some(WPARAM(scope as usize)), None) };
@@ -271,7 +338,9 @@ impl FindDialog {
         let action = flags & (FR_FINDNEXT | FR_REPLACE | FR_REPLACEALL);
         let event = match action {
             FR_FINDNEXT => read_field(window, edt1, &storage.query).and_then(|query| {
-                let direction = if self.mode == FindDialogMode::Replace || flags.contains(FR_DOWN) {
+                let direction = if self.mode == FindDialogMode::Replace || flags.contains(FR_DOWN)
+                    || is_checked(window, WHOLE_DOCUMENT)
+                {
                     FindDirection::Forward
                 } else {
                     FindDirection::Backward
@@ -361,6 +430,7 @@ unsafe extern "system" fn limit_edit_fields(
             }
         }
         let _ = add_scope_control(window);
+        show_options(window);
         // Hangul starts searching downwards; Windows only sets the radios in the find dialog.
         let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, rad1 as i32, rad2 as i32, rad2 as i32) };        // Returning FALSE here would leave the modeless dialog hidden until a second activation.
         // TRUE lets the default procedure show it and focus the first field.

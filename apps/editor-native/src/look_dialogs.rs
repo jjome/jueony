@@ -6,11 +6,12 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::CheckRadioButton;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, IDCANCEL, IDOK, SetWindowLongPtrW,
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDOK, SetWindowLongPtrW,
     SetWindowTextW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
 };
 use windows::core::PCWSTR;
 
+use crate::phrases;
 use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field, off};
 
 const SET: u16 = IDOK.0 as u16;
@@ -27,19 +28,19 @@ static MEMO_CONTROLS: [Control; 20] = [
     c(SET, Kind::DefaultButton, [250, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [250, 45, 80, 28], "취소"),
     c(0, Kind::Section, [30, 28, 194, 16], "크기"),
-    off(0, Kind::Label, [39, 58, 30, 20], "너비"),
-    Control { enabled: false, ..field(MEMO_WIDTH, [97, 59, 86, 18], "mm") },
-    off(MEMO_WIDTH + SPIN, Kind::Spin, [209, 55, 15, 25], ""),
+    c(0, Kind::Label, [39, 58, 30, 20], "너비"),
+    field(MEMO_WIDTH, [97, 59, 86, 18], "mm"),
+    c(MEMO_WIDTH + SPIN, Kind::Spin, [209, 55, 15, 25], ""),
     c(0, Kind::Section, [30, 92, 194, 16], "테두리"),
-    off(0, Kind::Label, [39, 122, 30, 20], "색"),
-    off(MEMO_COMBO, Kind::Combo, [92, 118, 132, 23], ""),
-    off(0, Kind::Label, [39, 152, 30, 20], "종류"),
-    off(MEMO_COMBO + 1, Kind::Combo, [92, 148, 132, 23], ""),
-    off(0, Kind::Label, [39, 182, 30, 20], "굵기"),
-    off(MEMO_COMBO + 2, Kind::Combo, [92, 178, 132, 23], ""),
+    c(0, Kind::Label, [39, 122, 30, 20], "색"),
+    c(MEMO_COMBO, Kind::Combo, [92, 118, 132, 23], ""),
+    c(0, Kind::Label, [39, 152, 30, 20], "종류"),
+    c(MEMO_COMBO + 1, Kind::Combo, [92, 148, 132, 23], ""),
+    c(0, Kind::Label, [39, 182, 30, 20], "굵기"),
+    c(MEMO_COMBO + 2, Kind::Combo, [92, 178, 132, 23], ""),
     c(0, Kind::Section, [30, 216, 194, 16], "메모 색"),
-    off(0, Kind::Label, [39, 246, 42, 20], "배경 색"),
-    off(MEMO_COMBO + 3, Kind::Combo, [92, 242, 132, 23], ""),
+    c(0, Kind::Label, [39, 246, 42, 20], "배경 색"),
+    c(MEMO_COMBO + 3, Kind::Combo, [92, 242, 132, 23], ""),
     off(0, Kind::Label, [39, 276, 42, 20], "선택 색"),
     off(MEMO_COMBO + 4, Kind::Combo, [92, 272, 132, 23], ""),
     off(0, Kind::Label, [39, 306, 52, 20], "적용 범위"),
@@ -183,13 +184,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::place(window, owner, layout);
         match which {
             Which::Memo => {
+                let look = phrases::memo_look();
                 if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
-                    let wide: Vec<u16> = "55.0".encode_utf16().chain([0]).collect();
+                    let wide: Vec<u16> = format!("{:.1}", f64::from(look.width) / 10.0).encode_utf16().chain([0]).collect();
                     let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
                 }
-                for (index, entry) in ["검정", "실선", "0.12 mm", "연한 노랑", "노랑", "문서 전체"].iter().enumerate() {
-                    hd::fill_combo(window, MEMO_COMBO + index as u16, &[entry], 0);
-                }
+                hd::fill_combo(window, MEMO_COMBO, &phrases::MEMO_EDGES.map(|(name, _)| name), usize::from(look.edge));
+                hd::fill_combo(window, MEMO_COMBO + 1, &phrases::MEMO_LINES, usize::from(look.line));
+                hd::fill_combo(window, MEMO_COMBO + 2, &phrases::MEMO_WEIGHTS.map(|(name, _)| name), usize::from(look.weight));
+                hd::fill_combo(window, MEMO_COMBO + 3, &phrases::MEMO_FILLS.map(|(name, _)| name), usize::from(look.fill));
+                hd::fill_combo(window, MEMO_COMBO + 4, &["노랑"], 0);
+                hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체"], 0);
             }
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE)) };
@@ -219,8 +224,29 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         return 1;
     }
     if message == WM_COMMAND && matches!(word.0 as u16, SET | CANCEL) && (word.0 >> 16) as u16 == 0 {
+        let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const (&'static Layout, Which)).as_ref() };
+        if word.0 as u16 == SET && matches!(state, Some((_, Which::Memo))) {
+            phrases::save_memo_look(read_memo_look(window));
+        }
         let _ = unsafe { EndDialog(window, (word.0 as u16) as isize) };
         return 1;
     }
     0
+}
+
+/// The memo look the dialog shows; a width that is not a number keeps the one in use.
+fn read_memo_look(window: HWND) -> phrases::MemoLook {
+    let mut look = phrases::memo_look();
+    let pick = |offset: u16, fallback: u8| hd::combo_selection(window, MEMO_COMBO + offset).map_or(fallback, |index| index as u8);
+    (look.edge, look.line, look.weight, look.fill) = (pick(0, look.edge), pick(1, look.line), pick(2, look.weight), pick(3, look.fill));
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
+        let mut buffer = [0_u16; 16];
+        let length = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+        if let Ok(mm) = String::from_utf16_lossy(&buffer[..length]).trim().parse::<f64>() {
+            if mm.is_finite() {
+                look.width = ((mm * 10.0).round() as i64).clamp(100, 1000) as u16;
+            }
+        }
+    }
+    look
 }

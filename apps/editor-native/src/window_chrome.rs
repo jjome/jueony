@@ -891,7 +891,7 @@ impl WindowState {
             }
             LIST_MEMO_SHAPE => {
                 crate::look_dialogs::show_memo_shape(owner);
-                self.set_notice(owner, "메모 모양은 아직 바꿀 수 없어 지금 그리는 모양을 보여 줍니다.");
+                invalidate(owner);
             }
             LIST_SKIN => {
                 crate::look_dialogs::show_skin(owner);
@@ -1008,7 +1008,7 @@ impl WindowState {
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
             Item("변경 내용 추적(&C)", M::TrackChangesToggle), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY), Separator,
             Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
-            Item("새 메모(&M)", M::EditBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
+            Item("새 메모(&M)", M::InsertBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),

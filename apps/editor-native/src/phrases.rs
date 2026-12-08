@@ -143,6 +143,68 @@ pub(crate) fn save_preferences(values: &[(u16, bool)]) -> bool {
     named_file("preferences.txt").is_some_and(|path| std::fs::write(path, format_preferences(values)).is_ok())
 }
 
+/// 메모 모양: how memo boxes are drawn in the page margin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MemoLook {
+    /// 너비 in tenths of a millimetre; the box never grows past the margin it sits in.
+    pub(crate) width: u16,
+    pub(crate) edge: u8,
+    pub(crate) line: u8,
+    pub(crate) weight: u8,
+    pub(crate) fill: u8,
+}
+
+pub(crate) const MEMO_EDGES: [(&str, [u8; 3]); 5] =
+    [("주황", [240, 150, 30]), ("검정", [0, 0, 0]), ("빨강", [220, 40, 40]), ("파랑", [40, 90, 220]), ("초록", [40, 150, 70])];
+pub(crate) const MEMO_LINES: [&str; 2] = ["실선", "없음"];
+pub(crate) const MEMO_WEIGHTS: [(&str, f32); 3] = [("0.12 mm", 1.0), ("0.4 mm", 1.5), ("0.7 mm", 2.5)];
+pub(crate) const MEMO_FILLS: [(&str, [u8; 3]); 5] = [
+    ("연한 노랑", [255, 244, 196]), ("흰색", [255, 255, 255]), ("연한 파랑", [222, 235, 255]), ("연한 초록", [224, 245, 224]),
+    ("연한 분홍", [255, 228, 236]),
+];
+
+impl Default for MemoLook {
+    fn default() -> Self {
+        Self { width: 550, edge: 0, line: 0, weight: 0, fill: 0 }
+    }
+}
+
+impl MemoLook {
+    pub(crate) fn to_line(self) -> String {
+        format!("{} {} {} {} {}", self.width, self.edge, self.line, self.weight, self.fill)
+    }
+
+    /// Reads a saved line; anything outside the offered choices is not a look.
+    pub(crate) fn from_line(line: &str) -> Option<Self> {
+        let mut parts = line.split_whitespace().map(str::parse::<u16>);
+        let mut next = || parts.next()?.ok();
+        let look = Self { width: next()?, edge: next()? as u8, line: next()? as u8, weight: next()? as u8, fill: next()? as u8 };
+        let fits = (100..=1000).contains(&look.width) && usize::from(look.edge) < MEMO_EDGES.len()
+            && usize::from(look.line) < MEMO_LINES.len() && usize::from(look.weight) < MEMO_WEIGHTS.len()
+            && usize::from(look.fill) < MEMO_FILLS.len();
+        (fits && parts.next().is_none()).then_some(look)
+    }
+}
+
+thread_local! {
+    static MEMO_LOOK: std::cell::Cell<Option<MemoLook>> = const { std::cell::Cell::new(None) };
+}
+
+/// The memo look in use. Tests never read the user's file.
+pub(crate) fn memo_look() -> MemoLook {
+    MEMO_LOOK.get().unwrap_or_else(|| {
+        let saved = if cfg!(test) { None } else { named_file("memo_look.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
+        let look = saved.and_then(|line| MemoLook::from_line(&line)).unwrap_or_default();
+        MEMO_LOOK.set(Some(look));
+        look
+    })
+}
+
+pub(crate) fn save_memo_look(look: MemoLook) -> bool {
+    MEMO_LOOK.set(Some(look));
+    named_file("memo_look.txt").is_some_and(|path| std::fs::write(path, look.to_line()).is_ok())
+}
+
 /// 로마자 등록: Hangul words with the spelling the user saved for them.
 pub(crate) fn load_romans() -> Vec<Phrase> {
     named_file("romans.tsv").and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()
@@ -216,8 +278,8 @@ pub(crate) fn expansion<'a>(phrases: &'a [Phrase], before_caret: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::{
-        CONFIRM_QUIT, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
-        parse_preferences, preference, upsert,
+        CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
+        memo_look, parse_preferences, preference, upsert,
     };
 
     #[test]
@@ -241,6 +303,17 @@ mod tests {
         assert_eq!(expansion(&phrases, "ㄱㅅ"), Some(("고맙습니다.", "ㄱㅅ".len())));
         assert_eq!(expansion(&phrases, "새주소"), None);
         assert_eq!(expansion(&[Phrase { short: "a".into(), text: "b".into() }], "x"), None);
+    }
+
+    #[test]
+    fn a_memo_look_round_trips_and_refuses_choices_that_are_not_offered() {
+        let look = MemoLook { width: 320, edge: 3, line: 1, weight: 2, fill: 4 };
+        assert_eq!(MemoLook::from_line(&look.to_line()), Some(look));
+        assert_eq!(MemoLook::from_line(&MemoLook::default().to_line()), Some(MemoLook::default()));
+        for damaged in ["", "550 0 0 0", "550 0 0 0 0 0", "50 0 0 0 0", "550 9 0 0 0", "550 0 2 0 0", "550 0 0 3 0", "550 0 0 0 5", "x 0 0 0 0"] {
+            assert_eq!(MemoLook::from_line(damaged), None, "{damaged}");
+        }
+        assert_eq!(memo_look(), MemoLook::default());
     }
 
     #[test]

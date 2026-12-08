@@ -727,24 +727,31 @@ impl Surface {
                 if !self.memos.is_empty() {
                     // Hangul's memo: a yellow box in the right margin, joined to its anchor.
                     let right_margin = self.body_margins.map_or(85.0, |[_, _, right, _]| right);
-                    let box_left = paper.right - (right_margin - 6.0) * page.zoom;
+                    // 메모 모양: the chosen width, kept inside the margin the box sits in.
+                    let look = crate::phrases::memo_look();
+                    let [edge, fill] = [crate::phrases::MEMO_EDGES[usize::from(look.edge)].1, crate::phrases::MEMO_FILLS[usize::from(look.fill)].1];
+                    let weight = crate::phrases::MEMO_WEIGHTS[usize::from(look.weight)].1;
+                    let width = (f32::from(look.width) / 10.0 * 96.0 / 25.4).min(right_margin - 12.0).max(0.0);
                     let box_right = paper.right - 6.0 * page.zoom;
+                    let box_left = box_right - width * page.zoom;
                     let mut next_top = paper.top;
                     for ([x, y, height], text) in &self.memos {
                         let anchor_x = paper.left + x * page.zoom;
                         let anchor_y = paper.top + (y + height) * page.zoom;
                         let top = (paper.top + y * page.zoom).max(next_top);
                         let bounds = D2D_RECT_F { left: box_left, top, right: box_right, bottom: top + 44.0 * page.zoom };
-                        self.paper.SetColor(&rgb(240, 150, 30));
+                        self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
                         self.target.DrawLine(
                             windows_numerics::Vector2 { X: anchor_x, Y: anchor_y },
                             windows_numerics::Vector2 { X: box_left, Y: anchor_y },
                             &self.paper, 1.0, None::<&ID2D1StrokeStyle>,
                         );
-                        self.paper.SetColor(&rgb(255, 244, 196));
+                        self.paper.SetColor(&rgb(fill[0], fill[1], fill[2]));
                         self.target.FillRectangle(&bounds, &self.paper);
-                        self.paper.SetColor(&rgb(240, 150, 30));
-                        self.target.DrawRectangle(&bounds, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                        if look.line == 0 {
+                            self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
+                            self.target.DrawRectangle(&bounds, &self.paper, weight, None::<&ID2D1StrokeStyle>);
+                        }
                         self.paper.SetColor(&rgb(60, 60, 60));
                         let inner = D2D_RECT_F { left: bounds.left + 4.0, top: bounds.top + 2.0, right: bounds.right - 4.0, bottom: bounds.bottom - 2.0 };
                         let wide: Vec<u16> = text.encode_utf16().collect();

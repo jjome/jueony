@@ -88,6 +88,24 @@ pub(crate) fn save_corrections(corrections: &[Phrase]) -> bool {
     named_file("quick_correct.tsv").is_some_and(|path| std::fs::write(path, format(corrections)).is_ok())
 }
 
+/// 로마자 등록: Hangul words with the spelling the user saved for them.
+pub(crate) fn load_romans() -> Vec<Phrase> {
+    named_file("romans.tsv").and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()
+}
+
+pub(crate) fn save_romans(romans: &[Phrase]) -> bool {
+    named_file("romans.tsv").is_some_and(|path| std::fs::write(path, format(romans)).is_ok())
+}
+
+/// 외래어 표기: foreign words (lower case) with the Hangul spelling the user gave them.
+pub(crate) fn load_loanwords() -> Vec<Phrase> {
+    named_file("loanwords.tsv").and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()
+}
+
+pub(crate) fn save_loanwords(loanwords: &[Phrase]) -> bool {
+    named_file("loanwords.tsv").is_some_and(|path| std::fs::write(path, format(loanwords)).is_ok())
+}
+
 /// The correction for the word just typed before a space: (replacement, word length in bytes).
 pub(crate) fn correction<'a>(corrections: &'a [Phrase], before_space: &str) -> Option<(&'a str, usize)> {
     let word_start = before_space.char_indices().rev().find(|(_, ch)| ch.is_whitespace()).map_or(0, |(at, ch)| at + ch.len_utf8());

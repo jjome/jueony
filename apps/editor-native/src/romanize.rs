@@ -84,9 +84,69 @@ pub(crate) fn has_hangul(text: &str) -> bool {
     text.chars().any(|ch| decompose(ch).is_some())
 }
 
+/// 로마자로 바꾸기 with the user's 로마자 등록 list: a registered word takes its saved spelling,
+/// the rest follows the rules.
+pub(crate) fn romanize_registered(text: &str, registered: &[crate::phrases::Phrase]) -> String {
+    let mut words: Vec<&crate::phrases::Phrase> = registered.iter().filter(|entry| !entry.short.is_empty()).collect();
+    words.sort_by_key(|entry| std::cmp::Reverse(entry.short.len()));
+    let (mut out, mut plain, mut rest) = (String::new(), String::new(), text);
+    while let Some(ch) = rest.chars().next() {
+        match words.iter().find(|entry| rest.starts_with(entry.short.as_str())) {
+            Some(entry) => {
+                out.push_str(&romanize(&plain, true));
+                plain.clear();
+                out.push_str(&entry.text);
+                rest = &rest[entry.short.len()..];
+            }
+            None => {
+                plain.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+    }
+    out.push_str(&romanize(&plain, true));
+    out
+}
+
+/// 글자 겹치기 with a circle: the enclosed form Unicode has for a number up to 50, one Latin
+/// letter, a consonant ㄱ~ㅎ or a syllable 가~하.
+pub(crate) fn enclosed(text: &str) -> Option<char> {
+    if let Ok(number) = text.parse::<u32>() {
+        return match number {
+            0 => Some('\u{24EA}'),
+            1..=20 => char::from_u32(0x2460 + number - 1),
+            21..=35 => char::from_u32(0x3251 + number - 21),
+            36..=50 => char::from_u32(0x32B1 + number - 36),
+            _ => None,
+        };
+    }
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    const CONSONANTS: [char; 14] = ['ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+    const SYLLABLES: [char; 14] = ['가', '나', '다', '라', '마', '바', '사', '아', '자', '차', '카', '타', '파', '하'];
+    let at = |list: &[char; 14], base: u32| list.iter().position(|item| *item == ch).and_then(|index| char::from_u32(base + index as u32));
+    match ch {
+        'a'..='z' => char::from_u32(0x24D0 + (u32::from(ch) - u32::from('a'))),
+        'A'..='Z' => char::from_u32(0x24B6 + (u32::from(ch) - u32::from('A'))),
+        _ => at(&CONSONANTS, 0x3260).or_else(|| at(&SYLLABLES, 0x326E)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::romanize;
+
+    #[test]
+    fn registered_words_keep_their_spelling_and_circles_are_found() {
+        let registered = [crate::phrases::Phrase { short: "서울".to_owned(), text: "SEOUL".to_owned() }];
+        assert_eq!(super::romanize_registered("서울 하늘", &registered), format!("SEOUL {}", romanize("하늘", true)));
+        assert_eq!(super::romanize_registered("하늘", &[]), romanize("하늘", true));
+        assert_eq!([super::enclosed("1"), super::enclosed("21"), super::enclosed("50"), super::enclosed("51")], [Some('①'), Some('㉑'), Some('㊿'), None]);
+        assert_eq!([super::enclosed("a"), super::enclosed("B"), super::enclosed("ㄴ"), super::enclosed("다"), super::enclosed("ab")], [Some('ⓐ'), Some('Ⓑ'), Some('㉡'), Some('㉰'), None]);
+    }
 
     #[test]
     fn revised_romanization_with_common_sound_changes() {

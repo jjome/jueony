@@ -350,8 +350,9 @@ impl WindowState {
             MenuCommand::RefreshContents => self.refresh_body_contents(hwnd),
             MenuCommand::MarkContentsTitle => self.mark_body_contents(hwnd, false),
             MenuCommand::HideContents => self.mark_body_contents(hwnd, true),
-            MenuCommand::InputHelperOverlap | MenuCommand::InputHelperLoanword
-            | MenuCommand::InputHelperRomanRegister => self.set_notice(hwnd, "이 입력 도우미 기능은 아직 준비 중입니다."),
+            MenuCommand::InputHelperOverlap => self.overlap_body_characters(hwnd),
+            MenuCommand::InputHelperLoanword => self.convert_body_loanword(hwnd),
+            MenuCommand::InputHelperRomanRegister => self.register_body_romanization(hwnd),
             MenuCommand::ToggleHanjaReading => {
                 crate::hangul_chrome::toggle_view_flag("한자 발음 표시");
                 invalidate(hwnd);

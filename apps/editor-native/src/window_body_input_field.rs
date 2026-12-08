@@ -726,7 +726,7 @@ impl WindowState {
         let Some((range, text)) = self.preview.borrow().selected_body_range().filter(|(_, text)| crate::romanize::has_hangul(text)) else {
             return self.set_notice(hwnd, "로마자로 바꿀 한글을 먼저 선택하세요.");
         };
-        let romanized = crate::romanize::romanize(&text, true);
+        let romanized = crate::romanize::romanize_registered(&text, &crate::phrases::load_romans());
         let result = self.preview.borrow_mut().replace_body_range(range, &romanized);
         match result {
             Ok(()) => {
@@ -735,6 +735,87 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "선택한 글자는 로마자로 바꿀 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 입력 도우미 > 글자 겹치기, with a circle: the typed number or letter goes in as
+    /// its enclosed character.
+    pub(super) fn overlap_body_characters(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
+        self.file_prompt.set(true);
+        let typed = crate::story_dialog::edit_single_line(
+            hwnd, "글자 겹치기", "원과 겹쳐 쓸 글자 (0~50, 영문 한 글자, ㄱ~ㅎ, 가~하)", selection.trim(),
+        );
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Ok(Some(typed)) = typed else { return };
+        match crate::romanize::enclosed(typed.trim()) {
+            Some(ch) => self.put_body_text(hwnd, &ch.to_string()),
+            None => self.set_notice(hwnd, "이 글자는 원과 겹칠 수 없습니다. 0~50, 영문 한 글자, ㄱ~ㅎ, 가~하 가운데 하나를 넣으세요."),
+        }
+    }
+
+    /// Hangul's 입력 도우미 > 로마자 등록: saves the spelling 로마자로 바꾸기 uses for a word.
+    pub(super) fn register_body_romanization(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
+        let selection = selection.trim();
+        let start = if crate::romanize::has_hangul(selection) { format!("{selection}=") } else { String::new() };
+        self.file_prompt.set(true);
+        let typed = crate::story_dialog::edit_single_line(hwnd, "로마자 등록", "한글=로마자 (예: 서울=Seoul)", &start);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Ok(Some(typed)) = typed else { return };
+        let Some((word, roman)) = typed.split_once('=').map(|(word, roman)| (word.trim(), roman.trim()))
+            .filter(|(word, roman)| crate::romanize::has_hangul(word) && !roman.is_empty())
+        else {
+            return self.set_notice(hwnd, "한글=로마자 꼴로 넣으세요. 예: 서울=Seoul");
+        };
+        let mut romans = crate::phrases::load_romans();
+        crate::phrases::upsert(&mut romans, word, roman);
+        if crate::phrases::save_romans(&romans) {
+            self.set_notice(hwnd, &format!("{word} → {roman} 등록했습니다. 로마자로 바꾸기에 쓰입니다."));
+        } else {
+            self.set_notice(hwnd, "로마자 등록을 저장하지 못했습니다.");
+        }
+    }
+
+    /// Hangul's 입력 도우미 > 외래어 표기: the selected foreign word becomes the Hangul spelling
+    /// the user gives it, which is kept for the next time.
+    pub(super) fn convert_body_loanword(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((range, text)) = self.preview.borrow().selected_body_range().filter(|(_, text)| !text.trim().is_empty()) else {
+            return self.set_notice(hwnd, "한글 표기로 바꿀 외래어를 먼저 선택하세요.");
+        };
+        let key = text.trim().to_lowercase();
+        let mut loanwords = crate::phrases::load_loanwords();
+        let known = loanwords.iter().find(|entry| entry.short == key).map(|entry| entry.text.clone()).unwrap_or_default();
+        self.file_prompt.set(true);
+        let typed = crate::story_dialog::edit_single_line(hwnd, "외래어 표기", &format!("'{}'의 한글 표기", text.trim()), &known);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Ok(Some(typed)) = typed else { return };
+        let spelling = typed.trim();
+        if spelling.is_empty() {
+            return;
+        }
+        crate::phrases::upsert(&mut loanwords, &key, spelling);
+        let _ = crate::phrases::save_loanwords(&loanwords);
+        let result = self.preview.borrow_mut().replace_body_range(range, spelling);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("{} → {spelling}", text.trim()));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "선택한 글자는 바꿀 수 없습니다."),
         }
     }
 

@@ -877,6 +877,10 @@ impl WindowState {
             LIST_BOOKMARKS => self.open_body_bookmarks(owner),
             LIST_BULLETS => self.open_bullet_gallery(owner),
             LIST_TRACK_DISPLAY => self.open_track_display(owner),
+            LIST_OUTLINE_SHAPE => {
+                crate::outline_number_dialog::show(owner);
+                self.set_notice(owner, "개요 번호 모양은 문서에 든 것을 그대로 씁니다. 수준은 개요 적용/해제와 한 수준 증가·감소로 바꾸세요.");
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -941,7 +945,7 @@ impl WindowState {
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
             List("문단 번호 모양(&N)...", LIST_BULLETS), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
             Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
-            Item("개요 번호 모양(&T)...", M::ParagraphOutline), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
+            List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
             List("한 수준 증가(&A)", LIST_OUTLINE_DEEPER), List("한 수준 감소(&C)", LIST_OUTLINE_SHALLOWER), Separator,
             Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
@@ -1431,6 +1435,7 @@ const LIST_SORT: usize = 0xE110;
 const LIST_BOOKMARKS: usize = 0xE111;
 const LIST_BULLETS: usize = 0xE112;
 const LIST_TRACK_DISPLAY: usize = 0xE113;
+const LIST_OUTLINE_SHAPE: usize = 0xE114;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

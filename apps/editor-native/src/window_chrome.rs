@@ -773,10 +773,6 @@ impl WindowState {
                     let flags = if checked { MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else if greyed { MF_STRING | MF_GRAYED } else { MF_STRING };
                     let _ = unsafe { AppendMenuW(menu, flags, *id, PCWSTR(text.as_ptr())) };
                 }
-                Grey(label) => {
-                    let text = wide(label);
-                    let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(text.as_ptr())) };
-                }
                 GreySub(label) => {
                     if let Ok(submenu) = unsafe { CreatePopupMenu() } {
                         let text = wide(label);
@@ -938,6 +934,13 @@ impl WindowState {
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
             }
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
+            LIST_OLE => self.set_notice(owner, "이 문서에는 OLE 개체가 없습니다."),
+            LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
+            LIST_HANJA_DICTIONARY | LIST_THESAURUS => {
+                // Jueony ships no dictionary data of its own for these; the word dictionary answers.
+                self.set_notice(owner, if chosen == LIST_HANJA_DICTIONARY { "한자 사전 자료가 없어 사전을 엽니다." } else { "유의어/반의어 사전 자료가 없어 사전을 엽니다." });
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::WordDictionary as usize), windows::Win32::Foundation::LPARAM(0)) };
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -970,7 +973,7 @@ impl WindowState {
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::FindNext, M::PreviousCaretPosition, M::NextCaretPosition]),
             Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), List("정렬(&B)...", LIST_SORT), Separator,
-            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, Grey("OLE 연결(&L)..."), Grey("OLE 개체 속성(&E)..."), Separator,
+            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), List("OLE 개체 속성(&E)...", LIST_OLE), Separator,
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
@@ -1023,8 +1026,8 @@ impl WindowState {
         ];
         const SECURITY: &[FileEntry] = &[
             Item("문서 암호 설정(&W)...", M::ProtectOriginal), List("문서 암호 변경/해제(&R)...", LIST_PASSWORD_CHANGE), Separator,
-            Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), Grey("배포용 문서 편집(&I)..."),
-            Grey("배포용 문서 암호 변경/해제(&H)..."), Separator,
+            Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), List("배포용 문서 편집(&I)...", LIST_DISTRIBUTED),
+            List("배포용 문서 암호 변경/해제(&H)...", LIST_DISTRIBUTED), Separator,
             Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
             Item("문서 보안 설정(&S)...", M::ResolveInterruptedConversions),
         ];
@@ -1035,7 +1038,7 @@ impl WindowState {
             Item("새 메모(&M)", M::InsertBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
-            Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),
+            Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), List("한자 사전(&J)...", LIST_HANJA_DICTIONARY), List("유의어/반의어 사전(&T)...", LIST_THESAURUS),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
@@ -1503,6 +1506,10 @@ const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
 const LIST_MOBILE_SAVE: usize = 0xE11D;
 const LIST_COM_ADDINS: usize = 0xE11E;
+const LIST_OLE: usize = 0xE11F;
+const LIST_DISTRIBUTED: usize = 0xE120;
+const LIST_HANJA_DICTIONARY: usize = 0xE121;
+const LIST_THESAURUS: usize = 0xE122;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 
@@ -1518,7 +1525,6 @@ enum FileEntry {
     Item(&'static str, MenuCommand),
     /// A row that opens one of the ribbon's own lists (or flips a view flag) once the menu closes.
     List(&'static str, usize),
-    Grey(&'static str),
     GreySub(&'static str),
     Sub(&'static str, &'static [MenuCommand]),
     Separator,

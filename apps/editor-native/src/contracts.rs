@@ -1538,11 +1538,11 @@ pub(crate) trait DocumentEngine {
     }
 
     /// Whether a 구분선 is drawn between the section's columns.
-    fn section_column_separator(&self, _document: &Self::Document, _section: usize) -> Result<bool, DocumentError> {
+    fn section_column_separator(&self, _document: &Self::Document, _section: usize) -> Result<Option<(u8, u8, u32)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn set_section_column_separator(&self, _document: &mut Self::Document, _section: usize, _on: bool) -> Result<bool, DocumentError> {
+    fn set_section_column_separator(&self, _document: &mut Self::Document, _section: usize, _line: Option<(u8, u8, u32)>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

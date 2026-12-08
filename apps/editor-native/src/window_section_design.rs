@@ -92,7 +92,7 @@ impl WindowState {
         } else {
             // 구분선 goes between two or more columns; with one column it comes off.
             if let (Some(before), Some(wanted)) = (divider, wanted) {
-                let wanted = wanted && count >= 2;
+                let wanted = wanted.filter(|_| count >= 2);
                 if wanted != before && self.preview.borrow_mut().set_section_column_separator(wanted).is_err() {
                     self.set_notice(hwnd, "이 구역에는 구분선을 바꿀 수 없습니다.");
                 }

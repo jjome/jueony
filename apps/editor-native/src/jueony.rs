@@ -3403,15 +3403,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Whether a 구분선 is drawn between one section's columns.
-    pub fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<bool, DocumentError> {
+    pub fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, u8, u32)>, DocumentError> {
         self.host.section_column_separator(version, section)
     }
 
     /// Draws or removes the 구분선 between one section's columns, as one undoable edit.
     pub fn set_section_column_separator(
-        &mut self, version: DocumentVersion, section: usize, on: bool,
+        &mut self, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.set_section_column_separator(version, section, on)
+        self.host.set_section_column_separator(version, section, line)
     }
 
     /// Reads one section's equal-width column count and gap in HWPUNIT.

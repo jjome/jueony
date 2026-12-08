@@ -64,11 +64,11 @@ static CONTROLS: [Control; 53] = [
     c(COUNT + SPIN, Kind::Spin, [160, 164, 15, 25], ""),
     c(0, Kind::Section, [32, 198, 201, 16], "구분선"),
     off(DIVIDER, Kind::Check, [42, 219, 120, 20], "구분선 넣기(&F)"),
-    off(0, Kind::Label, [62, 243, 24, 20], "종류"),
+    c(0, Kind::Label, [62, 243, 24, 20], "종류"),
     off(3342, Kind::Combo, [90, 241, 127, 23], ""),
-    off(0, Kind::Label, [62, 273, 24, 20], "굵기"),
+    c(0, Kind::Label, [62, 273, 24, 20], "굵기"),
     off(3343, Kind::Combo, [90, 271, 127, 23], ""),
-    off(0, Kind::Label, [62, 303, 24, 20], "색"),
+    c(0, Kind::Label, [62, 303, 24, 20], "색"),
     off(3344, Kind::Combo, [90, 301, 127, 23], ""),
     c(0, Kind::Label, [252, 200, 60, 20], "미리 보기"),
     c(PREVIEW, Kind::OwnerStatic, [252, 228, 246, 132], ""),
@@ -98,20 +98,52 @@ static CONTROLS: [Control; 53] = [
 ];
 
 thread_local! {
-    /// Whether 구분선 넣기 can be chosen and how it starts; `None` keeps it greyed.
-    static DIVIDER_OFFER: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Whether 구분선 넣기 can be chosen and the line it starts with; `None` keeps it greyed.
+    static DIVIDER_OFFER: Cell<Option<Option<(u8, u8, u32)>>> = const { Cell::new(None) };
     /// 구분선 넣기 as 설정 left it.
-    static DIVIDER_CHOICE: Cell<Option<bool>> = const { Cell::new(None) };
+    static DIVIDER_CHOICE: Cell<Option<Option<(u8, u8, u32)>>> = const { Cell::new(None) };
 }
 
-/// Lets the next dialog offer 구분선 넣기, ticked as `current` says.
-pub(crate) fn offer_divider(current: Option<bool>) {
+/// The line kinds 종류 lists, in the engine's order from 1.
+const LINE_KINDS: [&str; 5] = ["실선", "파선", "점선", "일점쇄선", "이점쇄선"];
+/// The widths 굵기 lists, in the engine's order from 0.
+const LINE_WIDTHS: [&str; 16] = [
+    "0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm", "0.3 mm", "0.4 mm", "0.5 mm", "0.6 mm", "0.7 mm", "1.0 mm", "1.5 mm",
+    "2.0 mm", "3.0 mm", "4.0 mm", "5.0 mm",
+];
+/// The colours 색 lists, as 0x00BBGGRR.
+const LINE_COLOURS: [(&str, u32); 6] =
+    [("검정", 0), ("회색", 0x0080_8080), ("빨강", 0x0000_00FF), ("파랑", 0x00FF_0000), ("초록", 0x0000_8000), ("주황", 0x0000_80FF)];
+
+/// The line the 구분선 rows show now, when 구분선 넣기 is ticked.
+fn chosen_line(window: HWND) -> Option<(u8, u8, u32)> {
+    if unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(DIVIDER)) } != 1 {
+        return None;
+    }
+    let kind = hd::combo_selection(window, 3342).unwrap_or(0) as u8 + 1;
+    let width = hd::combo_selection(window, 3343).unwrap_or(1) as u8;
+    let colour = hd::combo_selection(window, 3344).and_then(|index| LINE_COLOURS.get(index)).map_or(0, |(_, colour)| *colour);
+    Some((kind, width, colour))
+}
+
+/// The 구분선 rows can be chosen while 구분선 넣기 is ticked.
+fn enable_line_rows(window: HWND) {
+    let on = unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(DIVIDER)) } == 1;
+    for id in [3342_u16, 3343, 3344] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, on) };
+        }
+    }
+}
+
+/// Lets the next dialog offer 구분선 넣기, showing the line `current` holds.
+pub(crate) fn offer_divider(current: Option<Option<(u8, u8, u32)>>) {
     DIVIDER_OFFER.set(current);
     DIVIDER_CHOICE.set(None);
 }
 
 /// 구분선 넣기 as the last dialog's 설정 left it; `None` when it was not offered or cancelled.
-pub(crate) fn take_divider() -> Option<bool> {
+pub(crate) fn take_divider() -> Option<Option<(u8, u8, u32)>> {
     DIVIDER_CHOICE.take()
 }
 
@@ -260,7 +292,7 @@ fn accept(window: HWND, state: &State) {
     let Some(gap) = gap else { return focus(window, GAP) };
     state.result.set(Some((count, gap)));
     if DIVIDER_OFFER.get().is_some() {
-        DIVIDER_CHOICE.set(Some(unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(DIVIDER)) } == 1));
+        DIVIDER_CHOICE.set(Some(chosen_line(window)));
     }
     let _ = unsafe { EndDialog(window, SET as isize) };
 }
@@ -284,15 +316,19 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         set_text(window, COUNT, &count.max(1).to_string());
         set_text(window, GAP, &gap_text(gap));
         hd::fill_settings_row(window);
-        if let Some(on) = DIVIDER_OFFER.get() {
+        let line = DIVIDER_OFFER.get().flatten();
+        if let Some(on) = DIVIDER_OFFER.get().map(|line| line.is_some()) {
             if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(DIVIDER)) } {
                 let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(check, true) };
             }
             let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(DIVIDER), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(on))) };
         }
-        hd::fill_combo(window, 3342, &["실선"], 0);
-        hd::fill_combo(window, 3343, &["0.12 mm"], 0);
-        hd::fill_combo(window, 3344, &["검정"], 0);
+        let (kind, width, colour) = line.unwrap_or((1, 1, 0));
+        hd::fill_combo(window, 3342, &LINE_KINDS, usize::from(kind.clamp(1, 5) - 1));
+        hd::fill_combo(window, 3343, &LINE_WIDTHS, usize::from(width.min(15)));
+        let names: Vec<&str> = LINE_COLOURS.iter().map(|(name, _)| *name).collect();
+        hd::fill_combo(window, 3344, &names, LINE_COLOURS.iter().position(|(_, have)| *have == colour).unwrap_or(0));
+        enable_line_rows(window);
         hd::fill_combo(window, 3345, &["현재 구역"], 0);
         refresh(window);
         return 1;
@@ -320,6 +356,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (SET, 0) => {
                 accept(window, state);
                 1
+            }
+            (DIVIDER, 0) => {
+                enable_line_rows(window);
+                0
             }
             (id, 0) if (SHAPE..SHAPE + 3).contains(&id) => {
                 set_text(window, COUNT, &(id - SHAPE + 1).to_string());

@@ -75,33 +75,37 @@ impl EngineDocument {
 }
 
 impl EngineDocument {
-    /// Whether the section's columns have a 구분선 between them.
-    pub(crate) fn section_column_separator(&self, index: usize) -> Result<bool, PageSetupError> {
+    /// The 구분선 between the section's columns: its line kind, width step and colour.
+    pub(crate) fn section_column_separator(&self, index: usize) -> Result<Option<(u8, u8, u32)>, PageSetupError> {
         let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let definition = column_owner(section)?.1;
         read_columns(definition)?;
-        Ok(definition.separator_type != 0)
+        Ok((definition.separator_type != 0).then_some((definition.separator_type, definition.separator_width, definition.separator_color)))
     }
 
-    /// Puts a thin solid 구분선 between the section's columns, or takes it away. A section
+    /// Puts a 구분선 of one line kind (1-5), width step (0-15) and colour between the section's
+    /// columns, or takes it away. A section
     /// with one column takes none.
-    pub(crate) fn set_section_column_separator(&mut self, index: usize, on: bool) -> Result<bool, PageSetupError> {
+    pub(crate) fn set_section_column_separator(&mut self, index: usize, line: Option<(u8, u8, u32)>) -> Result<bool, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;
         let document = self.core.document();
         let section = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let (owner, current) = column_owner(section)?;
         let (count, gap) = read_columns(current)?;
-        if (current.separator_type != 0) == on {
+        if line.is_some_and(|(kind, width, colour)| !(1..=5).contains(&kind) || width > 15 || colour > 0x00FF_FFFF) {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        let (kind, width, colour) = line.unwrap_or((0, 0, 0));
+        if (current.separator_type, current.separator_width, current.separator_color) == (kind, width, colour) {
             return Ok(false);
         }
-        if on && count < 2 {
+        if line.is_some() && count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
         if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
-        let (kind, width) = if on { (1, 1) } else { (0, 0) };
         let mut expected = copy_section_model(section);
         if !raw_section_can_rebuild(section, &expected) {
             return Err(unsupported);
@@ -111,7 +115,7 @@ impl EngineDocument {
         };
         columns.separator_type = kind;
         columns.separator_width = width;
-        columns.separator_color = 0;
+        columns.separator_color = colour;
         columns.raw_attr = 0;
         columns.widths.clear();
         columns.gaps.clear();
@@ -126,7 +130,7 @@ impl EngineDocument {
             };
             columns.separator_type = kind;
             columns.separator_width = width;
-            columns.separator_color = 0;
+            columns.separator_color = colour;
             // The same call a count change makes, so the pages are laid out again with the line.
             core.set_column_def_native(index, u16::from(count), 0, true, spacing).map_err(|_| failed)?;
             let document = core.document();
@@ -210,16 +214,21 @@ mod tests {
             neighbor.index = after.index;
             assert_eq!(*after, neighbor);
             // 구분선: needs two columns, survives a save, and comes off again.
-            assert_eq!(reopened.section_column_separator(0), Ok(false));
-            assert_eq!(reopened.set_section_column_separator(0, true), Ok(true), "{format:?}");
-            assert_eq!(reopened.set_section_column_separator(0, true), Ok(false));
+            assert_eq!(reopened.section_column_separator(0), Ok(None));
+            assert_eq!(reopened.set_section_column_separator(0, Some((1, 1, 0))), Ok(true), "{format:?}");
+            assert_eq!(reopened.set_section_column_separator(0, Some((1, 1, 0))), Ok(false));
             let mut lined = open_document(&reopened.encode(format).unwrap()).unwrap();
-            assert_eq!(lined.section_column_separator(0), Ok(true), "{format:?}");
+            assert_eq!(lined.section_column_separator(0), Ok(Some((1, 1, 0))), "{format:?}");
             assert_eq!(lined.section_columns(0), Ok((2, PageLength(1200))));
-            assert_eq!(lined.set_section_column_separator(0, false), Ok(true));
-            assert_eq!(lined.section_column_separator(1), Ok(false));
-            assert_eq!(lined.set_section_column_separator(1, true), Err(PageSetupError::InvalidGeometry));
-            assert_eq!(reopened.set_section_column_separator(0, false), Ok(true));
+            // A dashed, thick, red line is kept as chosen; a line kind the engine does not draw is refused.
+            assert_eq!(lined.set_section_column_separator(0, Some((2, 10, 0xFF))), Ok(true), "{format:?}");
+            let dashed = open_document(&lined.encode(format).unwrap()).unwrap();
+            assert_eq!(dashed.section_column_separator(0), Ok(Some((2, 10, 0xFF))), "{format:?}");
+            assert_eq!(lined.set_section_column_separator(0, Some((6, 1, 0))), Err(PageSetupError::InvalidGeometry));
+            assert_eq!(lined.set_section_column_separator(0, None), Ok(true));
+            assert_eq!(lined.section_column_separator(1), Ok(None));
+            assert_eq!(lined.set_section_column_separator(1, Some((1, 1, 0))), Err(PageSetupError::InvalidGeometry));
+            assert_eq!(reopened.set_section_column_separator(0, None), Ok(true));
             assert_eq!(reopened.set_section_columns(0, 1, PageLength(0)), Ok(true));
             let reopened = open_document(&reopened.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_columns(0), Ok((1, PageLength(0))));

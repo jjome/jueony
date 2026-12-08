@@ -4461,7 +4461,7 @@ impl Document {
     }
 
     /// Whether a 구분선 is drawn between the section's columns.
-    pub fn section_column_separator(&self, section: usize) -> Result<bool, PageSetupError> {
+    pub fn section_column_separator(&self, section: usize) -> Result<Option<(u8, u8, u32)>, PageSetupError> {
         self.inner.section_column_separator(section)
     }
 
@@ -4476,8 +4476,8 @@ impl Document {
     }
 
     /// Draws a thin solid 구분선 between the section's columns, or removes it.
-    pub fn set_section_column_separator(&mut self, section: usize, on: bool) -> Result<bool, PageSetupError> {
-        self.inner.set_section_column_separator(section, on)
+    pub fn set_section_column_separator(&mut self, section: usize, line: Option<(u8, u8, u32)>) -> Result<bool, PageSetupError> {
+        self.inner.set_section_column_separator(section, line)
     }
 
     /// Sets equal-width, left-to-right columns in an eligible body section.

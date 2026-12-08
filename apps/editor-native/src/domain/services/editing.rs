@@ -2993,18 +2993,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
-    pub(crate) fn section_column_separator(&self, document: &EngineDocument<E>, section: usize) -> Result<bool, DocumentError> {
+    pub(crate) fn section_column_separator(&self, document: &EngineDocument<E>, section: usize) -> Result<Option<(u8, u8, u32)>, DocumentError> {
         self.engine.section_column_separator(&document.document, section)
     }
 
     pub(crate) fn set_section_column_separator(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, on: bool,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
         self.record_optional_change(document, |engine, document| {
-            let changed = engine.set_section_column_separator(document, section, on)?;
+            let changed = engine.set_section_column_separator(document, section, line)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }

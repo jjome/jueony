@@ -1,6 +1,6 @@
 //! Hangul 2024's 개요 번호 모양 dialog: the grid of numbering schemes, 시작 번호 방식 and
-//! 적용 범위. Jueony keeps the document's own scheme, so only that cell can be chosen; the
-//! others are shown as Hangul lists them, greyed.
+//! 적용 범위. Choosing a cell gives the document that scheme's level marks; the deeper levels
+//! Hangul does not show in its grid are Jueony's own.
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -37,18 +37,21 @@ const SCHEMES: [[&str; 5]; 12] = [
     ["없음", "없음", "없음", "없음", "..."],
 ];
 
-/// The schemes the engine can number: format strings (`^1` is level 1's number) with the
-/// number format code of each of the seven levels. The others stay greyed.
+/// Every scheme for the engine: format strings (`^1` is level 1's number) with the
+/// number format code of each of the seven levels. A level with no mark is empty.
 const ENGINE_LEVELS: [Option<[(&str, u8); 7]>; 12] = [
     Some([("^1.", 0), ("^2.", 8), ("^3)", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1)]),
-    None,
+    Some([("^1.", 0), ("^2.", 8), ("^3)", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("(^7)", 1)]),
     Some([("^1", 2), ("^2", 4), ("^3", 0), ("^4", 5), ("(^5)", 0), ("(^6)", 5), ("^7", 1)]),
-    None,
+    Some([("^1.", 0), ("^2.", 8), ("▶", 0), ("(^4)", 0), ("(^5)", 8), ("^6", 1), ("-", 0)]),
     Some([("^1.", 2), ("^2.", 4), ("^3.", 0), ("^4)", 5), ("(^5)", 0), ("(^6)", 5), ("^7", 1)]),
     Some([("^1.", 0), ("^1.^2.", 0), ("^1.^2.^3.", 0), ("^1.^2.^3.^4.", 0), ("^1.^2.^3.^4.^5.", 0), ("^1.^2.^3.^4.^5.^6.", 0), ("^1.^2.^3.^4.^5.^6.^7.", 0)]),
     Some([("^1.", 0), ("^1.^2", 0), ("^1.^2.^3", 0), ("^1.^2.^3.^4", 0), ("^1.^2.^3.^4.^5", 0), ("^1.^2.^3.^4.^5.^6", 0), ("^1.^2.^3.^4.^5.^6.^7", 0)]),
     Some([("^1.", 0), ("^2.", 8), ("^3.", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1)]),
-    None, None, None, None,
+    Some([("제^1장", 0), ("제^2절", 0), ("제^3항", 0), ("-", 0), ("^5.", 0), ("^6.", 8), ("^7)", 0)]),
+    Some([("●", 0), ("■", 0), ("▶", 0), ("◆", 0), ("○", 0), ("□", 0), ("▷", 0)]),
+    Some([("^1.", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)]),
+    Some([("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)]),
 ];
 
 /// The marks of scheme `index` for the engine, when it can number them.

@@ -3100,15 +3100,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_outline_scheme(document, version, levels)
     }
 
-    pub(crate) fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<bool, DocumentError> {
+    pub(crate) fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, u8, u32)>, DocumentError> {
         self.editing.section_column_separator(self.current_document(version)?, section)
     }
 
     pub(crate) fn set_section_column_separator(
-        &mut self, version: DocumentVersion, section: usize, on: bool,
+        &mut self, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.set_section_column_separator(document, version, section, on)
+        self.editing.set_section_column_separator(document, version, section, line)
     }
 
     pub(crate) fn set_section_columns(

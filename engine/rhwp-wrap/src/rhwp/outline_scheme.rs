@@ -33,7 +33,7 @@ impl EngineDocument {
     pub(crate) fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         if levels.iter().any(|(format, code)| {
-            format.is_empty() || format.chars().count() > 500 || format.chars().any(char::is_control)
+            format.chars().count() > 500 || format.chars().any(char::is_control)
                 || !LAID_OUT_FORMATS.contains(code)
         }) {
             return Err(EditDocumentError::InvalidRange);
@@ -111,11 +111,29 @@ mod tests {
     }
 
     #[test]
+    fn fixed_and_empty_marks_survive_saving() {
+        let bullets: [(&str, u8); 7] = [("●", 0), ("■", 0), ("▶", 0), ("◆", 0), ("○", 0), ("□", 0), ("▷", 0)];
+        let none: [(&str, u8); 7] = [("", 0); 7];
+        let chapters: [(&str, u8); 7] = [("제^1장", 0), ("제^2절", 0), ("제^3항", 0), ("-", 0), ("^5.", 0), ("^6.", 8), ("^7)", 0)];
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for levels in [bullets, chapters, none] {
+                let seed = new_document(NewDocument::default()).unwrap();
+                let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+                assert_eq!(document.set_outline_scheme(&levels), Ok(true), "{format:?} {levels:?}");
+                let kept = open_document(&document.encode(format).unwrap()).unwrap().outline_scheme().unwrap();
+                for (level, (text, code)) in levels.iter().enumerate() {
+                    assert_eq!((kept[level].0.as_str(), kept[level].1), (*text, *code), "{format:?} level {level}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn marks_the_engine_cannot_number_are_refused() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let before = document.outline_scheme().unwrap();
         let mut empty = ROMAN;
-        empty[2].0 = "";
+        empty[2].0 = "^3\u{7}";
         let mut unknown = ROMAN;
         unknown[0].1 = 7;
         for levels in [empty, unknown] {

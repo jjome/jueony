@@ -887,6 +887,14 @@ impl WindowState {
                     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
                 }
             }
+            LIST_MEMO_SHAPE => {
+                crate::look_dialogs::show_memo_shape(owner);
+                self.set_notice(owner, "메모 모양은 아직 바꿀 수 없어 지금 그리는 모양을 보여 줍니다.");
+            }
+            LIST_SKIN => {
+                crate::look_dialogs::show_skin(owner);
+                self.set_notice(owner, "스킨은 밝은 모양 하나만 있습니다.");
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -981,7 +989,7 @@ impl WindowState {
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
             Item("변경 내용 추적(&C)", M::TrackChangesToggle), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY), Separator,
             Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
-            Item("새 메모(&M)", M::EditBodyMemo), Grey("메모 모양(&F)..."), Flag("모든 메모 표시(&U)", "메모"),
+            Item("새 메모(&M)", M::EditBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),
@@ -995,7 +1003,7 @@ impl WindowState {
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
             Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
             Grey("COM 추가 기능 설정(&A)..."), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
-            List("환경 설정(&U)...", LIST_PREFERENCES), Grey("스킨 설정(&I)..."), Separator,
+            List("환경 설정(&U)...", LIST_PREFERENCES), List("스킨 설정(&I)...", LIST_SKIN), Separator,
             Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
         ];
         let entries = match index {
@@ -1443,6 +1451,8 @@ const LIST_BULLETS: usize = 0xE112;
 const LIST_TRACK_DISPLAY: usize = 0xE113;
 const LIST_OUTLINE_SHAPE: usize = 0xE114;
 const LIST_PREFERENCES: usize = 0xE115;
+const LIST_MEMO_SHAPE: usize = 0xE116;
+const LIST_SKIN: usize = 0xE117;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

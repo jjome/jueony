@@ -95,6 +95,7 @@ fn run(
         new_document: Cell::new(false),
         applied: Cell::new(None),
         failure: RefCell::new(None),
+        tab: Cell::new(0),
     };
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PageSetupDialogError::Windows)?;
     let template = native_template(title);
@@ -156,6 +157,8 @@ struct DialogState {
     new_document: Cell<bool>,
     applied: Cell<Option<SectionPageSetup>>,
     failure: RefCell<Option<Error>>,
+    /// The shown tab: 0 기본, 1 줄 격자.
+    tab: Cell<usize>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -171,6 +174,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if let Some(result) = hd::handle(window, message, word, parameter) {
         return result;
+    }
+    if message == 0x0201 {
+        // WM_LBUTTONDOWN on the tab strip switches pages.
+        let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
+        let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const DialogState).as_ref() };
+        if let (Some(tab), Some(state)) = (hd::tab_at(window, x, y), state) {
+            if tab != state.tab.get() {
+                state.tab.set(tab);
+                show_tab(window, tab);
+            }
+        }
+        return 1;
     }
     if message == WM_COMMAND && hangul_command(window, word) {
         return 1;
@@ -386,6 +401,31 @@ const BIND_TWO: u16 = 578;
 const BIND_TOP: u16 = 579;
 const SCOPE: u16 = 580;
 const NEW_DOCUMENT: u16 = 581;
+/// The 줄 격자 tab's controls use 590–609.
+const GRID: u16 = 590;
+const GRID_LINES_OFF: u16 = 600;
+const GRID_CHARS_OFF: u16 = 603;
+const GRID_LAST: u16 = 609;
+
+/// Shows the controls of tab `tab`: 0 기본, 1 줄 격자. 적용 범위 and the buttons stay on both.
+fn show_tab(window: HWND, tab: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, SW_HIDE, SW_SHOW, ShowWindow};
+    let mut child = unsafe { GetWindow(window, GW_CHILD) };
+    while let Ok(control) = child {
+        let id = unsafe { GetDlgCtrlID(control) } as u16;
+        let mut buffer = [0_u16; 16];
+        let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
+        let text = String::from_utf16_lossy(&buffer[..length]);
+        let shared = matches!(id, APPLY | CANCEL | SCOPE | NEW_DOCUMENT | PORTRAIT | LANDSCAPE | 0x73F0 | 0x73F1)
+            || text == "대화 상자 설정" || text == "적용 범위";
+        if !shared {
+            let page = usize::from((GRID..=GRID_LAST).contains(&id));
+            let _ = unsafe { ShowWindow(control, if page == tab { SW_SHOW } else { SW_HIDE }) };
+        }
+        child = unsafe { GetWindow(control, GW_HWNDNEXT) };
+    }
+    hd::set_active_tab(window, tab);
+}
 
 /// Paper kinds offered by Hangul's 종류 list, with their short and long edges in millimetres.
 const PAPER_KINDS: [(&str, f64, f64); 7] = [
@@ -410,12 +450,12 @@ static LAYOUT: Layout = Layout {
     decor: &[
         Decor::Tabs { x: 26, y: 11, labels: &["기본", "줄 격자"] },
         Decor::Frame([16, 40, 541, 556]),
-        Decor::PagePreview([211, 319, 150, 150]),
         Decor::Rule([32, 547, 508]),
+        Decor::PagePreview([211, 319, 150, 150]),
     ],
 };
 
-static CONTROLS: [Control; 56] = {
+static CONTROLS: [Control; 67] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(605, 562);
     [
         c(APPLY, Kind::DefaultButton, [568, 11, 92, 28], "설정(&D)"),
@@ -471,6 +511,17 @@ static CONTROLS: [Control; 56] = {
         c(0, Kind::Label, [32, 557, 52, 23], "적용 범위"),
         c(SCOPE, Kind::Combo, [86, 557, 150, 23], ""),
         c(NEW_DOCUMENT, Kind::Check, [257, 557, 220, 23], "현재 설정 값을 새 문서에 적용"),
+        c(GRID, Kind::Section, [32, 57, 508, 16], "줄 격자"),
+        c(GRID_LINES_OFF, Kind::Radio, [44, 80, 180, 20], "줄 격자 사용 안 함"),
+        off(601, Kind::Radio, [44, 104, 180, 20], "줄 격자 사용"),
+        c(GRID + 1, Kind::Label, [66, 130, 40, 23], "줄 수"),
+        Control { enabled: false, ..field(602, [110, 133, 44, 18], "줄") },
+        c(GRID + 2, Kind::Section, [32, 172, 508, 16], "글자 격자"),
+        c(GRID_CHARS_OFF, Kind::Radio, [44, 195, 180, 20], "글자 격자 사용 안 함"),
+        off(604, Kind::Radio, [44, 219, 180, 20], "글자 격자 사용"),
+        c(GRID + 3, Kind::Label, [66, 245, 40, 23], "글자 수"),
+        Control { enabled: false, ..field(605, [110, 248, 44, 18], "자") },
+        c(GRID + 4, Kind::Label, [44, 290, 480, 23], "줄 격자와 글자 격자는 아직 Jueony에서 바꿀 수 없습니다."),
         settings_label,
         settings_combo,
         settings_button,
@@ -486,6 +537,10 @@ fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
     let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
     hd::fill_settings_row(window);
+    hd::set_first_page_decor(window, 3);
+    let _ = unsafe { CheckRadioButton(window, i32::from(GRID_LINES_OFF), i32::from(GRID_LINES_OFF + 1), i32::from(GRID_LINES_OFF)) };
+    let _ = unsafe { CheckRadioButton(window, i32::from(GRID_CHARS_OFF), i32::from(GRID_CHARS_OFF + 1), i32::from(GRID_CHARS_OFF)) };
+    show_tab(window, 0);
     hd::fill_combo(window, SCOPE, &["문서 전체"], 0);
     let mut kinds: Vec<&str> = PAPER_KINDS.iter().map(|(name, _, _)| *name).collect();
     kinds.push(CUSTOM_KIND);

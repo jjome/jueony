@@ -30,8 +30,8 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 
 /// Controls shown on each tab, by ID range.
 const WEB_TAB: std::ops::RangeInclusive<u16> = 1802..=1810;
-const DOCUMENT_TAB: std::ops::RangeInclusive<u16> = 1820..=1822;
-const MAIL_TAB: std::ops::RangeInclusive<u16> = 1830..=1833;
+const DOCUMENT_TAB: std::ops::RangeInclusive<u16> = 1820..=1829;
+const MAIL_TAB: std::ops::RangeInclusive<u16> = 1830..=1839;
 
 // Positions follow Hangul 2024's 하이퍼링크 (446 x 573 with its title bar), read from its
 // accessibility tree.
@@ -45,7 +45,7 @@ static LAYOUT: Layout = Layout {
     ],
 };
 
-static CONTROLS: [Control; 24] = [
+static CONTROLS: [Control; 33] = [
     c(INSERT, Kind::DefaultButton, [353, 11, 80, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [353, 45, 80, 28], "취소"),
     c(0, Kind::Label, [16, 19, 74, 21], "표시할 문자열"),
@@ -62,13 +62,22 @@ static CONTROLS: [Control; 24] = [
     off(1808, Kind::Field, [54, 315, 237, 21], ""),
     off(1809, Kind::Check, [54, 343, 160, 20], "문서를 지금 편집"),
     off(1810, Kind::Button, [54, 369, 120, 22], "절대 경로↔상대 경로"),
-    c(1820, Kind::Label, [33, 154, 200, 20], "책갈피"),
-    off(1821, Kind::List, [33, 178, 290, 250], ""),
-    c(1822, Kind::Label, [33, 436, 300, 20], "이 문서의 책갈피로 연결합니다."),
-    c(1830, Kind::Label, [33, 154, 120, 20], "전자 우편 주소"),
-    c(1831, Kind::Field, [33, 176, 290, 21], ""),
-    c(1832, Kind::Label, [33, 210, 120, 20], "제목"),
-    c(1833, Kind::Field, [33, 232, 290, 21], ""),
+    c(1820, Kind::Label, [33, 157, 60, 20], "파일 이름"),
+    off(1823, Kind::Combo, [33, 186, 261, 23], ""),
+    off(1824, Kind::Button, [300, 186, 24, 23], "..."),
+    off(1821, Kind::List, [31, 214, 295, 218], ""),
+    off(1825, Kind::Button, [33, 436, 124, 24], "절대 경로↔상대 경로"),
+    c(1826, Kind::Section, [35, 466, 290, 16], "연결 문서 열기"),
+    off(1827, Kind::Radio, [45, 487, 90, 20], "현재 탭으로"),
+    off(1828, Kind::Radio, [136, 487, 78, 20], "새 탭으로"),
+    off(1829, Kind::Radio, [216, 487, 78, 20], "새 창으로"),
+    c(1830, Kind::Label, [33, 157, 120, 20], "전자 우편 주소"),
+    c(1831, Kind::Field, [38, 189, 281, 18], ""),
+    c(1832, Kind::Label, [33, 217, 120, 20], "제목"),
+    c(1833, Kind::Field, [38, 249, 281, 18], ""),
+    c(1834, Kind::Label, [33, 277, 200, 20], "최근 사용한 전자 우편 주소"),
+    off(1835, Kind::List, [31, 304, 295, 177], ""),
+    off(1836, Kind::Button, [33, 485, 24, 24], "×"),
     c(STATUS, Kind::Status, [16, 520, 420, 18], ""),
 ];
 
@@ -184,6 +193,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some(state) = state(window) {
             set_text(window, DISPLAY, &state.display);
         }
+        hd::fill_combo(window, 1823, &["[현재 문서]"], 0);
         show_tab(window, 0);
         enable_insert(window);
         // Start where the address goes when the text is already chosen, as Hangul does.

@@ -87,7 +87,7 @@ impl Drop for DialogStorage {
     }
 }
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
 use windows::Win32::UI::Controls::{chx2, psh1, psh2, rad1, rad2};
 
 const OK: u16 = 1;
@@ -104,6 +104,8 @@ const OPTION_HANJA: u16 = 1916;
 const OPTION_PARTICLES: u16 = 1917;
 const WHOLE_DOCUMENT: u16 = 1918;
 const FIND_ALL: u16 = 1919;
+/// 찾기's 바꾸기 button: goes on to 찾아 바꾸기.
+const TO_REPLACE: u16 = 1920;
 
 thread_local! {
     /// The text 모두 찾기 asked to list, until the window's find pane takes it.
@@ -186,10 +188,10 @@ fn read_options(window: HWND) -> SearchOptions {
 static REPLACE_LAYOUT: Layout = Layout { width: 548, height: 271, controls: &REPLACE_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 258])] };
 
 static REPLACE_CONTROLS: [Control; 25] = [
-    c(psh1 as u16, Kind::Button, [445, 10, 94, 26], "바꾸기(&R)"),
-    c(OK, Kind::DefaultButton, [445, 43, 94, 26], "다음 찾기(&F)"),
-    c(psh2 as u16, Kind::Button, [445, 76, 94, 26], "모두 바꾸기(&A)"),
-    c(CLOSE, Kind::Button, [445, 115, 94, 26], "닫기"),
+    c(psh1 as u16, Kind::Button, [443, 11, 94, 28], "바꾸기(&R)"),
+    c(OK, Kind::DefaultButton, [443, 45, 94, 28], "다음 찾기(&F)"),
+    c(psh2 as u16, Kind::Button, [443, 79, 94, 28], "모두 바꾸기(&A)"),
+    c(CLOSE, Kind::Button, [443, 113, 94, 28], "닫기"),
     c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
     field(edt1 as u16, [88, 27, 276, 18], ""),
     c(0, Kind::Label, [32, 55, 52, 23], "바꿀 내용"),
@@ -215,12 +217,13 @@ static REPLACE_CONTROLS: [Control; 25] = [
 ];
 
 /// The 찾기 dialog: the same layout without the replacement row and buttons.
-static FIND_LAYOUT: Layout = Layout { width: 548, height: 240, controls: &FIND_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 227])] };
+static FIND_LAYOUT: Layout = Layout { width: 548, height: 241, controls: &FIND_CONTROLS, decor: &[Decor::Frame([16, 10, 427, 228])] };
 
-static FIND_CONTROLS: [Control; 22] = [
-    c(OK, Kind::DefaultButton, [445, 10, 94, 26], "다음 찾기(&F)"),
-    c(FIND_ALL, Kind::Button, [445, 43, 94, 26], "모두 찾기(&D)"),
-    c(CLOSE, Kind::Button, [445, 82, 94, 26], "닫기"),
+static FIND_CONTROLS: [Control; 23] = [
+    c(OK, Kind::DefaultButton, [453, 11, 84, 28], "다음 찾기(&F)"),
+    c(FIND_ALL, Kind::Button, [453, 45, 84, 28], "모두 찾기(&D)"),
+    c(TO_REPLACE, Kind::Button, [453, 79, 84, 28], "바꾸기(&R)"),
+    c(CLOSE, Kind::Button, [453, 113, 84, 28], "닫기"),
     c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
     field(edt1 as u16, [88, 27, 276, 18], ""),
     c(0, Kind::Section, [32, 57, 384, 16], "선택 사항"),
@@ -231,7 +234,8 @@ static FIND_CONTROLS: [Control; 22] = [
     c(OPTION_WHOLE_WORD, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
     c(OPTION_SPACES, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
     c(OPTION_HANJA, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),
-    c(OPTION_PARTICLES, Kind::Check, [160, 147, 120, 20], "조사 자동 교정"),
+    // Hangul's 찾기 has 조건식 사용 here; Jueony has no search expressions yet.
+    off(OPTION_PARTICLES, Kind::Check, [160, 147, 120, 20], "조건식 사용"),
     c(0, Kind::Section, [32, 177, 384, 16], "찾을 방향"),
     c(rad2 as u16, Kind::Radio, [44, 197, 66, 20], "아래로"),
     c(rad1 as u16, Kind::Radio, [120, 197, 56, 20], "위로"),
@@ -441,6 +445,17 @@ unsafe extern "system" fn limit_edit_fields(
 ) -> usize {
     if message == 0x0111 && wparam.0 == usize::from(FIND_ALL) {
         find_all(window);
+        return 1;
+    }
+    if message == 0x0111 && wparam.0 == usize::from(TO_REPLACE) {
+        // 찾기 closes and the owner opens 찾아 바꾸기.
+        use windows::Win32::UI::WindowsAndMessaging::{GetParent, PostMessageW};
+        let owner = unsafe { GetParent(window) }.ok();
+        let _ = unsafe { PostMessageW(Some(window), 0x0111, WPARAM(usize::from(CLOSE)), LPARAM(0)) };
+        if let Some(owner) = owner {
+            let replace = crate::document_menu::MenuCommand::Replace as usize;
+            let _ = unsafe { PostMessageW(Some(owner), 0x0111, WPARAM(replace), LPARAM(0)) };
+        }
         return 1;
     }
     if message != WM_INITDIALOG {

@@ -763,6 +763,7 @@ impl WindowState {
                     let text = wide(label);
                     let checked = *id == LIST_GRID && hangul_chrome::view_flag("격자");
                     let greyed = match *id {
+                        LIST_SORT => self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span()),
                         LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => self.object_properties_command(owner).is_none(),
                         LIST_OUTLINE_TOGGLE | LIST_OUTLINE_DEEPER | LIST_OUTLINE_SHALLOWER =>
                             self.preview.try_borrow().is_ok_and(|preview| preview.current_paragraph_outline().is_err()),
@@ -872,6 +873,7 @@ impl WindowState {
             LIST_OUTLINE_SHALLOWER => self.step_paragraph_outline(owner, -1),
             LIST_PARAGRAPH_BAND => self.insert_body_shape(owner, 8),
             LIST_FIND_DOCUMENT => self.find_body_document(owner),
+            LIST_SORT => self.sort_body_paragraphs(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -903,7 +905,7 @@ impl WindowState {
             Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::FindNext, M::PreviousCaretPosition, M::NextCaretPosition]),
-            Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), Grey("정렬(&B)..."), Separator,
+            Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), List("정렬(&B)...", LIST_SORT), Separator,
             List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, Grey("OLE 연결(&L)..."), Grey("OLE 개체 속성(&E)..."), Separator,
             Attach("기타 편집 명령", 1),
         ];
@@ -1422,6 +1424,7 @@ const LIST_WINDOWS: usize = 0xE10C;
 const LIST_INSERT_DOCUMENT: usize = 0xE10D;
 const LIST_PARAGRAPH_BAND: usize = 0xE10E;
 const LIST_FIND_DOCUMENT: usize = 0xE10F;
+const LIST_SORT: usize = 0xE110;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

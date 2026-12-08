@@ -196,6 +196,31 @@ impl Preview {
         }).collect()
     }
 
+    /// 정렬: the paragraphs the selection runs through, first to last, trade their text so
+    /// they stand in `order`. Returns how many paragraphs were sorted.
+    pub(crate) fn sort_selected_paragraphs(&mut self, order: crate::sort_dialog::Order) -> Result<usize, DocumentError> {
+        let anchor = self.selection.anchor().filter(|_| !self.selection.is_read_only()).ok_or(DocumentError::InvalidRange)?;
+        let (from, to) = (anchor.paragraph, self.caret.paragraph);
+        if from.section != to.section || from.index == to.index || self.cell_focus.is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (section, first, last) = (from.section, from.index.min(to.index), from.index.max(to.index));
+        let mut version = self.version;
+        let old = (first..=last)
+            .map(|index| self.editor.paragraph(version, Paragraph { section, index }).map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>()?;
+        let new = crate::sort_dialog::sorted(&old, order);
+        for (offset, text) in new.iter().enumerate() {
+            if old[offset] != *text {
+                let paragraph = Paragraph { section, index: first + offset };
+                version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph, bytes: 0..old[offset].len() }, replacement: text })?;
+            }
+        }
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: Paragraph { section, index: first }, byte: 0 } }));
+        Ok(old.len())
+    }
+
     /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) for the caret's line. The engine keeps
     /// a line that holds a mark of its own from being typed in, so the line is remembered by
     /// its text for this session instead.

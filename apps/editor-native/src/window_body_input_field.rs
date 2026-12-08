@@ -741,6 +741,30 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 정렬: sorts the paragraphs the selection runs through.
+    pub(super) fn sort_body_paragraphs(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if !self.preview.borrow().has_body_span() {
+            return self.set_notice(hwnd, "정렬할 문단을 두 개 이상 걸쳐 선택하세요.");
+        }
+        self.file_prompt.set(true);
+        let order = crate::sort_dialog::choose_order(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(order) = order else { return };
+        let result = self.preview.borrow_mut().sort_selected_paragraphs(order);
+        match result {
+            Ok(count) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("문단 {count}개를 정렬했습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "선택한 문단은 정렬할 수 없습니다. 표나 개체가 없는 본문 문단만 선택하세요."),
+        }
+    }
+
     /// Hangul's 문서 찾기: looks through a folder's documents for words and opens the chosen one.
     pub(super) fn find_body_document(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

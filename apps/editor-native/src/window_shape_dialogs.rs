@@ -39,7 +39,13 @@ impl WindowState {
             let fill = preview.paragraph_decoration_target(false).ok()?.1;
             Some((border, fill))
         });
+        // 문단 종류: 없음 and 개요 문단 follow the caret paragraph's 개요 수준.
+        let outline = self.preview.try_borrow().ok().and_then(|preview| preview.current_paragraph_outline().ok());
+        crate::paragraph_shape_dialog::offer_outline(outline.map(|(_, outline)| {
+            (outline.level, std::array::from_fn(|level| outline.supports_level(level as u8)))
+        }));
         let result = crate::paragraph_shape_dialog::edit_paragraph_shape(hwnd, target, tabs, decoration);
+        let outline_choice = crate::paragraph_shape_dialog::take_outline_choice().zip(outline.map(|(paragraph, _)| paragraph));
         self.end_file_prompt(hwnd);
         if let Some((shape, tabs, chosen)) = result {
             self.run_edit_key(hwnd, |preview| {
@@ -57,6 +63,11 @@ impl WindowState {
                         .and_then(|()| preview.store_paragraph_decoration(fill, false));
                     if stored.is_err() {
                         preview.show_notice("현재 문단에 테두리/배경을 적용할 수 없습니다.");
+                    }
+                }
+                if let Some((level, paragraph)) = outline_choice {
+                    if preview.apply_paragraph_outline(paragraph, level).is_err() {
+                        preview.show_notice("현재 문단의 개요 수준을 바꿀 수 없습니다.");
                     }
                 }
             });

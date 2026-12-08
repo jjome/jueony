@@ -254,6 +254,55 @@ pub(crate) fn edit_paragraph_shape(
     })
 }
 
+thread_local! {
+    /// The caret paragraph's 개요 수준 and the levels its definition supports, while 문단 종류 can
+    /// be changed here.
+    static OUTLINE_OFFER: Cell<Option<(Option<u8>, [bool; 7])>> = const { Cell::new(None) };
+    /// What 설정 chose for 문단 종류, when it differs from the paragraph's own.
+    static OUTLINE_CHOICE: Cell<Option<Option<u8>>> = const { Cell::new(None) };
+}
+
+/// Lets the next 문단 모양 change 없음 / 개요 문단 and 수준; `None` keeps them greyed.
+pub(crate) fn offer_outline(offer: Option<(Option<u8>, [bool; 7])>) {
+    OUTLINE_OFFER.with(|cell| cell.set(offer));
+    OUTLINE_CHOICE.with(|cell| cell.set(None));
+}
+
+/// The 개요 수준 설정 chose (`Some(None)` is 없음), once.
+pub(crate) fn take_outline_choice() -> Option<Option<u8>> {
+    OUTLINE_OFFER.with(|cell| cell.set(None));
+    OUTLINE_CHOICE.with(Cell::take)
+}
+
+fn enable_outline(window: HWND) {
+    if OUTLINE_OFFER.with(Cell::get).is_none() {
+        return;
+    }
+    for id in [KIND_FIRST, KIND_FIRST + 1, LEVEL] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { EnableWindow(control, true) };
+        }
+    }
+}
+
+fn store_outline_choice(window: HWND) -> Result<(), &'static str> {
+    let Some((current, supported)) = OUTLINE_OFFER.with(Cell::get) else { return Ok(()) };
+    let choice = if checked(window, KIND_FIRST) {
+        None
+    } else if checked(window, KIND_FIRST + 1) {
+        match hd::combo_selection(window, LEVEL) {
+            Some(level) if level < 7 && supported[level] => Some(level as u8),
+            _ => return Err("이 구역의 개요 정의가 지원하지 않는 수준입니다. 다른 수준을 고르세요."),
+        }
+    } else {
+        return Ok(());
+    };
+    if choice != current {
+        OUTLINE_CHOICE.with(|cell| cell.set(Some(choice)));
+    }
+    Ok(())
+}
+
 fn state(window: HWND) -> Option<&'static State> {
     unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() }
 }
@@ -660,6 +709,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         if let Some(state) = state(window) {
             initialize(window, state);
+            enable_outline(window);
         }
         return 1;
     }
@@ -699,7 +749,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         CANCEL => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
-        APPLY => match read(window, state) {
+        APPLY => match read(window, state).and_then(|shape| store_outline_choice(window).map(|()| shape)) {
             Ok(shape) => {
                 *state.result.borrow_mut() = Some((shape, read_tabs(window, state), read_decoration(window, state)));
                 let _ = unsafe { EndDialog(window, APPLY as isize) };

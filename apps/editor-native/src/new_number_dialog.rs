@@ -22,26 +22,26 @@ const START: u16 = 1910;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 static LAYOUT: Layout = Layout {
-    width: 326,
-    height: 171,
+    width: 325,
+    height: 168,
     controls: &CONTROLS,
-    decor: &[Decor::Frame([19, 25, 204, 132])],
+    decor: &[Decor::Frame([16, 11, 208, 146])],
 };
 
 // Hangul shows the six kinds in two columns: 쪽/그림, 각주/표, 미주/수식.
 static CONTROLS: [Control; 12] = [
-    c(INSERT, Kind::DefaultButton, [234, 18, 77, 25], "넣기(&D)"),
-    c(CANCEL, Kind::Button, [234, 50, 77, 25], "취소"),
-    c(0, Kind::Section, [30, 33, 186, 16], "번호 종류"),
-    c(PAGE, Kind::Radio, [46, 56, 80, 20], "쪽 번호"),
-    c(PAGE + 1, Kind::Radio, [46, 80, 80, 20], "각주 번호"),
-    c(PAGE + 2, Kind::Radio, [46, 104, 80, 20], "미주 번호"),
-    c(PAGE + 3, Kind::Radio, [127, 56, 80, 20], "그림 번호"),
-    c(PAGE + 4, Kind::Radio, [127, 80, 80, 20], "표 번호"),
-    c(EQUATION, Kind::Radio, [127, 104, 80, 20], "수식 번호"),
-    c(0, Kind::Label, [30, 134, 50, 20], "시작 번호"),
-    field(START, [86, 135, 56, 18], ""),
-    c(START + SPIN, Kind::Spin, [146, 131, 15, 25], ""),
+    c(INSERT, Kind::DefaultButton, [234, 11, 80, 28], "넣기(&D)"),
+    c(CANCEL, Kind::Button, [234, 45, 80, 28], "취소"),
+    c(0, Kind::Section, [32, 24, 177, 16], "번호 종류"),
+    c(PAGE, Kind::Radio, [42, 45, 78, 20], "쪽 번호"),
+    c(PAGE + 1, Kind::Radio, [42, 69, 78, 20], "각주 번호"),
+    c(PAGE + 2, Kind::Radio, [42, 93, 78, 20], "미주 번호"),
+    c(PAGE + 3, Kind::Radio, [122, 45, 80, 20], "그림 번호"),
+    c(PAGE + 4, Kind::Radio, [122, 69, 80, 20], "표 번호"),
+    c(EQUATION, Kind::Radio, [122, 93, 80, 20], "수식 번호"),
+    c(0, Kind::Label, [30, 123, 54, 20], "시작 번호"),
+    field(START, [90, 124, 62, 18], ""),
+    c(START + SPIN, Kind::Spin, [159, 120, 15, 25], ""),
 ];
 
 struct State {

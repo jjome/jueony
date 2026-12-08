@@ -47,16 +47,16 @@ pub(crate) fn lines(marks: &[(String, String)], pages_of: impl Fn(&str) -> Vec<u
     }).collect()
 }
 
-static LAYOUT: Layout = Layout { width: 400, height: 190, controls: &CONTROLS, decor: &[] };
+static LAYOUT: Layout = Layout { width: 497, height: 225, controls: &CONTROLS, decor: &[hd::Decor::Frame([27, 21, 356, 184])] };
 
 static CONTROLS: [Control; 7] = [
-    c(INSERT, Kind::DefaultButton, [310, 14, 80, 26], "넣기(&D)"),
-    c(CANCEL, Kind::Button, [310, 46, 80, 26], "취소"),
-    c(0, Kind::Label, [16, 16, 200, 20], "첫 번째 낱말"),
-    field(FIRST, [20, 40, 274, 20], ""),
-    c(0, Kind::Label, [16, 74, 200, 20], "두 번째 낱말"),
-    field(SECOND, [20, 98, 274, 20], ""),
-    c(0, Kind::Status, [16, 132, 374, 44],
+    c(INSERT, Kind::DefaultButton, [406, 11, 80, 28], "넣기(&D)"),
+    c(CANCEL, Kind::Button, [406, 45, 80, 28], "취소"),
+    c(0, Kind::Label, [34, 29, 200, 20], "첫 번째 낱말"),
+    field(FIRST, [38, 60, 334, 18], ""),
+    c(0, Kind::Label, [34, 89, 200, 20], "두 번째 낱말"),
+    field(SECOND, [38, 120, 334, 18], ""),
+    c(0, Kind::Status, [34, 160, 342, 36],
         "첫 번째 낱말만 입력하면 일반적인 색인이 만들어지고, 두 번째 낱말까지 입력하면 첫 번째 낱말이 분류로 이용됩니다."),
 ];
 

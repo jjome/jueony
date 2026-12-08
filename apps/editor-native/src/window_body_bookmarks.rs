@@ -18,6 +18,10 @@ impl WindowState {
             BookmarkNavigation::Adjacent { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, false),
             BookmarkNavigation::History { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, true),
         };
+        self.finish_bookmark_navigation(hwnd, result);
+    }
+
+    fn finish_bookmark_navigation(&self, hwnd: HWND, result: std::result::Result<bool, DocumentError>) {
         match result {
             Ok(true) => {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
@@ -29,6 +33,41 @@ impl WindowState {
             }
             Ok(false) => self.set_notice(hwnd, "이동할 책갈피가 없습니다."),
             Err(_) => self.set_notice(hwnd, "현재 문서에서 하나의 본문 책갈피 위치를 확인할 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 책갈피 dialog: a new bookmark at the caret, or 이동 to one in the list.
+    pub(super) fn open_body_bookmarks(&self, hwnd: HWND) {
+        use crate::bookmark_dialog::Action;
+        if self.file_prompt.get() {
+            return;
+        }
+        let (owner, target, marks) = {
+            let preview = self.preview.borrow();
+            (preview.bookmark_navigation_owner(), preview.body_insertion(), preview.body_bookmark_places())
+        };
+        self.file_prompt.set(true);
+        let action = crate::bookmark_dialog::choose(hwnd, marks, target.is_ok());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        match action {
+            Some(Action::Insert(name)) => {
+                let Ok((_, at)) = target else { return };
+                let result = self.preview.borrow_mut().add_body_bookmark(owner, at, &name);
+                match result {
+                    Ok(()) => {
+                        self.sync_active_tsf(&mut self.preview.borrow_mut());
+                        self.set_notice(hwnd, &format!("책갈피 ‘{name}’을 넣었습니다."));
+                        self.refresh_file_view(hwnd);
+                    }
+                    Err(_) => self.set_notice(hwnd, "현재 본문 위치에 이 책갈피를 추가할 수 없습니다."),
+                }
+            }
+            Some(Action::Go(name)) => {
+                let result = self.preview.borrow_mut().navigate_to_named_bookmark(owner, &name);
+                self.finish_bookmark_navigation(hwnd, result);
+            }
+            None => {}
         }
     }
 

@@ -196,6 +196,16 @@ impl Preview {
         }).collect()
     }
 
+    /// The body bookmarks in document order: name and place (구역 and 문단, counted from one).
+    pub(crate) fn body_bookmark_places(&self) -> Vec<(String, String)> {
+        let mut marks = self.editor.body_bookmarks(self.version).unwrap_or_default();
+        marks.sort_by_key(|mark| (mark.position.paragraph.section, mark.position.paragraph.index, mark.position.byte));
+        marks.into_iter().map(|mark| {
+            let place = format!("{}구역 {}문단", mark.position.paragraph.section + 1, mark.position.paragraph.index + 1);
+            (mark.name, place)
+        }).collect()
+    }
+
     /// 정렬: the paragraphs the selection runs through, first to last, trade their text so
     /// they stand in `order`. Returns how many paragraphs were sorted.
     pub(crate) fn sort_selected_paragraphs(&mut self, order: crate::sort_dialog::Order) -> Result<usize, DocumentError> {

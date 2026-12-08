@@ -874,6 +874,7 @@ impl WindowState {
             LIST_PARAGRAPH_BAND => self.insert_body_shape(owner, 8),
             LIST_FIND_DOCUMENT => self.find_body_document(owner),
             LIST_SORT => self.sort_body_paragraphs(owner),
+            LIST_BOOKMARKS => self.open_body_bookmarks(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -932,7 +933,7 @@ impl WindowState {
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja]), Separator,
             Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
-            Item("상호 참조(&E)...", M::InsertCrossReference), Item("책갈피(&B)...", M::AddBodyBookmark), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
+            Item("상호 참조(&E)...", M::InsertCrossReference), List("책갈피(&B)...", LIST_BOOKMARKS), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
         ];
         const FORMAT: &[FileEntry] = &[
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
@@ -1425,6 +1426,7 @@ const LIST_INSERT_DOCUMENT: usize = 0xE10D;
 const LIST_PARAGRAPH_BAND: usize = 0xE10E;
 const LIST_FIND_DOCUMENT: usize = 0xE10F;
 const LIST_SORT: usize = 0xE110;
+const LIST_BOOKMARKS: usize = 0xE111;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

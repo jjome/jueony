@@ -191,7 +191,7 @@ impl Preview {
 
     /// 차례 만들기 (문자열로 넣기): one paragraph per entry at the caret, indented by level, with the
     /// page number after a tab. Returns how many lines went in.
-    pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)]) -> Result<usize, DocumentError> {
+    pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)], leader: u8) -> Result<usize, DocumentError> {
         if entries.is_empty() {
             return Ok(0);
         }
@@ -202,7 +202,7 @@ impl Preview {
             version = receipt.version;
             at = receipt.caret;
         }
-        // Page numbers sit at the body's right edge after a dotted leader, as in Hangul.
+        // Page numbers sit at the body's right edge after the chosen 채울 모양 (점선 in Hangul).
         let right_tab = self.editor.section_page_setup(version, at.paragraph.section).ok().map(|setup| {
             let paper = match setup.orientation {
                 jueony_editor_native::PageOrientation::Portrait => setup.paper_width.0,
@@ -210,7 +210,7 @@ impl Preview {
             };
             let margins = setup.margins.left.0 + setup.margins.right.0 + setup.margins.gutter.0;
             jueony_editor_native::ParagraphTabs {
-                stops: vec![jueony_editor_native::ParagraphTabStop { position: paper.saturating_sub(margins), alignment: 1, leader: 3 }],
+                stops: vec![jueony_editor_native::ParagraphTabStop { position: paper.saturating_sub(margins), alignment: 1, leader: leader.min(3) }],
                 auto_left: false,
                 auto_right: false,
             }

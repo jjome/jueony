@@ -242,7 +242,7 @@ impl WindowState {
                 "차례로 모을 제목이나 표·그림·수식이 없습니다."
             });
         }
-        let result = self.preview.borrow_mut().insert_contents(&entries);
+        let result = self.preview.borrow_mut().insert_contents(&entries, choice.leader);
         match result {
             Ok(count) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

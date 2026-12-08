@@ -26,11 +26,12 @@ const OBJECTS: u16 = 2405;
 const RIGHT_EDGE: u16 = 2410;
 const RIGHT_TAB: u16 = 2411;
 const WHERE: u16 = 2412;
+const LEADER: u16 = 2413;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 static LAYOUT: Layout = Layout { width: 486, height: 440, controls: &CONTROLS, decor: &[] };
 
-static CONTROLS: [Control; 24] = [
+static CONTROLS: [Control; 25] = [
     c(MAKE, Kind::DefaultButton, [392, 14, 82, 26], "만들기(&D)"),
     c(CANCEL, Kind::Button, [392, 46, 82, 26], "취소"),
     c(0, Kind::Section, [16, 14, 362, 16], "차례 형식"),
@@ -50,7 +51,8 @@ static CONTROLS: [Control; 24] = [
     c(0, Kind::Section, [16, 298, 362, 16], "탭 모양"),
     off(RIGHT_EDGE, Kind::Radio, [28, 322, 200, 20], "문단 오른쪽 끝 자동 탭"),
     c(RIGHT_TAB, Kind::Radio, [28, 346, 120, 20], "오른쪽 탭"),
-    off(0, Kind::Label, [160, 346, 60, 20], "채울 모양"),
+    c(0, Kind::Label, [160, 346, 60, 20], "채울 모양"),
+    c(LEADER, Kind::Combo, [222, 344, 110, 23], ""),
     c(0, Kind::Section, [16, 378, 362, 16], "기타"),
     c(0, Kind::LabelRight, [16, 404, 64, 20], "만들 위치"),
     off(WHERE, Kind::Combo, [86, 402, 180, 23], ""),
@@ -62,6 +64,8 @@ static CONTROLS: [Control; 24] = [
 pub(crate) struct Choice {
     pub(crate) levels: Option<u8>,
     pub(crate) objects: [bool; 3],
+    /// 채울 모양 before the page number: 0 없음, 1 실선, 2 파선, 3 점선.
+    pub(crate) leader: u8,
 }
 
 struct State {
@@ -98,6 +102,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준"], 2);
         hd::fill_combo(window, WHERE, &["현재 문서의 커서 위치"], 0);
+        hd::fill_combo(window, LEADER, &["없음", "실선", "파선", "점선"], 3);
         return 1;
     }
     let Some(state) = state(window) else { return 0 };
@@ -121,6 +126,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let choice = Choice {
                 levels: checked(TITLES).then_some(level),
                 objects: [checked(OBJECTS), checked(OBJECTS + 1), checked(OBJECTS + 2)],
+                leader: hd::combo_selection(window, LEADER).map_or(3, |index| index.min(3) as u8),
             };
             // Nothing ticked: there is nothing to make, so the dialog stays.
             if choice.levels.is_none() && choice.objects == [false; 3] {

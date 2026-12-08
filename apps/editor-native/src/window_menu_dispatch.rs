@@ -153,6 +153,8 @@ impl WindowState {
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
             MenuCommand::TableGallery => self.run_table_gallery(hwnd),
+            MenuCommand::SortParagraphs => self.sort_body_paragraphs(hwnd),
+            MenuCommand::BodyBookmarks => self.open_body_bookmarks(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),

@@ -158,7 +158,7 @@ const EQUATION: &[M] = &[M::InsertEquation, M::EditEquation, M::InspectEquation,
 const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote];
 const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote];
 const MEMO: &[M] = &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo];
-const BOOKMARK: &[M] = &[M::AddBodyBookmark, M::FindBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark,
+const BOOKMARK: &[M] = &[M::BodyBookmarks, M::AddBodyBookmark, M::FindBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark,
     M::PreviousBodyBookmark, M::NextBodyBookmark];
 const HEADER: &[M] = &[M::CreateHeader, M::EditHeader, M::CenterHeader, M::BoldHeader, M::DeleteHeader];
 const FOOTER: &[M] = &[M::CreateFooter, M::EditFooter, M::CenterFooter, M::BoldFooter, M::DeleteFooter];
@@ -204,7 +204,7 @@ const EDIT: &[Item] = &[
     Item::Sep,
     la(Icon::Find, "찾기", Split(M::Find, FIND)),
     la(Icon::Replace, "글자\n바꾸기", Split(M::Replace, REPLACE)),
-    l(Icon::Sort, "정렬", Off),
+    l(Icon::Sort, "정렬", Cmd(M::SortParagraphs)),
 ];
 
 const VIEW_MARKS: &[Small] = &[chk("문단 부호", false), chk("조판 부호", false), chk("교정 부호", true)];

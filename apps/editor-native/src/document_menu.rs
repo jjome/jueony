@@ -586,6 +586,10 @@ pub(crate) enum MenuCommand {
     ShowOriginalWithChanges = 2486,
     /// 표마당: a look for the whole table.
     TableGallery = 2487,
+    /// 정렬: the selected paragraphs in order.
+    SortParagraphs = 2488,
+    /// 책갈피: the dialog with the name, the list, 넣기 and 이동.
+    BodyBookmarks = 2489,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -932,6 +936,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PageLandscape, w!("가로(&L)")),
         (MenuCommand::ShowOriginalWithChanges, w!("원본 및 변경 내용(&W)")),
         (MenuCommand::TableGallery, w!("표마당(&A)...")),
+        (MenuCommand::SortParagraphs, w!("정렬(&B)...")),
+        (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

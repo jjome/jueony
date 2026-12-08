@@ -793,7 +793,7 @@ impl WindowState {
                 }
                 Separator => unsafe { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); },
                 Recent => {
-                    if let Some(recent) = recent {
+                    if let Some(recent) = recent.filter(|_| crate::phrases::preference(crate::phrases::SHOW_RECENT)) {
                         let text = wide("최근 작업 문서(&R)");
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, recent.0 as usize, PCWSTR(text.as_ptr())) };
                     }
@@ -882,8 +882,10 @@ impl WindowState {
                 self.set_notice(owner, "개요 번호 모양은 문서에 든 것을 그대로 씁니다. 수준은 개요 적용/해제와 한 수준 증가·감소로 바꾸세요.");
             }
             LIST_PREFERENCES => {
-                // Only the recovery settings are kept here; the dialog hands over to them.
-                if crate::preference_dialog::show(owner) {
+                // The dialog keeps three choices itself and hands the recovery settings over.
+                let recovery = crate::preference_dialog::show(owner);
+                self.refresh_file_view(owner);
+                if recovery {
                     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
                 }
             }

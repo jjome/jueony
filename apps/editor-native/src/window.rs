@@ -41,7 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
     HMENU, IDC_ARROW, IDNO, IDYES, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
     MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING,
-    MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
+    MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ERASEBKGND,
@@ -1259,7 +1259,13 @@ unsafe extern "system" fn window_proc(
             }
         }
         AGENT_APPLY_MESSAGE => state.apply_queued_agent_review(hwnd, wparam.0),
-        WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
+        WM_CLOSE => {
+            // 환경 설정 › 확인하고 끝내기.
+            let asked = crate::phrases::preference(crate::phrases::CONFIRM_QUIT);
+            if !asked || unsafe { MessageBoxW(Some(hwnd), w!("Jueony를 끝낼까요?"), w!("Jueony"), MB_YESNO | MB_ICONQUESTION) } == IDYES {
+                state.run_file_command(hwnd, FileCommand::Close);
+            }
+        }
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),

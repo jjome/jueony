@@ -7,6 +7,7 @@ use std::cell::Cell;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, IsDlgButtonChecked};
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, GetWindowLongPtrW, IDCANCEL,
     IDOK, SW_HIDE, SW_SHOW, SetWindowLongPtrW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
@@ -37,7 +38,7 @@ static CONTROLS: [Control; 232] = [
     c(3000, Kind::Section, [35, 57, 517, 16], "최근 문서"),
     off(3001, Kind::Radio, [45, 78, 82, 20], "새 창으로"),
     off(3002, Kind::Radio, [125, 78, 132, 20], "현재 창에 새 탭으로"),
-    off(3003, Kind::Check, [45, 105, 179, 20], "파일 메뉴에 최근 문서 보이기"),
+    c(3003, Kind::Check, [45, 105, 179, 20], "파일 메뉴에 최근 문서 보이기"),
     Control { enabled: false, ..field(3004, [221, 106, 81, 18], "") },
     off(3005, Kind::Check, [45, 132, 218, 20], "최근 문서 목록에 임시 폴더 문서 표시"),
     off(3006, Kind::Check, [45, 156, 165, 20], "모든 오피스 문서 표시"),
@@ -51,7 +52,7 @@ static CONTROLS: [Control; 232] = [
     off(3014, Kind::Check, [45, 278, 254, 20], "개요 번호 삽입 문단에 개요 스타일 자동 적용"),
     off(3015, Kind::Check, [297, 278, 176, 20], "표 안에서 <Tab>으로 셀 이동"),
     off(3016, Kind::Check, [45, 302, 232, 20], "마우스로 두 번 누르기 한 곳에 입력 가능"),
-    off(3017, Kind::Check, [297, 302, 115, 20], "확인하고 끝내기"),
+    c(3017, Kind::Check, [297, 302, 115, 20], "확인하고 끝내기"),
     off(3018, Kind::Check, [45, 326, 142, 20], "OLE Client 동작 지원"),
     off(3019, Kind::Check, [297, 326, 129, 20], "맞춤법 도우미 작동"),
     off(3020, Kind::Check, [45, 350, 82, 20], "삽입 잠금"),
@@ -255,7 +256,7 @@ static CONTROLS: [Control; 232] = [
     off(3708, Kind::Check, [59, 229, 118, 20], "개체 설명문 표시"),
     off(3709, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
     off(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
-    off(3711, Kind::Check, [45, 301, 179, 20], "제목 표시줄에 파일 경로 표시"),
+    c(3711, Kind::Check, [45, 301, 179, 20], "제목 표시줄에 파일 경로 표시"),
     off(3712, Kind::Label, [45, 328, 57, 20], "단위 표시"),
     off(3713, Kind::Combo, [98, 326, 150, 23], ""),
     c(3714, Kind::Section, [35, 359, 517, 16], "기타"),
@@ -302,6 +303,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
+        for (id, _) in crate::phrases::PREFERENCES {
+            let state = if crate::phrases::preference(id) { BST_CHECKED } else { BST_UNCHECKED };
+            let _ = unsafe { CheckDlgButton(window, i32::from(id), state) };
+        }
         show_tab(window, 0);
         return 1;
     }
@@ -322,6 +327,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_COMMAND => match (word.0 as u16, (word.0 >> 16) as u16) {
             (SET | CANCEL, 0) => {
+                if word.0 as u16 == SET {
+                    let kept = crate::phrases::PREFERENCES.map(|(id, _)| (id, unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0));
+                    crate::phrases::save_preferences(&kept);
+                }
                 let _ = unsafe { EndDialog(window, (word.0 as u16) as isize) };
             }
             (RECOVERY, 0) => {

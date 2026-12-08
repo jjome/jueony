@@ -98,6 +98,51 @@ pub(crate) fn save_track_display(display: crate::track_display_dialog::Display) 
     named_file("track_display.txt").is_some_and(|path| std::fs::write(path, display.to_line()).is_ok())
 }
 
+/// 환경 설정 choices Jueony acts on: 파일 메뉴에 최근 문서 보이기, 확인하고 끝내기, 제목 표시줄에 파일 경로 표시.
+pub(crate) const SHOW_RECENT: u16 = 3003;
+pub(crate) const CONFIRM_QUIT: u16 = 3017;
+pub(crate) const TITLE_PATH: u16 = 3711;
+/// Each kept choice with its state before the user saves one, as Hangul starts.
+pub(crate) const PREFERENCES: [(u16, bool); 3] = [(SHOW_RECENT, true), (CONFIRM_QUIT, false), (TITLE_PATH, false)];
+
+thread_local! {
+    static PREFERENCE_CACHE: std::cell::RefCell<Option<Vec<(u16, bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Reads `id=0|1` lines; a choice that is missing or damaged keeps its starting state.
+pub(crate) fn parse_preferences(source: &str) -> Vec<(u16, bool)> {
+    PREFERENCES.iter().map(|&(id, start)| {
+        let saved = source.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim().parse::<u16>().ok()? != id {
+                return None;
+            }
+            match value.trim() { "1" => Some(true), "0" => Some(false), _ => None }
+        });
+        (id, saved.unwrap_or(start))
+    }).collect()
+}
+
+pub(crate) fn format_preferences(values: &[(u16, bool)]) -> String {
+    values.iter().map(|&(id, on)| format!("{id}={}\n", u8::from(on))).collect()
+}
+
+/// Whether a kept 환경 설정 choice is on. Tests never read the user's file.
+pub(crate) fn preference(id: u16) -> bool {
+    PREFERENCE_CACHE.with_borrow_mut(|cache| {
+        let values = cache.get_or_insert_with(|| {
+            let source = if cfg!(test) { None } else { named_file("preferences.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
+            parse_preferences(&source.unwrap_or_default())
+        });
+        values.iter().any(|&(kept, on)| kept == id && on)
+    })
+}
+
+pub(crate) fn save_preferences(values: &[(u16, bool)]) -> bool {
+    PREFERENCE_CACHE.set(Some(values.to_vec()));
+    named_file("preferences.txt").is_some_and(|path| std::fs::write(path, format_preferences(values)).is_ok())
+}
+
 /// 로마자 등록: Hangul words with the spelling the user saved for them.
 pub(crate) fn load_romans() -> Vec<Phrase> {
     named_file("romans.tsv").and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()
@@ -170,7 +215,10 @@ pub(crate) fn expansion<'a>(phrases: &'a [Phrase], before_caret: &str) -> Option
 
 #[cfg(test)]
 mod tests {
-    use super::{Phrase, correction, expansion, format, parse, upsert};
+    use super::{
+        CONFIRM_QUIT, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
+        parse_preferences, preference, upsert,
+    };
 
     #[test]
     fn quick_correct_replaces_a_whole_typed_word() {
@@ -193,5 +241,14 @@ mod tests {
         assert_eq!(expansion(&phrases, "ㄱㅅ"), Some(("고맙습니다.", "ㄱㅅ".len())));
         assert_eq!(expansion(&phrases, "새주소"), None);
         assert_eq!(expansion(&[Phrase { short: "a".into(), text: "b".into() }], "x"), None);
+    }
+
+    #[test]
+    fn preferences_keep_their_start_until_a_valid_line_changes_them() {
+        assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n"), vec![(3003, false), (3017, false), (3711, true)]);
+        let saved = [(3003, false), (3017, true), (3711, true)];
+        assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
+        assert!(preference(SHOW_RECENT) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }
 }

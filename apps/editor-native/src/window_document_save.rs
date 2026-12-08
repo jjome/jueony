@@ -116,7 +116,8 @@ impl WindowState {
         if self.accessible_version.get().is_some_and(|(version, _)| !self.preview.borrow().is_current_version(version)) {
             self.publish_accessible_page(None);
         }
-        let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
+        let whole = crate::phrases::preference(crate::phrases::TITLE_PATH);
+        let title = self.preview.borrow().file_path().and_then(|path| if whole { Some(path.as_os_str()) } else { path.file_name() }).map(|name| {
             name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
         });
         let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));

@@ -65,6 +65,7 @@ mod dictionary_dialog;
 mod bookmark_dialog;
 mod bullet_dialog;
 mod document_find_dialog;
+mod preference_dialog;
 mod outline_number_dialog;
 mod track_display_dialog;
 mod page_hide_dialog;

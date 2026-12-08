@@ -881,6 +881,12 @@ impl WindowState {
                 crate::outline_number_dialog::show(owner);
                 self.set_notice(owner, "개요 번호 모양은 문서에 든 것을 그대로 씁니다. 수준은 개요 적용/해제와 한 수준 증가·감소로 바꾸세요.");
             }
+            LIST_PREFERENCES => {
+                // Only the recovery settings are kept here; the dialog hands over to them.
+                if crate::preference_dialog::show(owner) {
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
+                }
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -989,7 +995,7 @@ impl WindowState {
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
             Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
             Grey("COM 추가 기능 설정(&A)..."), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
-            Item("환경 설정(&U)...", M::AutoRecoverySettings), Grey("스킨 설정(&I)..."), Separator,
+            List("환경 설정(&U)...", LIST_PREFERENCES), Grey("스킨 설정(&I)..."), Separator,
             Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
         ];
         let entries = match index {
@@ -1436,6 +1442,7 @@ const LIST_BOOKMARKS: usize = 0xE111;
 const LIST_BULLETS: usize = 0xE112;
 const LIST_TRACK_DISPLAY: usize = 0xE113;
 const LIST_OUTLINE_SHAPE: usize = 0xE114;
+const LIST_PREFERENCES: usize = 0xE115;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

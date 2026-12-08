@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
 };
 
-use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, off};
 
 const MAKE: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -24,40 +24,44 @@ const LEVEL: u16 = 2404;
 /// 표 차례, 그림 차례, 수식 차례.
 const OBJECTS: u16 = 2405;
 const CODES: u16 = 2408;
+const STYLES: u16 = 2409;
 const RIGHT_EDGE: u16 = 2410;
 const RIGHT_TAB: u16 = 2411;
 const WHERE: u16 = 2412;
 const LEADER: u16 = 2413;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
-static LAYOUT: Layout = Layout { width: 486, height: 440, controls: &CONTROLS, decor: &[] };
+// Positions follow Hangul 2024's 차례 만들기 (500 x 654 with its title bar), read from its
+// accessibility tree: 차례 형식, 만들 차례, 탭 모양 and 기타 inside one frame, buttons to the right.
+static LAYOUT: Layout = Layout { width: 498, height: 623, controls: &CONTROLS, decor: &[Decor::Frame([16, 11, 381, 602])] };
 
-static CONTROLS: [Control; 25] = [
-    c(MAKE, Kind::DefaultButton, [392, 14, 82, 26], "만들기(&D)"),
-    c(CANCEL, Kind::Button, [392, 46, 82, 26], "취소"),
-    c(0, Kind::Section, [16, 14, 362, 16], "차례 형식"),
-    off(AS_FIELD, Kind::Radio, [28, 38, 110, 20], "필드로 넣기"),
-    c(AS_TEXT, Kind::Radio, [180, 38, 140, 20], "문자열로 넣기"),
-    c(0, Kind::Section, [16, 68, 362, 16], "만들 차례"),
-    c(TITLES, Kind::Check, [28, 92, 120, 20], "제목 차례"),
-    c(BY_OUTLINE, Kind::Check, [48, 116, 170, 20], "개요 문단으로 모으기"),
-    c(0, Kind::LabelRight, [48, 142, 60, 20], "개요 수준"),
-    c(LEVEL, Kind::Combo, [114, 140, 90, 23], ""),
-    c(0, Kind::Label, [210, 142, 40, 20], "까지"),
-    off(0, Kind::Check, [48, 168, 170, 20], "스타일로 모으기"),
-    c(CODES, Kind::Check, [48, 192, 170, 20], "차례 코드로 모으기"),
-    c(OBJECTS, Kind::Check, [28, 218, 120, 20], "표 차례"),
-    c(OBJECTS + 1, Kind::Check, [28, 242, 120, 20], "그림 차례"),
-    c(OBJECTS + 2, Kind::Check, [28, 266, 120, 20], "수식 차례"),
-    c(0, Kind::Section, [16, 298, 362, 16], "탭 모양"),
-    off(RIGHT_EDGE, Kind::Radio, [28, 322, 200, 20], "문단 오른쪽 끝 자동 탭"),
-    c(RIGHT_TAB, Kind::Radio, [28, 346, 120, 20], "오른쪽 탭"),
-    c(0, Kind::Label, [160, 346, 60, 20], "채울 모양"),
-    c(LEADER, Kind::Combo, [222, 344, 110, 23], ""),
-    c(0, Kind::Section, [16, 378, 362, 16], "기타"),
-    c(0, Kind::LabelRight, [16, 404, 64, 20], "만들 위치"),
-    off(WHERE, Kind::Combo, [86, 402, 180, 23], ""),
-    off(0, Kind::Check, [276, 404, 140, 20], "하이퍼링크 만들기"),
+static CONTROLS: [Control; 26] = [
+    c(MAKE, Kind::DefaultButton, [407, 10, 80, 28], "만들기(&D)"),
+    c(CANCEL, Kind::Button, [407, 44, 80, 28], "취소"),
+    c(0, Kind::Section, [32, 24, 350, 16], "차례 형식"),
+    off(AS_FIELD, Kind::Radio, [42, 44, 160, 20], "필드로 넣기(&F)"),
+    c(AS_TEXT, Kind::Radio, [208, 44, 160, 20], "문자열로 넣기(&N)"),
+    c(0, Kind::Section, [32, 73, 350, 16], "만들 차례"),
+    c(TITLES, Kind::Check, [42, 93, 120, 20], "제목 차례(&S)"),
+    c(BY_OUTLINE, Kind::Check, [62, 114, 300, 20], "개요 문단으로 모으기(&O)"),
+    c(0, Kind::Label, [66, 141, 50, 20], "개요 수준"),
+    c(LEVEL, Kind::Combo, [119, 139, 91, 23], ""),
+    c(0, Kind::Label, [216, 141, 30, 20], "까지"),
+    off(0, Kind::Check, [62, 168, 300, 20], "스타일로 모으기(&Y)"),
+    off(STYLES, Kind::List, [63, 190, 306, 128], ""),
+    c(CODES, Kind::Check, [62, 320, 300, 20], "차례 코드로 모으기(&C)"),
+    c(OBJECTS, Kind::Check, [42, 347, 320, 20], "표 차례(&T)"),
+    c(OBJECTS + 1, Kind::Check, [42, 371, 320, 20], "그림 차례(&G)"),
+    c(OBJECTS + 2, Kind::Check, [42, 395, 320, 20], "수식 차례(&M)"),
+    c(0, Kind::Section, [32, 424, 350, 16], "탭 모양"),
+    off(RIGHT_EDGE, Kind::Radio, [42, 444, 220, 20], "문단 오른쪽 끝 자동 탭(&I)"),
+    c(RIGHT_TAB, Kind::Radio, [42, 468, 120, 20], "오른쪽 탭(&R)"),
+    c(0, Kind::Label, [62, 495, 56, 20], "채울 모양"),
+    c(LEADER, Kind::Combo, [121, 493, 110, 23], ""),
+    c(0, Kind::Section, [32, 527, 350, 16], "기타"),
+    c(0, Kind::Label, [42, 550, 50, 20], "만들 위치"),
+    off(WHERE, Kind::Combo, [95, 548, 150, 23], ""),
+    off(0, Kind::Check, [42, 577, 200, 20], "하이퍼링크 만들기(&H)"),
 ];
 
 /// What 만들기 lists: outline levels for 제목 차례, and 표·그림·수식 차례.
@@ -106,6 +110,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준"], 2);
         hd::fill_combo(window, WHERE, &["현재 문서의 커서 위치"], 0);
         hd::fill_combo(window, LEADER, &["없음", "실선", "파선", "점선"], 3);
+        // The style names 스타일로 모으기 would offer, shown as Hangul lists them.
+        if let Ok(list) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(window), i32::from(STYLES)) } {
+            for name in ["바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6", "개요 7"] {
+                let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+            }
+        }
         return 1;
     }
     let Some(state) = state(window) else { return 0 };

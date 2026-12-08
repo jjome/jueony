@@ -763,7 +763,7 @@ impl WindowState {
                     let text = wide(label);
                     let checked = *id == LIST_GRID && hangul_chrome::view_flag("격자");
                     let greyed = match *id {
-                        LIST_OBJECT_PROPERTIES => self.object_properties_command(owner).is_none(),
+                        LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => self.object_properties_command(owner).is_none(),
                         LIST_OUTLINE_TOGGLE | LIST_OUTLINE_DEEPER | LIST_OUTLINE_SHALLOWER =>
                             self.preview.try_borrow().is_ok_and(|preview| preview.current_paragraph_outline().is_err()),
                         _ => false,
@@ -870,7 +870,9 @@ impl WindowState {
             LIST_OUTLINE_TOGGLE => self.step_paragraph_outline(owner, 0),
             LIST_OUTLINE_DEEPER => self.step_paragraph_outline(owner, 1),
             LIST_OUTLINE_SHALLOWER => self.step_paragraph_outline(owner, -1),
-            LIST_OBJECT_PROPERTIES => {
+            LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
+            LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
+            LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
                 if let Some(command) = self.object_properties_command(owner) {
                     self.run_file_command(owner, command);
                 }
@@ -900,7 +902,7 @@ impl WindowState {
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::FindNext, M::PreviousCaretPosition, M::NextCaretPosition]),
             Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), Grey("정렬(&B)..."), Separator,
-            Grey("고치기(&M)..."), Separator, Grey("OLE 연결(&L)..."), Grey("OLE 개체 속성(&E)..."), Separator,
+            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, Grey("OLE 연결(&L)..."), Grey("OLE 개체 속성(&E)..."), Separator,
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
@@ -910,7 +912,7 @@ impl WindowState {
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
             Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
             Sub("문서 창(&N)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Separator,
-            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), List("창 배열(&O)...", LIST_ARRANGE), Grey("창 목록(&F)..."), Separator,
+            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), List("창 배열(&O)...", LIST_ARRANGE), List("창 목록(&F)...", LIST_WINDOWS), Separator,
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
         const INSERT: &[FileEntry] = &[
@@ -923,7 +925,7 @@ impl WindowState {
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote]),
             Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStamp]), Grey("덧말 넣기(&A)..."),
-            Grey("문서 끼워 넣기(&F)..."), Separator,
+            List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja]), Separator,
             Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
             Item("상호 참조(&E)...", M::InsertCrossReference), Item("책갈피(&B)...", M::AddBodyBookmark), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
@@ -1118,6 +1120,42 @@ impl WindowState {
 
     /// Hangul's 창 배열 menu: lay the editor's windows out side by side, one above another,
     /// overlapping, or minimise them all.
+    /// Hangul's 창 목록: the open editor windows; choosing one brings it to the front.
+    fn chrome_window_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+        use windows::Win32::Foundation::{LPARAM, TRUE};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumThreadWindows, GetClassNameW, GetWindowTextW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> windows::core::BOOL {
+            let mut class = [0_u16; 64];
+            let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+            if unsafe { IsWindowVisible(window) }.as_bool() && String::from_utf16_lossy(&class[..length]) == "JueonyNativeWindow" {
+                unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
+            }
+            TRUE
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        let thread = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(owner, None) };
+        let _ = unsafe { EnumThreadWindows(thread, Some(collect), LPARAM(&mut windows as *mut Vec<HWND> as isize)) };
+        if windows.is_empty() {
+            windows.push(owner);
+        }
+        let titles: Vec<String> = windows.iter().enumerate().map(|(index, window)| {
+            let mut title = [0_u16; 260];
+            let length = unsafe { GetWindowTextW(*window, &mut title) }.max(0) as usize;
+            format!("&{} {}", index + 1, String::from_utf16_lossy(&title[..length]))
+        }).collect();
+        let current = windows.iter().position(|window| *window == owner);
+        let Some(choice) = self.chrome_choice(source, anchor, &titles, current) else { return };
+        let Some(target) = windows.get(choice).copied() else { return };
+        unsafe {
+            if IsIconic(target).as_bool() {
+                let _ = ShowWindow(target, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(target);
+        }
+    }
+
     fn chrome_arrange_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         use windows::Win32::Foundation::{LPARAM, TRUE};
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -1377,6 +1415,9 @@ const LIST_OUTLINE_TOGGLE: usize = 0xE107;
 const LIST_OUTLINE_DEEPER: usize = 0xE108;
 const LIST_OUTLINE_SHALLOWER: usize = 0xE109;
 const LIST_OBJECT_PROPERTIES: usize = 0xE10A;
+const LIST_EDIT_OBJECT: usize = 0xE10B;
+const LIST_WINDOWS: usize = 0xE10C;
+const LIST_INSERT_DOCUMENT: usize = 0xE10D;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

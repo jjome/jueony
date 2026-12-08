@@ -741,6 +741,23 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 변경 내용 표시 설정: keeps how tracked changes should be marked.
+    pub(super) fn open_track_display(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::track_display_dialog::choose_display(hwnd, crate::phrases::load_track_display());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(display) = chosen else { return };
+        if crate::phrases::save_track_display(display) {
+            self.set_notice(hwnd, "변경 내용 표시 설정을 저장했습니다. 쪽에 그리는 모양에는 아직 반영되지 않습니다.");
+        } else {
+            self.set_notice(hwnd, "변경 내용 표시 설정을 저장하지 못했습니다.");
+        }
+    }
+
     /// Hangul's 정렬: sorts the paragraphs the selection runs through.
     pub(super) fn sort_body_paragraphs(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

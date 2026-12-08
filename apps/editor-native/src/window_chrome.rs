@@ -876,6 +876,7 @@ impl WindowState {
             LIST_SORT => self.sort_body_paragraphs(owner),
             LIST_BOOKMARKS => self.open_body_bookmarks(owner),
             LIST_BULLETS => self.open_bullet_gallery(owner),
+            LIST_TRACK_DISPLAY => self.open_track_display(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -968,7 +969,7 @@ impl WindowState {
         ];
         const REVIEW: &[FileEntry] = &[
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
-            Item("변경 내용 추적(&C)", M::TrackChangesToggle), Grey("변경 내용 표시 설정(&S)..."), Separator,
+            Item("변경 내용 추적(&C)", M::TrackChangesToggle), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY), Separator,
             Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
             Item("새 메모(&M)", M::EditBodyMemo), Grey("메모 모양(&F)..."), Flag("모든 메모 표시(&U)", "메모"),
         ];
@@ -1429,6 +1430,7 @@ const LIST_FIND_DOCUMENT: usize = 0xE10F;
 const LIST_SORT: usize = 0xE110;
 const LIST_BOOKMARKS: usize = 0xE111;
 const LIST_BULLETS: usize = 0xE112;
+const LIST_TRACK_DISPLAY: usize = 0xE113;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

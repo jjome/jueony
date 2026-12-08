@@ -88,6 +88,16 @@ pub(crate) fn save_corrections(corrections: &[Phrase]) -> bool {
     named_file("quick_correct.tsv").is_some_and(|path| std::fs::write(path, format(corrections)).is_ok())
 }
 
+/// 변경 내용 표시 설정 as the user last set it.
+pub(crate) fn load_track_display() -> crate::track_display_dialog::Display {
+    named_file("track_display.txt").and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|line| crate::track_display_dialog::Display::from_line(&line)).unwrap_or_default()
+}
+
+pub(crate) fn save_track_display(display: crate::track_display_dialog::Display) -> bool {
+    named_file("track_display.txt").is_some_and(|path| std::fs::write(path, display.to_line()).is_ok())
+}
+
 /// 로마자 등록: Hangul words with the spelling the user saved for them.
 pub(crate) fn load_romans() -> Vec<Phrase> {
     named_file("romans.tsv").and_then(|path| std::fs::read_to_string(path).ok()).map(|source| parse(&source)).unwrap_or_default()

@@ -32,45 +32,69 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 /// HWPUNIT per millimetre.
 const UNITS_PER_MM: f64 = 7200.0 / 25.4;
 
+// Positions follow Hangul 2024's 단 설정 (617 x 650 with its title bar), read from its
+// accessibility tree.
 static LAYOUT: Layout = Layout {
-    width: 470,
-    height: 392,
+    width: 615,
+    height: 619,
     controls: &CONTROLS,
-    decor: &[Decor::Frame([14, 14, 356, 334])],
+    decor: &[Decor::Frame([16, 11, 498, 553])],
 };
 
-static CONTROLS: [Control; 31] = [
-    c(SET, Kind::DefaultButton, [380, 14, 77, 25], "설정(&D)"),
-    c(CANCEL, Kind::Button, [380, 46, 77, 25], "취소"),
-    c(0, Kind::Section, [24, 22, 336, 16], "자주 쓰이는 모양"),
-    c(SHAPE, Kind::OwnerButton, [34, 44, 46, 38], ""),
-    c(SHAPE + 1, Kind::OwnerButton, [98, 44, 46, 38], ""),
-    c(SHAPE + 2, Kind::OwnerButton, [162, 44, 46, 38], ""),
-    off(SHAPE + 3, Kind::OwnerButton, [226, 44, 46, 38], ""),
-    off(SHAPE + 4, Kind::OwnerButton, [290, 44, 46, 38], ""),
-    c(0, Kind::Caption, [34, 84, 46, 16], "하나"),
-    c(0, Kind::Caption, [98, 84, 46, 16], "둘"),
-    c(0, Kind::Caption, [162, 84, 46, 16], "셋"),
-    off(0, Kind::Caption, [226, 84, 46, 16], "왼쪽"),
-    off(0, Kind::Caption, [290, 84, 46, 16], "오른쪽"),
-    c(0, Kind::Section, [24, 110, 336, 16], "단 종류"),
-    c(KIND, Kind::Radio, [36, 132, 90, 20], "일반 다단"),
-    off(KIND + 1, Kind::Radio, [140, 132, 90, 20], "배분 다단"),
-    off(KIND + 2, Kind::Radio, [244, 132, 90, 20], "평행 다단"),
-    c(0, Kind::Label, [36, 166, 56, 20], "단 개수"),
-    field(COUNT, [96, 167, 40, 18], ""),
-    c(COUNT + SPIN, Kind::Spin, [140, 163, 15, 25], ""),
-    c(0, Kind::Label, [36, 196, 56, 20], "단 방향"),
-    c(DIRECTION, Kind::Radio, [96, 196, 80, 20], "왼쪽부터"),
-    off(DIRECTION + 1, Kind::Radio, [180, 196, 90, 20], "오른쪽부터"),
-    off(DIRECTION + 2, Kind::Radio, [276, 196, 60, 20], "맞쪽"),
-    off(SAME_WIDTH, Kind::Check, [36, 224, 120, 20], "너비 같게"),
-    off(DIVIDER, Kind::Check, [180, 224, 120, 20], "구분선 넣기"),
-    c(0, Kind::Section, [24, 254, 336, 16], "너비 및 간격"),
-    c(0, Kind::Label, [36, 280, 56, 20], "간격"),
-    field(GAP, [96, 281, 44, 18], "mm"),
-    c(GAP + SPIN, Kind::Spin, [169, 277, 15, 25], ""),
-    c(PREVIEW, Kind::OwnerStatic, [200, 274, 160, 66], ""),
+static CONTROLS: [Control; 53] = [
+    c(SET, Kind::DefaultButton, [524, 11, 80, 28], "설정(&D)"),
+    c(CANCEL, Kind::Button, [524, 45, 80, 28], "취소"),
+    c(0, Kind::Section, [32, 24, 467, 16], "단 종류"),
+    c(KIND, Kind::Radio, [42, 45, 76, 20], "일반 단(&C)"),
+    off(KIND + 1, Kind::Radio, [125, 45, 76, 20], "배분 단(&A)"),
+    off(KIND + 2, Kind::Radio, [208, 45, 76, 20], "평행 단(&P)"),
+    c(0, Kind::Section, [32, 73, 467, 16], "자주 쓰이는 모양"),
+    c(SHAPE, Kind::OwnerButton, [61, 97, 46, 38], ""),
+    c(SHAPE + 1, Kind::OwnerButton, [151, 97, 46, 38], ""),
+    c(SHAPE + 2, Kind::OwnerButton, [241, 97, 46, 38], ""),
+    off(SHAPE + 3, Kind::OwnerButton, [331, 97, 46, 38], ""),
+    off(SHAPE + 4, Kind::OwnerButton, [421, 97, 46, 38], ""),
+    c(0, Kind::Caption, [42, 139, 84, 16], "하나"),
+    c(0, Kind::Caption, [132, 139, 84, 16], "둘"),
+    c(0, Kind::Caption, [222, 139, 84, 16], "셋"),
+    off(0, Kind::Caption, [312, 139, 84, 16], "왼쪽"),
+    off(0, Kind::Caption, [402, 139, 84, 16], "오른쪽"),
+    c(0, Kind::Label, [42, 167, 40, 20], "단 개수"),
+    field(COUNT, [89, 168, 64, 18], ""),
+    c(COUNT + SPIN, Kind::Spin, [160, 164, 15, 25], ""),
+    c(0, Kind::Section, [32, 198, 201, 16], "구분선"),
+    off(DIVIDER, Kind::Check, [42, 219, 120, 20], "구분선 넣기(&F)"),
+    off(0, Kind::Label, [62, 243, 24, 20], "종류"),
+    off(3342, Kind::Combo, [90, 241, 127, 23], ""),
+    off(0, Kind::Label, [62, 273, 24, 20], "굵기"),
+    off(3343, Kind::Combo, [90, 271, 127, 23], ""),
+    off(0, Kind::Label, [62, 303, 24, 20], "색"),
+    off(3344, Kind::Combo, [90, 301, 127, 23], ""),
+    c(0, Kind::Label, [252, 200, 60, 20], "미리 보기"),
+    c(PREVIEW, Kind::OwnerStatic, [252, 228, 246, 132], ""),
+    c(0, Kind::Section, [32, 366, 269, 16], "너비 및 간격"),
+    c(0, Kind::Label, [42, 390, 40, 20], "단 번호"),
+    off(0, Kind::Label, [119, 390, 30, 20], "너비"),
+    c(0, Kind::Label, [215, 390, 30, 20], "간격"),
+    c(0, Kind::Label, [57, 420, 12, 20], "1"),
+    Control { enabled: false, ..field(3351, [89, 421, 44, 18], "mm") },
+    off(3351 + SPIN, Kind::Spin, [162, 417, 15, 25], ""),
+    field(GAP, [186, 421, 44, 18], "mm"),
+    c(GAP + SPIN, Kind::Spin, [259, 417, 15, 25], ""),
+    Control { enabled: false, ..field(3352, [89, 451, 44, 18], "mm") },
+    Control { enabled: false, ..field(3353, [186, 451, 44, 18], "mm") },
+    Control { enabled: false, ..field(3354, [89, 481, 44, 18], "mm") },
+    Control { enabled: false, ..field(3355, [186, 481, 44, 18], "mm") },
+    off(SAME_WIDTH, Kind::Check, [42, 507, 160, 20], "단 너비 동일하게(&E)"),
+    c(0, Kind::Section, [322, 366, 177, 16], "단 방향"),
+    c(DIRECTION, Kind::Radio, [332, 387, 100, 20], "왼쪽부터(&N)"),
+    off(DIRECTION + 1, Kind::Radio, [332, 411, 110, 20], "오른쪽부터(&G)"),
+    off(DIRECTION + 2, Kind::Radio, [332, 435, 80, 20], "맞쪽(&I)"),
+    c(0, Kind::Label, [30, 537, 56, 20], "적용 범위"),
+    off(3345, Kind::Combo, [88, 535, 145, 23], ""),
+    c(0, Kind::Label, [30, 572, 82, 23], "대화 상자 설정"),
+    c(0x73F0, Kind::Combo, [114, 572, 332, 23], ""),
+    off(0x73F1, Kind::Button, [452, 572, 46, 23], "구성..."),
 ];
 
 struct State {
@@ -238,6 +262,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let (count, gap) = state.initial;
         set_text(window, COUNT, &count.max(1).to_string());
         set_text(window, GAP, &gap_text(gap));
+        hd::fill_settings_row(window);
+        hd::fill_combo(window, 3342, &["실선"], 0);
+        hd::fill_combo(window, 3343, &["0.12 mm"], 0);
+        hd::fill_combo(window, 3344, &["검정"], 0);
+        hd::fill_combo(window, 3345, &["현재 구역"], 0);
         refresh(window);
         return 1;
     }

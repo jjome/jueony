@@ -11,7 +11,7 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
-pub(crate) use search_list::SearchHit;
+pub(crate) use search_list::{SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
 pub(crate) use track_changes::ChangeMarks;
@@ -258,6 +258,8 @@ pub struct Preview {
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
     bookmark_history: bookmark_navigation::BookmarkHistory,
+    /// Lines given a 제목 차례 표시 (0) or hidden by 차례 숨기기 (1) in this session, by their text.
+    contents_marks: [Vec<String>; 2],
     caret: TextPosition,
     selection: BodySelection,
     block_selection: Option<BlockSelection>,
@@ -527,6 +529,7 @@ impl Preview {
             version,
             saved_version: Some(version),
             bookmark_history: bookmark_navigation::BookmarkHistory::default(),
+            contents_marks: [Vec::new(), Vec::new()],
             caret: START,
             selection: BodySelection::default(),
             block_selection: None,
@@ -7588,6 +7591,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.draft_text_box = None;
         self.group_draft = None;
         self.cell_text_box_draft = None;
+        self.contents_marks = [Vec::new(), Vec::new()];
         self.restored_group_child = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();

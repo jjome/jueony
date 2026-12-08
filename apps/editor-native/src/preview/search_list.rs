@@ -125,8 +125,9 @@ impl Preview {
     }
 
     /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
-    pub(crate) fn contents_entries(&self, levels: u8) -> Vec<(u8, String, u32)> {
+    pub(crate) fn contents_entries(&self, levels: Option<u8>, codes: bool) -> Vec<(u8, String, u32)> {
         let mut entries = Vec::new();
+        let [titles, hidden] = &self.contents_marks;
         for section in 0.. {
             if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
                 break;
@@ -134,11 +135,17 @@ impl Preview {
             for index in 0.. {
                 let paragraph = Paragraph { section, index };
                 let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
-                let Some(level) = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level) else { continue };
                 let text = text.trim();
-                if level >= levels || text.is_empty() {
+                if text.is_empty() || hidden.iter().any(|line| line == text) {
                     continue;
                 }
+                let outline = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level)
+                    .filter(|level| levels.is_some_and(|levels| *level < levels));
+                let level = match outline {
+                    Some(level) => level,
+                    None if codes && titles.iter().any(|line| line == text) => 0,
+                    None => continue,
+                };
                 let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
                 entries.push((level, text.to_owned(), page));
             }
@@ -189,6 +196,58 @@ impl Preview {
         }).collect()
     }
 
+    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) for the caret's line. The engine keeps
+    /// a line that holds a mark of its own from being typed in, so the line is remembered by
+    /// its text for this session instead.
+    pub(crate) fn mark_contents(&mut self, hide: bool) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let line = self.editor.paragraph(version, at.paragraph)?.trim().to_owned();
+        if line.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let marks = &mut self.contents_marks[usize::from(hide)];
+        if !marks.contains(&line) {
+            marks.push(line);
+        }
+        Ok(())
+    }
+
+    /// 차례 새로 고침: the lines `old` made earlier give way to `entries`. `None` when those
+    /// lines are no longer in the document as they were made.
+    pub(crate) fn refresh_contents(&mut self, old: &[String], entries: &[(u8, String, u32)], leader: u8) -> Result<Option<usize>, DocumentError> {
+        if old.is_empty() || entries.is_empty() {
+            return Ok(None);
+        }
+        let mut version = self.text_snapshot()?.version;
+        let mut first = None;
+        'sections: for section in 0.. {
+            let mut texts = Vec::new();
+            for index in 0.. {
+                let Ok(text) = self.editor.paragraph(version, Paragraph { section, index }) else { break };
+                texts.push(text);
+            }
+            if texts.is_empty() {
+                break;
+            }
+            if let Some(index) = texts.windows(old.len()).position(|run| run.iter().zip(old).all(|(have, made)| have == made)) {
+                first = Some(Paragraph { section, index });
+                break 'sections;
+            }
+        }
+        let Some(first) = first else { return Ok(None) };
+        // Empty the old lines and fold them into one, then make the list again there.
+        for offset in 0..old.len() {
+            let paragraph = Paragraph { section: first.section, index: first.index + offset };
+            version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph, bytes: 0..old[offset].len() }, replacement: "" })?;
+        }
+        for _ in 1..old.len() {
+            version = self.editor.join_paragraphs(version, first)?.version;
+        }
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: first, byte: 0 } }));
+        self.insert_contents(entries, leader).map(Some)
+    }
+
     /// 차례 만들기 (문자열로 넣기): one paragraph per entry at the caret, indented by level, with the
     /// page number after a tab. Returns how many lines went in.
     pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)], leader: u8) -> Result<usize, DocumentError> {
@@ -223,7 +282,7 @@ impl Preview {
                     version = next;
                 }
             }
-            let line = format!("{}{text}\t{page}", "  ".repeat(usize::from(*level)));
+            let line = contents_line(*level, text, *page);
             version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, replacement: &line })?;
             at.byte += line.len();
             let more_after = self.editor.paragraph(version, at.paragraph).is_ok_and(|text| text.len() > at.byte);
@@ -871,5 +930,51 @@ mod proof_mark_tests {
         let end = TextPosition { paragraph, byte: preview.editor.paragraph(preview.version, paragraph).unwrap().len() };
         let split = preview.editor.split_paragraph(preview.version, end).map(|_| ());
         assert_eq!(split, Ok(()), "Enter after a marked run");
+    }
+}
+
+
+/// One line of a made 차례: the title indented by level, a tab, and the page.
+pub(crate) fn contents_line(level: u8, text: &str, page: u32) -> String {
+    format!("{}{text}\t{page}", "  ".repeat(usize::from(level)))
+}
+
+#[cfg(test)]
+mod contents_mark_tests {
+    use super::*;
+
+    #[test]
+    fn marked_lines_are_gathered_and_the_list_refreshes() {
+        let mut preview = Preview::new().unwrap();
+        let mut type_line = |preview: &mut Preview, text: &str| {
+            for ch in text.chars() {
+                preview.insert_character(ch);
+            }
+        };
+        let enter = |preview: &mut Preview| {
+            let (version, at) = preview.body_insertion().unwrap();
+            let receipt = preview.editor.split_paragraph(version, at);
+            preview.apply_edit(receipt);
+        };
+        type_line(&mut preview, "가나");
+        assert_eq!(preview.mark_contents(false), Ok(()));
+        assert_eq!(preview.contents_entries(None, false), vec![], "marks count only when codes are gathered");
+        let entries = preview.contents_entries(None, true);
+        assert_eq!(entries, vec![(0, "가나".to_owned(), 1)]);
+        enter(&mut preview);
+        assert_eq!(preview.insert_contents(&entries, 3), Ok(1));
+        let old = vec![contents_line(0, "가나", 1)];
+        enter(&mut preview);
+        type_line(&mut preview, "다라");
+        assert_eq!(preview.mark_contents(false), Ok(()));
+        let entries = preview.contents_entries(None, true);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(preview.refresh_contents(&old, &entries, 3), Ok(Some(2)));
+        let line = |preview: &Preview, index: usize| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).unwrap().to_owned();
+        assert_eq!([line(&preview, 0), line(&preview, 1), line(&preview, 2), line(&preview, 3)], ["가나", "가나\t1", "다라\t1", "다라"].map(str::to_owned));
+        assert_eq!(preview.refresh_contents(&["없는 줄".to_owned()], &entries, 3), Ok(None), "a list that was changed is left alone");
+        preview.caret = TextPosition { paragraph: Paragraph { section: 0, index: 3 }, byte: 0 };
+        assert_eq!(preview.mark_contents(true), Ok(()));
+        assert_eq!(preview.contents_entries(None, true).len(), 1, "a hidden line is left out");
     }
 }

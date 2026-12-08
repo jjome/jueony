@@ -225,19 +225,10 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = choice else { return };
-        let entries = {
-            let preview = self.preview.borrow();
-            let mut entries = choice.levels.map(|levels| preview.contents_entries(levels)).unwrap_or_default();
-            for kind in 0..3 {
-                if choice.objects[kind] {
-                    entries.extend(preview.object_contents_entries(kind));
-                }
-            }
-            entries
-        };
+        let entries = self.gather_contents(choice);
         if entries.is_empty() {
             return self.set_notice(hwnd, if choice.objects == [false; 3] {
-                "차례로 모을 개요 문단이 없습니다. 제목 문단에 개요 수준을 먼저 정하세요."
+                "차례로 모을 제목이 없습니다. 제목 문단에 개요 수준을 정하거나 제목 차례 표시를 넣으세요."
             } else {
                 "차례로 모을 제목이나 표·그림·수식이 없습니다."
             });
@@ -245,11 +236,67 @@ impl WindowState {
         let result = self.preview.borrow_mut().insert_contents(&entries, choice.leader);
         match result {
             Ok(count) => {
+                remember_contents(choice, &entries);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.set_notice(hwnd, &format!("항목 {count}개로 차례를 만들었습니다."));
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 차례를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+        }
+    }
+
+    fn gather_contents(&self, choice: crate::contents_dialog::Choice) -> Vec<(u8, String, u32)> {
+        let preview = self.preview.borrow();
+        let mut entries = if choice.levels.is_some() || choice.codes { preview.contents_entries(choice.levels, choice.codes) } else { Vec::new() };
+        for kind in 0..3 {
+            if choice.objects[kind] {
+                entries.extend(preview.object_contents_entries(kind));
+            }
+        }
+        entries
+    }
+
+    /// 차례 새로 고침: the list made last is gathered again where it stands.
+    pub(super) fn refresh_body_contents(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((choice, old)) = LAST_CONTENTS.with(|last| last.borrow().clone()) else {
+            return self.set_notice(hwnd, "새로 고칠 차례가 없습니다. 차례 만들기로 먼저 차례를 만드세요.");
+        };
+        let entries = self.gather_contents(choice);
+        if entries.is_empty() {
+            return self.set_notice(hwnd, "차례로 모을 제목이 없어 그대로 두었습니다.");
+        }
+        let result = self.preview.borrow_mut().refresh_contents(&old, &entries, choice.leader);
+        match result {
+            Ok(Some(count)) => {
+                remember_contents(choice, &entries);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, &format!("항목 {count}개로 차례를 새로 고쳤습니다."));
+                self.refresh_file_view(hwnd);
+            }
+            Ok(None) => self.set_notice(hwnd, "만든 차례를 고친 뒤에는 새로 고칠 수 없습니다. 차례 만들기를 다시 실행하세요."),
+            Err(_) => self.set_notice(hwnd, "차례를 새로 고치지 못했습니다."),
+        }
+    }
+
+    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) at the caret.
+    pub(super) fn mark_body_contents(&self, hwnd: HWND, hide: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let result = self.preview.borrow_mut().mark_contents(hide);
+        match result {
+            Ok(()) => {
+                self.set_notice(hwnd, if hide {
+                    "이 문단을 차례에서 숨겼습니다."
+                } else {
+                    "제목 차례 표시를 넣었습니다. 차례 만들기에서 차례 코드로 모으기를 고르세요."
+                });
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 표시를 넣을 수 없습니다. 글자가 있는 본문 문단에 선택 없이 커서를 놓으세요."),
         }
     }
 
@@ -901,4 +948,14 @@ impl WindowState {
             Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
         }
     }
+}
+
+thread_local! {
+    /// The 차례 made last in this session: what was asked for and the lines that went in.
+    static LAST_CONTENTS: std::cell::RefCell<Option<(crate::contents_dialog::Choice, Vec<String>)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn remember_contents(choice: crate::contents_dialog::Choice, entries: &[(u8, String, u32)]) {
+    let lines = entries.iter().map(|(level, text, page)| crate::preview::contents_line(*level, text, *page)).collect();
+    LAST_CONTENTS.with(|last| *last.borrow_mut() = Some((choice, lines)));
 }

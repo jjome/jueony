@@ -23,6 +23,7 @@ const BY_OUTLINE: u16 = 2403;
 const LEVEL: u16 = 2404;
 /// 표 차례, 그림 차례, 수식 차례.
 const OBJECTS: u16 = 2405;
+const CODES: u16 = 2408;
 const RIGHT_EDGE: u16 = 2410;
 const RIGHT_TAB: u16 = 2411;
 const WHERE: u16 = 2412;
@@ -44,7 +45,7 @@ static CONTROLS: [Control; 25] = [
     c(LEVEL, Kind::Combo, [114, 140, 90, 23], ""),
     c(0, Kind::Label, [210, 142, 40, 20], "까지"),
     off(0, Kind::Check, [48, 168, 170, 20], "스타일로 모으기"),
-    off(0, Kind::Check, [48, 192, 170, 20], "차례 코드로 모으기"),
+    c(CODES, Kind::Check, [48, 192, 170, 20], "차례 코드로 모으기"),
     c(OBJECTS, Kind::Check, [28, 218, 120, 20], "표 차례"),
     c(OBJECTS + 1, Kind::Check, [28, 242, 120, 20], "그림 차례"),
     c(OBJECTS + 2, Kind::Check, [28, 266, 120, 20], "수식 차례"),
@@ -64,6 +65,8 @@ static CONTROLS: [Control; 25] = [
 pub(crate) struct Choice {
     pub(crate) levels: Option<u8>,
     pub(crate) objects: [bool; 3],
+    /// 차례 코드로 모으기: paragraphs carrying a 제목 차례 표시.
+    pub(crate) codes: bool,
     /// 채울 모양 before the page number: 0 없음, 1 실선, 2 파선, 3 점선.
     pub(crate) leader: u8,
 }
@@ -124,12 +127,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let checked = |id: u16| unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
             let level = hd::combo_selection(window, LEVEL).unwrap_or(2) as u8 + 1;
             let choice = Choice {
-                levels: checked(TITLES).then_some(level),
+                levels: (checked(TITLES) && checked(BY_OUTLINE)).then_some(level),
+                codes: checked(TITLES) && checked(CODES),
                 objects: [checked(OBJECTS), checked(OBJECTS + 1), checked(OBJECTS + 2)],
                 leader: hd::combo_selection(window, LEADER).map_or(3, |index| index.min(3) as u8),
             };
             // Nothing ticked: there is nothing to make, so the dialog stays.
-            if choice.levels.is_none() && choice.objects == [false; 3] {
+            if choice.levels.is_none() && !choice.codes && choice.objects == [false; 3] {
                 return 1;
             }
             state.choice.set(Some(choice));

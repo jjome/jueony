@@ -725,7 +725,7 @@ impl WindowState {
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
-            Item("PDF로 저장하기(&F)...", M::ExportPdf), Grey("모바일 최적화 문서로 저장하기(&B)..."), Separator,
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
             Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
@@ -906,6 +906,12 @@ impl WindowState {
                 crate::look_dialogs::show_drop_cap(owner);
                 self.set_notice(owner, "문단 첫 글자 장식은 아직 넣을 수 없어 없음만 고를 수 있습니다.");
             }
+            LIST_MOBILE_SAVE => {
+                // There is no separate mobile form here; the document is saved under a new name.
+                self.set_notice(owner, "모바일용 변환은 따로 없어 다른 이름으로 저장하기를 엽니다.");
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
+            }
+            LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -1013,7 +1019,7 @@ impl WindowState {
             Sub("프레젠테이션(&P)", &[M::PrintPreview]), Separator,
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
             Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
-            Grey("COM 추가 기능 설정(&A)..."), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
+            List("COM 추가 기능 설정(&A)...", LIST_COM_ADDINS), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
             List("환경 설정(&U)...", LIST_PREFERENCES), List("스킨 설정(&I)...", LIST_SKIN), Separator,
             Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
         ];
@@ -1469,6 +1475,8 @@ const LIST_CCL: usize = 0xE119;
 const LIST_PASSWORD_CHANGE: usize = 0xE11A;
 const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
+const LIST_MOBILE_SAVE: usize = 0xE11D;
+const LIST_COM_ADDINS: usize = 0xE11E;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

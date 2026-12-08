@@ -631,6 +631,9 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 invalidate(hwnd);
+                if kind == 8 {
+                    self.set_notice(hwnd, "문단 띠를 넣었습니다.");
+                }
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 도형을 넣을 수 없습니다."),
         }

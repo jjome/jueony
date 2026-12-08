@@ -870,6 +870,7 @@ impl WindowState {
             LIST_OUTLINE_TOGGLE => self.step_paragraph_outline(owner, 0),
             LIST_OUTLINE_DEEPER => self.step_paragraph_outline(owner, 1),
             LIST_OUTLINE_SHALLOWER => self.step_paragraph_outline(owner, -1),
+            LIST_PARAGRAPH_BAND => self.insert_body_shape(owner, 8),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -920,7 +921,7 @@ impl WindowState {
             Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), GreySub("개체(&O)"),
-            Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), Grey("문단 띠(&L)"), Separator,
+            Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote]),
@@ -1418,6 +1419,7 @@ const LIST_OBJECT_PROPERTIES: usize = 0xE10A;
 const LIST_EDIT_OBJECT: usize = 0xE10B;
 const LIST_WINDOWS: usize = 0xE10C;
 const LIST_INSERT_DOCUMENT: usize = 0xE10D;
+const LIST_PARAGRAPH_BAND: usize = 0xE10E;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

@@ -615,6 +615,19 @@ impl Preview {
     /// body caret. Hangul draws it by dragging; a click there gives its default size.
     pub(crate) fn insert_shape(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
+        // 문단 띠 (8) is a straight line from the body's left edge to its right edge.
+        let band = if kind == 8 {
+            let (_, _, setup) = self.current_page_setup()?;
+            let paper = match setup.orientation {
+                jueony_editor_native::PageOrientation::Portrait => setup.paper_width.0,
+                _ => setup.paper_height.0,
+            };
+            let left = setup.margins.left.0 + setup.margins.gutter.0;
+            Some((left, paper.saturating_sub(left + setup.margins.right.0)))
+        } else {
+            None
+        };
+        let kind = if band.is_some() { 3 } else { kind };
         let size = match kind {
             0 => (PageLength(17008), PageLength(5669)),
             7 => (PageLength(5669), PageLength(17008)),
@@ -622,6 +635,7 @@ impl Preview {
             3 => (PageLength(11339), PageLength(0)),
             _ => (PageLength(11339), PageLength(8504)),
         };
+        let size = band.map_or(size, |(_, width)| (PageLength(width), PageLength(0)));
         // Page DIPs (1/96 inch) to 1/7200 inch.
         let unit = |dips: f64| PageLength((dips.max(0.0) * 75.0).round() as u32);
         let offset = match self.editor.caret_rect(version, at) {
@@ -637,6 +651,7 @@ impl Preview {
                 }
             },
         };
+        let offset = band.map_or(offset, |(left, _)| (PageLength(left), offset.1));
         let updated = self.editor.insert_shape(version, at, kind, size, offset, text)?;
         LAST_SHAPE.set(Some((version.document, (offset.0.0, offset.1.0 + size.1.0))));
         self.cancel_pending_input();

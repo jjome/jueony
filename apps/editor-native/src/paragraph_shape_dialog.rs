@@ -107,7 +107,7 @@ static LAYOUT: Layout = Layout { width: 551, height: 611, controls: &CONTROLS, d
     Decor::Frame([33, 421, 399, 118]),
 ] };
 
-static CONTROLS: [Control; 102] = {
+static CONTROLS: [Control; 126] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(565, 457);
     [
         c(APPLY, Kind::DefaultButton, [460, 11, 81, 28], "설정(&D)"),
@@ -198,15 +198,39 @@ static CONTROLS: [Control; 102] = {
         Control { enabled: false, ..field(1167, [342, 485, 44, 18], "pt") },
         off(1168, Kind::Button, [236, 512, 46, 24], "변경"),
         c(DECOR, Kind::Section, [32, 58, 400, 16], "테두리"),
-        c(DECOR + 1, Kind::Label, [44, 84, 30, 23], "종류"),
-        c(BORDER_KIND, Kind::Combo, [87, 84, 134, 23], ""),
-        c(DECOR + 2, Kind::Label, [243, 84, 30, 23], "색"),
-        c(BORDER_COLOUR, Kind::OwnerButton, [280, 84, 60, 23], "테두리 색"),
-        c(DECOR + 3, Kind::Section, [32, 126, 400, 16], "배경"),
-        c(DECOR + 4, Kind::Label, [44, 152, 30, 23], "면 색"),
-        c(FILL_KIND, Kind::Combo, [87, 152, 134, 23], ""),
-        c(DECOR + 5, Kind::Label, [243, 152, 30, 23], "색"),
-        c(FILL_COLOUR, Kind::OwnerButton, [280, 152, 60, 23], "면 색"),
+        c(1300, Kind::Label, [44, 81, 26, 20], "종류"),
+        c(BORDER_KIND, Kind::Combo, [73, 79, 127, 23], ""),
+        off(1301, Kind::Label, [44, 111, 26, 20], "굵기"),
+        off(1187, Kind::Combo, [73, 109, 127, 23], ""),
+        c(1302, Kind::Label, [44, 141, 26, 20], "색"),
+        c(BORDER_COLOUR, Kind::OwnerButton, [73, 139, 127, 23], "테두리 색"),
+        off(1303, Kind::Check, [44, 169, 150, 20], "문단 테두리 연결"),
+        off(1304, Kind::Check, [44, 193, 150, 20], "선 모양 바로 적용"),
+        off(1305, Kind::List, [227, 79, 162, 134], ""),
+        off(1306, Kind::Button, [395, 79, 24, 24], "▔"),
+        off(1307, Kind::Button, [395, 189, 24, 24], "▁"),
+        off(1308, Kind::Button, [227, 219, 24, 24], "▏"),
+        off(1309, Kind::Button, [365, 219, 24, 24], "▕"),
+        off(1310, Kind::Button, [395, 219, 24, 24], "□"),
+        c(1311, Kind::Section, [32, 253, 400, 16], "배경"),
+        c(1312, Kind::Label, [44, 276, 50, 20], "면 색"),
+        c(FILL_KIND, Kind::Combo, [98, 274, 91, 23], ""),
+        c(FILL_COLOUR, Kind::OwnerButton, [195, 274, 40, 23], "면 색"),
+        off(1313, Kind::Label, [44, 306, 50, 20], "무늬 색"),
+        off(1189, Kind::Combo, [98, 304, 91, 23], ""),
+        off(1314, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
+        off(1188, Kind::Combo, [98, 334, 91, 23], ""),
+        c(1315, Kind::Section, [32, 368, 400, 16], "간격"),
+        off(1316, Kind::Label, [44, 391, 30, 20], "왼쪽"),
+        Control { enabled: false, ..field(1317, [89, 392, 44, 18], "mm") },
+        off(1318, Kind::Label, [44, 421, 38, 20], "오른쪽"),
+        Control { enabled: false, ..field(1319, [89, 422, 44, 18], "mm") },
+        off(1320, Kind::Label, [195, 391, 30, 20], "위쪽"),
+        Control { enabled: false, ..field(1321, [239, 392, 44, 18], "mm") },
+        off(1322, Kind::Label, [195, 421, 38, 20], "아래쪽"),
+        Control { enabled: false, ..field(1323, [239, 422, 44, 18], "mm") },
+        off(1324, Kind::Label, [345, 406, 26, 20], "모두"),
+        off(1325, Kind::Check, [44, 449, 150, 20], "문단 여백 무시"),
         c(UNAVAILABLE, Kind::Label, [44, 200, 380, 23], "이 탭의 설정은 아직 Jueony에서 바꿀 수 없습니다."),
         c(PREVIEW, Kind::OwnerStatic, [34, 422, 397, 116], ""),
         settings_label,
@@ -519,6 +543,9 @@ fn read_tabs(window: HWND, state: &State) -> Option<ParagraphTabs> {
 
 fn initialize_decoration(window: HWND, state: &State, decoration: Option<Decoration>) {
     let (border, fill) = decoration.unwrap_or((None, None));
+    hd::fill_combo(window, 1187, &["0.12 mm"], 0);
+    hd::fill_combo(window, 1188, &["없음"], 0);
+    hd::fill_combo(window, 1189, &["검정"], 0);
     hd::fill_combo(window, BORDER_KIND, &["없음", "실선"], usize::from(border.is_some()));
     hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(fill.is_some()));
     if !state.decorated {
@@ -583,7 +610,7 @@ fn show_tab(window: HWND, tab: usize) {
         if !shared {
             let page = match id {
                 UNAVAILABLE => 4,
-                DECOR..=DECOR_LAST => 3,
+                DECOR..=DECOR_LAST | 1300..=1339 => 3,
                 EXTENDED..UNAVAILABLE => 1,
                 TABS..=TAB_LAST => 2,
                 id if id == TAB_POSITION + SPIN => 2,

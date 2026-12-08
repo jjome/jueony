@@ -1528,6 +1528,15 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    /// 개요 번호 모양: each outline level's format string and number format code.
+    fn outline_scheme(&self, _document: &Self::Document) -> Result<[(String, u8); 7], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_outline_scheme(&self, _document: &mut Self::Document, _levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Whether a 구분선 is drawn between the section's columns.
     fn section_column_separator(&self, _document: &Self::Document, _section: usize) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -1,3 +1,4 @@
+mod outline_scheme;
 mod memos;
 mod fields;
 mod form_objects;

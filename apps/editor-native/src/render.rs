@@ -603,7 +603,12 @@ impl Surface {
             if pane == 0 {
                 self.target.BeginDraw();
                 // With 쪽 윤곽 off Hangul shows the page without its grey surround.
-                self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") { rgb(245, 245, 245) } else { rgb(255, 255, 255) }));
+                self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") {
+                    // The space around the page follows 스킨 설정; the page itself stays as it is.
+                    crate::hangul_chrome::skin_colour(crate::phrases::skin(), rgb(245, 245, 245))
+                } else {
+                    rgb(255, 255, 255)
+                }));
             }
             self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
             if draw_body {
@@ -692,16 +697,23 @@ impl Surface {
                 }
                 if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
                     // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
-                    self.paper.SetColor(&rgb(30, 110, 220));
+                    // 변경 내용 표시 설정 picks the colours, a double line and whether removals show.
+                    let display = crate::phrases::track_display();
+                    let [red, green, blue] = crate::track_display_dialog::mark_colour(display.colours[0], [30, 110, 220]);
+                    self.paper.SetColor(&rgb(red, green, blue));
                     for [left, right, y, height] in &self.change_marks.inserted {
                         let bottom = paper.top + (y + height) * page.zoom;
-                        self.target.FillRectangle(&D2D_RECT_F {
-                            left: paper.left + left * page.zoom, top: bottom - 2.0,
-                            right: paper.left + right * page.zoom, bottom,
-                        }, &self.paper);
+                        for line in 0..display.inserted_lines() {
+                            let bottom = bottom + f32::from(line) * 3.0;
+                            self.target.FillRectangle(&D2D_RECT_F {
+                                left: paper.left + left * page.zoom, top: bottom - if display.inserted_lines() == 2 { 1.0 } else { 2.0 },
+                                right: paper.left + right * page.zoom, bottom,
+                            }, &self.paper);
+                        }
                     }
-                    self.paper.SetColor(&rgb(220, 40, 40));
-                    for [x, y, height] in &self.change_marks.deleted {
+                    let [red, green, blue] = crate::track_display_dialog::mark_colour(display.colours[1], [220, 40, 40]);
+                    self.paper.SetColor(&rgb(red, green, blue));
+                    for [x, y, height] in self.change_marks.deleted.iter().filter(|_| display.shows_deleted()) {
                         let left = paper.left + x * page.zoom;
                         self.target.FillRectangle(&D2D_RECT_F {
                             left: left - 1.0, top: paper.top + y * page.zoom,

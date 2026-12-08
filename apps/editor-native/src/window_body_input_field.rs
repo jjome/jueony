@@ -752,7 +752,8 @@ impl WindowState {
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(display) = chosen else { return };
         if crate::phrases::save_track_display(display) {
-            self.set_notice(hwnd, "변경 내용 표시 설정을 저장했습니다. 쪽에 그리는 모양에는 아직 반영되지 않습니다.");
+            self.set_notice(hwnd, "변경 내용 표시 설정을 저장했습니다.");
+            invalidate(hwnd);
         } else {
             self.set_notice(hwnd, "변경 내용 표시 설정을 저장하지 못했습니다.");
         }

@@ -42,6 +42,28 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 문서 암호 변경/해제. Jueony never keeps a protected file open for editing, so
+    /// the file is picked here and its password dialog offers the change and the plain copy.
+    pub(super) fn change_or_remove_document_password(&self, hwnd: HWND) {
+        if !self.begin_file_prompt(hwnd) {
+            return;
+        }
+        match file_dialog::open_document(hwnd) {
+            Ok(Some(path)) => {
+                let prepared = self.preview.borrow().prepare_file_open(path);
+                match prepared {
+                    Ok(jueony_editor_native::PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
+                    Ok(jueony_editor_native::PreparedFileOpen::Plain(_)) =>
+                        self.set_notice(hwnd, "고른 문서에는 암호가 없습니다. 암호는 보안 › 문서 암호 설정으로 겁니다."),
+                    Err(error) => show_file_error(hwnd, file_error_message(error)),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => show_file_error(hwnd, &error.to_string()),
+        }
+        self.end_file_prompt(hwnd);
+    }
+
     pub(super) fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
         use crate::model_dialog::ProtectedOpenAction;
         let input = match crate::model_dialog::collect_open_password(hwnd) {

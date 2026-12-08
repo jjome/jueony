@@ -1358,6 +1358,22 @@ impl Preview {
         self.editor.section_columns(target.0, target.1.paragraph.section)
     }
 
+    /// 개요 번호 모양: the marks the document's outline levels use now.
+    pub(crate) fn outline_scheme(&self) -> Result<[(String, u8); 7], DocumentError> {
+        let (version, _) = self.body_insertion()?;
+        self.editor.outline_scheme(version)
+    }
+
+    /// Gives the outline levels new marks; returns whether anything changed.
+    pub(crate) fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
+        let (version, _) = self.body_insertion()?;
+        let updated = self.editor.set_outline_scheme(version, levels)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(updated != version)
+    }
+
     /// Whether the caret's section draws a 구분선 between its columns.
     pub(crate) fn section_column_separator(&self) -> Result<bool, DocumentError> {
         let (version, at) = self.body_insertion()?;

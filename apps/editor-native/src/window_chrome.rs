@@ -442,6 +442,7 @@ impl WindowState {
         };
         let mut painter = self.chrome.painter.borrow_mut();
         if let Some(painter) = painter.as_mut() {
+            let _skin = crate::hangul_chrome::SkinScope::enter();
             let hits = painter.paint(hdc, client.right, client.bottom, dpi, |canvas| { let hits = match part {
                 Part::Top => {
                     let available = |command: MenuCommand| self.chrome_available(command);
@@ -878,8 +879,20 @@ impl WindowState {
             LIST_BULLETS => self.open_bullet_gallery(owner),
             LIST_TRACK_DISPLAY => self.open_track_display(owner),
             LIST_OUTLINE_SHAPE => {
-                crate::outline_number_dialog::show(owner);
-                self.set_notice(owner, "개요 번호 모양은 문서에 든 것을 그대로 씁니다. 수준은 개요 적용/해제와 한 수준 증가·감소로 바꾸세요.");
+                use crate::outline_number_dialog::{engine_levels, scheme_of, show};
+                let current = self.preview.borrow().outline_scheme().ok().and_then(|levels| scheme_of(&levels));
+                if let Some(levels) = show(owner, current).and_then(engine_levels) {
+                    let changed = self.preview.borrow_mut().set_outline_scheme(&levels);
+                    match changed {
+                        Ok(true) => {
+                            self.sync_active_tsf(&mut self.preview.borrow_mut());
+                            self.refresh_file_view(owner);
+                            self.set_notice(owner, "개요 번호 모양을 바꿨습니다.");
+                        }
+                        Ok(false) => {}
+                        Err(_) => self.set_notice(owner, "이 문서의 개요 번호 모양은 바꿀 수 없습니다."),
+                    }
+                }
             }
             LIST_PREFERENCES => {
                 // The dialog keeps three choices itself and hands the recovery settings over.
@@ -894,19 +907,30 @@ impl WindowState {
                 invalidate(owner);
             }
             LIST_SKIN => {
-                crate::look_dialogs::show_skin(owner);
-                self.set_notice(owner, "스킨은 밝은 모양 하나만 있습니다.");
+                if crate::look_dialogs::show_skin(owner) {
+                    use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
+                    let _ = unsafe { RedrawWindow(Some(owner), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN) };
+                }
             }
             LIST_RUBY => self.insert_body_ruby(owner),
             LIST_CCL => self.insert_body_ccl(owner),
             LIST_PASSWORD_CHANGE => {
-                crate::look_dialogs::show_password_change(owner);
-                self.set_notice(owner, "이 문서에는 암호가 없습니다. 암호가 걸린 문서는 아직 바꾸거나 풀 수 없습니다.");
+                self.set_notice(owner, "암호를 바꾸거나 풀 문서를 고르세요. 암호 입력 창에서 암호 변경과 암호 없는 사본 저장을 고를 수 있습니다.");
+                self.change_or_remove_document_password(owner);
             }
             LIST_KOGL => self.insert_body_kogl(owner),
             LIST_DROP_CAP => {
-                crate::look_dialogs::show_drop_cap(owner);
-                self.set_notice(owner, "문단 첫 글자 장식은 아직 넣을 수 없어 없음만 고를 수 있습니다.");
+                if let Some(lines) = crate::look_dialogs::show_drop_cap(owner) {
+                    let made = self.preview.borrow_mut().insert_drop_cap(lines);
+                    match made {
+                        Ok(()) => {
+                            self.sync_active_tsf(&mut self.preview.borrow_mut());
+                            self.refresh_file_view(owner);
+                            self.set_notice(owner, "문단 첫 글자를 장식했습니다. 되돌리려면 실행 취소하거나 글상자를 지우세요.");
+                        }
+                        Err(_) => self.set_notice(owner, "이 문단의 첫 글자는 장식할 수 없습니다. 글자로 시작하는 본문 문단에 캐럿을 두세요."),
+                    }
+                }
             }
             LIST_MOBILE_SAVE => {
                 // There is no separate mobile form here; the document is saved under a new name.

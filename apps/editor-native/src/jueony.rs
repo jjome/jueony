@@ -3392,6 +3392,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.project_table_cells(version, pages)
     }
 
+    /// 개요 번호 모양: each outline level's format string and number format code.
+    pub fn outline_scheme(&self, version: DocumentVersion) -> Result<[(String, u8); 7], DocumentError> {
+        self.host.outline_scheme(version)
+    }
+
+    /// Gives the outline levels new marks, as one undoable edit.
+    pub fn set_outline_scheme(&mut self, version: DocumentVersion, levels: &[(&str, u8); 7]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_outline_scheme(version, levels)
+    }
+
     /// Whether a 구분선 is drawn between one section's columns.
     pub fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<bool, DocumentError> {
         self.host.section_column_separator(version, section)

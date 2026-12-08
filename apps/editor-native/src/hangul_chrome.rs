@@ -152,6 +152,41 @@ pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: red as f32 / 255.0, g: green as f32 / 255.0, b: blue as f32 / 255.0, a: 1.0 }
 }
 
+thread_local! {
+    static SKIN_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While this lives, the main window's chrome is being painted and takes the chosen skin.
+/// Dialogs and menu icons use the same painter outside it and stay light.
+pub(crate) struct SkinScope;
+
+impl SkinScope {
+    pub(crate) fn enter() -> Self {
+        SKIN_SCOPE.set(true);
+        Self
+    }
+}
+
+impl Drop for SkinScope {
+    fn drop(&mut self) {
+        SKIN_SCOPE.set(false);
+    }
+}
+
+/// A chrome colour under a skin: greys shift, while icon and accent colours keep their hue.
+pub(crate) fn skin_colour(skin: u8, colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let (high, low) = (colour.r.max(colour.g).max(colour.b), colour.r.min(colour.g).min(colour.b));
+    if skin == 0 || high - low > 0.06 {
+        return colour;
+    }
+    let shift = |value: f32| if skin == 1 { value - 0.09 * value * value } else { 0.13 + (1.0 - value) * 0.80 };
+    D2D1_COLOR_F { r: shift(colour.r), g: shift(colour.g), b: shift(colour.b), a: colour.a }
+}
+
+fn skinned(colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if SKIN_SCOPE.get() { skin_colour(crate::phrases::skin(), colour) } else { colour }
+}
+
 /// Colours sampled from Hangul 2024 on a neutral background.
 pub(crate) mod palette {
     use super::rgb;
@@ -446,12 +481,12 @@ pub(crate) struct Canvas<'a> {
 
 impl Canvas<'_> {
     fn colour(&self, colour: D2D1_COLOR_F) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(&colour) };
+        unsafe { self.brush.SetColor(&skinned(colour)) };
         self.brush
     }
 
     pub(crate) fn clear(&self, colour: D2D1_COLOR_F) {
-        unsafe { self.target.Clear(Some(&colour)) };
+        unsafe { self.target.Clear(Some(&skinned(colour))) };
     }
 
     pub(crate) fn fill(&self, rect: Rect, colour: D2D1_COLOR_F) {

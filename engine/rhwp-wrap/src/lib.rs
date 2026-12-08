@@ -4465,6 +4465,16 @@ impl Document {
         self.inner.section_column_separator(section)
     }
 
+    /// 개요 번호 모양: each outline level's format string and number format code.
+    pub fn outline_scheme(&self) -> Result<[(String, u8); 7], EditDocumentError> {
+        self.inner.outline_scheme()
+    }
+
+    /// Gives the outline levels new marks; `false` when they already are these.
+    pub fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, EditDocumentError> {
+        self.inner.set_outline_scheme(levels)
+    }
+
     /// Draws a thin solid 구분선 between the section's columns, or removes it.
     pub fn set_section_column_separator(&mut self, section: usize, on: bool) -> Result<bool, PageSetupError> {
         self.inner.set_section_column_separator(section, on)

@@ -94,16 +94,32 @@ pub(crate) fn load_track_display() -> crate::track_display_dialog::Display {
         .and_then(|line| crate::track_display_dialog::Display::from_line(&line)).unwrap_or_default()
 }
 
+thread_local! {
+    static TRACK_DISPLAY: std::cell::Cell<Option<crate::track_display_dialog::Display>> = const { std::cell::Cell::new(None) };
+}
+
+/// 변경 내용 표시 설정 in use while drawing. Tests never read the user's file.
+pub(crate) fn track_display() -> crate::track_display_dialog::Display {
+    TRACK_DISPLAY.get().unwrap_or_else(|| {
+        let display = if cfg!(test) { Default::default() } else { load_track_display() };
+        TRACK_DISPLAY.set(Some(display));
+        display
+    })
+}
+
 pub(crate) fn save_track_display(display: crate::track_display_dialog::Display) -> bool {
+    TRACK_DISPLAY.set(Some(display));
     named_file("track_display.txt").is_some_and(|path| std::fs::write(path, display.to_line()).is_ok())
 }
 
-/// 환경 설정 choices Jueony acts on: 파일 메뉴에 최근 문서 보이기, 확인하고 끝내기, 제목 표시줄에 파일 경로 표시.
+/// 환경 설정 choices Jueony acts on: 파일 메뉴에 최근 문서 보이기, 표 안에서 <Tab>으로 셀 이동,
+/// 확인하고 끝내기, 제목 표시줄에 파일 경로 표시.
 pub(crate) const SHOW_RECENT: u16 = 3003;
+pub(crate) const TABLE_TAB: u16 = 3015;
 pub(crate) const CONFIRM_QUIT: u16 = 3017;
 pub(crate) const TITLE_PATH: u16 = 3711;
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 3] = [(SHOW_RECENT, true), (CONFIRM_QUIT, false), (TITLE_PATH, false)];
+pub(crate) const PREFERENCES: [(u16, bool); 4] = [(SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false)];
 
 thread_local! {
     static PREFERENCE_CACHE: std::cell::RefCell<Option<Vec<(u16, bool)>>> = const { std::cell::RefCell::new(None) };
@@ -141,6 +157,25 @@ pub(crate) fn preference(id: u16) -> bool {
 pub(crate) fn save_preferences(values: &[(u16, bool)]) -> bool {
     PREFERENCE_CACHE.set(Some(values.to_vec()));
     named_file("preferences.txt").is_some_and(|path| std::fs::write(path, format_preferences(values)).is_ok())
+}
+
+thread_local! {
+    static SKIN: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
+
+/// 스킨 설정: 0 밝게, 1 연한 회색, 2 어둡게. Tests never read the user's file.
+pub(crate) fn skin() -> u8 {
+    SKIN.get().unwrap_or_else(|| {
+        let saved = if cfg!(test) { None } else { named_file("skin.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
+        let skin = saved.and_then(|text| text.trim().parse::<u8>().ok()).filter(|skin| *skin <= 2).unwrap_or(0);
+        SKIN.set(Some(skin));
+        skin
+    })
+}
+
+pub(crate) fn save_skin(skin: u8) -> bool {
+    SKIN.set(Some(skin.min(2)));
+    named_file("skin.txt").is_some_and(|path| std::fs::write(path, skin.min(2).to_string()).is_ok())
 }
 
 /// 메모 모양: how memo boxes are drawn in the page margin.
@@ -306,6 +341,19 @@ mod tests {
     }
 
     #[test]
+    fn a_skin_shifts_greys_and_keeps_icon_colours() {
+        use crate::hangul_chrome::{rgb, skin_colour};
+        let (white, text, blue) = (rgb(255, 255, 255), rgb(34, 34, 34), rgb(40, 130, 220));
+        assert_eq!(skin_colour(0, white).r, 1.0);
+        assert!(skin_colour(1, white).r < 0.93 && skin_colour(1, white).r > 0.88);
+        assert!(skin_colour(2, white).r < 0.2 && skin_colour(2, text).r > 0.75);
+        for skin in 0..3 {
+            assert_eq!(skin_colour(skin, blue).b, blue.b);
+        }
+        assert_eq!(super::skin(), 0);
+    }
+
+    #[test]
     fn a_memo_look_round_trips_and_refuses_choices_that_are_not_offered() {
         let look = MemoLook { width: 320, edge: 3, line: 1, weight: 2, fill: 4 };
         assert_eq!(MemoLook::from_line(&look.to_line()), Some(look));
@@ -319,9 +367,9 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n"), vec![(3003, false), (3017, false), (3711, true)]);
-        let saved = [(3003, false), (3017, true), (3711, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
-        assert!(preference(SHOW_RECENT) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
+        assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }
 }

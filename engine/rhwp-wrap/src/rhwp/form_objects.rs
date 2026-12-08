@@ -187,11 +187,13 @@ impl EngineDocument {
         &mut self, at: TextPosition, kind: u8, size: (crate::PageLength, crate::PageLength),
         offset: (crate::PageLength, crate::PageLength), text: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        if text.chars().any(char::is_control) || (!matches!(kind, 0 | 7) && !text.is_empty()) {
+        if text.chars().any(char::is_control) || (!matches!(kind, 0 | 7 | 9) && !text.is_empty())
+            || (kind == 9 && (text.chars().count() != 1 || at.byte != 0))
+        {
             return Err(EditDocumentError::InvalidRange);
         }
         let shape_type = match kind {
-            0 | 7 => "textbox",
+            0 | 7 | 9 => "textbox",
             1 => "rectangle",
             2 => "ellipse",
             3 => "line",
@@ -219,6 +221,13 @@ impl EngineDocument {
         let points: &[::rhwp::model::Point] = match kind { 5 => &triangle, 6 => &wave, _ => &[] };
         let links = super::control_codes::field_ids(&self.core, target);
         self.atomic_edit(|core| {
+            if kind == 9 {
+                // 문단 첫 글자 장식: the paragraph must start with the letter the box will hold.
+                let first = core.document().sections[target.section].paragraphs[target.paragraph].text.chars().next();
+                if first != text.chars().next() {
+                    return Err(EditDocumentError::InvalidRange);
+                }
+            }
             core.create_shape_control_native(
                 target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
@@ -231,6 +240,35 @@ impl EngineDocument {
                     .rposition(|control| matches!(control, Control::Shape(_))).ok_or(EditDocumentError::EditFailed)?;
                 core.insert_text_in_cell_native(target.section, target.paragraph, control, 0, 0, 0, text)
                     .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if kind == 9 {
+                // A borderless box, its letter as tall as the box. It stays placed on the paper, where
+                // the caller put the paragraph's corner: the engine wraps lines only beside such a box.
+                let control = core.document().sections[target.section].paragraphs[target.paragraph].controls.iter()
+                    .rposition(|control| matches!(control, Control::Shape(_))).ok_or(EditDocumentError::EditFailed)?;
+                let size_pt = (size.1.0 * 3 / 4 / 100).max(10) * 100;
+                core.apply_char_format_in_cell_native(
+                    target.section, target.paragraph, control, 0, 0, 0, 1, &format!("{{\"fontSize\":{size_pt}}}"),
+                ).map_err(|_| EditDocumentError::EditFailed)?;
+                core.set_shape_properties_native(target.section, target.paragraph, control,
+                    r#"{"textWrap":"Square","lineType":0,"borderWidth":0,"fillType":"none","outerMarginLeft":0,"outerMarginTop":0,"outerMarginBottom":0,"outerMarginRight":283}"#,
+                ).map_err(|_| EditDocumentError::EditFailed)?;
+                let paragraph = core.document_mut().sections.get_mut(target.section)
+                    .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                    .ok_or(EditDocumentError::EditFailed)?;
+                if let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control) {
+                    if let ::rhwp::model::shape::ShapeObject::Rectangle(rectangle) = shape.as_mut() {
+                        rectangle.common.drop_cap_style = if size.1.0 > 2 * size.0.0 {
+                            ::rhwp::model::shape::DropCapStyle::TripleLine
+                        } else {
+                            ::rhwp::model::shape::DropCapStyle::DoubleLine
+                        };
+                    }
+                }
+                // The letter leaves the line last: editing the text beside a placed box is what makes
+                // the engine lay the lines out around it.
+                core.set_section_def_all_native("{}").map_err(|_| EditDocumentError::EditFailed)?;
+                core.delete_text_native(target.section, target.paragraph, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
             }
             if kind == 7 {
                 // 세로 글상자: the box's list writes top to bottom (direction 1 in bits 0 to 2).
@@ -428,3 +466,38 @@ mod manuscript_tests {
     }
 }
 
+
+#[cfg(test)]
+mod drop_cap_tests {
+    use ::rhwp::model::control::Control;
+    use ::rhwp::model::shape::ShapeObject;
+
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageLength, TextPosition, TextRange, new_document, open_document};
+
+    #[test]
+    fn a_drop_cap_moves_the_first_letter_into_a_box_the_lines_wrap_beside() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "Dropcap paragraph with enough words to wrap over several lines so that the decorated first letter has text beside it and below it in the body of the page.";
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: text }).unwrap();
+        let plain: Vec<_> = document.inner.core.document().sections[0].paragraphs[0].line_segs.iter().map(|seg| (seg.column_start, seg.segment_width, seg.vertical_pos)).collect();
+        document.apply(DocumentEdit::InsertShape {
+            at: TextPosition { paragraph, byte: 0 }, kind: 9, size: (PageLength(3000), PageLength(3000)),
+            offset: (PageLength(8504), PageLength(9921)), text: "D",
+        }).unwrap();
+        let host = &document.inner.core.document().sections[0].paragraphs[0];
+        assert!(host.text.starts_with("ropcap"), "{}", host.text);
+        let Some(Control::Shape(shape)) = host.controls.iter().find(|control| matches!(control, Control::Shape(_))) else { panic!("no box") };
+        let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { panic!("not a box") };
+        let inner = &rectangle.drawing.text_box.as_ref().unwrap().paragraphs[0];
+        assert_eq!(inner.text, "D");
+        let size = document.inner.core.document().doc_info.char_shapes[inner.char_shapes[0].char_shape_id as usize].base_size;
+        let wrapped: Vec<_> = host.line_segs.iter().map(|seg| (seg.column_start, seg.segment_width, seg.vertical_pos)).collect();
+        assert!(size >= 1500, "{size}");
+        assert_ne!(plain, wrapped, "the first lines make room for the box");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_text(paragraph).unwrap().starts_with("ropcap"), "{format:?}");
+        }
+    }
+}

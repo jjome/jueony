@@ -169,7 +169,8 @@ impl WindowState {
             }
             return true;
         }
-        if key == VK_TAB.0 && !control && self.cell_has_focus() {
+        // 환경 설정 › 표 안에서 <Tab>으로 셀 이동; without it Tab types a tab in the cell.
+        if key == VK_TAB.0 && !control && self.cell_has_focus() && crate::phrases::preference(crate::phrases::TABLE_TAB) {
             if !self.tsf_is_composing() {
                 self.cancel_text_drag(hwnd);
                 self.run_edit_key(hwnd, |preview| preview.move_table_cell(shift));

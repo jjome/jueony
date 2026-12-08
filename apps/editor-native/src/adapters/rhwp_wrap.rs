@@ -2121,6 +2121,14 @@ impl DocumentEngine for RhwpWrap {
         document.section_columns(section).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(page_setup_error)
     }
 
+    fn outline_scheme(&self, document: &Document) -> Result<[(String, u8); 7], DocumentError> {
+        document.outline_scheme().map_err(edit_error)
+    }
+
+    fn set_outline_scheme(&self, document: &mut Document, levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
+        document.set_outline_scheme(levels).map_err(edit_error)
+    }
+
     fn section_column_separator(&self, document: &Document, section: usize) -> Result<bool, DocumentError> {
         document.section_column_separator(section).map_err(page_setup_error)
     }

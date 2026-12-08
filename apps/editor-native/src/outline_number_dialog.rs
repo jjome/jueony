@@ -37,9 +37,40 @@ const SCHEMES: [[&str; 5]; 12] = [
     ["없음", "없음", "없음", "없음", "..."],
 ];
 
+/// The schemes the engine can number: format strings (`^1` is level 1's number) with the
+/// number format code of each of the seven levels. The others stay greyed.
+const ENGINE_LEVELS: [Option<[(&str, u8); 7]>; 12] = [
+    Some([("^1.", 0), ("^2.", 8), ("^3)", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1)]),
+    None,
+    Some([("^1", 2), ("^2", 4), ("^3", 0), ("^4", 5), ("(^5)", 0), ("(^6)", 5), ("^7", 1)]),
+    None,
+    Some([("^1.", 2), ("^2.", 4), ("^3.", 0), ("^4)", 5), ("(^5)", 0), ("(^6)", 5), ("^7", 1)]),
+    Some([("^1.", 0), ("^1.^2.", 0), ("^1.^2.^3.", 0), ("^1.^2.^3.^4.", 0), ("^1.^2.^3.^4.^5.", 0), ("^1.^2.^3.^4.^5.^6.", 0), ("^1.^2.^3.^4.^5.^6.^7.", 0)]),
+    Some([("^1.", 0), ("^1.^2", 0), ("^1.^2.^3", 0), ("^1.^2.^3.^4", 0), ("^1.^2.^3.^4.^5", 0), ("^1.^2.^3.^4.^5.^6", 0), ("^1.^2.^3.^4.^5.^6.^7", 0)]),
+    Some([("^1.", 0), ("^2.", 8), ("^3.", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1)]),
+    None, None, None, None,
+];
+
+/// The marks of scheme `index` for the engine, when it can number them.
+pub(crate) fn engine_levels(index: usize) -> Option<[(&'static str, u8); 7]> {
+    ENGINE_LEVELS.get(index).copied().flatten()
+}
+
+/// Which offered scheme a document's outline marks are, if any.
+pub(crate) fn scheme_of(levels: &[(String, u8); 7]) -> Option<usize> {
+    ENGINE_LEVELS.iter().position(|scheme| scheme.is_some_and(|scheme| {
+        scheme.iter().zip(levels).all(|((format, code), (have, have_code))| format == have && code == have_code)
+    }))
+}
+
+thread_local! {
+    /// The highlighted scheme while the dialog is open; none when the document's is not offered.
+    static CHOSEN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 const fn cell(index: u16) -> Control {
     let rect = [43 + (index % 4) as i32 * 96, 51 + (index / 4) as i32 * 96, 96, 96];
-    if index == 0 { c(CELL, Kind::OwnerButton, rect, "") } else { off(CELL + index, Kind::OwnerButton, rect, "") }
+    if ENGINE_LEVELS[index as usize].is_some() { c(CELL + index, Kind::OwnerButton, rect, "") } else { off(CELL + index, Kind::OwnerButton, rect, "") }
 }
 
 // Positions follow Hangul 2024's 개요 번호 모양 (576 x 564 with its title bar).
@@ -59,15 +90,18 @@ static CONTROLS: [Control; 22] = [
     off(SCOPE, Kind::Combo, [96, 483, 150, 23], ""),
 ];
 
-/// Shows 개요 번호 모양. Nothing can change yet, so there is nothing to return.
-pub(crate) fn show(owner: HWND) {
+/// Shows 개요 번호 모양 with the document's scheme highlighted; returns the scheme chosen
+/// with 설정, when there is one.
+pub(crate) fn show(owner: HWND, current: Option<usize>) -> Option<usize> {
     let template = hd::template("개요 번호 모양", &LAYOUT);
-    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
-    unsafe {
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    CHOSEN.set(current);
+    let result = unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner), Some(dialog_proc), LPARAM(0),
         )
     };
+    (result == SET as isize).then(|| CHOSEN.get()).flatten()
 }
 
 fn draw_cell(item: &DRAWITEMSTRUCT) -> bool {
@@ -77,7 +111,8 @@ fn draw_cell(item: &DRAWITEMSTRUCT) -> bool {
     }
     let index = usize::from(id - CELL);
     let (area, hdc) = (item.rcItem, item.hDC);
-    let chosen = index == 0;
+    let chosen = CHOSEN.get() == Some(index);
+    let offered = ENGINE_LEVELS[index].is_some();
     unsafe {
         let face = CreateSolidBrush(COLORREF(if chosen { 0x00F3_E5D9 } else { 0x00FF_FFFF }));
         FillRect(hdc, &area, face);
@@ -93,7 +128,7 @@ fn draw_cell(item: &DRAWITEMSTRUCT) -> bool {
         let handle = CreateFontIndirectW(&font);
         let old = SelectObject(hdc, HGDIOBJ(handle.0));
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(if chosen { 0x0022_2222 } else { 0x00A0_A0A0 }));
+        SetTextColor(hdc, COLORREF(if offered { 0x0022_2222 } else { 0x00A0_A0A0 }));
         for (level, mark) in SCHEMES[index].iter().enumerate() {
             let mut wide: Vec<u16> = mark.encode_utf16().collect();
             if wide.is_empty() {
@@ -129,6 +164,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message == WM_CLOSE {
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message == WM_COMMAND && (CELL..CELL + 12).contains(&(word.0 as u16)) && (word.0 >> 16) as u16 == 0 {
+        let before = CHOSEN.replace(Some(usize::from(word.0 as u16 - CELL)));
+        for index in before.into_iter().chain(CHOSEN.get()) {
+            if let Ok(cell) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(window), i32::from(CELL) + index as i32) } {
+                let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(cell), None, true) };
+            }
+        }
         return 1;
     }
     if message == WM_COMMAND && matches!(word.0 as u16, SET | CANCEL) && (word.0 >> 16) as u16 == 0 {

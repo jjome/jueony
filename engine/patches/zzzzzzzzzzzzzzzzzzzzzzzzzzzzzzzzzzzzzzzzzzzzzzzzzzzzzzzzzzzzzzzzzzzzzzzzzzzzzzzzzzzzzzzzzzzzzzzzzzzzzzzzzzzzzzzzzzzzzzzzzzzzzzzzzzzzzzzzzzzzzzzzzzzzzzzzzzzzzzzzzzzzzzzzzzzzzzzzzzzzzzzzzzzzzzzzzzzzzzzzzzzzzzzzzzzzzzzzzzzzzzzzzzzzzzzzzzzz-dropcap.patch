@@ -1,0 +1,185 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -1874,7 +1874,7 @@
+             let mut pi = 0usize;
+             while pi < section.paragraphs.len() {
+                 if section.paragraphs[pi].controls.iter().any(|control| {
+-                    matches!(control, Control::Picture(picture) if !picture.common.treat_as_char)
++                    crate::renderer::layout::wrap_float_picture(control).is_some()
+                 }) {
+                     latest_non_tac_picture_host = Some(pi);
+                 }
+@@ -1948,7 +1948,7 @@
+                     // do not publish a scalar host row and leave the source
+                     // geometry intact for the caller's existing path.
+                     if section.paragraphs[pi].controls.iter().any(|control| {
+-                        matches!(control, Control::Picture(picture) if !picture.common.treat_as_char)
++                        crate::renderer::layout::wrap_float_picture(control).is_some()
+                     }) {
+                         break;
+                     }
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -562,7 +562,7 @@
+         let section = self.document.sections.get(section_idx)?;
+         let host_index = (0..=para_idx).rev().find(|&index| {
+             section.paragraphs[index].controls.iter().any(|control| {
+-                matches!(control, Control::Picture(picture) if !picture.common.treat_as_char)
++                crate::renderer::layout::wrap_float_picture(control).is_some()
+             })
+         })?;
+         let column_def = Self::find_column_def_for_paragraph(&section.paragraphs, host_index);
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3054,6 +3054,12 @@
+             Control::Picture(picture) if !picture.common.treat_as_char => {
+                 non_tac_pictures += 1;
+             }
++            // 문단 첫 글자 장식 글상자는 띄운 그림과 같은 자리를 차지한다.
++            Control::Shape(_)
++                if crate::renderer::layout::wrap_float_picture(control).is_some() =>
++            {
++                non_tac_pictures += 1;
++            }
+             // 글자처럼 취급 그림은 fill 이 인라인 토큰으로 폭을 계상한다
+             // (`inline_control_size_hwp`) — 사양하면 NO_LS 문단에서 인라인
+             // 아이콘 폭이 통째로 빠져 후속 텍스트가 아이콘 위에 겹친다.
+@@ -4212,16 +4218,16 @@
+         .controls
+         .iter()
+         .enumerate()
+-        .filter_map(|(index, control)| match control {
+-            Control::Picture(picture) if !picture.common.treat_as_char => {
+-                Some((index, picture.as_ref()))
+-            }
+-            _ => None,
++        .filter_map(|(index, control)| {
++            crate::renderer::layout::wrap_float_picture(control).map(|picture| (index, picture))
+         });
+     let (picture_control_index, picture) = host_pictures.next()?;
+     if host_pictures.next().is_some() {
+         return None;
+     }
++    // 첫 글자 장식은 구역의 첫 문단(단 나눔 표시가 있는 문단)에서도 시작한다.
++    let drop_cap_host = matches!(picture, std::borrow::Cow::Owned(_));
++    let picture: &crate::model::image::Picture = &picture;
+ 
+     // A paragraph-relative Picture starts at its control's raw UTF-16 stream
+     // position, not necessarily at the first visible character. Lay out a
+@@ -4268,7 +4274,8 @@
+         }
+ 
+         let paragraph_style = styles.para_styles.get(paragraph.para_shape_id as usize);
+-        if paragraph.column_type != ColumnBreakType::None
++        if (paragraph.column_type != ColumnBreakType::None
++            && !(drop_cap_host && paragraph_index == host_index))
+             || paragraph_style.is_some_and(|style| {
+                 style.spacing_before.abs() > f64::EPSILON
+                     || style.spacing_after.abs() > f64::EPSILON
+@@ -4277,7 +4284,7 @@
+             || box_for(paragraph)?.effective() != host_horizontal
+             || (paragraph_index != host_index
+                 && paragraph.controls.iter().any(|control| {
+-                    matches!(control, Control::Picture(picture) if !picture.common.treat_as_char)
++                    crate::renderer::layout::wrap_float_picture(control).is_some()
+                 }))
+         {
+             return None;
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4388,7 +4388,7 @@
+ // para_relative_float_table_lead 는 통합 테스트(tests/issue_6697_square_float_lead.rs)
+ // 에서 어울림 wrap 리드 계약을 직접 검증한다.
+ pub use table_layout::para_relative_float_table_lead;
+-pub(crate) use utils::{
++pub(crate) use utils::{wrap_float_picture, 
+     default_outline_numbering, drawing_to_line_style, drawing_to_shape_style,
+     expand_numbering_format, find_bin_data, find_bin_data_bytes, find_bin_data_index,
+     format_page_number, layout_rect_to_bbox, picture_display_size_hu, picture_flow_frame_size_hu,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5766,8 +5766,18 @@
+             // 읽으면 `col_x + cs` 로 여백을 한 번 먹고 아래 일반 여백 처리가 또
+             // 더한다(#5677 과 같은 이중 적용, 2×18.3px). 저장 lineseg 가 있을 때만
+             // 이 경로를 연다.
++            // 문단 첫 글자 장식 글상자 옆 줄은 밴드 조판이 방금 새긴 cs/sw 가 곧 글상자를
++            // 비킨 자리다 — 저장 줄이 없어도 그 값으로 줄을 놓는다.
+             let stored_geometry_source = para
+-                .map(|p| !crate::renderer::para_has_no_stored_line_segs(p))
++                .map(|p| {
++                    !crate::renderer::para_has_no_stored_line_segs(p)
++                        || p.controls.iter().any(|control| {
++                            matches!(
++                                super::wrap_float_picture(control),
++                                Some(std::borrow::Cow::Owned(_))
++                            )
++                        })
++                })
+                 .unwrap_or(false);
+             let uses_stored_segment_geometry = physical_frame_rows
+                 || (stored_geometry_source
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -88,6 +88,37 @@
+ /// 들어가 **정사각형**이
+ /// 되어(00493: 188.5×134.0mm 가 712×712px) 지면 밖으로 나간다. 프레임 값이 온전하면
+ /// 회전 후 프레임(common)을 그대로 쓴다.
++/// 어울림 줄 계산이 띄운 그림처럼 다루는 개체를 그림으로 돌려준다: 글자처럼 취급하지 않는
++/// 그림, 그리고 문단 첫 글자 장식 글상자(`drop_cap_style` 이 있는 Square 사각형).
++///
++/// 글상자는 틀(`common`)만 흐름에 참여하므로 같은 틀을 가진 빈 그림으로 넘긴다. 첫 글자
++/// 장식이 아닌 도형은 종전대로 어울림 줄을 새로 계산하지 않는다.
++pub(crate) fn wrap_float_picture(
++    control: &crate::model::control::Control,
++) -> Option<std::borrow::Cow<'_, Picture>> {
++    use crate::model::control::Control;
++    use crate::model::shape::{DropCapStyle, ShapeObject, TextWrap};
++    match control {
++        Control::Picture(picture) if !picture.common.treat_as_char => {
++            Some(std::borrow::Cow::Borrowed(picture.as_ref()))
++        }
++        Control::Shape(shape) => match shape.as_ref() {
++            ShapeObject::Rectangle(rectangle)
++                if !rectangle.common.treat_as_char
++                    && rectangle.common.text_wrap == TextWrap::Square
++                    && rectangle.common.drop_cap_style != DropCapStyle::None =>
++            {
++                Some(std::borrow::Cow::Owned(Picture {
++                    common: rectangle.common.clone(),
++                    ..Picture::default()
++                }))
++            }
++            _ => None,
++        },
++        _ => None,
++    }
++}
++
+ pub(crate) fn picture_display_size_hu(picture: &Picture) -> (i32, i32) {
+     if picture.shape_attr.rotation_angle.rem_euclid(360) != 0
+         && picture.common.width > 0
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -276,9 +276,14 @@
+         paragraph_top: Option<f64>,
+         styles: &ResolvedStyleSet,
+     ) {
+-        let Some(Control::Picture(picture)) = para.controls.get(control_index) else {
++        let Some(picture) = para
++            .controls
++            .get(control_index)
++            .and_then(crate::renderer::layout::wrap_float_picture)
++        else {
+             return;
+         };
++        let picture: &crate::model::image::Picture = &picture;
+         if picture.common.vert_rel_to == crate::model::shape::VertRelTo::Para
+             && paragraph_top.is_none()
+         {

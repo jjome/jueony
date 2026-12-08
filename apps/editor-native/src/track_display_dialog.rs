@@ -128,6 +128,29 @@ impl Display {
     }
 }
 
+/// The colour a 색 choice draws with; 만든 이별로 keeps the mark's own colour.
+pub(crate) fn mark_colour(choice: u8, own: [u8; 3]) -> [u8; 3] {
+    match choice {
+        1 => [220, 40, 40],
+        2 => [30, 110, 220],
+        3 => [40, 150, 70],
+        4 => [0, 0, 0],
+        _ => own,
+    }
+}
+
+impl Display {
+    /// How many lines go under inserted text: two for 이중 밑줄, otherwise one.
+    pub(crate) fn inserted_lines(self) -> u8 {
+        if self.shapes[0] == 4 { 2 } else { 1 }
+    }
+
+    /// 삭제 › 숨김 leaves no mark where text was removed.
+    pub(crate) fn shows_deleted(self) -> bool {
+        self.shapes[1] != 3
+    }
+}
+
 struct State {
     start: Display,
     result: Cell<Option<Display>>,
@@ -218,6 +241,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::Display;
+
+    #[test]
+    fn the_choices_decide_how_marks_are_drawn() {
+        let plain = Display::default();
+        assert_eq!((plain.inserted_lines(), plain.shows_deleted()), (1, true));
+        let chosen = Display { shapes: [4, 3, 0, 0], ..plain };
+        assert_eq!((chosen.inserted_lines(), chosen.shows_deleted()), (2, false));
+        assert_eq!(super::mark_colour(0, [1, 2, 3]), [1, 2, 3]);
+        assert_eq!(super::mark_colour(3, [1, 2, 3]), [40, 150, 70]);
+    }
 
     #[test]
     fn the_choices_round_trip_through_their_line() {

@@ -2977,6 +2977,22 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn outline_scheme(&self, document: &EngineDocument<E>) -> Result<[(String, u8); 7], DocumentError> {
+        self.engine.outline_scheme(&document.document)
+    }
+
+    pub(crate) fn set_outline_scheme(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, levels: &[(&str, u8); 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_outline_scheme(document, levels)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_column_separator(&self, document: &EngineDocument<E>, section: usize) -> Result<bool, DocumentError> {
         self.engine.section_column_separator(&document.document, section)
     }

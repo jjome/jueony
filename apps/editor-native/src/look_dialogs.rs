@@ -4,7 +4,7 @@
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::CheckRadioButton;
+use windows::Win32::UI::Controls::{BST_CHECKED, CheckRadioButton, IsDlgButtonChecked};
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDOK, SetWindowLongPtrW,
     SetWindowTextW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
@@ -58,8 +58,8 @@ static SKIN_CONTROLS: [Control; 14] = [
     c(CANCEL, Kind::Button, [493, 45, 80, 28], "취소"),
     c(0, Kind::Section, [32, 24, 436, 16], "모드 선택"),
     c(SKIN_MODE, Kind::Radio, [42, 45, 80, 20], "밝게(&B)"),
-    off(SKIN_MODE + 1, Kind::Radio, [42, 69, 100, 20], "연한 회색"),
-    off(SKIN_MODE + 2, Kind::Radio, [42, 93, 80, 20], "어둡게"),
+    c(SKIN_MODE + 1, Kind::Radio, [42, 69, 100, 20], "연한 회색"),
+    c(SKIN_MODE + 2, Kind::Radio, [42, 93, 80, 20], "어둡게"),
     off(SKIN_MODE + 3, Kind::Radio, [42, 117, 110, 20], "시스템 설정"),
     off(SKIN_MODE + 4, Kind::Radio, [42, 141, 110, 20], "사용자 정의"),
     c(0, Kind::Section, [32, 199, 436, 16], "스킨 그림"),
@@ -127,8 +127,8 @@ static DROP_CAP_CONTROLS: [Control; 24] = {
         c(CANCEL, Kind::Button, [357, 45, 80, 28], "취소"),
         c(0, Kind::Section, [32, 24, 300, 16], "모양"),
         c(3980, Kind::Button, [42, 46, 40, 40], "없음"),
-        off(3981, Kind::Button, [88, 46, 40, 40], "2줄"),
-        off(3982, Kind::Button, [134, 46, 40, 40], "3줄"),
+        c(3981, Kind::Button, [88, 46, 40, 40], "2줄"),
+        c(3982, Kind::Button, [134, 46, 40, 40], "3줄"),
         off(3983, Kind::Button, [180, 46, 40, 40], "여백"),
         c(0, Kind::Section, [32, 95, 300, 16], "글꼴/테두리"),
         rows[0][0], rows[0][1], rows[1][0], rows[1][1], rows[2][0], rows[2][1], rows[3][0], rows[3][1], rows[4][0], rows[4][1],
@@ -141,9 +141,18 @@ static DROP_CAP_CONTROLS: [Control; 24] = {
     ]
 };
 
-/// Shows 문단 첫 글자 장식 with 없음, the only shape Jueony can keep.
-pub(crate) fn show_drop_cap(owner: HWND) {
+thread_local! {
+    /// The 모양 pressed in 문단 첫 글자 장식: 0 없음, 2 or 3 lines; kept only after 설정.
+    static DROP_LINES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static DROP_SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Shows 문단 첫 글자 장식; returns the lines (2 or 3) chosen with 설정.
+pub(crate) fn show_drop_cap(owner: HWND) -> Option<u8> {
+    DROP_LINES.set(0);
+    DROP_SET.set(false);
     show(owner, "문단 첫 글자 장식", &DROP_CAP_LAYOUT, Which::DropCap);
+    Some(DROP_LINES.get()).filter(|lines| DROP_SET.get() && *lines != 0)
 }
 
 #[derive(Clone, Copy)]
@@ -171,9 +180,11 @@ pub(crate) fn show_memo_shape(owner: HWND) {
     show(owner, "메모 모양", &MEMO_LAYOUT, Which::Memo);
 }
 
-/// Shows 스킨 설정 with the one look Jueony has.
-pub(crate) fn show_skin(owner: HWND) {
+/// Shows 스킨 설정; returns whether a different skin was chosen and saved.
+pub(crate) fn show_skin(owner: HWND) -> bool {
+    let before = phrases::skin();
     show(owner, "스킨 설정", &SKIN_LAYOUT, Which::Skin);
+    phrases::skin() != before
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -197,7 +208,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체"], 0);
             }
             Which::Skin => {
-                let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE)) };
+                let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin()))) };
             }
             Which::Password => {}
             Which::DropCap => {
@@ -223,10 +234,27 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == WM_COMMAND && matches!(word.0 as u16, 3980..=3982) && (word.0 >> 16) as u16 == 0 {
+        let pressed = word.0 as u16;
+        DROP_LINES.set(match pressed { 3981 => 2, 3982 => 3, _ => 0 });
+        for id in 3980..=3982 {
+            hd::set_pressed(window, id, id == pressed);
+        }
+        return 1;
+    }
     if message == WM_COMMAND && matches!(word.0 as u16, SET | CANCEL) && (word.0 >> 16) as u16 == 0 {
         let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const (&'static Layout, Which)).as_ref() };
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Memo))) {
             phrases::save_memo_look(read_memo_look(window));
+        }
+        if word.0 as u16 == SET && matches!(state, Some((_, Which::DropCap))) {
+            DROP_SET.set(true);
+        }
+        if word.0 as u16 == SET && matches!(state, Some((_, Which::Skin))) {
+            let chosen = (0..3u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
+            if let Some(mode) = chosen {
+                phrases::save_skin(mode);
+            }
         }
         let _ = unsafe { EndDialog(window, (word.0 as u16) as isize) };
         return 1;

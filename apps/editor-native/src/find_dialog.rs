@@ -102,6 +102,33 @@ const OPTION_SPACES: u16 = 1915;
 const OPTION_HANJA: u16 = 1916;
 const OPTION_PARTICLES: u16 = 1917;
 const WHOLE_DOCUMENT: u16 = 1918;
+const FIND_ALL: u16 = 1919;
+
+thread_local! {
+    /// The text 모두 찾기 asked to list, until the window's find pane takes it.
+    static FIND_ALL_QUERY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The 찾을 내용 of a 모두 찾기 press, once.
+pub(crate) fn take_find_all_query() -> Option<String> {
+    FIND_ALL_QUERY.take()
+}
+
+/// 모두 찾기: hands 찾을 내용 to the owner's find pane, which lists every match.
+fn find_all(window: HWND) {
+    let Ok(edit) = (unsafe { GetDlgItem(Some(window), edt1 as i32) }) else { return };
+    let mut buffer = vec![0_u16; MAX_FIELD_UNITS + 1];
+    let read = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
+    let query = String::from_utf16_lossy(&buffer[..read]);
+    if query.is_empty() {
+        return;
+    }
+    FIND_ALL_QUERY.set(Some(query));
+    if let Ok(owner) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) } {
+        let find = crate::document_menu::MenuCommand::Find as usize;
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, WPARAM(find), LPARAM(0)) };
+    }
+}
 
 thread_local! {
     /// The last 선택 사항, kept between openings as Hangul does. 조사 자동 교정 starts on.
@@ -188,7 +215,7 @@ static FIND_LAYOUT: Layout = Layout { width: 548, height: 240, controls: &FIND_C
 
 static FIND_CONTROLS: [Control; 22] = [
     c(OK, Kind::DefaultButton, [445, 10, 94, 26], "다음 찾기(&F)"),
-    off(0, Kind::Button, [445, 43, 94, 26], "모두 찾기(&D)"),
+    c(FIND_ALL, Kind::Button, [445, 43, 94, 26], "모두 찾기(&D)"),
     c(CLOSE, Kind::Button, [445, 82, 94, 26], "닫기"),
     c(0, Kind::Label, [32, 24, 52, 23], "찾을 내용"),
     field(edt1 as u16, [88, 27, 276, 18], ""),
@@ -408,6 +435,10 @@ fn read_field(window: HWND, id: u32, field: &UnsafeCell<Field>) -> Option<String
 unsafe extern "system" fn limit_edit_fields(
     window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM,
 ) -> usize {
+    if message == 0x0111 && wparam.0 == usize::from(FIND_ALL) {
+        find_all(window);
+        return 1;
+    }
     if message != WM_INITDIALOG {
         // Hangul look: white background, painted field boxes and section rules.
         return match hd::handle(window, message, wparam, lparam) {

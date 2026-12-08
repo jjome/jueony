@@ -73,8 +73,20 @@ fn contains(rect: PaneRect, x: f32, y: f32) -> bool {
 impl WindowState {
     /// Ctrl+F: opens the 탐색 pane, or puts the cursor back in its search box.
     pub(super) fn show_find_pane(&self, owner: HWND) {
-        if let Some(pane) = self.chat_pane.find_pane.borrow().as_ref() {
-            let _ = unsafe { SetFocus(Some(pane.edit)) };
+        // 모두 찾기 in the 찾기 dialog lists its text here.
+        let asked = crate::find_dialog::take_find_all_query();
+        if let Some(query) = &asked {
+            self.find_inputs.borrow_mut().query.clone_from(query);
+        }
+        let open = self.chat_pane.find_pane.borrow().as_ref().map(|pane| pane.edit);
+        if let Some(edit) = open {
+            if let Some(query) = asked {
+                let wide: Vec<u16> = query.encode_utf16().chain([0]).collect();
+                let _ = unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
+                self.run_pane_search(owner);
+            } else {
+                let _ = unsafe { SetFocus(Some(edit)) };
+            }
             return;
         }
         if !register_class() {

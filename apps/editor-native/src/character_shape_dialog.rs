@@ -86,7 +86,7 @@ static LAYOUT: Layout = Layout { width: 693, height: 528, controls: &CONTROLS, d
     Decor::Frame([33, 333, 540, 134]),
 ] };
 
-static CONTROLS: [Control; 82] = {
+static CONTROLS: [Control; 94] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(494, 598);
     [
         c(APPLY, Kind::DefaultButton, [602, 11, 80, 28], "설정(&D)"),
@@ -129,44 +129,56 @@ static CONTROLS: [Control; 82] = {
         c(SHADE, Kind::OwnerButton, [89, 302, 88, 23], "음영 색"),
         c(EXT, Kind::Section, [32, 58, 541, 16], "그림자"),
         c(SHADOW_KIND, Kind::Radio, [44, 80, 60, 20], "없음"),
-        c(SHADOW_KIND + 1, Kind::Radio, [110, 80, 70, 20], "비연속"),
-        c(SHADOW_KIND + 2, Kind::Radio, [186, 80, 60, 20], "연속"),
-        c(EXT + 1, Kind::Label, [44, 108, 44, 23], "X 방향"),
-        field(SHADOW_X, [97, 111, 46, 18], "%"),
-        c(SHADOW_X + SPIN, Kind::Spin, [168, 107, 15, 25], ""),
-        c(EXT + 2, Kind::Label, [208, 108, 44, 23], "Y 방향"),
-        field(SHADOW_Y, [258, 111, 46, 18], "%"),
-        c(SHADOW_Y + SPIN, Kind::Spin, [329, 107, 15, 25], ""),
-        c(EXT + 3, Kind::Label, [370, 108, 20, 23], "색"),
-        c(SHADOW_COLOUR, Kind::OwnerButton, [397, 108, 60, 23], "그림자 색"),
-        c(EXT + 4, Kind::Section, [32, 142, 541, 16], "밑줄"),
-        c(EXT + 5, Kind::Label, [44, 166, 30, 23], "위치"),
-        c(UNDER_POSITION, Kind::Combo, [97, 166, 92, 23], ""),
-        c(EXT + 6, Kind::Label, [208, 166, 30, 23], "모양"),
-        c(UNDER_SHAPE, Kind::Combo, [242, 166, 110, 23], ""),
-        c(EXT + 7, Kind::Label, [370, 166, 20, 23], "색"),
-        c(UNDER_COLOUR, Kind::OwnerButton, [397, 166, 60, 23], "밑줄 색"),
-        c(EXT + 8, Kind::Section, [32, 200, 541, 16], "취소선"),
-        c(EXT + 9, Kind::Label, [44, 224, 30, 23], "모양"),
-        c(STRIKE_SHAPE, Kind::Combo, [97, 224, 110, 23], ""),
-        c(1020, Kind::Label, [370, 224, 20, 23], "색"),
-        c(STRIKE_COLOUR, Kind::OwnerButton, [397, 224, 60, 23], "취소선 색"),
-        c(1022, Kind::Section, [32, 258, 541, 16], "기타"),
-        c(1023, Kind::Label, [44, 282, 44, 23], "외곽선"),
-        c(OUTLINE_KIND, Kind::Combo, [97, 282, 110, 23], ""),
-        c(1025, Kind::Label, [222, 282, 40, 23], "강조점"),
-        c(EMPHASIS, Kind::Combo, [266, 282, 110, 23], ""),
-        c(KERNING, Kind::Check, [397, 283, 100, 20], "커닝"),
+        c(SHADOW_KIND + 1, Kind::Radio, [113, 80, 70, 20], "비연속"),
+        c(SHADOW_KIND + 2, Kind::Radio, [193, 80, 60, 20], "연속"),
+        c(EXT + 1, Kind::Label, [44, 108, 40, 23], "X 방향"),
+        field(SHADOW_X, [88, 111, 44, 18], "%"),
+        c(SHADOW_X + SPIN, Kind::Spin, [161, 107, 15, 25], ""),
+        c(EXT + 3, Kind::Label, [193, 108, 14, 23], "색"),
+        c(SHADOW_COLOUR, Kind::OwnerButton, [210, 108, 91, 23], "그림자 색"),
+        c(EXT + 2, Kind::Label, [44, 138, 40, 23], "Y 방향"),
+        field(SHADOW_Y, [88, 141, 44, 18], "%"),
+        c(SHADOW_Y + SPIN, Kind::Spin, [161, 137, 15, 25], ""),
+        c(EXT + 4, Kind::Section, [32, 167, 261, 16], "밑줄"),
+        c(EXT + 5, Kind::Label, [44, 193, 26, 23], "위치"),
+        c(UNDER_POSITION, Kind::Combo, [72, 193, 91, 23], ""),
+        c(EXT + 6, Kind::Label, [44, 223, 26, 23], "모양"),
+        c(UNDER_SHAPE, Kind::Combo, [72, 223, 91, 23], ""),
+        c(EXT + 7, Kind::Label, [44, 253, 26, 23], "색"),
+        c(UNDER_COLOUR, Kind::OwnerButton, [72, 253, 91, 23], "밑줄 색"),
+        c(EXT + 8, Kind::Section, [312, 167, 261, 16], "취소선"),
+        c(EXT + 9, Kind::Label, [324, 193, 26, 23], "모양"),
+        c(STRIKE_SHAPE, Kind::Combo, [352, 193, 91, 23], ""),
+        c(1020, Kind::Label, [324, 223, 26, 23], "색"),
+        c(STRIKE_COLOUR, Kind::OwnerButton, [352, 223, 91, 23], "취소선 색"),
+        c(1022, Kind::Section, [32, 282, 541, 16], "기타"),
+        c(1023, Kind::Label, [44, 308, 38, 23], "외곽선"),
+        c(OUTLINE_KIND, Kind::Combo, [83, 308, 91, 23], ""),
+        c(1025, Kind::Label, [44, 338, 38, 23], "강조점"),
+        c(EMPHASIS, Kind::Combo, [83, 338, 91, 23], ""),
+        off(1028, Kind::Check, [312, 304, 170, 20], "글꼴에 어울리는 빈칸"),
+        c(KERNING, Kind::Check, [312, 328, 100, 20], "커닝"),
         c(DECO, Kind::Section, [32, 58, 541, 16], "테두리"),
-        c(DECO + 1, Kind::Label, [44, 84, 30, 23], "종류"),
-        c(BORDER_KIND, Kind::Combo, [97, 84, 134, 23], ""),
-        c(DECO + 2, Kind::Label, [260, 84, 20, 23], "색"),
-        c(BORDER_COLOUR, Kind::OwnerButton, [287, 84, 60, 23], "테두리 색"),
-        c(DECO + 3, Kind::Section, [32, 126, 541, 16], "배경"),
-        c(DECO + 4, Kind::Label, [44, 152, 40, 23], "면 색"),
-        c(FILL_KIND, Kind::Combo, [97, 152, 134, 23], ""),
-        c(DECO + 5, Kind::Label, [260, 152, 20, 23], "색"),
-        c(FILL_COLOUR, Kind::OwnerButton, [287, 152, 60, 23], "면 색"),
+        c(DECO + 1, Kind::Label, [44, 81, 26, 20], "종류"),
+        c(BORDER_KIND, Kind::Combo, [73, 79, 127, 23], ""),
+        off(1400, Kind::Label, [44, 111, 26, 20], "굵기"),
+        off(1401, Kind::Combo, [73, 109, 127, 23], ""),
+        c(DECO + 2, Kind::Label, [44, 141, 26, 20], "색"),
+        c(BORDER_COLOUR, Kind::OwnerButton, [73, 139, 127, 23], "테두리 색"),
+        off(1402, Kind::List, [369, 79, 162, 134], ""),
+        off(1403, Kind::Button, [537, 79, 24, 24], "▔"),
+        off(1404, Kind::Button, [537, 189, 24, 24], "▁"),
+        off(1405, Kind::Button, [369, 219, 24, 24], "▏"),
+        off(1406, Kind::Button, [507, 219, 24, 24], "▕"),
+        off(1407, Kind::Button, [537, 219, 24, 24], "□"),
+        c(DECO + 3, Kind::Section, [32, 253, 541, 16], "배경"),
+        c(DECO + 4, Kind::Label, [44, 276, 50, 20], "면 색"),
+        c(FILL_KIND, Kind::Combo, [98, 274, 91, 23], ""),
+        c(FILL_COLOUR, Kind::OwnerButton, [195, 274, 40, 23], "면 색"),
+        off(DECO + 5, Kind::Label, [44, 306, 50, 20], "무늬 색"),
+        off(1408, Kind::Combo, [98, 304, 91, 23], ""),
+        off(1409, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
+        off(1410, Kind::Combo, [98, 334, 91, 23], ""),
         c(PREVIEW, Kind::OwnerStatic, [34, 334, 538, 132], ""),
         settings_label,
         settings_combo,
@@ -451,11 +463,11 @@ fn show_tab(window: HWND, tab: usize) {
         let id = unsafe { GetDlgCtrlID(control) } as u16;
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
-        let shared = matches!(id, APPLY | CANCEL | PREVIEW | 0x73F0 | 0x73F1)
+        let shared = matches!(id, APPLY | CANCEL | 0x73F0 | 0x73F1)
             || String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정";
         if !shared {
             let page = match id {
-                DECO..=DECO_LAST => 2,
+                DECO..=DECO_LAST | 1400..=1439 => 2,
                 SHADOW_KIND..=EXT_LAST => 1,
                 id if id == SHADOW_X + SPIN || id == SHADOW_Y + SPIN => 1,
                 _ => 0,
@@ -464,13 +476,25 @@ fn show_tab(window: HWND, tab: usize) {
         }
         child = unsafe { GetWindow(control, GW_HWNDNEXT) };
     }
+    // The preview is full height on 기본, shorter under 확장, and absent from 테두리/배경, as in Hangul.
+    if let Ok(preview) = unsafe { GetDlgItem(Some(window), i32::from(PREVIEW)) } {
+        let dpi = unsafe { GetDpiForWindow(window) } as i32;
+        let (top, height) = if tab == 0 { (334, 132) } else { (367, 99) };
+        let px = |value: i32| value * dpi.max(96) / 96;
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::MoveWindow(preview, px(34), px(top), px(538), px(height), true) };
+        let _ = unsafe { ShowWindow(preview, if tab == 2 { SW_HIDE } else { SW_SHOW }) };
+    }
     hd::set_active_tab(window, tab);
 }
 
 fn initialize(window: HWND, state: &State) {
     let owner = unsafe { GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
+    hd::set_first_page_decor(window, 2);
     hd::fill_settings_row(window);
+    hd::fill_combo(window, 1401, &["0.12 mm"], 0);
+    hd::fill_combo(window, 1408, &["검정"], 0);
+    hd::fill_combo(window, 1410, &["없음"], 0);
     hd::fill_combo(window, LANGUAGE, &LANGUAGES, 0);
     let shape = state.shape.borrow().clone();
     set_text(window, SIZE, &format!("{:.1}", f64::from(shape.size) / 100.0));

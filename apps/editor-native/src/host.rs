@@ -3240,6 +3240,19 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_range_page_binding(doc, version, sections, binding)
     }
+    pub(crate) fn section_page_grid(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(i16, i16), DocumentError> {
+        self.editing.section_page_grid(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_range_page_grid(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, grid: (i16, i16),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_range_page_grid(doc, version, sections, grid)
+    }
+
 
     pub(crate) fn section_page_setup(
         &self,

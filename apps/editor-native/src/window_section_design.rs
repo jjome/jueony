@@ -8,12 +8,13 @@ impl WindowState {
         };
         // 제본 is offered only where the engine can read it for this section.
         let binding = self.preview.borrow().current_page_binding();
+        let grid = self.preview.borrow().current_page_grid();
         let chosen = match binding {
-            Some(binding) => crate::page_setup_dialog::edit_page_setup_with_binding(hwnd, original, binding)
-                .map(|choice| choice.map(|(setup, binding, new_document)| (setup, Some(binding), new_document))),
-            None => edit_page_setup(hwnd, original).map(|choice| choice.map(|setup| (setup, None, false))),
+            Some(binding) => crate::page_setup_dialog::edit_page_setup_with_binding(hwnd, original, binding, grid)
+                .map(|choice| choice.map(|(setup, binding, new_document, grid)| (setup, Some(binding), new_document, grid))),
+            None => edit_page_setup(hwnd, original).map(|choice| choice.map(|setup| (setup, None, false, None))),
         };
-        let (updated, chosen, new_document) = match chosen {
+        let (updated, chosen, new_document, chosen_grid) = match chosen {
             Ok(Some(chosen)) => chosen,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
@@ -28,6 +29,13 @@ impl WindowState {
             match bound {
                 Ok(bound) => changed |= bound,
                 Err(_) => self.set_notice(hwnd, "현재 구역에 제본 방식을 적용할 수 없습니다."),
+            }
+        }
+        if let Some(chosen) = chosen_grid.filter(|chosen| Some(*chosen) != grid) {
+            let stored = self.preview.borrow_mut().apply_page_grid(section, chosen);
+            match stored {
+                Ok(stored) => changed |= stored,
+                Err(_) => self.set_notice(hwnd, "현재 구역에 줄 격자를 적용할 수 없습니다."),
             }
         }
         if changed {

@@ -113,6 +113,87 @@ impl EngineDocument {
         Ok(true)
     }
 
+    /// 줄 격자 and 글자 격자 of a section: each grid's pitch in HWPUNIT, 0 where it is off.
+    pub(crate) fn section_page_grid(&self, section: usize) -> Result<(i16, i16), PageSetupError> {
+        let section = self.core.document().sections.get(section).ok_or(PageSetupError::SectionNotFound)?;
+        Ok((section.section_def.line_grid, section.section_def.char_grid))
+    }
+
+    /// Stores 줄 격자 and 글자 격자 pitches (HWPUNIT, 0 turns one off) for a run of sections, as one edit.
+    pub(crate) fn set_section_range_page_grid(
+        &mut self, sections: std::ops::Range<usize>, (lines, characters): (i16, i16),
+    ) -> Result<bool, PageSetupError> {
+        let document = self.core.document();
+        if sections.is_empty() || sections.end > document.sections.len() {
+            return Err(PageSetupError::SectionNotFound);
+        }
+        if lines < 0 || characters < 0 {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        let mut plans = Vec::new();
+        for index in sections {
+            let original = &document.sections[index];
+            if (original.section_def.line_grid, original.section_def.char_grid) == (lines, characters) {
+                continue;
+            }
+            let current = read_page_setup(&original.section_def.page_def);
+            if !valid_geometry(current) || !supports_page_edit(original, current, current) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            let mut expected = copy_section_model(original);
+            if !raw_section_can_rebuild(original, &expected) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            expected.section_def.line_grid = lines;
+            expected.section_def.char_grid = characters;
+            for control in &mut expected.paragraphs[0].controls {
+                if let Control::SectionDef(owner) = control {
+                    owner.line_grid = lines;
+                    owner.char_grid = characters;
+                    break;
+                }
+            }
+            plans.push((index, expected));
+        }
+        if plans.is_empty() {
+            return Ok(false);
+        }
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            let failed = EditDocumentError::EditFailed;
+            for (index, expected) in plans {
+                let neighbors = other_section_state(core.document(), index);
+                {
+                    let section = core.document_mut().sections.get_mut(index).ok_or(failed)?;
+                    section.section_def.line_grid = lines;
+                    section.section_def.char_grid = characters;
+                    for control in &mut section.paragraphs[0].controls {
+                        if let Control::SectionDef(owner) = control {
+                            owner.line_grid = lines;
+                            owner.char_grid = characters;
+                            break;
+                        }
+                    }
+                }
+                // An empty page request makes the engine drop the section's stale stream and lay it out again.
+                core.set_page_def_native(index, "{}").map_err(|_| failed)?;
+                let document = core.document();
+                let current = document.sections.get(index).ok_or(failed)?;
+                if !matches_updated_section(expected, current, false)
+                    || other_section_state(document, index) != neighbors
+                    || document_resource_state(document) != resources
+                {
+                    return Err(failed);
+                }
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PageSetupError::RecoveryFailed,
+            _ => PageSetupError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+
     fn set_page_setup_for_indices(
         &mut self, indices: impl IntoIterator<Item = usize>, setup: SectionPageSetup,
     ) -> Result<bool, PageSetupError> {
@@ -325,6 +406,24 @@ mod tests {
             assert_eq!(document.set_section_range_page_binding(0..1, crate::PageBinding::Top), Ok(true));
             let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_page_binding(0), Ok(crate::PageBinding::Top), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn grid_is_stored_and_survives_saving() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::new_document(NewDocument::default()).unwrap();
+            assert_eq!(document.section_page_grid(0), Ok((0, 0)));
+            assert_eq!(document.set_section_range_page_grid(0..1, (0, 0)), Ok(false));
+            assert_eq!(document.set_section_range_page_grid(0..1, (-1, 0)), Err(PageSetupError::InvalidGeometry));
+            let setup = document.section_page_setup(0).unwrap();
+            assert_eq!(document.set_section_range_page_grid(0..1, (1200, 900)), Ok(true), "{format:?}");
+            assert_eq!(document.section_page_setup(0), Ok(setup));
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_page_grid(0), Ok((1200, 900)), "{format:?}");
+            assert_eq!(reopened.section_page_setup(0), Ok(setup), "{format:?}");
+            assert_eq!(document.set_section_range_page_grid(0..1, (0, 0)), Ok(true));
+            assert_eq!(document.section_page_grid(0), Ok((0, 0)));
         }
     }
 

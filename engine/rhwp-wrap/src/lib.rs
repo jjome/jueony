@@ -4406,6 +4406,19 @@ impl Document {
         self.inner.set_section_range_page_binding(sections, binding)
     }
 
+    /// Read a section's 줄 격자 and 글자 격자.
+    pub fn section_page_grid(&self, section: usize) -> Result<(i16, i16), PageSetupError> {
+        self.inner.section_page_grid(section)
+    }
+
+    /// Store 줄 격자 and 글자 격자 for a run of sections. Returns false when nothing changed.
+    pub fn set_section_range_page_grid(
+        &mut self, sections: std::ops::Range<usize>, grid: (i16, i16),
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_range_page_grid(sections, grid)
+    }
+
+
     /// Read the exact stored paper geometry of a zero-based section.
     pub fn section_page_setup(&self, section: usize) -> Result<SectionPageSetup, PageSetupError> {
         self.inner.section_page_setup(section)

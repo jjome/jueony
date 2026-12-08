@@ -1582,6 +1582,17 @@ pub(crate) trait DocumentEngine {
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
+    fn section_page_grid(&self, _document: &Self::Document, _section: usize) -> Result<(i16, i16), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Stores 줄 격자 and 글자 격자 for a run of sections; false when nothing changed.
+    fn set_section_range_page_grid(
+        &self, _document: &mut Self::Document, _sections: std::ops::Range<usize>, _grid: (i16, i16),
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 

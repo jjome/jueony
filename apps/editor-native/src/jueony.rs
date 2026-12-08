@@ -3548,6 +3548,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_range_page_binding(version, sections, binding)
     }
+    /// A section's 줄 격자 and 글자 격자 pitches (HWPUNIT, 0 off).
+    pub fn section_page_grid(&self, version: DocumentVersion, section: usize) -> Result<(i16, i16), DocumentError> {
+        self.host.section_page_grid(version, section)
+    }
+
+    /// Stores 줄 격자 and 글자 격자 for a run of sections in one history entry.
+    pub fn set_section_range_page_grid(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, grid: (i16, i16),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_range_page_grid(version, sections, grid)
+    }
+
 
     pub fn set_all_section_page_setup(
         &mut self,

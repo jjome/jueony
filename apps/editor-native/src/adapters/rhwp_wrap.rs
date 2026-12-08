@@ -2226,6 +2226,16 @@ impl DocumentEngine for RhwpWrap {
         }).map_err(page_setup_error)
     }
 
+    fn section_page_grid(&self, document: &Document, section: usize) -> Result<(i16, i16), DocumentError> {
+        document.section_page_grid(section).map_err(page_setup_error)
+    }
+
+    fn set_section_range_page_grid(
+        &self, document: &mut Document, sections: std::ops::Range<usize>, grid: (i16, i16),
+    ) -> Result<bool, DocumentError> {
+        document.set_section_range_page_grid(sections, grid).map_err(page_setup_error)
+    }
+
     fn set_section_range_page_binding(
         &self, document: &mut Document, sections: std::ops::Range<usize>, binding: crate::PageBinding,
     ) -> Result<bool, DocumentError> {

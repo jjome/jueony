@@ -3202,6 +3202,25 @@ impl<E: DocumentEngine> Editing<E> {
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
+    pub(crate) fn section_page_grid(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<(i16, i16), DocumentError> {
+        self.engine.section_page_grid(&document.document, section)
+    }
+
+    pub(crate) fn set_section_range_page_grid(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, sections: std::ops::Range<usize>,
+        grid: (i16, i16),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_range_page_grid(document, sections, grid)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
 
     pub(crate) fn section_page_setup(
         &self,

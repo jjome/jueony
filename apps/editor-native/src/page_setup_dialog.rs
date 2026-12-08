@@ -68,21 +68,23 @@ pub(crate) fn edit_page_setup(
 pub(crate) fn edit_page_setup_with_title(
     owner: HWND, initial: SectionPageSetup, title: &str,
 ) -> Result<Option<SectionPageSetup>, PageSetupDialogError> {
-    Ok(run(owner, initial, title, None)?.map(|(setup, _, _)| setup))
+    Ok(run(owner, initial, title, None, None)?.map(|(setup, _, _, _)| setup))
 }
 
 /// 편집 용지 with 제본 open to choice: returns the page setup, the chosen 제본 and whether
 /// 현재 설정 값을 새 문서에 적용 was ticked.
+/// `grid` is the section's 줄 격자 and 글자 격자 pitches (HWPUNIT, 0 off) where they can be changed;
+/// the chosen pitches come back last.
 pub(crate) fn edit_page_setup_with_binding(
-    owner: HWND, initial: SectionPageSetup, binding: PageBinding,
-) -> Result<Option<(SectionPageSetup, PageBinding, bool)>, PageSetupDialogError> {
-    Ok(run(owner, initial, "편집 용지", Some(binding))?
-        .map(|(setup, chosen, new_document)| (setup, chosen.unwrap_or(binding), new_document)))
+    owner: HWND, initial: SectionPageSetup, binding: PageBinding, grid: Option<(i16, i16)>,
+) -> Result<Option<(SectionPageSetup, PageBinding, bool, Option<(i16, i16)>)>, PageSetupDialogError> {
+    Ok(run(owner, initial, "편집 용지", Some(binding), grid)?
+        .map(|(setup, chosen, new_document, grid)| (setup, chosen.unwrap_or(binding), new_document, grid)))
 }
 
 fn run(
-    owner: HWND, initial: SectionPageSetup, title: &str, binding: Option<PageBinding>,
-) -> Result<Option<(SectionPageSetup, Option<PageBinding>, bool)>, PageSetupDialogError> {
+    owner: HWND, initial: SectionPageSetup, title: &str, binding: Option<PageBinding>, grid: Option<(i16, i16)>,
+) -> Result<Option<(SectionPageSetup, Option<PageBinding>, bool, Option<(i16, i16)>)>, PageSetupDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -96,6 +98,7 @@ fn run(
         applied: Cell::new(None),
         failure: RefCell::new(None),
         tab: Cell::new(0),
+        grid: Cell::new(grid),
     };
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PageSetupDialogError::Windows)?;
     let template = native_template(title);
@@ -110,7 +113,7 @@ fn run(
         return Err(PageSetupDialogError::Windows(error));
     }
     match result {
-        result if result == APPLY as isize => Ok(state.applied.get().map(|setup| (setup, state.binding.get(), state.new_document.get()))),
+        result if result == APPLY as isize => Ok(state.applied.get().map(|setup| (setup, state.binding.get(), state.new_document.get(), state.grid.get()))),
         result if result == CANCEL as isize => Ok(None),
         _ => Err(PageSetupDialogError::Windows(Error::from_thread())),
     }
@@ -159,6 +162,8 @@ struct DialogState {
     failure: RefCell<Option<Error>>,
     /// The shown tab: 0 기본, 1 줄 격자.
     tab: Cell<usize>,
+    /// 줄 격자 and 글자 격자 pitches (HWPUNIT, 0 off); `None` where they cannot be changed.
+    grid: Cell<Option<(i16, i16)>>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -167,6 +172,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         initialize_hangul(window, state.initial);
         show_binding(window, state.binding.get());
+        show_grid(window, state.grid.get());
         if let Err(error) = initialize(window, state.initial) {
             fail(window, state, error);
         }
@@ -200,6 +206,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     let pointer = unsafe { GetWindowLongPtrW(window, STATE) } as *const DialogState;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    if state.grid.get().is_some() {
+        match read_grid(window) {
+            Some(grid) => state.grid.set(Some(grid)),
+            None => {
+                use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MessageBoxW};
+                unsafe { MessageBoxW(Some(window), windows::core::w!("격자 간격에 1~300 pt 사이의 수를 입력하세요."), windows::core::w!("편집 용지"), MB_ICONWARNING) };
+                return 1;
+            }
+        }
+    }
     let result = match read_setup(window, state.initial) {
         Ok(candidate) => {
             let ticked = control(window, NEW_DOCUMENT)
@@ -406,6 +422,56 @@ const GRID: u16 = 590;
 const GRID_LINES_OFF: u16 = 600;
 const GRID_CHARS_OFF: u16 = 603;
 const GRID_LAST: u16 = 609;
+const GRID_LINES_PITCH: u16 = 602;
+const GRID_CHARS_PITCH: u16 = 605;
+
+fn grid_checked(window: HWND, id: u16) -> bool {
+    control(window, id).is_ok_and(|radio| unsafe { SendMessageW(radio, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize)
+}
+
+/// Enables each pitch field while its grid is in use.
+fn enable_grid_fields(window: HWND) {
+    for (radio, field) in [(GRID_LINES_OFF + 1, GRID_LINES_PITCH), (GRID_CHARS_OFF + 1, GRID_CHARS_PITCH)] {
+        if let Ok(field) = control(window, field) {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(field, grid_checked(window, radio)) };
+        }
+    }
+}
+
+/// Shows the section's grids; without a value to change the page keeps its notice and stays off.
+fn show_grid(window: HWND, grid: Option<(i16, i16)>) {
+    let (lines, characters) = grid.unwrap_or((0, 0));
+    for (off, pitch, value, usual) in [(GRID_LINES_OFF, GRID_LINES_PITCH, lines, 1600), (GRID_CHARS_OFF, GRID_CHARS_PITCH, characters, 1000)] {
+        let on = value > 0;
+        let _ = unsafe { CheckRadioButton(window, i32::from(off), i32::from(off + 1), i32::from(off + u16::from(on))) };
+        let shown = if on { value } else { usual };
+        let _ = set_text(window, pitch, &format!("{:.1}", f64::from(shown) / 100.0));
+        if grid.is_some() {
+            if let Ok(radio) = control(window, off + 1) {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(radio, true) };
+            }
+        }
+    }
+    if grid.is_some() {
+        let _ = set_text(window, GRID + 4, "");
+        enable_grid_fields(window);
+    }
+}
+
+/// The chosen pitches in HWPUNIT, or `None` when a used grid's pitch is not 1–300 pt.
+fn read_grid(window: HWND) -> Option<(i16, i16)> {
+    let pitch = |radio: u16, field: u16| -> Option<i16> {
+        if !grid_checked(window, radio) {
+            return Some(0);
+        }
+        let edit = control(window, field).ok()?;
+        let mut buffer = [0_u16; 16];
+        let read = unsafe { GetWindowTextW(edit, &mut buffer) } as usize;
+        let points = String::from_utf16_lossy(&buffer[..read]).trim().parse::<f64>().ok()?;
+        (1.0..=300.0).contains(&points).then(|| (points * 100.0).round() as i16)
+    };
+    Some((pitch(GRID_LINES_OFF + 1, GRID_LINES_PITCH)?, pitch(GRID_CHARS_OFF + 1, GRID_CHARS_PITCH)?))
+}
 
 /// Shows the controls of tab `tab`: 0 기본, 1 줄 격자. 적용 범위 and the buttons stay on both.
 fn show_tab(window: HWND, tab: usize) {
@@ -514,13 +580,13 @@ static CONTROLS: [Control; 67] = {
         c(GRID, Kind::Section, [32, 57, 508, 16], "줄 격자"),
         c(GRID_LINES_OFF, Kind::Radio, [44, 80, 180, 20], "줄 격자 사용 안 함"),
         off(601, Kind::Radio, [44, 104, 180, 20], "줄 격자 사용"),
-        c(GRID + 1, Kind::Label, [66, 130, 40, 23], "줄 수"),
-        Control { enabled: false, ..field(602, [110, 133, 44, 18], "줄") },
+        c(GRID + 1, Kind::Label, [66, 130, 40, 23], "간격"),
+        Control { enabled: false, ..field(GRID_LINES_PITCH, [110, 133, 44, 18], "pt") },
         c(GRID + 2, Kind::Section, [32, 172, 508, 16], "글자 격자"),
         c(GRID_CHARS_OFF, Kind::Radio, [44, 195, 180, 20], "글자 격자 사용 안 함"),
         off(604, Kind::Radio, [44, 219, 180, 20], "글자 격자 사용"),
-        c(GRID + 3, Kind::Label, [66, 245, 40, 23], "글자 수"),
-        Control { enabled: false, ..field(605, [110, 248, 44, 18], "자") },
+        c(GRID + 3, Kind::Label, [66, 245, 40, 23], "간격"),
+        Control { enabled: false, ..field(GRID_CHARS_PITCH, [110, 248, 44, 18], "pt") },
         c(GRID + 4, Kind::Label, [44, 290, 480, 23], "줄 격자와 글자 격자는 아직 Jueony에서 바꿀 수 없습니다."),
         settings_label,
         settings_combo,
@@ -538,8 +604,6 @@ fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
     hd::place(window, owner, &LAYOUT);
     hd::fill_settings_row(window);
     hd::set_first_page_decor(window, 3);
-    let _ = unsafe { CheckRadioButton(window, i32::from(GRID_LINES_OFF), i32::from(GRID_LINES_OFF + 1), i32::from(GRID_LINES_OFF)) };
-    let _ = unsafe { CheckRadioButton(window, i32::from(GRID_CHARS_OFF), i32::from(GRID_CHARS_OFF + 1), i32::from(GRID_CHARS_OFF)) };
     show_tab(window, 0);
     hd::fill_combo(window, SCOPE, &["문서 전체"], 0);
     let mut kinds: Vec<&str> = PAPER_KINDS.iter().map(|(name, _, _)| *name).collect();
@@ -582,6 +646,12 @@ fn hangul_command(window: HWND, word: WPARAM) -> bool {
     let id = word.0 as u16;
     let code = (word.0 >> 16) as u16;
     match id {
+        GRID_LINES_OFF | GRID_CHARS_OFF | 601 | 604 => {
+            let first = if id <= 601 { GRID_LINES_OFF } else { GRID_CHARS_OFF };
+            let _ = unsafe { CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(id)) };
+            enable_grid_fields(window);
+            true
+        }
         PORTRAIT_ICON | LANDSCAPE_ICON => {
             let (selected, orientation) = if id == PORTRAIT_ICON {
                 (PORTRAIT, PageOrientation::Portrait)

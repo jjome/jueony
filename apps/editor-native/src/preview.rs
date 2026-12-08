@@ -1402,6 +1402,26 @@ impl Preview {
         self.publish_page_setup(updated);
         Ok(true)
     }
+    pub(crate) fn current_page_grid(&self) -> Option<(i16, i16)> {
+        self.editor.section_page_grid(self.version, self.active_section()).ok()
+    }
+
+    /// Stores 줄 격자 and 글자 격자 for the caret's section. `Ok(false)` when it already had that value.
+    pub(crate) fn apply_page_grid(
+        &mut self, section: usize, grid: (i16, i16),
+    ) -> Result<bool, DocumentError> {
+        if self.active_section() != section {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.version;
+        let updated = self.editor.set_section_range_page_grid(version, section..section + 1, grid)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
 
     pub(crate) fn apply_all_section_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,

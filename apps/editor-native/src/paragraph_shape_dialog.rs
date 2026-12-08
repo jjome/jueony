@@ -101,14 +101,14 @@ const ALIGNMENTS: [(ParagraphAlignment, Icon); 6] = [
     (ParagraphAlignment::Split, Icon::AlignSplit),
 ];
 
-static LAYOUT: Layout = Layout { width: 551, height: 606, controls: &CONTROLS, decor: &[
+static LAYOUT: Layout = Layout { width: 551, height: 611, controls: &CONTROLS, decor: &[
     Decor::Tabs { x: 26, y: 11, labels: &["기본", "확장", "탭 설정", "테두리/배경"] },
     Decor::Frame([16, 40, 432, 516]),
     Decor::Frame([33, 421, 399, 118]),
 ] };
 
 static CONTROLS: [Control; 95] = {
-    let [settings_label, settings_combo, settings_button] = hd::settings_row(576, 457);
+    let [settings_label, settings_combo, settings_button] = hd::settings_row(565, 457);
     [
         c(APPLY, Kind::DefaultButton, [460, 11, 81, 28], "설정(&D)"),
         c(CANCEL, Kind::Button, [460, 46, 81, 28], "취소"),

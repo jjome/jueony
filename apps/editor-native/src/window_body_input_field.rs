@@ -834,15 +834,11 @@ impl WindowState {
         }
         let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
         self.file_prompt.set(true);
-        let typed = crate::story_dialog::edit_single_line(
-            hwnd, "글자 겹치기", "원과 겹쳐 쓸 글자 (0~50, 영문 한 글자, ㄱ~ㅎ, 가~하)", selection.trim(),
-        );
+        let chosen = crate::overlap_dialog::choose_overlap(hwnd, selection.trim());
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Ok(Some(typed)) = typed else { return };
-        match crate::romanize::enclosed(typed.trim()) {
-            Some(ch) => self.put_body_text(hwnd, &ch.to_string()),
-            None => self.set_notice(hwnd, "이 글자는 원과 겹칠 수 없습니다. 0~50, 영문 한 글자, ㄱ~ㅎ, 가~하 가운데 하나를 넣으세요."),
+        if let Some(text) = chosen {
+            self.put_body_text(hwnd, &text);
         }
     }
 

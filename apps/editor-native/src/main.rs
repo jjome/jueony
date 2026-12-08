@@ -63,6 +63,7 @@ mod paragraph_shape_dialog;
 #[cfg(windows)]
 mod dictionary_dialog;
 mod document_find_dialog;
+mod overlap_dialog;
 mod sort_dialog;
 mod document_menu;
 #[cfg(windows)]

@@ -721,7 +721,7 @@ impl WindowState {
         use FileEntry::*;
         use MenuCommand as M;
         const ENTRIES: &[FileEntry] = &[
-            Item("새 문서(&N)", M::New), Item("문서마당(&T)...", M::BusinessTemplates), Grey("문서 시작 도우미(&G)"),
+            Item("새 문서(&N)", M::New), Item("문서마당(&T)...", M::BusinessTemplates), Item("문서 시작 도우미(&G)", M::BusinessTemplates),
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),

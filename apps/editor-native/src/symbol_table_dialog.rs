@@ -31,6 +31,9 @@ const INPUT: u16 = 1303;
 const CODE: u16 = 1304;
 const CHOOSE: u16 = 1305;
 const ZOOM: u16 = 1306;
+const REGISTER: u16 = 1307;
+/// The 사용자 문자표 category that holds what 등록 saved.
+const REGISTERED: &str = "사용자 등록 문자";
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const COLUMNS: usize = 16;
 const CELL: i32 = 30;
@@ -141,7 +144,7 @@ static CONTROLS: [Control; 15] = [
     c(0, Kind::Label, [16, 524, 52, 20], "입력 문자"),
     field(INPUT, [74, 524, 573, 18], ""),
     c(CHOOSE, Kind::Button, [655, 520, 34, 26], "선택"),
-    off(0, Kind::Button, [694, 520, 46, 26], "등록..."),
+    c(REGISTER, Kind::Button, [694, 520, 46, 26], "등록..."),
     c(ZOOM, Kind::Check, [211, 554, 120, 20], "선택 문자 확대"),
 ];
 
@@ -158,6 +161,8 @@ struct State {
     selected: Cell<usize>,
     scroll: Cell<usize>,
     result: RefCell<Option<String>>,
+    /// What 등록 saved, the last category of 사용자 문자표 while there is any.
+    registered: RefCell<Vec<char>>,
 }
 
 /// Shows 문자표 and returns the text to insert on 넣기, or None on 닫기.
@@ -170,6 +175,7 @@ pub(crate) fn choose_characters(owner: HWND) -> Option<String> {
         selected: Cell::new(0),
         scroll: Cell::new(0),
         result: RefCell::new(None),
+        registered: RefCell::new(crate::phrases::load_symbols()),
     };
     let template = hd::template("문자표", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -234,7 +240,12 @@ fn fill_categories(window: HWND, state: &State) {
         let row: Vec<u16> = format!("{sample}   {name}").encode_utf16().chain([0]).collect();
         unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(row.as_ptr() as isize))) };
     }
-    let count = categories(state.tab.get()).len();
+    let mut count = categories(state.tab.get()).len();
+    if let (0, Some(first)) = (state.tab.get(), state.registered.borrow().first()) {
+        let row: Vec<u16> = format!("{first}   {REGISTERED}").encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(row.as_ptr() as isize))) };
+        count += 1;
+    }
     if state.category.get() >= count {
         state.category.set(0);
     }
@@ -243,8 +254,12 @@ fn fill_categories(window: HWND, state: &State) {
 }
 
 fn show_category(window: HWND, state: &State) {
-    let (_, source) = &categories(state.tab.get())[state.category.get()];
-    *state.chars.borrow_mut() = characters(source);
+    // The row past the built-in categories is 사용자 등록 문자.
+    let chars = match categories(state.tab.get()).get(state.category.get()) {
+        Some((_, source)) => characters(source),
+        None => state.registered.borrow().clone(),
+    };
+    *state.chars.borrow_mut() = chars;
     state.selected.set(0);
     state.scroll.set(0);
     show_code(window, state);
@@ -397,6 +412,36 @@ fn select(window: HWND, state: &State, index: usize) {
     repaint(window, GRID);
 }
 
+/// `existing` with the characters of `text` it does not hold yet, in typing order.
+fn with_registered(existing: &[char], text: &str) -> Vec<char> {
+    let mut all = existing.to_vec();
+    for ch in text.chars().filter(|ch| !ch.is_control() && !ch.is_whitespace()) {
+        if !all.contains(&ch) {
+            all.push(ch);
+        }
+    }
+    all
+}
+
+/// 등록: saves 입력 문자 (or the selected character) into 사용자 등록 문자 and shows that category.
+fn register(window: HWND, state: &State) {
+    let typed = get_text(window, INPUT);
+    let text = if typed.trim().is_empty() {
+        state.chars.borrow().get(state.selected.get()).map(char::to_string).unwrap_or_default()
+    } else {
+        typed
+    };
+    let all = with_registered(&state.registered.borrow(), &text);
+    if all.is_empty() || (all.len() != state.registered.borrow().len() && !crate::phrases::save_symbols(&all)) {
+        return;
+    }
+    *state.registered.borrow_mut() = all;
+    state.tab.set(0);
+    state.category.set(KS.len());
+    hd::set_active_tab(window, 0);
+    fill_categories(window, state);
+}
+
 fn insert(window: HWND, state: &State) {
     let typed = get_text(window, INPUT);
     let text = if typed.is_empty() {
@@ -466,6 +511,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 }
                 (INSERT, 0) => insert(window, state),
                 (ZOOM, 0) => repaint(window, GRID),
+                (REGISTER, 0) => register(window, state),
                 (CHOOSE, 0) => {
                     if let Some(&ch) = state.chars.borrow().get(state.selected.get()) {
                         append_input(window, ch);
@@ -509,6 +555,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registering_keeps_each_character_once_in_typing_order() {
+        assert_eq!(with_registered(&['※'], "★ ※	☆★"), vec!['※', '★', '☆']);
+        assert!(with_registered(&[], " 
+").is_empty());
+    }
 
     #[test]
     fn every_category_has_visible_distinct_characters() {

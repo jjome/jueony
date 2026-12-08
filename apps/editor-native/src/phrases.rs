@@ -51,6 +51,16 @@ pub(crate) fn toggle_quick_correct_sound() {
     QUICK_CORRECT_SOUND.set(!QUICK_CORRECT_SOUND.get());
 }
 
+/// 문자표's registered characters, shown as 사용자 문자표's 사용자 등록 문자.
+pub(crate) fn load_symbols() -> Vec<char> {
+    named_file("symbols.txt").and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default()
+        .chars().filter(|ch| !ch.is_control() && !ch.is_whitespace()).collect()
+}
+
+pub(crate) fn save_symbols(symbols: &[char]) -> bool {
+    named_file("symbols.txt").is_some_and(|path| std::fs::write(path, symbols.iter().collect::<String>()).is_ok())
+}
+
 /// 편집 용지's registered paper kinds: name, short edge and long edge in millimetres.
 pub(crate) fn load_papers() -> Vec<(String, f64, f64)> {
     let source = named_file("papers.tsv").and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();

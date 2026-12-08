@@ -120,6 +120,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         return 1;
     }
     let command = (message == WM_COMMAND && word.0 >> 16 == 0).then_some(word.0 as u16);
+    if command == Some(TABLE_LOOK) {
+        if let Some(look) = crate::table_look_dialog::choose_table_look(window) {
+            CHOSEN_LOOK.set(Some(look));
+        }
+        return 1;
+    }
     if command == Some(CANCEL) || message == WM_CLOSE {
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
@@ -136,6 +142,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND) -> WinResult<()> {
+    CHOSEN_LOOK.set(None);
     for (id, initial) in [(ROWS, w!("5")), (COLUMNS, w!("5")), (WIDTH, w!(""))] {
         let field = unsafe { GetDlgItem(Some(window), id.into())? };
         unsafe {
@@ -222,6 +229,17 @@ const WIDTH_MODE: u16 = 584;
 const HEIGHT_MODE: u16 = 0x7480;
 const HEIGHT: u16 = 0x7481;
 const TREAT_AS_CHAR: u16 = 586;
+const TABLE_LOOK: u16 = 0x7482;
+
+thread_local! {
+    /// The 표마당 look picked in the dialog, for the table 만들기 is about to make.
+    static CHOSEN_LOOK: Cell<Option<crate::table_look_dialog::TableLook>> = const { Cell::new(None) };
+}
+
+/// The look picked with 표마당 in the dialog that just closed, once.
+pub(crate) fn take_table_look() -> Option<crate::table_look_dialog::TableLook> {
+    CHOSEN_LOOK.take()
+}
 
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 
@@ -231,7 +249,7 @@ static LAYOUT: Layout = Layout { width: 438, height: 284, controls: &CONTROLS, d
 static CONTROLS: [Control; 24] = [
     c(ACCEPT, Kind::DefaultButton, [346, 11, 82, 28], "만들기(&D)"),
     c(CANCEL, Kind::Button, [346, 46, 82, 28], "취소"),
-    off(0, Kind::Button, [346, 94, 82, 28], "표마당(&A)..."),
+    c(TABLE_LOOK, Kind::Button, [346, 94, 82, 28], "표마당(&A)..."),
     off(0, Kind::Button, [346, 129, 82, 28], "표속성(&P)..."),
     c(0, Kind::Section, [32, 24, 290, 16], "줄/칸"),
     c(0, Kind::Label, [44, 46, 44, 23], "줄 개수"),

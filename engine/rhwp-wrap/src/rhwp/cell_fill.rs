@@ -397,6 +397,10 @@ mod look_tests {
             assert_eq!(fill(2, 1), Some(band), "{format:?}");
             assert_eq!(fill(3, 2), None, "{format:?}");
             assert!(reopened.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [true; 4]), "{format:?}");
+            // The page paints one background per filled cell: the title row, the first column below it and the band.
+            let page = reopened.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            assert_eq!(page.cell_backgrounds.len(), 3 + 3 + 2, "{format:?}");
+            assert_eq!(page.cell_backgrounds.iter().filter(|(_, color)| *color == head).count(), 3, "{format:?}");
             // The plain look takes every fill away again.
             assert_eq!(reopened.set_table_look(table, [Some([0, 0, 0]), None, None, None]), Ok(true), "{format:?}");
             assert!((0..4).all(|row| (0..3).all(|column| stored_fill(&reopened.inner, table, row, column).is_none())), "{format:?}");

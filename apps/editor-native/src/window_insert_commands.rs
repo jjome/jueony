@@ -62,8 +62,17 @@ impl WindowState {
         let result = self.preview.borrow_mut().insert_table_with_layout(
             base, options.dimensions, options.width, options.height, options.treat_as_char,
         );
+        let look = crate::insert_table_dialog::take_table_look();
         match result {
             Ok(()) => {
+                // 표마당 picked in the dialog dresses the new table, whose first cell holds the caret.
+                if let Some(look) = look {
+                    let mut preview = self.preview.borrow_mut();
+                    let dressed = preview.single_table_cell_target().map(|target| preview.apply_table_look(target, look));
+                    if !matches!(dressed, Some(Ok(_))) {
+                        preview.show_notice("표는 만들었지만 표마당은 적용하지 못했습니다.");
+                    }
+                }
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }

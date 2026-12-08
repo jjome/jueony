@@ -2296,6 +2296,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.make_label_table(document, version, table)
     }
 
+    /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
+    pub(crate) fn set_table_look(&mut self, version: DocumentVersion, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_look(document, version, table, look)
+    }
+
     pub(crate) fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.editing.cell_vertical_alignment(self.current_document(version)?, cell)
     }

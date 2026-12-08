@@ -1313,6 +1313,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn set_table_look(&self, _document: &mut Self::Document, _table: TableAddress, _look: [Option<[u8; 3]>; 4]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_cell_fill(&self, _document: &mut Self::Document, _cell: CellParagraph, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

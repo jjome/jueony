@@ -1098,6 +1098,11 @@ impl Preview {
         self.apply_table_geometry(target, |editor, version, cell| editor.set_table_outer_margin(version, cell.table, margin))
     }
 
+    /// 표마당: gives the whole table of `target` a look.
+    pub(crate) fn apply_table_look(&mut self, target: TableCellTarget, look: [Option<[u8; 3]>; 4]) -> Result<bool, DocumentError> {
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_look(version, cell.table, look))
+    }
+
     pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
         let target = self.single_table_cell_target()?;
         let padding = self.editor.table_default_padding(self.version, target.cell.table).ok()?;

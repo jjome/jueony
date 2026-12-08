@@ -855,7 +855,7 @@ impl WindowState {
         ];
         const INSERT: &[FileEntry] = &[
             GreySub("도형(&G)"), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
-            Sub("표(&T)", &[M::InsertTable, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
+            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
             GreySub("차트(&J)"), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), GreySub("개체(&O)"),
             Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), Grey("문단 띠(&L)"), Separator,

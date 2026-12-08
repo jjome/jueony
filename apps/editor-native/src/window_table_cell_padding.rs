@@ -42,6 +42,31 @@ impl WindowState {
         });
     }
 
+    /// 표마당: asks for a look and gives it to the table the caret is in.
+    pub(super) fn run_table_gallery(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let Some(target) = self.preview.borrow().single_table_cell_target() else {
+            return self.set_notice(hwnd, "표마당을 적용할 표의 셀 하나에 커서를 두세요.");
+        };
+        self.file_prompt.set(true);
+        let look = crate::table_look_dialog::choose_table_look(hwnd);
+        self.file_prompt.set(false);
+        let Some(look) = look else { return };
+        if self.active_document_tab() != tab || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "표마당 창을 열었을 때의 대상이 변경되었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_table_look(target, look) {
+            Ok(true) => preview.show_notice("표마당을 적용했습니다."),
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => preview.show_notice("표마당 창을 열었을 때의 대상이 변경되었습니다."),
+            Err(_) => preview.show_notice("이 표의 테두리·배경은 바꿀 수 없어 표마당을 적용하지 않았습니다."),
+        });
+    }
+
     pub(super) fn run_table_padding(&self, hwnd: HWND, table_defaults: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;

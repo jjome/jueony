@@ -1,7 +1,7 @@
 use ::rhwp::model::{
     control::Control,
     raw_provenance::section_model_digest,
-    style::{BorderLine, BorderLineType, Fill, FillType, SolidFill},
+    style::{BorderFill, BorderLine, BorderLineType, Fill, FillType, SolidFill},
 };
 use ::rhwp::serializer::doc_info::serialize_border_fill;
 
@@ -109,6 +109,34 @@ impl EngineDocument {
     /// Gives every cell of a table plain `line`s (thin, solid, in that colour) or none, and top
     /// alignment, keeping each cell's fill. False when nothing changed.
     pub(crate) fn restyle_table_cells(&mut self, address: TableAddress, line: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
+        self.rework_table_cells(address, true, &|_, _, desired| set_lines(desired, line))
+    }
+
+    /// 표마당: thin `look[0]` lines (none when absent) around every cell, and fills by position —
+    /// `look[1]` on the first row, `look[2]` down the first column, `look[3]` on every other row
+    /// after that, and no fill elsewhere. False when the table already looks that way.
+    pub(crate) fn set_table_look(&mut self, address: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<bool, EditDocumentError> {
+        self.rework_table_cells(address, false, &|row, column, desired| {
+            set_lines(desired, look[0]);
+            let color = if row == 0 && look[1].is_some() {
+                look[1]
+            } else if column == 0 && look[2].is_some() {
+                look[2]
+            } else if row % 2 == 0 {
+                look[3]
+            } else {
+                None
+            };
+            let solid = color.map(|[r, g, b]| SolidFill { background_color: u32::from_le_bytes([r, g, b, 0]), pattern_color: 0, pattern_type: -1 });
+            desired.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
+        })
+    }
+
+    /// Reshapes every cell's border and fill with `shape(row, column, border_fill)`, and with `top`
+    /// also aligns the cells to the top. False when nothing changed.
+    fn rework_table_cells(
+        &mut self, address: TableAddress, top: bool, shape: &dyn Fn(u16, u16, &mut BorderFill),
+    ) -> Result<bool, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::UnsupportedContent)?;
         if !table.zones.is_empty() {
             return Err(EditDocumentError::UnsupportedContent);
@@ -125,12 +153,7 @@ impl EngineDocument {
             }
             let mut desired = current.clone();
             desired.raw_data = None;
-            for border in &mut desired.borders {
-                *border = match line {
-                    Some([r, g, b]) => BorderLine { line_type: BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]) },
-                    None => BorderLine { line_type: BorderLineType::None, width: 0, color: 0 },
-                };
-            }
+            shape(cell.row, cell.col, &mut desired);
             let existing = info.border_fills.iter().position(|border| {
                 let mut border = border.clone();
                 if border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(&border)) {
@@ -149,7 +172,7 @@ impl EngineDocument {
             };
             ids.push(u16::try_from(index + 1).ok().filter(|&id| id < u16::MAX).ok_or(EditDocumentError::UnsupportedContent)?);
         }
-        if table.cells.iter().zip(&ids).all(|(cell, id)| cell.border_fill_id == *id && cell.vertical_align == ::rhwp::model::table::VerticalAlign::Top) {
+        if table.cells.iter().zip(&ids).all(|(cell, id)| cell.border_fill_id == *id && (!top || cell.vertical_align == ::rhwp::model::table::VerticalAlign::Top)) {
             return Ok(false);
         }
         if !appended.is_empty() && !doc_info_can_rebuild(document) {
@@ -167,7 +190,9 @@ impl EngineDocument {
         };
         for (cell, id) in model.cells.iter_mut().zip(&ids) {
             cell.border_fill_id = *id;
-            cell.vertical_align = ::rhwp::model::table::VerticalAlign::Top;
+            if top {
+                cell.vertical_align = ::rhwp::model::table::VerticalAlign::Top;
+            }
         }
         let neighbors = other_section_state(document, anchor.section);
         // The grid is compared only where it can be measured (a one-page document).
@@ -178,7 +203,7 @@ impl EngineDocument {
             core.document_mut().doc_info.border_fills.extend(appended);
             core.apply_cell_border_fill_ids_native(anchor.section, anchor.paragraph, address.control, &payload)
                 .map_err(|_| EditDocumentError::EditFailed)?;
-            for index in 0..ids.len() {
+            for index in 0..if top { ids.len() } else { 0 } {
                 core.set_cell_properties_native(anchor.section, anchor.paragraph, address.control, index, r#"{"verticalAlign":0}"#)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
@@ -193,6 +218,15 @@ impl EngineDocument {
             Ok(())
         })?;
         Ok(true)
+    }
+}
+
+fn set_lines(desired: &mut BorderFill, line: Option<[u8; 3]>) {
+    for border in &mut desired.borders {
+        *border = match line {
+            Some([r, g, b]) => BorderLine { line_type: BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]) },
+            None => BorderLine { line_type: BorderLineType::None, width: 0, color: 0 },
+        };
     }
 }
 
@@ -328,6 +362,44 @@ mod label_sheet_tests {
             let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
             let model = body_table(&reopened.inner.core, table).unwrap();
             assert!(model.cells.iter().all(|cell| cell.vertical_align == VerticalAlign::Top), "{format:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::super::{EngineDocument, body_table};
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, TableAddress, TextPosition, new_document, open_document};
+
+    fn stored_fill(document: &EngineDocument, table: TableAddress, row: u16, column: u16) -> Option<[u8; 3]> {
+        let model = body_table(&document.core, table).unwrap();
+        let cell = model.cells.iter().find(|cell| (cell.row, cell.col) == (row, column)).unwrap();
+        super::visible_solid_color(&document.core, cell.border_fill_id)
+    }
+
+    #[test]
+    fn a_table_look_fills_by_position_and_survives_saving() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 4, columns: 3 }).unwrap();
+        let table = seed.tables_in_paragraph(body).unwrap()[0];
+        let (head, first, band) = ([31, 78, 121], [221, 235, 247], [242, 242, 242]);
+        let look = [Some([0, 0, 0]), Some(head), Some(first), Some(band)];
+        assert_eq!(seed.set_table_look(table, look), Ok(true));
+        assert_eq!(seed.set_table_look(table, look), Ok(false));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut reopened = open_document(&seed.encode(format).unwrap()).unwrap();
+            let fill = |row, column| stored_fill(&reopened.inner, table, row, column);
+            assert_eq!(fill(0, 0), Some(head), "{format:?}");
+            assert_eq!(fill(0, 2), Some(head), "{format:?}");
+            assert_eq!(fill(1, 0), Some(first), "{format:?}");
+            assert_eq!(fill(1, 1), None, "{format:?}");
+            assert_eq!(fill(2, 1), Some(band), "{format:?}");
+            assert_eq!(fill(3, 2), None, "{format:?}");
+            assert!(reopened.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [true; 4]), "{format:?}");
+            // The plain look takes every fill away again.
+            assert_eq!(reopened.set_table_look(table, [Some([0, 0, 0]), None, None, None]), Ok(true), "{format:?}");
+            assert!((0..4).all(|row| (0..3).all(|column| stored_fill(&reopened.inner, table, row, column).is_none())), "{format:?}");
         }
     }
 }

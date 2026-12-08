@@ -584,6 +584,8 @@ pub(crate) enum MenuCommand {
     PageLandscape = 2485,
     /// 검토 탭의 원본 및 변경 내용 보기.
     ShowOriginalWithChanges = 2486,
+    /// 표마당: a look for the whole table.
+    TableGallery = 2487,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -929,6 +931,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PagePortrait, w!("세로(&P)")),
         (MenuCommand::PageLandscape, w!("가로(&L)")),
         (MenuCommand::ShowOriginalWithChanges, w!("원본 및 변경 내용(&W)")),
+        (MenuCommand::TableGallery, w!("표마당(&A)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1304,6 +1307,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
     MenuCommand::TableCellPadding.set_available(menu, padding_available);
     MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
+    MenuCommand::TableGallery.set_available(menu, preview.is_some_and(|preview| preview.single_table_cell_target().is_some()));
     MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
 }
 

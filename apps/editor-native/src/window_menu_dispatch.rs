@@ -152,6 +152,7 @@ impl WindowState {
             MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
+            MenuCommand::TableGallery => self.run_table_gallery(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),

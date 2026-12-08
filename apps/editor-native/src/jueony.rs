@@ -2583,6 +2583,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.make_label_table(version, table)
     }
 
+    /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
+    pub fn set_table_look(&mut self, version: DocumentVersion, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_look(version, table, look)
+    }
+
     pub fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.host.cell_vertical_alignment(version, cell)
     }

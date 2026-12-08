@@ -3717,6 +3717,11 @@ impl Document {
         self.inner.make_label_table(table)
     }
 
+    /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
+    pub fn set_table_look(&mut self, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_look(table, look)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

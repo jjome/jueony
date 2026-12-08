@@ -18,6 +18,8 @@ const FIND: u16 = 2300;
 const REPLACE: u16 = 2301;
 const REPLACE_ALL: u16 = 2302;
 const OTHER_CHECK: u16 = 2320;
+const CUSTOM_CHECK: u16 = 2319;
+const CUSTOM_SET: u16 = 2322;
 const OTHER_TEXT: u16 = 2321;
 const MASK_FIRST: u16 = 2330;
 const MASK_CUSTOM: u16 = 2333;
@@ -49,10 +51,10 @@ static CONTROLS: [Control; 27] = [
     c(2316, Kind::Check, [160, 40, 120, 20], "신용카드 번호"),
     c(2318, Kind::Check, [160, 64, 120, 20], "주소"),
     c(2317, Kind::Check, [160, 88, 120, 20], "계좌 번호"),
-    off(0, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
+    c(CUSTOM_CHECK, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
     c(OTHER_CHECK, Kind::Check, [160, 136, 56, 20], "기타"),
     field(OTHER_TEXT, [222, 137, 146, 18], ""),
-    off(0, Kind::Button, [28, 192, 120, 24], "사용자 정의 설정..."),
+    c(CUSTOM_SET, Kind::Button, [28, 192, 120, 24], "사용자 정의 설정..."),
     off(0, Kind::Button, [156, 192, 120, 24], "표시 형식 선택..."),
     c(0, Kind::Section, [16, 230, 356, 16], "바꿀 문자 선택"),
     c(MASK_FIRST, Kind::Radio, [28, 254, 120, 20], "******"),
@@ -82,10 +84,10 @@ static PROTECT_CONTROLS: [Control; 27] = [
     c(2316, Kind::Check, [160, 40, 120, 20], "신용카드 번호"),
     c(2318, Kind::Check, [160, 64, 120, 20], "주소"),
     c(2317, Kind::Check, [160, 88, 120, 20], "계좌 번호"),
-    off(0, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
+    c(CUSTOM_CHECK, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
     c(OTHER_CHECK, Kind::Check, [160, 136, 56, 20], "기타"),
     field(OTHER_TEXT, [222, 137, 146, 18], ""),
-    off(0, Kind::Button, [28, 192, 120, 24], "사용자 정의 설정..."),
+    c(CUSTOM_SET, Kind::Button, [28, 192, 120, 24], "사용자 정의 설정..."),
     off(0, Kind::Button, [156, 192, 120, 24], "표시 형식 선택..."),
     c(0, Kind::Section, [16, 230, 356, 16], "보호 문자 선택"),
     c(MASK_FIRST, Kind::Radio, [28, 254, 120, 20], "******"),
@@ -162,7 +164,12 @@ fn set_status(window: HWND, value: &str) {
 fn request(window: HWND, action: Action) -> Result<Request, &'static str> {
     let kinds: Vec<Detail> = DETAIL_IDS.iter().filter(|(id, _)| checked(window, *id)).map(|(_, kind)| *kind).collect();
     let other = checked(window, OTHER_CHECK).then(|| text(window, OTHER_TEXT)).filter(|other| !other.trim().is_empty());
-    if kinds.is_empty() && other.is_none() {
+    let custom = checked(window, CUSTOM_CHECK);
+    if custom && crate::privacy::custom_words().is_empty() {
+        return Err("사용자 정의 설정에서 찾을 낱말을 먼저 적으세요.");
+    }
+    crate::privacy::use_custom_words(custom);
+    if kinds.is_empty() && other.is_none() && !custom {
         return Err("찾을 개인 정보를 하나 이상 고르세요.");
     }
     let mask = match (MASK_FIRST..=MASK_CUSTOM).position(|id| checked(window, id)) {
@@ -199,6 +206,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let action = match (word.0 as u16, (word.0 >> 16) as u16) {
         (CLOSE, 0) => {
             let _ = unsafe { EndDialog(window, CLOSE as isize) };
+            return 1;
+        }
+        (CUSTOM_SET, 0) => {
+            let current = crate::privacy::custom_words().join(", ");
+            let label = "찾을 낱말을 쉼표로 구분해 적으세요. 이 낱말은 프로그램을 닫으면 지워집니다.";
+            if let Ok(Some(list)) = crate::story_dialog::edit_single_line(window, "사용자 정의 설정", label, &current) {
+                crate::privacy::set_custom_words(&list);
+                let count = crate::privacy::custom_words().len();
+                let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(CUSTOM_CHECK), if count > 0 { BST_CHECKED } else { Default::default() }) };
+                set_status(window, &format!("사용자 정의 낱말 {count}개를 정했습니다."));
+            }
             return 1;
         }
         (FIND, 0) => Action::Find,

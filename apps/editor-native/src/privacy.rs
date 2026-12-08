@@ -2,7 +2,35 @@
 //! addresses, account numbers, birth dates, resident and foreigner registration numbers, and
 //! any other text the user names) and masks them.
 
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+
+thread_local! {
+    /// 사용자 정의: the words the user listed, kept for the session, and whether they are searched.
+    static CUSTOM_WORDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static CUSTOM_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The 사용자 정의 words.
+pub(crate) fn custom_words() -> Vec<String> {
+    CUSTOM_WORDS.with(|words| words.borrow().clone())
+}
+
+/// Stores the 사용자 정의 words from a comma-separated list; blanks and repeats are dropped.
+pub(crate) fn set_custom_words(list: &str) {
+    let mut words: Vec<String> = Vec::new();
+    for word in list.split(',').map(str::trim).filter(|word| !word.is_empty()) {
+        if !words.iter().any(|kept| kept == word) {
+            words.push(word.to_owned());
+        }
+    }
+    CUSTOM_WORDS.with(|kept| *kept.borrow_mut() = words);
+}
+
+/// Whether `find` also looks for the 사용자 정의 words.
+pub(crate) fn use_custom_words(on: bool) {
+    CUSTOM_ON.with(|cell| cell.set(on));
+}
 
 /// The kinds in Hangul's dialog order (left column, then right).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +193,13 @@ pub(crate) fn find(text: &str, kinds: &[Kind], other: Option<&str>) -> Vec<Range
     if let Some(other) = other.filter(|other| !other.is_empty()) {
         found.extend(text.match_indices(other).map(|(at, _)| at..at + other.len()));
     }
-    found.sort_by_key(|range| range.start);
+    if CUSTOM_ON.with(Cell::get) {
+        for word in custom_words() {
+            found.extend(text.match_indices(word.as_str()).map(|(at, _)| at..at + word.len()));
+        }
+    }
+    // Longer finds win where two start together.
+    found.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
     let mut kept: Vec<Range<usize>> = Vec::new();
     for range in found {
         if kept.last().is_none_or(|last| range.start >= last.end) {
@@ -229,7 +263,20 @@ pub(crate) fn password_problem(password: &str, confirmation: &str) -> Option<&'s
 
 #[cfg(test)]
 mod tests {
-    use super::{KINDS, Kind, find, masked};
+    use super::{KINDS, Kind, custom_words, find, masked, set_custom_words, use_custom_words};
+
+    #[test]
+    fn custom_words_are_found_only_while_switched_on() {
+        set_custom_words("홍길동, 비밀 과제 ,홍길동,");
+        assert_eq!(custom_words(), ["홍길동", "비밀 과제"]);
+        let text = "담당 홍길동, 비밀 과제 참여";
+        assert!(find(text, &[], None).is_empty());
+        use_custom_words(true);
+        let found: Vec<&str> = find(text, &[], None).into_iter().map(|range| &text[range]).collect();
+        use_custom_words(false);
+        set_custom_words("");
+        assert_eq!(found, ["홍길동", "비밀 과제"]);
+    }
 
     #[test]
     fn addresses_run_from_the_region_to_the_number() {

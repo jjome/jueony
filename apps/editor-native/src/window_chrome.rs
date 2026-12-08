@@ -875,6 +875,7 @@ impl WindowState {
             LIST_FIND_DOCUMENT => self.find_body_document(owner),
             LIST_SORT => self.sort_body_paragraphs(owner),
             LIST_BOOKMARKS => self.open_body_bookmarks(owner),
+            LIST_BULLETS => self.open_bullet_gallery(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -937,7 +938,7 @@ impl WindowState {
         ];
         const FORMAT: &[FileEntry] = &[
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
-            Item("문단 번호 모양(&N)...", M::ParagraphNumbering), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
+            List("문단 번호 모양(&N)...", LIST_BULLETS), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
             Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
             Item("개요 번호 모양(&T)...", M::ParagraphOutline), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
             List("한 수준 증가(&A)", LIST_OUTLINE_DEEPER), List("한 수준 감소(&C)", LIST_OUTLINE_SHALLOWER), Separator,
@@ -1427,6 +1428,7 @@ const LIST_PARAGRAPH_BAND: usize = 0xE10E;
 const LIST_FIND_DOCUMENT: usize = 0xE10F;
 const LIST_SORT: usize = 0xE110;
 const LIST_BOOKMARKS: usize = 0xE111;
+const LIST_BULLETS: usize = 0xE112;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

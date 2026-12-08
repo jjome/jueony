@@ -365,6 +365,58 @@ impl WindowState {
         });
     }
 
+    /// Hangul's 글머리표 및 문단 번호: the paragraph's bullet from a grid, or on to numbering.
+    pub(super) fn open_bullet_gallery(&self, hwnd: HWND) {
+        use crate::bullet_dialog::{Bullet, Choice};
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().bullet_target();
+        // Without a paragraph that takes a bullet the grid still opens, showing (없음) only.
+        let (cells, current) = match &target {
+            Ok((version, paragraph, current)) => {
+                let preview = self.preview.borrow();
+                let existing = preview.bullet_declarations(*version).unwrap_or_default();
+                let new = preview.editor_new_bullets(*version, *paragraph);
+                let cells = crate::bullet_dialog::cells(&existing, &new);
+                let at = current.and_then(|id| cells.iter().position(|cell| matches!(cell, Bullet::Existing(known, _) if *known == id))).unwrap_or(0);
+                (cells, at)
+            }
+            Err(_) => (vec![Bullet::None], 0),
+        };
+        let scope = self.capture_formatting_target(hwnd);
+        self.file_prompt.set(true);
+        let choice = crate::bullet_dialog::choose(hwnd, cells, current);
+        self.file_prompt.set(false);
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd)) };
+        match choice {
+            Some(Choice::Numbering) => self.change_paragraph_numbering(hwnd),
+            Some(Choice::Bullet(bullet)) => {
+                let (Ok((version, paragraph, current)), Some(scope)) = (target, scope) else {
+                    return self.set_notice(hwnd, "글머리표를 넣을 일반 본문 문단에 커서를 놓으세요.");
+                };
+                match bullet {
+                    Bullet::None if current.is_none() => {}
+                    Bullet::Existing(id, _) if current == Some(id) => {}
+                    Bullet::None | Bullet::Existing(..) => {
+                        let id = if let Bullet::Existing(id, _) = bullet { Some(id) } else { None };
+                        self.run_formatting_edit(hwnd, scope, |preview| {
+                            if preview.apply_bullet(version, paragraph, id).is_err() {
+                                preview.show_notice("현재 문단에 글머리표를 적용할 수 없습니다.");
+                            }
+                        });
+                    }
+                    Bullet::New(character) => self.run_formatting_edit(hwnd, scope, |preview| {
+                        if preview.create_basic_bullet(paragraph, character).is_err() {
+                            preview.show_notice("현재 문단에 새 글머리표를 만들 수 없습니다.");
+                        }
+                    }),
+                }
+            }
+            None => {}
+        }
+    }
+
     pub(super) fn change_paragraph_bullet(&self, hwnd: HWND) {
         use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 

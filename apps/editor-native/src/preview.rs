@@ -5354,6 +5354,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
     }
 
+    /// Basic bullet characters `paragraph` could gain; none where it cannot take one.
+    pub(crate) fn editor_new_bullets(&self, version: DocumentVersion, paragraph: Paragraph) -> Vec<char> {
+        self.editor.new_basic_bullet_characters(version, paragraph).unwrap_or_default()
+    }
+
+    /// The bullets the document defines, by id.
+    pub(crate) fn bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
+        self.editor.paragraph_bullet_declarations(version)
+    }
+
     pub(crate) fn basic_bullet_target(&self) -> Result<(Paragraph, Vec<char>), DocumentError> {
         let (version, paragraph, _) = self.bullet_target()?;
         Ok((paragraph, self.editor.new_basic_bullet_characters(version, paragraph)?))

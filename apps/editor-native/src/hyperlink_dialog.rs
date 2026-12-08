@@ -33,41 +33,43 @@ const WEB_TAB: std::ops::RangeInclusive<u16> = 1802..=1810;
 const DOCUMENT_TAB: std::ops::RangeInclusive<u16> = 1820..=1822;
 const MAIL_TAB: std::ops::RangeInclusive<u16> = 1830..=1833;
 
+// Positions follow Hangul 2024's 하이퍼링크 (446 x 573 with its title bar), read from its
+// accessibility tree.
 static LAYOUT: Layout = Layout {
-    width: 447,
-    height: 545,
+    width: 444,
+    height: 542,
     controls: &CONTROLS,
     decor: &[
-        Decor::Tabs { x: 26, y: 123, labels: &["웹 주소/파일", "HWP 문서", "전자 우편"] },
-        Decor::Frame([16, 139, 325, 387]),
+        Decor::Tabs { x: 26, y: 113, labels: &["웹 주소/파일", "HWP 문서", "전자 우편"] },
+        Decor::Frame([16, 129, 325, 387]),
     ],
 };
 
 static CONTROLS: [Control; 24] = [
-    c(INSERT, Kind::DefaultButton, [354, 16, 79, 26], "넣기(&D)"),
-    c(CANCEL, Kind::Button, [354, 48, 79, 26], "취소"),
-    c(0, Kind::Label, [16, 21, 74, 21], "표시할 문자열"),
-    c(DISPLAY, Kind::Field, [93, 21, 248, 21], ""),
-    c(0, Kind::Label, [16, 53, 74, 21], "설명할 문자열"),
-    c(DESCRIPTION, Kind::Field, [93, 53, 248, 21], ""),
-    c(0, Kind::Section, [16, 94, 325, 16], "연결 대상"),
-    c(WEB, Kind::Radio, [33, 164, 90, 20], "웹 주소"),
-    c(ADDRESS, Kind::Field, [54, 186, 260, 21], ""),
-    c(FILE, Kind::Radio, [33, 220, 90, 20], "기존 파일"),
-    off(1805, Kind::Field, [54, 242, 237, 21], ""),
-    off(1806, Kind::Button, [54, 270, 120, 22], "절대 경로↔상대 경로"),
-    c(NEW_DOCUMENT, Kind::Radio, [33, 304, 110, 20], "새 문서 만들기"),
-    off(1808, Kind::Field, [54, 326, 237, 21], ""),
-    off(1809, Kind::Check, [54, 354, 160, 20], "문서를 지금 편집"),
-    off(1810, Kind::Button, [54, 380, 120, 22], "절대 경로↔상대 경로"),
-    c(1820, Kind::Label, [33, 164, 200, 20], "책갈피"),
-    off(1821, Kind::List, [33, 188, 290, 250], ""),
-    c(1822, Kind::Label, [33, 446, 300, 20], "이 문서의 책갈피로 연결합니다."),
-    c(1830, Kind::Label, [33, 164, 120, 20], "전자 우편 주소"),
-    c(1831, Kind::Field, [33, 186, 290, 21], ""),
-    c(1832, Kind::Label, [33, 220, 120, 20], "제목"),
-    c(1833, Kind::Field, [33, 242, 290, 21], ""),
-    c(STATUS, Kind::Status, [16, 532, 420, 18], ""),
+    c(INSERT, Kind::DefaultButton, [353, 11, 80, 28], "넣기(&D)"),
+    c(CANCEL, Kind::Button, [353, 45, 80, 28], "취소"),
+    c(0, Kind::Label, [16, 19, 74, 21], "표시할 문자열"),
+    c(DISPLAY, Kind::Field, [98, 19, 243, 21], ""),
+    c(0, Kind::Label, [16, 49, 74, 21], "설명할 문자열"),
+    c(DESCRIPTION, Kind::Field, [98, 49, 243, 21], ""),
+    c(0, Kind::Section, [16, 87, 325, 16], "연결 대상"),
+    c(WEB, Kind::Radio, [33, 155, 90, 20], "웹 주소"),
+    c(ADDRESS, Kind::Field, [54, 177, 260, 21], ""),
+    c(FILE, Kind::Radio, [33, 209, 90, 20], "기존 파일"),
+    off(1805, Kind::Field, [54, 231, 237, 21], ""),
+    off(1806, Kind::Button, [54, 259, 120, 22], "절대 경로↔상대 경로"),
+    c(NEW_DOCUMENT, Kind::Radio, [33, 293, 110, 20], "새 문서 만들기"),
+    off(1808, Kind::Field, [54, 315, 237, 21], ""),
+    off(1809, Kind::Check, [54, 343, 160, 20], "문서를 지금 편집"),
+    off(1810, Kind::Button, [54, 369, 120, 22], "절대 경로↔상대 경로"),
+    c(1820, Kind::Label, [33, 154, 200, 20], "책갈피"),
+    off(1821, Kind::List, [33, 178, 290, 250], ""),
+    c(1822, Kind::Label, [33, 436, 300, 20], "이 문서의 책갈피로 연결합니다."),
+    c(1830, Kind::Label, [33, 154, 120, 20], "전자 우편 주소"),
+    c(1831, Kind::Field, [33, 176, 290, 21], ""),
+    c(1832, Kind::Label, [33, 210, 120, 20], "제목"),
+    c(1833, Kind::Field, [33, 232, 290, 21], ""),
+    c(STATUS, Kind::Status, [16, 520, 420, 18], ""),
 ];
 
 /// What 넣기 returns.
@@ -166,6 +168,13 @@ fn accept(window: HWND, state: &State) {
     }
 }
 
+fn enable_insert(window: HWND) {
+    let typed = unsafe { GetDlgItem(Some(window), i32::from(ADDRESS)) }.is_ok_and(|field| unsafe { GetWindowTextLengthW(field) } > 0);
+    if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(INSERT)) } {
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, typed) };
+    }
+}
+
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
@@ -176,6 +185,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             set_text(window, DISPLAY, &state.display);
         }
         show_tab(window, 0);
+        enable_insert(window);
         // Start where the address goes when the text is already chosen, as Hangul does.
         let first = if state(window).is_some_and(|state| !state.display.is_empty()) { ADDRESS } else { DISPLAY };
         if let Ok(field) = unsafe { GetDlgItem(Some(window), i32::from(first)) } {
@@ -186,6 +196,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let Some(state) = state(window) else { return 0 };
     if let Some(result) = hd::handle(window, message, word, parameter) {
         return result;
+    }
+    // EN_CHANGE in the address: 넣기 follows whether there is one.
+    if message == WM_COMMAND && word.0 as u16 == ADDRESS && (word.0 >> 16) as u16 == 0x0300 {
+        enable_insert(window);
+        return 0;
     }
     match message {
         WM_CLOSE => {

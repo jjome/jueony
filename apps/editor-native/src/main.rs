@@ -66,6 +66,7 @@ mod bookmark_dialog;
 mod bullet_dialog;
 mod ccl_dialog;
 mod document_find_dialog;
+mod kogl_dialog;
 mod ruby_dialog;
 mod look_dialogs;
 mod preference_dialog;

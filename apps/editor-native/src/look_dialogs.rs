@@ -108,11 +108,49 @@ pub(crate) fn show_password_change(owner: HWND) {
     show(owner, "열기/쓰기 암호 변경 및 해제", &PASSWORD_LAYOUT, Which::Password);
 }
 
+const fn drop_cap_row(index: u16, top: i32, label: &'static str, enabled: bool) -> [Control; 2] {
+    let (text, combo) = (c(0, Kind::Label, [42, top + 2, 72, 20], label), c(3985 + index, Kind::Combo, [117, top, 150, 23], ""));
+    if enabled { [text, combo] } else { [Control { enabled: false, ..text }, Control { enabled: false, ..combo }] }
+}
+
+// Positions follow Hangul 2024's 문단 첫 글자 장식 (450 x 385 with its title bar).
+static DROP_CAP_LAYOUT: Layout = Layout { width: 448, height: 354, controls: &DROP_CAP_CONTROLS, decor: &[] };
+
+static DROP_CAP_CONTROLS: [Control; 24] = {
+    let rows = [
+        drop_cap_row(0, 117, "글꼴", false), drop_cap_row(1, 147, "선 종류", false), drop_cap_row(2, 177, "선 굵기", false),
+        drop_cap_row(3, 207, "선 색", false), drop_cap_row(4, 237, "면 색", false),
+    ];
+    [
+        c(SET, Kind::DefaultButton, [357, 11, 80, 28], "설정(&D)"),
+        c(CANCEL, Kind::Button, [357, 45, 80, 28], "취소"),
+        c(0, Kind::Section, [32, 24, 300, 16], "모양"),
+        c(3980, Kind::Button, [42, 46, 40, 40], "없음"),
+        off(3981, Kind::Button, [88, 46, 40, 40], "2줄"),
+        off(3982, Kind::Button, [134, 46, 40, 40], "3줄"),
+        off(3983, Kind::Button, [180, 46, 40, 40], "여백"),
+        c(0, Kind::Section, [32, 95, 300, 16], "글꼴/테두리"),
+        rows[0][0], rows[0][1], rows[1][0], rows[1][1], rows[2][0], rows[2][1], rows[3][0], rows[3][1], rows[4][0], rows[4][1],
+        off(0, Kind::Label, [42, 269, 74, 20], "본문과의 간격"),
+        Control { enabled: false, ..field(3991, [122, 270, 44, 18], "mm") },
+        off(3991 + SPIN, Kind::Spin, [195, 266, 15, 25], ""),
+        c(0, Kind::Label, [30, 309, 78, 20], "대화 상자 설정"),
+        c(0x73F0, Kind::Combo, [110, 307, 169, 23], ""),
+        off(0x73F1, Kind::Button, [285, 307, 46, 23], "구성..."),
+    ]
+};
+
+/// Shows 문단 첫 글자 장식 with 없음, the only shape Jueony can keep.
+pub(crate) fn show_drop_cap(owner: HWND) {
+    show(owner, "문단 첫 글자 장식", &DROP_CAP_LAYOUT, Which::DropCap);
+}
+
 #[derive(Clone, Copy)]
 enum Which {
     Memo,
     Skin,
     Password,
+    DropCap,
 }
 
 fn show(owner: HWND, title: &str, layout: &'static Layout, which: Which) {
@@ -157,6 +195,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE)) };
             }
             Which::Password => {}
+            Which::DropCap => {
+                hd::fill_settings_row(window);
+                for (index, entry) in ["함초롬바탕", "없음", "0.12 mm", "검정", "없음"].iter().enumerate() {
+                    hd::fill_combo(window, 3985 + index as u16, &[entry], 0);
+                }
+                if let Ok(control) = unsafe { GetDlgItem(Some(window), 3991) } {
+                    let wide: Vec<u16> = "3.0".encode_utf16().chain([0]).collect();
+                    let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+                }
+            }
         }
         return 1;
     }

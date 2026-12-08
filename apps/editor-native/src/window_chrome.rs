@@ -727,7 +727,7 @@ impl WindowState {
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), Grey("모바일 최적화 문서로 저장하기(&B)..."), Separator,
             Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
-            Grey("공공누리 넣기(&K)..."), Separator,
+            List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
@@ -901,6 +901,11 @@ impl WindowState {
                 crate::look_dialogs::show_password_change(owner);
                 self.set_notice(owner, "이 문서에는 암호가 없습니다. 암호가 걸린 문서는 아직 바꾸거나 풀 수 없습니다.");
             }
+            LIST_KOGL => self.insert_body_kogl(owner),
+            LIST_DROP_CAP => {
+                crate::look_dialogs::show_drop_cap(owner);
+                self.set_notice(owner, "문단 첫 글자 장식은 아직 넣을 수 없어 없음만 고를 수 있습니다.");
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -962,7 +967,7 @@ impl WindowState {
             Item("상호 참조(&E)...", M::InsertCrossReference), List("책갈피(&B)...", LIST_BOOKMARKS), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
         ];
         const FORMAT: &[FileEntry] = &[
-            Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
+            Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), List("문단 첫 글자 장식(&D)...", LIST_DROP_CAP), Separator,
             List("문단 번호 모양(&N)...", LIST_BULLETS), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
             Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
             List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
@@ -1462,6 +1467,8 @@ const LIST_SKIN: usize = 0xE117;
 const LIST_RUBY: usize = 0xE118;
 const LIST_CCL: usize = 0xE119;
 const LIST_PASSWORD_CHANGE: usize = 0xE11A;
+const LIST_KOGL: usize = 0xE11B;
+const LIST_DROP_CAP: usize = 0xE11C;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

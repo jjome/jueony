@@ -759,6 +759,12 @@ impl WindowState {
                         self.set_menu_icon(owner, menu, *command, icon);
                     }
                 }
+                List(label, id) => {
+                    let text = wide(label);
+                    let checked = *id == LIST_GRID && hangul_chrome::view_flag("격자");
+                    let flags = if checked { MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else { MF_STRING };
+                    let _ = unsafe { AppendMenuW(menu, flags, *id, PCWSTR(text.as_ptr())) };
+                }
                 Grey(label) => {
                     let text = wide(label);
                     let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(text.as_ptr())) };
@@ -818,7 +824,17 @@ impl WindowState {
                 }
             }
         }
-        self.track_menu(owner, source, menu, anchor);
+        // The choice comes back here so that List rows can open their own lists.
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let _ = unsafe { InvalidateRect(Some(source), None, false) };
+        let _ = unsafe { UpdateWindow(source) };
+        let chosen = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | windows::Win32::UI::WindowsAndMessaging::TPM_RETURNCMD, point.x, point.y, None, owner, None)
+        }.0 as usize;
+        self.chrome.menu_open.set(None);
+        self.chrome.hot.set(None);
+        self.refresh_chrome();
         // Borrowed popups belong to the classic menu: detach them before destroying ours.
         let count = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) };
         for position in (0..count.max(0)).rev() {
@@ -827,6 +843,22 @@ impl WindowState {
             }
         }
         let _ = unsafe { DestroyMenu(menu) };
+        match chosen {
+            0 => {}
+            LIST_QUICK_CORRECT => self.chrome_quick_correct_list(owner, source, anchor),
+            LIST_ARRANGE => self.chrome_arrange_list(owner, source, anchor),
+            LIST_TEXT_DIRECTION => self.chrome_text_direction_list(source, anchor),
+            LIST_GUIDES => self.chrome_guide_list(owner, source, anchor),
+            LIST_VIEW_COLOUR => self.chrome_document_colour_list(owner, source, anchor),
+            LIST_GRID => {
+                hangul_chrome::toggle_view_flag("격자");
+                let _ = unsafe { InvalidateRect(Some(owner), None, false) };
+                self.refresh_chrome();
+            }
+            command => unsafe {
+                let _ = PostMessageW(Some(owner), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND, WPARAM(command), LPARAM(0));
+            },
+        }
     }
 
     /// Hangul 2024's 편집 and 보기 dropdowns; the classic menus hang below them.
@@ -846,11 +878,11 @@ impl WindowState {
         const VIEW: &[FileEntry] = &[
             Item("확대/축소(&S)...", M::SetZoomPercent), Checked("쪽 윤곽(&A)"), GreySub("표시/숨기기(&H)"),
             Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
-            Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), GreySub("격자(&G)"), GreySub("안내선(&D)"), GreySub("문서 보기 색(&C)"), Separator,
+            Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
             Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
             Sub("문서 창(&N)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Separator,
-            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), Sub("창 배열(&O)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Grey("창 목록(&F)..."), Separator,
+            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), List("창 배열(&O)...", LIST_ARRANGE), Grey("창 목록(&F)..."), Separator,
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
         const INSERT: &[FileEntry] = &[
@@ -878,7 +910,7 @@ impl WindowState {
             Grey("개체 속성(&P)..."),
         ];
         const PAGE: &[FileEntry] = &[
-            Item("편집 용지(&J)...", M::PageSetup), GreySub("글자 방향(&C)"),
+            Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
             Item("쪽 테두리/배경(&B)...", M::SectionSolidBackground), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
             Item("머리말/꼬리말(&H)...", M::CreateHeader), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
@@ -906,7 +938,7 @@ impl WindowState {
         ];
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),
-            Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), GreySub("빠른 교정(&Q)"), Separator,
+            Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), GreySub("메일 머지(&M)"),
             Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
@@ -1306,8 +1338,18 @@ fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::I
     })
 }
 
+/// Menu ids of the List rows, above every command id.
+const LIST_QUICK_CORRECT: usize = 0xE101;
+const LIST_ARRANGE: usize = 0xE102;
+const LIST_TEXT_DIRECTION: usize = 0xE103;
+const LIST_GUIDES: usize = 0xE104;
+const LIST_VIEW_COLOUR: usize = 0xE105;
+const LIST_GRID: usize = 0xE106;
+
 enum FileEntry {
     Item(&'static str, MenuCommand),
+    /// A row that opens one of the ribbon's own lists (or flips a view flag) once the menu closes.
+    List(&'static str, usize),
     Grey(&'static str),
     GreySub(&'static str),
     Sub(&'static str, &'static [MenuCommand]),

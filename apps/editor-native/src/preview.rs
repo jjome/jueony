@@ -1358,6 +1358,22 @@ impl Preview {
         self.editor.section_columns(target.0, target.1.paragraph.section)
     }
 
+    /// Whether the caret's section draws a 구분선 between its columns.
+    pub(crate) fn section_column_separator(&self) -> Result<bool, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_column_separator(version, at.paragraph.section)
+    }
+
+    /// Draws or removes the 구분선 between the columns of the caret's section.
+    pub(crate) fn set_section_column_separator(&mut self, on: bool) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.set_section_column_separator(version, at.paragraph.section, on)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_captured_section_columns(
         &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
     ) -> Result<(), DocumentError> {

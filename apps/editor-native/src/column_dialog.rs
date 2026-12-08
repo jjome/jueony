@@ -97,6 +97,24 @@ static CONTROLS: [Control; 53] = [
     off(0x73F1, Kind::Button, [452, 572, 46, 23], "구성..."),
 ];
 
+thread_local! {
+    /// Whether 구분선 넣기 can be chosen and how it starts; `None` keeps it greyed.
+    static DIVIDER_OFFER: Cell<Option<bool>> = const { Cell::new(None) };
+    /// 구분선 넣기 as 설정 left it.
+    static DIVIDER_CHOICE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Lets the next dialog offer 구분선 넣기, ticked as `current` says.
+pub(crate) fn offer_divider(current: Option<bool>) {
+    DIVIDER_OFFER.set(current);
+    DIVIDER_CHOICE.set(None);
+}
+
+/// 구분선 넣기 as the last dialog's 설정 left it; `None` when it was not offered or cancelled.
+pub(crate) fn take_divider() -> Option<bool> {
+    DIVIDER_CHOICE.take()
+}
+
 struct State {
     result: Cell<Option<(u8, u32)>>,
     initial: (u8, u32),
@@ -241,6 +259,9 @@ fn accept(window: HWND, state: &State) {
     let gap = if count == 1 { Some(0) } else if typed == gap_text(state.initial.1) && state.initial.1 != 0 { Some(state.initial.1) } else { parse_gap(&typed) };
     let Some(gap) = gap else { return focus(window, GAP) };
     state.result.set(Some((count, gap)));
+    if DIVIDER_OFFER.get().is_some() {
+        DIVIDER_CHOICE.set(Some(unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(DIVIDER)) } == 1));
+    }
     let _ = unsafe { EndDialog(window, SET as isize) };
 }
 
@@ -263,6 +284,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         set_text(window, COUNT, &count.max(1).to_string());
         set_text(window, GAP, &gap_text(gap));
         hd::fill_settings_row(window);
+        if let Some(on) = DIVIDER_OFFER.get() {
+            if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(DIVIDER)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(check, true) };
+            }
+            let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(DIVIDER), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(on))) };
+        }
         hd::fill_combo(window, 3342, &["실선"], 0);
         hd::fill_combo(window, 3343, &["0.12 mm"], 0);
         hd::fill_combo(window, 3344, &["검정"], 0);

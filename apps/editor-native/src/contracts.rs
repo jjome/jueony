@@ -1528,6 +1528,15 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    /// Whether a 구분선 is drawn between the section's columns.
+    fn section_column_separator(&self, _document: &Self::Document, _section: usize) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_section_column_separator(&self, _document: &mut Self::Document, _section: usize, _on: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
     fn section_master_line_style(&self, _: &Self::Document, _: usize) -> Result<MasterLineStyle, DocumentError> {
         Err(DocumentError::Unsupported)

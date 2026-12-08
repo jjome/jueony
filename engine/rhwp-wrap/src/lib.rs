@@ -4460,6 +4460,16 @@ impl Document {
         self.inner.section_columns(section)
     }
 
+    /// Whether a 구분선 is drawn between the section's columns.
+    pub fn section_column_separator(&self, section: usize) -> Result<bool, PageSetupError> {
+        self.inner.section_column_separator(section)
+    }
+
+    /// Draws a thin solid 구분선 between the section's columns, or removes it.
+    pub fn set_section_column_separator(&mut self, section: usize, on: bool) -> Result<bool, PageSetupError> {
+        self.inner.set_section_column_separator(section, on)
+    }
+
     /// Sets equal-width, left-to-right columns in an eligible body section.
     pub fn set_section_columns(&mut self, section: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
         self.inner.set_section_columns(section, count, gap)

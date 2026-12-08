@@ -2121,6 +2121,14 @@ impl DocumentEngine for RhwpWrap {
         document.section_columns(section).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(page_setup_error)
     }
 
+    fn section_column_separator(&self, document: &Document, section: usize) -> Result<bool, DocumentError> {
+        document.section_column_separator(section).map_err(page_setup_error)
+    }
+
+    fn set_section_column_separator(&self, document: &mut Document, section: usize, on: bool) -> Result<bool, DocumentError> {
+        document.set_section_column_separator(section, on).map_err(page_setup_error)
+    }
+
     fn set_section_columns(
         &self, document: &mut Document, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<bool, DocumentError> {

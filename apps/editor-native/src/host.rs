@@ -3089,6 +3089,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_section_columns_with_recording(doc, version, section, count, gap, publish)
     }
 
+    pub(crate) fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<bool, DocumentError> {
+        self.editing.section_column_separator(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_column_separator(
+        &mut self, version: DocumentVersion, section: usize, on: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_column_separator(document, version, section, on)
+    }
+
     pub(crate) fn set_section_columns(
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

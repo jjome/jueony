@@ -74,6 +74,79 @@ impl EngineDocument {
     }
 }
 
+impl EngineDocument {
+    /// Whether the section's columns have a 구분선 between them.
+    pub(crate) fn section_column_separator(&self, index: usize) -> Result<bool, PageSetupError> {
+        let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+        let definition = column_owner(section)?.1;
+        read_columns(definition)?;
+        Ok(definition.separator_type != 0)
+    }
+
+    /// Puts a thin solid 구분선 between the section's columns, or takes it away. A section
+    /// with one column takes none.
+    pub(crate) fn set_section_column_separator(&mut self, index: usize, on: bool) -> Result<bool, PageSetupError> {
+        let unsupported = PageSetupError::UnsupportedContent;
+        let document = self.core.document();
+        let section = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+        let (owner, current) = column_owner(section)?;
+        let (count, gap) = read_columns(current)?;
+        if (current.separator_type != 0) == on {
+            return Ok(false);
+        }
+        if on && count < 2 {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+            return Err(unsupported);
+        }
+        let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
+        let (kind, width) = if on { (1, 1) } else { (0, 0) };
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(unsupported);
+        }
+        let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
+            return Err(unsupported);
+        };
+        columns.separator_type = kind;
+        columns.separator_width = width;
+        columns.separator_color = 0;
+        columns.raw_attr = 0;
+        columns.widths.clear();
+        columns.gaps.clear();
+        let neighbors = other_section_state(document, index);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            let failed = EditDocumentError::EditFailed;
+            let Some(Control::ColumnDef(columns)) = core.document_mut().sections.get_mut(index)
+                .and_then(|section| section.paragraphs.first_mut()).and_then(|first| first.controls.get_mut(owner))
+            else {
+                return Err(failed);
+            };
+            columns.separator_type = kind;
+            columns.separator_width = width;
+            columns.separator_color = 0;
+            // The same call a count change makes, so the pages are laid out again with the line.
+            core.set_column_def_native(index, u16::from(count), 0, true, spacing).map_err(|_| failed)?;
+            let document = core.document();
+            let updated = document.sections.get(index).ok_or(failed)?;
+            // The wrap width is unchanged, so the lines may be kept as they were or built again.
+            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+                || other_section_state(document, index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(failed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PageSetupError::RecoveryFailed,
+            _ => PageSetupError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+}
+
 pub(super) fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), PageSetupError> {
     let unsupported = PageSetupError::UnsupportedContent;
     let mut columns = section.paragraphs.iter().enumerate().flat_map(|(paragraph, owner)| {
@@ -136,6 +209,17 @@ mod tests {
             let after = layout.pages.last().unwrap();
             neighbor.index = after.index;
             assert_eq!(*after, neighbor);
+            // 구분선: needs two columns, survives a save, and comes off again.
+            assert_eq!(reopened.section_column_separator(0), Ok(false));
+            assert_eq!(reopened.set_section_column_separator(0, true), Ok(true), "{format:?}");
+            assert_eq!(reopened.set_section_column_separator(0, true), Ok(false));
+            let mut lined = open_document(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(lined.section_column_separator(0), Ok(true), "{format:?}");
+            assert_eq!(lined.section_columns(0), Ok((2, PageLength(1200))));
+            assert_eq!(lined.set_section_column_separator(0, false), Ok(true));
+            assert_eq!(lined.section_column_separator(1), Ok(false));
+            assert_eq!(lined.set_section_column_separator(1, true), Err(PageSetupError::InvalidGeometry));
+            assert_eq!(reopened.set_section_column_separator(0, false), Ok(true));
             assert_eq!(reopened.set_section_columns(0, 1, PageLength(0)), Ok(true));
             let reopened = open_document(&reopened.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_columns(0), Ok((1, PageLength(0))));

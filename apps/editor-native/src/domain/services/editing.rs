@@ -2977,6 +2977,22 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_column_separator(&self, document: &EngineDocument<E>, section: usize) -> Result<bool, DocumentError> {
+        self.engine.section_column_separator(&document.document, section)
+    }
+
+    pub(crate) fn set_section_column_separator(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, on: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_column_separator(document, section, on)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_master_line(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Option<String>, DocumentError> {

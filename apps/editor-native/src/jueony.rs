@@ -3392,6 +3392,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.project_table_cells(version, pages)
     }
 
+    /// Whether a 구분선 is drawn between one section's columns.
+    pub fn section_column_separator(&self, version: DocumentVersion, section: usize) -> Result<bool, DocumentError> {
+        self.host.section_column_separator(version, section)
+    }
+
+    /// Draws or removes the 구분선 between one section's columns, as one undoable edit.
+    pub fn set_section_column_separator(
+        &mut self, version: DocumentVersion, section: usize, on: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_column_separator(version, section, on)
+    }
+
     /// Reads one section's equal-width column count and gap in HWPUNIT.
     pub fn section_columns(
         &self, version: DocumentVersion, section: usize,

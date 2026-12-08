@@ -80,12 +80,23 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 본문 구역의 단 설정을 읽을 수 없습니다.");
         };
         // Hangul's 단 설정 dialog: common shapes, count and the gap in millimetres.
-        let Some((count, gap)) = crate::column_dialog::choose_columns(hwnd, count, gap.0) else { return };
+        let divider = self.preview.borrow().section_column_separator().ok();
+        crate::column_dialog::offer_divider(divider);
+        let chosen = crate::column_dialog::choose_columns(hwnd, count, gap.0);
+        let wanted = crate::column_dialog::take_divider();
+        let Some((count, gap)) = chosen else { return };
         let gap = jueony_editor_native::PageLength(gap);
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
         } else {
+            // 구분선 goes between two or more columns; with one column it comes off.
+            if let (Some(before), Some(wanted)) = (divider, wanted) {
+                let wanted = wanted && count >= 2;
+                if wanted != before && self.preview.borrow_mut().set_section_column_separator(wanted).is_err() {
+                    self.set_notice(hwnd, "이 구역에는 구분선을 바꿀 수 없습니다.");
+                }
+            }
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
         }

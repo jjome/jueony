@@ -26,7 +26,8 @@ const STATUS: u16 = 2340;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 /// The check box ID of each detail kind.
-const DETAIL_IDS: [(u16, Detail); 8] = [
+const DETAIL_IDS: [(u16, Detail); 9] = [
+    (2318, Detail::Address),
     (2310, Detail::Phone), (2311, Detail::Email), (2312, Detail::Ip), (2313, Detail::Birth),
     (2314, Detail::Resident), (2315, Detail::Foreigner), (2316, Detail::Card), (2317, Detail::Account),
 ];
@@ -46,7 +47,7 @@ static CONTROLS: [Control; 27] = [
     c(2314, Kind::Check, [28, 136, 116, 20], "주민등록번호"),
     c(2315, Kind::Check, [28, 160, 116, 20], "외국인등록번호"),
     c(2316, Kind::Check, [160, 40, 120, 20], "신용카드 번호"),
-    off(0, Kind::Check, [160, 64, 120, 20], "주소"),
+    c(2318, Kind::Check, [160, 64, 120, 20], "주소"),
     c(2317, Kind::Check, [160, 88, 120, 20], "계좌 번호"),
     off(0, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
     c(OTHER_CHECK, Kind::Check, [160, 136, 56, 20], "기타"),
@@ -79,7 +80,7 @@ static PROTECT_CONTROLS: [Control; 27] = [
     c(2314, Kind::Check, [28, 136, 116, 20], "주민등록번호"),
     c(2315, Kind::Check, [28, 160, 116, 20], "외국인등록번호"),
     c(2316, Kind::Check, [160, 40, 120, 20], "신용카드 번호"),
-    off(0, Kind::Check, [160, 64, 120, 20], "주소"),
+    c(2318, Kind::Check, [160, 64, 120, 20], "주소"),
     c(2317, Kind::Check, [160, 88, 120, 20], "계좌 번호"),
     off(0, Kind::Check, [160, 112, 120, 20], "사용자 정의"),
     c(OTHER_CHECK, Kind::Check, [160, 136, 56, 20], "기타"),

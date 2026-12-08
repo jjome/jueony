@@ -15,10 +15,45 @@ pub(crate) enum Kind {
     Foreigner,
     Card,
     Account,
+    /// A Korean postal address: a region name through a road or district name and its number.
+    Address,
 }
 
 pub(crate) const KINDS: [Kind; 8] =
     [Kind::Phone, Kind::Email, Kind::Ip, Kind::Birth, Kind::Resident, Kind::Foreigner, Kind::Card, Kind::Account];
+
+/// The names an address starts with: the metropolitan cities and provinces, long or short.
+const REGIONS: [&str; 17] = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"];
+const LONG_REGIONS: [&str; 6] = ["충청북도", "충청남도", "전라북도", "전라남도", "경상북도", "경상남도"];
+
+/// Addresses in `text`: a word starting with a region name, then within six words a road or
+/// district name (…로, …길, …동, …리, …가) directly followed by its number.
+fn addresses(text: &str) -> Vec<Range<usize>> {
+    let words: Vec<(usize, &str)> = text.split_whitespace()
+        .map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word)).collect();
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < words.len() {
+        let (start, word) = words[index];
+        let region = REGIONS.iter().chain(&LONG_REGIONS).any(|region| word.starts_with(region));
+        let end = region.then(|| (index + 1..words.len().min(index + 7)).find(|&next| {
+            let number = words[next].1;
+            let name = words[next - 1].1;
+            next > index + 1 && number.starts_with(|ch: char| ch.is_ascii_digit())
+                && ["로", "길", "동", "리", "가"].iter().any(|suffix| name.ends_with(suffix))
+        })).flatten();
+        match end {
+            Some(last) => {
+                let (at, number) = words[last];
+                let number = number.trim_end_matches(|ch: char| !ch.is_alphanumeric());
+                found.push(start..at + number.len());
+                index = last + 1;
+            }
+            None => index += 1,
+        }
+    }
+    found
+}
 
 /// Characters that make up one candidate token.
 fn token_char(ch: char) -> bool {
@@ -98,6 +133,8 @@ fn matches(kind: Kind, token: &str) -> bool {
         Kind::Foreigner => registration(token) == Some(true),
         Kind::Card => is_card(token),
         Kind::Account => is_account(token),
+        // Addresses span several words; `addresses` finds them.
+        Kind::Address => false,
     }
 }
 
@@ -121,6 +158,9 @@ pub(crate) fn find(text: &str, kinds: &[Kind], other: Option<&str>) -> Vec<Range
             }
             _ => {}
         }
+    }
+    if kinds.contains(&Kind::Address) {
+        found.extend(addresses(text));
     }
     if let Some(other) = other.filter(|other| !other.is_empty()) {
         found.extend(text.match_indices(other).map(|(at, _)| at..at + other.len()));
@@ -190,6 +230,14 @@ pub(crate) fn password_problem(password: &str, confirmation: &str) -> Option<&'s
 #[cfg(test)]
 mod tests {
     use super::{KINDS, Kind, find, masked};
+
+    #[test]
+    fn addresses_run_from_the_region_to_the_number() {
+        let text = "주소는 서울특별시 종로구 세종대로 209, 그리고 경기도 성남시 분당구 정자동 178-1 입니다. 서울 날씨는 맑음 3 도.";
+        let found: Vec<&str> = find(text, &[Kind::Address], None).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(found, ["서울특별시 종로구 세종대로 209", "경기도 성남시 분당구 정자동 178-1"]);
+        assert!(find(text, &KINDS, None).is_empty());
+    }
 
     #[test]
     fn each_kind_is_found_and_masked_without_touching_plain_numbers() {

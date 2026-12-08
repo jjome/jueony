@@ -21,6 +21,8 @@ pub struct SearchOptions {
     pub ignore_spaces: bool,
     /// 한글로 한자 찾기: a 한자 in the text matches the 한글 reading typed for it.
     pub hanja_by_reading: bool,
+    /// 자소 단위 찾기: 한글 is matched letter by letter, so ㄱ finds 가 and 한 finds 한국 and 하늘.
+    pub by_jamo: bool,
     /// 조사 자동 교정: a replacement fixes the following particle (은/는, 이/가, 을/를, 과/와, 으로/로).
     pub correct_particles: bool,
 }
@@ -29,7 +31,7 @@ impl SearchOptions {
     /// Plain literal matching, used outside the 찾기 dialogs.
     pub const EXACT: Self = Self {
         match_case: true, whole_word: false, multiple_words: false, wildcards: false, ignore_spaces: false,
-        hanja_by_reading: false, correct_particles: false,
+        hanja_by_reading: false, by_jamo: false, correct_particles: false,
     };
 }
 
@@ -111,9 +113,35 @@ fn is_word(ch: char) -> bool {
     ch.is_alphanumeric()
 }
 
+const INITIALS: [char; 19] = [
+    'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+];
+const FINALS: [char; 27] = [
+    'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ',
+    'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+];
+
+/// The letters of `ch` for 자소 단위 찾기: a precomposed syllable gives its 초성, 중성 and 종성 as
+/// compatibility jamo, anything else stands for itself.
+fn letters(ch: char, out: &mut impl FnMut(char)) {
+    let code = u32::from(ch);
+    if !(0xAC00..=0xD7A3).contains(&code) {
+        return out(ch);
+    }
+    let index = code - 0xAC00;
+    out(INITIALS[(index / 588) as usize]);
+    out(char::from_u32(0x314F + index % 588 / 28).unwrap_or(ch));
+    if index % 28 != 0 {
+        out(FINALS[(index % 28 - 1) as usize]);
+    }
+}
+
 fn find_one(text: &str, pattern: &[Token], options: SearchOptions) -> Vec<Range<usize>> {
     if pattern.iter().all(|token| *token == Token::AnyRun) {
         return Vec::new();
+    }
+    if options.by_jamo {
+        return find_by_jamo(text, pattern, options);
     }
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let byte = |index: usize| chars.get(index).map_or(text.len(), |(offset, _)| *offset);
@@ -138,6 +166,51 @@ fn find_one(text: &str, pattern: &[Token], options: SearchOptions) -> Vec<Range<
             None => start += 1,
         }
     }
+    found
+}
+
+/// 자소 단위 찾기: the pattern's letters are looked for in the text's letters; a match covers
+/// every character it touches.
+fn find_by_jamo(text: &str, pattern: &[Token], options: SearchOptions) -> Vec<Range<usize>> {
+    let mut wanted = Vec::new();
+    for token in pattern {
+        match *token {
+            Token::Char(ch) => letters(ch, &mut |letter| wanted.push(Token::Char(letter))),
+            other => wanted.push(other),
+        }
+    }
+    // Each letter with the byte range of the character it came from.
+    let mut chars: Vec<(usize, char)> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    for (offset, ch) in text.char_indices() {
+        letters(ch, &mut |letter| {
+            chars.push((offset, letter));
+            ends.push(offset + ch.len_utf8());
+        });
+    }
+    let plain = SearchOptions { hanja_by_reading: false, ..options };
+    let mut found = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        if options.ignore_spaces && chars[start].1.is_whitespace() {
+            start += 1;
+            continue;
+        }
+        match match_at(&chars, start, &wanted, plain, true).filter(|end| *end > start) {
+            Some(end) => {
+                let stop = ends[end - 1];
+                found.push(chars[start].0..stop);
+                // The next match starts at the next character, not inside this one.
+                start = end;
+                while start < chars.len() && chars[start].0 < stop {
+                    start += 1;
+                }
+            }
+            None => start += 1,
+        }
+    }
+    // Two matches inside one character are one.
+    found.dedup_by(|next, kept| next.start < kept.end);
     found
 }
 
@@ -220,6 +293,16 @@ mod tests {
 
     fn ranges<'a>(text: &'a str, needle: &str, options: SearchOptions) -> Vec<&'a str> {
         with_search_options(options, || search_matches(text, needle)).into_iter().map(|range| &text[range]).collect()
+    }
+
+    #[test]
+    fn jamo_search_matches_letter_by_letter() {
+        let jamo = SearchOptions { by_jamo: true, ..all() };
+        assert_eq!(ranges("가나 각 고기", "ㄱ", jamo), ["가", "각", "고", "기"]);
+        assert_eq!(ranges("한국 하늘 한", "한", jamo), ["한", "하늘", "한"]);
+        assert_eq!(ranges("학교 abc", "ㄱㄱ", jamo), ["학교"]);
+        assert_eq!(ranges("abc Abc", "ab", jamo), ["ab"]);
+        assert!(ranges("나라", "ㄱ", jamo).is_empty());
     }
 
     #[test]

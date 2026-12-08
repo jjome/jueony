@@ -87,7 +87,7 @@ impl Drop for DialogStorage {
     }
 }
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 use windows::Win32::UI::Controls::{chx2, psh1, psh2, rad1, rad2};
 
 const OK: u16 = 1;
@@ -97,6 +97,7 @@ const CLOSE: u16 = 2;
 const OPTION_CASE: u16 = 1910;
 const OPTION_WORDS: u16 = 1911;
 const OPTION_WILDCARDS: u16 = 1912;
+const OPTION_JAMO: u16 = 1913;
 const OPTION_WHOLE_WORD: u16 = 1914;
 const OPTION_SPACES: u16 = 1915;
 const OPTION_HANJA: u16 = 1916;
@@ -123,6 +124,8 @@ fn find_all(window: HWND) {
     if query.is_empty() {
         return;
     }
+    // Stores the 선택 사항 so the list is searched the way the dialog shows.
+    read_options(window);
     FIND_ALL_QUERY.set(Some(query));
     if let Ok(owner) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) } {
         let find = crate::document_menu::MenuCommand::Find as usize;
@@ -134,7 +137,7 @@ thread_local! {
     /// The last 선택 사항, kept between openings as Hangul does. 조사 자동 교정 starts on.
     static LAST_OPTIONS: Cell<SearchOptions> = const { Cell::new(SearchOptions {
         match_case: false, whole_word: false, multiple_words: false, wildcards: false, ignore_spaces: false,
-        hanja_by_reading: false, correct_particles: true,
+        hanja_by_reading: false, by_jamo: false, correct_particles: true,
     }) };
 }
 
@@ -143,7 +146,7 @@ pub(crate) fn last_options() -> SearchOptions {
     LAST_OPTIONS.with(Cell::get)
 }
 
-fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 7] {
+fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 8] {
     [
         (OPTION_CASE, &mut options.match_case),
         (OPTION_WORDS, &mut options.multiple_words),
@@ -151,6 +154,7 @@ fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 7] {
         (OPTION_WHOLE_WORD, &mut options.whole_word),
         (OPTION_SPACES, &mut options.ignore_spaces),
         (OPTION_HANJA, &mut options.hanja_by_reading),
+        (OPTION_JAMO, &mut options.by_jamo),
         (OPTION_PARTICLES, &mut options.correct_particles),
     ]
 }
@@ -194,7 +198,7 @@ static REPLACE_CONTROLS: [Control; 25] = [
     c(OPTION_CASE, Kind::Check, [44, 106, 110, 20], "대소문자 구별"),
     c(OPTION_WORDS, Kind::Check, [44, 130, 110, 20], "여러 단어 찾기"),
     c(OPTION_WILDCARDS, Kind::Check, [44, 154, 110, 20], "아무개 문자"),
-    off(0, Kind::Check, [44, 178, 110, 20], "자소 단위 찾기"),
+    c(OPTION_JAMO, Kind::Check, [44, 178, 110, 20], "자소 단위 찾기"),
     c(OPTION_WHOLE_WORD, Kind::Check, [160, 106, 120, 20], "온전한 낱말"),
     c(OPTION_SPACES, Kind::Check, [160, 130, 120, 20], "띄어쓰기 무시"),
     c(OPTION_HANJA, Kind::Check, [160, 154, 120, 20], "한글로 한자 찾기"),
@@ -223,7 +227,7 @@ static FIND_CONTROLS: [Control; 22] = [
     c(OPTION_CASE, Kind::Check, [44, 75, 110, 20], "대소문자 구별"),
     c(OPTION_WORDS, Kind::Check, [44, 99, 110, 20], "여러 단어 찾기"),
     c(OPTION_WILDCARDS, Kind::Check, [44, 123, 110, 20], "아무개 문자"),
-    off(0, Kind::Check, [44, 147, 110, 20], "자소 단위 찾기"),
+    c(OPTION_JAMO, Kind::Check, [44, 147, 110, 20], "자소 단위 찾기"),
     c(OPTION_WHOLE_WORD, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
     c(OPTION_SPACES, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
     c(OPTION_HANJA, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),

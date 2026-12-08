@@ -70,12 +70,19 @@ fn contains(rect: PaneRect, x: f32, y: f32) -> bool {
     (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y)
 }
 
+thread_local! {
+    /// The text 모두 찾기 asked for and the 선택 사항 it was asked with.
+    static ASKED: std::cell::RefCell<Option<(String, jueony_editor_native::search::SearchOptions)>> = const { std::cell::RefCell::new(None) };
+}
+
 impl WindowState {
     /// Ctrl+F: opens the 탐색 pane, or puts the cursor back in its search box.
     pub(super) fn show_find_pane(&self, owner: HWND) {
         // 모두 찾기 in the 찾기 dialog lists its text here.
         let asked = crate::find_dialog::take_find_all_query();
         if let Some(query) = &asked {
+            // The list follows the dialog's 선택 사항 for as long as it shows this text.
+            ASKED.with(|cell| *cell.borrow_mut() = Some((query.clone(), crate::find_dialog::last_options())));
             self.find_inputs.borrow_mut().query.clone_from(query);
         }
         let open = self.chat_pane.find_pane.borrow().as_ref().map(|pane| pane.edit);
@@ -175,7 +182,12 @@ impl WindowState {
         let (hits, summary) = if query.is_empty() {
             (Vec::new(), String::new())
         } else {
-            match self.preview.try_borrow().ok().and_then(|preview| preview.body_search_hits(&query)) {
+            let options = ASKED.with(|cell| cell.borrow().as_ref().filter(|(asked, _)| *asked == query).map(|(_, options)| *options))
+                .unwrap_or(jueony_editor_native::search::SearchOptions::EXACT);
+            let found = jueony_editor_native::search::with_search_options(options, || {
+                self.preview.try_borrow().ok().and_then(|preview| preview.body_search_hits(&query))
+            });
+            match found {
                 Some((hits, more)) if more => {
                     let summary = format!("{}개 이상", hits.len());
                     (hits, summary)

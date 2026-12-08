@@ -762,7 +762,13 @@ impl WindowState {
                 List(label, id) => {
                     let text = wide(label);
                     let checked = *id == LIST_GRID && hangul_chrome::view_flag("격자");
-                    let flags = if checked { MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else { MF_STRING };
+                    let greyed = match *id {
+                        LIST_OBJECT_PROPERTIES => self.object_properties_command(owner).is_none(),
+                        LIST_OUTLINE_TOGGLE | LIST_OUTLINE_DEEPER | LIST_OUTLINE_SHALLOWER =>
+                            self.preview.try_borrow().is_ok_and(|preview| preview.current_paragraph_outline().is_err()),
+                        _ => false,
+                    };
+                    let flags = if checked { MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else if greyed { MF_STRING | MF_GRAYED } else { MF_STRING };
                     let _ = unsafe { AppendMenuW(menu, flags, *id, PCWSTR(text.as_ptr())) };
                 }
                 Grey(label) => {
@@ -809,9 +815,15 @@ impl WindowState {
                         borrowed.push(popup);
                     }
                 }
-                Checked(label) => {
-                    let text = wide(label);
-                    let _ = unsafe { AppendMenuW(menu, MF_STRING | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED, 0, PCWSTR(text.as_ptr())) };
+                Flag(label, flag) => append_flag(menu, label, flag),
+                FlagSub(label, flags) => {
+                    if let Ok(submenu) = unsafe { CreatePopupMenu() } {
+                        for (label, flag) in *flags {
+                            append_flag(submenu, label, flag);
+                        }
+                        let text = wide(label);
+                        let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
+                    }
                 }
                 Tabs => {
                     let (labels, active) = self.document_tab_labels();
@@ -855,6 +867,22 @@ impl WindowState {
                 let _ = unsafe { InvalidateRect(Some(owner), None, false) };
                 self.refresh_chrome();
             }
+            LIST_OUTLINE_TOGGLE => self.step_paragraph_outline(owner, 0),
+            LIST_OUTLINE_DEEPER => self.step_paragraph_outline(owner, 1),
+            LIST_OUTLINE_SHALLOWER => self.step_paragraph_outline(owner, -1),
+            LIST_OBJECT_PROPERTIES => {
+                if let Some(command) = self.object_properties_command(owner) {
+                    self.run_file_command(owner, command);
+                }
+            }
+            flag if (FLAG_BASE..FLAG_BASE + hangul_chrome::VIEW_FLAGS.len()).contains(&flag) => {
+                // As the 보기 tab's check boxes: some flags change the layout, all repaint.
+                hangul_chrome::toggle_view_flag(hangul_chrome::VIEW_FLAGS[flag - FLAG_BASE].0);
+                self.layout_chat_pane(owner);
+                self.layout_chrome(owner);
+                let _ = unsafe { InvalidateRect(Some(owner), None, false) };
+                self.refresh_chrome();
+            }
             command => unsafe {
                 let _ = PostMessageW(Some(owner), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND, WPARAM(command), LPARAM(0));
             },
@@ -876,7 +904,7 @@ impl WindowState {
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
-            Item("확대/축소(&S)...", M::SetZoomPercent), Checked("쪽 윤곽(&A)"), GreySub("표시/숨기기(&H)"),
+            Item("확대/축소(&S)...", M::SetZoomPercent), Flag("쪽 윤곽(&A)", "쪽 윤곽"), FlagSub("표시/숨기기(&H)", &[("문단 부호(&P)", "문단 부호"), ("조판 부호(&C)", "조판 부호"), ("교정 부호(&R)", "교정 부호"), ("그림(&G)", "그림"), ("투명 선(&T)", "투명 선"), ("메모(&M)", "메모")]),
             Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
             Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
@@ -904,10 +932,10 @@ impl WindowState {
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), Grey("문단 첫 글자 장식(&D)..."), Separator,
             Item("문단 번호 모양(&N)...", M::ParagraphNumbering), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
             Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
-            Item("개요 번호 모양(&T)...", M::ParagraphOutline), Grey("개요 적용/해제(&O)"), Separator,
-            Grey("한 수준 증가(&A)"), Grey("한 수준 감소(&C)"), Separator,
+            Item("개요 번호 모양(&T)...", M::ParagraphOutline), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
+            List("한 수준 증가(&A)", LIST_OUTLINE_DEEPER), List("한 수준 감소(&C)", LIST_OUTLINE_SHALLOWER), Separator,
             Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
-            Grey("개체 속성(&P)..."),
+            List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
@@ -934,12 +962,12 @@ impl WindowState {
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
             Item("변경 내용 추적(&C)", M::TrackChangesToggle), Grey("변경 내용 표시 설정(&S)..."), Separator,
             Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
-            Item("새 메모(&M)", M::EditBodyMemo), Grey("메모 모양(&F)..."), Checked("모든 메모 표시(&U)"),
+            Item("새 메모(&M)", M::EditBodyMemo), Grey("메모 모양(&F)..."), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), Grey("한자 사전(&J)..."), Grey("유의어/반의어 사전(&T)..."),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
-            Item("업무 관리(&D)...", M::Workspaces), GreySub("메일 머지(&M)"),
+            Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
@@ -1345,6 +1373,20 @@ const LIST_TEXT_DIRECTION: usize = 0xE103;
 const LIST_GUIDES: usize = 0xE104;
 const LIST_VIEW_COLOUR: usize = 0xE105;
 const LIST_GRID: usize = 0xE106;
+const LIST_OUTLINE_TOGGLE: usize = 0xE107;
+const LIST_OUTLINE_DEEPER: usize = 0xE108;
+const LIST_OUTLINE_SHALLOWER: usize = 0xE109;
+const LIST_OBJECT_PROPERTIES: usize = 0xE10A;
+/// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
+const FLAG_BASE: usize = 0xE200;
+
+/// A menu row that shows a view flag's state and flips it when chosen.
+fn append_flag(menu: windows::Win32::UI::WindowsAndMessaging::HMENU, label: &str, flag: &str) {
+    let Some(place) = hangul_chrome::VIEW_FLAGS.iter().position(|(name, _)| *name == flag) else { return };
+    let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+    let checked = if hangul_chrome::view_flag(flag) { windows::Win32::UI::WindowsAndMessaging::MF_CHECKED } else { Default::default() };
+    let _ = unsafe { AppendMenuW(menu, MF_STRING | checked, FLAG_BASE + place, PCWSTR(text.as_ptr())) };
+}
 
 enum FileEntry {
     Item(&'static str, MenuCommand),
@@ -1358,8 +1400,10 @@ enum FileEntry {
     Classic,
     /// One classic top-level popup attached as a submenu (not copied).
     Attach(&'static str, usize),
-    /// A checked state shown as in Hangul; it has no command.
-    Checked(&'static str),
+    /// A view flag: checked while it is on, flipped when chosen.
+    Flag(&'static str, &'static str),
+    /// A submenu of view flags (label, flag).
+    FlagSub(&'static str, &'static [(&'static str, &'static str)]),
     /// The open document tabs, numbered as Hangul's window list.
     Tabs,
 }

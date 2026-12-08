@@ -196,6 +196,38 @@ impl WindowState {
         });
     }
 
+    /// 개요 적용/해제 (`step` 0) and 한 수준 증가/감소 (`step` 1 / -1) on the caret's paragraph.
+    pub(super) fn step_paragraph_outline(&self, hwnd: HWND, step: i8) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().current_paragraph_outline();
+        let Ok((paragraph, outline)) = target else {
+            return self.set_notice(hwnd, "유효한 구역 개요 정의를 가진 일반 본문 문단을 확인하세요.");
+        };
+        let level = match (step, outline.level) {
+            (0, Some(_)) => None,
+            (0, None) => match (0..7).find(|&level| outline.supports_level(level)) {
+                Some(level) => Some(level),
+                None => return self.set_notice(hwnd, "이 구역의 개요 정의에는 쓸 수 있는 수준이 없습니다."),
+            },
+            (_, None) => return self.set_notice(hwnd, "개요가 적용된 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."),
+            (step, Some(level)) => match u8::try_from(i16::from(level) + i16::from(step)) {
+                Ok(next) if next < 7 && outline.supports_level(next) => Some(next),
+                _ => return self.set_notice(hwnd, "더 바꿀 개요 수준이 없습니다."),
+            },
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let outcome = std::cell::Cell::new(None);
+        self.run_formatting_edit(hwnd, scope, |preview| outcome.set(Some(preview.apply_paragraph_outline(paragraph, level))));
+        match (outcome.take(), level) {
+            (Some(Ok(())), Some(level)) => self.set_notice(hwnd, &format!("개요 {} 수준으로 바꿨습니다.", level + 1)),
+            (Some(Ok(())), None) => self.set_notice(hwnd, "개요를 해제했습니다."),
+            (Some(Err(_)), _) => self.set_notice(hwnd, "현재 문단의 개요 수준을 바꿀 수 없습니다."),
+            (None, _) => self.set_notice(hwnd, "서식을 바꿀 대상이 달라졌습니다. 다시 시도하세요."),
+        }
+    }
+
     pub(super) fn change_paragraph_outline(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

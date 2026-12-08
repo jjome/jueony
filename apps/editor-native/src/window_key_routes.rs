@@ -28,7 +28,16 @@ impl WindowState {
         {
             return false;
         }
-        let command = self.preview.try_borrow().ok().and_then(|preview| {
+        let Some(command) = self.object_properties_command(hwnd) else { return false };
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, command);
+        }
+        true
+    }
+
+    /// 개체 속성 for the selected 그림, 수식, 글상자 or 사각형; `None` when no single object is selected.
+    pub(super) fn object_properties_command(&self, hwnd: HWND) -> Option<FileCommand> {
+        self.preview.try_borrow().ok().and_then(|preview| {
             if preview.has_body_span() {
                 return None;
             }
@@ -44,12 +53,7 @@ impl WindowState {
                     .map(|_| FileCommand::InspectRectangle),
                 _ => None,
             }
-        });
-        let Some(command) = command else { return false };
-        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.run_file_command(hwnd, command);
-        }
-        true
+        })
     }
 
     pub(super) fn route_cell_block_edit_key(&self, hwnd: HWND, message: &MSG) -> bool {

@@ -202,6 +202,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             1
         }
         WM_COMMAND => match (word.0 as u16, (word.0 >> 16) as u16) {
+            // The three targets sit apart, so their radios are grouped here.
+            (id @ (WEB | FILE | NEW_DOCUMENT), 0) => {
+                let _ = unsafe { CheckRadioButton(window, i32::from(WEB), i32::from(NEW_DOCUMENT), i32::from(id)) };
+                1
+            }
             (CANCEL, 0) => {
                 let _ = unsafe { EndDialog(window, CANCEL as isize) };
                 1

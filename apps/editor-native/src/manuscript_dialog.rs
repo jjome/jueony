@@ -76,7 +76,7 @@ static CONTROLS: [Control; 7] = [
     c(SHEETS, Kind::List, [30, 50, 220, 380], ""),
     c(0, Kind::Label, [260, 26, 120, 20], "미리 보기"),
     c(PREVIEW, Kind::OwnerStatic, [260, 50, 222, 380], ""),
-    c(FILL, Kind::Check, [30, 438, 300, 20], "현재 문서에서 내용을 가져다 채움"),
+    c(FILL, Kind::Check, [30, 446, 300, 20], "현재 문서에서 내용을 가져다 채움"),
 ];
 
 struct State {

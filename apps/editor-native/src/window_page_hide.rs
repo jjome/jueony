@@ -23,22 +23,24 @@ impl WindowState {
         Ok(Some(target))
     }
     pub(super) fn change_page_hide(&self, hwnd: HWND) {
-        let Ok((version, plan)) = self.preview.borrow().capture_page_hide() else {
-            return self.set_notice(hwnd, "지원되는 HWPX의 중간 쪽 본문에 선택 없이 캐럿을 놓으세요.");
+        let captured = self.preview.borrow().capture_page_hide();
+        let Ok((version, plan)) = captured else {
+            // The dialog still opens, as in Hangul; this page just cannot keep the choice.
+            let chosen = crate::page_hide_dialog::choose_hidden(hwnd, [false; 6]);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if chosen.is_some_and(|boxes| boxes != [false; 6]) {
+                self.set_notice(hwnd, "이 쪽에는 감추기를 저장할 수 없습니다. HWPX 문서의 중간 쪽 본문에 선택 없이 커서를 놓으세요.");
+            }
+            return;
         };
         let tab = self.active_document_tab();
         let flags = plan.flags();
-        let value = [flags.header, flags.footer, flags.master_page, flags.border, flags.fill, flags.page_number]
-            .map(|hidden| u8::from(hidden).to_string()).join(", ");
-        let label = format!("{}쪽 · 머리말, 꼬리말, 바탕쪽, 테두리, 채우기, 쪽 번호 순서 (0 감추지 않음, 1 감추기)", plan.page() + 1);
-        let input = match crate::story_dialog::edit_single_line(hwnd, "현재 쪽 감추기 설정 (HWPX)", &label, &value) {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "쪽 감추기 설정 창을 열 수 없습니다."),
-        };
-        let Some(flags) = parse_flags(&input) else {
-            return self.set_notice(hwnd, "0 또는 1로 된 설정 여섯 개를 쉼표로 구분해 입력하세요.");
-        };
+        // Hangul's order: 머리말, 꼬리말, 쪽 번호, 쪽 테두리, 쪽 배경, 바탕쪽.
+        let start = [flags.header, flags.footer, flags.page_number, flags.border, flags.fill, flags.master_page];
+        let chosen = crate::page_hide_dialog::choose_hidden(hwnd, start);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some([header, footer, page_number, border, fill, master_page]) = chosen else { return };
+        let flags = PageHideFlags { header, footer, master_page, border, fill, page_number };
         if self.active_document_tab() != tab {
             return self.set_notice(hwnd, "확인한 문서 탭이 바뀌어 적용하지 않았습니다.");
         }

@@ -871,6 +871,7 @@ impl WindowState {
             LIST_OUTLINE_DEEPER => self.step_paragraph_outline(owner, 1),
             LIST_OUTLINE_SHALLOWER => self.step_paragraph_outline(owner, -1),
             LIST_PARAGRAPH_BAND => self.insert_body_shape(owner, 8),
+            LIST_FIND_DOCUMENT => self.find_body_document(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -974,7 +975,7 @@ impl WindowState {
             Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
-            Grey("문서 찾기(&F)..."), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
+            List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
             Sub("프레젠테이션(&P)", &[M::PrintPreview]), Separator,
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
             Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
@@ -1420,6 +1421,7 @@ const LIST_EDIT_OBJECT: usize = 0xE10B;
 const LIST_WINDOWS: usize = 0xE10C;
 const LIST_INSERT_DOCUMENT: usize = 0xE10D;
 const LIST_PARAGRAPH_BAND: usize = 0xE10E;
+const LIST_FIND_DOCUMENT: usize = 0xE10F;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

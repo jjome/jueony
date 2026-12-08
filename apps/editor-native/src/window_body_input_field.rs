@@ -741,6 +741,24 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 문서 찾기: looks through a folder's documents for words and opens the chosen one.
+    pub(super) fn find_body_document(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let start = self.preview.borrow().file_path().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|home| std::path::PathBuf::from(home).join("Documents")))
+            .unwrap_or_default();
+        self.file_prompt.set(true);
+        let chosen = crate::document_find_dialog::find_document(hwnd, start);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(path) = chosen else { return };
+        if self.confirm_document_change(hwnd) {
+            self.open_document_path(hwnd, path);
+        }
+    }
+
     /// Hangul's 문서 끼워 넣기: the chosen document's body text goes in at the caret, a
     /// paragraph for a paragraph. Tables, pictures and shapes of that document stay behind.
     pub(super) fn insert_body_document(&self, hwnd: HWND) {

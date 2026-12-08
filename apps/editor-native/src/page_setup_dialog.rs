@@ -426,7 +426,9 @@ const GRID_LINES_PITCH: u16 = 602;
 const GRID_CHARS_PITCH: u16 = 605;
 
 fn grid_checked(window: HWND, id: u16) -> bool {
-    control(window, id).is_ok_and(|radio| unsafe { SendMessageW(radio, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize)
+    let checked = |id: u16| control(window, id).is_ok_and(|radio| unsafe { SendMessageW(radio, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize);
+    // 줄 격자와 글자 격자 설정 (604) turns the line grid on as well as the character grid.
+    checked(id) || (id == GRID_LINES_OFF + 1 && checked(GRID_CHARS_OFF + 1))
 }
 
 /// Enables each pitch field while its grid is in use.
@@ -452,8 +454,11 @@ fn show_grid(window: HWND, grid: Option<(i16, i16)>) {
             }
         }
     }
+    // With both grids on only the third choice is marked.
+    if lines > 0 && characters > 0 {
+        let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, 601, windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(0)) };
+    }
     if grid.is_some() {
-        let _ = set_text(window, GRID + 4, "");
         enable_grid_fields(window);
     }
 }
@@ -482,8 +487,15 @@ fn show_tab(window: HWND, tab: usize) {
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
         let text = String::from_utf16_lossy(&buffer[..length]);
-        let shared = matches!(id, APPLY | CANCEL | SCOPE | NEW_DOCUMENT | PORTRAIT | LANDSCAPE | 0x73F0 | 0x73F1)
+        let shared = matches!(id, APPLY | CANCEL | SCOPE | PORTRAIT | LANDSCAPE | 0x73F0 | 0x73F1)
             || text == "대화 상자 설정" || text == "적용 범위";
+        // 적용 범위 sits under the page's own controls: lower on 기본 than on 줄 격자.
+        if id == SCOPE || text == "적용 범위" {
+            let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(window) } as i32;
+            let px = |value: i32| value * dpi.max(96) / 96;
+            let (left, width) = if id == SCOPE { (86, 150) } else { (32, 52) };
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::MoveWindow(control, px(left), px(if tab == 0 { 557 } else { 281 }), px(width), px(23), true) };
+        }
         if !shared {
             let page = usize::from((GRID..=GRID_LAST).contains(&id));
             let _ = unsafe { ShowWindow(control, if page == tab { SW_SHOW } else { SW_HIDE }) };
@@ -564,7 +576,7 @@ static LAYOUT: Layout = Layout {
     ],
 };
 
-static CONTROLS: [Control; 67] = {
+static CONTROLS: [Control; 71] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(605, 562);
     [
         c(APPLY, Kind::DefaultButton, [568, 11, 80, 28], "설정(&D)"),
@@ -620,17 +632,21 @@ static CONTROLS: [Control; 67] = {
         c(0, Kind::Label, [32, 557, 52, 23], "적용 범위"),
         c(SCOPE, Kind::Combo, [86, 557, 150, 23], ""),
         c(NEW_DOCUMENT, Kind::Check, [257, 557, 220, 23], "현재 설정 값을 새 문서에 적용"),
-        c(GRID, Kind::Section, [32, 57, 508, 16], "줄 격자"),
-        c(GRID_LINES_OFF, Kind::Radio, [44, 80, 180, 20], "줄 격자 사용 안 함"),
-        off(601, Kind::Radio, [44, 104, 180, 20], "줄 격자 사용"),
-        c(GRID + 1, Kind::Label, [66, 130, 40, 23], "간격"),
-        Control { enabled: false, ..field(GRID_LINES_PITCH, [110, 133, 44, 18], "pt") },
-        c(GRID + 2, Kind::Section, [32, 172, 508, 16], "글자 격자"),
-        c(GRID_CHARS_OFF, Kind::Radio, [44, 195, 180, 20], "글자 격자 사용 안 함"),
-        off(604, Kind::Radio, [44, 219, 180, 20], "글자 격자 사용"),
-        c(GRID + 3, Kind::Label, [66, 245, 40, 23], "간격"),
-        Control { enabled: false, ..field(GRID_CHARS_PITCH, [110, 248, 44, 18], "pt") },
-        c(GRID + 4, Kind::Label, [44, 290, 480, 23], "줄 격자와 글자 격자는 아직 Jueony에서 바꿀 수 없습니다."),
+        c(GRID_LINES_OFF, Kind::Radio, [33, 58, 150, 20], "격자 설정 안함(&N)"),
+        off(601, Kind::Radio, [33, 82, 150, 20], "줄 격자 설정"),
+        off(604, Kind::Radio, [33, 106, 220, 20], "줄 격자와 글자 격자 설정"),
+        c(GRID_CHARS_OFF, Kind::HiddenRadio, [0, 0, 0, 0], ""),
+        c(GRID, Kind::Section, [35, 129, 505, 16], "줄 수 지정"),
+        off(GRID + 1, Kind::Label, [45, 152, 70, 23], "한 쪽의 줄 수"),
+        Control { enabled: false, ..field(606, [121, 155, 64, 18], "") },
+        off(GRID + 3, Kind::Label, [226, 152, 42, 23], "줄 간격"),
+        Control { enabled: false, ..field(GRID_LINES_PITCH, [273, 155, 44, 18], "pt") },
+        c(GRID + 2, Kind::Section, [35, 184, 505, 16], "글자 수 지정"),
+        off(GRID + 4, Kind::Label, [45, 207, 82, 23], "한 줄당 눈금 수"),
+        Control { enabled: false, ..field(607, [132, 210, 64, 18], "") },
+        off(608, Kind::Label, [237, 207, 52, 23], "글자 간격"),
+        Control { enabled: false, ..field(GRID_CHARS_PITCH, [295, 210, 44, 18], "pt") },
+        off(609, Kind::Check, [33, 240, 170, 20], "원고지 정서법 적용"),
         settings_label,
         settings_combo,
         settings_button,
@@ -685,8 +701,10 @@ fn hangul_command(window: HWND, word: WPARAM) -> bool {
     let code = (word.0 >> 16) as u16;
     match id {
         GRID_LINES_OFF | GRID_CHARS_OFF | 601 | 604 => {
-            let first = if id <= 601 { GRID_LINES_OFF } else { GRID_CHARS_OFF };
-            let _ = unsafe { CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(id)) };
+            // One choice of three, as Hangul shows them: none, lines, or lines and characters.
+            for radio in [GRID_LINES_OFF, 601, 604] {
+                let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(radio), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(radio == id))) };
+            }
             enable_grid_fields(window);
             true
         }

@@ -96,8 +96,12 @@ fn location_from_code(code: u8) -> Option<crate::PageNumberLocation> {
 
 fn location_label(code: u8) -> &'static str {
     match code {
+        1 => "위쪽 왼쪽",
         2 => "위쪽 가운데",
+        3 => "위쪽 오른쪽",
+        4 => "아래쪽 왼쪽",
         5 => "아래쪽 가운데",
+        6 => "아래쪽 오른쪽",
         _ => "지원하지 않는 위치",
     }
 }
@@ -962,6 +966,7 @@ mod tests {
         for location in [crate::PageNumberLocation::TopCenter, crate::PageNumberLocation::BottomCenter] {
             assert_eq!(location_from_code(location_code(location)), Some(location));
         }
-        assert_eq!(location_from_code(1), None);
+        assert_eq!(location_from_code(0), None);
+        assert_eq!(location_from_code(7), None);
     }
 }

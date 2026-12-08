@@ -504,6 +504,49 @@ const PAPER_KINDS: [(&str, f64, f64); 7] = [
     ("Legal [215.9 x 355.6 mm]", 215.9, 355.6),
 ];
 const CUSTOM_KIND: &str = "사용자 정의";
+const PAPER_REGISTER: u16 = 582;
+const PAPER_DELETE: u16 = 583;
+
+/// Hangul's paper kinds followed by the ones the user registered.
+fn paper_kinds() -> Vec<(String, f64, f64)> {
+    PAPER_KINDS.iter().map(|(name, short, long)| ((*name).to_owned(), *short, *long))
+        .chain(crate::phrases::load_papers()).collect()
+}
+
+/// Refills 종류 and selects the kind with these edges, or 사용자 정의; 삭제 works on registered kinds only.
+fn show_paper_kinds(window: HWND, short: f64, long: f64) {
+    let kinds = paper_kinds();
+    let mut names: Vec<&str> = kinds.iter().map(|(name, _, _)| name.as_str()).collect();
+    names.push(CUSTOM_KIND);
+    let selected = kinds.iter()
+        .position(|(_, kind_short, kind_long)| (kind_short - short).abs() < 0.06 && (kind_long - long).abs() < 0.06)
+        .unwrap_or(kinds.len());
+    if let Ok(combo) = control(window, PAPER_KIND) {
+        // CB_RESETCONTENT
+        unsafe { SendMessageW(combo, 0x014B, None, None) };
+    }
+    hd::fill_combo(window, PAPER_KIND, &names, selected);
+    enable_paper_delete(window);
+}
+
+fn enable_paper_delete(window: HWND) {
+    let registered = hd::combo_selection(window, PAPER_KIND)
+        .is_some_and(|index| index >= PAPER_KINDS.len() && index < paper_kinds().len());
+    if let Ok(button) = control(window, PAPER_DELETE) {
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, registered) };
+    }
+}
+
+/// The 폭 and 길이 fields in millimetres, when both hold a size.
+fn typed_paper(window: HWND) -> Option<(f64, f64)> {
+    let read = |id: u16| -> Option<f64> {
+        let edit = control(window, id).ok()?;
+        let mut buffer = [0_u16; MAX_FIELD_UNITS + 1];
+        let length = unsafe { GetWindowTextW(edit, &mut buffer) } as usize;
+        String::from_utf16_lossy(&buffer[..length]).trim().parse::<f64>().ok().filter(|value| *value > 0.0)
+    };
+    Some((read(PAPER_SHORT)?, read(PAPER_LONG)?))
+}
 
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::hangul_chrome::icons::Icon;
@@ -529,8 +572,8 @@ static CONTROLS: [Control; 67] = {
         c(0, Kind::Section, [32, 57, 508, 16], "용지 종류"),
         c(0, Kind::Label, [44, 80, 26, 23], "종류"),
         c(PAPER_KIND, Kind::Combo, [72, 80, 362, 23], ""),
-        off(0, Kind::Button, [441, 80, 46, 23], "등록..."),
-        off(0, Kind::Button, [492, 80, 39, 23], "삭제"),
+        c(PAPER_REGISTER, Kind::Button, [441, 80, 46, 23], "등록..."),
+        c(PAPER_DELETE, Kind::Button, [492, 80, 39, 23], "삭제"),
         c(0, Kind::Label, [44, 112, 24, 23], "폭"),
         field(PAPER_SHORT, [77, 115, 44, 18], "mm"),
         c(PAPER_SHORT + SPIN, Kind::Spin, [150, 111, 15, 25], ""),
@@ -606,14 +649,9 @@ fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
     hd::set_first_page_decor(window, 3);
     show_tab(window, 0);
     hd::fill_combo(window, SCOPE, &["문서 전체"], 0);
-    let mut kinds: Vec<&str> = PAPER_KINDS.iter().map(|(name, _, _)| *name).collect();
-    kinds.push(CUSTOM_KIND);
     let short = f64::from(setup.paper_width.0) * 25.4 / 7200.0;
     let long = f64::from(setup.paper_height.0) * 25.4 / 7200.0;
-    let selected = PAPER_KINDS.iter()
-        .position(|(_, kind_short, kind_long)| (kind_short - short).abs() < 0.6 && (kind_long - long).abs() < 0.6)
-        .unwrap_or(PAPER_KINDS.len());
-    hd::fill_combo(window, PAPER_KIND, &kinds, selected);
+    show_paper_kinds(window, short, long);
     show_orientation(window, setup.orientation);
 }
 
@@ -676,10 +714,44 @@ fn hangul_command(window: HWND, word: WPARAM) -> bool {
         }
         // CBN_SELCHANGE
         PAPER_KIND if code == 1 => {
-            if let Some((_, short, long)) = hd::combo_selection(window, PAPER_KIND).and_then(|index| PAPER_KINDS.get(index)) {
+            if let Some((_, short, long)) = hd::combo_selection(window, PAPER_KIND).and_then(|index| paper_kinds().into_iter().nth(index)) {
                 let _ = set_text(window, PAPER_SHORT, &format!("{short:.1}"));
                 let _ = set_text(window, PAPER_LONG, &format!("{long:.1}"));
             }
+            enable_paper_delete(window);
+            true
+        }
+        // 등록: keeps the typed 폭 and 길이 as a kind of its own.
+        PAPER_REGISTER if code == 0 => {
+            match typed_paper(window) {
+                Some((short, long)) => {
+                    let known = paper_kinds().iter().any(|(_, kind_short, kind_long)| (kind_short - short).abs() < 0.06 && (kind_long - long).abs() < 0.06);
+                    if !known {
+                        let mut papers = crate::phrases::load_papers();
+                        papers.push((format!("사용자 용지 [{short:.1} x {long:.1} mm]"), short, long));
+                        if !crate::phrases::save_papers(&papers) {
+                            let _ = set_text(window, STATUS, "용지를 등록할 수 없습니다.");
+                        }
+                    }
+                    show_paper_kinds(window, short, long);
+                }
+                None => {
+                    let _ = set_text(window, STATUS, "등록할 용지의 폭과 길이를 입력하세요.");
+                }
+            }
+            true
+        }
+        PAPER_DELETE if code == 0 => {
+            if let Some(index) = hd::combo_selection(window, PAPER_KIND).and_then(|index| index.checked_sub(PAPER_KINDS.len())) {
+                let mut papers = crate::phrases::load_papers();
+                if index < papers.len() {
+                    papers.remove(index);
+                    let _ = crate::phrases::save_papers(&papers);
+                }
+            }
+            // The size stays in the fields; with its kind gone it reads as 사용자 정의 or a built-in one.
+            let (short, long) = typed_paper(window).unwrap_or((0.0, 0.0));
+            show_paper_kinds(window, short, long);
             true
         }
         _ => false,

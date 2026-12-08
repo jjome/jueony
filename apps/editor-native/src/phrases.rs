@@ -51,6 +51,21 @@ pub(crate) fn toggle_quick_correct_sound() {
     QUICK_CORRECT_SOUND.set(!QUICK_CORRECT_SOUND.get());
 }
 
+/// 편집 용지's registered paper kinds: name, short edge and long edge in millimetres.
+pub(crate) fn load_papers() -> Vec<(String, f64, f64)> {
+    let source = named_file("papers.tsv").and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+    source.lines().filter_map(|line| {
+        let mut parts = line.split('\t');
+        let (name, short, long) = (parts.next()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
+        (!name.is_empty() && short > 0.0 && long > 0.0).then(|| (name.to_owned(), short, long))
+    }).collect()
+}
+
+pub(crate) fn save_papers(papers: &[(String, f64, f64)]) -> bool {
+    let text: String = papers.iter().map(|(name, short, long)| format!("{name}\t{short}\t{long}\n")).collect();
+    named_file("papers.tsv").is_some_and(|path| std::fs::write(path, text).is_ok())
+}
+
 /// The 빠른 교정 list: the user's saved one, or Jueony's starting list.
 pub(crate) fn load_corrections() -> Vec<Phrase> {
     match named_file("quick_correct.tsv").and_then(|path| std::fs::read_to_string(path).ok()) {

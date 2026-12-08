@@ -895,6 +895,7 @@ impl WindowState {
                 crate::look_dialogs::show_skin(owner);
                 self.set_notice(owner, "스킨은 밝은 모양 하나만 있습니다.");
             }
+            LIST_RUBY => self.insert_body_ruby(owner),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -949,7 +950,7 @@ impl WindowState {
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote]),
-            Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStamp]), Grey("덧말 넣기(&A)..."),
+            Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja]), Separator,
             Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
@@ -1453,6 +1454,7 @@ const LIST_OUTLINE_SHAPE: usize = 0xE114;
 const LIST_PREFERENCES: usize = 0xE115;
 const LIST_MEMO_SHAPE: usize = 0xE116;
 const LIST_SKIN: usize = 0xE117;
+const LIST_RUBY: usize = 0xE118;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

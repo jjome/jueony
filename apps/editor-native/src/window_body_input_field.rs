@@ -758,6 +758,23 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 덧말 넣기: the selected text (or what is typed as 본말) with its 덧말. The
+    /// engine cannot set small text over a line yet, so it goes in as 본말(덧말).
+    pub(super) fn insert_body_ruby(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
+        self.file_prompt.set(true);
+        let chosen = crate::ruby_dialog::choose(hwnd, selection.trim());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if let Some(text) = chosen {
+            self.put_body_text(hwnd, &text);
+            self.set_notice(hwnd, "덧말을 괄호로 넣었습니다. 글자 위·아래에 얹는 배치는 아직 지원하지 않습니다.");
+        }
+    }
+
     /// Hangul's 정렬: sorts the paragraphs the selection runs through.
     pub(super) fn sort_body_paragraphs(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

@@ -553,7 +553,7 @@ use crate::hangul_chrome::icons::Icon;
 
 /// Hangul 2024's 편집 용지 dialog, measured at 100% scale (client pixels).
 static LAYOUT: Layout = Layout {
-    width: 662,
+    width: 659,
     height: 640,
     controls: &CONTROLS,
     decor: &[
@@ -567,8 +567,8 @@ static LAYOUT: Layout = Layout {
 static CONTROLS: [Control; 67] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(605, 562);
     [
-        c(APPLY, Kind::DefaultButton, [568, 11, 92, 28], "설정(&D)"),
-        c(CANCEL, Kind::Button, [568, 46, 92, 28], "취소"),
+        c(APPLY, Kind::DefaultButton, [568, 11, 80, 28], "설정(&D)"),
+        c(CANCEL, Kind::Button, [568, 45, 80, 28], "취소"),
         c(0, Kind::Section, [32, 57, 508, 16], "용지 종류"),
         c(0, Kind::Label, [44, 80, 26, 23], "종류"),
         c(PAPER_KIND, Kind::Combo, [72, 80, 362, 23], ""),

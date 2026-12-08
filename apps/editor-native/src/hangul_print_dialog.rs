@@ -1,5 +1,6 @@
-//! Hangul 2024's 인쇄 dialog (기본 tab): printer tiles, 인쇄 범위, 인쇄 방식 and 역순 인쇄. The
-//! choices map onto the existing print workflow: a contiguous page range, N-up and page order.
+//! Hangul 2024's 인쇄 dialog: printer tiles, 인쇄 범위, 인쇄 방식 and 역순 인쇄 on 기본, 홀짝 인쇄 on
+//! 확장, and the 워터마크 page. The choices map onto the existing print workflow: a contiguous
+//! page range, N-up and page order.
 
 use std::cell::{Cell, RefCell};
 use std::mem::MaybeUninit;
@@ -49,6 +50,13 @@ const PRESET: u16 = 1414;
 const PAPER: u16 = 1415;
 const BASIC_KIND: u16 = 1416;
 const COLLATE: u16 = 1417;
+/// The 확장 tab's controls use 1430–1459 and the 워터마크 tab's 1460–1479.
+const EXT: u16 = 1430;
+const PARITY: u16 = 1440;
+const EXT_LAST: u16 = 1459;
+const WATERMARK: u16 = 1460;
+const WATERMARK_NONE: u16 = 1470;
+const WATERMARK_LAST: u16 = 1479;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const TILE: i32 = 80;
 
@@ -66,6 +74,7 @@ struct State {
     selected: Cell<Option<usize>>,
     device_mode: RefCell<Option<Vec<MaybeUninit<u32>>>>,
     result: RefCell<Option<Result<PrintChoice, PrintDialogError>>>,
+    tab: Cell<usize>,
 }
 
 static LAYOUT: Layout = Layout {
@@ -81,7 +90,7 @@ static LAYOUT: Layout = Layout {
     ],
 };
 
-static CONTROLS: [Control; 43] = [
+static CONTROLS: [Control; 67] = [
     c(PRINT, Kind::DefaultButton, [504, 12, 82, 28], "인쇄(&D)"),
     c(CANCEL, Kind::Button, [504, 47, 82, 28], "취소"),
     c(PREVIEW, Kind::Button, [504, 95, 82, 28], "미리 보기(&V)"),
@@ -123,6 +132,30 @@ static CONTROLS: [Control; 43] = [
     off(0, Kind::Check, [46, 673, 80, 20], "절약 인쇄"),
     c(0, Kind::Label, [298, 626, 80, 20], "프린터 용지"),
     off(PAPER, Kind::Combo, [298, 652, 165, 23], ""),
+    c(EXT, Kind::Section, [32, 61, 440, 16], "인쇄 쪽"),
+    c(EXT + 1, Kind::Label, [46, 86, 60, 22], "홀짝 인쇄"),
+    c(PARITY, Kind::Combo, [128, 85, 149, 23], ""),
+    c(EXT + 2, Kind::Section, [32, 126, 440, 16], "확대/축소"),
+    off(EXT + 3, Kind::Check, [46, 150, 160, 20], "용지 크기에 맞춤"),
+    c(EXT + 4, Kind::Label, [46, 176, 60, 22], "비율"),
+    Control { enabled: false, ..field(1441, [128, 179, 58, 18], "%") },
+    c(EXT + 5, Kind::Section, [32, 216, 440, 16], "선택 사항"),
+    off(1442, Kind::Check, [46, 240, 120, 20], "그림 개체"),
+    off(1443, Kind::Check, [46, 264, 120, 20], "그리기 개체"),
+    off(1444, Kind::Check, [46, 288, 120, 20], "양식 개체"),
+    off(1445, Kind::Check, [46, 312, 120, 20], "누름틀"),
+    off(1446, Kind::Check, [250, 240, 120, 20], "메모"),
+    off(1447, Kind::Check, [250, 264, 120, 20], "형광펜"),
+    off(1448, Kind::Check, [250, 288, 120, 20], "교정 부호"),
+    c(EXT + 6, Kind::Section, [32, 348, 440, 16], "머리말/꼬리말"),
+    off(1449, Kind::Check, [46, 372, 200, 20], "머리말/꼬리말 인쇄"),
+    c(WATERMARK, Kind::Section, [32, 61, 440, 16], "워터마크"),
+    c(WATERMARK_NONE, Kind::Radio, [46, 85, 120, 20], "워터마크 없음"),
+    off(1471, Kind::Radio, [46, 109, 120, 20], "그림 워터마크"),
+    off(1472, Kind::Radio, [46, 133, 120, 20], "글자 워터마크"),
+    c(WATERMARK + 1, Kind::Label, [66, 160, 60, 22], "글자 입력"),
+    Control { enabled: false, ..field(1473, [128, 163, 220, 18], "") },
+    c(WATERMARK + 2, Kind::Label, [46, 200, 400, 22], "그림·글자 워터마크 인쇄는 아직 Jueony에서 지원하지 않습니다."),
     c(0, Kind::Label, [16, 733, 80, 20], "대화 상자 설정"),
     off(PRESET, Kind::Combo, [95, 729, 345, 23], ""),
 ];
@@ -142,6 +175,7 @@ pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32) -> Result
         selected: Cell::new(selected),
         device_mode: RefCell::new(None),
         result: RefCell::new(None),
+        tab: Cell::new(0),
     };
     let template = hd::template("인쇄", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PrintDialogError::Dialog)?;
@@ -216,7 +250,38 @@ fn choose_printer(window: HWND, state: &State, index: usize) {
     }
 }
 
+/// Shows the controls of tab `tab`: 0 기본, 1 확장, 2 워터마크.
+fn show_tab(window: HWND, tab: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, SW_HIDE, SW_SHOW, ShowWindow};
+    let mut child = unsafe { GetWindow(window, GW_CHILD) };
+    while let Ok(control) = child {
+        let id = unsafe { GetDlgCtrlID(control) } as u16;
+        let mut buffer = [0_u16; 16];
+        let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
+        let shared = matches!(id, PRINT | CANCEL | PREVIEW | PRESET)
+            || String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정";
+        if !shared {
+            let page = match id {
+                EXT..=EXT_LAST => 1,
+                WATERMARK..=WATERMARK_LAST => 2,
+                _ => 0,
+            };
+            let _ = unsafe { ShowWindow(control, if page == tab { SW_SHOW } else { SW_HIDE }) };
+        }
+        child = unsafe { GetWindow(control, GW_HWNDNEXT) };
+    }
+    hd::set_active_tab(window, tab);
+}
+
 fn initialize(window: HWND, state: &State) {
+    hd::set_first_page_decor(window, 2);
+    hd::fill_combo(window, PARITY, &["모두 인쇄", "홀수 쪽", "짝수 쪽"], 0);
+    set_text(window, 1441, "100");
+    for id in [1442_u16, 1443, 1444, 1446, 1447, 1448, 1449] {
+        let _ = unsafe { CheckDlgButton(window, i32::from(id), BST_CHECKED) };
+    }
+    let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(WATERMARK_NONE + 2), i32::from(WATERMARK_NONE)) };
+    show_tab(window, 0);
     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(ALL)) };
     let _ = unsafe { CheckRadioButton(window, i32::from(BASIC), i32::from(NUP), i32::from(BASIC)) };
     hd::fill_combo(window, BASIC_KIND, &["자동 인쇄"], 0);
@@ -275,7 +340,12 @@ fn accept(window: HWND, state: &State) {
     } else {
         NUpMode::Two
     };
-    let order = PageOrder { parity: PageParity::All, reverse: checked(window, REVERSE) };
+    let parity = match hd::combo_selection(window, PARITY) {
+        Some(1) => PageParity::Odd,
+        Some(2) => PageParity::Even,
+        _ => PageParity::All,
+    };
+    let order = PageOrder { parity, reverse: checked(window, REVERSE) };
     let result = printer_settings(&state.printers[index], mode, pages, state.page_count)
         .map(|settings| PrintChoice::Print { settings, order, mode: layout });
     *state.result.borrow_mut() = Some(result);
@@ -370,9 +440,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_LBUTTONDOWN => {
             let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
-            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != 0) {
-                let name = ["기본", "확장", "워터마크"][tab];
-                warn(window, &format!("'{name}' 설정은 아직 지원하지 않습니다."));
+            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+                state.tab.set(tab);
+                show_tab(window, tab);
             }
             1
         }

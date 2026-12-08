@@ -199,6 +199,8 @@ struct Resources {
     painter: Option<ChromePainter>,
     /// The highlighted label of a `Decor::Tabs` strip.
     active_tab: usize,
+    /// Decor entries from this index on belong to the first tab page only.
+    first_page_decor: usize,
 }
 
 fn tab_label_width(label: &str) -> i32 {
@@ -226,6 +228,11 @@ pub(crate) fn tab_at(dialog: HWND, point_x: i32, point_y: i32) -> Option<usize> 
             None
         })
     }).flatten()
+}
+
+/// Draws the decor entries from `from` on only while the first tab is active.
+pub(crate) fn set_first_page_decor(dialog: HWND, from: usize) {
+    with_resources(dialog, |resources| resources.first_page_decor = from);
 }
 
 /// Highlights tab `index` and repaints the strip.
@@ -309,7 +316,7 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
     let _ = SWP_NOSIZE;
     OPEN.with_borrow_mut(|open| {
         open.retain(|resources| resources.dialog != dialog);
-        open.push(Resources { dialog, layout, font, bold, painter: ChromePainter::new().ok(), active_tab: 0 });
+        open.push(Resources { dialog, layout, font, bold, painter: ChromePainter::new().ok(), active_tab: 0, first_page_decor: usize::MAX });
     });
 }
 
@@ -406,7 +413,10 @@ fn paint(dialog: HWND) {
         let panel = unsafe { CreateSolidBrush(rgb(235, 235, 235)) };
         let old_pen = unsafe { SelectObject(hdc, HGDIOBJ(edge.0)) };
         let old_brush = unsafe { SelectObject(hdc, GetStockObject(NULL_BRUSH)) };
-        for decor in resources.layout.decor {
+        for (index, decor) in resources.layout.decor.iter().enumerate() {
+            if index >= resources.first_page_decor && resources.active_tab != 0 {
+                continue;
+            }
             match *decor {
                 Decor::Frame([x, y, w, h]) => unsafe {
                     SelectObject(hdc, HGDIOBJ(edge.0));

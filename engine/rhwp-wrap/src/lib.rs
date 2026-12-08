@@ -1592,6 +1592,8 @@ pub struct BodyCharacterEffects {
     pub strike_color: [u8; 3],
     pub emphasis: u8,
     pub kerning: bool,
+    pub emboss: bool,
+    pub engrave: bool,
 }
 
 /// Per-language 글자 모양 metrics: 장평 (50–200 %), 자간 (−50–50 %), 상대 크기 (10–250 %)
@@ -4337,6 +4339,18 @@ impl Document {
     /// Sets 글자 모양's 확장 settings over `range`.
     pub fn set_body_character_effects(&mut self, range: TextRange, effects: BodyCharacterEffects) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_character_effects(range, effects)
+    }
+
+    /// The solid 테두리 colour and the 배경 colour of body text, as 글자 모양's 테두리/배경 shows them.
+    pub fn body_character_decoration_at(&self, position: TextPosition) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), CharacterFormatQueryError> {
+        self.inner.body_character_decoration_at(position)
+    }
+
+    /// Gives body text a solid 테두리 and a 배경 colour; `None` removes each.
+    pub fn set_body_character_decoration(
+        &mut self, range: TextRange, border: Option<[u8; 3]>, fill: Option<[u8; 3]>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_character_decoration(range, border, fill)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

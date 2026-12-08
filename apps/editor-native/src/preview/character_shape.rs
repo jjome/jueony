@@ -20,6 +20,10 @@ pub(crate) struct CharacterShape {
     pub(crate) metrics: jueony_editor_native::BodyCharacterMetrics,
     /// 확장 settings; `None` where the engine cannot read them, and then they are left alone.
     pub(crate) effects: Option<jueony_editor_native::BodyCharacterEffects>,
+    /// 음영 색 behind the text (white means none); `None` where it cannot be read.
+    pub(crate) shade: Option<[u8; 3]>,
+    /// 테두리/배경: the solid border colour and the fill colour; `None` where they cannot be read.
+    pub(crate) decoration: Option<(Option<[u8; 3]>, Option<[u8; 3]>)>,
 }
 
 /// Where a 글자 모양 change applies and what it started from.
@@ -134,6 +138,8 @@ impl Preview {
             color: [color[0], color[1], color[2]],
             metrics: self.editor.body_character_metrics_at(self.version, at).unwrap_or_default(),
             effects: self.editor.body_character_effects_at(self.version, at).ok(),
+            shade: self.editor.body_shade_color_at(self.version, at).ok().map(|shade| [shade[0], shade[1], shade[2]]),
+            decoration: self.editor.body_character_decoration_at(self.version, at).ok(),
         };
         // A shape chosen at the caret with nothing selected is what the next typing gets.
         let shape = match self.pending_shape_here().filter(|_| range.bytes.is_empty()) {
@@ -226,6 +232,14 @@ impl Preview {
         }
         if let Some(effects) = after.effects.filter(|effects| Some(*effects) != before.effects) {
             let result = self.editor.set_body_character_effects(version, range.clone(), effects);
+            failed |= !step(&mut version, result);
+        }
+        if let Some((border, fill)) = after.decoration.filter(|decoration| Some(*decoration) != before.decoration) {
+            let result = self.editor.set_body_character_decoration(version, range.clone(), border, fill);
+            failed |= !step(&mut version, result);
+        }
+        if let Some(shade) = after.shade.filter(|shade| Some(*shade) != before.shade) {
+            let result = self.editor.set_body_shade_color(version, range.clone(), shade);
             failed |= !step(&mut version, result);
         }
         if version != self.version {

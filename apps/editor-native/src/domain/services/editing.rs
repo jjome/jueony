@@ -3579,6 +3579,28 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_character_decoration_at(
+        &self, document: &EngineDocument<E>, at: TextPosition,
+    ) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), DocumentError> {
+        self.engine.body_character_decoration_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_character_decoration(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange,
+        border: Option<[u8; 3]>, fill: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_character_decoration(document, range, border, fill)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,

@@ -1734,4 +1734,14 @@ pub(crate) trait DocumentEngine {
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
+
+    fn body_character_decoration_at(&self, _: &Self::Document, _: TextPosition) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_character_decoration(
+        &self, _: &mut Self::Document, _: TextRange, _: Option<[u8; 3]>, _: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

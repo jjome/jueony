@@ -62,7 +62,13 @@ const OUTLINE_KIND: u16 = 1024;
 const EMPHASIS: u16 = 1026;
 const KERNING: u16 = 1027;
 const EXT_LAST: u16 = 1048;
-const UNAVAILABLE: u16 = 1049;
+/// The 테두리/배경 tab's controls use 1050–1069.
+const DECO: u16 = 1050;
+const BORDER_KIND: u16 = 1060;
+const BORDER_COLOUR: u16 = 1061;
+const FILL_KIND: u16 = 1062;
+const FILL_COLOUR: u16 = 1063;
+const DECO_LAST: u16 = 1069;
 /// 밑줄 and 취소선 모양 in their stored order.
 const LINE_SHAPES: [&str; 11] = [
     "실선", "파선", "점선", "일점쇄선", "이점쇄선", "긴 파선", "원형 점선", "이중 실선", "얇고 굵은 이중선",
@@ -80,7 +86,7 @@ static LAYOUT: Layout = Layout { width: 693, height: 528, controls: &CONTROLS, d
     Decor::Frame([33, 333, 540, 134]),
 ] };
 
-static CONTROLS: [Control; 73] = {
+static CONTROLS: [Control; 82] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(494, 598);
     [
         c(APPLY, Kind::DefaultButton, [602, 11, 80, 28], "설정(&D)"),
@@ -112,15 +118,15 @@ static CONTROLS: [Control; 73] = {
         c(STRIKE, Kind::IconButton(Icon::Strike), [183, 225, 39, 39], "취소선"),
         c(OUTLINE, Kind::IconButton(Icon::OutlineGlyph), [229, 225, 39, 39], "외곽선"),
         c(SHADOW, Kind::IconButton(Icon::ShadowGlyph), [275, 225, 39, 39], "그림자"),
-        off(EMBOSS, Kind::IconButton(Icon::EmbossGlyph), [321, 225, 39, 39], "양각"),
-        off(ENGRAVE, Kind::IconButton(Icon::EngraveGlyph), [367, 225, 39, 39], "음각"),
+        c(EMBOSS, Kind::IconButton(Icon::EmbossGlyph), [321, 225, 39, 39], "양각"),
+        c(ENGRAVE, Kind::IconButton(Icon::EngraveGlyph), [367, 225, 39, 39], "음각"),
         c(SUPER, Kind::IconButton(Icon::SuperBox), [417, 225, 39, 39], "위 첨자"),
         c(SUB, Kind::IconButton(Icon::SubBox), [463, 225, 39, 39], "아래 첨자"),
         c(PLAIN, Kind::IconButton(Icon::PlainGlyph), [513, 225, 39, 39], "보통 모양"),
         c(0, Kind::Label, [32, 270, 52, 23], "글자 색"),
         c(COLOR, Kind::OwnerButton, [89, 270, 88, 23], "글자 색"),
         c(0, Kind::Label, [32, 302, 52, 23], "음영 색"),
-        off(SHADE, Kind::OwnerButton, [89, 302, 88, 23], "음영 색"),
+        c(SHADE, Kind::OwnerButton, [89, 302, 88, 23], "음영 색"),
         c(EXT, Kind::Section, [32, 58, 541, 16], "그림자"),
         c(SHADOW_KIND, Kind::Radio, [44, 80, 60, 20], "없음"),
         c(SHADOW_KIND + 1, Kind::Radio, [110, 80, 70, 20], "비연속"),
@@ -151,7 +157,16 @@ static CONTROLS: [Control; 73] = {
         c(1025, Kind::Label, [222, 282, 40, 23], "강조점"),
         c(EMPHASIS, Kind::Combo, [266, 282, 110, 23], ""),
         c(KERNING, Kind::Check, [397, 283, 100, 20], "커닝"),
-        c(UNAVAILABLE, Kind::Label, [44, 160, 400, 23], "이 탭의 설정은 아직 Jueony에서 바꿀 수 없습니다."),
+        c(DECO, Kind::Section, [32, 58, 541, 16], "테두리"),
+        c(DECO + 1, Kind::Label, [44, 84, 30, 23], "종류"),
+        c(BORDER_KIND, Kind::Combo, [97, 84, 134, 23], ""),
+        c(DECO + 2, Kind::Label, [260, 84, 20, 23], "색"),
+        c(BORDER_COLOUR, Kind::OwnerButton, [287, 84, 60, 23], "테두리 색"),
+        c(DECO + 3, Kind::Section, [32, 126, 541, 16], "배경"),
+        c(DECO + 4, Kind::Label, [44, 152, 40, 23], "면 색"),
+        c(FILL_KIND, Kind::Combo, [97, 152, 134, 23], ""),
+        c(DECO + 5, Kind::Label, [260, 152, 20, 23], "색"),
+        c(FILL_COLOUR, Kind::OwnerButton, [287, 152, 60, 23], "면 색"),
         c(PREVIEW, Kind::OwnerStatic, [34, 334, 538, 132], ""),
         settings_label,
         settings_combo,
@@ -166,11 +181,20 @@ struct State {
     /// The 언어 entry whose metrics the four fields show.
     shown: std::cell::Cell<usize>,
     tab: std::cell::Cell<usize>,
+    /// The 테두리 and 면 colours last chosen, kept while their 종류 is 없음.
+    border_colour: std::cell::Cell<[u8; 3]>,
+    fill_colour: std::cell::Cell<[u8; 3]>,
 }
 
 /// Shows the dialog and returns the edited shape on 설정, or None on 취소.
 pub(crate) fn edit_character_shape(owner: HWND, target: CharacterShapeTarget) -> Option<CharacterShape> {
-    let state = State { shape: RefCell::new(target.shape.clone()), target, result: RefCell::new(None), shown: std::cell::Cell::new(0), tab: std::cell::Cell::new(0) };
+    let (border, fill) = target.shape.decoration.unwrap_or((None, None));
+    let state = State {
+        shape: RefCell::new(target.shape.clone()), target, result: RefCell::new(None),
+        shown: std::cell::Cell::new(0), tab: std::cell::Cell::new(0),
+        border_colour: std::cell::Cell::new(border.unwrap_or([0, 0, 0])),
+        fill_colour: std::cell::Cell::new(fill.unwrap_or([255, 255, 0])),
+    };
     let template = hd::template("글자 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -271,7 +295,7 @@ fn show_toggles(window: HWND, shape: &CharacterShape) {
     select(window, UNDER_POSITION, usize::from(shape.underline));
     hd::set_pressed(window, SUPER, shape.script == BodyScript::Superscript);
     hd::set_pressed(window, SUB, shape.script == BodyScript::Subscript);
-    for id in [COLOR, PREVIEW] {
+    for id in [COLOR, SHADE, PREVIEW] {
         if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
             let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true) };
         }
@@ -303,11 +327,53 @@ fn show_effects(window: HWND, shape: &CharacterShape) {
     select(window, EMPHASIS, usize::from(effects.emphasis.min(6)));
     hd::set_pressed(window, OUTLINE, effects.outline != 0);
     hd::set_pressed(window, SHADOW, effects.shadow != 0);
+    hd::set_pressed(window, EMBOSS, effects.emboss);
+    hd::set_pressed(window, ENGRAVE, effects.engrave);
     for id in [SHADOW_COLOUR, UNDER_COLOUR, STRIKE_COLOUR] {
         if let Some(control) = dialog_item(window, id) {
             let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true) };
         }
     }
+}
+
+/// Fills the 테두리/배경 lists; they stay disabled where the text's border cannot be read.
+fn initialize_decoration(window: HWND, state: &State) {
+    let decoration = state.shape.borrow().decoration;
+    let (border, fill) = decoration.unwrap_or((None, None));
+    hd::fill_combo(window, BORDER_KIND, &["없음", "실선"], usize::from(border.is_some()));
+    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(fill.is_some()));
+    if decoration.is_none() {
+        for id in [BORDER_KIND, BORDER_COLOUR, FILL_KIND, FILL_COLOUR] {
+            if let Some(control) = dialog_item(window, id) {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+            }
+        }
+    }
+}
+
+/// Copies the 테두리/배경 lists and colours into the edited shape.
+fn read_decoration(window: HWND, state: &State) {
+    let on = |id: u16| hd::combo_selection(window, id) == Some(1);
+    let mut shape = state.shape.borrow_mut();
+    if shape.decoration.is_some() {
+        shape.decoration = Some((on(BORDER_KIND).then(|| state.border_colour.get()), on(FILL_KIND).then(|| state.fill_colour.get())));
+    }
+}
+
+/// Opens the palette under a 테두리/배경 colour button and turns its 종류 on.
+fn pick_decoration_colour(window: HWND, state: &State, id: u16) {
+    let Some(button) = dialog_item(window, id) else { return };
+    let mut rect = RECT::default();
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(button, &mut rect) }.is_err() {
+        return;
+    }
+    let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
+    let Some(colour) = crate::color_palette::pick_colour(window, anchor) else { return };
+    let (cell, kind) = if id == BORDER_COLOUR { (&state.border_colour, BORDER_KIND) } else { (&state.fill_colour, FILL_KIND) };
+    cell.set(colour);
+    select(window, kind, 1);
+    read_decoration(window, state);
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true) };
 }
 
 fn initialize_effects(window: HWND, state: &State) {
@@ -317,6 +383,11 @@ fn initialize_effects(window: HWND, state: &State) {
     hd::fill_combo(window, OUTLINE_KIND, &OUTLINES, 0);
     hd::fill_combo(window, EMPHASIS, &EMPHASES, 0);
     let shape = state.shape.borrow();
+    if shape.shade.is_none() {
+        if let Some(control) = dialog_item(window, SHADE) {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+        }
+    }
     match shape.effects {
         Some(effects) => {
             set_text(window, SHADOW_X, &effects.shadow_x.to_string());
@@ -328,7 +399,7 @@ fn initialize_effects(window: HWND, state: &State) {
             show_effects(window, &shape);
         }
         None => {
-            for id in (SHADOW_KIND..=KERNING).chain([SHADOW_X + SPIN, SHADOW_Y + SPIN, OUTLINE, SHADOW]) {
+            for id in (SHADOW_KIND..=KERNING).chain([SHADOW_X + SPIN, SHADOW_Y + SPIN, OUTLINE, SHADOW, EMBOSS, ENGRAVE]) {
                 if let Some(control) = dialog_item(window, id) {
                     let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
                 }
@@ -360,7 +431,9 @@ fn pick_effect_colour(window: HWND, state: &State, id: u16) {
     }
     let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
     let Some(colour) = crate::color_palette::pick_colour(window, anchor) else { return };
-    if let Some(effects) = state.shape.borrow_mut().effects.as_mut() {
+    if id == SHADE {
+        state.shape.borrow_mut().shade = Some(colour);
+    } else if let Some(effects) = state.shape.borrow_mut().effects.as_mut() {
         match id {
             SHADOW_COLOUR => effects.shadow_color = colour,
             UNDER_COLOUR => effects.underline_color = colour,
@@ -370,7 +443,7 @@ fn pick_effect_colour(window: HWND, state: &State, id: u16) {
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true) };
 }
 
-/// Shows the controls of tab `tab`: 0 기본, 1 확장; 테두리/배경 shows a notice.
+/// Shows the controls of tab `tab`: 0 기본, 1 확장, 2 테두리/배경.
 fn show_tab(window: HWND, tab: usize) {
     use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, SW_HIDE, SW_SHOW, ShowWindow};
     let mut child = unsafe { GetWindow(window, GW_CHILD) };
@@ -382,7 +455,7 @@ fn show_tab(window: HWND, tab: usize) {
             || String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정";
         if !shared {
             let page = match id {
-                UNAVAILABLE => 2,
+                DECO..=DECO_LAST => 2,
                 SHADOW_KIND..=EXT_LAST => 1,
                 id if id == SHADOW_X + SPIN || id == SHADOW_Y + SPIN => 1,
                 _ => 0,
@@ -405,6 +478,7 @@ fn initialize(window: HWND, state: &State) {
     fill_fonts(window, state);
     show_toggles(window, &shape);
     initialize_effects(window, state);
+    initialize_decoration(window, state);
     show_tab(window, 0);
 }
 
@@ -462,12 +536,16 @@ fn draw_owner(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
     let shape = state.shape.borrow();
     let [r, g, b] = shape.color;
     let colour = COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16));
-    if matches!(id, SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR) {
-        let [r, g, b] = shape.effects.map_or([0, 0, 0], |effects| match id {
-            SHADOW_COLOUR => effects.shadow_color,
-            UNDER_COLOUR => effects.underline_color,
-            _ => effects.strike_color,
-        });
+    if matches!(id, SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR | BORDER_COLOUR | FILL_COLOUR) {
+        let [r, g, b] = match id {
+            BORDER_COLOUR => state.border_colour.get(),
+            FILL_COLOUR => state.fill_colour.get(),
+            _ => shape.effects.map_or([0, 0, 0], |effects| match id {
+                SHADOW_COLOUR => effects.shadow_color,
+                UNDER_COLOUR => effects.underline_color,
+                _ => effects.strike_color,
+            }),
+        };
         unsafe {
             FillRect(hdc, &rect, windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0));
             let swatch = CreateSolidBrush(COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)));
@@ -485,8 +563,10 @@ fn draw_owner(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
             FillRect(hdc, &rect, windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0));
             let edge = CreateSolidBrush(COLORREF(0x00C9_C9C9));
             FrameRect(hdc, &rect, edge);
-            if id == COLOR {
-                let swatch = CreateSolidBrush(colour);
+            let shade = shape.shade.filter(|shade| *shade != [255, 255, 255]);
+            if id == COLOR || shade.is_some() {
+                let [r, g, b] = if id == COLOR { shape.color } else { shade.unwrap_or([255, 255, 255]) };
+                let swatch = CreateSolidBrush(COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)));
                 let inner = RECT { left: rect.left + 3, top: rect.top + 3, right: rect.right - 20, bottom: rect.bottom - 3 };
                 FillRect(hdc, &inner, swatch);
                 let _ = DeleteObject(HGDIOBJ(swatch.0));
@@ -621,16 +701,30 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         shape.underline = false;
                         shape.strike = false;
                         shape.script = BodyScript::Normal;
+                        if let Some(effects) = shape.effects.as_mut() {
+                            effects.outline = 0;
+                            effects.shadow = 0;
+                            effects.emboss = false;
+                            effects.engrave = false;
+                        }
                     }
                 }
             }
             show_toggles(window, &state.shape.borrow());
+            show_effects(window, &state.shape.borrow());
         }
         COLOR => pick_color(window, state),
+        SHADE => pick_effect_colour(window, state, id),
         SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR => pick_effect_colour(window, state, id),
-        OUTLINE | SHADOW => {
+        OUTLINE | SHADOW | EMBOSS | ENGRAVE => {
             if let Some(effects) = state.shape.borrow_mut().effects.as_mut() {
-                if id == OUTLINE {
+                if id == EMBOSS {
+                    effects.emboss = !effects.emboss;
+                    effects.engrave = false;
+                } else if id == ENGRAVE {
+                    effects.engrave = !effects.engrave;
+                    effects.emboss = false;
+                } else if id == OUTLINE {
                     effects.outline = u8::from(effects.outline == 0);
                 } else {
                     effects.shadow = u8::from(effects.shadow == 0);
@@ -644,6 +738,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             show_effects(window, &state.shape.borrow());
         }
+        BORDER_COLOUR | FILL_COLOUR => pick_decoration_colour(window, state, id),
+        BORDER_KIND | FILL_KIND if code == 1 => read_decoration(window, state),
         UNDER_POSITION | UNDER_SHAPE | STRIKE_SHAPE | OUTLINE_KIND | EMPHASIS if code == 1 => {
             let chosen = hd::combo_selection(window, id).unwrap_or(0);
             {

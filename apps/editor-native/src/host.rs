@@ -2897,6 +2897,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_body_character_effects(doc, version, range, effects)
     }
 
+    pub(crate) fn body_character_decoration_at(&self, version: DocumentVersion, at: TextPosition) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), DocumentError> {
+        self.editing.body_character_decoration_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_character_decoration(
+        &mut self, version: DocumentVersion, range: TextRange, border: Option<[u8; 3]>, fill: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_character_decoration(doc, version, range, border, fill)
+    }
+
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)

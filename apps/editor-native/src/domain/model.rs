@@ -1219,6 +1219,8 @@ pub struct BodyCharacterEffects {
     pub strike_color: [u8; 3],
     pub emphasis: u8,
     pub kerning: bool,
+    pub emboss: bool,
+    pub engrave: bool,
 }
 
 /// 글자 모양's per-language 장평 (50–200 %), 자간 (−50–50 %), 상대 크기 (10–250 %) and

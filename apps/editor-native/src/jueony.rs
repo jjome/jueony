@@ -3179,6 +3179,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_body_character_effects(version, range, effects)
     }
 
+    /// The solid 테두리 colour and the 배경 colour of body text, as 글자 모양's 테두리/배경 shows them.
+    pub fn body_character_decoration_at(&self, version: DocumentVersion, at: TextPosition) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), DocumentError> {
+        self.host.body_character_decoration_at(version, at)
+    }
+
+    /// Gives body text a solid 테두리 and a 배경 colour; `None` removes each.
+    pub fn set_body_character_decoration(
+        &mut self, version: DocumentVersion, range: TextRange, border: Option<[u8; 3]>, fill: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_character_decoration(version, range, border, fill)
+    }
+
     /// Write the selected style as a declaration in a new, blank HWPX document.
     /// The selected paragraph style must use resources equivalent to those in a blank document.
     pub fn export_paragraph_style_copy(

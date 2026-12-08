@@ -3617,7 +3617,7 @@ impl DocumentEngine for RhwpWrap {
             outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
             shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
             underline_color: effects.underline_color, strike_shape: effects.strike_shape,
-            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning,
+            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning, emboss: effects.emboss, engrave: effects.engrave,
         })
     }
 
@@ -3627,9 +3627,20 @@ impl DocumentEngine for RhwpWrap {
             outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
             shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
             underline_color: effects.underline_color, strike_shape: effects.strike_shape,
-            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning,
+            strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning, emboss: effects.emboss, engrave: effects.engrave,
         };
         document.set_body_character_effects(range, effects).map(|result| result.changed).map_err(edit_error)
+    }
+
+    fn body_character_decoration_at(&self, document: &Document, at: TextPosition) -> Result<(Option<[u8; 3]>, Option<[u8; 3]>), DocumentError> {
+        document.body_character_decoration_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn set_body_character_decoration(
+        &self, document: &mut Document, range: TextRange, border: Option<[u8; 3]>, fill: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_character_decoration(range, border, fill).map(|result| result.changed).map_err(edit_error)
     }
 
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {

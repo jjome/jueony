@@ -221,19 +221,32 @@ impl WindowState {
             return;
         }
         self.file_prompt.set(true);
-        let levels = crate::contents_dialog::choose_contents(hwnd);
+        let choice = crate::contents_dialog::choose_contents(hwnd);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(levels) = levels else { return };
-        let entries = self.preview.borrow().contents_entries(levels);
+        let Some(choice) = choice else { return };
+        let entries = {
+            let preview = self.preview.borrow();
+            let mut entries = choice.levels.map(|levels| preview.contents_entries(levels)).unwrap_or_default();
+            for kind in 0..3 {
+                if choice.objects[kind] {
+                    entries.extend(preview.object_contents_entries(kind));
+                }
+            }
+            entries
+        };
         if entries.is_empty() {
-            return self.set_notice(hwnd, "차례로 모을 개요 문단이 없습니다. 제목 문단에 개요 수준을 먼저 정하세요.");
+            return self.set_notice(hwnd, if choice.objects == [false; 3] {
+                "차례로 모을 개요 문단이 없습니다. 제목 문단에 개요 수준을 먼저 정하세요."
+            } else {
+                "차례로 모을 제목이나 표·그림·수식이 없습니다."
+            });
         }
         let result = self.preview.borrow_mut().insert_contents(&entries);
         match result {
             Ok(count) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("제목 {count}개로 차례를 만들었습니다."));
+                self.set_notice(hwnd, &format!("항목 {count}개로 차례를 만들었습니다."));
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 차례를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),

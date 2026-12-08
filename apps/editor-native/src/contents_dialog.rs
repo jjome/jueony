@@ -21,6 +21,8 @@ const AS_TEXT: u16 = 2401;
 const TITLES: u16 = 2402;
 const BY_OUTLINE: u16 = 2403;
 const LEVEL: u16 = 2404;
+/// 표 차례, 그림 차례, 수식 차례.
+const OBJECTS: u16 = 2405;
 const RIGHT_EDGE: u16 = 2410;
 const RIGHT_TAB: u16 = 2411;
 const WHERE: u16 = 2412;
@@ -42,9 +44,9 @@ static CONTROLS: [Control; 24] = [
     c(0, Kind::Label, [210, 142, 40, 20], "까지"),
     off(0, Kind::Check, [48, 168, 170, 20], "스타일로 모으기"),
     off(0, Kind::Check, [48, 192, 170, 20], "차례 코드로 모으기"),
-    off(0, Kind::Check, [28, 218, 120, 20], "표 차례"),
-    off(0, Kind::Check, [28, 242, 120, 20], "그림 차례"),
-    off(0, Kind::Check, [28, 266, 120, 20], "수식 차례"),
+    c(OBJECTS, Kind::Check, [28, 218, 120, 20], "표 차례"),
+    c(OBJECTS + 1, Kind::Check, [28, 242, 120, 20], "그림 차례"),
+    c(OBJECTS + 2, Kind::Check, [28, 266, 120, 20], "수식 차례"),
     c(0, Kind::Section, [16, 298, 362, 16], "탭 모양"),
     off(RIGHT_EDGE, Kind::Radio, [28, 322, 200, 20], "문단 오른쪽 끝 자동 탭"),
     c(RIGHT_TAB, Kind::Radio, [28, 346, 120, 20], "오른쪽 탭"),
@@ -55,13 +57,20 @@ static CONTROLS: [Control; 24] = [
     off(0, Kind::Check, [276, 404, 140, 20], "하이퍼링크 만들기"),
 ];
 
-struct State {
-    levels: Cell<Option<u8>>,
+/// What 만들기 lists: outline levels for 제목 차례, and 표·그림·수식 차례.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub(crate) levels: Option<u8>,
+    pub(crate) objects: [bool; 3],
 }
 
-/// Shows 차례 만들기; returns how many outline levels to list when 만들기 is chosen.
-pub(crate) fn choose_contents(owner: HWND) -> Option<u8> {
-    let state = State { levels: Cell::new(None) };
+struct State {
+    choice: Cell<Option<Choice>>,
+}
+
+/// Shows 차례 만들기; returns what to list when 만들기 is chosen.
+pub(crate) fn choose_contents(owner: HWND) -> Option<Choice> {
+    let state = State { choice: Cell::new(None) };
     let template = hd::template("차례 만들기", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -70,7 +79,7 @@ pub(crate) fn choose_contents(owner: HWND) -> Option<u8> {
             Some(dialog_proc), LPARAM((&state as *const State) as isize),
         )
     };
-    state.levels.get()
+    state.choice.get()
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -107,8 +116,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
         (MAKE, 0) => {
+            let checked = |id: u16| unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
             let level = hd::combo_selection(window, LEVEL).unwrap_or(2) as u8 + 1;
-            state.levels.set(Some(level));
+            let choice = Choice {
+                levels: checked(TITLES).then_some(level),
+                objects: [checked(OBJECTS), checked(OBJECTS + 1), checked(OBJECTS + 2)],
+            };
+            // Nothing ticked: there is nothing to make, so the dialog stays.
+            if choice.levels.is_none() && choice.objects == [false; 3] {
+                return 1;
+            }
+            state.choice.set(Some(choice));
             let _ = unsafe { EndDialog(window, MAKE as isize) };
         }
         _ => return 0,

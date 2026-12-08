@@ -146,6 +146,49 @@ impl Preview {
         entries
     }
 
+    /// 표 차례 (0), 그림 차례 (1) or 수식 차례 (2): each object's caption, or its kind and number
+    /// where it has none, with its one-based page.
+    pub(crate) fn object_contents_entries(&self, kind: usize) -> Vec<(u8, String, u32)> {
+        use jueony_editor_native::{BodyObjectAddress, BodyObjectStory};
+        let mut found: Vec<(BodyObjectAddress, u32)> = Vec::new();
+        if kind == 0 {
+            for section in 0.. {
+                if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
+                    break;
+                }
+                for index in 0.. {
+                    let paragraph = Paragraph { section, index };
+                    if self.editor.paragraph(self.version, paragraph).is_err() {
+                        break;
+                    }
+                    let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
+                    for table in self.editor.tables(self.version, paragraph).unwrap_or_default() {
+                        found.push((BodyObjectAddress { anchor: table.anchor, control: table.control }, page));
+                    }
+                }
+            }
+        } else if let Ok(layout) = self.page_count().and_then(|count| self.editor.page_layout(self.version, 0..count)) {
+            for page in &layout.pages {
+                let owners: Vec<BodyObjectAddress> = if kind == 1 {
+                    page.pictures.iter().filter_map(|picture| picture.owner).collect()
+                } else {
+                    page.equations.iter().map(|equation| equation.owner).collect()
+                };
+                for owner in owners {
+                    if !found.iter().any(|(seen, _)| *seen == owner) {
+                        found.push((owner, page.index + 1));
+                    }
+                }
+            }
+        }
+        let name = ["표", "그림", "수식"][kind.min(2)];
+        found.into_iter().enumerate().map(|(index, (owner, page))| {
+            let caption = self.editor.body_object_text(self.version, owner, BodyObjectStory::Caption, 0).ok()
+                .map(str::trim).filter(|caption| !caption.is_empty()).map(str::to_owned);
+            (0, caption.unwrap_or_else(|| format!("{name} {}", index + 1)), page)
+        }).collect()
+    }
+
     /// 차례 만들기 (문자열로 넣기): one paragraph per entry at the caret, indented by level, with the
     /// page number after a tab. Returns how many lines went in.
     pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)]) -> Result<usize, DocumentError> {

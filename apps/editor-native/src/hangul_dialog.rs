@@ -47,7 +47,6 @@ const BS_AUTORADIOBUTTON: u32 = 0x0009;
 const BS_OWNERDRAW: u32 = 0x000B;
 const CBS_DROPDOWNLIST: u32 = 0x0003;
 const UDS_ARROWKEYS: u32 = 0x0020;
-const UDS_HOTTRACK: u32 = 0x0100;
 
 /// What a control is. Positions are pixels at 96 DPI in client coordinates.
 #[derive(Clone, Copy, Debug)]
@@ -153,7 +152,7 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::Caption => (Some(STATIC), SS_CENTER | SS_CENTERIMAGE),
             Kind::Status => (Some(STATIC), 0),
             Kind::Field => (Some(EDIT), WS_TABSTOP | ES_AUTOHSCROLL),
-            Kind::Spin => (None, UDS_ARROWKEYS | UDS_HOTTRACK),
+            Kind::Spin => (None, UDS_ARROWKEYS),
             Kind::Button => (Some(BUTTON), WS_TABSTOP),
             Kind::DefaultButton => (Some(BUTTON), WS_TABSTOP | BS_DEFPUSHBUTTON),
             Kind::Check => (Some(BUTTON), WS_TABSTOP | BS_AUTOCHECKBOX),
@@ -289,6 +288,11 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
             // UDM_SETRANGE32 0..1000 so the up arrow reports a positive delta.
             unsafe { SendMessageW(child, 0x046F, Some(WPARAM(0)), Some(LPARAM(1000))) };
             unsafe { SendMessageW(child, 0x0467, Some(WPARAM(0)), Some(LPARAM(500))) };
+            let _ = unsafe { windows::Win32::UI::Shell::SetWindowSubclass(child, Some(spin_proc), 1, 0) };
+            // The button is the right end of its field's box, so it takes the box's height.
+            if let Some(field) = paired_field(layout, control) {
+                let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(field.rect[1] - 3, dpi), scale(w, dpi), scale(field.rect[3] + 6, dpi), false) };
+            }
         }
     }
     // Hangul opens with the first enabled input focused and selected; the templates list the
@@ -302,6 +306,10 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
                 windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(dialog), WM_NEXTDLGCTL, WPARAM(child.0 as usize), LPARAM(1))
             };
         }
+    }
+    // Hangul's dialogs have a pale blue title bar inside a blue edge (Windows 11 attributes).
+    for (attribute, colour) in [(34u32, rgb(123, 164, 255)), (35, rgb(233, 240, 255))] {
+        let _ = unsafe { DwmSetWindowAttribute(dialog, attribute, (&raw const colour.0).cast(), 4) };
     }
     // Client size and centring over the owner.
     let style = WINDOW_STYLE(unsafe { GetWindowLongW(dialog, GWL_STYLE) } as u32);
@@ -334,6 +342,68 @@ pub(crate) fn release(dialog: HWND) {
             false
         });
     });
+}
+
+/// The field a spin button belongs to: the one with its ID less `SPIN`, on the same row.
+fn paired_field<'a>(layout: &'a Layout, spin: &Control) -> Option<&'a Control> {
+    layout.controls.iter().find(|field| {
+        matches!(field.kind, Kind::Field) && field.id != 0 && field.id.wrapping_add(SPIN) == spin.id
+            && (field.rect[1] - 3 - spin.rect[1]).abs() <= 3 && spin.rect[0] > field.rect[0]
+    })
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(window: HWND, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+}
+
+/// Paints a spin button as Hangul does: the right end of its field's box, holding two grey
+/// chevrons. The control keeps its own mouse and keyboard handling.
+unsafe extern "system" fn spin_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    const WM_PAINT: u32 = 0x000F;
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_NCDESTROY: u32 = 0x0082;
+    match message {
+        WM_ERASEBKGND => windows::Win32::Foundation::LRESULT(1),
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(window, &mut paint) };
+            let mut area = RECT::default();
+            let _ = unsafe { GetClientRect(window, &mut area) };
+            let (width, height) = (area.right, area.bottom);
+            let dpi = unsafe { GetDpiForWindow(window) }.max(96);
+            let bottom = height - 1;
+            let enabled = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32 & WS_DISABLED == 0;
+            unsafe {
+                FillRect(hdc, &area, HBRUSH(GetStockObject(WHITE_BRUSH).0));
+                let edge = CreatePen(PS_SOLID, 1, rgb(201, 201, 201));
+                let mark = CreatePen(PS_SOLID, 1, if enabled { rgb(134, 134, 134) } else { rgb(200, 200, 200) });
+                let old = SelectObject(hdc, HGDIOBJ(edge.0));
+                for (from, to) in [((0, 0), (width - 1, 0)), ((0, bottom), (width - 1, bottom)), ((width - 1, 1), (width - 1, bottom)), ((0, 0), (0, bottom + 1))] {
+                    let _ = MoveToEx(hdc, from.0, from.1, None);
+                    let _ = LineTo(hdc, to.0, to.1);
+                }
+                SelectObject(hdc, HGDIOBJ(mark.0));
+                let (middle, reach) = (width / 2, scale(3, dpi));
+                for (tip, away) in [(bottom / 4 - reach / 2 + 1, 1), (bottom * 3 / 4 + reach / 2, -1)] {
+                    let _ = MoveToEx(hdc, middle - reach, tip + away * reach, None);
+                    let _ = LineTo(hdc, middle, tip);
+                    let _ = LineTo(hdc, middle + reach + 1, tip + away * (reach + 1));
+                }
+                SelectObject(hdc, old);
+                let _ = DeleteObject(HGDIOBJ(edge.0));
+                let _ = DeleteObject(HGDIOBJ(mark.0));
+            }
+            let _ = unsafe { EndPaint(window, &paint) };
+            windows::Win32::Foundation::LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let _ = unsafe { RemoveWindowSubclass(window, Some(spin_proc), 1) };
+            unsafe { DefSubclassProc(window, message, word, parameter) }
+        }
+        _ => unsafe { DefSubclassProc(window, message, word, parameter) },
+    }
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
@@ -501,7 +571,11 @@ fn paint(dialog: HWND) {
                 Kind::Field => unsafe {
                     SelectObject(hdc, HGDIOBJ(field_edge.0));
                     let unit_width = if control.unit.is_empty() { 0 } else { 24 };
-                    let _ = RoundRect(hdc, s(x - 4), s(y - 3), s(x + w + unit_width + 4), s(y + h + 3), s(4), s(4));
+                    // A field with a spin button shares one box with it.
+                    let spin = resources.layout.controls.iter()
+                        .find(|other| matches!(other.kind, Kind::Spin) && paired_field(resources.layout, other).is_some_and(|field| std::ptr::eq(field, control)));
+                    let right = spin.map_or(x + w + unit_width + 4, |spin| spin.rect[0] + spin.rect[2]);
+                    let _ = RoundRect(hdc, s(x - 4), s(y - 3), s(right), s(y + h + 3), s(4), s(4));
                     if !control.unit.is_empty() {
                         SelectObject(hdc, HGDIOBJ(resources.font.0));
                         SetBkMode(hdc, TRANSPARENT);

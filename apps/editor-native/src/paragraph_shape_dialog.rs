@@ -107,7 +107,7 @@ static LAYOUT: Layout = Layout { width: 551, height: 611, controls: &CONTROLS, d
     Decor::Frame([33, 421, 399, 118]),
 ] };
 
-static CONTROLS: [Control; 95] = {
+static CONTROLS: [Control; 102] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(565, 457);
     [
         c(APPLY, Kind::DefaultButton, [460, 11, 81, 28], "설정(&D)"),
@@ -155,41 +155,48 @@ static CONTROLS: [Control; 95] = {
         c(MIN_SPACE + SPIN, Kind::Spin, [373, 355, 15, 25], ""),
         c(EXTENDED, Kind::Section, [32, 58, 400, 16], "문단 종류"),
         off(KIND_FIRST, Kind::Radio, [44, 80, 60, 20], "없음"),
-        off(KIND_FIRST + 1, Kind::Radio, [110, 80, 82, 20], "개요 문단"),
-        off(KIND_FIRST + 2, Kind::Radio, [198, 80, 82, 20], "번호 문단"),
-        off(KIND_FIRST + 3, Kind::Radio, [286, 80, 100, 20], "글머리표 문단"),
-        c(EXTENDED + 1, Kind::Label, [44, 108, 30, 23], "수준"),
-        off(LEVEL, Kind::Combo, [87, 108, 134, 23], ""),
-        c(EXTENDED + 2, Kind::Section, [32, 146, 400, 16], "기타"),
-        c(WIDOW_ORPHAN, Kind::Check, [44, 170, 186, 20], "외톨이줄 보호"),
-        c(KEEP_WITH_NEXT, Kind::Check, [44, 194, 186, 20], "다음 문단과 함께"),
-        c(KEEP_LINES, Kind::Check, [44, 218, 186, 20], "문단 보호"),
-        c(PAGE_BREAK_BEFORE, Kind::Check, [44, 242, 186, 20], "문단 앞에서 항상 쪽 나눔"),
-        c(SINGLE_LINE, Kind::Check, [236, 170, 196, 20], "한 줄로 입력"),
-        c(AUTO_SPACE_ENGLISH, Kind::Check, [236, 194, 196, 20], "한글과 영어 간격을 자동 조절"),
-        c(AUTO_SPACE_NUMBER, Kind::Check, [236, 218, 196, 20], "한글과 숫자 간격을 자동 조절"),
-        c(FONT_LINE_HEIGHT, Kind::Check, [236, 242, 196, 20], "글꼴에 어울리는 줄 높이"),
-        c(EXTENDED + 3, Kind::Section, [32, 280, 400, 16], "세로 정렬"),
-        c(EXTENDED + 4, Kind::Label, [44, 304, 30, 23], "정렬"),
-        c(VERTICAL_ALIGN, Kind::Combo, [87, 304, 134, 23], ""),
+        off(KIND_FIRST + 1, Kind::Radio, [44, 106, 82, 20], "개요 문단"),
+        off(KIND_FIRST + 2, Kind::Radio, [44, 136, 82, 20], "번호 문단"),
+        off(KIND_FIRST + 3, Kind::Radio, [44, 164, 110, 20], "글머리표 문단"),
+        c(EXTENDED + 1, Kind::Label, [140, 105, 30, 23], "수준"),
+        off(LEVEL, Kind::Combo, [173, 104, 100, 23], ""),
+        c(EXTENDED + 2, Kind::Section, [32, 191, 400, 16], "기타"),
+        c(WIDOW_ORPHAN, Kind::Check, [44, 213, 300, 20], "외톨이줄 보호"),
+        c(KEEP_WITH_NEXT, Kind::Check, [44, 237, 300, 20], "다음 문단과 함께"),
+        c(KEEP_LINES, Kind::Check, [44, 261, 300, 20], "문단 보호"),
+        c(PAGE_BREAK_BEFORE, Kind::Check, [44, 285, 300, 20], "문단 앞에서 항상 쪽 나눔"),
+        c(SINGLE_LINE, Kind::Check, [44, 333, 300, 20], "한 줄로 입력"),
+        c(AUTO_SPACE_ENGLISH, Kind::Check, [44, 357, 300, 20], "한글과 영어 간격을 자동 조절"),
+        c(AUTO_SPACE_NUMBER, Kind::Check, [44, 381, 300, 20], "한글과 숫자 간격을 자동 조절"),
+        c(FONT_LINE_HEIGHT, Kind::Check, [44, 309, 300, 20], "글꼴에 어울리는 줄 높이"),
+        c(EXTENDED + 3, Kind::Label, [0, 0, 0, 0], ""),
+        c(EXTENDED + 4, Kind::Label, [44, 409, 52, 23], "세로 정렬"),
+        c(VERTICAL_ALIGN, Kind::Combo, [98, 409, 91, 23], ""),
         c(TABS, Kind::Section, [32, 58, 400, 16], "탭 종류"),
-        c(TAB_KIND, Kind::Radio, [44, 80, 60, 20], "왼쪽"),
-        c(TAB_KIND + 1, Kind::Radio, [110, 80, 70, 20], "오른쪽"),
-        c(TAB_KIND + 2, Kind::Radio, [186, 80, 70, 20], "가운데"),
-        c(TAB_KIND + 3, Kind::Radio, [262, 80, 70, 20], "소수점"),
-        c(TABS + 1, Kind::Label, [44, 112, 52, 23], "채울 모양"),
-        c(TAB_LEADER, Kind::Combo, [100, 112, 121, 23], ""),
-        c(TABS + 2, Kind::Label, [243, 112, 52, 23], "탭 위치"),
-        field(TAB_POSITION, [300, 115, 46, 18], "pt"),
-        c(TAB_POSITION + SPIN, Kind::Spin, [373, 111, 15, 25], ""),
-        c(TAB_ADD, Kind::Button, [394, 111, 38, 25], "추가"),
-        c(TABS + 3, Kind::Section, [32, 148, 400, 16], "탭 목록"),
-        c(TAB_LIST, Kind::List, [44, 172, 300, 120], ""),
-        c(TAB_DELETE, Kind::Button, [352, 172, 80, 25], "지우기"),
-        c(TAB_CLEAR, Kind::Button, [352, 202, 80, 25], "모두 지우기"),
-        c(TABS + 4, Kind::Section, [32, 304, 400, 16], "자동 탭"),
-        c(TAB_AUTO_LEFT, Kind::Check, [44, 328, 220, 20], "내어 쓰기용 자동 탭"),
-        c(TAB_AUTO_RIGHT, Kind::Check, [44, 352, 220, 20], "문단 오른쪽 끝 자동 탭"),
+        c(TAB_KIND, Kind::Radio, [44, 80, 52, 20], "왼쪽"),
+        c(TAB_KIND + 1, Kind::Radio, [100, 80, 62, 20], "오른쪽"),
+        c(TAB_KIND + 2, Kind::Radio, [166, 80, 62, 20], "가운데"),
+        c(TAB_KIND + 3, Kind::Radio, [232, 80, 62, 20], "소수점"),
+        c(TABS + 1, Kind::Label, [44, 104, 52, 23], "채울 모양"),
+        c(TAB_LEADER, Kind::Combo, [98, 104, 91, 23], ""),
+        c(TABS + 2, Kind::Label, [44, 134, 52, 23], "탭 위치"),
+        field(TAB_POSITION, [103, 137, 44, 18], "pt"),
+        c(TAB_POSITION + SPIN, Kind::Spin, [176, 133, 15, 25], ""),
+        c(TAB_ADD, Kind::Button, [197, 133, 38, 24], "추가"),
+        c(TABS + 3, Kind::Section, [32, 167, 400, 16], "탭 목록"),
+        c(TAB_LIST, Kind::List, [44, 217, 186, 205], ""),
+        c(TAB_DELETE, Kind::Button, [44, 427, 70, 24], "지우기"),
+        c(TAB_CLEAR, Kind::Button, [121, 427, 84, 24], "모두 지우기"),
+        c(TABS + 4, Kind::Section, [32, 461, 172, 16], "자동 탭"),
+        c(TAB_AUTO_LEFT, Kind::Check, [44, 482, 150, 20], "내어쓰기용 자동 탭"),
+        c(TAB_AUTO_RIGHT, Kind::Check, [44, 506, 160, 20], "문단 오른쪽 끝 자동 탭"),
+        c(1162, Kind::Label, [44, 190, 60, 20], "탭 목록"),
+        c(1163, Kind::Label, [235, 190, 80, 20], "지운 탭 목록"),
+        off(1164, Kind::List, [234, 217, 186, 205], ""),
+        c(1165, Kind::Section, [226, 461, 206, 16], "기본 탭"),
+        c(1166, Kind::Label, [236, 484, 100, 20], "구역 기본 탭 간격"),
+        Control { enabled: false, ..field(1167, [342, 485, 44, 18], "pt") },
+        off(1168, Kind::Button, [236, 512, 46, 24], "변경"),
         c(DECOR, Kind::Section, [32, 58, 400, 16], "테두리"),
         c(DECOR + 1, Kind::Label, [44, 84, 30, 23], "종류"),
         c(BORDER_KIND, Kind::Combo, [87, 84, 134, 23], ""),
@@ -568,7 +575,7 @@ fn show_tab(window: HWND, tab: usize) {
     let mut child = unsafe { GetWindow(window, GW_CHILD) };
     while let Ok(control) = child {
         let id = unsafe { GetDlgCtrlID(control) } as u16;
-        let shared = matches!(id, APPLY | CANCEL | PREVIEW | 0x73F0 | 0x73F1) || (!(EXTENDED..=DECOR_LAST).contains(&id) && {
+        let shared = matches!(id, APPLY | CANCEL | 0x73F0 | 0x73F1) || (!(EXTENDED..=DECOR_LAST).contains(&id) && {
             let mut buffer = [0_u16; 16];
             let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
             String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정"
@@ -593,6 +600,8 @@ fn show_tab(window: HWND, tab: usize) {
 fn initialize(window: HWND, state: &State) {
     let owner = unsafe { GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
+    // The preview frame belongs to 기본 only, as in Hangul.
+    hd::set_first_page_decor(window, 2);
     hd::fill_settings_row(window);
     hd::fill_combo(window, LINE_MODE, &["글자에 따라"], 0);
     let shape = state.target.shape;

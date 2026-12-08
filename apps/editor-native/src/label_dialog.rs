@@ -90,24 +90,25 @@ fn remember(entry: (usize, usize)) {
     });
 }
 
-static LAYOUT: Layout = Layout { width: 826, height: 456, controls: &CONTROLS, decor: &DECOR };
+// Positions follow Hangul 2024's 라벨 문서 만들기 (812 x 482 with its title bar).
+static LAYOUT: Layout = Layout { width: 810, height: 451, controls: &CONTROLS, decor: &DECOR };
 
 static DECOR: [Decor; 2] = [
-    Decor::Tabs { x: 40, y: 24, labels: &["최근 이용한 라벨 문서", "라벨 문서 꾸러미"] },
-    Decor::Frame([30, 50, 668, 356]),
+    Decor::Tabs { x: 26, y: 11, labels: &["최근 이용한 라벨 문서", "라벨 문서 꾸러미"] },
+    Decor::Frame([16, 40, 668, 356]),
 ];
 
 static CONTROLS: [Control; 10] = [
-    c(OPEN, Kind::DefaultButton, [710, 22, 102, 28], "열기(&D)"),
-    c(CANCEL, Kind::Button, [710, 56, 102, 28], "취소"),
-    c(RECENT, Kind::List, [46, 68, 428, 320], ""),
-    c(GROUPS, Kind::List, [46, 68, 212, 320], ""),
-    c(SHEETS, Kind::List, [264, 68, 210, 320], ""),
-    c(0, Kind::Label, [482, 70, 120, 20], "미리 보기"),
-    c(PREVIEW, Kind::OwnerStatic, [482, 96, 200, 292], ""),
-    c(0, Kind::Label, [30, 418, 30, 20], "쪽수"),
-    field(PAGES, [62, 416, 70, 22], ""),
-    c(PAGES + SPIN, Kind::Spin, [134, 414, 15, 25], ""),
+    c(OPEN, Kind::DefaultButton, [696, 11, 103, 28], "열기(&D)"),
+    c(CANCEL, Kind::Button, [696, 45, 103, 28], "취소"),
+    c(RECENT, Kind::List, [32, 56, 430, 324], ""),
+    c(GROUPS, Kind::List, [32, 56, 213, 324], ""),
+    c(SHEETS, Kind::List, [251, 56, 211, 324], ""),
+    c(0, Kind::Label, [467, 59, 120, 20], "미리 보기"),
+    c(PREVIEW, Kind::OwnerStatic, [467, 87, 200, 292], ""),
+    c(0, Kind::Label, [16, 407, 30, 20], "쪽수"),
+    field(PAGES, [49, 408, 64, 18], ""),
+    c(PAGES + SPIN, Kind::Spin, [120, 404, 15, 25], ""),
 ];
 
 struct State {

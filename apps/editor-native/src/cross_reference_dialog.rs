@@ -26,22 +26,28 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 /// Hangul's kinds in its order; Jueony fills 개요 and 책갈피.
 pub(crate) const KINDS: [&str; 7] = ["표", "그림", "수식", "각주", "미주", "개요", "책갈피"];
 
-static LAYOUT: Layout = Layout { width: 470, height: 440, controls: &CONTROLS, decor: &[] };
+// Positions follow Hangul 2024's 상호 참조 (543 x 545 with its title bar).
+static LAYOUT: Layout = Layout { width: 541, height: 514, controls: &CONTROLS, decor: &[] };
 
-static CONTROLS: [Control; 13] = [
-    c(INSERT, Kind::DefaultButton, [380, 14, 80, 26], "넣기(&D)"),
-    c(CANCEL, Kind::Button, [380, 46, 80, 26], "취소"),
-    c(0, Kind::LabelRight, [12, 18, 80, 20], "파일"),
-    off(FILE, Kind::Combo, [100, 16, 266, 23], ""),
-    off(0, Kind::Button, [180, 48, 120, 22], "절대 경로↔상대 경로"),
-    c(0, Kind::LabelRight, [12, 84, 80, 20], "참조 대상 종류"),
-    c(KIND, Kind::Combo, [100, 82, 266, 23], ""),
-    c(0, Kind::LabelRight, [12, 114, 80, 20], "참조 내용"),
-    c(CONTENT, Kind::Combo, [100, 112, 266, 23], ""),
-    c(0, Kind::Label, [16, 146, 120, 20], "참조 대상 선택"),
-    c(LIST, Kind::List, [18, 170, 346, 200], ""),
-    off(0, Kind::Check, [18, 380, 150, 20], "하이퍼링크로 연결"),
-    c(STATUS, Kind::Status, [18, 406, 440, 20], ""),
+static CONTROLS: [Control; 18] = [
+    c(INSERT, Kind::DefaultButton, [450, 11, 80, 28], "넣기(&D)"),
+    c(CANCEL, Kind::Button, [450, 45, 80, 28], "취소"),
+    c(0, Kind::Label, [30, 26, 72, 20], "파일"),
+    off(FILE, Kind::Combo, [108, 24, 286, 23], ""),
+    off(0, Kind::Button, [400, 24, 24, 23], "..."),
+    off(0, Kind::Button, [108, 54, 124, 24], "절대 경로↔상대 경로"),
+    c(0, Kind::Label, [30, 86, 78, 20], "참조 대상 종류"),
+    c(KIND, Kind::Combo, [108, 84, 316, 23], ""),
+    c(0, Kind::Label, [30, 116, 78, 20], "참조 내용"),
+    c(CONTENT, Kind::Combo, [108, 114, 316, 23], ""),
+    c(0, Kind::Label, [30, 146, 120, 20], "참조 대상 선택"),
+    c(LIST, Kind::List, [28, 172, 398, 248], ""),
+    off(0, Kind::Check, [30, 423, 150, 20], "하이퍼링크로 연결(&H)"),
+    c(0, Kind::Section, [32, 448, 393, 16], "연결 문서 열기"),
+    off(0, Kind::Radio, [42, 469, 90, 20], "현재 탭으로"),
+    off(0, Kind::Radio, [133, 469, 78, 20], "새 탭으로"),
+    off(0, Kind::Radio, [213, 469, 78, 20], "새 창으로"),
+    c(STATUS, Kind::Status, [30, 492, 400, 18], ""),
 ];
 
 /// One thing that can be referred to: its list label and the texts a reference can show.

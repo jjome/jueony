@@ -45,7 +45,8 @@ impl WindowState {
         let settings = if !choose_order && mode == NUpMode::One && matches!(scale, PrintScale::ActualSize) {
             // The plain 인쇄 command opens Hangul's 인쇄 dialog, which also picks N-up and order.
             let current = self.preview.borrow().page().map_or(0, |page| page.index);
-            match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current) {
+            let section = self.preview.borrow().current_section_pages();
+            match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current, section) {
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => return self.preview_print(hwnd),
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen })) => {
                     mode = chosen;

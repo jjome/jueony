@@ -39,6 +39,19 @@ impl Preview {
 }
 
 impl Preview {
+    /// The pages the caret's section covers, for 인쇄's 현재 구역.
+    pub(crate) fn current_section_pages(&self) -> Option<std::ops::Range<u32>> {
+        let section = self.active_section();
+        let first_page = |section: usize| {
+            let start = TextPosition { paragraph: Paragraph { section, index: 0 }, byte: 0 };
+            self.editor.caret_rect(self.version, start).ok().map(|rect| rect.page_index)
+        };
+        let first = first_page(section)?;
+        let count = self.page_count().ok()?;
+        let end = first_page(section + 1).unwrap_or(count).clamp(first + 1, count.max(first + 1));
+        Some(first..end)
+    }
+
     /// 누름틀 넣기: an empty input field at the body caret, shown with `guide` until filled.
     pub(crate) fn insert_input_field(&mut self, guide: &str) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;

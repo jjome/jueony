@@ -42,6 +42,7 @@ const FROM_CURRENT: u16 = 1403;
 const SOME: u16 = 1404;
 const RANGE: u16 = 1405;
 const COPIES: u16 = 1406;
+const SECTION: u16 = 1407;
 const BASIC: u16 = 1410;
 const NUP: u16 = 1411;
 const NUP_COUNT: u16 = 1412;
@@ -70,6 +71,8 @@ struct State {
     page_count: u32,
     /// Zero-based page shown in the editor.
     current: u32,
+    /// The pages of the caret's section, for 현재 구역.
+    section: Option<Range<u32>>,
     printers: Vec<String>,
     selected: Cell<Option<usize>>,
     device_mode: RefCell<Option<Vec<MaybeUninit<u32>>>>,
@@ -105,7 +108,7 @@ static CONTROLS: [Control; 67] = [
     c(ALL, Kind::Radio, [46, 253, 50, 20], "모두"),
     c(CURRENT, Kind::Radio, [46, 276, 100, 20], "현재 쪽"),
     c(TO_CURRENT, Kind::Radio, [165, 276, 100, 20], "현재까지"),
-    off(0, Kind::Radio, [46, 299, 100, 20], "현재 구역"),
+    c(SECTION, Kind::Radio, [46, 299, 100, 20], "현재 구역"),
     c(FROM_CURRENT, Kind::Radio, [165, 299, 100, 20], "현재부터"),
     off(0, Kind::Radio, [46, 322, 100, 20], "선택한 쪽만"),
     c(SOME, Kind::Radio, [46, 345, 80, 20], "일부분"),
@@ -161,7 +164,7 @@ static CONTROLS: [Control; 67] = [
 ];
 
 /// Shows 인쇄. `current` is the zero-based page the editor shows.
-pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32) -> Result<Option<PrintChoice>, PrintDialogError> {
+pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: Option<Range<u32>>) -> Result<Option<PrintChoice>, PrintDialogError> {
     if owner.is_invalid() || page_count == 0 {
         return Err(PrintDialogError::InvalidRequest);
     }
@@ -171,6 +174,7 @@ pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32) -> Result
     let state = State {
         page_count,
         current: current.min(page_count - 1),
+        section: section.filter(|pages| pages.start < pages.end && pages.end <= page_count),
         printers,
         selected: Cell::new(selected),
         device_mode: RefCell::new(None),
@@ -298,6 +302,7 @@ fn initialize(window: HWND, state: &State) {
             enable(window, SETUP, false);
         }
     }
+    enable(window, SECTION, state.section.is_some());
     // Hangul opens with 인쇄 focused; this runs after the toolkit's first-field focus.
     if let Some(button) = item(window, PRINT) {
         const WM_NEXTDLGCTL: u32 = 0x0028;
@@ -309,6 +314,8 @@ fn chosen_pages(window: HWND, state: &State) -> Result<Range<u32>, &'static str>
     let (count, current) = (state.page_count, state.current);
     if checked(window, CURRENT) {
         Ok(current..current + 1)
+    } else if let (true, Some(section)) = (checked(window, SECTION), &state.section) {
+        Ok(section.clone())
     } else if checked(window, TO_CURRENT) {
         Ok(0..current + 1)
     } else if checked(window, FROM_CURRENT) {
@@ -502,6 +509,6 @@ mod tests {
 
     #[test]
     fn rejects_a_missing_owner() {
-        assert!(matches!(hangul_print(HWND::default(), 3, 0), Err(PrintDialogError::InvalidRequest)));
+        assert!(matches!(hangul_print(HWND::default(), 3, 0, None), Err(PrintDialogError::InvalidRequest)));
     }
 }

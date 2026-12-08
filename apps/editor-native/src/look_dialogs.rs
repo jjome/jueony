@@ -69,10 +69,50 @@ static SKIN_CONTROLS: [Control; 14] = [
     off(0, Kind::Label, [362, 342, 104, 20], "권장 높이: 78 픽셀"),
 ];
 
+const fn password_rows(first: u16, top: i32) -> [Control; 8] {
+    [
+        off(first, Kind::Radio, [42, top, 90, 20], "암호 변경"),
+        off(first + 1, Kind::Radio, [136, top, 90, 20], "암호 해제"),
+        off(0, Kind::Label, [42, top + 27, 52, 20], "현재 암호"),
+        Control { enabled: false, ..field(first + 2, [97, top + 25, 220, 18], "") },
+        off(0, Kind::Label, [42, top + 57, 52, 20], "새 암호"),
+        Control { enabled: false, ..field(first + 3, [97, top + 55, 220, 18], "") },
+        off(0, Kind::Label, [42, top + 87, 52, 20], "암호 확인"),
+        Control { enabled: false, ..field(first + 4, [97, top + 85, 220, 18], "") },
+    ]
+}
+
+// Positions follow Hangul 2024's 열기/쓰기 암호 변경 및 해제 (450 x 399 with its title bar).
+// Hangul shows it greyed for a document without a password, which is every document here.
+static PASSWORD_LAYOUT: Layout = Layout { width: 448, height: 368, controls: &PASSWORD_CONTROLS, decor: &[] };
+
+static PASSWORD_CONTROLS: [Control; 23] = {
+    let open = password_rows(3950, 94);
+    let write = password_rows(3960, 233);
+    [
+        off(SET, Kind::DefaultButton, [357, 11, 80, 28], "설정(&D)"),
+        c(CANCEL, Kind::Button, [357, 45, 80, 28], "취소"),
+        c(0, Kind::Section, [32, 24, 300, 16], "대상"),
+        off(3940, Kind::Check, [42, 45, 90, 20], "열기 암호"),
+        off(3941, Kind::Check, [136, 45, 90, 20], "쓰기 암호"),
+        c(0, Kind::Section, [32, 73, 300, 16], "열기 암호"),
+        open[0], open[1], open[2], open[3], open[4], open[5], open[6], open[7],
+        c(0, Kind::Section, [32, 212, 300, 16], "쓰기 암호"),
+        write[0], write[1], write[2], write[3], write[4], write[5], write[6], write[7],
+    ]
+};
+
+/// Shows 열기/쓰기 암호 변경 및 해제, greyed as Hangul shows it for a document without a
+/// password.
+pub(crate) fn show_password_change(owner: HWND) {
+    show(owner, "열기/쓰기 암호 변경 및 해제", &PASSWORD_LAYOUT, Which::Password);
+}
+
 #[derive(Clone, Copy)]
 enum Which {
     Memo,
     Skin,
+    Password,
 }
 
 fn show(owner: HWND, title: &str, layout: &'static Layout, which: Which) {
@@ -116,6 +156,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE)) };
             }
+            Which::Password => {}
         }
         return 1;
     }

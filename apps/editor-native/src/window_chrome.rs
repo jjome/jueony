@@ -726,7 +726,7 @@ impl WindowState {
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), Grey("모바일 최적화 문서로 저장하기(&B)..."), Separator,
-            Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), Grey("CCL 넣기(&L)..."),
+            Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             Grey("공공누리 넣기(&K)..."), Separator,
             GreySub("점자로 바꾸기(&L)"),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
@@ -896,6 +896,11 @@ impl WindowState {
                 self.set_notice(owner, "스킨은 밝은 모양 하나만 있습니다.");
             }
             LIST_RUBY => self.insert_body_ruby(owner),
+            LIST_CCL => self.insert_body_ccl(owner),
+            LIST_PASSWORD_CHANGE => {
+                crate::look_dialogs::show_password_change(owner);
+                self.set_notice(owner, "이 문서에는 암호가 없습니다. 암호가 걸린 문서는 아직 바꾸거나 풀 수 없습니다.");
+            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -980,7 +985,7 @@ impl WindowState {
             Item("원고지(&A)...", M::ManuscriptDocument), Sub("라벨(&L)", &[M::LabelDocument, M::LabelAddPage]),
         ];
         const SECURITY: &[FileEntry] = &[
-            Item("문서 암호 설정(&W)...", M::ProtectOriginal), Grey("문서 암호 변경/해제(&R)..."), Separator,
+            Item("문서 암호 설정(&W)...", M::ProtectOriginal), List("문서 암호 변경/해제(&R)...", LIST_PASSWORD_CHANGE), Separator,
             Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), Grey("배포용 문서 편집(&I)..."),
             Grey("배포용 문서 암호 변경/해제(&H)..."), Separator,
             Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
@@ -1455,6 +1460,8 @@ const LIST_PREFERENCES: usize = 0xE115;
 const LIST_MEMO_SHAPE: usize = 0xE116;
 const LIST_SKIN: usize = 0xE117;
 const LIST_RUBY: usize = 0xE118;
+const LIST_CCL: usize = 0xE119;
+const LIST_PASSWORD_CHANGE: usize = 0xE11A;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

@@ -775,6 +775,21 @@ impl WindowState {
         }
     }
 
+    /// Hangul's CCL 넣기: the chosen licence goes in at the caret as its short name.
+    pub(super) fn insert_body_ccl(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::ccl_dialog::choose(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if let Some(text) = chosen {
+            self.put_body_text(hwnd, &text);
+            self.set_notice(hwnd, &format!("{text} 표시를 글자로 넣었습니다. 그림 표시는 넣지 않습니다."));
+        }
+    }
+
     /// Hangul's 정렬: sorts the paragraphs the selection runs through.
     pub(super) fn sort_body_paragraphs(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

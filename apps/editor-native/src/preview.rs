@@ -7853,10 +7853,46 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
     }
 
+    /// 텍스트 저장 › 줄바꿈 유지: the text as the pages lay it out, one laid-out line per line.
+    pub(crate) fn laid_out_text(&self) -> Option<String> {
+        let count = self.page_count().ok()?;
+        let layout = self.editor.page_layout(self.version, 0..count).ok()?;
+        let mut lines: Vec<String> = Vec::new();
+        for page in &layout.pages {
+            let mut runs: Vec<&jueony_editor_native::PageTextRun> = page.text.iter().filter(|run| !run.text.is_empty()).collect();
+            runs.sort_by(|a, b| a.baseline_y.total_cmp(&b.baseline_y).then(a.bounds.x.total_cmp(&b.bounds.x)));
+            let mut current = String::new();
+            let mut line: Option<(f64, f64)> = None;
+            for run in runs {
+                match line {
+                    // Same line: a visible gap between runs is a space.
+                    Some((baseline, right)) if (run.baseline_y - baseline).abs() <= run.bounds.height * 0.4 => {
+                        let gap = run.bounds.x - right;
+                        if gap > run.bounds.height * 0.2 && !current.ends_with(' ') && !run.text.starts_with(' ') {
+                            current.push(' ');
+                        }
+                    }
+                    Some(_) => lines.push(std::mem::take(&mut current).trim_end().to_owned()),
+                    None => {}
+                }
+                current.push_str(&run.text);
+                line = Some((run.baseline_y, run.bounds.x + run.bounds.width));
+            }
+            if line.is_some() {
+                lines.push(current.trim_end().to_owned());
+            }
+        }
+        Some(lines.join("\r\n"))
+    }
+
     /// 텍스트 문서로 저장: the body paragraphs, one per line, in code `code` (see
     /// `text_import::TEXT_CODES`). Err names why when it cannot be written.
     pub(crate) fn save_text_copy(&self, path: &Path, code: usize) -> Result<(), &'static str> {
-        let text = self.body_paragraph_texts().into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\r\n");
+        let text = if crate::phrases::preference(crate::phrases::TEXT_KEEP_LINES) {
+            self.laid_out_text().ok_or("쪽의 줄을 읽을 수 없습니다.")?
+        } else {
+            self.body_paragraph_texts().into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\r\n")
+        };
         let bytes = crate::text_import::encode(&text, code).ok_or("한국어(KS 완성형)로 쓸 수 없는 글자가 있습니다. 다른 코드를 고르세요.")?;
         std::fs::write(path, bytes).map_err(|_| "텍스트 문서를 쓸 수 없습니다.")
     }
@@ -9842,6 +9878,23 @@ mod tests {
 
     /// 수정 (<Insert>): a typed character replaces the next one, a whole emoji included, and
     /// adds at the paragraph end; 삽입 inserts again.
+    /// 줄바꿈 유지: a paragraph that wraps comes out as its laid-out lines, words intact.
+    #[test]
+    fn laid_out_text_keeps_the_wrapped_lines() {
+        let mut preview = Preview::new().unwrap();
+        let sentence = "줄바꿈 유지 시험 문장입니다. ".repeat(12);
+        for unit in format!("{}\r끝", sentence.trim_end()).encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.cancel_pending_input();
+        let text = preview.laid_out_text().unwrap();
+        let lines: Vec<&str> = text.split("\r\n").collect();
+        assert!(lines.len() >= 3, "the long paragraph wraps: {lines:?}");
+        assert_eq!(lines.last(), Some(&"끝"));
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(words(&lines[..lines.len() - 1].join(" ")), words(&sentence));
+    }
+
     /// 텍스트 문서로 저장: the body text in the chosen code, read back the same.
     #[test]
     fn a_text_copy_holds_the_body_in_its_code() {

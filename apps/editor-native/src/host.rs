@@ -1267,6 +1267,10 @@ impl Host {
         self.editing.insert_hyperlink(doc, version, range, uri)
     }
 
+    pub(crate) fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
+        self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
+    }
+
     pub(crate) fn insert_hyperlink_with_look(
         &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<DocumentVersion, DocumentError> {

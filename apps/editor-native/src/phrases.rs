@@ -169,6 +169,31 @@ pub(crate) const NEW_SAVE_PASSWORD: u16 = 3106;
 pub(crate) const CRISP_TEXT: u16 = 3304;
 /// 마우스로 두 번 누르기 한 곳에 입력 가능: a double click below the text types from that line.
 pub(crate) const CLICK_TYPE: u16 = 3016;
+/// 편집 영역에서 마우스로 가리키면 설명 표시: a link shows its address while the pointer rests on it.
+pub(crate) const POINTER_TIPS: u16 = 3707;
+/// 동시 저장: each save also writes the document as 형식 (3116: 0 PDF, 1 HWP, 2 HWPX) beside it
+/// or, with 3117 at 1, in 저장 경로 (3119).
+pub(crate) const SIM_SAVE: u16 = 3115;
+pub(crate) const SIM_SAVE_FORMAT: u16 = 3116;
+pub(crate) const SIM_SAVE_PLACE: u16 = 3117;
+pub(crate) const SIM_SAVE_FOLDER: u16 = 3119;
+pub(crate) const SIM_SAVE_FORMATS: [&str; 3] = ["PDF 문서(*.pdf)", "한글 문서(*.hwp)", "한글 표준 문서(*.hwpx)"];
+pub(crate) const SIM_SAVE_PLACES: [&str; 2] = ["문서와 같은 폴더", "저장 경로"];
+/// 다음 형식으로 파일 저장: the format a new document is first saved in.
+pub(crate) const SAVE_FORMAT: u16 = 3123;
+pub(crate) const SAVE_FORMATS: [&str; 2] = ["한글 표준 문서(*.hwpx)", "한글 문서(*.hwp)"];
+
+pub(crate) fn new_save_format() -> jueony_editor_native::DocumentFormat {
+    if preference_text(SAVE_FORMAT).trim() == "1" { jueony_editor_native::DocumentFormat::Hwp } else { jueony_editor_native::DocumentFormat::Hwpx }
+}
+
+/// 동시 저장's format and folder (none: beside the document).
+pub(crate) fn companion_copy() -> (u8, Option<std::path::PathBuf>) {
+    let index = |id| preference_text(id).trim().parse::<u8>().unwrap_or(0);
+    let folder = preference_text(SIM_SAVE_FOLDER);
+    let folder = (index(SIM_SAVE_PLACE) == 1 && !folder.trim().is_empty()).then(|| std::path::PathBuf::from(folder.trim()));
+    (index(SIM_SAVE_FORMAT).min(2), folder)
+}
 
 fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> bool {
     let plain = |path: &std::path::Path| {
@@ -179,9 +204,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 15] = [
+pub(crate) const PREFERENCES: [(u16, bool); 17] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true),
 ];
 
 thread_local! {
@@ -565,8 +590,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

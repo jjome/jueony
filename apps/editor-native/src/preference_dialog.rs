@@ -92,15 +92,15 @@ static CONTROLS: [Control; 232] = [
     off(3112, Kind::Check, [45, 204, 329, 20], "개인 정보 보호가 동작 중인 문서를 저장할 때 개인 정보 검색"),
     off(3113, Kind::Check, [45, 231, 245, 20], "저장 파일 형식에 인터넷 문서(*.htm) 추가"),
     off(3114, Kind::Combo, [288, 229, 150, 23], ""),
-    off(3115, Kind::Check, [45, 258, 82, 20], "동시 저장"),
-    off(3116, Kind::Combo, [65, 280, 244, 23], ""),
-    off(3117, Kind::Combo, [315, 280, 150, 23], ""),
-    off(3118, Kind::Label, [65, 312, 57, 20], "저장 경로"),
-    Control { enabled: false, ..field(3119, [123, 313, 181, 18], "") },
-    off(3120, Kind::Button, [315, 310, 24, 24], "..."),
-    off(3121, Kind::Button, [345, 310, 70, 24], "처음 값으로"),
-    off(3122, Kind::Label, [45, 345, 129, 20], "다음 형식으로 파일 저장"),
-    off(3123, Kind::Combo, [170, 343, 200, 23], ""),
+    c(3115, Kind::Check, [45, 258, 82, 20], "동시 저장"),
+    c(3116, Kind::Combo, [65, 280, 244, 23], ""),
+    c(3117, Kind::Combo, [315, 280, 150, 23], ""),
+    c(3118, Kind::Label, [65, 312, 57, 20], "저장 경로"),
+    field(3119, [123, 313, 181, 18], ""),
+    c(3120, Kind::Button, [315, 310, 24, 24], "..."),
+    c(3121, Kind::Button, [345, 310, 70, 24], "처음 값으로"),
+    c(3122, Kind::Label, [45, 345, 129, 20], "다음 형식으로 파일 저장"),
+    c(3123, Kind::Combo, [170, 343, 200, 23], ""),
     c(3124, Kind::Section, [35, 376, 517, 16], "복구용 임시 파일 자동 저장"),
     c(3125, Kind::Check, [45, 400, 118, 20], "무조건 자동 저장"),
     field(3126, [166, 401, 81, 18], ""),
@@ -258,7 +258,7 @@ static CONTROLS: [Control; 232] = [
     off(3704, Kind::Check, [45, 133, 210, 20], "글 2002 방식으로 조판 부호 표시"),
     off(3705, Kind::Check, [45, 157, 220, 20], "세로 눈금자에 문단 시작/끝 기호 표시"),
     c(3706, Kind::Check, [45, 181, 168, 20], "도구 상자 풍선 도움말 표시"),
-    off(3707, Kind::Check, [45, 205, 248, 20], "편집 영역에서 마우스로 가리키면 설명 표시"),
+    c(3707, Kind::Check, [45, 205, 248, 20], "편집 영역에서 마우스로 가리키면 설명 표시"),
     off(3708, Kind::Check, [59, 229, 118, 20], "개체 설명문 표시"),
     off(3709, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
     off(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
@@ -418,6 +418,12 @@ fn initialize_values(window: HWND, state: &State) {
             let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(first + u16::from(target) - 1)) };
         }
     }
+    // 동시 저장: 형식, where, and 저장 경로.
+    for (id, names) in [(crate::phrases::SIM_SAVE_FORMAT, &crate::phrases::SIM_SAVE_FORMATS[..]), (crate::phrases::SIM_SAVE_PLACE, &crate::phrases::SIM_SAVE_PLACES[..]), (crate::phrases::SAVE_FORMAT, &crate::phrases::SAVE_FORMATS[..])] {
+        let chosen = crate::phrases::preference_text(id).trim().parse::<usize>().ok().filter(|&index| index < names.len()).unwrap_or(0);
+        hd::fill_combo(window, id, names, chosen);
+    }
+    set_text(window, crate::phrases::SIM_SAVE_FOLDER, &crate::phrases::preference_text(crate::phrases::SIM_SAVE_FOLDER));
     // 하이퍼링크 글자 모양: 음영 색 and 열어 보지 않은 링크's colour.
     for (id, names) in [
         (crate::phrases::LINK_SHADE, crate::phrases::LINK_SHADES.map(|(name, _)| name)),
@@ -496,7 +502,8 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.extend(crate::phrases::USER_INFO.map(|id| (id, text(window, id).trim().to_owned())));
     texts.push((crate::phrases::BACKUP_FOLDER, text(window, crate::phrases::BACKUP_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::BINDING, state.binding.get().to_string()));
-    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR] {
+    texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
+    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
     // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.
@@ -711,6 +718,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 }
             }
             (3105, 0) => set_text(window, crate::phrases::BACKUP_FOLDER, ""),
+            // 동시 저장's 저장 경로: ... picks a folder, 처음 값으로 empties it.
+            (3120, 0) => {
+                if let Ok(Some(folder)) = crate::folder_picker::pick_folder(window) {
+                    set_text(window, crate::phrases::SIM_SAVE_FOLDER, &folder.to_string_lossy());
+                }
+            }
+            (3121, 0) => set_text(window, crate::phrases::SIM_SAVE_FOLDER, ""),
             // CBN_SELCHANGE: a listed paper fills in its size.
             (PAPER_KIND, 1) => {
                 if let Some((_, width, length)) = hd::combo_selection(window, PAPER_KIND).and_then(|index| PAPERS.get(index)).filter(|paper| paper.1 > 0.0) {

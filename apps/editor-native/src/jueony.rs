@@ -1394,6 +1394,11 @@ impl Jueony {
         self.host.insert_hyperlink(version, range, uri)
     }
 
+    /// The web addresses linked in a body paragraph, with their byte ranges.
+    pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
+        self.host.body_hyperlinks(version, paragraph)
+    }
+
     /// As [`Self::insert_hyperlink`], with 환경 설정's 하이퍼링크 글자 모양, as one undo step.
     pub fn insert_hyperlink_with_look(
         &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,

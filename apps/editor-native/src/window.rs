@@ -1170,6 +1170,9 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => {
             state.update_body_drag_edge(hwnd, lparam);
         }
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON == 0 && { state.hover_document(hwnd, lparam); false } => {}
+        // WM_MOUSELEAVE: the hover tip goes with the pointer.
+        0x02A3 if { window_pointer_drag::hide_document_tip(hwnd); false } => {}
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => {
             state.text_drag.set(None);

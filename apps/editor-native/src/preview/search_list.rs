@@ -871,6 +871,14 @@ impl Preview {
         }).collect()
     }
 
+    /// 편집 영역에서 마우스로 가리키면 설명 표시: the web address of the link at page point (x, y).
+    pub(crate) fn hyperlink_at(&self, x: f64, y: f64) -> Option<String> {
+        let page = self.page()?.index;
+        let at = self.editor.hit_test_body(self.version, page, x, y).ok()??;
+        let links = self.editor.body_hyperlinks(self.version, at.paragraph).ok()?;
+        links.into_iter().find(|(bytes, _)| bytes.contains(&at.byte)).map(|(_, uri)| uri)
+    }
+
     /// For 인쇄's 누름틀 안내문, 메모 and 교정 부호: every empty field's prompt, memo and mark, with its page.
     pub(crate) fn print_marks(&self, guides: bool, memos: bool, proofs: bool) -> Vec<crate::print_extras::PrintMark> {
         use crate::print_extras::PrintMark;

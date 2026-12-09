@@ -262,3 +262,79 @@ impl WindowState {
         }
     }
 }
+
+thread_local! {
+    /// The page's hover tip and the text it shows.
+    static DOCUMENT_TIP: std::cell::RefCell<Option<(HWND, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+impl WindowState {
+    /// 편집 영역에서 마우스로 가리키면 설명 표시: a link's address in a tip while the pointer rests on it.
+    pub(super) fn hover_document(&self, hwnd: HWND, lparam: LPARAM) {
+        let wanted = crate::phrases::preference(crate::phrases::POINTER_TIPS) && !self.file_prompt.get() && !self.tsf_is_composing();
+        let link = wanted.then(|| {
+            let size = self.document_client_size(hwnd)?;
+            let preview = self.preview.try_borrow().ok()?;
+            let mut point = ClientPoint::from_mouse_parameter(lparam.0);
+            point.x -= self.document_client_left(hwnd);
+            let (x, y) = point.on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
+            preview.hyperlink_at(x, y)
+        }).flatten();
+        show_document_tip(hwnd, link, lparam);
+    }
+}
+
+fn show_document_tip(owner: HWND, text: Option<String>, lparam: LPARAM) {
+    // The tool record without `lpReserved`, which every common controls version accepts.
+    const TIP_INFO_SIZE: u32 = (size_of::<windows::Win32::UI::Controls::TTTOOLINFOW>() - size_of::<*mut core::ffi::c_void>()) as u32;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::Controls::{
+        TOOLTIPS_CLASS, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, SendMessageW, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP};
+    let shown = DOCUMENT_TIP.with_borrow(|tip| tip.as_ref().map(|(_, text)| text.clone()));
+    if shown == text && text.is_none() {
+        return;
+    }
+    let tip = DOCUMENT_TIP.with_borrow(|tip| tip.as_ref().map(|(tip, _)| *tip)).or_else(|| {
+        // TTS_ALWAYSTIP | TTS_NOPREFIX
+        let tip = unsafe {
+            CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASS, None, WS_POPUP | WINDOW_STYLE(0x01 | 0x02), 0, 0, 0, 0, Some(owner), None, None, None)
+        }.ok()?;
+        let mut tool = TTTOOLINFOW { cbSize: TIP_INFO_SIZE, uFlags: TTF_TRACK | TTF_ABSOLUTE, hwnd: owner, uId: 2, ..Default::default() };
+        unsafe { SendMessageW(tip, TTM_ADDTOOLW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+        Some(tip)
+    });
+    let Some(tip) = tip else { return };
+    let mut tool = TTTOOLINFOW { cbSize: TIP_INFO_SIZE, hwnd: owner, uId: 2, ..Default::default() };
+    let Some(text) = text else {
+        unsafe { SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&mut tool as *mut _ as isize))) };
+        DOCUMENT_TIP.set(Some((tip, String::new())));
+        return;
+    };
+    if shown.as_deref() != Some(text.as_str()) {
+        let mut wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        tool.lpszText = windows::core::PWSTR(wide.as_mut_ptr());
+        unsafe { SendMessageW(tip, TTM_UPDATETIPTEXTW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+    }
+    // Hear when the pointer leaves the window, to take the tip down.
+    let mut leave = windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
+        cbSize: size_of::<windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT>() as u32,
+        dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::TME_LEAVE, hwndTrack: owner, dwHoverTime: 0,
+    };
+    let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::TrackMouseEvent(&mut leave) };
+    let mut at = POINT { x: (lparam.0 & 0xFFFF) as i16 as i32 + 16, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 + 20 };
+    let _ = unsafe { ClientToScreen(owner, &mut at) };
+    let position = (at.x as u32 & 0xFFFF) | ((at.y as u32 & 0xFFFF) << 16);
+    unsafe {
+        SendMessageW(tip, TTM_TRACKPOSITION, None, Some(LPARAM(position as isize)));
+        SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(LPARAM(&mut tool as *mut _ as isize)));
+    }
+    DOCUMENT_TIP.set(Some((tip, text)));
+}
+
+/// Takes the page's hover tip down, as when the pointer leaves the window.
+pub(super) fn hide_document_tip(owner: HWND) {
+    show_document_tip(owner, None, LPARAM(0));
+}

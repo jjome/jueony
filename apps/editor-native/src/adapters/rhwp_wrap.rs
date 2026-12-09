@@ -2854,6 +2854,11 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
+        let paragraph = engine_position(TextPosition { paragraph, byte: 0 }).paragraph;
+        Ok(document.body_hyperlinks(paragraph))
+    }
+
     fn insert_hyperlink_with_look(
         &self, document: &mut Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<(), DocumentError> {

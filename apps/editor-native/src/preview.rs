@@ -7632,7 +7632,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn preferred_format(&self) -> DocumentFormat {
-        self.file_path().and_then(document_format).or(self.recovered_format).unwrap_or(DocumentFormat::Hwpx)
+        self.file_path().and_then(document_format).or(self.recovered_format).unwrap_or_else(crate::phrases::new_save_format)
     }
 
     /// The UI asks about unsaved changes before attempting to replace the current view.
@@ -7851,6 +7851,26 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub fn page_count(&self) -> Result<u32, DocumentError> {
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
+    }
+
+    /// 동시 저장: the saved document again as `kind` (0 PDF, 1 HWP, 2 HWPX) in `folder` (beside the
+    /// document when none), under the document's name. Returns where it went.
+    pub(crate) fn save_companion_copy(&self, kind: u8, folder: Option<&Path>) -> Option<PathBuf> {
+        let saved = self.file_path()?;
+        let extension = ["pdf", "hwp", "hwpx"].get(usize::from(kind))?;
+        let target = folder.map_or_else(|| saved.parent().map(Path::to_path_buf), |folder| Some(folder.to_path_buf()))?
+            .join(saved.file_stem()?).with_extension(extension);
+        if target == saved {
+            // Already saved in that format there.
+            return Some(target);
+        }
+        let bytes = match kind {
+            0 => self.editor.pdf_bytes(self.version, 0..self.page_count().ok()?).ok()?,
+            1 => self.editor.encode_document(self.version, DocumentFormat::Hwp).ok()?,
+            _ => self.editor.encode_document(self.version, DocumentFormat::Hwpx).ok()?,
+        };
+        std::fs::write(&target, bytes).ok()?;
+        Some(target)
     }
 
     pub fn browse_page(&mut self, direction: PageDirection) -> Result<bool, DocumentError> {
@@ -9804,6 +9824,48 @@ mod tests {
 
     /// 수정 (<Insert>): a typed character replaces the next one, a whole emoji included, and
     /// adds at the paragraph end; 삽입 inserts again.
+    /// 가리키면 설명 표시: the link under a page point gives its address; plain text gives none.
+    #[test]
+    fn a_link_under_the_pointer_gives_its_address() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "링크 글자".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let paragraph = preview.caret.paragraph;
+        preview.select_found_range(&TextRange { paragraph, bytes: 0.."링크".len() });
+        preview.insert_hyperlink("링크", "https://example.com").unwrap();
+        let point = |byte: usize| {
+            let rect = preview.editor.caret_rect(preview.version, TextPosition { paragraph, byte }).unwrap();
+            (rect.x + 3.0, rect.y + rect.height / 2.0)
+        };
+        let (x, y) = point(0);
+        assert_eq!(preview.hyperlink_at(x, y).as_deref(), Some("https://example.com"));
+        let (x, y) = point("링크 ".len());
+        assert_eq!(preview.hyperlink_at(x, y), None);
+    }
+
+    /// 동시 저장 writes the saved document again beside it or in its own folder.
+    #[test]
+    fn a_companion_copy_follows_the_saved_document() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut preview = Preview::new().unwrap();
+        assert_eq!(preview.save_companion_copy(0, None), None, "nothing saved yet");
+        preview.insert_character('가');
+        let saved = scratch.path().join("보고서.hwpx");
+        preview.save_new_file(saved.clone()).unwrap();
+        let pdf = preview.save_companion_copy(0, None).unwrap();
+        assert_eq!(pdf, scratch.path().join("보고서.pdf"));
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+        let other = scratch.path().join("사본");
+        std::fs::create_dir(&other).unwrap();
+        let hwp = preview.save_companion_copy(1, Some(&other)).unwrap();
+        assert_eq!(hwp, other.join("보고서.hwp"));
+        assert!(jueony_editor_native::open().open_file(hwp).is_ok(), "the copy opens");
+        let before = std::fs::read(&saved).unwrap();
+        assert_eq!(preview.save_companion_copy(2, None), Some(saved.clone()), "the same file is not written again");
+        assert_eq!(std::fs::read(&saved).unwrap(), before);
+    }
+
     #[test]
     fn overwrite_replaces_the_next_character_until_insert_returns() {
         let mut preview = Preview::new().unwrap();

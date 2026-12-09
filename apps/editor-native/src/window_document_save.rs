@@ -106,6 +106,13 @@ impl WindowState {
                     // 임시 폴더에 저장할 때 안내문 띄우기.
                     self.set_notice(hwnd, "임시 폴더에 저장했습니다. 임시 폴더의 파일은 정리될 때 지워질 수 있으니 다른 폴더에도 저장해 두세요.");
                 }
+                if crate::phrases::preference(crate::phrases::SIM_SAVE) {
+                    // 동시 저장: the same document again in the chosen format.
+                    let (kind, folder) = crate::phrases::companion_copy();
+                    if self.preview.borrow().save_companion_copy(kind, folder.as_deref()).is_none() {
+                        self.set_notice(hwnd, "동시 저장할 사본을 쓸 수 없습니다. 환경 설정 › 파일의 형식과 저장 경로를 확인하세요.");
+                    }
+                }
                 if first_save && crate::phrases::preference(crate::phrases::NEW_SAVE_PASSWORD) {
                     // 새 문서를 저장할 때 문서 암호 설정: the first save goes on to 문서 암호 설정.
                     self.protect_original(hwnd);

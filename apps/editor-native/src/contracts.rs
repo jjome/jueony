@@ -816,6 +816,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The web addresses linked in a body paragraph, with their byte ranges.
+    fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// As [`Self::insert_hyperlink`], in 환경 설정's 하이퍼링크 글자 모양.
     fn insert_hyperlink_with_look(
         &self, document: &mut Self::Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,

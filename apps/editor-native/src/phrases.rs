@@ -241,6 +241,8 @@ pub(crate) fn text_read_code() -> usize {
 pub(crate) const TEMP_SAVE_NOTICE: u16 = 3107;
 /// 새 문서를 저장할 때 문서 암호 설정: a new document's first save goes on to 문서 암호 설정.
 pub(crate) const NEW_SAVE_PASSWORD: u16 = 3106;
+/// 미리 보기 이미지 저장: a save writes page 1 as the file's preview picture.
+pub(crate) const PREVIEW_IMAGE: u16 = 3109;
 /// 화면 글꼴을 뚜렷하게 보이기: the page view draws text with ClearType edges.
 pub(crate) const CRISP_TEXT: u16 = 3304;
 /// 마우스로 두 번 누르기 한 곳에 입력 가능: a double click below the text types from that line.
@@ -290,9 +292,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 28] = [
+pub(crate) const PREFERENCES: [(u16, bool); 29] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false),
 ];
 
 thread_local! {
@@ -676,8 +678,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false), (3109, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true), (3109, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

@@ -83,6 +83,23 @@ mod tests {
         }
     }
 
+    /// 미리 보기 이미지 저장: the PNG set before saving is the reopened file's preview, in both
+    /// formats, and the text is untouched.
+    #[test]
+    fn a_preview_picture_is_saved_in_both_formats() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "미리 보기" }).unwrap();
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0];
+        document.set_preview_png(png.clone());
+        assert_eq!(document.preview_png(), Some(png.clone()));
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.preview_png(), Some(png.clone()), "{format:?}");
+            assert_eq!(reopened.paragraph_text(first).unwrap(), "미리 보기", "{format:?}");
+        }
+    }
+
     /// 인터넷 문서: one HTML page holding every page, with an escaped title and the body text.
     #[test]
     fn html_export_holds_every_page() {

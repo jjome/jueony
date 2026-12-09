@@ -3650,6 +3650,16 @@ impl Document {
         self.inner.pictures_in_paragraph(paragraph)
     }
 
+    /// 미리 보기 이미지 저장: a PNG the next save writes as the file's preview picture.
+    pub fn set_preview_png(&mut self, png: Vec<u8>) {
+        self.inner.set_preview_png(png)
+    }
+
+    /// The file's PNG preview picture, if it has one.
+    pub fn preview_png(&self) -> Option<Vec<u8>> {
+        self.inner.preview_png()
+    }
+
     /// 인터넷 문서 (*.htm): the whole document as one HTML page of positioned pages; none when a
     /// page cannot be drawn.
     pub fn export_html(&self, title: &str) -> Option<String> {

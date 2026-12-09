@@ -1267,6 +1267,12 @@ impl Host {
         self.editing.insert_hyperlink(doc, version, range, uri)
     }
 
+    pub(crate) fn set_preview_png(&mut self, version: DocumentVersion, png: Vec<u8>) -> Result<(), DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.set_preview_png(document, png)
+    }
+
     pub(crate) fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
         self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
     }

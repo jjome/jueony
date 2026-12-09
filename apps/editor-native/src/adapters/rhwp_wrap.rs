@@ -2854,6 +2854,11 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn set_preview_png(&self, document: &mut Document, png: Vec<u8>) -> Result<(), DocumentError> {
+        document.set_preview_png(png);
+        Ok(())
+    }
+
     fn export_html(&self, document: &Document, title: &str) -> Option<String> {
         document.export_html(title)
     }

@@ -2824,6 +2824,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.encode(&document.document, format)
     }
 
+    /// 미리 보기 이미지 저장: sets the preview picture the next save writes. It is not an edit:
+    /// the version and history stay as they are.
+    pub(crate) fn set_preview_png(&self, document: &mut EngineDocument<E>, png: Vec<u8>) -> Result<(), DocumentError> {
+        self.engine.set_preview_png(&mut document.document, png)
+    }
+
     pub(crate) fn layout(
         &self,
         document: &EngineDocument<E>,

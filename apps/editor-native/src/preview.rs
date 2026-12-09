@@ -7853,6 +7853,22 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
     }
 
+    /// 미리 보기 이미지 저장: page 1 drawn small (24 dpi, as a file browser's thumbnail) as the PNG
+    /// preview the next save writes. False when it cannot be drawn.
+    pub(crate) fn store_preview_image(&mut self) -> bool {
+        let Ok(pdf) = self.editor.pdf_bytes(self.version, 0..1) else { return false };
+        let mut png = None;
+        let drawn = crate::print_raster::render_pages(&pdf, 0..1, 24, |page| {
+            let rgb: Vec<u8> = page.bgrx.chunks_exact(page.stride)
+                .flat_map(|row| row[..page.width as usize * 4].chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]))
+                .collect();
+            png = Some(crate::chart_image::encode_png(page.width, page.height, &rgb));
+            std::ops::ControlFlow::Continue(())
+        });
+        let Some(png) = png.filter(|_| drawn.is_ok()) else { return false };
+        self.editor.set_preview_png(self.version, png).is_ok()
+    }
+
     /// 텍스트 저장 › 줄바꿈 유지: the text as the pages lay it out, one laid-out line per line.
     pub(crate) fn laid_out_text(&self) -> Option<String> {
         let count = self.page_count().ok()?;
@@ -9878,6 +9894,23 @@ mod tests {
 
     /// 수정 (<Insert>): a typed character replaces the next one, a whole emoji included, and
     /// adds at the paragraph end; 삽입 inserts again.
+    /// 미리 보기 이미지 저장: page 1's thumbnail is in the saved file; saving stays clean.
+    #[test]
+    fn a_saved_file_carries_its_first_page_as_preview() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.insert_character('가');
+        assert!(preview.store_preview_image());
+        let saved = scratch.path().join("미리보기.hwpx");
+        preview.save_new_file(saved.clone()).unwrap();
+        let reopened = rhwp_wrap::open_document(&std::fs::read(&saved).unwrap()).unwrap();
+        let png = reopened.preview_png().unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert!((150..260).contains(&width) && height > width, "an A4 page at 24 dpi: {width}x{height}");
+    }
+
     /// 줄바꿈 유지: a paragraph that wraps comes out as its laid-out lines, words intact.
     #[test]
     fn laid_out_text_keeps_the_wrapped_lines() {

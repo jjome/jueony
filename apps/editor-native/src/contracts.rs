@@ -816,6 +816,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 미리 보기 이미지 저장: the PNG the next save writes as the file's preview picture.
+    fn set_preview_png(&self, _document: &mut Self::Document, _png: Vec<u8>) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 인터넷 문서: the document as one HTML page.
     fn export_html(&self, _document: &Self::Document, _title: &str) -> Option<String> {
         None

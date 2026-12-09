@@ -2958,3 +2958,27 @@ impl EngineDocument {
         Some(html)
     }
 }
+
+impl EngineDocument {
+    /// 미리 보기 이미지 저장: `png` becomes the file's preview picture, written by the next save of
+    /// either format (HWP's PrvImage stream, HWPX's Preview/PrvImage.png). The preview text stays.
+    pub(super) fn set_preview_png(&mut self, png: Vec<u8>) {
+        use ::rhwp::model::document::{Preview, PreviewImage, PreviewImageFormat};
+        const HWPX_PREVIEW: &str = "Preview/PrvImage.png";
+        let model = self.core.document_mut();
+        let text = model.preview.as_ref().and_then(|preview| preview.text.clone());
+        model.preview = Some(Preview { image: Some(PreviewImage { format: PreviewImageFormat::Png, data: png.clone() }), text });
+        match model.hwpx_aux_entries.iter_mut().find(|(path, _)| path == HWPX_PREVIEW) {
+            Some(entry) => entry.1 = png,
+            None => model.hwpx_aux_entries.push((HWPX_PREVIEW.to_owned(), png)),
+        }
+    }
+
+    pub(super) fn preview_png(&self) -> Option<Vec<u8>> {
+        use ::rhwp::model::document::PreviewImageFormat;
+        let model = self.core.document();
+        model.preview.as_ref().and_then(|preview| preview.image.as_ref())
+            .filter(|image| image.format == PreviewImageFormat::Png).map(|image| image.data.clone())
+            .or_else(|| model.hwpx_aux_entry("Preview/PrvImage.png").map(<[u8]>::to_vec))
+    }
+}

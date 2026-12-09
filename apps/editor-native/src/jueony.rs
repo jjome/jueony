@@ -1394,6 +1394,11 @@ impl Jueony {
         self.host.insert_hyperlink(version, range, uri)
     }
 
+    /// 미리 보기 이미지 저장: the PNG the next save writes as the file's preview picture; not an edit.
+    pub fn set_preview_png(&mut self, version: DocumentVersion, png: Vec<u8>) -> Result<(), DocumentError> {
+        self.host.set_preview_png(version, png)
+    }
+
     /// 인터넷 문서 (*.htm): the document as one HTML page.
     pub fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
         self.host.export_html(version, title)

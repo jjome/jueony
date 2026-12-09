@@ -34,11 +34,7 @@ impl WindowState {
         }
         let tabs = self.preview.try_borrow().ok()
             .and_then(|preview| preview.current_paragraph_tabs().ok()).map(|(_, _, tabs)| tabs);
-        let decoration = self.preview.try_borrow().ok().and_then(|preview| {
-            let border = preview.paragraph_decoration_target(true).ok()?.1;
-            let fill = preview.paragraph_decoration_target(false).ok()?.1;
-            Some((border, fill))
-        });
+        let decoration = self.preview.try_borrow().ok().and_then(|preview| preview.paragraph_frame_target().ok()).map(|(_, frame)| frame);
         // 문단 종류: 없음 and 개요 문단 follow the caret paragraph's 개요 수준.
         let outline = self.preview.try_borrow().ok().and_then(|preview| preview.current_paragraph_outline().ok());
         crate::paragraph_shape_dialog::offer_outline(outline.map(|(_, outline)| {
@@ -58,10 +54,8 @@ impl WindowState {
                         preview.show_notice("현재 문단에 탭 설정을 적용할 수 없습니다.");
                     }
                 }
-                if let Some((border, fill)) = chosen {
-                    let stored = preview.store_paragraph_decoration(border, true)
-                        .and_then(|()| preview.store_paragraph_decoration(fill, false));
-                    if stored.is_err() {
+                if let Some(frame) = chosen {
+                    if preview.store_paragraph_frame(frame).is_err() {
                         preview.show_notice("현재 문단에 테두리/배경을 적용할 수 없습니다.");
                     }
                 }

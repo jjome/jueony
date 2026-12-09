@@ -1439,6 +1439,38 @@ impl Preview {
         Ok(())
     }
 
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn section_column_kind(&self) -> Result<u8, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_column_kind(version, at.paragraph.section)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn set_section_column_kind(&mut self, kind: u8) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.set_section_column_kind(version, at.paragraph.section, kind)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    pub(crate) fn section_column_widths(&self) -> Result<Vec<(u32, u32)>, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_column_widths(version, at.paragraph.section)
+    }
+
+    /// Gives the caret section's columns widths of their own (단 너비 동일하게 off).
+    pub(crate) fn set_section_column_widths(&mut self, columns: &[(u32, u32)]) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.set_section_column_widths(version, at.paragraph.section, columns)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_captured_section_columns(
         &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
     ) -> Result<(), DocumentError> {
@@ -5481,6 +5513,28 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             (None, true) => self.editor.clear_paragraph_solid_border(self.version, paragraph)?,
             (None, false) => self.editor.clear_paragraph_solid_background(self.version, paragraph)?,
         };
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    /// The caret paragraph's 테두리/배경, for 문단 모양.
+    pub(crate) fn paragraph_frame_target(&self) -> Result<(Paragraph, jueony_editor_native::ParagraphFrame), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((paragraph, self.editor.paragraph_frame(self.version, paragraph)?))
+    }
+
+    /// Gives the caret paragraph this 테두리/배경; leaves it alone when it already has it.
+    pub(crate) fn store_paragraph_frame(&mut self, frame: jueony_editor_native::ParagraphFrame) -> Result<(), DocumentError> {
+        let (paragraph, current) = self.paragraph_frame_target()?;
+        if current == frame {
+            return Ok(());
+        }
+        let updated = self.editor.set_paragraph_frame(self.version, paragraph, frame)?;
         if updated != self.version {
             self.refresh_formatted_body(updated);
         }

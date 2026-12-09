@@ -69,6 +69,16 @@ const BORDER_COLOUR: u16 = 1061;
 const FILL_KIND: u16 = 1062;
 const FILL_COLOUR: u16 = 1063;
 const DECO_LAST: u16 = 1069;
+/// 테두리/배경: 굵기, the side box and buttons, 무늬 색 and 무늬 모양.
+const BORDER_WIDTH: u16 = 1401;
+const SIDES: u16 = 1402;
+const SIDE_TOP: u16 = 1403;
+const SIDE_BOTTOM: u16 = 1404;
+const SIDE_LEFT: u16 = 1405;
+const SIDE_RIGHT: u16 = 1406;
+const SIDE_ALL: u16 = 1407;
+const PATTERN_COLOUR: u16 = 1408;
+const PATTERN_KIND: u16 = 1410;
 /// 밑줄 and 취소선 모양 in their stored order.
 const LINE_SHAPES: [&str; 11] = [
     "실선", "파선", "점선", "일점쇄선", "이점쇄선", "긴 파선", "원형 점선", "이중 실선", "얇고 굵은 이중선",
@@ -161,24 +171,24 @@ static CONTROLS: [Control; 94] = {
         c(DECO, Kind::Section, [32, 58, 541, 16], "테두리"),
         c(DECO + 1, Kind::Label, [44, 81, 26, 20], "종류"),
         c(BORDER_KIND, Kind::Combo, [73, 79, 127, 23], ""),
-        off(1400, Kind::Label, [44, 111, 26, 20], "굵기"),
-        off(1401, Kind::Combo, [73, 109, 127, 23], ""),
+        c(1400, Kind::Label, [44, 111, 26, 20], "굵기"),
+        c(BORDER_WIDTH, Kind::Combo, [73, 109, 127, 23], ""),
         c(DECO + 2, Kind::Label, [44, 141, 26, 20], "색"),
         c(BORDER_COLOUR, Kind::OwnerButton, [73, 139, 127, 23], "테두리 색"),
-        off(1402, Kind::List, [369, 79, 162, 134], ""),
-        off(1403, Kind::Button, [537, 79, 24, 24], "▔"),
-        off(1404, Kind::Button, [537, 189, 24, 24], "▁"),
-        off(1405, Kind::Button, [369, 219, 24, 24], "▏"),
-        off(1406, Kind::Button, [507, 219, 24, 24], "▕"),
-        off(1407, Kind::Button, [537, 219, 24, 24], "□"),
+        c(SIDES, Kind::OwnerStatic, [369, 79, 162, 134], ""),
+        c(SIDE_TOP, Kind::Button, [537, 79, 24, 24], "▔"),
+        c(SIDE_BOTTOM, Kind::Button, [537, 189, 24, 24], "▁"),
+        c(SIDE_LEFT, Kind::Button, [369, 219, 24, 24], "▏"),
+        c(SIDE_RIGHT, Kind::Button, [507, 219, 24, 24], "▕"),
+        c(SIDE_ALL, Kind::Button, [537, 219, 24, 24], "□"),
         c(DECO + 3, Kind::Section, [32, 253, 541, 16], "배경"),
         c(DECO + 4, Kind::Label, [44, 276, 50, 20], "면 색"),
         c(FILL_KIND, Kind::Combo, [98, 274, 91, 23], ""),
         c(FILL_COLOUR, Kind::OwnerButton, [195, 274, 40, 23], "면 색"),
-        off(DECO + 5, Kind::Label, [44, 306, 50, 20], "무늬 색"),
-        off(1408, Kind::Combo, [98, 304, 91, 23], ""),
-        off(1409, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
-        off(1410, Kind::Combo, [98, 334, 91, 23], ""),
+        c(DECO + 5, Kind::Label, [44, 306, 50, 20], "무늬 색"),
+        c(PATTERN_COLOUR, Kind::OwnerButton, [98, 304, 91, 23], "무늬 색"),
+        c(1409, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
+        c(PATTERN_KIND, Kind::Combo, [98, 334, 91, 23], ""),
         c(PREVIEW, Kind::OwnerStatic, [34, 334, 538, 132], ""),
         settings_label,
         settings_combo,
@@ -193,19 +203,24 @@ struct State {
     /// The 언어 entry whose metrics the four fields show.
     shown: std::cell::Cell<usize>,
     tab: std::cell::Cell<usize>,
-    /// The 테두리 and 면 colours last chosen, kept while their 종류 is 없음.
+    /// The 테두리, 면 and 무늬 colours last chosen, kept while they are not used.
     border_colour: std::cell::Cell<[u8; 3]>,
     fill_colour: std::cell::Cell<[u8; 3]>,
+    pattern_colour: std::cell::Cell<[u8; 3]>,
+    /// 왼쪽, 오른쪽, 위, 아래 as the side buttons left them.
+    sides: std::cell::Cell<[(u8, u8, [u8; 3]); 4]>,
 }
 
 /// Shows the dialog and returns the edited shape on 설정, or None on 취소.
 pub(crate) fn edit_character_shape(owner: HWND, target: CharacterShapeTarget) -> Option<CharacterShape> {
-    let (border, fill) = target.shape.decoration.unwrap_or((None, None));
+    let frame = target.shape.decoration;
     let state = State {
         shape: RefCell::new(target.shape.clone()), target, result: RefCell::new(None),
         shown: std::cell::Cell::new(0), tab: std::cell::Cell::new(0),
-        border_colour: std::cell::Cell::new(border.unwrap_or([0, 0, 0])),
-        fill_colour: std::cell::Cell::new(fill.unwrap_or([255, 255, 0])),
+        border_colour: std::cell::Cell::new(frame.and_then(|frame| frame.sides.iter().find(|side| side.0 != 0).map(|side| side.2)).unwrap_or([0, 0, 0])),
+        fill_colour: std::cell::Cell::new(frame.and_then(|frame| frame.fill).unwrap_or([255, 255, 0])),
+        pattern_colour: std::cell::Cell::new(frame.filter(|frame| frame.pattern.0 != 0).map_or([0, 0, 0], |frame| frame.pattern.1)),
+        sides: std::cell::Cell::new(frame.map_or([NO_SIDE; 4], |frame| frame.sides)),
     };
     let template = hd::template("글자 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -348,14 +363,24 @@ fn show_effects(window: HWND, shape: &CharacterShape) {
     }
 }
 
+const NO_SIDE: (u8, u8, [u8; 3]) = (0, 0, [0, 0, 0]);
+
 /// Fills the 테두리/배경 lists; they stay disabled where the text's border cannot be read.
 fn initialize_decoration(window: HWND, state: &State) {
+    use crate::paragraph_shape_dialog::{LINE_KINDS, LINE_WIDTHS, PATTERNS};
     let decoration = state.shape.borrow().decoration;
-    let (border, fill) = decoration.unwrap_or((None, None));
-    hd::fill_combo(window, BORDER_KIND, &["없음", "실선"], usize::from(border.is_some()));
-    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(fill.is_some()));
+    let frame = decoration.unwrap_or(jueony_editor_native::CharacterFrame { sides: [NO_SIDE; 4], fill: None, pattern: (0, [0, 0, 0]) });
+    // The line the side buttons draw starts as the text's first drawn side, or a thin solid one.
+    let (kind, width, _) = frame.sides.iter().copied().find(|side| side.0 != 0).unwrap_or((1, 1, [0, 0, 0]));
+    hd::fill_combo(window, BORDER_KIND, &LINE_KINDS, usize::from(kind.clamp(1, 11) - 1));
+    hd::fill_combo(window, BORDER_WIDTH, &LINE_WIDTHS, usize::from(width.min(15)));
+    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(frame.fill.is_some()));
+    hd::fill_combo(window, PATTERN_KIND, &PATTERNS, usize::from(frame.pattern.0.min(6)));
     if decoration.is_none() {
-        for id in [BORDER_KIND, BORDER_COLOUR, FILL_KIND, FILL_COLOUR] {
+        for id in [
+            BORDER_KIND, BORDER_WIDTH, BORDER_COLOUR, FILL_KIND, FILL_COLOUR, SIDE_TOP, SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT,
+            SIDE_ALL, PATTERN_COLOUR, PATTERN_KIND,
+        ] {
             if let Some(control) = dialog_item(window, id) {
                 let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
             }
@@ -363,16 +388,74 @@ fn initialize_decoration(window: HWND, state: &State) {
     }
 }
 
-/// Copies the 테두리/배경 lists and colours into the edited shape.
+/// The line the side buttons put on: 종류, 굵기 and 색 as chosen.
+fn pen(window: HWND, state: &State) -> (u8, u8, [u8; 3]) {
+    let kind = hd::combo_selection(window, BORDER_KIND).map_or(1, |index| index as u8 + 1);
+    let width = hd::combo_selection(window, BORDER_WIDTH).map_or(1, |index| index as u8);
+    (kind, width, state.border_colour.get())
+}
+
+/// A side button: puts the chosen line on those sides, or takes it off when they all have it.
+fn toggle_sides(window: HWND, state: &State, which: &[usize]) {
+    let pen = pen(window, state);
+    let mut sides = state.sides.get();
+    let off = which.iter().all(|side| sides[*side] == pen);
+    for side in which {
+        sides[*side] = if off { NO_SIDE } else { pen };
+    }
+    state.sides.set(sides);
+    read_decoration(window, state);
+}
+
+/// A new 종류, 굵기 or 색 goes onto every side drawn already.
+fn pen_changed(window: HWND, state: &State) {
+    let pen = pen(window, state);
+    state.sides.set(state.sides.get().map(|side| if side.0 == 0 { side } else { pen }));
+    read_decoration(window, state);
+}
+
+/// Copies the 테두리/배경 choices into the edited shape and redraws them.
 fn read_decoration(window: HWND, state: &State) {
-    let on = |id: u16| hd::combo_selection(window, id) == Some(1);
-    let mut shape = state.shape.borrow_mut();
-    if shape.decoration.is_some() {
-        shape.decoration = Some((on(BORDER_KIND).then(|| state.border_colour.get()), on(FILL_KIND).then(|| state.fill_colour.get())));
+    {
+        let mut shape = state.shape.borrow_mut();
+        if shape.decoration.is_some() {
+            let pattern = hd::combo_selection(window, PATTERN_KIND).map_or(0, |index| index.min(6) as u8);
+            shape.decoration = Some(jueony_editor_native::CharacterFrame {
+                sides: state.sides.get(),
+                fill: (hd::combo_selection(window, FILL_KIND) == Some(1)).then(|| state.fill_colour.get()),
+                pattern: (pattern, if pattern == 0 { [0, 0, 0] } else { state.pattern_colour.get() }),
+            });
+        }
+    }
+    for id in [SIDES, BORDER_COLOUR, FILL_COLOUR, PATTERN_COLOUR] {
+        if let Some(control) = dialog_item(window, id) {
+            let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true) };
+        }
     }
 }
 
-/// Opens the palette under a 테두리/배경 colour button and turns its 종류 on.
+/// The box beside the side buttons: the sides as chosen.
+fn draw_sides(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, FrameRect, GetStockObject, HBRUSH, HGDIOBJ, WHITE_BRUSH};
+    let area = item.rcItem;
+    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
+    unsafe {
+        FillRect(item.hDC, &area, HBRUSH(GetStockObject(WHITE_BRUSH).0));
+        let edge = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00D0_D0D0));
+        FrameRect(item.hDC, &area, edge);
+        let _ = DeleteObject(HGDIOBJ(edge.0));
+    }
+    let inset = (16.0 * scale) as i32;
+    let (left, top, right, bottom) = (area.left + inset, area.top + inset, area.right - inset, area.bottom - inset);
+    let [west, east, north, south] = state.sides.get();
+    let draw = crate::paragraph_shape_dialog::draw_side;
+    draw(item.hDC, (left, top), (right, top), north, scale);
+    draw(item.hDC, (left, bottom), (right, bottom), south, scale);
+    draw(item.hDC, (left, top), (left, bottom), west, scale);
+    draw(item.hDC, (right, top), (right, bottom), east, scale);
+}
+
+/// Opens the palette under a 테두리/배경 colour button.
 fn pick_decoration_colour(window: HWND, state: &State, id: u16) {
     let Some(button) = dialog_item(window, id) else { return };
     let mut rect = RECT::default();
@@ -381,11 +464,22 @@ fn pick_decoration_colour(window: HWND, state: &State, id: u16) {
     }
     let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
     let Some(colour) = crate::color_palette::pick_colour(window, anchor) else { return };
-    let (cell, kind) = if id == BORDER_COLOUR { (&state.border_colour, BORDER_KIND) } else { (&state.fill_colour, FILL_KIND) };
-    cell.set(colour);
-    select(window, kind, 1);
-    read_decoration(window, state);
-    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true) };
+    match id {
+        BORDER_COLOUR => {
+            state.border_colour.set(colour);
+            pen_changed(window, state);
+        }
+        PATTERN_COLOUR => {
+            state.pattern_colour.set(colour);
+            read_decoration(window, state);
+        }
+        _ => {
+            state.fill_colour.set(colour);
+            // A colour chosen for 면 색 turns 색 채우기 on.
+            select(window, FILL_KIND, 1);
+            read_decoration(window, state);
+        }
+    }
 }
 
 fn initialize_effects(window: HWND, state: &State) {
@@ -492,9 +586,6 @@ fn initialize(window: HWND, state: &State) {
     hd::place(window, owner, &LAYOUT);
     hd::set_first_page_decor(window, 2);
     hd::fill_settings_row(window);
-    hd::fill_combo(window, 1401, &["0.12 mm"], 0);
-    hd::fill_combo(window, 1408, &["검정"], 0);
-    hd::fill_combo(window, 1410, &["없음"], 0);
     hd::fill_combo(window, LANGUAGE, &LANGUAGES, 0);
     let shape = state.shape.borrow().clone();
     set_text(window, SIZE, &format!("{:.1}", f64::from(shape.size) / 100.0));
@@ -560,10 +651,15 @@ fn draw_owner(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
     let shape = state.shape.borrow();
     let [r, g, b] = shape.color;
     let colour = COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16));
-    if matches!(id, SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR | BORDER_COLOUR | FILL_COLOUR) {
+    if id == SIDES {
+        draw_sides(window, item, state);
+        return true;
+    }
+    if matches!(id, SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR | BORDER_COLOUR | FILL_COLOUR | PATTERN_COLOUR) {
         let [r, g, b] = match id {
             BORDER_COLOUR => state.border_colour.get(),
             FILL_COLOUR => state.fill_colour.get(),
+            PATTERN_COLOUR => state.pattern_colour.get(),
             _ => shape.effects.map_or([0, 0, 0], |effects| match id {
                 SHADOW_COLOUR => effects.shadow_color,
                 UNDER_COLOUR => effects.underline_color,
@@ -762,8 +858,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             show_effects(window, &state.shape.borrow());
         }
-        BORDER_COLOUR | FILL_COLOUR => pick_decoration_colour(window, state, id),
-        BORDER_KIND | FILL_KIND if code == 1 => read_decoration(window, state),
+        BORDER_COLOUR | FILL_COLOUR | PATTERN_COLOUR => pick_decoration_colour(window, state, id),
+        BORDER_KIND | BORDER_WIDTH if code == 1 => pen_changed(window, state),
+        FILL_KIND | PATTERN_KIND if code == 1 => read_decoration(window, state),
+        SIDE_TOP => toggle_sides(window, state, &[2]),
+        SIDE_BOTTOM => toggle_sides(window, state, &[3]),
+        SIDE_LEFT => toggle_sides(window, state, &[0]),
+        SIDE_RIGHT => toggle_sides(window, state, &[1]),
+        SIDE_ALL => toggle_sides(window, state, &[0, 1, 2, 3]),
         UNDER_POSITION | UNDER_SHAPE | STRIKE_SHAPE | OUTLINE_KIND | EMPHASIS if code == 1 => {
             let chosen = hd::combo_selection(window, id).unwrap_or(0);
             {

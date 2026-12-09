@@ -528,6 +528,36 @@ pub struct ParagraphOptions {
     pub auto_space_korean_number: bool,
 }
 
+/// A paragraph's 테두리/배경, as 문단 모양 shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphFrame {
+    /// 왼쪽, 오른쪽, 위, 아래: line kind (0 none, 1 실선, 2 파선, 3 점선, 4 일점 쇄선, 5 이점 쇄선,
+    /// 6 긴 파선, 7 원형 점선, 8 이중선, 9 가는선-굵은선, 10 굵은선-가는선, 11 삼중선), width step
+    /// (0 is 0.1 mm to 15 is 5 mm, as 굵기 lists them) and colour.
+    pub sides: [(u8, u8, [u8; 3]); 4],
+    /// 면 색.
+    pub fill: Option<[u8; 3]>,
+    /// 무늬 모양 (0 없음, 1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and 무늬 색.
+    pub pattern: (u8, [u8; 3]),
+    /// 간격 왼쪽, 오른쪽, 위쪽, 아래쪽 in HWPUNIT.
+    pub spacing: [u16; 4],
+    /// 문단 테두리 연결.
+    pub connect: bool,
+    /// 문단 여백 무시.
+    pub ignore_margin: bool,
+}
+
+/// Text's 테두리/배경, as 글자 모양 shows it: the sides, 면 색 and 무늬 of [`ParagraphFrame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterFrame {
+    /// 왼쪽, 오른쪽, 위, 아래: line kind (0 none to 11 삼중선), width step (0 to 15) and colour.
+    pub sides: [(u8, u8, [u8; 3]); 4],
+    /// 면 색.
+    pub fill: Option<[u8; 3]>,
+    /// 무늬 모양 (0 없음 to 6 격자) and 무늬 색.
+    pub pattern: (u8, [u8; 3]),
+}
+
 /// A paragraph's 줄 나눔 기준, as 문단 모양 shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphBreaking {
@@ -1201,6 +1231,23 @@ pub struct Page {
     pub cell_text_boxes: Vec<PageCellTextBox>,
     /// Unrotated body ellipses and straight lines with plain solid paint.
     pub simple_shapes: Vec<PageSimpleShape>,
+    /// Lines drawn one by one: 단 구분선 and the sides of paragraph borders that are not one
+    /// plain rectangle.
+    pub rules: Vec<PageRule>,
+    /// 문단 무늬: the box, the pattern (1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and
+    /// its colour, drawn over the box's background.
+    pub paragraph_patterns: Vec<(Rect, u8, [u8; 3])>,
+}
+
+/// A straight line in page DIPs, in one of the engine's dash styles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageRule {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub color: [u8; 3],
+    pub width: f64,
+    /// 0 solid, 1 dashed, 2 dotted, 3 dash-dot, 4 dash-dot-dot.
+    pub dash: u8,
 }
 
 /// An ellipse or a straight line to paint, in page DIPs.
@@ -2895,6 +2942,18 @@ impl Document {
         self.inner.set_body_paragraph_solid_border(paragraph, color)
     }
 
+    /// A body paragraph's 테두리/배경: each side's line, 면 색, 무늬, 간격 and the two flags.
+    pub fn body_paragraph_frame(&self, paragraph: BodyParagraph) -> Result<ParagraphFrame, EditDocumentError> {
+        self.inner.body_paragraph_frame(paragraph)
+    }
+
+    /// Gives a body paragraph this 테두리/배경, as one edit.
+    pub fn set_body_paragraph_frame(
+        &mut self, paragraph: BodyParagraph, frame: ParagraphFrame,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_frame(paragraph, frame)
+    }
+
     pub fn set_body_paragraph_solid_background(
         &mut self, paragraph: BodyParagraph, color: [u8; 3],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -4358,6 +4417,16 @@ impl Document {
         self.inner.set_body_character_decoration(range, border, fill)
     }
 
+    /// 글자 모양's 테두리/배경 of body text: each side's line, 면 색 and 무늬.
+    pub fn body_character_frame_at(&self, position: TextPosition) -> Result<CharacterFrame, CharacterFormatQueryError> {
+        self.inner.body_character_frame_at(position)
+    }
+
+    /// Gives body text this 테두리/배경, as one edit.
+    pub fn set_body_character_frame(&mut self, range: TextRange, frame: CharacterFrame) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_character_frame(range, frame)
+    }
+
     /// Save document content and formatting. Dropped checkpoints are reclaimed
     /// on a subsequent edit or checkpoint creation.
     pub fn checkpoint(&mut self) -> Result<DocumentCheckpoint, CheckpointError> {
@@ -4470,6 +4539,11 @@ impl Document {
         self.inner.section_column_direction(section)
     }
 
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub fn section_column_kind(&self, section: usize) -> Result<u8, PageSetupError> {
+        self.inner.section_column_kind(section)
+    }
+
     /// 개요 번호 모양: each outline level's format string and number format code.
     pub fn outline_scheme(&self) -> Result<[(String, u8); 7], EditDocumentError> {
         self.inner.outline_scheme()
@@ -4488,6 +4562,21 @@ impl Document {
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     pub fn set_section_column_direction(&mut self, section: usize, direction: u8) -> Result<bool, PageSetupError> {
         self.inner.set_section_column_direction(section, direction)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub fn set_section_column_kind(&mut self, section: usize, kind: u8) -> Result<bool, PageSetupError> {
+        self.inner.set_section_column_kind(section, kind)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    pub fn section_column_widths(&self, section: usize) -> Result<Vec<(PageLength, PageLength)>, PageSetupError> {
+        self.inner.section_column_widths(section)
+    }
+
+    /// Gives two or more columns widths of their own (단 너비 동일하게 off); the last gap is unused.
+    pub fn set_section_column_widths(&mut self, section: usize, columns: &[(PageLength, PageLength)]) -> Result<bool, PageSetupError> {
+        self.inner.set_section_column_widths(section, columns)
     }
 
     /// Sets equal-width, left-to-right columns in an eligible body section.

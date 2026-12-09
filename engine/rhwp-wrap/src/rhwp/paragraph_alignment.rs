@@ -28,6 +28,25 @@ enum AppendedParagraphResource {
 }
 
 const BASIC_BULLET_CHARACTERS: [char; 8] = ['●', '○', '■', '□', '◆', '◇', '▶', '▷'];
+/// 문단 테두리 연결 and 문단 여백 무시 in a paragraph shape's first attribute.
+const PARAGRAPH_BORDER_CONNECT: u32 = 1 << 28;
+const PARAGRAPH_BORDER_IGNORE_MARGIN: u32 = 1 << 29;
+
+/// The line kinds 문단 모양's 테두리 종류 lists, by their HWP code (0 none to 11 삼중선).
+const FRAME_LINES: [BorderLineType; 12] = [
+    BorderLineType::None, BorderLineType::Solid, BorderLineType::Dash, BorderLineType::Dot,
+    BorderLineType::DashDot, BorderLineType::DashDotDot, BorderLineType::LongDash, BorderLineType::Circle,
+    BorderLineType::Double, BorderLineType::ThinThickDouble, BorderLineType::ThickThinDouble,
+    BorderLineType::ThinThickThinTriple,
+];
+
+pub(super) fn frame_line_code(kind: BorderLineType) -> Option<u8> {
+    FRAME_LINES.iter().position(|line| *line == kind).map(|code| code as u8)
+}
+
+pub(super) fn frame_line_kind(code: u8) -> Option<BorderLineType> {
+    FRAME_LINES.get(usize::from(code)).copied()
+}
 
 impl EngineDocument {
     fn paragraph_background_source(&self, target: BodyParagraph) -> Result<(u16, BorderFill), EditDocumentError> {
@@ -105,7 +124,7 @@ impl EngineDocument {
                 request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
             }
         }
-        self.apply_paragraph_border_fill(target, source, desired, request)
+        self.apply_paragraph_border_fill(target, source, desired, request, ParaShapeMods::default(), true)
     }
 
     pub(crate) fn body_paragraph_solid_border(&self, target: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
@@ -127,7 +146,123 @@ impl EngineDocument {
         for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
             request[side] = serde_json::json!({"type": 1, "width": line.width, "color": format!("#{r:02X}{g:02X}{b:02X}")});
         }
-        self.apply_paragraph_border_fill(target, source, desired, request)
+        self.apply_paragraph_border_fill(target, source, desired, request, ParaShapeMods::default(), true)
+    }
+
+    /// The border and fill 문단 모양's 테두리/배경 can show: any of its line kinds, widths and
+    /// colours on each side, a 면 색 with or without 무늬, and nothing it cannot draw back.
+    fn paragraph_frame_source(&self, target: BodyParagraph) -> Result<(u16, BorderFill), EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let document = self.core.document();
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_tabs_native(target.section, target.paragraph)
+                .map_err(|_| EditDocumentError::UnsupportedContent)?,
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        if state["editable"] != true {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = shape.border_fill_id;
+        let no_border = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+        let mut border = if id == 0 {
+            BorderFill { borders: [no_border; 4], ..BorderFill::default() }
+        } else {
+            document.doc_info.border_fills.get(usize::from(id - 1)).ok_or(EditDocumentError::UnsupportedContent)?.clone()
+        };
+        let plain_fill = match (border.fill.fill_type, border.fill.solid) {
+            (FillType::None, None) | (FillType::None, Some(SolidFill { background_color: 0xffffffff, .. })) => true,
+            (FillType::Solid, Some(solid)) => (-1..=6).contains(&solid.pattern_type)
+                && (solid.background_color <= 0xffffff || solid.background_color == u32::MAX)
+                && solid.pattern_color <= 0xffffff,
+            _ => false,
+        };
+        let lines = border.borders.iter()
+            .all(|line| frame_line_code(line.line_type).is_some() && line.width <= 15 && line.color <= 0xffffff);
+        if !plain_fill || !lines || border.attr != 0 || border.three_d || border.center_line != Default::default()
+            || border.fill.gradient.is_some() || border.fill.image.is_some() || border.fill.alpha != 0
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if let Some(raw) = border.raw_data.take() {
+            let canonical = serialize_border_fill(&border);
+            let legacy_empty = border.fill.fill_type == FillType::None
+                && canonical.strip_suffix(&[0, 0, 0, 0]) == Some(raw.as_slice());
+            if raw != canonical && !legacy_empty {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+        }
+        Ok((id, border))
+    }
+
+    pub(crate) fn body_paragraph_frame(&self, target: BodyParagraph) -> Result<crate::ParagraphFrame, EditDocumentError> {
+        let (_, border) = self.paragraph_frame_source(target)?;
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let rgb = super::page_background::rgb;
+        let solid = border.fill.solid.filter(|_| border.fill.fill_type == FillType::Solid);
+        Ok(crate::ParagraphFrame {
+            sides: border.borders.map(|line| match frame_line_code(line.line_type) {
+                Some(kind) if kind != 0 => (kind, line.width, rgb(line.color)),
+                _ => (0, 0, [0, 0, 0]),
+            }),
+            fill: solid.filter(|solid| solid.background_color != u32::MAX).map(|solid| rgb(solid.background_color)),
+            pattern: solid.filter(|solid| solid.pattern_type > 0)
+                .map_or((0, [0, 0, 0]), |solid| (solid.pattern_type as u8, rgb(solid.pattern_color))),
+            spacing: shape.border_spacing.map(|value| value.max(0) as u16),
+            connect: shape.attr1 & PARAGRAPH_BORDER_CONNECT != 0,
+            ignore_margin: shape.attr1 & PARAGRAPH_BORDER_IGNORE_MARGIN != 0,
+        })
+    }
+
+    pub(crate) fn set_body_paragraph_frame(
+        &mut self, target: BodyParagraph, frame: crate::ParagraphFrame,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let valid = frame.sides.iter().all(|(kind, width, _)| *kind <= 11 && *width <= 15)
+            && frame.pattern.0 <= 6 && frame.spacing.iter().all(|value| *value <= 5669);
+        if !valid {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (source, mut desired) = self.paragraph_frame_source(target)?;
+        let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
+        let hex = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+        let mut request = serde_json::json!({"borderFillId": source});
+        for (index, (side, (kind, width, ink))) in ["borderLeft", "borderRight", "borderTop", "borderBottom"].iter().zip(frame.sides).enumerate() {
+            let line_type = frame_line_kind(kind).ok_or(EditDocumentError::InvalidRange)?;
+            if kind == 0 {
+                desired.borders[index] = BorderLine { line_type, width: 0, color: 0 };
+                request[*side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
+            } else {
+                desired.borders[index] = BorderLine { line_type, width, color: colour(ink) };
+                request[*side] = serde_json::json!({"type": kind, "width": width, "color": hex(ink)});
+            }
+        }
+        let (pattern, ink) = frame.pattern;
+        if frame.fill.is_none() && pattern == 0 {
+            desired.fill = Fill::default();
+            request["fillType"] = serde_json::json!("none");
+        } else {
+            // 무늬 on no 면 색 lies on white, as Hangul shows it.
+            let background = frame.fill.unwrap_or([255, 255, 255]);
+            let pattern_type = if pattern == 0 { -1 } else { i32::from(pattern) };
+            desired.fill = Fill {
+                fill_type: FillType::Solid,
+                solid: Some(SolidFill { background_color: colour(background), pattern_color: colour(ink), pattern_type }),
+                ..Fill::default()
+            };
+            request["fillType"] = serde_json::json!("solid");
+            request["fillColor"] = serde_json::json!(hex(background));
+            request["patternType"] = serde_json::json!(pattern_type);
+            request["patternColor"] = serde_json::json!(hex(ink));
+        }
+        let spacing = frame.spacing.map(|value| value as i16);
+        request["borderSpacing"] = serde_json::json!(spacing);
+        request["borderConnect"] = serde_json::json!(frame.connect);
+        request["borderIgnoreMargin"] = serde_json::json!(frame.ignore_margin);
+        let extra = ParaShapeMods {
+            border_spacing: Some(spacing),
+            border_connect: Some(frame.connect),
+            border_ignore_margin: Some(frame.ignore_margin),
+            ..ParaShapeMods::default()
+        };
+        self.apply_paragraph_border_fill(target, source, desired, request, extra, false)
     }
 
     /// A016: removes a body paragraph's solid background and keeps its border.
@@ -141,7 +276,7 @@ impl EngineDocument {
         // The native request builds "none" as the default fill.
         desired.fill = Fill::default();
         let request = serde_json::json!({"borderFillId": source, "fillType": "none"});
-        self.apply_paragraph_border_fill(target, source, desired, request)
+        self.apply_paragraph_border_fill(target, source, desired, request, ParaShapeMods::default(), true)
     }
 
     /// A016: removes a body paragraph's border on all four sides and keeps its background.
@@ -158,11 +293,15 @@ impl EngineDocument {
         for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
             request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
         }
-        self.apply_paragraph_border_fill(target, source, desired, request)
+        self.apply_paragraph_border_fill(target, source, desired, request, ParaShapeMods::default(), true)
     }
 
+    /// `extra` carries the 간격 and flags that go with the border; `guard_connected` refuses a
+    /// paragraph whose border is joined to a neighbour's (문단 테두리 연결), which a single
+    /// solid border or background change would split.
     fn apply_paragraph_border_fill(
         &mut self, target: BodyParagraph, source: u16, desired: BorderFill, request: serde_json::Value,
+        extra: ParaShapeMods, guard_connected: bool,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let document = self.core.document();
         let fills = &document.doc_info.border_fills;
@@ -195,7 +334,7 @@ impl EngineDocument {
             .is_some_and(|shape| shape.attr1 & CONNECT_BORDER != 0 && shares_border(shape));
         let next_connects = current.attr1 & CONNECT_BORDER != 0
             && shape_at(target.paragraph + 1).is_some_and(shares_border);
-        if previous_connects || next_connects {
+        if guard_connected && (previous_connects || next_connects) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         if existing.is_none() && (!doc_info_can_rebuild(document)
@@ -210,7 +349,7 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let request = request.to_string();
-        let mods = ParaShapeMods { border_fill_id: Some(id), ..ParaShapeMods::default() };
+        let mods = ParaShapeMods { border_fill_id: Some(id), ..extra };
         let append = existing.is_none().then(|| AppendedParagraphResource::BorderFill(Box::new(desired)));
         self.apply_body_paragraph_shape_with(target, &mods, append, |core| {
             core.apply_para_format_native(target.section, target.paragraph, &request)
@@ -4906,6 +5045,57 @@ mod tests {
         let fill_id = doc.doc_info.para_shapes[usize::from(id)].border_fill_id;
         doc.doc_info.border_fills[usize::from(fill_id - 1)].borders[0].line_type = BorderLineType::Dash;
         assert_eq!(seed.set_body_paragraph_solid_border(BODY, stroke), Err(EditDocumentError::UnsupportedContent));
+    }
+
+    #[test]
+    fn paragraph_frame_sides_spacing_and_flags_round_trip_and_reach_the_page() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.insert_text_native(0, 0, 0, "대상 이웃").unwrap();
+        seed.split_paragraph(crate::TextPosition { paragraph: BODY, byte: "대상 ".len() }).unwrap();
+        let neighbor = BodyParagraph { paragraph: 1, ..BODY };
+        let red = [200, 30, 30];
+        let blue = [20, 40, 160];
+        let frame = crate::ParagraphFrame {
+            // 왼쪽 dashed, 오른쪽 none, 위 double, 아래 thick solid.
+            sides: [(2, 3, red), (0, 0, [0, 0, 0]), (8, 1, blue), (1, 10, blue)],
+            fill: Some([250, 240, 200]),
+            pattern: (0, [0, 0, 0]),
+            spacing: [283, 283, 567, 567],
+            connect: true,
+            ignore_margin: true,
+        };
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let plain = doc.body_paragraph_frame(BODY).unwrap();
+            assert_eq!((plain.sides, plain.fill, plain.connect), ([(0, 0, [0, 0, 0]); 4], None, false), "{format:?}");
+            assert!(doc.set_body_paragraph_frame(BODY, frame).unwrap_or_else(|error| panic!("{format:?}: {error:?}")).changed);
+            assert!(!doc.set_body_paragraph_frame(BODY, frame).unwrap().changed);
+            assert_eq!(doc.set_body_paragraph_frame(BODY, crate::ParagraphFrame { pattern: (7, red), ..frame }), Err(EditDocumentError::InvalidRange));
+            let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_frame(BODY), Ok(frame), "{format:?}");
+            assert_eq!(reopened.body_paragraph_frame(neighbor).unwrap().sides, [(0, 0, [0, 0, 0]); 4]);
+            // Sides of their own are painted as rules: a dashed red one down the left.
+            let page = &reopened.layout(crate::PageRange(0..1)).unwrap().pages[0];
+            assert!(page.rules.iter().any(|rule| rule.color == red && rule.dash == 1 && rule.from.0 == rule.to.0), "{format:?} {:?}", page.rules);
+            assert!(page.rules.iter().any(|rule| rule.color == blue && rule.from.1 == rule.to.1), "{format:?} {:?}", page.rules);
+            // 간격 왼쪽 moves the box out from the text by 1 mm (283 HWPUNIT, 3.8 px).
+            let text_left = page.text.iter().map(|run| run.bounds.x).fold(f64::MAX, f64::min);
+            let box_left = page.rules.iter().filter(|rule| rule.color == red).map(|rule| rule.from.0).fold(f64::MAX, f64::min);
+            assert!((text_left - box_left - 3.77).abs() < 0.2, "{format:?}: text {text_left} box {box_left}");
+            // 무늬 is kept with its colour.
+            let mut patterned = reopened;
+            let hatched = crate::ParagraphFrame { pattern: (5, red), ..frame };
+            assert!(patterned.set_body_paragraph_frame(BODY, hatched).unwrap().changed);
+            let again = EngineDocument::open(&patterned.encode(format).unwrap()).unwrap();
+            assert_eq!(again.body_paragraph_frame(BODY), Ok(hatched), "{format:?}");
+            let page = &again.layout(crate::PageRange(0..1)).unwrap().pages[0];
+            assert_eq!(page.paragraph_patterns.iter().map(|(_, kind, ink)| (*kind, *ink)).collect::<Vec<_>>(), [(5, red)], "{format:?}");
+            assert_eq!(page.paragraph_backgrounds.iter().map(|(_, fill)| *fill).collect::<Vec<_>>(), [[250, 240, 200]], "{format:?}");
+            // Everything off again.
+            let bare = crate::ParagraphFrame { sides: [(0, 0, [0, 0, 0]); 4], fill: None, pattern: (0, [0, 0, 0]), spacing: [0; 4], connect: false, ignore_margin: false };
+            assert!(patterned.set_body_paragraph_frame(BODY, bare).unwrap().changed);
+            assert_eq!(patterned.body_paragraph_frame(BODY), Ok(bare));
+        }
     }
 
     #[test]

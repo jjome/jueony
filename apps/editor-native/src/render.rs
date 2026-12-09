@@ -1044,6 +1044,45 @@ impl Surface {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
                     }
+                    // 문단 무늬: thin lines across the box, clipped to it.
+                    for &(bounds, kind, [r, g, b]) in &document.paragraph_patterns {
+                        let area = document_rect(bounds, &page);
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.PushAxisAlignedClip(&area, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        let step = (6.0 * page.zoom).max(3.0);
+                        let (width, height) = (area.right - area.left, area.bottom - area.top);
+                        let line = |x1: f32, y1: f32, x2: f32, y2: f32| self.target.DrawLine(
+                            windows_numerics::Vector2 { X: area.left + x1, Y: area.top + y1 },
+                            windows_numerics::Vector2 { X: area.left + x2, Y: area.top + y2 },
+                            &self.paper, 1.0, None::<&ID2D1StrokeStyle>,
+                        );
+                        // 가로줄 and 세로줄 (both for 십자, +); 역대각선 and 대각선 (both for 격자, ×).
+                        let level = matches!(kind, 1 | 5);
+                        let upright = matches!(kind, 2 | 5);
+                        let falling = matches!(kind, 3 | 6);
+                        let rising = matches!(kind, 4 | 6);
+                        let mut at = step / 2.0;
+                        while at < height && level {
+                            line(0.0, at, width, at);
+                            at += step;
+                        }
+                        let mut at = step / 2.0;
+                        while at < width && upright {
+                            line(at, 0.0, at, height);
+                            at += step;
+                        }
+                        let mut at = -height;
+                        while at < width && (falling || rising) {
+                            if falling {
+                                line(at, 0.0, at + height, height);
+                            }
+                            if rising {
+                                line(at, height, at + height, 0.0);
+                            }
+                            at += step;
+                        }
+                        self.target.PopAxisAlignedClip();
+                    }
                     for &(bounds, [r, g, b], width) in &document.paragraph_borders {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.DrawRectangle(&document_rect(bounds, &page), &self.paper,
@@ -1173,6 +1212,46 @@ impl Surface {
                         }
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                // 단 구분선 and paragraph border sides, in their line kind.
+                for rule in document_page.into_iter().flat_map(|document| &document.rules) {
+                    let start = document_rect(jueony_editor_native::PageRect { x: rule.from.0, y: rule.from.1, width: 0.0, height: 0.0 }, &page);
+                    let end = document_rect(jueony_editor_native::PageRect { x: rule.to.0, y: rule.to.1, width: 0.0, height: 0.0 }, &page);
+                    let [r, g, b] = rule.color;
+                    self.paper.SetColor(&rgb(r, g, b));
+                    let weight = (rule.width as f32).max(1.0);
+                    // Lengths of the drawn and skipped pieces, in line widths.
+                    let pattern: &[f32] = match rule.dash {
+                        1 => &[6.0, 3.0],
+                        2 => &[1.0, 2.0],
+                        3 => &[6.0, 2.0, 1.0, 2.0],
+                        4 => &[6.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+                        _ => &[],
+                    };
+                    // Rules run across or down the page; pieces are measured along them.
+                    let (dx, dy) = (end.left - start.left, end.top - start.top);
+                    let total = (dx * dx + dy * dy).sqrt();
+                    let line = |from: f32, to: f32| self.target.DrawLine(
+                        windows_numerics::Vector2 { X: start.left + dx * from / total, Y: start.top + dy * from / total },
+                        windows_numerics::Vector2 { X: start.left + dx * to / total, Y: start.top + dy * to / total },
+                        &self.paper, weight, None::<&ID2D1StrokeStyle>,
+                    );
+                    if total <= 0.0 {
+                        continue;
+                    }
+                    if pattern.is_empty() {
+                        line(0.0, total);
+                    } else {
+                        let (mut at, mut piece) = (0.0_f32, 0);
+                        while at < total {
+                            let length = pattern[piece % pattern.len()] * weight * 1.5;
+                            if piece % 2 == 0 {
+                                line(at, (at + length).min(total));
+                            }
+                            at += length;
+                            piece += 1;
+                        }
+                    }
                 }
                 // Ellipses and straight lines in their own paint.
                 for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {

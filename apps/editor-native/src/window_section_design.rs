@@ -84,15 +84,34 @@ impl WindowState {
         crate::column_dialog::offer_divider(divider);
         let side = self.preview.borrow().section_column_direction().ok();
         crate::column_dialog::offer_direction(side.unwrap_or(0));
+        let sort = self.preview.borrow().section_column_kind().ok();
+        crate::column_dialog::offer_kind(sort.unwrap_or(0));
+        let measured = self.preview.borrow().section_column_widths().ok();
+        let was_own = measured.as_deref().is_some_and(|columns| !crate::column_dialog::equal_widths(columns));
+        crate::column_dialog::offer_widths(measured);
+        let before_count = count;
         let chosen = crate::column_dialog::choose_columns(hwnd, count, gap.0);
         let wanted = crate::column_dialog::take_divider();
         let turned = crate::column_dialog::take_direction();
+        let sorted = crate::column_dialog::take_kind();
+        let own = crate::column_dialog::take_widths().flatten();
         let Some((count, gap)) = chosen else { return };
         let gap = jueony_editor_native::PageLength(gap);
-        let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
+        // Columns keeping their count and taking widths of their own need no equal step first.
+        let result = if own.is_some() && was_own && count == before_count {
+            Ok(())
+        } else {
+            self.preview.borrow_mut().set_captured_section_columns(target, count, gap)
+        };
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
         } else {
+            // 단별 너비 with 단 너비 동일하게 off.
+            if let Some(own) = own {
+                if self.preview.borrow_mut().set_section_column_widths(&own).is_err() {
+                    self.set_notice(hwnd, "이 구역에는 단 너비를 따로 정할 수 없습니다.");
+                }
+            }
             // 구분선 goes between two or more columns; with one column it comes off.
             if let (Some(before), Some(wanted)) = (divider, wanted) {
                 let wanted = wanted.filter(|_| count >= 2);
@@ -104,6 +123,12 @@ impl WindowState {
             if let (Some(before), Some(turned)) = (side, turned) {
                 if turned != before && count >= 2 && self.preview.borrow_mut().set_section_column_direction(turned).is_err() {
                     self.set_notice(hwnd, "이 구역에는 단 방향을 바꿀 수 없습니다.");
+                }
+            }
+            // 배분 단 and 평행 단 need two or more columns too.
+            if let (Some(before), Some(sorted)) = (sort, sorted) {
+                if sorted != before && count >= 2 && self.preview.borrow_mut().set_section_column_kind(sorted).is_err() {
+                    self.set_notice(hwnd, "이 구역에는 단 종류를 바꿀 수 없습니다.");
                 }
             }
             self.sync_active_tsf(&mut self.preview.borrow_mut());

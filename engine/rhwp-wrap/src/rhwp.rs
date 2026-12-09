@@ -1070,6 +1070,7 @@ impl EngineDocument {
             rotated_text_boxes: Vec::new(),
             cell_text_boxes: Vec::new(),
             simple_shapes: Vec::new(),
+            rules: Vec::new(), paragraph_patterns: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -2350,11 +2351,68 @@ fn collect_preview(
                 page.equations.push(equation);
             }
         }
+        // 글자 테두리/배경 and 형광펜: the engine puts a run's background box and its border sides
+        // in the text line, around the run.
+        RenderNodeType::TextLine(_) if include_content => {
+            if let Some(clip) = hit_clip {
+                for child in &node.children {
+                    if !child.visible || child.editor_only {
+                        continue;
+                    }
+                    match &child.node_type {
+                        RenderNodeType::Rectangle(rectangle) if rectangle.section_index.is_none()
+                            && rectangle.gradient.is_none() && rectangle.style.stroke_color.is_none() =>
+                        {
+                            if let (Some(color), Some(bounds)) = (rectangle.style.fill_color, intersect_rects(clip, page_rect(child.bbox))) {
+                                if color >> 24 == 0 {
+                                    page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+                                }
+                            }
+                            if let (Some(pattern), Some(bounds)) = (rectangle.style.pattern, intersect_rects(clip, page_rect(child.bbox))) {
+                                if (1..=6).contains(&pattern.pattern_type) && pattern.pattern_color >> 24 == 0 {
+                                    page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, page_background::rgb(pattern.pattern_color)));
+                                }
+                            }
+                        }
+                        RenderNodeType::Line(_) => {
+                            if let Some(rule) = page_rule(child) {
+                                if page.rules.len() < 1024 {
+                                    page.rules.push(rule);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         RenderNodeType::Body { clip_rect: Some(clip) } => {
             hit_clip = hit_clip.and_then(|bounds| intersect_rects(bounds, page_rect(*clip)));
+            // 단 구분선: the engine puts them straight in the body as vertical lines owned by no
+            // shape control.
+            if include_content {
+                for child in &node.children {
+                    if let Some(rule) = page_rule(child).filter(|rule| rule.from.0 == rule.to.0) {
+                        if page.rules.len() < 256 {
+                            page.rules.push(rule);
+                        }
+                    }
+                }
+            }
         }
         RenderNodeType::Column(_) if include_content => {
             if let Some(clip) = hit_clip {
+                // The sides of a paragraph border that is not one plain rectangle: dashed,
+                // double or with sides of their own.
+                for child in &node.children {
+                    let inside = |x: f64, y: f64| x >= clip.x - 1.0 && y >= clip.y - 1.0
+                        && x <= clip.x + clip.width + 1.0 && y <= clip.y + clip.height + 1.0;
+                    if let Some(rule) = page_rule(child).filter(|rule| inside(rule.from.0, rule.from.1) && inside(rule.to.0, rule.to.1)) {
+                        if page.rules.len() < 256 {
+                            page.rules.push(rule);
+                        }
+                    }
+                }
                 for child in &node.children {
                     let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
                     if !child.visible || child.editor_only || rectangle.section_index.is_some()
@@ -2365,6 +2423,11 @@ fn collect_preview(
                     }
                     if let (Some(color), Some(bounds)) = (rectangle.style.fill_color, intersect_rects(clip, page_rect(child.bbox))) {
                         page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+                    }
+                    if let (Some(pattern), Some(bounds)) = (rectangle.style.pattern, intersect_rects(clip, page_rect(child.bbox))) {
+                        if (1..=6).contains(&pattern.pattern_type) && pattern.pattern_color >> 24 == 0 {
+                            page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, page_background::rgb(pattern.pattern_color)));
+                        }
                     }
                     let bounds = page_rect(child.bbox);
                     if let Some(color) = rectangle.style.stroke_color.filter(|_| {
@@ -2761,6 +2824,30 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
 }
 
 /// A path's commands as points: curves and arcs are sampled, so a painter only joins lines.
+/// A visible straight line the engine drew for the page itself rather than for a shape
+/// control: 단 구분선 and the sides of paragraph borders.
+fn page_rule(node: &RenderNode) -> Option<crate::PageRule> {
+    use ::rhwp::renderer::StrokeDash;
+    let RenderNodeType::Line(line) = &node.node_type else { return None };
+    let plain = node.visible && !node.editor_only && node.layer.is_none() && line.section_index.is_none()
+        && line.cell_index.is_none() && !line.transform.has_transform()
+        && line.style.color >> 24 == 0 && line.style.width > 0.0
+        && (line.x1 == line.x2 || line.y1 == line.y2) && (line.x1, line.y1) != (line.x2, line.y2);
+    plain.then(|| crate::PageRule {
+        from: (line.x1.min(line.x2), line.y1.min(line.y2)),
+        to: (line.x1.max(line.x2), line.y1.max(line.y2)),
+        color: page_background::rgb(line.style.color),
+        width: line.style.width,
+        dash: match line.style.dash {
+            StrokeDash::Solid => 0,
+            StrokeDash::Dash => 1,
+            StrokeDash::Dot => 2,
+            StrokeDash::DashDot => 3,
+            StrokeDash::DashDotDot => 4,
+        },
+    })
+}
+
 fn flatten_path(commands: &[::rhwp::renderer::PathCommand]) -> (Vec<(f64, f64)>, bool) {
     use ::rhwp::renderer::PathCommand;
     let mut points: Vec<(f64, f64)> = Vec::new();

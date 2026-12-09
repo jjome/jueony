@@ -74,6 +74,23 @@ const TAB_LEADERS: [&str; 4] = ["없음", "실선", "파선", "점선"];
 const MAX_TAB_STOPS: usize = 32;
 /// The 테두리/배경 tab's controls use 1180–1199.
 const DECOR: u16 = 1180;
+/// 테두리/배경: 굵기, 무늬 모양, 무늬 색, the side buttons and box, 간격 and the two flags.
+const BORDER_WIDTH: u16 = 1187;
+const PATTERN_KIND: u16 = 1188;
+const PATTERN_COLOUR: u16 = 1189;
+const BORDER_CONNECT: u16 = 1303;
+const BORDER_AT_ONCE: u16 = 1304;
+const SIDES: u16 = 1305;
+const SIDE_TOP: u16 = 1306;
+const SIDE_BOTTOM: u16 = 1307;
+const SIDE_LEFT: u16 = 1308;
+const SIDE_RIGHT: u16 = 1309;
+const SIDE_ALL: u16 = 1310;
+const GAP_LEFT: u16 = 1317;
+const GAP_RIGHT: u16 = 1319;
+const GAP_TOP: u16 = 1321;
+const GAP_BOTTOM: u16 = 1323;
+const IGNORE_MARGIN: u16 = 1325;
 const BORDER_KIND: u16 = 1190;
 const BORDER_COLOUR: u16 = 1191;
 const FILL_KIND: u16 = 1192;
@@ -81,7 +98,7 @@ const FILL_COLOUR: u16 = 1193;
 const DECOR_LAST: u16 = 1199;
 
 /// A paragraph's solid border colour and solid background colour; `None` means it has none.
-pub(crate) type Decoration = (Option<[u8; 3]>, Option<[u8; 3]>);
+pub(crate) type Decoration = jueony_editor_native::ParagraphFrame;
 const MAX_TAB_UNITS: u32 = 283_465;
 const VERTICAL_ALIGNMENTS: [&str; 4] = ["글꼴 기준", "위쪽", "가운데", "아래"];
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
@@ -200,37 +217,37 @@ static CONTROLS: [Control; 126] = {
         c(DECOR, Kind::Section, [32, 58, 400, 16], "테두리"),
         c(1300, Kind::Label, [44, 81, 26, 20], "종류"),
         c(BORDER_KIND, Kind::Combo, [73, 79, 127, 23], ""),
-        off(1301, Kind::Label, [44, 111, 26, 20], "굵기"),
-        off(1187, Kind::Combo, [73, 109, 127, 23], ""),
+        c(1301, Kind::Label, [44, 111, 26, 20], "굵기"),
+        c(BORDER_WIDTH, Kind::Combo, [73, 109, 127, 23], ""),
         c(1302, Kind::Label, [44, 141, 26, 20], "색"),
         c(BORDER_COLOUR, Kind::OwnerButton, [73, 139, 127, 23], "테두리 색"),
-        off(1303, Kind::Check, [44, 169, 150, 20], "문단 테두리 연결"),
-        off(1304, Kind::Check, [44, 193, 150, 20], "선 모양 바로 적용"),
-        off(1305, Kind::List, [227, 79, 162, 134], ""),
-        off(1306, Kind::Button, [395, 79, 24, 24], "▔"),
-        off(1307, Kind::Button, [395, 189, 24, 24], "▁"),
-        off(1308, Kind::Button, [227, 219, 24, 24], "▏"),
-        off(1309, Kind::Button, [365, 219, 24, 24], "▕"),
-        off(1310, Kind::Button, [395, 219, 24, 24], "□"),
+        c(BORDER_CONNECT, Kind::Check, [44, 169, 150, 20], "문단 테두리 연결"),
+        c(BORDER_AT_ONCE, Kind::Check, [44, 193, 150, 20], "선 모양 바로 적용"),
+        c(SIDES, Kind::OwnerStatic, [227, 79, 162, 134], ""),
+        c(SIDE_TOP, Kind::Button, [395, 79, 24, 24], "▔"),
+        c(SIDE_BOTTOM, Kind::Button, [395, 189, 24, 24], "▁"),
+        c(SIDE_LEFT, Kind::Button, [227, 219, 24, 24], "▏"),
+        c(SIDE_RIGHT, Kind::Button, [365, 219, 24, 24], "▕"),
+        c(SIDE_ALL, Kind::Button, [395, 219, 24, 24], "□"),
         c(1311, Kind::Section, [32, 253, 400, 16], "배경"),
         c(1312, Kind::Label, [44, 276, 50, 20], "면 색"),
         c(FILL_KIND, Kind::Combo, [98, 274, 91, 23], ""),
         c(FILL_COLOUR, Kind::OwnerButton, [195, 274, 40, 23], "면 색"),
-        off(1313, Kind::Label, [44, 306, 50, 20], "무늬 색"),
-        off(1189, Kind::Combo, [98, 304, 91, 23], ""),
-        off(1314, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
-        off(1188, Kind::Combo, [98, 334, 91, 23], ""),
+        c(1313, Kind::Label, [44, 306, 50, 20], "무늬 색"),
+        c(PATTERN_COLOUR, Kind::OwnerButton, [98, 304, 91, 23], "무늬 색"),
+        c(1314, Kind::Label, [44, 336, 52, 20], "무늬 모양"),
+        c(PATTERN_KIND, Kind::Combo, [98, 334, 91, 23], ""),
         c(1315, Kind::Section, [32, 368, 400, 16], "간격"),
-        off(1316, Kind::Label, [44, 391, 30, 20], "왼쪽"),
-        Control { enabled: false, ..field(1317, [89, 392, 44, 18], "mm") },
-        off(1318, Kind::Label, [44, 421, 38, 20], "오른쪽"),
-        Control { enabled: false, ..field(1319, [89, 422, 44, 18], "mm") },
-        off(1320, Kind::Label, [195, 391, 30, 20], "위쪽"),
-        Control { enabled: false, ..field(1321, [239, 392, 44, 18], "mm") },
-        off(1322, Kind::Label, [195, 421, 38, 20], "아래쪽"),
-        Control { enabled: false, ..field(1323, [239, 422, 44, 18], "mm") },
+        c(1316, Kind::Label, [44, 391, 30, 20], "왼쪽"),
+        field(GAP_LEFT, [89, 392, 44, 18], "mm"),
+        c(1318, Kind::Label, [44, 421, 38, 20], "오른쪽"),
+        field(GAP_RIGHT, [89, 422, 44, 18], "mm"),
+        c(1320, Kind::Label, [195, 391, 30, 20], "위쪽"),
+        field(GAP_TOP, [239, 392, 44, 18], "mm"),
+        c(1322, Kind::Label, [195, 421, 38, 20], "아래쪽"),
+        field(GAP_BOTTOM, [239, 422, 44, 18], "mm"),
         off(1324, Kind::Label, [345, 406, 26, 20], "모두"),
-        off(1325, Kind::Check, [44, 449, 150, 20], "문단 여백 무시"),
+        c(IGNORE_MARGIN, Kind::Check, [44, 449, 150, 20], "문단 여백 무시"),
         c(UNAVAILABLE, Kind::Label, [44, 200, 380, 23], "이 탭의 설정은 아직 Jueony에서 바꿀 수 없습니다."),
         c(PREVIEW, Kind::OwnerStatic, [34, 422, 397, 116], ""),
         settings_label,
@@ -250,6 +267,9 @@ struct State {
     initial_decoration: Option<Decoration>,
     border_colour: Cell<[u8; 3]>,
     fill_colour: Cell<[u8; 3]>,
+    pattern_colour: Cell<[u8; 3]>,
+    /// 왼쪽, 오른쪽, 위, 아래 as the side buttons left them.
+    sides: Cell<[(u8, u8, [u8; 3]); 4]>,
     result: RefCell<Option<ShapeChoice>>,
 }
 
@@ -268,8 +288,10 @@ pub(crate) fn edit_paragraph_shape(
         alignment: Cell::new(target.shape.alignment), tab: Cell::new(0), target, tabs: RefCell::new(tabs),
         decorated: decoration.is_some(),
         initial_decoration: decoration,
-        border_colour: Cell::new(decoration.and_then(|(border, _)| border).unwrap_or([0, 0, 0])),
-        fill_colour: Cell::new(decoration.and_then(|(_, fill)| fill).unwrap_or([229, 229, 229])),
+        border_colour: Cell::new(decoration.and_then(|frame| frame.sides.iter().find(|side| side.0 != 0).map(|side| side.2)).unwrap_or([0, 0, 0])),
+        fill_colour: Cell::new(decoration.and_then(|frame| frame.fill).unwrap_or([229, 229, 229])),
+        pattern_colour: Cell::new(decoration.filter(|frame| frame.pattern.0 != 0).map_or([0, 0, 0], |frame| frame.pattern.1)),
+        sides: Cell::new(decoration.map_or([NO_SIDE; 4], |frame| frame.sides)),
         result: RefCell::new(None),
     };
     let template = hd::template("문단 모양", &LAYOUT);
@@ -541,26 +563,174 @@ fn read_tabs(window: HWND, state: &State) -> Option<ParagraphTabs> {
     Some(tabs)
 }
 
+/// 테두리 종류 as listed, by line code from 1 (실선) to 11 (삼중선).
+pub(crate) const LINE_KINDS: [&str; 11] = [
+    "실선", "파선", "점선", "일점 쇄선", "이점 쇄선", "긴 파선", "원형 점선", "이중선", "가는선-굵은선", "굵은선-가는선", "삼중선",
+];
+/// 굵기 as listed, by width step from 0.
+pub(crate) const LINE_WIDTHS: [&str; 16] = [
+    "0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm", "0.3 mm", "0.4 mm", "0.5 mm", "0.6 mm", "0.7 mm", "1.0 mm", "1.5 mm",
+    "2.0 mm", "3.0 mm", "4.0 mm", "5.0 mm",
+];
+/// The same widths in tenths of a millimetre, to draw them.
+const LINE_TENTHS: [u16; 16] = [1, 1, 2, 2, 3, 3, 4, 5, 6, 7, 10, 15, 20, 30, 40, 50];
+/// 무늬 모양 as listed, by pattern code from 0.
+pub(crate) const PATTERNS: [&str; 7] = ["없음", "가로줄", "세로줄", "역대각선", "대각선", "십자", "격자"];
+/// The 간격 fields: 왼쪽, 오른쪽, 위쪽, 아래쪽, as the frame stores them.
+const GAPS: [u16; 4] = [GAP_LEFT, GAP_RIGHT, GAP_TOP, GAP_BOTTOM];
+const NO_SIDE: (u8, u8, [u8; 3]) = (0, 0, [0, 0, 0]);
+
 fn initialize_decoration(window: HWND, state: &State, decoration: Option<Decoration>) {
-    let (border, fill) = decoration.unwrap_or((None, None));
-    hd::fill_combo(window, 1187, &["0.12 mm"], 0);
-    hd::fill_combo(window, 1188, &["없음"], 0);
-    hd::fill_combo(window, 1189, &["검정"], 0);
-    hd::fill_combo(window, BORDER_KIND, &["없음", "실선"], usize::from(border.is_some()));
-    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(fill.is_some()));
+    let frame = decoration.unwrap_or(Decoration {
+        sides: [NO_SIDE; 4], fill: None, pattern: (0, [0, 0, 0]), spacing: [0; 4], connect: false, ignore_margin: false,
+    });
+    // The line the side buttons draw starts as the paragraph's first drawn side, or a thin solid black one.
+    let (kind, width, _) = frame.sides.iter().copied().find(|side| side.0 != 0).unwrap_or((1, 1, [0, 0, 0]));
+    hd::fill_combo(window, BORDER_KIND, &LINE_KINDS, usize::from(kind.clamp(1, 11) - 1));
+    hd::fill_combo(window, BORDER_WIDTH, &LINE_WIDTHS, usize::from(width.min(15)));
+    hd::fill_combo(window, FILL_KIND, &["색 없음", "색 채우기"], usize::from(frame.fill.is_some()));
+    hd::fill_combo(window, PATTERN_KIND, &PATTERNS, usize::from(frame.pattern.0.min(6)));
+    for (id, value) in GAPS.iter().zip(frame.spacing) {
+        set_text(window, *id, &format!("{:.1}", f64::from(value) * 25.4 / 7200.0));
+    }
+    let tick = |id: u16, on: bool| if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        unsafe { SendMessageW(control, BM_SETCHECK, Some(WPARAM(usize::from(on))), None) };
+    };
+    tick(BORDER_CONNECT, frame.connect);
+    tick(IGNORE_MARGIN, frame.ignore_margin);
+    tick(BORDER_AT_ONCE, true);
     if !state.decorated {
-        for id in [BORDER_KIND, BORDER_COLOUR, FILL_KIND, FILL_COLOUR] {
+        for id in [
+            BORDER_KIND, BORDER_WIDTH, BORDER_COLOUR, BORDER_CONNECT, BORDER_AT_ONCE, SIDE_TOP, SIDE_BOTTOM, SIDE_LEFT,
+            SIDE_RIGHT, SIDE_ALL, FILL_KIND, FILL_COLOUR, PATTERN_COLOUR, PATTERN_KIND, GAP_LEFT, GAP_RIGHT, GAP_TOP,
+            GAP_BOTTOM, IGNORE_MARGIN,
+        ] {
             enable(window, id, false);
         }
     }
 }
 
-fn read_decoration(window: HWND, state: &State) -> Option<Decoration> {
-    if !state.decorated {
-        return None;
+/// The line the side buttons put on: 종류, 굵기 and 색 as chosen.
+fn pen(window: HWND, state: &State) -> (u8, u8, [u8; 3]) {
+    let kind = hd::combo_selection(window, BORDER_KIND).map_or(1, |index| index as u8 + 1);
+    let width = hd::combo_selection(window, BORDER_WIDTH).map_or(1, |index| index as u8);
+    (kind, width, state.border_colour.get())
+}
+
+/// A side button: puts the chosen line on those sides, or takes it off when they all have it.
+fn toggle_sides(window: HWND, state: &State, which: &[usize]) {
+    let pen = pen(window, state);
+    let mut sides = state.sides.get();
+    let off = which.iter().all(|side| sides[*side] == pen);
+    for side in which {
+        sides[*side] = if off { NO_SIDE } else { pen };
     }
-    let on = |id: u16| hd::combo_selection(window, id) == Some(1);
-    Some((on(BORDER_KIND).then(|| state.border_colour.get()), on(FILL_KIND).then(|| state.fill_colour.get())))
+    state.sides.set(sides);
+    repaint_frame(window);
+}
+
+/// With 선 모양 바로 적용 ticked, a new 종류, 굵기 or 색 goes onto every side drawn already.
+fn pen_changed(window: HWND, state: &State) {
+    if checked(window, BORDER_AT_ONCE) {
+        let pen = pen(window, state);
+        state.sides.set(state.sides.get().map(|side| if side.0 == 0 { side } else { pen }));
+    }
+    repaint_frame(window);
+}
+
+fn repaint_frame(window: HWND) {
+    for id in [SIDES, PREVIEW, BORDER_COLOUR, FILL_COLOUR, PATTERN_COLOUR] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true) };
+        }
+    }
+}
+
+fn read_decoration(window: HWND, state: &State) -> Result<Option<Decoration>, &'static str> {
+    if !state.decorated {
+        return Ok(None);
+    }
+    let mut spacing = [0_u16; 4];
+    for (value, id) in spacing.iter_mut().zip(GAPS) {
+        let mm = get_number(window, id).filter(|mm| (0.0..=20.0).contains(mm)).ok_or("테두리 간격에 0~20 mm 사이의 수를 입력하세요.")?;
+        *value = (mm * 7200.0 / 25.4).round() as u16;
+    }
+    let pattern = hd::combo_selection(window, PATTERN_KIND).map_or(0, |index| index.min(6) as u8);
+    Ok(Some(Decoration {
+        sides: state.sides.get(),
+        fill: (hd::combo_selection(window, FILL_KIND) == Some(1)).then(|| state.fill_colour.get()),
+        pattern: (pattern, if pattern == 0 { [0, 0, 0] } else { state.pattern_colour.get() }),
+        spacing,
+        connect: checked(window, BORDER_CONNECT),
+        ignore_margin: checked(window, IGNORE_MARGIN),
+    }))
+}
+
+/// One border side from `from` to `to` (a level or upright line) in its kind, `px` thick.
+pub(crate) fn draw_side(hdc: windows::Win32::Graphics::Gdi::HDC, from: (i32, i32), to: (i32, i32), (kind, width, [r, g, b]): (u8, u8, [u8; 3]), scale: f32) {
+    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+    if kind == 0 {
+        return;
+    }
+    let px = ((f32::from(LINE_TENTHS[usize::from(width.min(15))]) * 0.38 * scale).round() as i32).max(1);
+    let level = from.1 == to.1;
+    let length = if level { to.0 - from.0 } else { to.1 - from.1 };
+    // Strokes across the line: double and triple lines draw two or three thin ones.
+    let strokes: &[(i32, i32)] = match kind {
+        8 => &[(-2, 1), (2, 1)],
+        9 => &[(-2, 1), (2, 2)],
+        10 => &[(-2, 2), (2, 1)],
+        11 => &[(-3, 1), (0, 1), (3, 1)],
+        _ => &[(0, 0)],
+    };
+    let pattern: &[i32] = match kind {
+        2 => &[6, 3],
+        3 | 7 => &[1, 2],
+        4 => &[6, 2, 1, 2],
+        5 => &[6, 2, 1, 2, 1, 2],
+        6 => &[12, 4],
+        _ => &[],
+    };
+    let brush = unsafe { CreateSolidBrush(COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16))) };
+    for (offset, own) in strokes {
+        let thick = if *own == 0 { px } else { *own };
+        let (mut at, mut piece) = (0, 0);
+        while at < length {
+            let step = pattern.get(piece % pattern.len().max(1)).map_or(length, |step| step * px.max(1));
+            if piece % 2 == 0 {
+                let end = (at + step).min(length);
+                let rect = if level {
+                    RECT { left: from.0 + at, top: from.1 + offset - thick / 2, right: from.0 + end, bottom: from.1 + offset - thick / 2 + thick }
+                } else {
+                    RECT { left: from.0 + offset - thick / 2, top: from.1 + at, right: from.0 + offset - thick / 2 + thick, bottom: from.1 + end }
+                };
+                unsafe { FillRect(hdc, &rect, brush) };
+            }
+            at += step.max(1);
+            piece += 1;
+        }
+    }
+    let _ = unsafe { DeleteObject(HGDIOBJ(brush.0)) };
+}
+
+/// The box beside the side buttons: corner marks and the sides as chosen.
+fn draw_sides(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, FrameRect};
+    let area = item.rcItem;
+    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
+    unsafe {
+        FillRect(item.hDC, &area, HBRUSH(GetStockObject(WHITE_BRUSH).0));
+        let edge = CreateSolidBrush(COLORREF(0x00D0_D0D0));
+        FrameRect(item.hDC, &area, edge);
+        let _ = DeleteObject(HGDIOBJ(edge.0));
+    }
+    let inset = (16.0 * scale) as i32;
+    let (left, top, right, bottom) = (area.left + inset, area.top + inset, area.right - inset, area.bottom - inset);
+    let [west, east, north, south] = state.sides.get();
+    draw_side(item.hDC, (left, top), (right, top), north, scale);
+    draw_side(item.hDC, (left, bottom), (right, bottom), south, scale);
+    draw_side(item.hDC, (left, top), (left, bottom), west, scale);
+    draw_side(item.hDC, (right, top), (right, bottom), east, scale);
 }
 
 /// A colour button: the chosen colour inside a grey edge.
@@ -588,11 +758,24 @@ fn choose_colour(window: HWND, state: &State, id: u16) {
     }
     let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
     let Some(colour) = crate::color_palette::pick_colour(window, anchor) else { return };
-    let (cell, kind) = if id == BORDER_COLOUR { (&state.border_colour, BORDER_KIND) } else { (&state.fill_colour, FILL_KIND) };
-    cell.set(colour);
-    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(kind)) } {
-        // CB_SETCURSEL
-        unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(1)), None) };
+    match id {
+        BORDER_COLOUR => {
+            state.border_colour.set(colour);
+            pen_changed(window, state);
+        }
+        PATTERN_COLOUR => {
+            state.pattern_colour.set(colour);
+            repaint_frame(window);
+        }
+        _ => {
+            state.fill_colour.set(colour);
+            // A colour chosen for 면 색 turns 색 채우기 on.
+            if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(FILL_KIND)) } {
+                // CB_SETCURSEL
+                unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(1)), None) };
+            }
+            repaint_frame(window);
+        }
     }
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(button), None, true) };
 }
@@ -756,8 +939,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             draw_preview(window, item, state);
             return 1;
         }
-        if matches!(item.CtlID as u16, BORDER_COLOUR | FILL_COLOUR) {
-            let cell = if item.CtlID as u16 == BORDER_COLOUR { &state.border_colour } else { &state.fill_colour };
+        if item.CtlID as u16 == SIDES {
+            draw_sides(window, item, state);
+            return 1;
+        }
+        if matches!(item.CtlID as u16, BORDER_COLOUR | FILL_COLOUR | PATTERN_COLOUR) {
+            let cell = match item.CtlID as u16 {
+                BORDER_COLOUR => &state.border_colour,
+                PATTERN_COLOUR => &state.pattern_colour,
+                _ => &state.fill_colour,
+            };
             draw_colour(item, cell.get());
             return 1;
         }
@@ -785,9 +976,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         CANCEL => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
-        APPLY => match read(window, state).and_then(|shape| store_outline_choice(window).map(|()| shape)) {
-            Ok(shape) => {
-                *state.result.borrow_mut() = Some((shape, read_tabs(window, state), read_decoration(window, state)));
+        APPLY => match read(window, state).and_then(|shape| read_decoration(window, state).map(|frame| (shape, frame)))
+            .and_then(|chosen| store_outline_choice(window).map(|()| chosen))
+        {
+            Ok((shape, frame)) => {
+                *state.result.borrow_mut() = Some((shape, read_tabs(window, state), frame));
                 let _ = unsafe { EndDialog(window, APPLY as isize) };
             }
             Err(message) => {
@@ -802,7 +995,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("문단 모양"), MB_ICONWARNING) };
             }
         }
-        BORDER_COLOUR | FILL_COLOUR => choose_colour(window, state, id),
+        BORDER_COLOUR | FILL_COLOUR | PATTERN_COLOUR => choose_colour(window, state, id),
+        SIDE_TOP => toggle_sides(window, state, &[2]),
+        SIDE_BOTTOM => toggle_sides(window, state, &[3]),
+        SIDE_LEFT => toggle_sides(window, state, &[0]),
+        SIDE_RIGHT => toggle_sides(window, state, &[1]),
+        SIDE_ALL => toggle_sides(window, state, &[0, 1, 2, 3]),
+        // CBN_SELCHANGE on 종류 or 굵기; 면 색 and 무늬 only redraw.
+        BORDER_KIND | BORDER_WIDTH if (word.0 >> 16) as u16 == 1 => pen_changed(window, state),
+        FILL_KIND | PATTERN_KIND if (word.0 >> 16) as u16 == 1 => repaint_frame(window),
         TAB_DELETE => remove_tabs(window, state, false),
         TAB_CLEAR => remove_tabs(window, state, true),
         id if (ALIGN_FIRST..ALIGN_FIRST + 6).contains(&id) => {

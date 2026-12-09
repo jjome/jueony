@@ -1,0 +1,41 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -8191,7 +8191,11 @@
+                 let next_touches = gi + 1 < groups_len && (groups[gi + 1].2 - y_end) < 4.0;
+                 let idx = (bf_id as usize).saturating_sub(1);
+                 let border_style = styles.border_styles.get(idx);
+-                let fill_color = border_style.and_then(|bs| bs.fill_color);
++                // 무늬: 패턴 배경색을 면 색으로 깔고 무늬를 함께 넘긴다.
++                let pattern = border_style.and_then(|bs| bs.pattern);
++                let fill_color = border_style.and_then(|bs| bs.fill_color).or_else(|| {
++                    pattern.filter(|p| p.background_color >> 24 == 0).map(|p| p.background_color)
++                });
+                 let borders = border_style.map(|bs| bs.borders);
+                 let stroke_width = borders
+                     .map(|borders| {
+@@ -8245,6 +8249,7 @@
+                                 stroke_width: super::layout::border_rendering::border_width_to_px(
+                                     stroke_border.width,
+                                 ),
++                                pattern,
+                                 ..Default::default()
+                             },
+                             None,
+@@ -8254,7 +8259,7 @@
+                     col_node.children.insert(0, rect_node);
+                 } else {
+                     // wrap 케이스: fill 만 Rectangle 로, stroke 는 면별 LineNode 로 분해.
+-                    if fill_color.is_some() {
++                    if fill_color.is_some() || pattern.is_some() {
+                         let rect_id = tree.next_id();
+                         let rect_node = RenderNode::new(
+                             rect_id,
+@@ -8264,6 +8269,7 @@
+                                     fill_color,
+                                     stroke_color: None,
+                                     stroke_width: 0.0,
++                                    pattern,
+                                     ..Default::default()
+                                 },
+                                 None,

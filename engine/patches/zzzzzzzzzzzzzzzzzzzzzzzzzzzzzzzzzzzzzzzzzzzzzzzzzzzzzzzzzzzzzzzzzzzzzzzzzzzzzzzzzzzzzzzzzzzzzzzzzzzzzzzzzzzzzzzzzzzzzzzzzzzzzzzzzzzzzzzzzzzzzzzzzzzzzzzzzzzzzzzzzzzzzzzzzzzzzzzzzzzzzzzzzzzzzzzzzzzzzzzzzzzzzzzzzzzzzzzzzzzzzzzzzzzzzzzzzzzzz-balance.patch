@@ -1,0 +1,180 @@
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -487,6 +487,11 @@
+         st.discard_terminal_blank_only_page(paragraphs);
+ 
+         // 페이지 번호 + 머리말/꼬리말 할당
++        // 배분 단: the columns of the section's last page end level.
++        if column_def.column_type == crate::model::page::ColumnType::Distribute {
++            st.balance_distributed_last_page(paragraphs, composed, styles, column_def.column_count, self.dpi);
++        }
++
+         st.finalize_pages(&hf_entries, &page_number_pos, paragraphs);
+ 
+         if let Some(started) = issue2424_ts_started {
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -6,6 +6,19 @@
+ };
+ 
+ impl TypesetState {
++    /// 배분 단: spreads the last page's text so its columns end level.
++    pub(in crate::renderer::typeset) fn balance_distributed_last_page(
++        &mut self,
++        paragraphs: &[Paragraph],
++        composed: &[crate::renderer::composer::ComposedParagraph],
++        styles: &crate::renderer::style_resolver::ResolvedStyleSet,
++        col_count: u16,
++        dpi: f64,
++    ) {
++        let body = self.base_available_height();
++        super::finalize::balance_distributed_last_page(&mut self.data.pages, paragraphs, composed, styles, col_count, body, dpi);
++    }
++
+     pub(in crate::renderer::typeset) fn discard_terminal_blank_only_page(
+         &mut self,
+         paragraphs: &[Paragraph],
+diff --git a/src/renderer/typeset/state/finalize.rs b/src/renderer/typeset/state/finalize.rs
+--- a/src/renderer/typeset/state/finalize.rs
++++ b/src/renderer/typeset/state/finalize.rs
+@@ -4,6 +4,138 @@
+     stored_vpos_top_collision, ColumnBreakType, Control, HeaderFooterApply, HeaderFooterRef,
+     PageContent, PageItem, Paragraph,
+ };
++/// 배분 단: 한컴은 구역이 끝나는 쪽의 단 높이를 맞춘다. 마지막 쪽의 줄을 단마다
++/// 거의 같은 높이가 되도록 다시 나눈다(앞 단이 한 줄 더 가질 수 있다).
++///
++/// 개체·각주·단 나누기 없이 글만 있는, 구역 자신의 단 하나로 된 쪽만 맞춘다.
++pub(in crate::renderer::typeset) fn balance_distributed_last_page(
++    pages: &mut [PageContent],
++    paragraphs: &[Paragraph],
++    composed: &[crate::renderer::composer::ComposedParagraph],
++    styles: &crate::renderer::style_resolver::ResolvedStyleSet,
++    col_count: u16,
++    body_height: f64,
++    dpi: f64,
++) {
++    let count = usize::from(col_count);
++    let Some(page) = pages.last_mut() else { return };
++    if count < 2 || page.column_contents.is_empty() || page.column_contents.len() > count {
++        return;
++    }
++    let plain = page.column_contents.iter().enumerate().all(|(index, column)| {
++        usize::from(column.column_index) == index
++            && column.zone_layout.is_none()
++            && column.zone_y_offset == 0.0
++            && column.start_height == 0.0
++            && !column.endnote_flow
++            && column.paragraph_float_placements.is_empty()
++            && column.inline_flow_plans.is_empty()
++            && column.inline_placements.is_empty()
++            && column.wrap_around_paras.is_empty()
++            && column.wrap_anchors.is_empty()
++            && column.overlay_continuations.is_empty()
++            && column.overlay_cuts.is_empty()
++    });
++    if !plain {
++        return;
++    }
++    // 쪽의 줄을 읽는 차례로: (문단, 줄, 높이 px).
++    let mut lines: Vec<(usize, usize, f64)> = Vec::new();
++    for column in &page.column_contents {
++        for item in &column.items {
++            let (para_index, range) = match *item {
++                PageItem::FullParagraph { para_index } => {
++                    (para_index, 0..composed.get(para_index).map_or(0, |para| para.lines.len()))
++                }
++                PageItem::PartialParagraph { para_index, start_line, end_line } => (para_index, start_line..end_line),
++                _ => return,
++            };
++            let (Some(para), Some(lines_of)) = (paragraphs.get(para_index), composed.get(para_index)) else { return };
++            let objects = para.controls.iter().any(|control| {
++                !matches!(
++                    control,
++                    Control::SectionDef(_)
++                        | Control::ColumnDef(_)
++                        | Control::PageNumberPos(_)
++                        | Control::NewNumber(_)
++                        | Control::PageHide(_)
++                        | Control::Header(_)
++                        | Control::Footer(_)
++                        | Control::Bookmark(_)
++                )
++            });
++            let broken = matches!(para.column_type, ColumnBreakType::Column | ColumnBreakType::MultiColumn);
++            if objects || broken || range.is_empty() || range.end > lines_of.lines.len() {
++                return;
++            }
++            let style = styles.para_styles.get(para.para_shape_id as usize);
++            let last = lines_of.lines.len() - 1;
++            for line in range {
++                let seg = &lines_of.lines[line];
++                let mut height = crate::renderer::hwpunit_to_px(seg.line_height + seg.line_spacing, dpi);
++                if line == 0 {
++                    height += style.map_or(0.0, |style| style.spacing_before);
++                }
++                if line == last {
++                    height += style.map_or(0.0, |style| style.spacing_after);
++                }
++                lines.push((para_index, line, height));
++            }
++        }
++    }
++    if lines.len() < 2 {
++        return;
++    }
++    let target = lines.iter().map(|line| line.2).sum::<f64>() / count as f64;
++    let mut assigned: Vec<Vec<(usize, usize)>> = vec![Vec::new(); count];
++    let mut heights = vec![0.0_f64; count];
++    let mut column = 0;
++    for &(para_index, line, height) in &lines {
++        // 이 줄의 가운데가 단 몫을 넘으면 다음 단으로 간다.
++        if column + 1 < count && heights[column] > 0.0 && heights[column] + height / 2.0 > target {
++            column += 1;
++        }
++        assigned[column].push((para_index, line));
++        heights[column] += height;
++    }
++    if heights.iter().any(|height| *height > body_height + 0.5) {
++        return;
++    }
++    let group = |lines: &[(usize, usize)]| -> Vec<PageItem> {
++        let mut items = Vec::new();
++        let mut at = 0;
++        while at < lines.len() {
++            let (para_index, start) = lines[at];
++            let mut end = start + 1;
++            at += 1;
++            while at < lines.len() && lines[at] == (para_index, end) {
++                end += 1;
++                at += 1;
++            }
++            let whole = start == 0 && end == composed[para_index].lines.len();
++            items.push(if whole {
++                PageItem::FullParagraph { para_index }
++            } else {
++                PageItem::PartialParagraph { para_index, start_line: start, end_line: end }
++            });
++        }
++        items
++    };
++    let template = page.column_contents[0].clone();
++    let mut rebuilt = Vec::new();
++    for (index, lines) in assigned.iter().enumerate() {
++        if lines.is_empty() {
++            continue;
++        }
++        let mut column = template.clone();
++        column.column_index = index as u16;
++        column.items = group(lines);
++        column.used_height = heights[index];
++        rebuilt.push(column);
++    }
++    page.column_contents = rebuilt;
++}
++
+ /// 끝 페이지가 가시 내용이나 명시적인 쪽/구역 나누기 없이 빈 문단만 가진 경우
+ /// 제거한다.
+ ///

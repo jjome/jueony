@@ -474,6 +474,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 문단 모양's 테두리/배경: each side's line, 면 색, 무늬, 간격 and the two flags.
+    fn paragraph_frame(&self, _: &Self::Document, _: Paragraph) -> Result<crate::ParagraphFrame, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_frame(&self, _: &mut Self::Document, _: Paragraph, _: crate::ParagraphFrame) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_solid_background(&self, _: &Self::Document, _: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1576,6 +1585,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    fn section_column_kind(&self, _document: &Self::Document, _section: usize) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    fn set_section_column_kind(&self, _document: &mut Self::Document, _section: usize, _kind: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    fn section_column_widths(&self, _document: &Self::Document, _section: usize) -> Result<Vec<(u32, u32)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Gives two or more columns widths of their own (단 너비 동일하게 off).
+    fn set_section_column_widths(&self, _document: &mut Self::Document, _section: usize, _columns: &[(u32, u32)]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
     fn section_master_line_style(&self, _: &Self::Document, _: usize) -> Result<MasterLineStyle, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1805,6 +1834,15 @@ pub(crate) trait DocumentEngine {
     fn set_body_character_decoration(
         &self, _: &mut Self::Document, _: TextRange, _: Option<[u8; 3]>, _: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 글자 모양's 테두리/배경 of body text: each side's line, 면 색 and 무늬.
+    fn body_character_frame_at(&self, _: &Self::Document, _: TextPosition) -> Result<crate::CharacterFrame, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_character_frame(&self, _: &mut Self::Document, _: TextRange, _: crate::CharacterFrame) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 }

@@ -634,6 +634,18 @@ impl Jueony {
         self.host.set_paragraph_solid_border(version, paragraph, color)
     }
 
+    /// 문단 모양's 테두리/배경 of one body paragraph.
+    pub fn paragraph_frame(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<crate::ParagraphFrame, DocumentError> {
+        self.host.paragraph_frame(version, paragraph)
+    }
+
+    /// Gives one body paragraph this 테두리/배경, as one undoable edit.
+    pub fn set_paragraph_frame(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, frame: crate::ParagraphFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_frame(version, paragraph, frame)
+    }
+
     pub fn paragraph_solid_background(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         self.host.paragraph_solid_background(version, paragraph)
     }
@@ -3196,6 +3208,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_body_character_decoration(version, range, border, fill)
     }
 
+    /// 글자 모양's 테두리/배경 of body text: each side's line, 면 색 and 무늬.
+    pub fn body_character_frame_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::CharacterFrame, DocumentError> {
+        self.host.body_character_frame_at(version, at)
+    }
+
+    /// Gives body text this 테두리/배경, as one undoable edit.
+    pub fn set_body_character_frame(
+        &mut self, version: DocumentVersion, range: TextRange, frame: crate::CharacterFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_character_frame(version, range, frame)
+    }
+
     /// Write the selected style as a declaration in a new, blank HWPX document.
     /// The selected paragraph style must use resources equivalent to those in a blank document.
     pub fn export_paragraph_style_copy(
@@ -3448,6 +3472,30 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, section: usize, direction: u8,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_column_direction(version, section, direction)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub fn section_column_kind(&self, version: DocumentVersion, section: usize) -> Result<u8, DocumentError> {
+        self.host.section_column_kind(version, section)
+    }
+
+    /// Turns one section's columns into 일반 단 (0), 배분 단 (1) or 평행 단 (2), as one undoable edit.
+    pub fn set_section_column_kind(
+        &mut self, version: DocumentVersion, section: usize, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_column_kind(version, section, kind)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    pub fn section_column_widths(&self, version: DocumentVersion, section: usize) -> Result<Vec<(u32, u32)>, DocumentError> {
+        self.host.section_column_widths(version, section)
+    }
+
+    /// Gives one section's two or more columns widths of their own, as one undoable edit.
+    pub fn set_section_column_widths(
+        &mut self, version: DocumentVersion, section: usize, columns: &[(u32, u32)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_column_widths(version, section, columns)
     }
 
     /// Reads one section's equal-width column count and gap in HWPUNIT.

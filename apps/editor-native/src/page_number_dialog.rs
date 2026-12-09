@@ -72,27 +72,31 @@ static CONTROLS: [Control; 24] = [
     c(BOTTOM_RIGHT, Kind::Radio, [144, 224, 16, 20], ""),
     c(1608, Kind::Radio, [180, 224, 80, 20], "안쪽 아래"),
     c(1609, Kind::Radio, [302, 224, 90, 20], "바깥쪽 아래"),
-    off(NONE, Kind::Radio, [42, 247, 110, 20], "쪽 번호 없음"),
+    c(NONE, Kind::Radio, [42, 247, 110, 20], "쪽 번호 없음"),
     c(PAGE, Kind::OwnerStatic, [42, 70, 118, 148], ""),
     c(0, Kind::Section, [32, 279, 400, 16], "번호 모양"),
     c(0, Kind::Label, [44, 300, 52, 20], "번호 모양"),
     c(SHAPE, Kind::Combo, [98, 299, 87, 23], ""),
     c(DASHES, Kind::Check, [194, 300, 80, 20], "줄표 넣기"),
     c(0, Kind::Label, [44, 331, 52, 20], "시작 번호"),
-    Control { enabled: false, ..field(START, [102, 334, 60, 18], "") },
-    off(START + SPIN, Kind::Spin, [166, 330, 15, 25], ""),
+    field(START, [102, 334, 60, 18], ""),
+    c(START + SPIN, Kind::Spin, [166, 330, 15, 25], ""),
     c(0, Kind::Status, [30, 372, 404, 36], "쪽 번호를 구역의 쪽마다 넣습니다. 위나 아래의 왼쪽, 가운데, 오른쪽, 안쪽, 바깥쪽을 고르세요."),
-    c(0, Kind::Status, [30, 412, 404, 36], "시작 번호와 쪽 번호 없음은 이 편집기에서 아직 바꿀 수 없습니다."),
+    c(0, Kind::Status, [30, 412, 404, 36], "시작 번호를 1이 아닌 값으로 두면 커서 자리부터 그 번호로 새로 시작합니다."),
 ];
 
 thread_local! {
     /// 번호 모양 and 줄표 넣기 the dialog starts with, and as 넣기 left them.
     static STYLE_OFFER: Cell<(u8, bool)> = const { Cell::new((0, true)) };
     static STYLE_CHOICE: Cell<Option<(u8, bool)>> = const { Cell::new(None) };
+    static EXTRA_CHOICE: Cell<(bool, u16)> = const { Cell::new((false, 1)) };
 }
 
 /// The number shapes 번호 모양 lists, in the stored order.
-const SHAPES: [&str; 6] = ["1,2,3", "①,②,③", "I,II,III", "i,ii,iii", "A,B,C", "a,b,c"];
+const SHAPES: [&str; 8] = ["1,2,3", "①,②,③", "I,II,III", "i,ii,iii", "A,B,C", "a,b,c", "가,나,다", "一,二,三"];
+
+/// The first page's number in each of `SHAPES`, for the preview.
+const FIRST: [&str; 8] = ["1", "①", "I", "i", "A", "a", "가", "一"];
 
 /// Lets the next dialog start with the document's 번호 모양 and 줄표 넣기.
 pub(crate) fn offer_style(current: Option<(u8, bool)>) {
@@ -103,6 +107,11 @@ pub(crate) fn offer_style(current: Option<(u8, bool)>) {
 /// 번호 모양 and 줄표 넣기 as the last dialog's 넣기 left them.
 pub(crate) fn take_style() -> Option<(u8, bool)> {
     STYLE_CHOICE.take()
+}
+
+/// Whether the last dialog's 넣기 chose 쪽 번호 없음, and its 시작 번호.
+pub(crate) fn take_extra() -> (bool, u16) {
+    EXTRA_CHOICE.replace((false, 1))
 }
 
 /// Shows 쪽 번호 매기기 and returns the chosen position on 넣기.
@@ -154,8 +163,13 @@ fn draw_page(window: HWND, item: &DRAWITEMSTRUCT, location: PageNumberLocation) 
             PageNumberLocation::TopRight | PageNumberLocation::BottomRight | PageNumberLocation::OutsideTop | PageNumberLocation::OutsideBottom => DT_RIGHT,
             _ => DT_CENTER,
         };
-        let mut text: Vec<u16> = "-1-".encode_utf16().collect();
-        DrawTextW(hdc, &mut text, &mut area, align | DT_SINGLELINE | DT_VCENTER);
+        // The preview shows the chosen 번호 모양 and 줄표, and nothing for 쪽 번호 없음.
+        let first = FIRST[hd::combo_selection(window, SHAPE).unwrap_or(0).min(7)];
+        let shown = if checked(window, DASHES) { format!("- {first} -") } else { first.to_owned() };
+        let mut text: Vec<u16> = shown.encode_utf16().collect();
+        if !checked(window, NONE) {
+            DrawTextW(hdc, &mut text, &mut area, align | DT_SINGLELINE | DT_VCENTER);
+        }
         SelectObject(hdc, old);
         let _ = DeleteObject(HGDIOBJ(handle.0));
     }
@@ -175,7 +189,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { CheckRadioButton(window, i32::from(TOP_LEFT), i32::from(NONE), i32::from(id)) };
         }
         let (shape, dashes) = STYLE_OFFER.get();
-        hd::fill_combo(window, SHAPE, &SHAPES, usize::from(shape.min(5)));
+        hd::fill_combo(window, SHAPE, &SHAPES, usize::from(shape.min(7)));
         if dashes {
             let _ = unsafe { CheckDlgButton(window, i32::from(DASHES), BST_CHECKED) };
         }
@@ -197,6 +211,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == WM_COMMAND && matches!(word.0 as u16, SHAPE | DASHES | NONE) {
+        if let Ok(page) = unsafe { GetDlgItem(Some(window), i32::from(PAGE)) } {
+            let _ = unsafe { InvalidateRect(Some(page), None, true) };
+        }
+    }
     if message != WM_COMMAND || word.0 >> 16 != 0 {
         return 0;
     }
@@ -206,7 +225,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         INSERT => {
             accepted.set(true);
-            STYLE_CHOICE.set(Some((hd::combo_selection(window, SHAPE).unwrap_or(0).min(5) as u8, checked(window, DASHES))));
+            let start = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemInt(window, i32::from(START), None, false) };
+            EXTRA_CHOICE.set((checked(window, NONE), u16::try_from(start).unwrap_or(1).max(1)));
+            STYLE_CHOICE.set(Some((hd::combo_selection(window, SHAPE).unwrap_or(0).min(7) as u8, checked(window, DASHES))));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         id if POSITIONS.iter().any(|(radio, _)| *radio == id) => {

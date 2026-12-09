@@ -552,6 +552,21 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn paragraph_frame(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<crate::ParagraphFrame, DocumentError> {
+        self.engine.paragraph_frame(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_frame(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, frame: crate::ParagraphFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_frame(doc, paragraph, frame).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_solid_background(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -3063,6 +3078,42 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn section_column_kind(&self, document: &EngineDocument<E>, section: usize) -> Result<u8, DocumentError> {
+        self.engine.section_column_kind(&document.document, section)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn set_section_column_kind(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_column_kind(document, section, kind)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    pub(crate) fn section_column_widths(&self, document: &EngineDocument<E>, section: usize) -> Result<Vec<(u32, u32)>, DocumentError> {
+        self.engine.section_column_widths(&document.document, section)
+    }
+
+    /// Gives two or more columns widths of their own (단 너비 동일하게 off).
+    pub(crate) fn set_section_column_widths(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, columns: &[(u32, u32)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_column_widths(document, section, columns)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_master_line(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Option<String>, DocumentError> {
@@ -3713,6 +3764,25 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_body_character_decoration(document, range, border, fill)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn body_character_frame_at(&self, document: &EngineDocument<E>, at: TextPosition) -> Result<crate::CharacterFrame, DocumentError> {
+        self.engine.body_character_frame_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_character_frame(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, frame: crate::CharacterFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_character_frame(document, range, frame)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }

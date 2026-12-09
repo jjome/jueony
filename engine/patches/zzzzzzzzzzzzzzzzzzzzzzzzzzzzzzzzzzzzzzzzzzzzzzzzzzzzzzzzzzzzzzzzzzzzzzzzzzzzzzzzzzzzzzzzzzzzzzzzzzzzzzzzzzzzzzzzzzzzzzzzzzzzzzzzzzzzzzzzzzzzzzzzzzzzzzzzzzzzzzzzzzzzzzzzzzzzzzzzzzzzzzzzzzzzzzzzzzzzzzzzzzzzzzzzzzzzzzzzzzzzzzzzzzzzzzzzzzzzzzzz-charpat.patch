@@ -1,0 +1,28 @@
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -8051,16 +8051,22 @@
+                 if run_border_fill_id > 0 {
+                     let bf_idx = (run_border_fill_id as usize).saturating_sub(1);
+                     if let Some(bs) = styles.border_styles.get(bf_idx) {
+-                        if let Some(fill_color) = bs.fill_color {
++                        // 무늬: 패턴 배경색을 면 색으로 깔고 무늬를 함께 넘긴다.
++                        let pattern = bs.pattern;
++                        let fill = bs.fill_color.or_else(|| {
++                            pattern.filter(|p| p.background_color >> 24 == 0).map(|p| p.background_color)
++                        });
++                        if fill.is_some() || pattern.is_some() {
+                             let rect_id = tree.next_id();
+                             let rect_node = RenderNode::new(
+                                 rect_id,
+                                 RenderNodeType::Rectangle(RectangleNode::new(
+                                     0.0,
+                                     ShapeStyle {
+-                                        fill_color: Some(fill_color),
++                                        fill_color: fill,
+                                         stroke_color: None,
+                                         stroke_width: 0.0,
++                                        pattern,
+                                         ..Default::default()
+                                     },
+                                     None,

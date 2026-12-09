@@ -557,6 +557,17 @@ impl Host {
         self.editing.set_paragraph_solid_border(document, version, paragraph, color)
     }
 
+    pub(crate) fn paragraph_frame(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<crate::ParagraphFrame, DocumentError> {
+        self.editing.paragraph_frame(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_frame(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, frame: crate::ParagraphFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_frame(document, version, paragraph, frame)
+    }
+
     pub(crate) fn paragraph_solid_background(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         self.editing.paragraph_solid_background(self.current_document(version)?, paragraph)
     }
@@ -2914,6 +2925,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_body_character_decoration(doc, version, range, border, fill)
     }
 
+    pub(crate) fn body_character_frame_at(&self, version: DocumentVersion, at: TextPosition) -> Result<crate::CharacterFrame, DocumentError> {
+        self.editing.body_character_frame_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_character_frame(
+        &mut self, version: DocumentVersion, range: TextRange, frame: crate::CharacterFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_character_frame(doc, version, range, frame)
+    }
+
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)
@@ -3148,6 +3170,32 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_column_direction(document, version, section, direction)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn section_column_kind(&self, version: DocumentVersion, section: usize) -> Result<u8, DocumentError> {
+        self.editing.section_column_kind(self.current_document(version)?, section)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    pub(crate) fn set_section_column_kind(
+        &mut self, version: DocumentVersion, section: usize, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_column_kind(document, version, section, kind)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    pub(crate) fn section_column_widths(&self, version: DocumentVersion, section: usize) -> Result<Vec<(u32, u32)>, DocumentError> {
+        self.editing.section_column_widths(self.current_document(version)?, section)
+    }
+
+    /// Gives two or more columns widths of their own (단 너비 동일하게 off).
+    pub(crate) fn set_section_column_widths(
+        &mut self, version: DocumentVersion, section: usize, columns: &[(u32, u32)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_column_widths(document, version, section, columns)
     }
 
     pub(crate) fn set_section_columns(

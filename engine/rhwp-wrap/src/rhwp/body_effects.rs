@@ -66,6 +66,24 @@ fn read_decoration(fills: &[BorderFill], shape: &CharShape) -> (Option<[u8; 3]>,
     (stroke, fill)
 }
 
+/// The 테두리/배경 글자 모양 shows for a shape: lines it cannot list read as none.
+fn read_frame(fills: &[BorderFill], shape: &CharShape) -> crate::CharacterFrame {
+    let none = crate::CharacterFrame { sides: [(0, 0, [0, 0, 0]); 4], fill: None, pattern: (0, [0, 0, 0]) };
+    let Some(border) = shape.border_fill_id.checked_sub(1).and_then(|index| fills.get(usize::from(index))) else {
+        return none;
+    };
+    let solid = border.fill.solid.filter(|_| border.fill.fill_type == FillType::Solid);
+    crate::CharacterFrame {
+        sides: border.borders.map(|line| match super::paragraph_alignment::frame_line_code(line.line_type) {
+            Some(kind) if kind != 0 => (kind, line.width.min(15), rgb(line.color)),
+            _ => (0, 0, [0, 0, 0]),
+        }),
+        fill: solid.filter(|solid| solid.background_color <= 0x00ff_ffff).map(|solid| rgb(solid.background_color)),
+        pattern: solid.filter(|solid| (1..=6).contains(&solid.pattern_type))
+            .map_or((0, [0, 0, 0]), |solid| (solid.pattern_type as u8, rgb(solid.pattern_color))),
+    }
+}
+
 /// Whether the engine would reuse `existing` for `wanted`, by its own comparison.
 fn same_border_fill(existing: &BorderFill, wanted: &BorderFill) -> bool {
     existing.attr == wanted.attr && existing.center_line == wanted.center_line
@@ -183,6 +201,71 @@ impl EngineDocument {
         let wanted = (border, fill);
         self.apply_character_mods(range, mods, request.to_string(), existing.is_none().then_some(desired),
             &|fills, shape| read_decoration(fills, shape) == wanted)
+    }
+
+    pub(crate) fn body_character_frame_at(&self, position: TextPosition) -> Result<crate::CharacterFrame, CharacterFormatQueryError> {
+        let fills = &self.core.document().doc_info.border_fills;
+        self.body_character_shape_at(position).map(|shape| read_frame(fills, shape))
+    }
+
+    pub(crate) fn set_body_character_frame(
+        &mut self, range: TextRange, frame: crate::CharacterFrame,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if !frame.sides.iter().all(|(kind, width, _)| *kind <= 11 && *width <= 15) || frame.pattern.0 > 6 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let mut borders = [BorderLine { line_type: BorderLineType::None, width: 0, color: 0 }; 4];
+        let mut request = serde_json::json!({});
+        for (index, (side, (kind, width, ink))) in ["borderLeft", "borderRight", "borderTop", "borderBottom"].iter().zip(frame.sides).enumerate() {
+            let line_type = super::paragraph_alignment::frame_line_kind(kind).ok_or(EditDocumentError::InvalidRange)?;
+            if kind != 0 {
+                borders[index] = BorderLine { line_type, width, color: colour(ink) };
+            }
+            request[*side] = serde_json::json!({
+                "type": kind, "width": borders[index].width, "color": css(if kind == 0 { [0, 0, 0] } else { ink }),
+            });
+        }
+        let (pattern, ink) = frame.pattern;
+        let fill = if frame.fill.is_none() && pattern == 0 {
+            request["fillType"] = "none".into();
+            Fill::default()
+        } else {
+            // 무늬 on no 면 색 lies on white, as Hangul shows it.
+            let background = frame.fill.unwrap_or([255, 255, 255]);
+            let pattern_type = if pattern == 0 { -1 } else { i32::from(pattern) };
+            request["fillType"] = "solid".into();
+            request["fillColor"] = css(background).into();
+            request["patternColor"] = css(ink).into();
+            request["patternType"] = pattern_type.into();
+            Fill {
+                fill_type: FillType::Solid,
+                solid: Some(SolidFill { background_color: colour(background), pattern_color: colour(ink), pattern_type }),
+                ..Fill::default()
+            }
+        };
+        let desired = BorderFill { borders, fill, ..BorderFill::default() };
+        let document = self.core.document();
+        let fills = &document.doc_info.border_fills;
+        let existing = fills.iter().position(|entry| same_border_fill(entry, &desired));
+        let id = u16::try_from(existing.unwrap_or(fills.len()) + 1).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        if existing.is_none() && (document.doc_info.para_shapes.iter().any(|shape| shape.border_fill_id == id)
+            || document.doc_info.char_shapes.iter().any(|shape| shape.border_fill_id == id)
+            || document.sections.iter().any(|section| {
+                let section = &section.section_def;
+                std::iter::once(&section.page_border_fill).chain(&section.extra_page_border_fills)
+                    .any(|border| border.border_fill_id == id)
+            }))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mods = CharShapeMods { border_fill_id: Some(id), ..CharShapeMods::default() };
+        let wanted = crate::CharacterFrame {
+            pattern: if pattern == 0 { (0, [0, 0, 0]) } else { frame.pattern },
+            fill: if frame.fill.is_none() && pattern != 0 { Some([255, 255, 255]) } else { frame.fill },
+            sides: frame.sides.map(|side| if side.0 == 0 { (0, 0, [0, 0, 0]) } else { side }),
+        };
+        self.apply_character_mods(range, mods, request.to_string(), existing.is_none().then_some(desired),
+            &|fills, shape| read_frame(fills, shape) == wanted)
     }
 
     /// Applies `mods` to the range through the engine's `properties` request and checks that
@@ -334,6 +417,42 @@ mod tests {
         assert_eq!(document.body_character_decoration_at(at(3)).unwrap(), (None, wanted.1));
         assert!(document.set_body_character_decoration(range, None, None).unwrap().changed);
         assert_eq!(document.body_character_decoration_at(at(3)).unwrap(), (None, None));
+    }
+
+    #[test]
+    fn character_frame_sides_kinds_and_pattern_survive_saving_and_reach_the_page() {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "가나다라",
+        }).unwrap();
+        let at = |byte| TextPosition { paragraph: first, byte };
+        let range = TextRange { paragraph: first, bytes: 3..9 };
+        let red = [200, 0, 0];
+        let frame = crate::CharacterFrame {
+            sides: [(2, 3, red), (2, 3, red), (0, 0, [0, 0, 0]), (8, 1, [0, 0, 200])],
+            fill: Some([255, 255, 0]),
+            pattern: (6, [0, 128, 0]),
+        };
+        assert_eq!(document.set_body_character_frame(range.clone(), crate::CharacterFrame { pattern: (7, red), ..frame }),
+            Err(EditDocumentError::InvalidRange));
+        assert!(document.set_body_character_frame(range.clone(), frame).unwrap().changed);
+        assert!(!document.set_body_character_frame(range.clone(), frame).unwrap().changed);
+        assert_eq!(document.body_character_frame_at(at(3)).unwrap(), frame);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_character_frame_at(at(0)).unwrap().sides, [(0, 0, [0, 0, 0]); 4], "{format:?}");
+            assert_eq!(reopened.body_character_frame_at(at(3)).unwrap(), frame, "{format:?}");
+            // The background, its 격자 무늬 and the dashed red sides are painted.
+            let page = &reopened.layout(crate::PageRange(0..1)).unwrap().pages[0];
+            assert!(page.paragraph_backgrounds.iter().any(|(_, fill)| *fill == [255, 255, 0]), "{format:?}");
+            assert_eq!(page.paragraph_patterns.iter().map(|(_, kind, ink)| (*kind, *ink)).collect::<Vec<_>>(), [(6, [0, 128, 0])], "{format:?}");
+            assert!(page.rules.iter().any(|rule| rule.color == red && rule.dash == 1), "{format:?} {:?}", page.rules);
+        }
+        let bare = crate::CharacterFrame { sides: [(0, 0, [0, 0, 0]); 4], fill: None, pattern: (0, [0, 0, 0]) };
+        assert!(document.set_body_character_frame(range, bare).unwrap().changed);
+        assert_eq!(document.body_character_frame_at(at(3)).unwrap(), bare);
     }
 
 }

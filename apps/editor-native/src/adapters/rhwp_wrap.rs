@@ -1280,6 +1280,22 @@ impl DocumentEngine for RhwpWrap {
         doc.set_body_paragraph_solid_border(body_paragraph(paragraph), color).map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_frame(&self, doc: &Document, paragraph: Paragraph) -> Result<crate::ParagraphFrame, DocumentError> {
+        let frame = doc.body_paragraph_frame(body_paragraph(paragraph)).map_err(edit_error)?;
+        Ok(crate::ParagraphFrame {
+            sides: frame.sides, fill: frame.fill, pattern: frame.pattern, spacing: frame.spacing,
+            connect: frame.connect, ignore_margin: frame.ignore_margin,
+        })
+    }
+
+    fn set_paragraph_frame(&self, doc: &mut Document, paragraph: Paragraph, frame: crate::ParagraphFrame) -> Result<bool, DocumentError> {
+        let frame = rhwp_wrap::ParagraphFrame {
+            sides: frame.sides, fill: frame.fill, pattern: frame.pattern, spacing: frame.spacing,
+            connect: frame.connect, ignore_margin: frame.ignore_margin,
+        };
+        doc.set_body_paragraph_frame(body_paragraph(paragraph), frame).map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_solid_background(&self, doc: &Document, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         doc.body_paragraph_solid_background(body_paragraph(paragraph)).map_err(edit_error)
     }
@@ -2144,6 +2160,10 @@ impl DocumentEngine for RhwpWrap {
 
     /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
     fn set_section_page_number_anywhere(&self, document: &mut Document, section: usize, number: (usize, u8, u8, bool)) -> Result<bool, DocumentError> {
+        if number.1 == 0 {
+            // 위치 0은 쪽 번호 없음.
+            return document.clear_any_page_number().map_err(edit_error);
+        }
         let anchor = rhwp_wrap::BodyParagraph { section, paragraph: number.0 };
         document.set_any_page_number(anchor, number.1, number.2, number.3).map_err(edit_error)
     }
@@ -2171,6 +2191,28 @@ impl DocumentEngine for RhwpWrap {
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     fn set_section_column_direction(&self, document: &mut Document, section: usize, direction: u8) -> Result<bool, DocumentError> {
         document.set_section_column_direction(section, direction).map_err(page_setup_error)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    fn section_column_kind(&self, document: &Document, section: usize) -> Result<u8, DocumentError> {
+        document.section_column_kind(section).map_err(page_setup_error)
+    }
+
+    /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
+    fn set_section_column_kind(&self, document: &mut Document, section: usize, kind: u8) -> Result<bool, DocumentError> {
+        document.set_section_column_kind(section, kind).map_err(page_setup_error)
+    }
+
+    /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
+    fn section_column_widths(&self, document: &Document, section: usize) -> Result<Vec<(u32, u32)>, DocumentError> {
+        let columns = document.section_column_widths(section).map_err(page_setup_error)?;
+        Ok(columns.into_iter().map(|(width, gap)| (width.0, gap.0)).collect())
+    }
+
+    /// Gives two or more columns widths of their own (단 너비 동일하게 off).
+    fn set_section_column_widths(&self, document: &mut Document, section: usize, columns: &[(u32, u32)]) -> Result<bool, DocumentError> {
+        let columns: Vec<_> = columns.iter().map(|(width, gap)| (rhwp_wrap::PageLength(*width), rhwp_wrap::PageLength(*gap))).collect();
+        document.set_section_column_widths(section, &columns).map_err(page_setup_error)
     }
 
     fn set_section_columns(
@@ -3709,6 +3751,17 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_character_decoration(range, border, fill).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_character_frame_at(&self, document: &Document, at: TextPosition) -> Result<crate::CharacterFrame, DocumentError> {
+        let frame = document.body_character_frame_at(engine_position(at)).map_err(character_query_error)?;
+        Ok(crate::CharacterFrame { sides: frame.sides, fill: frame.fill, pattern: frame.pattern })
+    }
+
+    fn set_body_character_frame(&self, document: &mut Document, range: TextRange, frame: crate::CharacterFrame) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        let frame = rhwp_wrap::CharacterFrame { sides: frame.sides, fill: frame.fill, pattern: frame.pattern };
+        document.set_body_character_frame(range, frame).map(|result| result.changed).map_err(edit_error)
+    }
+
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
         document.editable_body_paragraphs().map(|entry| (
             Paragraph { section: entry.paragraph.section, index: entry.paragraph.paragraph },
@@ -3829,6 +3882,11 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     crate::model::PageSimpleShape::Line { from, to, color, width },
                 rhwp_wrap::PageSimpleShape::Path { points, closed, fill, stroke } =>
                     crate::model::PageSimpleShape::Path { points, closed, fill, stroke },
+            }).collect(),
+            paragraph_patterns: page.paragraph_patterns.into_iter()
+                .map(|(bounds, kind, ink)| (page_rect(bounds), kind, ink)).collect(),
+            rules: page.rules.into_iter().map(|rule| crate::model::PageRule {
+                from: rule.from, to: rule.to, color: rule.color, width: rule.width, dash: rule.dash,
             }).collect(),
             cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
                 owner: crate::CellTextBoxAddress {

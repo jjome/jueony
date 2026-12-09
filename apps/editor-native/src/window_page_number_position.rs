@@ -265,14 +265,31 @@ impl WindowState {
         let chosen = crate::page_number_dialog::choose_page_number_location(hwnd, current);
         self.file_prompt.set(false);
         let wanted_style = crate::page_number_dialog::take_style();
+        let (none, start) = crate::page_number_dialog::take_extra();
         let Some(position) = chosen else { return };
+        if none {
+            // 쪽 번호 없음 takes the number away, whichever path placed it.
+            let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+            if self.tsf_is_composing() { return; }
+            return self.run_formatting_edit(hwnd, scope, |preview| {
+                if preview.set_section_page_number_anywhere(0, 0, true).is_err() {
+                    preview.show_notice("현재 문서에서 쪽 번호를 안전하게 지울 수 없습니다.");
+                }
+            });
+        }
+        // A 시작 번호 goes in first: a paragraph that already holds the number takes no 새 번호.
+        // 가,나,다 and 一,二,三 are shapes only the general path lays out.
+        let captured = if start > 1 || wanted_style.is_some_and(|(shape, _)| shape > 5) { Err(jueony_editor_native::DocumentError::Unsupported) } else { captured };
         let Ok(captured) = captured else {
             let (shape, dashes) = wanted_style.unwrap_or((0, true));
             let Some(scope) = self.capture_formatting_target(hwnd) else { return };
             if self.tsf_is_composing() { return; }
             return self.run_formatting_edit(hwnd, scope, |preview| {
+                let restarted = start <= 1 || preview.insert_new_number(0, start).is_ok();
                 if preview.set_section_page_number_anywhere(position as u8, shape, dashes).is_err() {
                     preview.show_notice("현재 문서에 쪽 번호를 안전하게 넣을 수 없습니다.");
+                } else if !restarted {
+                    preview.show_notice("쪽 번호는 넣었지만 시작 번호는 적용할 수 없습니다.");
                 }
             });
         };

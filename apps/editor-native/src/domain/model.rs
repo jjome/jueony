@@ -1023,6 +1023,52 @@ pub struct DocumentPage {
     pub cell_text_boxes: Vec<PageCellTextBox>,
     /// Unrotated body ellipses and straight lines with plain solid paint.
     pub simple_shapes: Vec<PageSimpleShape>,
+    /// Lines drawn one by one: 단 구분선 and the sides of paragraph borders that are not one
+    /// plain rectangle.
+    pub rules: Vec<PageRule>,
+    /// 문단 무늬: the box, the pattern (1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and
+    /// its colour, drawn over the box's background.
+    pub paragraph_patterns: Vec<(PageRect, u8, [u8; 3])>,
+}
+
+/// A paragraph's 테두리/배경, as 문단 모양 shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphFrame {
+    /// 왼쪽, 오른쪽, 위, 아래: line kind (0 none, 1 실선 … 11 삼중선 as 종류 lists them), width
+    /// step (0 is 0.1 mm to 15 is 5 mm, as 굵기 lists them) and colour.
+    pub sides: [(u8, u8, [u8; 3]); 4],
+    /// 면 색.
+    pub fill: Option<[u8; 3]>,
+    /// 무늬 모양 (0 없음, 1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and 무늬 색.
+    pub pattern: (u8, [u8; 3]),
+    /// 간격 왼쪽, 오른쪽, 위쪽, 아래쪽 in HWPUNIT.
+    pub spacing: [u16; 4],
+    /// 문단 테두리 연결.
+    pub connect: bool,
+    /// 문단 여백 무시.
+    pub ignore_margin: bool,
+}
+
+/// Text's 테두리/배경, as 글자 모양 shows it: the sides, 면 색 and 무늬 of [`ParagraphFrame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterFrame {
+    /// 왼쪽, 오른쪽, 위, 아래: line kind (0 none to 11 삼중선), width step (0 to 15) and colour.
+    pub sides: [(u8, u8, [u8; 3]); 4],
+    /// 면 색.
+    pub fill: Option<[u8; 3]>,
+    /// 무늬 모양 (0 없음 to 6 격자) and 무늬 색.
+    pub pattern: (u8, [u8; 3]),
+}
+
+/// A straight line in page DIPs, in one of the engine's dash styles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRule {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub color: [u8; 3],
+    pub width: f64,
+    /// 0 solid, 1 dashed, 2 dotted, 3 dash-dot, 4 dash-dot-dot.
+    pub dash: u8,
 }
 
 /// A direct text box anchored in a paragraph of one cell of a direct body table.

@@ -1151,6 +1151,26 @@ impl WindowState {
         usize::try_from(chosen.0).ok().filter(|chosen| *chosen > 0).map(|chosen| chosen - 1)
     }
 
+    /// 서식 도구 상자에서 글꼴 미리 보기: the font list with each name drawn in its own font.
+    fn chrome_font_choice(&self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>) -> Option<usize> {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, TPM_NONOTIFY, TPM_RETURNCMD};
+        let menu = unsafe { CreatePopupMenu() }.ok()?;
+        for index in 0..names.len() {
+            let flags = if checked == Some(index) { MF_OWNERDRAW | MF_CHECKED } else { MF_OWNERDRAW };
+            // An owner-drawn item's "text" is its item data: the index into FONT_PREVIEW.
+            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(index as *const u16)) };
+        }
+        FONT_PREVIEW.set(names.to_vec());
+        let mut point = anchor;
+        let _ = unsafe { ClientToScreen(source, &mut point) };
+        let chosen = unsafe {
+            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
+        };
+        let _ = unsafe { DestroyMenu(menu) };
+        FONT_PREVIEW.set(Vec::new());
+        usize::try_from(chosen.0).ok().filter(|chosen| *chosen > 0).map(|chosen| chosen - 1)
+    }
+
     /// Changes the selection's character shape the way the format bar does in Hangul.
     fn chrome_change_shape(&self, owner: HWND, change: impl FnOnce(&mut crate::preview::CharacterShape, &crate::preview::CharacterShapeTarget)) {
         let target = match self.preview.try_borrow().map(|preview| preview.character_shape_target()) {
@@ -1179,7 +1199,12 @@ impl WindowState {
         let fonts = target.fonts.get(slot).cloned().unwrap_or_default();
         let names: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
         let current = fonts.iter().position(|(id, _)| *id == target.shape.fonts[slot]);
-        let Some(index) = self.chrome_choice(source, anchor, &names, current) else { return };
+        let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
+            self.chrome_font_choice(source, anchor, &names, current)
+        } else {
+            self.chrome_choice(source, anchor, &names, current)
+        };
+        let Some(index) = chosen else { return };
         let name = names[index].clone();
         self.chrome_change_shape(owner, |shape, target| {
             for (each, fonts) in target.fonts.iter().enumerate().take(7) {
@@ -1618,6 +1643,9 @@ unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
     match message {
+        // 글꼴 미리 보기: the owner-drawn font list's items.
+        0x002C if measure_font_item(hwnd, lparam) => return LRESULT(1),
+        0x002B if draw_font_item(lparam) => return LRESULT(1),
         WM_NCHITTEST if state.chrome_passes_to_frame(owner, hwnd, part, lparam) => {
             return LRESULT(HTTRANSPARENT as isize);
         }
@@ -1713,4 +1741,81 @@ fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
         SendMessageW(tip, TTM_TRACKPOSITION, None, Some(LPARAM(((point.y as isize & 0xFFFF) << 16) | (point.x as isize & 0xFFFF))));
         SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(LPARAM(&mut tool as *mut _ as isize)));
     }
+}
+
+thread_local! {
+    /// The font names of the open 글꼴 미리 보기 list, by item data.
+    static FONT_PREVIEW: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A font list entry's font: `name` at `height` pixels.
+fn preview_font(name: &str, height: i32) -> windows::Win32::Graphics::Gdi::HFONT {
+    use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DEFAULT_CHARSET, LOGFONTW};
+    let mut face = [0u16; 32];
+    for (slot, unit) in face.iter_mut().zip(name.encode_utf16().take(31)) {
+        *slot = unit;
+    }
+    let font = LOGFONTW { lfHeight: -height, lfCharSet: DEFAULT_CHARSET, lfFaceName: face, ..Default::default() };
+    unsafe { CreateFontIndirectW(&font) }
+}
+
+fn measure_font_item(source: HWND, lparam: LPARAM) -> bool {
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetTextExtentPoint32W, HGDIOBJ, ReleaseDC, SelectObject};
+    use windows::Win32::UI::Controls::{MEASUREITEMSTRUCT, ODT_MENU};
+    let item = unsafe { &mut *(lparam.0 as *mut MEASUREITEMSTRUCT) };
+    if item.CtlType != ODT_MENU {
+        return false;
+    }
+    let Some(name) = FONT_PREVIEW.with_borrow(|names| names.get(item.itemData).cloned()) else { return false };
+    let scale = dpi(source).max(96) as f32 / 96.0;
+    let height = (16.0 * scale) as i32;
+    let wide: Vec<u16> = name.encode_utf16().collect();
+    let mut size = windows::Win32::Foundation::SIZE::default();
+    unsafe {
+        let dc = GetDC(Some(source));
+        let font = preview_font(&name, height);
+        let old = SelectObject(dc, HGDIOBJ(font.0));
+        let _ = GetTextExtentPoint32W(dc, &wide, &mut size);
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+        ReleaseDC(Some(source), dc);
+    }
+    item.itemWidth = (size.cx + (40.0 * scale) as i32).max((120.0 * scale) as i32) as u32;
+    item.itemHeight = (size.cy.max(height) + (8.0 * scale) as i32) as u32;
+    true
+}
+
+fn draw_font_item(lparam: LPARAM) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        CreateSolidBrush, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FillRect, HGDIOBJ, SelectObject,
+        SetBkMode, SetTextColor, TRANSPARENT,
+    };
+    use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_CHECKED, ODS_SELECTED, ODT_MENU};
+    let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+    if item.CtlType != ODT_MENU {
+        return false;
+    }
+    let Some(name) = FONT_PREVIEW.with_borrow(|names| names.get(item.itemData).cloned()) else { return false };
+    let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
+    let height = item.rcItem.bottom - item.rcItem.top;
+    unsafe {
+        let background = CreateSolidBrush(windows::Win32::Foundation::COLORREF(if selected { 0x00F8_DEC9 } else { 0x00FF_FFFF }));
+        FillRect(item.hDC, &item.rcItem, background);
+        let _ = DeleteObject(HGDIOBJ(background.0));
+        SetBkMode(item.hDC, TRANSPARENT);
+        SetTextColor(item.hDC, windows::Win32::Foundation::COLORREF(0x0022_2222));
+        if item.itemState.0 & ODS_CHECKED.0 != 0 {
+            let mut mark: Vec<u16> = "✓".encode_utf16().collect();
+            let mut area = RECT { left: item.rcItem.left + 6, right: item.rcItem.left + 28, ..item.rcItem };
+            DrawTextW(item.hDC, &mut mark, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        }
+        let font = preview_font(&name, (height - 8).max(8));
+        let old = SelectObject(item.hDC, HGDIOBJ(font.0));
+        let mut wide: Vec<u16> = name.encode_utf16().collect();
+        let mut area = RECT { left: item.rcItem.left + 30, ..item.rcItem };
+        DrawTextW(item.hDC, &mut wide, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        SelectObject(item.hDC, old);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+    }
+    true
 }

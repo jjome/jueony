@@ -1197,8 +1197,11 @@ impl WindowState {
         let language = self.chrome.font_language.get();
         let slot = language.saturating_sub(1).min(6);
         let fonts = target.fonts.get(slot).cloned().unwrap_or_default();
-        let names: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
-        let current = fonts.iter().position(|(id, _)| *id == target.shape.fonts[slot]);
+        let declared: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
+        // 오피스 글꼴 우선 표시 may put some names first.
+        let order = crate::phrases::font_list_order(&declared);
+        let names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
+        let current = order.iter().position(|&index| fonts[index].0 == target.shape.fonts[slot]);
         let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
             self.chrome_font_choice(source, anchor, &names, current)
         } else {

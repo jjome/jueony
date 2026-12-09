@@ -193,6 +193,27 @@ pub(crate) fn html_read_code() -> Option<usize> {
         .filter(|code| *code < crate::text_import::TEXT_CODES.len())
 }
 
+/// 글꼴 › 오피스 글꼴 우선 표시: the font list puts the fonts Windows and Office share first.
+pub(crate) const OFFICE_FONTS_FIRST: u16 = 3310;
+const OFFICE_FONTS: [&str; 18] = [
+    "맑은 고딕", "굴림", "굴림체", "돋움", "돋움체", "바탕", "바탕체", "궁서", "궁서체",
+    "Arial", "Calibri", "Cambria", "Times New Roman", "Segoe UI", "Verdana", "Tahoma", "Courier New", "Georgia",
+];
+
+/// `names` in the order the font list shows them: as they are, or with 오피스 글꼴 우선 표시 the
+/// Office fonts first, each group keeping its own order.
+pub(crate) fn font_list_order(names: &[String]) -> Vec<usize> {
+    order_fonts(names, preference(OFFICE_FONTS_FIRST))
+}
+
+fn order_fonts(names: &[String], office_first: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    if office_first {
+        order.sort_by_key(|&index| !OFFICE_FONTS.contains(&names[index].as_str()));
+    }
+    order
+}
+
 /// 코드 형식 › HTML 문서 붙이기 형식 지정 (3519) and its choice (3520): 0 원본 모양 유지, 1 텍스트만.
 /// 주의 글꼴 알림: opening a document names the fonts it asks for that this computer lacks.
 pub(crate) const FONT_WARNING: u16 = 3318;
@@ -269,9 +290,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 27] = [
+pub(crate) const PREFERENCES: [(u16, bool); 28] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false),
 ];
 
 thread_local! {
@@ -655,8 +676,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }
@@ -672,6 +693,13 @@ mod tests {
         assert!(!super::overwrite());
         assert!(super::toggle_overwrite() && super::overwrite());
         assert!(super::toggle_overwrite() && !super::overwrite());
+    }
+
+    #[test]
+    fn the_font_list_keeps_its_order_until_office_fonts_go_first() {
+        let names = ["함초롬바탕", "Arial", "휴먼명조", "맑은 고딕"].map(str::to_owned);
+        assert_eq!(super::font_list_order(&names), vec![0, 1, 2, 3]);
+        assert_eq!(super::order_fonts(&names, true), vec![1, 3, 0, 2]);
     }
 
     #[test]

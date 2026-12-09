@@ -816,6 +816,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// As [`Self::insert_hyperlink`], in 환경 설정's 하이퍼링크 글자 모양.
+    fn insert_hyperlink_with_look(
+        &self, document: &mut Self::Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<(), DocumentError> {
+        if look == crate::HyperlinkLook::default() { self.insert_hyperlink(document, range, uri) } else { Err(DocumentError::Unsupported) }
+    }
+
     /// Inserts a 양식 개체 at a body caret; `kind` follows Hangul's menu (0 명령 단추 … 4 입력 상자).
     fn insert_shape(&self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _size: (PageLength, PageLength), _offset: (PageLength, PageLength), _text: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

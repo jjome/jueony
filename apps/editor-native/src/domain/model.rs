@@ -609,6 +609,21 @@ pub struct TableColumnReceipt {
     pub dimensions: TableDimensions,
 }
 
+/// 환경 설정's 하이퍼링크 글자 모양 for a new link: its colour (열어 보지 않은 링크), 밑줄 and 음영 색.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HyperlinkLook {
+    pub text: [u8; 3],
+    pub underline: bool,
+    pub shade: Option<[u8; 3]>,
+}
+
+impl Default for HyperlinkLook {
+    /// Blue and underlined, as Hangul shows a new link.
+    fn default() -> Self {
+        Self { text: [0, 0, 255], underline: true, shade: None }
+    }
+}
+
 /// 표 만들기's 글자처럼 취급, and for a table that is not, 환경 설정's 표 위치.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TablePlacement {

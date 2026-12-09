@@ -1267,6 +1267,13 @@ impl Host {
         self.editing.insert_hyperlink(doc, version, range, uri)
     }
 
+    pub(crate) fn insert_hyperlink_with_look(
+        &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_hyperlink_with_look(doc, version, range, uri, look)
+    }
+
     pub(crate) fn make_manuscript(&mut self, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.make_manuscript(doc, version, columns, rows, cell, color)

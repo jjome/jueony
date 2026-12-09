@@ -4335,6 +4335,14 @@ impl Document {
         self.inner.set_body_shade_color(range, rgb)
     }
 
+    /// Links body text to `uri` in 하이퍼링크 글자 모양: `colour`, a matching underline when
+    /// `underline`, and a `shade` behind it, in one edit.
+    pub fn insert_hyperlink_with_look(
+        &mut self, range: TextRange, uri: &str, colour: [u8; 3], underline: bool, shade: Option<[u8; 3]>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_hyperlink_with_look(range, uri, colour, underline, shade)
+    }
+
     pub fn body_script_at(&self, at: TextPosition) -> Result<BodyScript, CharacterFormatQueryError> {
         self.inner.body_script_at(at)
     }

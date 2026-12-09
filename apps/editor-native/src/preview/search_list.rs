@@ -640,7 +640,7 @@ impl Preview {
                 at.start..at.start + display.len()
             }
         };
-        let updated = self.editor.insert_hyperlink(version, TextRange { paragraph, bytes: range.clone() }, uri)?;
+        let updated = self.editor.insert_hyperlink_with_look(version, TextRange { paragraph, bytes: range.clone() }, uri, crate::phrases::hyperlink_look())?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: range.end } }));
         Ok(())

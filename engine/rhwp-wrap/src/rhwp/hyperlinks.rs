@@ -9,6 +9,14 @@ use crate::{AppliedEdit, EditDocumentError, TextRange};
 
 impl EngineDocument {
     pub(super) fn insert_hyperlink(&mut self, range: TextRange, uri: &str) -> Result<AppliedEdit, EditDocumentError> {
+        self.insert_hyperlink_with_look(range, uri, [0, 0, 255], true, None)
+    }
+
+    /// Links body text to `uri` and dresses it in 하이퍼링크 글자 모양: `colour`, an underline of the
+    /// same colour when `underline`, and a `shade` behind it, all in the same edit.
+    pub(crate) fn insert_hyperlink_with_look(
+        &mut self, range: TextRange, uri: &str, colour: [u8; 3], underline: bool, shade: Option<[u8; 3]>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
         let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
@@ -21,9 +29,18 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             core.insert_hyperlink_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, uri)
                 .map_err(|_| EditDocumentError::EditFailed)?;
-            // Hangul shows a new link in blue with a blue underline.
-            core.apply_char_format_native(target.section, target.paragraph, start, end,
-                r##"{"textColor":"#0000FF","underline":true,"underlineType":"Bottom","underlineColor":"#0000FF"}"##)
+            // Hangul shows a new link in blue with a blue underline unless 환경 설정 says otherwise.
+            let hex = |[red, green, blue]: [u8; 3]| format!("#{red:02X}{green:02X}{blue:02X}");
+            let mut look = serde_json::json!({ "textColor": hex(colour) });
+            if underline {
+                look["underline"] = true.into();
+                look["underlineType"] = "Bottom".into();
+                look["underlineColor"] = hex(colour).into();
+            }
+            if let Some(shade) = shade {
+                look["shadeColor"] = hex(shade).into();
+            }
+            core.apply_char_format_native(target.section, target.paragraph, start, end, &look.to_string())
                 .map(|_| ())
                 .map_err(|_| EditDocumentError::EditFailed)
         })?;
@@ -297,6 +314,26 @@ mod proof_tests {
                 assert_eq!(reopened.inner.body_proof_marks(body), expected, "{kind} {format:?}");
                 assert!(reopened.inner.body_hyperlinks(body).is_empty(), "{kind} {format:?}");
             }
+        }
+    }
+
+    /// 환경 설정's 하이퍼링크 글자 모양: a new link's colour, underline and shade, kept through saving.
+    #[test]
+    fn a_link_takes_its_look_and_keeps_it() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "링크 시험" }).unwrap();
+        let range = TextRange { paragraph: body, bytes: 0.."링크".len() };
+        document.insert_hyperlink_with_look(range, "https://example.com", [200, 0, 0], false, Some([255, 255, 0])).unwrap();
+        let at = crate::TextPosition { paragraph: body, byte: 0 };
+        let check = |document: &crate::Document, label: &str| {
+            assert_eq!(&document.body_text_color_at(at).unwrap()[..3], &[200, 0, 0], "{label}");
+            assert_eq!(&document.body_shade_color_at(at).unwrap()[..3], &[255, 255, 0], "{label}");
+            assert_eq!(document.body_hyperlinks(body), vec![(0.."링크".len(), "https://example.com".to_owned())], "{label}");
+        };
+        check(&document, "edited");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{format:?}"));
         }
     }
 }

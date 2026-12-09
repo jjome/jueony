@@ -137,6 +137,37 @@ pub(crate) fn recent_path_shown(path: &std::path::Path) -> bool {
     preference(RECENT_TEMP) || !in_temporary_folder(path, &std::env::temp_dir())
 }
 
+/// Whether `path` lies outside the temporary folder.
+pub(crate) fn outside_temporary_folder(path: &std::path::Path) -> bool {
+    !in_temporary_folder(path, &std::env::temp_dir())
+}
+
+/// 하이퍼링크 글자 모양: 열어 보지 않은 링크's colour and 음영 색 (indexes into the lists below) and 밑줄.
+pub(crate) const LINK_COLOUR: u16 = 3034;
+pub(crate) const LINK_SHADE: u16 = 3029;
+pub(crate) const LINK_UNDERLINE: u16 = 3030;
+pub(crate) const LINK_COLOURS: [(&str, [u8; 3]); 5] =
+    [("파랑", [0, 0, 255]), ("검정", [0, 0, 0]), ("빨강", [255, 0, 0]), ("초록", [0, 128, 0]), ("보라", [128, 0, 128])];
+pub(crate) const LINK_SHADES: [(&str, Option<[u8; 3]>); 5] =
+    [("없음", None), ("노랑", Some([255, 255, 0])), ("연두", Some([204, 255, 153])), ("하늘색", Some([204, 236, 255])), ("분홍", Some([255, 204, 229]))];
+
+/// How a new hyperlink looks, from 환경 설정.
+pub(crate) fn hyperlink_look() -> jueony_editor_native::HyperlinkLook {
+    let index = |id| preference_text(id).trim().parse::<usize>().unwrap_or(0);
+    jueony_editor_native::HyperlinkLook {
+        text: LINK_COLOURS.get(index(LINK_COLOUR)).map_or([0, 0, 255], |(_, colour)| *colour),
+        underline: preference(LINK_UNDERLINE),
+        shade: LINK_SHADES.get(index(LINK_SHADE)).and_then(|(_, shade)| *shade),
+    }
+}
+
+/// 임시 폴더에 저장할 때 안내문 띄우기: saving into the temporary folder says it may be cleaned away.
+pub(crate) const TEMP_SAVE_NOTICE: u16 = 3107;
+/// 새 문서를 저장할 때 문서 암호 설정: a new document's first save goes on to 문서 암호 설정.
+pub(crate) const NEW_SAVE_PASSWORD: u16 = 3106;
+/// 화면 글꼴을 뚜렷하게 보이기: the page view draws text with ClearType edges.
+pub(crate) const CRISP_TEXT: u16 = 3304;
+
 fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> bool {
     let plain = |path: &std::path::Path| {
         let text = path.to_string_lossy().to_lowercase();
@@ -146,9 +177,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 10] = [
+pub(crate) const PREFERENCES: [(u16, bool); 14] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false),
 ];
 
 thread_local! {
@@ -532,8 +563,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

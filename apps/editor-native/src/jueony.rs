@@ -1394,6 +1394,13 @@ impl Jueony {
         self.host.insert_hyperlink(version, range, uri)
     }
 
+    /// As [`Self::insert_hyperlink`], with 환경 설정's 하이퍼링크 글자 모양, as one undo step.
+    pub fn insert_hyperlink_with_look(
+        &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_hyperlink_with_look(version, range, uri, look)
+    }
+
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
     /// 원고지: turns a blank document into a manuscript sheet.
     pub fn make_manuscript(&mut self, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3]) -> Result<DocumentVersion, DocumentError> {

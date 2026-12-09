@@ -613,6 +613,12 @@ impl Surface {
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             if pane == 0 {
                 self.target.BeginDraw();
+                // 환경 설정 › 화면 글꼴을 뚜렷하게 보이기: ClearType edges instead of the system's choice.
+                self.target.SetTextAntialiasMode(if crate::phrases::preference(crate::phrases::CRISP_TEXT) {
+                    windows::Win32::Graphics::Direct2D::D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
+                } else {
+                    windows::Win32::Graphics::Direct2D::D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
+                });
                 // With 쪽 윤곽 off Hangul shows the page without its grey surround.
                 self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") {
                     // The space around the page follows 스킨 설정; the page itself stays as it is.

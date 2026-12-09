@@ -1163,6 +1163,17 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
+    pub(crate) fn insert_hyperlink_with_look(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_hyperlink_with_look(document, range.clone(), uri, look))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn make_manuscript(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3],
     ) -> Result<DocumentVersion, DocumentError> {

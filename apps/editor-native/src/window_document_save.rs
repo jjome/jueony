@@ -30,6 +30,7 @@ impl WindowState {
             self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
             return false;
         }
+        let first_save = self.preview.borrow().file_path().is_none();
         let session = self.document_file_session();
         let source_tab = self.active_document_tab();
         let source_tab_epoch = self.manual_model_tab_epoch.get();
@@ -99,6 +100,15 @@ impl WindowState {
                 self.record_recent_document(hwnd);
                 if history_warning {
                     self.set_notice(hwnd, Preview::HISTORY_SAVE_WARNING);
+                } else if crate::phrases::preference(crate::phrases::TEMP_SAVE_NOTICE)
+                    && self.preview.borrow().file_path().is_some_and(|path| !crate::phrases::outside_temporary_folder(path))
+                {
+                    // 임시 폴더에 저장할 때 안내문 띄우기.
+                    self.set_notice(hwnd, "임시 폴더에 저장했습니다. 임시 폴더의 파일은 정리될 때 지워질 수 있으니 다른 폴더에도 저장해 두세요.");
+                }
+                if first_save && crate::phrases::preference(crate::phrases::NEW_SAVE_PASSWORD) {
+                    // 새 문서를 저장할 때 문서 암호 설정: the first save goes on to 문서 암호 설정.
+                    self.protect_original(hwnd);
                 }
                 true
             }

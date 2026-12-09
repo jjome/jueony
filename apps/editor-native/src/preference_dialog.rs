@@ -69,13 +69,13 @@ static CONTROLS: [Control; 232] = [
     c(3025, Kind::Section, [35, 432, 517, 16], "하이퍼링크 글자 모양"),
     off(3026, Kind::Label, [45, 456, 32, 20], "글꼴"),
     off(3027, Kind::Combo, [112, 454, 200, 23], ""),
-    off(3028, Kind::Label, [45, 486, 46, 20], "음영 색"),
-    off(3029, Kind::Combo, [112, 484, 91, 23], ""),
-    off(3030, Kind::Check, [209, 486, 57, 20], "밑줄"),
+    c(3028, Kind::Label, [45, 486, 46, 20], "음영 색"),
+    c(3029, Kind::Combo, [112, 484, 91, 23], ""),
+    c(3030, Kind::Check, [209, 486, 57, 20], "밑줄"),
     off(3031, Kind::Label, [45, 516, 71, 20], "열어 본 링크"),
     off(3032, Kind::Combo, [112, 514, 91, 23], ""),
-    off(3033, Kind::Label, [209, 516, 107, 20], "열어 보지 않은 링크"),
-    off(3034, Kind::Combo, [312, 514, 91, 23], ""),
+    c(3033, Kind::Label, [209, 516, 107, 20], "열어 보지 않은 링크"),
+    c(3034, Kind::Combo, [312, 514, 91, 23], ""),
     off(3035, Kind::Check, [45, 543, 107, 20], "문서 전체 적용"),
     c(3100, Kind::Section, [35, 57, 517, 16], "저장"),
     c(3101, Kind::Check, [45, 81, 107, 20], "백업 파일 만듦"),
@@ -83,8 +83,8 @@ static CONTROLS: [Control; 232] = [
     field(3103, [208, 82, 220, 18], ""),
     c(3104, Kind::Button, [439, 79, 24, 24], "..."),
     c(3105, Kind::Button, [469, 79, 70, 24], "처음 값으로"),
-    off(3106, Kind::Check, [45, 108, 207, 20], "새 문서를 저장할 때 문서 암호 설정"),
-    off(3107, Kind::Check, [250, 108, 215, 20], "임시 폴더에 저장할 때 안내문 띄우기"),
+    c(3106, Kind::Check, [45, 108, 207, 20], "새 문서를 저장할 때 문서 암호 설정"),
+    c(3107, Kind::Check, [250, 108, 215, 20], "임시 폴더에 저장할 때 안내문 띄우기"),
     off(3108, Kind::Check, [45, 132, 207, 20], "변경 내용 저장 시 최종본 함께 저장"),
     off(3109, Kind::Check, [250, 132, 143, 20], "미리 보기 이미지 저장"),
     off(3110, Kind::Check, [45, 156, 174, 20], "한글 문서(*.hwp) 압축 저장"),
@@ -159,7 +159,7 @@ static CONTROLS: [Control; 232] = [
     off(3301, Kind::Check, [45, 78, 204, 20], "서식 도구 상자에서 글꼴 미리 보기"),
     c(RECENT_FONTS, Kind::Check, [45, 105, 165, 20], "최근에 사용한 글꼴 보이기"),
     field(RECENT_FONT_COUNT, [207, 106, 81, 18], ""),
-    off(3304, Kind::Check, [45, 132, 176, 20], "화면 글꼴을 뚜렷하게 보이기"),
+    c(3304, Kind::Check, [45, 132, 176, 20], "화면 글꼴을 뚜렷하게 보이기"),
     c(3305, Kind::Section, [35, 160, 517, 16], "글꼴 목록"),
     off(3306, Kind::Radio, [45, 181, 129, 20], "단일 목록으로 표시"),
     off(3307, Kind::Radio, [45, 205, 129, 20], "탭별 목록으로 표시"),
@@ -418,6 +418,14 @@ fn initialize_values(window: HWND, state: &State) {
             let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(first + u16::from(target) - 1)) };
         }
     }
+    // 하이퍼링크 글자 모양: 음영 색 and 열어 보지 않은 링크's colour.
+    for (id, names) in [
+        (crate::phrases::LINK_SHADE, crate::phrases::LINK_SHADES.map(|(name, _)| name)),
+        (crate::phrases::LINK_COLOUR, crate::phrases::LINK_COLOURS.map(|(name, _)| name)),
+    ] {
+        let chosen = crate::phrases::preference_text(id).trim().parse::<usize>().ok().filter(|&index| index < names.len()).unwrap_or(0);
+        hd::fill_combo(window, id, &names, chosen);
+    }
     let [_, across, down] = crate::phrases::table_position().unwrap_or(TABLE_POSITION_START);
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
@@ -488,6 +496,9 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.extend(crate::phrases::USER_INFO.map(|id| (id, text(window, id).trim().to_owned())));
     texts.push((crate::phrases::BACKUP_FOLDER, text(window, crate::phrases::BACKUP_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::BINDING, state.binding.get().to_string()));
+    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR] {
+        texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
+    }
     // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.
     for (id, first) in [(crate::phrases::RECENT_TARGET, 3001u16), (crate::phrases::OPEN_TARGET, 3008)] {
         let target = if ticked(window, first) { "1" } else if ticked(window, first + 1) { "2" } else { "" };

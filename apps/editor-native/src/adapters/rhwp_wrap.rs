@@ -2854,6 +2854,13 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_hyperlink_with_look(
+        &self, document: &mut Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<(), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes };
+        document.insert_hyperlink_with_look(range, uri, look.text, look.underline, look.shade).map(|_| ()).map_err(edit_error)
+    }
+
     fn make_manuscript(&self, document: &mut Document, columns: u16, rows: u16, cell: PageLength, color: [u8; 3]) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::MakeManuscript { columns, rows, cell: rhwp_wrap::PageLength(cell.0), color })
             .map(|_| ())

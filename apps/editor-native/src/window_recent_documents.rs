@@ -9,6 +9,8 @@ impl WindowState {
         let paths = profile.as_ref().and_then(|profile| profile.existing().ok().flatten())
             .and_then(|directory| RecentDocuments::open(&directory).ok())
             .and_then(|store| store.paths().ok()).unwrap_or_default();
+        // 최근 문서 목록에 임시 폴더 문서 표시: without it, documents in the temporary folder stay off the list.
+        let paths: Vec<_> = paths.into_iter().filter(|path| crate::phrases::recent_path_shown(path)).collect();
         let mut displayed = self.recent_paths.borrow_mut();
         displayed.clear();
         if populate_recent_menu(menu, &paths).is_ok() {

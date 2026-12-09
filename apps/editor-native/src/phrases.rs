@@ -128,10 +128,27 @@ pub(crate) const TOOLTIPS: u16 = 3706;
 pub(crate) const INSERT_LOCK: u16 = 3020;
 /// 개요 번호 삽입 문단에 개요 스타일 자동 적용: 개요 적용 and 수준 changes also set "개요 N".
 pub(crate) const OUTLINE_STYLE: u16 = 3014;
+/// 최근 문서 목록에 임시 폴더 문서 표시: documents in the temporary folder stay on 최근 문서.
+pub(crate) const RECENT_TEMP: u16 = 3005;
+
+/// Whether 최근 문서 lists `path`: always, unless it is in the temporary folder and
+/// 최근 문서 목록에 임시 폴더 문서 표시 is off.
+pub(crate) fn recent_path_shown(path: &std::path::Path) -> bool {
+    preference(RECENT_TEMP) || !in_temporary_folder(path, &std::env::temp_dir())
+}
+
+fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> bool {
+    let plain = |path: &std::path::Path| {
+        let text = path.to_string_lossy().to_lowercase();
+        std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+    };
+    let temporary = plain(temporary);
+    !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
+}
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 9] = [
+pub(crate) const PREFERENCES: [(u16, bool); 10] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true),
 ];
 
 thread_local! {
@@ -515,8 +532,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }
@@ -532,6 +549,16 @@ mod tests {
         assert!(!super::overwrite());
         assert!(super::toggle_overwrite() && super::overwrite());
         assert!(super::toggle_overwrite() && !super::overwrite());
+    }
+
+    #[test]
+    fn temporary_folder_documents_are_recognised_with_or_without_the_long_prefix() {
+        let temporary = std::path::Path::new(r"C:\Users\Someone\AppData\Local\Temp");
+        assert!(super::in_temporary_folder(std::path::Path::new(r"\\?\C:\Users\Someone\AppData\Local\Temp\a.hwp"), temporary));
+        assert!(super::in_temporary_folder(std::path::Path::new(r"c:\users\someone\appdata\local\temp\sub\b.hwpx"), temporary));
+        assert!(!super::in_temporary_folder(std::path::Path::new(r"C:\Users\Someone\Documents\c.hwp"), temporary));
+        assert!(!super::in_temporary_folder(std::path::Path::new(r"C:\Users\Someone\AppData\Local\Temporary\d.hwp"), temporary));
+        assert!(super::recent_path_shown(&std::env::temp_dir().join("e.hwp")), "shown while the choice keeps its start");
     }
 
     #[test]

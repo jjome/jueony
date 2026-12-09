@@ -1,0 +1,24 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -1604,6 +1604,8 @@
+     pub const PRINT_OMIT_DRAWINGS: u8 = 1;
+     pub const PRINT_OMIT_PICTURES: u8 = 2;
+     pub const PRINT_OMIT_FORMS: u8 = 4;
++    /// 형광펜: the shade behind text.
++    pub const PRINT_OMIT_HIGHLIGHTS: u8 = 8;
+ 
+     /// The print PDF without the object kinds `omit` names, as 인쇄's 선택 사항 leave them out.
+     #[cfg(not(target_arch = "wasm32"))]
+@@ -10278,6 +10280,11 @@
+         RenderNodeType::Line(shape) => drawings && shape.section_index.is_some(),
+         _ => false,
+     });
++    if omit & DocumentCore::PRINT_OMIT_HIGHLIGHTS != 0 {
++        if let RenderNodeType::TextRun(run) = &mut node.node_type {
++            run.style.shade_color = crate::model::color::NONE;
++        }
++    }
+     for child in &mut node.children {
+         prune_print_omissions(child, omit);
+     }

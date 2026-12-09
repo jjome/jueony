@@ -119,6 +119,8 @@ struct State {
     printers: Vec<String>,
     selected: Cell<Option<usize>>,
     device_mode: RefCell<Option<Vec<MaybeUninit<u32>>>>,
+    /// 프린터 용지's choices for the selected printer: DEVMODE paper number and name.
+    papers: RefCell<Vec<(u16, String)>>,
     result: RefCell<Option<Result<PrintChoice, PrintDialogError>>>,
     tab: Cell<usize>,
     /// 인쇄용 머리말 and 꼬리말 as 편집 left them: 왼쪽, 가운데, 오른쪽.
@@ -182,7 +184,7 @@ static CONTROLS: [Control; 111] = [
     c(REVERSE, Kind::Check, [46, 651, 80, 20], "역순 인쇄"),
     c(SAVING, Kind::Check, [46, 678, 80, 20], "절약 인쇄"),
     c(0, Kind::Label, [298, 626, 80, 20], "프린터 용지"),
-    off(PAPER, Kind::Combo, [298, 652, 165, 23], ""),
+    c(PAPER, Kind::Combo, [298, 652, 165, 23], ""),
     c(1430, Kind::Section, [32, 57, 440, 16], "확대/축소"),
     c(1431, Kind::Label, [46, 82, 24, 20], "가로"),
     field(ACROSS, [78, 83, 44, 18], "%"),
@@ -201,11 +203,11 @@ static CONTROLS: [Control; 111] = [
     c(1446, Kind::Check, [46, 550, 110, 20], "그리기 개체"),
     c(1447, Kind::Check, [161, 550, 110, 20], "그림 개체"),
     c(1448, Kind::Check, [280, 550, 110, 20], "양식 개체"),
-    off(1449, Kind::Check, [46, 574, 110, 20], "누름틀 안내문"),
-    off(1450, Kind::Check, [161, 574, 110, 20], "형광펜"),
+    c(1449, Kind::Check, [46, 574, 110, 20], "누름틀 안내문"),
+    c(1450, Kind::Check, [161, 574, 110, 20], "형광펜"),
     off(1451, Kind::Check, [280, 574, 110, 20], "교정 부호"),
-    off(1452, Kind::Check, [46, 598, 110, 20], "메모"),
-    off(1453, Kind::Check, [161, 598, 110, 20], "메모 내용"),
+    c(1452, Kind::Check, [46, 598, 110, 20], "메모"),
+    c(1453, Kind::Check, [161, 598, 110, 20], "메모 내용"),
     c(FRAME, Kind::Check, [280, 598, 120, 20], "편집 용지 표시"),
     off(1455, Kind::Check, [46, 622, 110, 20], "바코드"),
     off(1456, Kind::Check, [161, 622, 120, 20], "한자 발음 표시"),
@@ -270,6 +272,7 @@ pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: 
         printers,
         selected: Cell::new(selected),
         device_mode: RefCell::new(None),
+        papers: RefCell::new(Vec::new()),
         result: RefCell::new(None),
         tab: Cell::new(0),
         header: RefCell::new(["&f".into(), String::new(), "&d".into()]),
@@ -392,6 +395,16 @@ fn choose_printer(window: HWND, state: &State, index: usize) {
     let mode = printer_device_mode(window, &state.printers[index], None, false).ok().flatten();
     set_text(window, STATUS, if mode.is_some() { "준비됨" } else { "사용할 수 없음" });
     *state.device_mode.borrow_mut() = mode;
+    // 프린터 용지: this printer's papers after 프린터 설정에 따름.
+    let papers = crate::print_dialog::printer_papers(&state.printers[index]);
+    if let Some(combo) = item(window, PAPER) {
+        const CB_RESETCONTENT: u32 = 0x014B;
+        unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(combo, CB_RESETCONTENT, None, None) };
+    }
+    let mut names = vec!["프린터 설정에 따름"];
+    names.extend(papers.iter().map(|(_, name)| name.as_str()));
+    hd::fill_combo(window, PAPER, &names, 0);
+    *state.papers.borrow_mut() = papers;
     if let Some(strip) = item(window, PRINTERS) {
         let _ = unsafe { InvalidateRect(Some(strip), None, true) };
     }
@@ -427,7 +440,7 @@ fn initialize(window: HWND, state: &State) {
     set_text(window, 1432, "100");
     set_text(window, 1434, "100");
     hd::fill_combo(window, BINDER, &BINDER_CHOICES, 0);
-    for id in [1435_u16, 1446, 1447, 1448, 1449, 1450, 1451, 1452] {
+    for id in [1435_u16, 1446, 1447, 1448, 1450, 1451] {
         let _ = unsafe { CheckDlgButton(window, i32::from(id), BST_CHECKED) };
     }
     enable(window, DOWN, false);
@@ -450,7 +463,6 @@ fn initialize(window: HWND, state: &State) {
     let _ = unsafe { CheckRadioButton(window, i32::from(BASIC), i32::from(NUP), i32::from(BASIC)) };
     hd::fill_combo(window, BASIC_KIND, &["자동 인쇄", "공급 용지에 맞추어"], 0);
     hd::fill_combo(window, NUP_COUNT, &["2쪽씩", "4쪽씩"], 0);
-    hd::fill_combo(window, PAPER, &["프린터 설정에 따름"], 0);
     hd::fill_combo(window, PRESET, &["사용자 지정"], 0);
     set_text(window, COPIES, "1");
     let _ = unsafe { CheckDlgButton(window, i32::from(COLLATE), BST_CHECKED) };
@@ -590,7 +602,10 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
     Ok(PrintExtras {
         toner_saving: checked(window, SAVING),
         booklet: checked(window, BOOKLET),
-        omit: [(1446_u16, 1_u8), (1447, 2), (1448, 4)].iter().filter(|(id, _)| !checked(window, *id)).map(|(_, flag)| flag).sum(),
+        omit: [(1446_u16, 1_u8), (1447, 2), (1448, 4), (1450, 8)].iter().filter(|(id, _)| !checked(window, *id)).map(|(_, flag)| flag).sum(),
+        field_guides: checked(window, 1449),
+        memos: checked(window, 1452),
+        memo_text: checked(window, 1453),
         header: checked(window, HEADER_ON).then(|| state.header.borrow().clone()),
         footer: checked(window, FOOTER_ON).then(|| state.footer.borrow().clone()),
         paper_frame: checked(window, FRAME),
@@ -646,6 +661,9 @@ fn accept(window: HWND, state: &State) {
         return warn(window, "매수에 1~9999 사이의 수를 입력하세요.");
     };
     set_copies(&mut mode, copies, checked(window, COLLATE));
+    if let Some(paper) = hd::combo_selection(window, PAPER).and_then(|chosen| chosen.checked_sub(1)).and_then(|chosen| state.papers.borrow().get(chosen).map(|(number, _)| *number)) {
+        crate::print_dialog::set_paper(&mut mode, paper);
+    }
     let layout = if !checked(window, NUP) {
         NUpMode::One
     } else if hd::combo_selection(window, NUP_COUNT) == Some(1) {

@@ -219,7 +219,14 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let outcome = std::cell::Cell::new(None);
-        self.run_formatting_edit(hwnd, scope, |preview| outcome.set(Some(preview.apply_paragraph_outline(paragraph, level))));
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            let styled = if crate::phrases::preference(crate::phrases::OUTLINE_STYLE) {
+                preview.apply_outline_style(paragraph, level)
+            } else {
+                Ok(())
+            };
+            outcome.set(Some(styled.and_then(|()| preview.apply_paragraph_outline(paragraph, level))));
+        });
         match (outcome.take(), level) {
             (Some(Ok(())), Some(level)) => self.set_notice(hwnd, &format!("개요 {} 수준으로 바꿨습니다.", level + 1)),
             (Some(Ok(())), None) => self.set_notice(hwnd, "개요를 해제했습니다."),

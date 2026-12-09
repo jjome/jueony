@@ -4710,7 +4710,7 @@ impl Document {
     }
 
     /// As [`Self::export_pdf`], leaving out what 인쇄's 선택 사항 turn off: 그리기 개체 (1),
-    /// 그림 개체 (2) and 양식 개체 (4).
+    /// 그림 개체 (2), 양식 개체 (4) and 형광펜 (8).
     pub fn export_print_pdf(&self, range: PageRange, omit: u8) -> Result<Vec<u8>, PdfExportError> {
         self.inner.export_print_pdf(range, omit)
     }

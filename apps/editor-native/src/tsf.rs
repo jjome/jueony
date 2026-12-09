@@ -819,7 +819,14 @@ impl ITextStoreACP_Impl for ComStore_Impl {
         if (!no_query && (start.is_null() || end.is_null())) || (!query && change.is_null()) {
             return Err(Error::from_hresult(E_POINTER));
         }
-        let range = self.state.projection.borrow().selection();
+        let mut range = self.state.projection.borrow().selection();
+        // 수정: typing (or a composition starting) at an empty selection replaces the next character.
+        if !query && range.start == range.end && crate::phrases::overwrite() {
+            let projection = self.state.projection.borrow();
+            if let Ok(after) = projection.units(range.end, projection.end()) {
+                range.end += crate::phrases::overwritten_units(after, 0) as i32;
+            }
+        }
         let result = if query {
             abi_change(self.state.projection.borrow().query_insert(range.start, range.end, length).map_err(store_error)?)
         } else {

@@ -49,6 +49,19 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        // <Insert> switches 삽입 and 수정, as the status bar shows; 삽입 잠금 keeps 삽입.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_INSERT.0 && !control && !shift
+            && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) && unsafe { GetFocus() } == hwnd
+        {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                if crate::phrases::toggle_overwrite() {
+                    invalidate(hwnd);
+                } else {
+                    self.set_notice(hwnd, "삽입 잠금이 켜져 있어 수정 상태로 바꿀 수 없습니다. 환경 설정 › 편집에서 끌 수 있습니다.");
+                }
+            }
+            return true;
+        }
         if body_select_all_shortcut(key, control, shift) && unsafe { GetFocus() } == hwnd {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.select_all_body(hwnd);

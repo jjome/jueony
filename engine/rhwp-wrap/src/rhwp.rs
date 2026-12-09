@@ -1184,7 +1184,7 @@ impl EngineDocument {
     }
 
     pub(super) fn export_print_pdf(&self, range: PageRange, omit: u8) -> Result<Vec<u8>, PdfExportError> {
-        if range.0.is_empty() || range.0.end > self.core.page_count() || omit > 7 {
+        if range.0.is_empty() || range.0.end > self.core.page_count() || omit > 15 {
             return Err(PdfExportError::InvalidPageRange);
         }
         let pages: Vec<u32> = range.0.collect();

@@ -870,6 +870,27 @@ impl Preview {
         }).collect()
     }
 
+    /// For 인쇄's 누름틀 안내문 and 메모: every empty field's prompt and every memo, with its page.
+    pub(crate) fn print_marks(&self, guides: bool, memos: bool) -> Vec<crate::print_extras::PrintMark> {
+        use crate::print_extras::PrintMark;
+        let mut marks = Vec::new();
+        if guides {
+            for (at, text) in self.editor.empty_field_guides(self.version).unwrap_or_default() {
+                if let Ok(rect) = self.editor.caret_rect(self.version, at) {
+                    marks.push(PrintMark::FieldGuide { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text });
+                }
+            }
+        }
+        if memos {
+            for memo in self.editor.body_memos(self.version).unwrap_or_default() {
+                if let Ok(rect) = self.editor.caret_rect(self.version, memo.position) {
+                    marks.push(PrintMark::Memo { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text: memo.text });
+                }
+            }
+        }
+        marks
+    }
+
     /// Empty 누름틀 on the shown page with their prompt text, placed at the field's caret.
     pub(crate) fn field_guide_marks(&self) -> Vec<([f32; 3], String)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };

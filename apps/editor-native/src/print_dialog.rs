@@ -900,6 +900,55 @@ pub(crate) fn set_copies(device_mode: &mut [MaybeUninit<u32>], copies: u16, coll
     }
 }
 
+/// 프린터 용지: the papers `printer` offers, as (DEVMODE paper number, name), in its own order.
+pub(crate) fn printer_papers(printer: &str) -> Vec<(u16, String)> {
+    const DC_PAPERS: u16 = 2;
+    const DC_PAPERNAMES: u16 = 16;
+    const NAME: usize = 64;
+    let device: Vec<u16> = printer.encode_utf16().chain([0]).collect();
+    let device = PCWSTR(device.as_ptr());
+    // SAFETY: a null output asks only for the count; the buffers below hold `count` entries.
+    let count = unsafe { DeviceCapabilitiesW(device, PCWSTR::null(), DC_PAPERS, windows::core::PWSTR::null(), std::ptr::null()) };
+    let Ok(count) = usize::try_from(count) else { return Vec::new() };
+    if count == 0 || count > 1024 {
+        return Vec::new();
+    }
+    let mut numbers = vec![0u16; count];
+    let mut names = vec![0u16; count * NAME];
+    let read = unsafe {
+        DeviceCapabilitiesW(device, PCWSTR::null(), DC_PAPERS, windows::core::PWSTR(numbers.as_mut_ptr()), std::ptr::null()) == count as i32
+            && DeviceCapabilitiesW(device, PCWSTR::null(), DC_PAPERNAMES, windows::core::PWSTR(names.as_mut_ptr()), std::ptr::null()) == count as i32
+    };
+    if !read {
+        return Vec::new();
+    }
+    numbers.into_iter().zip(names.chunks(NAME)).map(|(number, name)| {
+        let end = name.iter().position(|&unit| unit == 0).unwrap_or(NAME);
+        (number, String::from_utf16_lossy(&name[..end]))
+    }).filter(|(_, name)| !name.is_empty()).collect()
+}
+
+/// Puts paper number `paper` (DMPAPER_*) in a printer's DEVMODE.
+pub(crate) fn set_paper(device_mode: &mut [MaybeUninit<u32>], paper: u16) {
+    const DM_PAPERSIZE: u32 = 0x0002;
+    // The printer union starts after dmFields: dmOrientation, then dmPaperSize.
+    const FIELDS: usize = offset_of!(DEVMODEW, dmFields);
+    const PAPER: usize = FIELDS + 4 + 2;
+    if size_of_val(device_mode) < size_of::<DEVMODEW>() {
+        return;
+    }
+    // SAFETY: the buffer is at least one DEVMODEW long and both offsets lie in its public part.
+    unsafe {
+        let bytes = device_mode.as_mut_ptr().cast::<u8>();
+        let fields = bytes.add(FIELDS).cast::<u32>();
+        fields.write_unaligned(fields.read_unaligned() | DM_PAPERSIZE);
+        bytes.add(PAPER).cast::<i16>().write_unaligned(paper as i16);
+    }
+}
+
+windows::core::link!("winspool.drv" "system" fn DeviceCapabilitiesW(
+    device: PCWSTR, port: PCWSTR, capability: u16, output: windows::core::PWSTR, mode: *const DEVMODEW,
+) -> i32);
 windows::core::link!("winspool.drv" "system" fn GetDefaultPrinterW(buffer: windows::core::PWSTR, size: *mut u32) -> windows::core::BOOL);
 windows::core::link!("winspool.drv" "system" fn EnumPrintersW(
     flags: u32, name: PCWSTR, level: u32, buffer: *mut u8, size: u32, needed: *mut u32, returned: *mut u32,

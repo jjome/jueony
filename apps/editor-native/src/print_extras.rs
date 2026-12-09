@@ -38,8 +38,31 @@ pub(crate) struct PrintExtras {
     pub(crate) booklet: bool,
     /// 일부분 with separate pages, as offsets into the approved span in printing order.
     pub(crate) page_list: Option<Vec<u32>>,
-    /// 선택 사항 turned off: 1 그리기 개체, 2 그림 개체, 4 양식 개체, left out of the print PDF.
+    /// 선택 사항 turned off: 1 그리기 개체, 2 그림 개체, 4 양식 개체, 8 형광펜, left out of the print PDF.
     pub(crate) omit: u8,
+    /// 선택 사항 the screen draws over the page: 누름틀 안내문, 메모 and 메모 내용.
+    pub(crate) field_guides: bool,
+    pub(crate) memos: bool,
+    pub(crate) memo_text: bool,
+    /// What those choices add, gathered from the document for the printed pages.
+    pub(crate) marks: Vec<PrintMark>,
+}
+
+/// One screen-only mark 인쇄 adds to a page, at a caret (x, y, height in page DIPs).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PrintMark {
+    /// An empty 누름틀's prompt, in red where the field is.
+    FieldGuide { page: u32, at: [f32; 3], text: String },
+    /// A memo's anchor, with its text for 메모 내용's box in the right margin.
+    Memo { page: u32, at: [f32; 3], text: String },
+}
+
+impl PrintMark {
+    fn page(&self) -> u32 {
+        match self {
+            Self::FieldGuide { page, .. } | Self::Memo { page, .. } => *page,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,7 +124,7 @@ impl PrintExtras {
 
     pub(crate) fn is_empty(&self) -> bool {
         !self.toner_saving && self.header.is_none() && self.footer.is_none() && !self.paper_frame && self.binder == 0
-            && self.watermark.is_none()
+            && self.watermark.is_none() && self.marks.is_empty()
     }
 
     /// Applies the choices to one page picture: `number` counts from 1 among `count` pages.
@@ -137,6 +160,10 @@ impl PrintExtras {
         }
         if self.paper_frame || self.binder != 0 || self.header.is_some() || self.footer.is_some() {
             draw_marks(page, self, number, count, mm);
+        }
+        let shown: Vec<&PrintMark> = self.marks.iter().filter(|mark| mark.page() + 1 == number).collect();
+        if !shown.is_empty() {
+            draw_screen_marks(page, &shown, self.memo_text, mm);
         }
         if self.toner_saving {
             for row in page.bgrx.chunks_exact_mut(page.stride) {
@@ -369,6 +396,74 @@ fn draw_marks(page: &mut PrintRasterPage, extras: &PrintExtras, number: u32, cou
     }
 }
 
+/// Draws 누름틀 안내문 and 메모 as the screen shows them: a prompt in red at its field, a small
+/// memo-coloured mark at each memo, and with `memo_text` the memo in a box in the right margin.
+fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text: bool, mm: impl Fn(f64) -> i32) {
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DT_WORDBREAK, FillRect, FrameRect};
+    let Some(mut surface) = Surface::new(page.width, page.height) else { return };
+    let stride = page.width as usize * 4;
+    for (row, target) in page.bgrx.chunks_exact(page.stride).zip(surface.pixels().chunks_exact_mut(stride)) {
+        target.copy_from_slice(&row[..stride]);
+    }
+    let scale = f64::from(page.width) / f64::from(page.source_width_dips).max(1.0);
+    let px = |dips: f32| (f64::from(dips) * scale).round() as i32;
+    let colour = |[r, g, b]: [u8; 3]| COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
+    let look = crate::phrases::memo_look();
+    let edge = colour(crate::phrases::MEMO_EDGES[usize::from(look.edge)].1);
+    let fill = colour(crate::phrases::MEMO_FILLS[usize::from(look.fill)].1);
+    let mut next_top = 0;
+    unsafe {
+        SetBkMode(surface.dc, TRANSPARENT);
+        for mark in marks {
+            match mark {
+                PrintMark::FieldGuide { at: [x, y, height], text, .. } => {
+                    let handle = font("맑은 고딕", (px(*height) * 3 / 4).max(1), 0);
+                    let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
+                    SetTextColor(surface.dc, COLORREF(0x0028_28DC));
+                    let mut wide: Vec<u16> = text.encode_utf16().collect();
+                    let mut area = RECT { left: px(*x), top: px(*y), right: page.width as i32, bottom: px(*y + *height) };
+                    DrawTextW(surface.dc, &mut wide, &mut area, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+                    SelectObject(surface.dc, old_font);
+                    let _ = DeleteObject(HGDIOBJ(handle.0));
+                }
+                PrintMark::Memo { at: [x, y, height], text, .. } => {
+                    let side = mm(1.5).max(2);
+                    let anchor = RECT { left: px(*x) - side / 2, top: px(*y) - side / 2, right: px(*x) + side / 2, bottom: px(*y) + side / 2 };
+                    let brush = CreateSolidBrush(edge);
+                    FillRect(surface.dc, &anchor, brush);
+                    if memo_text {
+                        let width = mm(f64::from(look.width) / 10.0).max(mm(20.0));
+                        let right = page.width as i32 - mm(4.0);
+                        let handle = font("맑은 고딕", mm(2.8).max(1), 0);
+                        let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
+                        let mut wide: Vec<u16> = text.encode_utf16().collect();
+                        let inset = mm(1.5);
+                        let top = px(*y).max(next_top);
+                        let mut measure = RECT { left: right - width + inset, top: top + inset, right: right - inset, bottom: top + inset };
+                        DrawTextW(surface.dc, &mut wide, &mut measure, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+                        let box_area = RECT { left: right - width, top, right, bottom: measure.bottom.max(top + px(*height)) + inset };
+                        let paper = CreateSolidBrush(fill);
+                        FillRect(surface.dc, &box_area, paper);
+                        let _ = DeleteObject(HGDIOBJ(paper.0));
+                        FrameRect(surface.dc, &box_area, brush);
+                        SetTextColor(surface.dc, COLORREF(0));
+                        let mut text_area = RECT { left: right - width + inset, top: top + inset, right: right - inset, bottom: box_area.bottom };
+                        DrawTextW(surface.dc, &mut wide, &mut text_area, DT_WORDBREAK | DT_NOPREFIX);
+                        SelectObject(surface.dc, old_font);
+                        let _ = DeleteObject(HGDIOBJ(handle.0));
+                        next_top = box_area.bottom + mm(1.0);
+                    }
+                    let _ = DeleteObject(HGDIOBJ(brush.0));
+                }
+            }
+        }
+    }
+    let source = surface.pixels().to_vec();
+    for (row, target) in source.chunks_exact(stride).zip(page.bgrx.chunks_exact_mut(page.stride)) {
+        target[..stride].copy_from_slice(row);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +486,28 @@ mod tests {
         let mut page = blank(40, 40);
         extras.apply(&mut page, 1, 1);
         assert_eq!(inked(&page), 0);
+    }
+
+    #[test]
+    fn field_guides_and_memos_print_only_on_their_page() {
+        let red = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[2] > 150 && pixel[1] < 120 && pixel[0] < 120).count();
+        let guide = PrintMark::FieldGuide { page: 1, at: [20.0, 40.0, 30.0], text: "여기에 입력".into() };
+        let extras = PrintExtras { marks: vec![guide], ..PrintExtras::default() };
+        let mut other = blank(400, 400);
+        extras.apply(&mut other, 1, 2);
+        assert_eq!(inked(&other), 0, "page 1 has no marks");
+        let mut shown = blank(400, 400);
+        extras.apply(&mut shown, 2, 2);
+        assert!(red(&shown) > 20, "the prompt prints in red");
+
+        let memo = PrintMark::Memo { page: 0, at: [50.0, 60.0, 20.0], text: "메모 내용입니다".into() };
+        let mut anchor_only = blank(800, 800);
+        PrintExtras { marks: vec![memo.clone()], ..PrintExtras::default() }.apply(&mut anchor_only, 1, 1);
+        let mut with_text = blank(800, 800);
+        PrintExtras { marks: vec![memo], memo_text: true, ..PrintExtras::default() }.apply(&mut with_text, 1, 1);
+        assert!(inked(&anchor_only) > 0, "the memo's anchor mark prints");
+        let changed = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[..3] != [255, 255, 255]).count();
+        assert!(changed(&with_text) > changed(&anchor_only) + 1000, "메모 내용 adds the margin box");
     }
 
     #[test]

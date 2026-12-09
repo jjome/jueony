@@ -124,11 +124,44 @@ pub(crate) const BACKUP: u16 = 3101;
 pub(crate) const OPEN_AT_START: u16 = 3010;
 /// 도구 상자 풍선 도움말 표시: a ribbon or toolbar button names its command under the pointer.
 pub(crate) const TOOLTIPS: u16 = 3706;
+/// 삽입 잠금: <Insert> does not switch typing to 수정 (overwrite).
+pub(crate) const INSERT_LOCK: u16 = 3020;
+/// 개요 번호 삽입 문단에 개요 스타일 자동 적용: 개요 적용 and 수준 changes also set "개요 N".
+pub(crate) const OUTLINE_STYLE: u16 = 3014;
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 7] = [
+pub(crate) const PREFERENCES: [(u16, bool); 9] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false),
 ];
+
+thread_local! {
+    static OVERWRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether typing is in 수정 (overwrite) rather than 삽입; 삽입 잠금 keeps it 삽입.
+pub(crate) fn overwrite() -> bool {
+    OVERWRITE.get() && !preference(INSERT_LOCK)
+}
+
+/// <Insert>: switches 삽입 and 수정 unless 삽입 잠금 holds; returns whether it switched.
+pub(crate) fn toggle_overwrite() -> bool {
+    if preference(INSERT_LOCK) {
+        OVERWRITE.set(false);
+        return false;
+    }
+    OVERWRITE.set(!OVERWRITE.get());
+    true
+}
+
+/// In 수정, how many UTF-16 units after an empty selection at `at` the next typed character
+/// replaces: one character, never a paragraph end, a control or an object.
+pub(crate) fn overwritten_units(text: &[u16], at: usize) -> usize {
+    match text.get(at) {
+        Some(&unit) if (0xD800..0xDC00).contains(&unit) && text.get(at + 1).is_some_and(|low| (0xDC00..0xE000).contains(low)) => 2,
+        Some(&unit) if unit >= 0x20 && unit != 0xFFFC && !(0xD800..0xE000).contains(&unit) => 1,
+        _ => 0,
+    }
+}
 
 thread_local! {
     static PREFERENCE_CACHE: std::cell::RefCell<Option<Vec<(u16, bool)>>> = const { std::cell::RefCell::new(None) };
@@ -482,10 +515,23 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
+    }
+
+    #[test]
+    fn overwrite_replaces_one_character_but_not_a_paragraph_end_or_object() {
+        let text: Vec<u16> = "가😀\u{FFFC}\t".encode_utf16().collect();
+        assert_eq!(super::overwritten_units(&text, 0), 1);
+        assert_eq!(super::overwritten_units(&text, 1), 2);
+        assert_eq!(super::overwritten_units(&text, 3), 0);
+        assert_eq!(super::overwritten_units(&text, 4), 0);
+        assert_eq!(super::overwritten_units(&text, 5), 0);
+        assert!(!super::overwrite());
+        assert!(super::toggle_overwrite() && super::overwrite());
+        assert!(super::toggle_overwrite() && !super::overwrite());
     }
 
     #[test]

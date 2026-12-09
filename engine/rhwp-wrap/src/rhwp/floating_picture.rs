@@ -304,9 +304,28 @@ mod tests {
         assert!(has_image(&shapes_only), "leaving out drawings keeps pictures");
         let without = source.export_print_pdf(crate::PageRange(0..1), 2).unwrap();
         assert!(!has_image(&without), "그림 개체 off leaves the picture out");
-        assert_eq!(source.export_print_pdf(crate::PageRange(0..1), 8), Err(crate::PdfExportError::InvalidPageRange));
+        assert_eq!(source.export_print_pdf(crate::PageRange(0..1), 16), Err(crate::PdfExportError::InvalidPageRange));
         // The cached page is untouched: a plain export still has the picture.
         assert!(has_image(&source.export_pdf(crate::PageRange(0..1)).unwrap()));
+    }
+
+    /// 인쇄's 형광펜 off prints highlighted text as if it had no 형광펜.
+    #[test]
+    fn print_pdf_leaves_out_highlights_when_asked() {
+        let text = |shade: Option<[u8; 3]>| {
+            let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            document.apply(crate::DocumentEdit::ReplaceText { range: crate::TextRange { paragraph, bytes: 0..0 }, replacement: "형광펜 시험" }).unwrap();
+            if let Some(shade) = shade {
+                document.set_body_shade_color(crate::TextRange { paragraph, bytes: 0.."형광펜".len() }, shade).unwrap();
+            }
+            document
+        };
+        let plain = text(None).export_print_pdf(crate::PageRange(0..1), 0).unwrap();
+        let marked = text(Some([255, 255, 0]));
+        assert_eq!(text(None).export_print_pdf(crate::PageRange(0..1), 0).unwrap(), plain, "print PDFs are repeatable");
+        assert_ne!(marked.export_print_pdf(crate::PageRange(0..1), 0).unwrap(), plain, "형광펜 is printed by default");
+        assert_eq!(marked.export_print_pdf(crate::PageRange(0..1), 8).unwrap(), plain, "형광펜 off prints no shade");
     }
 
     #[test]

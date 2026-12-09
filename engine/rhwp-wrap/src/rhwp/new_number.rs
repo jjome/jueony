@@ -83,6 +83,21 @@ mod tests {
         }
     }
 
+    /// 인터넷 문서: one HTML page holding every page, with an escaped title and the body text.
+    #[test]
+    fn html_export_holds_every_page() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "인터넷" }).unwrap();
+        document.insert_page_break(TextPosition { paragraph: first, byte: "인터넷".len() }).unwrap();
+        let html = document.export_html("보고서 <초안>").unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<title>보고서 &lt;초안&gt;</title>"));
+        assert_eq!(html.matches("class=\"hwp-page\"").count(), 2);
+        assert!(html.contains('인') && html.contains('넷'), "the text is in the page");
+        assert!(html.trim_end().ends_with("</html>"));
+    }
+
     /// 인쇄's 쪽 번호 기준으로 인쇄 reads the number each page prints, which 쪽 새 번호 restarts.
     #[test]
     fn printed_page_numbers_follow_a_new_page_number() {

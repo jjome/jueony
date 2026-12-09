@@ -1267,6 +1267,10 @@ impl Host {
         self.editing.insert_hyperlink(doc, version, range, uri)
     }
 
+    pub(crate) fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
+        self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
+    }
+
     pub(crate) fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
         self.engine().body_object_description(self.current_document(version).ok()?.engine_document(), object)
     }

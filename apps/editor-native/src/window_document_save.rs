@@ -64,6 +64,14 @@ impl WindowState {
                 }
             }
             Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                // 인터넷 문서 (*.htm): an HTML copy; the document keeps its own file.
+                Ok(Some(path)) if path.extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("htm") || extension.eq_ignore_ascii_case("html")
+                }) => {
+                    let written = self.preview.borrow().save_html_copy(&path);
+                    self.set_notice(hwnd, if written { "인터넷 문서로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다." } else { "인터넷 문서로 저장하지 못했습니다." });
+                    return written;
+                }
                 Ok(Some(path)) if self.active_document_tab() == source_tab
                     && self.manual_model_tab_epoch.get() == source_tab_epoch
                     && self.preview.borrow().is_current_version(version) => session.save(Some(path)),

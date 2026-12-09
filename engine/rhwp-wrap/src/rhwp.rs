@@ -2938,3 +2938,23 @@ impl EngineDocument {
         (!description.is_empty()).then(|| description.to_owned())
     }
 }
+
+impl EngineDocument {
+    /// 인터넷 문서: every page as positioned HTML in one page, titled `title`.
+    pub(super) fn export_html(&self, title: &str) -> Option<String> {
+        let escaped: String = title.chars().map(|ch| match ch {
+            '<' => "&lt;".to_owned(), '>' => "&gt;".to_owned(), '&' => "&amp;".to_owned(), '"' => "&quot;".to_owned(),
+            ch => ch.to_string(),
+        }).collect();
+        let mut html = format!(
+            "<!DOCTYPE html>\n<html lang=\"ko\">\n<head>\n<meta charset=\"utf-8\">\n<title>{escaped}</title>\n\
+             <style>body{{background:#e8e8e8;margin:0;padding:16px}}.hwp-page{{background:#fff;margin:0 auto 16px auto;box-shadow:0 0 4px #999}}</style>\n\
+             </head>\n<body>\n"
+        );
+        for page in 0..self.core.page_count() {
+            html.push_str(&self.core.render_page_html_native(page).ok()?);
+        }
+        html.push_str("</body>\n</html>\n");
+        Some(html)
+    }
+}

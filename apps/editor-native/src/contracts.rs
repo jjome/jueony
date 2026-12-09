@@ -816,6 +816,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 인터넷 문서: the document as one HTML page.
+    fn export_html(&self, _document: &Self::Document, _title: &str) -> Option<String> {
+        None
+    }
+
     /// 개체 설명문 of a body picture, table or drawing object.
     fn body_object_description(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<String> {
         None

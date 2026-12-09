@@ -406,10 +406,14 @@ fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Opt
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
-    let filters = [
+    let mut filters = vec![
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
     ];
+    // 환경 설정 › 저장 파일 형식에 인터넷 문서(*.htm) 추가.
+    if crate::phrases::preference(crate::phrases::HTML_TYPE) {
+        filters.push(COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm)"), pszSpec: w!("*.htm;*.html") });
+    }
     let (index, extension) = match format {
         DocumentFormat::Hwp => (1, w!("hwp")),
         DocumentFormat::Hwpx => (2, w!("hwpx")),

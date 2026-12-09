@@ -3650,6 +3650,12 @@ impl Document {
         self.inner.pictures_in_paragraph(paragraph)
     }
 
+    /// 인터넷 문서 (*.htm): the whole document as one HTML page of positioned pages; none when a
+    /// page cannot be drawn.
+    pub fn export_html(&self, title: &str) -> Option<String> {
+        self.inner.export_html(title)
+    }
+
     /// 개체 설명문: the description a body picture, table or drawing object carries; none when
     /// it has none or the address holds no object.
     pub fn body_object_description(&self, address: BodyObjectAddress) -> Option<String> {

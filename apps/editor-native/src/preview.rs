@@ -7853,16 +7853,26 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
     }
 
-    /// 동시 저장: the saved document again as `kind` (0 PDF, 1 HWP, 2 HWPX) in `folder` (beside the
+    /// 인터넷 문서로 저장: writes the document as HTML at `path`; the document stays bound to its
+    /// own file.
+    pub(crate) fn save_html_copy(&self, path: &Path) -> bool {
+        let title = self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned());
+        self.editor.export_html(self.version, &title).is_some_and(|html| std::fs::write(path, html).is_ok())
+    }
+
+    /// 동시 저장: the saved document again as `kind` (0 PDF, 1 HWP, 2 HWPX, 3 HTML) in `folder` (beside the
     /// document when none), under the document's name. Returns where it went.
     pub(crate) fn save_companion_copy(&self, kind: u8, folder: Option<&Path>) -> Option<PathBuf> {
         let saved = self.file_path()?;
-        let extension = ["pdf", "hwp", "hwpx"].get(usize::from(kind))?;
+        let extension = ["pdf", "hwp", "hwpx", "htm"].get(usize::from(kind))?;
         let target = folder.map_or_else(|| saved.parent().map(Path::to_path_buf), |folder| Some(folder.to_path_buf()))?
             .join(saved.file_stem()?).with_extension(extension);
         if target == saved {
             // Already saved in that format there.
             return Some(target);
+        }
+        if kind == 3 {
+            return self.save_html_copy(&target).then_some(target);
         }
         let bytes = match kind {
             0 => self.editor.pdf_bytes(self.version, 0..self.page_count().ok()?).ok()?,
@@ -9882,6 +9892,10 @@ mod tests {
         let before = std::fs::read(&saved).unwrap();
         assert_eq!(preview.save_companion_copy(2, None), Some(saved.clone()), "the same file is not written again");
         assert_eq!(std::fs::read(&saved).unwrap(), before);
+        let html = preview.save_companion_copy(3, None).unwrap();
+        assert_eq!(html, scratch.path().join("보고서.htm"));
+        let page = std::fs::read_to_string(&html).unwrap();
+        assert!(page.starts_with("<!DOCTYPE html>") && page.contains("<title>보고서</title>"));
     }
 
     #[test]

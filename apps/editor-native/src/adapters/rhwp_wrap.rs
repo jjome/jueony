@@ -2854,6 +2854,10 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn export_html(&self, document: &Document, title: &str) -> Option<String> {
+        document.export_html(title)
+    }
+
     fn body_object_description(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<String> {
         document.body_object_description(engine_body_object(object))
     }

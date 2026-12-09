@@ -1394,6 +1394,11 @@ impl Jueony {
         self.host.insert_hyperlink(version, range, uri)
     }
 
+    /// 인터넷 문서 (*.htm): the document as one HTML page.
+    pub fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
+        self.host.export_html(version, title)
+    }
+
     /// 개체 설명문 of a body picture, table or drawing object; none when it has none.
     pub fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
         self.host.body_object_description(version, object)

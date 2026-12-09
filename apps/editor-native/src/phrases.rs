@@ -161,6 +161,20 @@ pub(crate) fn hyperlink_look() -> jueony_editor_native::HyperlinkLook {
     }
 }
 
+/// 코드 형식 › 텍스트 읽기: 지정 (3501 "1") reads text files in 3502's code; 판단 후 확인 works it out.
+pub(crate) const TEXT_READ_FIXED: u16 = 3501;
+pub(crate) const TEXT_READ_CODE: u16 = 3502;
+/// 텍스트 읽기 › 문단 단위: lines between empty lines join into one paragraph.
+pub(crate) const TEXT_BY_PARAGRAPH: u16 = 3504;
+
+/// The code a text file is read in: an index into `text_import::TEXT_CODES`, 0 working it out.
+pub(crate) fn text_read_code() -> usize {
+    if preference_text(TEXT_READ_FIXED).trim() != "1" {
+        return 0;
+    }
+    preference_text(TEXT_READ_CODE).trim().parse::<usize>().ok().filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0)
+}
+
 /// 임시 폴더에 저장할 때 안내문 띄우기: saving into the temporary folder says it may be cleaned away.
 pub(crate) const TEMP_SAVE_NOTICE: u16 = 3107;
 /// 새 문서를 저장할 때 문서 암호 설정: a new document's first save goes on to 문서 암호 설정.
@@ -214,9 +228,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 22] = [
+pub(crate) const PREFERENCES: [(u16, bool); 23] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false),
 ];
 
 thread_local! {
@@ -600,8 +614,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

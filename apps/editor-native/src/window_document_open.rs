@@ -20,6 +20,9 @@ impl WindowState {
             self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
             return;
         }
+        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) {
+            return self.open_text_document(hwnd, &path);
+        }
         use jueony_editor_native::PreparedFileOpen;
         let chosen = path.clone();
         let prepared = self.preview.borrow().prepare_file_open(path);
@@ -117,6 +120,29 @@ impl WindowState {
         let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
             .encode_utf16().chain([0]).collect();
         unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
+    }
+
+    /// 불러오기 of a text file: its lines as a new, unsaved document in a tab of its own.
+    pub(super) fn open_text_document(&self, hwnd: HWND, path: &std::path::Path) {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(_) => return show_file_error(hwnd, "텍스트 문서를 읽을 수 없습니다."),
+        };
+        let Some((text, code)) = crate::text_import::decode(&bytes, crate::phrases::text_read_code()) else {
+            return show_file_error(hwnd, "텍스트 문서를 고른 코드로 읽을 수 없습니다. 환경 설정 › 코드 형식을 확인하세요.");
+        };
+        let body = crate::text_import::paragraphs(&text, crate::phrases::preference(crate::phrases::TEXT_BY_PARAGRAPH));
+        let Ok(defaults) = self.new_document_defaults() else {
+            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+        };
+        match Preview::new_body_draft(defaults, &body) {
+            Ok(preview) => {
+                if self.publish_document_tab(hwnd, preview) {
+                    self.set_notice(hwnd, format!("텍스트 문서를 {}(으)로 읽어 새 문서로 열었습니다.", crate::text_import::TEXT_CODES[code]));
+                }
+            }
+            Err(_) => show_file_error(hwnd, "텍스트 문서를 새 문서로 만들 수 없습니다."),
+        }
     }
 
     /// 환경 설정's 새 창으로 (`target` 1) starts another Jueony window on `path`; 현재 창에 새 탭으로

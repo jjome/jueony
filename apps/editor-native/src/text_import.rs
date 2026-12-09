@@ -1,0 +1,102 @@
+//! 불러오기 of a text file (*.txt), as 환경 설정 › 코드 형식 › 텍스트 읽기 says: the code a file is
+//! read in, and whether lines join into 문단 단위 paragraphs.
+
+/// 텍스트 읽기 › 지정's codes: 자동 (byte order mark, then UTF-8, then 한국어), 유니코드 (UTF-16),
+/// UTF-8 and 한국어 (KS 완성형, code page 949).
+pub(crate) const TEXT_CODES: [&str; 4] = ["자동 판단", "유니코드(UTF-16)", "UTF-8", "한국어(KS 완성형)"];
+
+/// The text of `bytes` in code `code` (an index into [`TEXT_CODES`]) and the code it was read in.
+pub(crate) fn decode(bytes: &[u8], code: usize) -> Option<(String, usize)> {
+    let utf16 = |bytes: &[u8], big: bool| {
+        let units: Vec<u16> = bytes.chunks_exact(2)
+            .map(|pair| if big { u16::from_be_bytes([pair[0], pair[1]]) } else { u16::from_le_bytes([pair[0], pair[1]]) })
+            .collect();
+        String::from_utf16(&units).ok()
+    };
+    match code {
+        1 => match bytes {
+            [0xFE, 0xFF, rest @ ..] => utf16(rest, true),
+            [0xFF, 0xFE, rest @ ..] => utf16(rest, false),
+            _ => utf16(bytes, false),
+        }.map(|text| (text, 1)),
+        2 => std::str::from_utf8(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)).ok().map(|text| (text.to_owned(), 2)),
+        3 => korean(bytes).map(|text| (text, 3)),
+        _ => match bytes {
+            [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] => decode(bytes, 1),
+            [0xEF, 0xBB, 0xBF, ..] => decode(bytes, 2),
+            _ => std::str::from_utf8(bytes).ok().map(|text| (text.to_owned(), 2)).or_else(|| decode(bytes, 3)),
+        },
+    }
+}
+
+/// Bytes in the Korean Windows code page (949).
+fn korean(bytes: &[u8]) -> Option<String> {
+    const MB_ERR_INVALID_CHARS: u32 = 0x08;
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    let count = i32::try_from(bytes.len()).ok()?;
+    let length = unsafe { MultiByteToWideChar(949, MB_ERR_INVALID_CHARS, bytes.as_ptr(), count, std::ptr::null_mut(), 0) };
+    let mut units = vec![0u16; usize::try_from(length).ok().filter(|length| *length > 0)?];
+    let written = unsafe { MultiByteToWideChar(949, MB_ERR_INVALID_CHARS, bytes.as_ptr(), count, units.as_mut_ptr(), length) };
+    units.truncate(usize::try_from(written).ok()?);
+    String::from_utf16(&units).ok()
+}
+
+/// The paragraphs of `text`, one per line, or with `by_paragraph` (문단 단위) one per block of
+/// lines between empty lines, its lines joined by a space. Lines end with "\r\n".
+pub(crate) fn paragraphs(text: &str, by_paragraph: bool) -> String {
+    let lines = text.lines().map(|line| line.trim_end_matches('\r'));
+    if !by_paragraph {
+        return lines.collect::<Vec<_>>().join("\r\n");
+    }
+    let mut blocks: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            if !current.is_empty() {
+                blocks.push(current.join(" "));
+                current.clear();
+            }
+        } else {
+            current.push(line.trim());
+        }
+    }
+    if !current.is_empty() {
+        blocks.push(current.join(" "));
+    }
+    blocks.join("\r\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_read_as_chosen_or_worked_out() {
+        let utf8 = "가나 abc".as_bytes();
+        assert_eq!(decode(utf8, 0), Some(("가나 abc".to_owned(), 2)));
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(utf8);
+        assert_eq!(decode(&bom, 0).unwrap().0, "가나 abc");
+        let mut wide = vec![0xFF, 0xFE];
+        wide.extend("가나".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode(&wide, 0), Some(("가나".to_owned(), 1)));
+        // "가나" in code page 949.
+        let korean = [0xB0, 0xA1, 0xB3, 0xAA];
+        assert_eq!(decode(&korean, 0), Some(("가나".to_owned(), 3)));
+        assert_eq!(decode(&korean, 3).unwrap().0, "가나");
+        assert_eq!(decode(&korean, 2), None, "not UTF-8");
+    }
+
+    #[test]
+    fn lines_become_paragraphs_or_join_by_blank_lines() {
+        let text = "첫 줄\r\n이어진 줄\r\n\r\n둘째 문단\n";
+        assert_eq!(paragraphs(text, false), "첫 줄\r\n이어진 줄\r\n\r\n둘째 문단");
+        assert_eq!(paragraphs(text, true), "첫 줄 이어진 줄\r\n둘째 문단");
+    }
+}
+
+windows::core::link!("kernel32.dll" "system" fn MultiByteToWideChar(
+    code_page: u32, flags: u32, source: *const u8, source_length: i32, target: *mut u16, target_length: i32,
+) -> i32);

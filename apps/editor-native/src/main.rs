@@ -133,6 +133,7 @@ mod print_preview;
 #[cfg(windows)]
 mod print_extras;
 mod proof_marks;
+mod text_import;
 mod print_raster;
 #[cfg(windows)]
 mod pdf_ocr_copy_dialog;

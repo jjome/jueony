@@ -83,7 +83,8 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
         });
         return Ok(selected);
     }
-    selected_path(&dialog, owner)
+    // 텍스트 문서 open as a new document.
+    selected_path_or(&dialog, owner, &["txt"])
 }
 
 pub(crate) fn open_work_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -182,10 +183,11 @@ pub(crate) use modal_test::{LINKED_REFERENCE_REQUEST, REFERENCE_PICKER_OPENED};
 pub(crate) use modal_test::TEMPORARY_REFERENCE_REQUEST;
 
 fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
-    configured_input_dialog("문서 열기", &[COMDLG_FILTERSPEC {
-        pszName: w!("한글 문서 (*.hwp; *.hwpx)"),
-        pszSpec: w!("*.hwp;*.hwpx"),
-    }])
+    configured_input_dialog("문서 열기", &[
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") },
+        // 텍스트 문서 open as a new document, read as 환경 설정 › 코드 형식 says.
+        COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
+    ])
 }
 
 pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -402,7 +404,9 @@ fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Opt
     if let Some((path, cancel)) = modal_test::FORM_SAVE_REQUEST.take() {
         return modal_test::drive_form_save(dialog, owner, &path, cancel).map(new_destination).transpose();
     }
-    selected_path(dialog, owner)?.map(new_destination).transpose()
+    // 인터넷 문서 (*.htm) when 환경 설정 adds it to the types.
+    let html: &[&str] = if crate::phrases::preference(crate::phrases::HTML_TYPE) { &["htm", "html"] } else { &[] };
+    selected_path_or(dialog, owner, html)?.map(new_destination).transpose()
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
@@ -529,9 +533,19 @@ fn configured_output_dialog(
 }
 
 fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    selected_path_or(dialog, owner, &[])
+}
+
+/// As [`selected_path`], also accepting an absolute path with one of the `extra` extensions.
+fn selected_path_or(dialog: &IFileDialog, owner: HWND, extra: &[&str]) -> Result<Option<PathBuf>, FileDialogError> {
     let path = selected_filesystem_path(dialog, owner)?;
     if let Some(path) = &path {
-        validate_document_path(path)?;
+        let other = path.is_absolute() && path.extension().is_some_and(|extension| {
+            extra.iter().any(|wanted| extension.eq_ignore_ascii_case(wanted))
+        });
+        if !other {
+            validate_document_path(path)?;
+        }
     }
     Ok(path)
 }

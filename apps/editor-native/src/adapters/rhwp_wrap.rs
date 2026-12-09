@@ -2950,11 +2950,11 @@ impl DocumentEngine for RhwpWrap {
 
     fn insert_table_with_layout(
         &self, document: &mut Document, at: TextPosition, rows: u16, columns: u16, width: PageLength,
-        height: Option<PageLength>, treat_as_char: bool,
+        height: Option<PageLength>, placement: crate::TablePlacement,
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
         use rhwp_wrap::TableCreationError;
 
-        let layout = rhwp_wrap::TableCreationLayout { height: height.map(|height| rhwp_wrap::PageLength(height.0)), treat_as_char };
+        let layout = rhwp_wrap::TableCreationLayout { height: height.map(|height| rhwp_wrap::PageLength(height.0)), treat_as_char: placement.treat_as_char, position: placement.position };
         let created = document.insert_table_with_layout(engine_position(at), rows, columns, rhwp_wrap::PageLength(width.0), layout)
             .map_err(|error| match error {
                 TableCreationError::InvalidWidth => DocumentError::InvalidTableWidth,
@@ -3544,6 +3544,14 @@ impl DocumentEngine for RhwpWrap {
 
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         document.export_pdf(PageRange(pages)).map_err(pdf_export_error)
+    }
+
+    fn print_pdf(&self, document: &Document, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        document.export_print_pdf(PageRange(pages), omit).map_err(pdf_export_error)
+    }
+
+    fn printed_page_numbers(&self, document: &Document) -> Result<Vec<u32>, DocumentError> {
+        document.printed_page_numbers().ok_or(DocumentError::EngineFailure)
     }
 
     fn preview_pdf_pages(&self, document: &Document, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {

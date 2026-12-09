@@ -58,12 +58,41 @@ pub(crate) fn start_print_with_options(
     mode: NUpMode,
     order: PageOrder,
     scale: PrintScale,
+    extras: crate::print_extras::PrintExtras,
+    output: Option<PathBuf>,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print".into())
         .spawn(move || {
-            let pages = subset_pages(settings.pages(), order)?;
-            submit_pdf(&pdf, settings, &name, mode, pages, scale, None, None)
+            let pages = match &extras.page_list {
+                // Separate pages keep their own order; 홀짝 and 역순 still apply.
+                Some(list) => {
+                    let first = settings.pages().start;
+                    ordered_pages(list.iter().map(|offset| first + offset), order)?.into_iter().map(|page| page - first).collect()
+                }
+                None => subset_pages(settings.pages(), order)?,
+            };
+            // 소책자: folding order, two to a side; the printer's 양면 setting prints the back.
+            let (pages, mode) = if extras.booklet { (booklet_order(&pages), NUpMode::Two) } else { (pages, mode) };
+            submit_pdf_with(&pdf, settings, &name, mode, pages, scale, output.as_deref(), None, &extras)
         })
+}
+
+/// A blank side of a 소책자 sheet, where the pages do not fill the last sheet.
+pub(crate) const BLANK: u32 = u32::MAX;
+
+/// 소책자 order: each sheet's front holds the last and the first page, its back the second and
+/// the second last, and so on inwards, with [`BLANK`] for pages past the end.
+pub(crate) fn booklet_order(pages: &[u32]) -> Vec<u32> {
+    let count = pages.len().div_ceil(4) * 4;
+    let at = |index: usize| pages.get(index).copied().unwrap_or(BLANK);
+    let mut order = Vec::with_capacity(count);
+    let (mut low, mut high) = (0, count.saturating_sub(1));
+    while low < high {
+        order.extend([at(high), at(low), at(low + 1), at(high - 1)]);
+        low += 2;
+        high -= 2;
+    }
+    order
 }
 
 pub(crate) fn start_print_preview(
@@ -111,6 +140,27 @@ fn submit_pdf(
     output: Option<&Path>,
     stock: Option<(f32, f32)>,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
+    submit_pdf_with(pdf, settings, name, mode, pages, scale, output, stock, &crate::print_extras::PrintExtras::default())
+}
+
+/// As [`submit_pdf`], with 인쇄's 확장 and 워터마크 choices drawn on each page first.
+#[allow(clippy::too_many_arguments)]
+fn submit_pdf_with(
+    pdf: &[u8],
+    settings: PrintSettings,
+    name: &str,
+    mode: NUpMode,
+    pages: Vec<u32>,
+    scale: PrintScale,
+    output: Option<&Path>,
+    stock: Option<(f32, f32)>,
+    extras: &crate::print_extras::PrintExtras,
+) -> Result<QueuedPrintJob, PrintWorkflowError> {
+    // Document page numbers for 인쇄용 머리말/꼬리말: the PDF holds the approved span from here.
+    let first = settings.pages().start;
+    let mut extras = extras.clone();
+    extras.load_picture();
+    let extras = &extras;
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
     let device = match mode {
         NUpMode::One if stock.is_none() => settings.open_dc(),
@@ -122,9 +172,10 @@ fn submit_pdf(
             return Err(PrintWorkflowError::PreviewLayout("프린터의 용지 크기와 방향을 미리보기와 같게 설정하세요.".into()));
         }
     }
-    let mut job = None;
+    let mut job: Option<GdiPrintJob> = None;
     let mut queue_error = None;
-    let rendered = render_page_sequence(pdf, pages.iter().copied(), RASTER_DPI, |page| {
+    // Starts the job on the first page and sends each page; false once the queue refuses one.
+    let mut send = |page: &crate::print_raster::PrintRasterPage, job: &mut Option<GdiPrintJob>| -> bool {
         if job.is_none() {
             // `device` outlives the job and is used exclusively on this worker thread.
             let started = unsafe {
@@ -133,21 +184,54 @@ fn submit_pdf(
                 )
             };
             match started {
-                Ok(started) => job = Some(started),
+                Ok(started) => *job = Some(started),
                 Err(error) => {
                     queue_error = Some(error);
-                    return ControlFlow::Break(());
+                    return false;
                 }
             }
         }
-        if let Some(job) = &mut job {
-            if let Err(error) = job.push_page(&page) {
+        if let Some(job) = job {
+            if let Err(error) = job.push_page(page) {
                 queue_error = Some(error);
-                return ControlFlow::Break(());
+                return false;
             }
         }
+        true
+    };
+    // A white side the size of `page`, for a 소책자 sheet's [`BLANK`].
+    let blank = |page: &crate::print_raster::PrintRasterPage| crate::print_raster::PrintRasterPage {
+        index: BLANK, width: page.width, height: page.height, source_width_dips: page.source_width_dips,
+        source_height_dips: page.source_height_dips, stride: page.stride, bgrx: vec![255; page.bgrx.len()],
+    };
+    let mut next = 0;
+    let mut last = None;
+    let real: Vec<u32> = pages.iter().copied().filter(|index| *index != BLANK).collect();
+    let rendered = render_page_sequence(pdf, real.iter().copied(), RASTER_DPI, |mut page| {
+        while pages.get(next) == Some(&BLANK) {
+            if !send(&blank(&page), &mut job) {
+                return ControlFlow::Break(());
+            }
+            next += 1;
+        }
+        let number = first + page.index + 1;
+        extras.apply(&mut page, number, extras.page_total.max(number));
+        if !send(&page, &mut job) {
+            return ControlFlow::Break(());
+        }
+        next += 1;
+        last = Some(blank(&page));
         ControlFlow::Continue(())
     });
+    // Blank sides after the last page.
+    if rendered.is_ok() {
+        if let Some(white) = &last {
+            while pages.get(next) == Some(&BLANK) && send(white, &mut job) {
+                next += 1;
+            }
+        }
+    }
+    drop(send);
     if let Some(error) = queue_error {
         return Err(PrintWorkflowError::Queue(error));
     }
@@ -187,6 +271,89 @@ pub(crate) fn ordered_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn booklet_order_folds_and_fills_the_last_sheet_with_blanks() {
+        assert_eq!(booklet_order(&[0, 1, 2, 3]), [3, 0, 1, 2]);
+        assert_eq!(booklet_order(&[0, 1, 2, 3, 4, 5, 6, 7]), [7, 0, 1, 6, 5, 2, 3, 4]);
+        assert_eq!(booklet_order(&[10, 11, 12, 13, 14]), [BLANK, 10, 11, BLANK, BLANK, 12, 13, 14]);
+        assert_eq!(booklet_order(&[5]), [BLANK, 5, BLANK, BLANK]);
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one 소책자 job to Microsoft Print to PDF"]
+    fn a_booklet_prints_two_up_with_blank_sides() {
+        let directory = PathBuf::from(std::env::var_os("JUEONY_PRINT_EXTRAS_OUTPUT").expect("supply a new, empty directory"));
+        let output = directory.join("booklet.pdf");
+        assert!(directory.is_absolute() && !output.exists());
+        let mut editor = jueony_editor_native::open();
+        let document = editor.create_document().unwrap();
+        let pdf = editor.pdf_bytes(document, 0..1).unwrap();
+        let name = "Microsoft Print to PDF";
+        let mode = crate::print_dialog::printer_device_mode(windows::Win32::Foundation::HWND::default(), name, None, false)
+            .unwrap().expect("Microsoft Print to PDF is installed");
+        let settings = crate::print_dialog::printer_settings(name, mode, 0..1, 1).unwrap();
+        let extras = crate::print_extras::PrintExtras { booklet: true, page_total: 1, ..Default::default() };
+        let queued = submit_pdf_with(&pdf, settings, "Jueony booklet", NUpMode::Two, booklet_order(&[0]),
+            PrintScale::ActualSize, Some(&output), None, &extras).unwrap();
+        assert_eq!((queued.pages, queued.sheets), (4, 2));
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one page with 인쇄 extras to Microsoft Print to PDF"]
+    fn print_extras_reach_the_printed_page() {
+        use crate::print_extras::{PrintExtras, Watermark};
+        let directory = PathBuf::from(std::env::var_os("JUEONY_PRINT_EXTRAS_OUTPUT").expect("supply a new, empty directory"));
+        assert!(directory.is_absolute() && std::fs::read_dir(&directory).unwrap().next().is_none());
+        let output = directory.join("extras.pdf");
+        let mut editor = jueony_editor_native::open();
+        let document = editor.create_document().unwrap();
+        let pdf = editor.pdf_bytes(document, 0..1).unwrap();
+        let name = "Microsoft Print to PDF";
+        let mode = crate::print_dialog::printer_device_mode(windows::Win32::Foundation::HWND::default(), name, None, false)
+            .unwrap().expect("Microsoft Print to PDF is installed");
+        let settings = crate::print_dialog::printer_settings(name, mode, 0..1, 1).unwrap();
+        let extras = PrintExtras {
+            footer: Some([String::new(), "- &p / &P -".into(), String::new()]),
+            paper_frame: true,
+            watermark: Some(Watermark::Text {
+                text: "대외비".into(), font: "맑은 고딕".into(), size_pt: 72.0, colour: [220, 0, 0], angle: 45,
+                transparency: 0, washed: false, behind: true,
+            }),
+            page_total: 1,
+            ..PrintExtras::default()
+        };
+        let queued = submit_pdf_with(&pdf, settings, "Jueony print extras", NUpMode::One, vec![0],
+            PrintScale::ActualSize, Some(&output), None, &extras).unwrap();
+        assert_eq!(queued.pages, 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let bytes = loop {
+            if let Ok(bytes) = std::fs::read(&output) {
+                if bytes.starts_with(b"%PDF-") && bytes.trim_ascii_end().ends_with(b"%%EOF") {
+                    break bytes;
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "the virtual printer did not write its PDF");
+            thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let mut red = 0;
+        let mut ink_low = 0;
+        crate::print_raster::render_pages(&bytes, 0..1, 96, |page| {
+            for (row, line) in page.bgrx.chunks_exact(page.stride).enumerate() {
+                for pixel in line.chunks_exact(4) {
+                    if pixel[2] > 180 && pixel[1] < 90 && pixel[0] < 90 {
+                        red += 1;
+                    }
+                    if row as u32 > page.height * 9 / 10 && pixel[..3].iter().all(|value| *value < 120) {
+                        ink_low += 1;
+                    }
+                }
+            }
+            ControlFlow::Continue(())
+        }).unwrap();
+        assert!(red > 500, "the red 대외비 watermark is printed: {red}");
+        assert!(ink_low > 20, "the 꼬리말 and frame are printed near the bottom: {ink_low}");
+    }
 
     #[test]
     fn print_worker_renders_only_relative_offsets_of_the_approved_contiguous_source() {

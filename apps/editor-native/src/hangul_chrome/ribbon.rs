@@ -398,7 +398,7 @@ const TOOLS: &[Item] = &[
     Item::Sep,
     la(Icon::Keyboard, "글자판", Cmd(M::ShowShortcutMatrix)),
     l(Icon::UserSettings, "사용자\n설정", Cmd(M::CustomizeToolbars)),
-    l(Icon::Preferences, "환경\n설정", Cmd(M::AutoRecoverySettings)),
+    l(Icon::Preferences, "환경\n설정", Cmd(M::Preferences)),
     Item::Sep,
     la(Icon::PrivacyChange, "개인 정보\n바꾸기", Menu(&[M::PrivacyReplaceNow, M::PrivacyFindReplace])),
     l(Icon::Asset, "업무\n관리", Cmd(M::Workspaces)),

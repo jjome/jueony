@@ -1183,6 +1183,27 @@ impl EngineDocument {
         self.render_pdf_pages(&pages)
     }
 
+    pub(super) fn export_print_pdf(&self, range: PageRange, omit: u8) -> Result<Vec<u8>, PdfExportError> {
+        if range.0.is_empty() || range.0.end > self.core.page_count() || omit > 7 {
+            return Err(PdfExportError::InvalidPageRange);
+        }
+        let pages: Vec<u32> = range.0.collect();
+        let bytes = self.core.render_pages_pdf_native_omitting(&pages, omit).map_err(|_| PdfExportError::RenderFailed)?;
+        if pdf_page_tree_count(&bytes) != Some(pages.len()) {
+            return Err(PdfExportError::RenderFailed);
+        }
+        Ok(bytes)
+    }
+
+    /// The number printed on each page in order (쪽 번호 매기기 and 새 번호로 시작 applied), for
+    /// 인쇄's 쪽 번호 기준으로 인쇄.
+    pub(super) fn printed_page_numbers(&self) -> Option<Vec<u32>> {
+        (0..self.core.page_count()).map(|page| {
+            let info: serde_json::Value = serde_json::from_str(&self.core.get_page_info_native(page).ok()?).ok()?;
+            info.get("pageNumber")?.as_u64().and_then(|number| u32::try_from(number).ok())
+        }).collect()
+    }
+
     pub(super) fn preview_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
         let count = self.core.page_count();
         if pages.is_empty() || pages.iter().any(|&page| page >= count) {

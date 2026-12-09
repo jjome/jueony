@@ -923,9 +923,9 @@ pub(crate) trait DocumentEngine {
     /// table's height) and 글자처럼 취급 applied in the same edit.
     fn insert_table_with_layout(
         &self, document: &mut Self::Document, at: TextPosition, rows: u16, columns: u16, width: PageLength,
-        height: Option<PageLength>, treat_as_char: bool,
+        height: Option<PageLength>, placement: crate::TablePlacement,
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
-        if height.is_none() && !treat_as_char {
+        if height.is_none() && placement == crate::TablePlacement::default() {
             return self.insert_table_with_width(document, at, rows, columns, width);
         }
         Err(DocumentError::Unsupported)
@@ -1494,6 +1494,16 @@ pub(crate) trait DocumentEngine {
     }
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
+
+    /// The print PDF without the object kinds `omit` names: 1 그리기 개체, 2 그림 개체, 4 양식 개체.
+    fn print_pdf(&self, document: &Self::Document, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        if omit == 0 { self.pdf(document, pages) } else { Err(DocumentError::Unsupported) }
+    }
+
+    /// The number each page prints, in page order, for 인쇄's 쪽 번호 기준으로 인쇄.
+    fn printed_page_numbers(&self, _document: &Self::Document) -> Result<Vec<u32>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn preview_pdf_pages(&self, _document: &Self::Document, _pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)

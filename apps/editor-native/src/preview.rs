@@ -518,7 +518,7 @@ impl Preview {
         defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
     ) -> Result<Self, DocumentError> {
         let mut editor = open();
-        let version = editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
+        let version = editor.create_document_with_page_defaults(defaults.paper, defaults.font_ids, crate::phrases::new_document_binding())?;
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
@@ -3559,9 +3559,9 @@ impl Preview {
     /// 표 만들기 with its 높이 (whole-table height) and 글자처럼 취급; without either it is [`Self::insert_table`].
     pub(crate) fn insert_table_with_layout(
         &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
-        height: Option<PageLength>, treat_as_char: bool,
+        height: Option<PageLength>, placement: jueony_editor_native::TablePlacement,
     ) -> Result<(), DocumentError> {
-        if height.is_none() && !treat_as_char {
+        if height.is_none() && placement == jueony_editor_native::TablePlacement::default() {
             return self.insert_table(base, dimensions, width);
         }
         if self.body_insertion()? != base {
@@ -3572,7 +3572,7 @@ impl Preview {
         let fitted = || self.body_width(version, at.paragraph.section).and_then(|body| body.0.checked_sub(566)).map(PageLength);
         let width = width.or_else(fitted).ok_or(DocumentError::InvalidTableWidth)?;
         let receipt = self.editor.insert_table_with_layout(
-            version, at, dimensions.rows, dimensions.columns, width, height, treat_as_char,
+            version, at, dimensions.rows, dimensions.columns, width, height, placement,
         )?;
         let paragraph = CellParagraph { table: receipt.table, row: 0, column: 0, paragraph: 0 };
         let cell = CellTextPosition { paragraph, byte: 0 };
@@ -7624,13 +7624,25 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn new_document_with_defaults(
         &mut self, defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
     ) -> Result<(), DocumentError> {
-        let version = self.editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
+        let version = self.editor.create_document_with_page_defaults(
+            defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(),
+        )?;
         self.activate_document(version)?;
         self.saved_version = Some(version);
         self.file = None;
         self.recovered_format = None;
         self.show_notice("새 문서를 열었습니다.");
         Ok(())
+    }
+
+    /// Remakes the untouched startup document on 새 문서's paper, fonts and 제본, without a notice.
+    pub(crate) fn restart_blank_with_defaults(
+        &mut self, defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
+    ) -> Result<(), DocumentError> {
+        let notice = self.notice.take();
+        let made = self.new_document_with_defaults(defaults);
+        self.notice = notice;
+        made
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
@@ -7845,8 +7857,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(true)
     }
 
-    pub fn print_pdf(&self, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
-        self.editor.pdf_bytes(self.version, pages)
+    pub fn print_pdf(&self, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.editor.print_pdf_bytes(self.version, pages, omit)
+    }
+
+    /// The number each page prints, for 쪽 번호 기준으로 인쇄.
+    pub fn printed_page_numbers(&self) -> Result<Vec<u32>, DocumentError> {
+        self.editor.printed_page_numbers(self.version)
     }
 
     pub fn print_preview_pdf(&self, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {

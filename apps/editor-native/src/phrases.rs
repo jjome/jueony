@@ -118,8 +118,17 @@ pub(crate) const SHOW_RECENT: u16 = 3003;
 pub(crate) const TABLE_TAB: u16 = 3015;
 pub(crate) const CONFIRM_QUIT: u16 = 3017;
 pub(crate) const TITLE_PATH: u16 = 3711;
+/// 백업 파일 만듦: the file being saved over is kept as `.bak` first.
+pub(crate) const BACKUP: u16 = 3101;
+/// 문서를 불러올 때 문서 첫 줄로 커서 이동: an opened document starts at its top, not where it was left.
+pub(crate) const OPEN_AT_START: u16 = 3010;
+/// 도구 상자 풍선 도움말 표시: a ribbon or toolbar button names its command under the pointer.
+pub(crate) const TOOLTIPS: u16 = 3706;
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 4] = [(SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false)];
+pub(crate) const PREFERENCES: [(u16, bool); 7] = [
+    (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
+    (TOOLTIPS, true),
+];
 
 thread_local! {
     static PREFERENCE_CACHE: std::cell::RefCell<Option<Vec<(u16, bool)>>> = const { std::cell::RefCell::new(None) };
@@ -152,6 +161,112 @@ pub(crate) fn preference(id: u16) -> bool {
         });
         values.iter().any(|&(kept, on)| kept == id && on)
     })
+}
+
+/// 환경 설정's typed values Jueony acts on: 최근 문서 count and the 사용자 정보 fields.
+pub(crate) const RECENT_SHOWN: u16 = 3004;
+pub(crate) const USER_NAME: u16 = 3202;
+/// 사용자 정보: 사용자 이름 to 기타, by their field ids.
+pub(crate) const USER_INFO: [u16; 12] = [3202, 3204, 3206, 3208, 3210, 3212, 3214, 3216, 3218, 3220, 3222, 3224];
+/// 백업 파일's 저장 경로; empty keeps the backup beside the document.
+pub(crate) const BACKUP_FOLDER: u16 = 3103;
+
+/// Where a `.bak` copy of `document` goes before it is saved over: 저장 경로, or beside it.
+pub(crate) fn backup_path(document: &std::path::Path) -> Option<std::path::PathBuf> {
+    let folder = preference_text(BACKUP_FOLDER);
+    let folder = if folder.trim().is_empty() { document.parent()?.to_path_buf() } else { std::path::PathBuf::from(folder.trim()) };
+    let mut name = document.file_name()?.to_os_string();
+    name.push(".bak");
+    Some(folder.join(name))
+}
+
+thread_local! {
+    static TEXT_CACHE: std::cell::RefCell<Option<Vec<(u16, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Reads `id=value` lines of typed 환경 설정 values; a line break in a value is kept as `\n`.
+pub(crate) fn parse_preference_texts(source: &str) -> Vec<(u16, String)> {
+    source.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        Some((key.trim().parse::<u16>().ok()?, value.replace("\\n", "\n").replace("\\\\", "\\")))
+    }).collect()
+}
+
+pub(crate) fn format_preference_texts(values: &[(u16, String)]) -> String {
+    values.iter().map(|(id, value)| format!("{id}={}\n", value.replace('\\', "\\\\").replace('\n', "\\n"))).collect()
+}
+
+/// A typed 환경 설정 value, empty until the user saves one. Tests never read the user's file.
+pub(crate) fn preference_text(id: u16) -> String {
+    TEXT_CACHE.with_borrow_mut(|cache| {
+        let values = cache.get_or_insert_with(|| {
+            let source = if cfg!(test) { None } else { named_file("preference_texts.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
+            parse_preference_texts(&source.unwrap_or_default())
+        });
+        values.iter().find(|(kept, _)| *kept == id).map(|(_, value)| value.clone()).unwrap_or_default()
+    })
+}
+
+pub(crate) fn save_preference_texts(values: &[(u16, String)]) -> bool {
+    TEXT_CACHE.set(Some(values.to_vec()));
+    if cfg!(test) {
+        return true;
+    }
+    named_file("preference_texts.txt").is_some_and(|path| std::fs::write(path, format_preference_texts(values)).is_ok())
+}
+
+/// 파일 메뉴에 최근 문서 보이기's count: 1 to 10, ten until the user types one.
+pub(crate) fn recent_shown() -> usize {
+    preference_text(RECENT_SHOWN).trim().parse::<usize>().ok().filter(|count| (1..=10).contains(count)).unwrap_or(10)
+}
+
+/// 기본 용지's 제본: "0" 한쪽, "1" 맞쪽, "2" 위로.
+pub(crate) const BINDING: u16 = 3411;
+
+/// The 제본 new documents start with; none for 한쪽, which a blank document already has.
+pub(crate) fn new_document_binding() -> Option<jueony_editor_native::PageBinding> {
+    match preference_text(BINDING).trim() {
+        "1" => Some(jueony_editor_native::PageBinding::Facing),
+        "2" => Some(jueony_editor_native::PageBinding::Top),
+        _ => None,
+    }
+}
+
+/// 최근 문서 and 불러오기: where a document opens, "1" 새 창으로 or "2" 현재 창에 새 탭으로.
+pub(crate) const RECENT_TARGET: u16 = 3001;
+pub(crate) const OPEN_TARGET: u16 = 3008;
+
+/// Where `RECENT_TARGET` or `OPEN_TARGET` opens a document: 1 a new window, 2 a new tab, and
+/// 0 (nothing chosen) in place of the current document after asking to keep its changes.
+pub(crate) fn open_target(id: u16) -> u8 {
+    match preference_text(id).trim() {
+        "1" => 1,
+        "2" => 2,
+        _ => 0,
+    }
+}
+
+/// 개체 › 표 위치: "배치,가로,세로" (0 어울림 / 1 자리 차지 / 2 글 앞으로 / 3 글 뒤로; 0 왼쪽 / 1 가운데 /
+/// 2 오른쪽; 0 위 / 1 가운데 / 2 아래).
+pub(crate) const TABLE_POSITION: u16 = 3603;
+
+/// The 표 위치 chosen in 환경 설정; none until one is set, leaving new tables as the engine makes them.
+pub(crate) fn table_position() -> Option<[u8; 3]> {
+    parse_table_position(&preference_text(TABLE_POSITION))
+}
+
+pub(crate) fn parse_table_position(text: &str) -> Option<[u8; 3]> {
+    let values: Vec<u8> = text.trim().split(',').map(|part| part.trim().parse::<u8>().ok()).collect::<Option<_>>()?;
+    match values[..] {
+        [wrap, across, down] if wrap < 4 && across < 3 && down < 3 => Some([wrap, across, down]),
+        _ => None,
+    }
+}
+
+/// 사용자 이름, for the memos and changes this user writes; "사용자" until one is typed.
+pub(crate) fn user_name() -> String {
+    let name = preference_text(USER_NAME);
+    if name.trim().is_empty() { "사용자".to_owned() } else { name.trim().to_owned() }
 }
 
 pub(crate) fn save_preferences(values: &[(u16, bool)]) -> bool {
@@ -367,9 +482,20 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
+    }
+
+    #[test]
+    fn table_position_reads_three_choices_and_refuses_the_rest() {
+        assert_eq!(super::parse_table_position("1,0,0"), Some([1, 0, 0]));
+        assert_eq!(super::parse_table_position(" 3, 2 ,2 "), Some([3, 2, 2]));
+        for refused in ["", "4,0,0", "0,3,0", "0,0,3", "1,0", "1,0,0,0", "a,0,0"] {
+            assert_eq!(super::parse_table_position(refused), None, "{refused:?}");
+        }
+        assert_eq!(super::table_position(), None);
+        assert_eq!(super::new_document_binding(), None);
     }
 }

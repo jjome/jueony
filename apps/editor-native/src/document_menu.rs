@@ -590,6 +590,8 @@ pub(crate) enum MenuCommand {
     SortParagraphs = 2488,
     /// 책갈피: the dialog with the name, the list, 넣기 and 이동.
     BodyBookmarks = 2489,
+    /// 환경 설정: the whole dialog, as 도구's ribbon opens it.
+    Preferences = 2490,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -938,6 +940,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableGallery, w!("표마당(&A)...")),
         (MenuCommand::SortParagraphs, w!("정렬(&B)...")),
         (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
+        (MenuCommand::Preferences, w!("환경 설정(&U)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1385,7 +1388,7 @@ pub(crate) fn populate_recent_menu(menu: HMENU, paths: &[PathBuf]) -> Result<()>
     if paths.is_empty() {
         unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("최근 문서가 없습니다"))? };
     }
-    for (offset, path) in paths.iter().take(RECENT_COUNT).enumerate() {
+    for (offset, path) in paths.iter().take(crate::phrases::recent_shown().min(RECENT_COUNT)).enumerate() {
         let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
         let parent = path.parent().map(|parent| parent.display().to_string()).unwrap_or_default();
         let tail: String = parent.chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect();

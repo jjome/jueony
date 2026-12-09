@@ -25,7 +25,10 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
             _ => return,
         };
-        if self.confirm_document_change(hwnd) {
+        let target = crate::phrases::open_target(crate::phrases::RECENT_TARGET);
+        if target != 0 {
+            self.open_document_elsewhere(hwnd, path, target);
+        } else if self.confirm_document_change(hwnd) {
             self.open_document_path(hwnd, path);
         }
     }

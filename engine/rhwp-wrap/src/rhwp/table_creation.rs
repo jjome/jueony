@@ -5,6 +5,7 @@ use ::rhwp::model::{
     page::PageAreas,
     paragraph::{ColumnBreakType, Paragraph},
     raw_provenance::{record_digest, section_model_digest},
+    shape::{CommonObjAttr, HorzAlign, HorzRelTo, TextWrap, VertAlign, VertRelTo},
     style::{BorderFill, BorderLineType},
 };
 use ::rhwp::renderer::render_tree::RenderNodeType;
@@ -128,6 +129,9 @@ impl EngineDocument {
             if layout.treat_as_char {
                 core.set_table_properties_native(section, paragraph, control, r#"{"treatAsChar":true}"#)
                     .map_err(|_| EditFailed)?;
+            } else if let Some(position) = layout.position {
+                core.set_table_properties_native(section, paragraph, control, &placement_json(position).ok_or(EditFailed)?)
+                    .map_err(|_| EditFailed)?;
             }
             let row_height = layout.height.map(|height| height.0 / u32::from(rows));
             if let Some(row_height) = row_height {
@@ -146,9 +150,39 @@ impl EngineDocument {
             if (layout.treat_as_char && !result.common.treat_as_char) || !heights_match {
                 return Err(EditFailed);
             }
+            if !layout.treat_as_char && layout.position.is_some_and(|position| !placed_as(&result.common, position)) {
+                return Err(EditFailed);
+            }
             Ok(())
         })
     }
+}
+
+/// The engine's table properties for 표 위치 (see [`crate::TableCreationLayout::position`]).
+fn placement_json([wrap, across, down]: [u8; 3]) -> Option<String> {
+    let wrap = ["Square", "TopAndBottom", "InFrontOfText", "BehindText"].get(usize::from(wrap))?;
+    let across = ["Left", "Center", "Right"].get(usize::from(across))?;
+    let (relative, down) = [("Para", "Top"), ("Page", "Center"), ("Page", "Bottom")].get(usize::from(down))?;
+    Some(format!(
+        r#"{{"treatAsChar":false,"textWrap":"{wrap}","horzRelTo":"Column","horzAlign":"{across}","vertRelTo":"{relative}","vertAlign":"{down}"}}"#
+    ))
+}
+
+/// Whether a table's placement is 표 위치's `position`.
+fn placed_as(common: &CommonObjAttr, [wrap, across, down]: [u8; 3]) -> bool {
+    let wrap_matches = matches!(
+        (wrap, common.text_wrap),
+        (0, TextWrap::Square) | (1, TextWrap::TopAndBottom) | (2, TextWrap::InFrontOfText) | (3, TextWrap::BehindText)
+    );
+    let across_matches = common.horz_rel_to == HorzRelTo::Column && matches!(
+        (across, common.horz_align),
+        (0, HorzAlign::Left) | (1, HorzAlign::Center) | (2, HorzAlign::Right)
+    );
+    let down_matches = matches!(
+        (down, common.vert_rel_to, common.vert_align),
+        (0, VertRelTo::Para, VertAlign::Top) | (1, VertRelTo::Page, VertAlign::Center) | (2, VertRelTo::Page, VertAlign::Bottom)
+    );
+    wrap_matches && across_matches && down_matches && !common.treat_as_char
 }
 
 fn distribute_width(width: u32, columns: u16, available: u32) -> Option<Vec<u32>> {
@@ -367,10 +401,10 @@ mod tests {
     fn creation_layout_sets_row_heights_and_inline_placement_and_survives_saving() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let at = TextPosition { paragraph: FIRST, byte: 0 };
-        let tiny = crate::TableCreationLayout { height: Some(PageLength(300)), treat_as_char: false };
+        let tiny = crate::TableCreationLayout { height: Some(PageLength(300)), treat_as_char: false, position: None };
         assert_eq!(document.insert_table_with_layout(at, 3, 2, CUSTOM, tiny),
             Err(TableCreationError::Edit(EditDocumentError::InvalidTableSize)));
-        let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true };
+        let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true, position: None };
         let receipt = document.insert_table_with_layout(at, 3, 2, CUSTOM, layout).unwrap();
         let check = |document: &Document, label: &str| {
             let tables = document.tables_in_paragraph(FIRST).unwrap();
@@ -384,6 +418,32 @@ mod tests {
         for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
             check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
         }
+    }
+
+    #[test]
+    fn creation_position_places_a_floating_table_and_survives_saving() {
+        for position in [[0, 2, 0], [1, 0, 0], [2, 1, 2], [3, 2, 1]] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let layout = crate::TableCreationLayout { height: None, treat_as_char: false, position: Some(position) };
+            document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).unwrap_or_else(|error| panic!("{position:?}: {error:?}"));
+            let check = |document: &Document, label: &str| {
+                let tables = document.tables_in_paragraph(FIRST).unwrap();
+                let table = body_table(&document.inner.core, tables[0]).unwrap();
+                assert!(placed_as(&table.common, position), "{position:?} {label}: {:?}", table.common);
+            };
+            check(&document, "edited");
+            for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+                check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
+            }
+        }
+        assert!(placement_json([4, 0, 0]).is_none() && placement_json([0, 3, 0]).is_none() && placement_json([0, 0, 3]).is_none());
+        // 글자처럼 취급 wins over a position.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let layout = crate::TableCreationLayout { height: None, treat_as_char: true, position: Some([2, 1, 2]) };
+        let receipt = document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).unwrap();
+        assert!(body_table(&document.inner.core, receipt.table).unwrap().common.treat_as_char);
     }
 
     #[test]

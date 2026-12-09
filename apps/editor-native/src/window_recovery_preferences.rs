@@ -22,6 +22,25 @@ impl WindowState {
             .or_else(|| self.view_profile.borrow().clone())
     }
 
+    /// 환경 설정's 복구용 임시 파일 자동 저장: saves a schedule chosen there.
+    pub(super) fn store_auto_recovery_schedule(&self, hwnd: HWND, schedule: AutoRecoverySchedule) {
+        let profile = self.auto_recovery_profile();
+        let opened = || -> Result<_, Box<dyn std::error::Error>> {
+            let directory = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?.ensure()?;
+            let store = crate::preference_session::at(&directory)?;
+            let expected = store.load_auto_recovery_setting_for_edit()?;
+            Ok((store, expected))
+        };
+        let Ok((store, expected)) = opened() else {
+            return self.set_notice(hwnd, "자동 저장 설정을 저장하지 못했습니다.");
+        };
+        if store.save_auto_recovery_schedule(&expected, schedule).is_err() {
+            return self.set_notice(hwnd, "자동 저장 설정을 저장하지 못했습니다. 설정을 다시 확인하세요.");
+        }
+        self.auto_recovery_schedule.set(schedule);
+        self.set_notice(hwnd, if schedule.enabled() { "자동 저장 설정을 적용했습니다." } else { "새 자동 저장을 중지했습니다." });
+    }
+
     pub(super) fn change_auto_recovery_settings(&self, hwnd: HWND) {
         // run_file_command holds the file prompt through this dialog and suspends recovery polling.
         let profile = self.auto_recovery_profile();

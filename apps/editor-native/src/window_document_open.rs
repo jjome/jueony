@@ -21,9 +21,13 @@ impl WindowState {
             return;
         }
         use jueony_editor_native::PreparedFileOpen;
+        let chosen = path.clone();
         let prepared = self.preview.borrow().prepare_file_open(path);
         match prepared {
             Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
+            Ok(PreparedFileOpen::Plain(_)) if crate::phrases::open_target(crate::phrases::OPEN_TARGET) != 0 => {
+                self.open_document_elsewhere(hwnd, chosen, crate::phrases::open_target(crate::phrases::OPEN_TARGET));
+            }
             Ok(PreparedFileOpen::Plain(selected)) => {
                 if !self.confirm_document_change(hwnd) {
                     return;
@@ -113,6 +117,20 @@ impl WindowState {
         let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
             .encode_utf16().chain([0]).collect();
         unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
+    }
+
+    /// 환경 설정's 새 창으로 (`target` 1) starts another Jueony window on `path`; 현재 창에 새 탭으로
+    /// (2) opens it beside the current document, which stays as it is.
+    pub(super) fn open_document_elsewhere(&self, hwnd: HWND, path: PathBuf, target: u8) {
+        if target == 1 {
+            let started = std::env::current_exe().and_then(|program| std::process::Command::new(program).arg(&path).spawn());
+            match started {
+                Ok(_) => self.set_notice(hwnd, "문서를 새 창에서 엽니다."),
+                Err(_) => show_file_error(hwnd, "새 창을 열 수 없습니다."),
+            }
+        } else if self.create_document_tab(hwnd, Some(path)) {
+            self.record_recent_document(hwnd);
+        }
     }
 
     pub(super) fn open_document_path(&self, hwnd: HWND, path: PathBuf) {

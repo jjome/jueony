@@ -1,6 +1,7 @@
-//! Hangul 2024's 인쇄 dialog: printer tiles, 인쇄 범위, 인쇄 방식 and 역순 인쇄 on 기본, 홀짝 인쇄 on
-//! 확장, and the 워터마크 page. The choices map onto the existing print workflow: a contiguous
-//! page range, N-up and page order.
+//! Hangul 2024's 인쇄 dialog: printer tiles, 인쇄 범위, 인쇄 방식, 역순 인쇄, 절약 인쇄 and 파일로 인쇄 on
+//! 기본; 인쇄용 머리말/꼬리말, 편집 용지 표시, 바인더 구멍 and 홀짝 인쇄 on 확장; and 그림 or 글자
+//! 워터마크. The choices map onto the print workflow: a contiguous page range, N-up, page order and
+//! the marks drawn on each page.
 
 use std::cell::{Cell, RefCell};
 use std::mem::MaybeUninit;
@@ -27,6 +28,8 @@ use windows::core::{PCWSTR, w};
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::n_up::NUpMode;
 use crate::print_dialog::{PrintDialogError, PrintSettings, installed_printers, printer_device_mode, printer_settings, set_copies};
+use crate::print_extras::{BINDER_CHOICES, PICTURE_FILLS, PrintExtras, Watermark};
+use crate::print_sink::PrintScale;
 use crate::print_workflow::{PageOrder, PageParity};
 
 const PRINT: u16 = IDOK.0 as u16;
@@ -51,6 +54,35 @@ const PRESET: u16 = 1414;
 const PAPER: u16 = 1415;
 const BASIC_KIND: u16 = 1416;
 const COLLATE: u16 = 1417;
+/// 절약 인쇄 and 파일로 인쇄.
+const SAVING: u16 = 1418;
+/// 소책자 모양으로 찍기.
+const BOOKLET: u16 = 1419;
+/// 일부분 printed in the order typed.
+const USER_ORDER: u16 = 1425;
+/// 쪽 번호 기준으로 인쇄: 일부분 names the numbers printed on the pages, not their places.
+const BY_NUMBER: u16 = 1426;
+const TO_FILE: u16 = 1424;
+/// 확장: 인쇄용 머리말/꼬리말, 편집 용지 표시 and 바인더 구멍.
+/// 확대/축소: 가로, 세로 and 가로 세로 같은 비율 유지.
+const ACROSS: u16 = 1432;
+const DOWN: u16 = 1434;
+const SAME_RATIO: u16 = 1435;
+const HEADER_ON: u16 = 1437;
+const HEADER_EDIT: u16 = 1438;
+const HEADER_LIST: u16 = 1439;
+const FOOTER_ON: u16 = 1441;
+const FOOTER_EDIT: u16 = 1442;
+const FOOTER_LIST: u16 = 1443;
+const FRAME: u16 = 1454;
+const BINDER: u16 = 1458;
+/// 워터마크: 그림 (1500-1515) and 글자 (1473, 1516-1527), 위치 and 배치.
+const PICTURE_ON: u16 = 1471;
+const TEXT_ON: u16 = 1472;
+const PICTURE_PATH: u16 = 1501;
+const PICTURE_BROWSE: u16 = 1502;
+const PICTURE_FILL: u16 = 1504;
+const PICTURE_EFFECTS: u16 = 1534;
 /// The 확장 tab's controls use 1430–1459 and the 워터마크 tab's 1460–1479.
 const EXT: u16 = 1430;
 const PARITY: u16 = 1440;
@@ -63,9 +95,20 @@ const TILE: i32 = 80;
 
 /// What 인쇄 or 미리 보기 asked for.
 pub(crate) enum PrintChoice {
-    Print { settings: PrintSettings, order: PageOrder, mode: NUpMode },
+    /// `to_file` is 파일로 인쇄: the caller asks where the printer's output goes.
+    Print { settings: PrintSettings, order: PageOrder, mode: NUpMode, extras: PrintExtras, to_file: bool, scale: PrintScale },
     Preview,
 }
+
+/// The fonts 글꼴 offers for a 글자 워터마크.
+const WATERMARK_FONTS: [&str; 6] = ["맑은 고딕", "함초롬바탕", "함초롬돋움", "바탕", "돋움", "굴림"];
+/// The colours 글자 색 offers, as red, green, blue.
+const WATERMARK_COLOURS: [(&str, [u8; 3]); 6] = [
+    ("회색", [128, 128, 128]), ("검정", [0, 0, 0]), ("빨강", [220, 0, 0]), ("파랑", [0, 70, 200]),
+    ("초록", [0, 140, 60]), ("주황", [240, 130, 0]),
+];
+/// What `&p`, `&P`, `&f` and `&d` stand for in 인쇄용 머리말/꼬리말.
+const CODES: &str = "왼쪽|가운데|오른쪽 (&p 쪽 번호, &P 전체 쪽 수, &f 파일 이름, &d 날짜)";
 
 struct State {
     page_count: u32,
@@ -78,6 +121,11 @@ struct State {
     device_mode: RefCell<Option<Vec<MaybeUninit<u32>>>>,
     result: RefCell<Option<Result<PrintChoice, PrintDialogError>>>,
     tab: Cell<usize>,
+    /// 인쇄용 머리말 and 꼬리말 as 편집 left them: 왼쪽, 가운데, 오른쪽.
+    header: RefCell<[String; 3]>,
+    footer: RefCell<[String; 3]>,
+    /// 그림 워터마크's 효과 없음, 회색조, 흑백 or 원래 그림에서.
+    effect: Cell<u8>,
 }
 
 static LAYOUT: Layout = Layout {
@@ -101,7 +149,7 @@ static CONTROLS: [Control; 111] = [
     c(PRINTERS, Kind::OwnerStatic, [35, 88, 438, 94], ""),
     c(0, Kind::Label, [32, 192, 30, 22], "상태"),
     Control { enabled: false, ..field(STATUS, [66, 195, 180, 18], "") },
-    off(0, Kind::Check, [262, 192, 84, 22], "파일로 인쇄"),
+    c(TO_FILE, Kind::Check, [262, 192, 84, 22], "파일로 인쇄"),
     c(SETUP, Kind::Button, [351, 191, 48, 24], "설정..."),
     off(0, Kind::Button, [405, 191, 68, 24], "고급 선택..."),
     c(0, Kind::Section, [32, 231, 222, 16], "인쇄 범위"),
@@ -115,8 +163,8 @@ static CONTROLS: [Control; 111] = [
     off(0, Kind::Check, [104, 253, 150, 20], "연결된 문서 포함"),
     field(RANGE, [70, 377, 78, 18], ""),
     c(0, Kind::Label, [158, 375, 90, 22], "예) 3-7"),
-    off(0, Kind::Check, [66, 398, 200, 20], "사용자가 입력한 순서대로 인쇄"),
-    off(0, Kind::Check, [66, 422, 200, 20], "쪽 번호 기준으로 인쇄"),
+    c(USER_ORDER, Kind::Check, [66, 398, 200, 20], "사용자가 입력한 순서대로 인쇄"),
+    c(BY_NUMBER, Kind::Check, [66, 422, 200, 20], "쪽 번호 기준으로 인쇄"),
     c(0, Kind::Section, [278, 231, 196, 16], "인쇄 매수"),
     c(0, Kind::Label, [292, 256, 30, 22], "매수"),
     field(COPIES, [322, 260, 58, 18], ""),
@@ -126,83 +174,83 @@ static CONTROLS: [Control; 111] = [
     c(BASIC, Kind::Radio, [46, 476, 80, 20], "기본 인쇄"),
     off(0, Kind::Radio, [46, 505, 80, 20], "나눠 찍기"),
     c(NUP, Kind::Radio, [46, 534, 80, 20], "모아 찍기"),
-    off(0, Kind::Radio, [46, 587, 160, 20], "소책자 모양으로 찍기"),
-    off(BASIC_KIND, Kind::Combo, [128, 476, 149, 23], ""),
+    c(BOOKLET, Kind::Radio, [46, 587, 160, 20], "소책자 모양으로 찍기"),
+    c(BASIC_KIND, Kind::Combo, [128, 476, 149, 23], ""),
     off(NUP_COUNT, Kind::Combo, [128, 534, 90, 23], ""),
     off(0, Kind::Check, [62, 563, 180, 20], "빈 쪽 없이 이어서 인쇄"),
     off(0, Kind::Check, [46, 624, 80, 20], "끊어 찍기"),
     c(REVERSE, Kind::Check, [46, 651, 80, 20], "역순 인쇄"),
-    off(0, Kind::Check, [46, 678, 80, 20], "절약 인쇄"),
+    c(SAVING, Kind::Check, [46, 678, 80, 20], "절약 인쇄"),
     c(0, Kind::Label, [298, 626, 80, 20], "프린터 용지"),
     off(PAPER, Kind::Combo, [298, 652, 165, 23], ""),
     c(1430, Kind::Section, [32, 57, 440, 16], "확대/축소"),
     c(1431, Kind::Label, [46, 82, 24, 20], "가로"),
-    Control { enabled: false, ..field(1432, [78, 83, 44, 18], "%") },
+    field(ACROSS, [78, 83, 44, 18], "%"),
     c(1433, Kind::Label, [46, 112, 24, 20], "세로"),
-    Control { enabled: false, ..field(1434, [78, 113, 44, 18], "%") },
-    off(1435, Kind::Check, [46, 139, 200, 20], "가로 세로 같은 비율 유지"),
+    field(DOWN, [78, 113, 44, 18], "%"),
+    c(SAME_RATIO, Kind::Check, [46, 139, 200, 20], "가로 세로 같은 비율 유지"),
     c(1436, Kind::Section, [32, 166, 440, 16], "인쇄용 머리말/꼬리말"),
-    off(1437, Kind::Check, [46, 191, 120, 20], "머리말 내용"),
-    off(1438, Kind::Button, [417, 188, 46, 24], "편집"),
-    off(1439, Kind::List, [46, 219, 416, 116], ""),
-    off(1441, Kind::Check, [46, 345, 120, 20], "꼬리말 내용"),
-    off(1442, Kind::Button, [417, 342, 46, 24], "편집"),
-    off(1443, Kind::List, [46, 373, 416, 115], ""),
+    c(HEADER_ON, Kind::Check, [46, 191, 120, 20], "머리말 내용"),
+    c(HEADER_EDIT, Kind::Button, [417, 188, 46, 24], "편집"),
+    c(HEADER_LIST, Kind::List, [46, 219, 416, 116], ""),
+    c(FOOTER_ON, Kind::Check, [46, 345, 120, 20], "꼬리말 내용"),
+    c(FOOTER_EDIT, Kind::Button, [417, 342, 46, 24], "편집"),
+    c(FOOTER_LIST, Kind::List, [46, 373, 416, 115], ""),
     c(1444, Kind::Label, [46, 497, 400, 20], "(왼쪽, 가운데, 오른쪽 순으로 머리말/꼬리말 내용을 보여줍니다.)"),
     c(1445, Kind::Section, [32, 528, 440, 16], "선택 사항"),
-    off(1446, Kind::Check, [46, 550, 110, 20], "그리기 개체"),
-    off(1447, Kind::Check, [161, 550, 110, 20], "그림 개체"),
-    off(1448, Kind::Check, [280, 550, 110, 20], "양식 개체"),
+    c(1446, Kind::Check, [46, 550, 110, 20], "그리기 개체"),
+    c(1447, Kind::Check, [161, 550, 110, 20], "그림 개체"),
+    c(1448, Kind::Check, [280, 550, 110, 20], "양식 개체"),
     off(1449, Kind::Check, [46, 574, 110, 20], "누름틀 안내문"),
     off(1450, Kind::Check, [161, 574, 110, 20], "형광펜"),
     off(1451, Kind::Check, [280, 574, 110, 20], "교정 부호"),
     off(1452, Kind::Check, [46, 598, 110, 20], "메모"),
     off(1453, Kind::Check, [161, 598, 110, 20], "메모 내용"),
-    off(1454, Kind::Check, [280, 598, 120, 20], "편집 용지 표시"),
+    c(FRAME, Kind::Check, [280, 598, 120, 20], "편집 용지 표시"),
     off(1455, Kind::Check, [46, 622, 110, 20], "바코드"),
     off(1456, Kind::Check, [161, 622, 120, 20], "한자 발음 표시"),
-    off(1457, Kind::Label, [46, 649, 62, 20], "바인더 구멍"),
-    off(1458, Kind::Combo, [109, 647, 200, 23], ""),
+    c(1457, Kind::Label, [46, 649, 62, 20], "바인더 구멍"),
+    c(BINDER, Kind::Combo, [109, 647, 200, 23], ""),
     c(1459, Kind::Label, [46, 679, 62, 20], "홀짝 인쇄"),
     c(PARITY, Kind::Combo, [109, 677, 200, 23], ""),
     c(WATERMARK_NONE, Kind::Radio, [33, 58, 120, 20], "워터마크 없음"),
-    off(1471, Kind::Radio, [33, 82, 120, 20], "그림 워터마크"),
-    off(1500, Kind::Label, [53, 104, 52, 20], "그림 파일"),
-    off(1501, Kind::Combo, [117, 104, 325, 23], ""),
-    off(1502, Kind::Button, [448, 104, 24, 23], "..."),
-    off(1503, Kind::Label, [53, 134, 62, 20], "채우기 유형"),
-    off(1504, Kind::Combo, [117, 134, 250, 23], ""),
-    off(1505, Kind::Button, [53, 163, 115, 38], "효과 없음"),
-    off(1506, Kind::Button, [53, 207, 115, 38], "회색조"),
-    off(1507, Kind::Button, [53, 251, 115, 38], "흑백"),
-    off(1508, Kind::Button, [53, 295, 115, 38], "원래 그림에서"),
-    off(1509, Kind::Label, [266, 164, 36, 20], "밝기"),
-    Control { enabled: false, ..field(1510, [310, 165, 44, 18], "%") },
-    off(1511, Kind::Label, [266, 194, 36, 20], "대비"),
-    Control { enabled: false, ..field(1512, [310, 195, 44, 18], "%") },
-    off(1513, Kind::Label, [266, 224, 38, 20], "투명도"),
-    Control { enabled: false, ..field(1514, [310, 225, 44, 18], "%") },
-    off(1515, Kind::Check, [266, 252, 120, 20], "워터마크 효과"),
-    off(1472, Kind::Radio, [33, 341, 120, 20], "글자 워터마크"),
+    c(PICTURE_ON, Kind::Radio, [33, 82, 120, 20], "그림 워터마크"),
+    c(1500, Kind::Label, [53, 104, 52, 20], "그림 파일"),
+    Control { enabled: false, ..field(PICTURE_PATH, [117, 107, 321, 18], "") },
+    c(PICTURE_BROWSE, Kind::Button, [448, 104, 24, 23], "..."),
+    c(1503, Kind::Label, [53, 134, 62, 20], "채우기 유형"),
+    c(PICTURE_FILL, Kind::Combo, [117, 134, 250, 23], ""),
+    c(1534, Kind::OwnerButton, [53, 163, 115, 38], "효과 없음"),
+    c(1535, Kind::OwnerButton, [53, 207, 115, 38], "회색조"),
+    c(1536, Kind::OwnerButton, [53, 251, 115, 38], "흑백"),
+    c(1537, Kind::OwnerButton, [53, 295, 115, 38], "원래 그림에서"),
+    c(1509, Kind::Label, [266, 164, 36, 20], "밝기"),
+    field(1510, [310, 165, 44, 18], "%"),
+    c(1511, Kind::Label, [266, 194, 36, 20], "대비"),
+    field(1512, [310, 195, 44, 18], "%"),
+    c(1513, Kind::Label, [266, 224, 38, 20], "투명도"),
+    field(1514, [310, 225, 44, 18], "%"),
+    c(1515, Kind::Check, [266, 252, 120, 20], "워터마크 효과"),
+    c(TEXT_ON, Kind::Radio, [33, 341, 120, 20], "글자 워터마크"),
     c(1516, Kind::Label, [53, 364, 52, 20], "글자 입력"),
-    Control { enabled: false, ..field(1473, [111, 366, 356, 18], "") },
+    field(1473, [111, 366, 356, 18], ""),
     c(1517, Kind::Label, [53, 394, 30, 20], "글꼴"),
-    off(1518, Kind::Combo, [106, 394, 147, 23], ""),
+    c(1518, Kind::Combo, [106, 394, 147, 23], ""),
     c(1519, Kind::Label, [273, 394, 52, 20], "글자 크기"),
-    Control { enabled: false, ..field(1520, [331, 395, 44, 18], "pt") },
+    field(1520, [331, 395, 44, 18], "pt"),
     c(1521, Kind::Label, [53, 424, 42, 20], "글자 색"),
-    off(1522, Kind::Combo, [106, 424, 91, 23], ""),
+    c(1522, Kind::Combo, [106, 424, 91, 23], ""),
     c(1523, Kind::Label, [273, 424, 30, 20], "각도"),
-    Control { enabled: false, ..field(1524, [331, 425, 44, 18], "°") },
-    off(1525, Kind::Check, [106, 452, 120, 20], "워터마크 효과"),
+    field(1524, [331, 425, 44, 18], "°"),
+    c(1525, Kind::Check, [106, 452, 120, 20], "워터마크 효과"),
     c(1526, Kind::Label, [53, 478, 40, 20], "투명도"),
-    Control { enabled: false, ..field(1527, [111, 479, 44, 18], "%") },
+    field(1527, [111, 479, 44, 18], "%"),
     c(1528, Kind::Section, [35, 509, 210, 16], "위치"),
-    off(1529, Kind::Radio, [45, 531, 90, 20], "종이 기준"),
-    off(1530, Kind::Radio, [45, 555, 90, 20], "쪽 기준"),
+    c(1529, Kind::Radio, [45, 531, 90, 20], "종이 기준"),
+    c(1530, Kind::Radio, [45, 555, 90, 20], "쪽 기준"),
     c(1531, Kind::Section, [266, 509, 210, 16], "배치"),
-    off(1532, Kind::Radio, [276, 531, 90, 20], "글 뒤로"),
-    off(1533, Kind::Radio, [276, 555, 90, 20], "글 앞으로"),
+    c(1532, Kind::Radio, [276, 531, 90, 20], "글 뒤로"),
+    c(1533, Kind::Radio, [276, 555, 90, 20], "글 앞으로"),
     c(0, Kind::Label, [16, 733, 80, 20], "대화 상자 설정"),
     off(PRESET, Kind::Combo, [95, 729, 345, 23], ""),
 ];
@@ -224,6 +272,9 @@ pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: 
         device_mode: RefCell::new(None),
         result: RefCell::new(None),
         tab: Cell::new(0),
+        header: RefCell::new(["&f".into(), String::new(), "&d".into()]),
+        footer: RefCell::new([String::new(), "- &p -".into(), String::new()]),
+        effect: Cell::new(0),
     };
     let template = hd::template("인쇄", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PrintDialogError::Dialog)?;
@@ -247,6 +298,54 @@ fn parse_range(text: &str, page_count: u32) -> Option<Range<u32>> {
         }
     };
     (first >= 1 && first <= last && last <= page_count).then(|| (first - 1)..last)
+}
+
+/// "1,3,5-7" (one-based) as zero-based pages: in the order typed when `keep_order`, otherwise
+/// sorted with repeats dropped.
+fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>> {
+    let mut pages = Vec::new();
+    for part in text.split(',') {
+        pages.extend(parse_range(part, page_count)?);
+    }
+    if !keep_order {
+        pages.sort_unstable();
+        pages.dedup();
+    }
+    (!pages.is_empty() && pages.len() <= 4096).then_some(pages)
+}
+
+thread_local! {
+    /// The number each page prints, offered by the window before 인쇄 opens.
+    static PRINTED_NUMBERS: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
+}
+
+/// Gives 쪽 번호 기준으로 인쇄 the number printed on each page, in page order.
+pub(crate) fn offer_printed_numbers(numbers: Option<Vec<u32>>) {
+    PRINTED_NUMBERS.set(numbers);
+}
+
+/// 쪽 번호 기준으로 인쇄: "3,7-9" in printed numbers as the same list in page places (one-based);
+/// each number is the first page that prints it. `None` when a number is on no page.
+fn printed_to_places(text: &str, printed: &[u32]) -> Option<String> {
+    let place = |number: &str| -> Option<String> {
+        let number = number.trim().parse::<u32>().ok()?;
+        printed.iter().position(|&shown| shown == number).map(|index| (index + 1).to_string())
+    };
+    let parts: Option<Vec<String>> = text.split(',').map(|part| match part.split_once('-') {
+        Some((from, to)) => Some(format!("{}-{}", place(from)?, place(to)?)),
+        None => place(part),
+    }).collect();
+    parts.map(|parts| parts.join(","))
+}
+
+/// 일부분's text as page places, translated from printed numbers when 쪽 번호 기준으로 인쇄 is on.
+fn typed_range(window: HWND) -> Result<String, &'static str> {
+    let typed = get_text(window, RANGE);
+    if !checked(window, BY_NUMBER) || !checked(window, SOME) {
+        return Ok(typed);
+    }
+    PRINTED_NUMBERS.with_borrow(|printed| printed.as_deref().and_then(|printed| printed_to_places(&typed, printed)))
+        .ok_or("일부분에 입력한 쪽 번호가 찍힌 쪽이 문서에 없습니다.")
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -310,6 +409,7 @@ fn show_tab(window: HWND, tab: usize) {
             || String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정";
         if !shared {
             let page = match id {
+                id if id == COPIES + SPIN => 0,
                 EXT..=EXT_LAST => 1,
                 WATERMARK..=WATERMARK_LAST | 1500..=1539 => 2,
                 _ => 0,
@@ -326,15 +426,29 @@ fn initialize(window: HWND, state: &State) {
     hd::fill_combo(window, PARITY, &["모두 인쇄", "홀수 쪽", "짝수 쪽"], 0);
     set_text(window, 1432, "100");
     set_text(window, 1434, "100");
-    hd::fill_combo(window, 1458, &["없음"], 0);
+    hd::fill_combo(window, BINDER, &BINDER_CHOICES, 0);
     for id in [1435_u16, 1446, 1447, 1448, 1449, 1450, 1451, 1452] {
         let _ = unsafe { CheckDlgButton(window, i32::from(id), BST_CHECKED) };
     }
+    enable(window, DOWN, false);
+    show_lines(window, HEADER_LIST, &state.header.borrow());
+    show_lines(window, FOOTER_LIST, &state.footer.borrow());
     let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(WATERMARK_NONE + 2), i32::from(WATERMARK_NONE)) };
+    hd::fill_combo(window, PICTURE_FILL, &PICTURE_FILLS, 0);
+    hd::fill_combo(window, 1518, &WATERMARK_FONTS, 0);
+    let colours: Vec<&str> = WATERMARK_COLOURS.iter().map(|(name, _)| *name).collect();
+    hd::fill_combo(window, 1522, &colours, 0);
+    for (id, value) in [(1510_u16, "0"), (1512, "0"), (1514, "50"), (1520, "60"), (1524, "45"), (1527, "50")] {
+        set_text(window, id, value);
+    }
+    let _ = unsafe { CheckRadioButton(window, 1529, 1530, 1529) };
+    let _ = unsafe { CheckRadioButton(window, 1532, 1533, 1532) };
+    show_effect(window, state);
+    enable_watermark(window);
     show_tab(window, 0);
     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(ALL)) };
     let _ = unsafe { CheckRadioButton(window, i32::from(BASIC), i32::from(NUP), i32::from(BASIC)) };
-    hd::fill_combo(window, BASIC_KIND, &["자동 인쇄"], 0);
+    hd::fill_combo(window, BASIC_KIND, &["자동 인쇄", "공급 용지에 맞추어"], 0);
     hd::fill_combo(window, NUP_COUNT, &["2쪽씩", "4쪽씩"], 0);
     hd::fill_combo(window, PAPER, &["프린터 설정에 따름"], 0);
     hd::fill_combo(window, PRESET, &["사용자 지정"], 0);
@@ -356,6 +470,136 @@ fn initialize(window: HWND, state: &State) {
     }
 }
 
+/// A 머리말 or 꼬리말 list: its 왼쪽, 가운데 and 오른쪽 lines.
+fn show_lines(window: HWND, id: u16, lines: &[String; 3]) {
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+    let Some(list) = item(window, id) else { return };
+    // LB_RESETCONTENT and LB_ADDSTRING
+    unsafe { SendMessageW(list, 0x0184, None, None) };
+    for (side, line) in ["왼쪽", "가운데", "오른쪽"].iter().zip(lines) {
+        let wide: Vec<u16> = format!("{side}: {}", line.replace('&', "&&")).encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(list, 0x0180, None, Some(LPARAM(wide.as_ptr() as isize))) };
+    }
+}
+
+/// 편집: the three parts typed as 왼쪽|가운데|오른쪽.
+fn edit_lines(window: HWND, title: &str, cell: &RefCell<[String; 3]>, list: u16) {
+    let current = cell.borrow().join("|");
+    let Ok(Some(typed)) = crate::story_dialog::edit_single_line(window, title, CODES, &current) else { return };
+    let mut parts = typed.splitn(3, '|').map(|part| part.trim().to_owned());
+    let lines = [parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default()];
+    show_lines(window, list, &lines);
+    *cell.borrow_mut() = lines;
+}
+
+/// 효과 없음, 회색조, 흑백 and 원래 그림에서 show which one is chosen.
+fn show_effect(window: HWND, state: &State) {
+    let _ = state;
+    for index in 0..4_u16 {
+        if let Some(button) = item(window, PICTURE_EFFECTS + index) {
+            let _ = unsafe { InvalidateRect(Some(button), None, true) };
+        }
+    }
+}
+
+/// 효과 없음, 회색조, 흑백 and 원래 그림에서: a white tile with its name, grey while chosen.
+fn draw_effect(draw: &DRAWITEMSTRUCT, state: &State) {
+    const ODS_DISABLED: u32 = 0x0004;
+    let index = draw.CtlID as u16 - PICTURE_EFFECTS;
+    let chosen = state.effect.get() == index as u8;
+    let disabled = draw.itemState.0 & ODS_DISABLED != 0;
+    let name = ["효과 없음", "회색조", "흑백", "원래 그림에서"][usize::from(index)];
+    unsafe {
+        let face = CreateSolidBrush(COLORREF(if chosen { 0x00DF_DFE0 } else { 0x00FF_FFFF }));
+        FillRect(draw.hDC, &draw.rcItem, face);
+        let _ = DeleteObject(HGDIOBJ(face.0));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(if chosen { 0x00AA_AAAA } else { 0x00CC_CCCC }));
+        let old_pen = SelectObject(draw.hDC, HGDIOBJ(pen.0));
+        let old_brush = SelectObject(draw.hDC, GetStockObject(NULL_BRUSH));
+        let rect = draw.rcItem;
+        let _ = Rectangle(draw.hDC, rect.left, rect.top, rect.right, rect.bottom);
+        SelectObject(draw.hDC, old_brush);
+        SelectObject(draw.hDC, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+        SetBkMode(draw.hDC, TRANSPARENT);
+        SetTextColor(draw.hDC, COLORREF(if disabled { 0x00A0_A0A0 } else { 0x0022_2222 }));
+        let mut text: Vec<u16> = name.encode_utf16().collect();
+        let mut area = rect;
+        use windows::Win32::Graphics::Gdi::{DT_SINGLELINE, DT_VCENTER};
+        DrawTextW(draw.hDC, &mut text, &mut area, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    }
+}
+
+/// The 그림 and 글자 rows can be changed while their kind of 워터마크 is chosen.
+fn enable_watermark(window: HWND) {
+    let picture = checked(window, PICTURE_ON);
+    let text = checked(window, TEXT_ON);
+    for id in [PICTURE_BROWSE, PICTURE_FILL, 1534, 1535, 1536, 1537, 1510, 1512, 1514, 1515] {
+        enable(window, id, picture);
+    }
+    for id in [1473_u16, 1518, 1520, 1522, 1524, 1525, 1527] {
+        enable(window, id, text);
+    }
+    for id in [1529_u16, 1530, 1532, 1533] {
+        enable(window, id, picture || text);
+    }
+}
+
+fn number(window: HWND, id: u16, range: std::ops::RangeInclusive<i32>) -> Option<i32> {
+    get_text(window, id).trim().trim_end_matches(['%', '°']).trim().parse::<i32>().ok().filter(|value| range.contains(value))
+}
+
+/// 확장 and 워터마크 as chosen.
+fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str> {
+    let behind = checked(window, 1532);
+    let watermark = if checked(window, PICTURE_ON) {
+        let path = get_text(window, PICTURE_PATH);
+        if path.trim().is_empty() {
+            return Err("그림 워터마크로 쓸 그림 파일을 고르세요.");
+        }
+        Some(Watermark::Picture {
+            source: path.into(), width: 0, height: 0, bgra: Vec::new(),
+            fill: hd::combo_selection(window, PICTURE_FILL).unwrap_or(0).min(PICTURE_FILLS.len() - 1),
+            effect: if state.effect.get() == 3 { 0 } else { state.effect.get() },
+            brightness: number(window, 1510, -100..=100).ok_or("밝기에 -100~100 사이의 수를 입력하세요.")?,
+            contrast: number(window, 1512, -100..=100).ok_or("대비에 -100~100 사이의 수를 입력하세요.")?,
+            transparency: number(window, 1514, 0..=100).ok_or("투명도에 0~100 사이의 수를 입력하세요.")? as u8,
+            washed: checked(window, 1515),
+            behind,
+        })
+    } else if checked(window, TEXT_ON) {
+        let text = get_text(window, 1473);
+        if text.trim().is_empty() {
+            return Err("글자 워터마크로 찍을 글자를 입력하세요.");
+        }
+        let size = get_text(window, 1520).trim().trim_end_matches("pt").trim().parse::<f32>().ok()
+            .filter(|size| (1.0..=500.0).contains(size)).ok_or("글자 크기에 1~500 사이의 수를 입력하세요.")?;
+        Some(Watermark::Text {
+            text,
+            font: WATERMARK_FONTS[hd::combo_selection(window, 1518).unwrap_or(0).min(WATERMARK_FONTS.len() - 1)].into(),
+            size_pt: size,
+            colour: WATERMARK_COLOURS[hd::combo_selection(window, 1522).unwrap_or(0).min(WATERMARK_COLOURS.len() - 1)].1,
+            angle: number(window, 1524, -360..=360).ok_or("각도에 -360~360 사이의 수를 입력하세요.")?,
+            transparency: number(window, 1527, 0..=100).ok_or("투명도에 0~100 사이의 수를 입력하세요.")? as u8,
+            washed: checked(window, 1525),
+            behind,
+        })
+    } else {
+        None
+    };
+    Ok(PrintExtras {
+        toner_saving: checked(window, SAVING),
+        booklet: checked(window, BOOKLET),
+        omit: [(1446_u16, 1_u8), (1447, 2), (1448, 4)].iter().filter(|(id, _)| !checked(window, *id)).map(|(_, flag)| flag).sum(),
+        header: checked(window, HEADER_ON).then(|| state.header.borrow().clone()),
+        footer: checked(window, FOOTER_ON).then(|| state.footer.borrow().clone()),
+        paper_frame: checked(window, FRAME),
+        binder: hd::combo_selection(window, BINDER).unwrap_or(0).min(BINDER_CHOICES.len() - 1),
+        watermark,
+        ..PrintExtras::default()
+    })
+}
+
 fn chosen_pages(window: HWND, state: &State) -> Result<Range<u32>, &'static str> {
     let (count, current) = (state.page_count, state.current);
     if checked(window, CURRENT) {
@@ -367,16 +611,32 @@ fn chosen_pages(window: HWND, state: &State) -> Result<Range<u32>, &'static str>
     } else if checked(window, FROM_CURRENT) {
         Ok(current..count)
     } else if checked(window, SOME) {
-        parse_range(&get_text(window, RANGE), count).ok_or("일부분에 문서에 있는 쪽 번호나 연속된 범위를 입력하세요. 예) 3-7")
+        parse_range(&typed_range(window)?, count).ok_or("일부분에 문서에 있는 쪽 번호나 연속된 범위를 입력하세요. 예) 3-7")
     } else {
         Ok(0..count)
     }
 }
 
 fn accept(window: HWND, state: &State) {
-    let pages = match chosen_pages(window, state) {
-        Ok(pages) => pages,
+    // 일부분 with separate pages ("1,3,5-7") or 사용자가 입력한 순서대로: the span they lie in and
+    // which of its pages to print, in order.
+    let typed = match typed_range(window) {
+        Ok(typed) => typed,
         Err(message) => return warn(window, message),
+    };
+    let listed = checked(window, SOME) && (typed.contains(',') || checked(window, USER_ORDER));
+    let (pages, page_list) = if listed {
+        let Some(list) = parse_list(&typed, state.page_count, checked(window, USER_ORDER)) else {
+            return warn(window, "일부분에 문서에 있는 쪽 번호나 범위를 쉼표로 나누어 입력하세요. 예) 1,3,5-7");
+        };
+        let low = list.iter().copied().min().unwrap_or(0);
+        let high = list.iter().copied().max().unwrap_or(0);
+        (low..high + 1, Some(list.into_iter().map(|page| page - low).collect::<Vec<_>>()))
+    } else {
+        match chosen_pages(window, state) {
+            Ok(pages) => (pages, None),
+            Err(message) => return warn(window, message),
+        }
     };
     let Some(index) = state.selected.get() else { return };
     let Some(mut mode) = state.device_mode.borrow().clone() else {
@@ -399,8 +659,25 @@ fn accept(window: HWND, state: &State) {
         _ => PageParity::All,
     };
     let order = PageOrder { parity, reverse: checked(window, REVERSE) };
+    let mut extras = match read_extras(window, state) {
+        Ok(extras) => extras,
+        Err(message) => return warn(window, message),
+    };
+    extras.page_list = page_list;
+    let to_file = checked(window, TO_FILE);
+    let (Some(across), Some(down)) = (number(window, ACROSS, 10..=400), number(window, DOWN, 10..=400)) else {
+        return warn(window, "확대/축소에 10~400 사이의 수를 입력하세요.");
+    };
+    let scale = if checked(window, BASIC) && hd::combo_selection(window, BASIC_KIND) == Some(1) {
+        // 공급 용지에 맞추어
+        PrintScale::Fit
+    } else if (across, down) == (100, 100) {
+        PrintScale::ActualSize
+    } else {
+        PrintScale::Percent { across: across as u16, down: down as u16 }
+    };
     let result = printer_settings(&state.printers[index], mode, pages, state.page_count)
-        .map(|settings| PrintChoice::Print { settings, order, mode: layout });
+        .map(|settings| PrintChoice::Print { settings, order, mode: layout, extras, to_file, scale });
     *state.result.borrow_mut() = Some(result);
     let _ = unsafe { EndDialog(window, PRINT as isize) };
 }
@@ -482,6 +759,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             draw_printers(window, draw, state);
             return 1;
         }
+        if (PICTURE_EFFECTS..PICTURE_EFFECTS + 4).contains(&(draw.CtlID as u16)) {
+            draw_effect(draw, state);
+            return 1;
+        }
     }
     if let Some(result) = hd::handle(window, message, word, parameter) {
         return result;
@@ -530,7 +811,34 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 (RANGE, 0x0300) if !get_text(window, RANGE).is_empty() => {
                     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(SOME)) };
                 }
-                (BASIC | NUP, 0) => enable(window, NUP_COUNT, checked(window, NUP)),
+                (BASIC | NUP | BOOKLET, 0) => {
+                    enable(window, NUP_COUNT, checked(window, NUP));
+                    enable(window, BASIC_KIND, checked(window, BASIC));
+                }
+                // 가로 세로 같은 비율 유지 keeps 세로 the same as 가로.
+                (ACROSS, 0x0300) if checked(window, SAME_RATIO) => {
+                    let across = get_text(window, ACROSS);
+                    if get_text(window, DOWN) != across {
+                        set_text(window, DOWN, &across);
+                    }
+                }
+                (SAME_RATIO, 0) => enable(window, DOWN, !checked(window, SAME_RATIO)),
+                (HEADER_EDIT, 0) => edit_lines(window, "인쇄용 머리말", &state.header, HEADER_LIST),
+                (FOOTER_EDIT, 0) => edit_lines(window, "인쇄용 꼬리말", &state.footer, FOOTER_LIST),
+                (WATERMARK_NONE | PICTURE_ON | TEXT_ON, 0) => {
+                    // 그림 and 글자 rows sit between the radios, so they are kept to one choice here.
+                    let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(TEXT_ON), i32::from(id)) };
+                    enable_watermark(window);
+                }
+                (PICTURE_BROWSE, 0) => {
+                    if let Ok(Some(path)) = crate::image_file_dialog::open_picture(window) {
+                        set_text(window, PICTURE_PATH, &path.to_string_lossy());
+                    }
+                }
+                (id, 0) if (PICTURE_EFFECTS..PICTURE_EFFECTS + 4).contains(&id) => {
+                    state.effect.set((id - PICTURE_EFFECTS) as u8);
+                    show_effect(window, state);
+                }
                 _ => return 0,
             }
             1
@@ -550,6 +858,29 @@ mod tests {
         assert_eq!(parse_range("2 - 2", 2), Some(1..2));
         for invalid in ["", "0", "5-3", "1-11", "1,3", "a", "-2"] {
             assert_eq!(parse_range(invalid, 10), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn printed_numbers_become_page_places() {
+        // Pages print 1, then 7, 8, 9 after 새 번호; the second section starts again at 1.
+        let printed = [1, 7, 8, 9, 1, 2];
+        assert_eq!(printed_to_places("8", &printed).as_deref(), Some("3"));
+        assert_eq!(printed_to_places("7-9", &printed).as_deref(), Some("2-4"));
+        assert_eq!(printed_to_places(" 9 , 2", &printed).as_deref(), Some("4,6"));
+        assert_eq!(printed_to_places("1", &printed).as_deref(), Some("1"));
+        for missing in ["3", "5-7", "x", ""] {
+            assert_eq!(printed_to_places(missing, &printed), None, "{missing:?}");
+        }
+    }
+
+    #[test]
+    fn page_lists_keep_the_typed_order_only_when_asked() {
+        assert_eq!(parse_list("5,1-3,2", 10, false), Some(vec![0, 1, 2, 4]));
+        assert_eq!(parse_list("5,1-3,2", 10, true), Some(vec![4, 0, 1, 2, 1]));
+        assert_eq!(parse_list("3, 9", 10, true), Some(vec![2, 8]));
+        for invalid in ["", "1,,2", "1,11", "0", "a,1"] {
+            assert_eq!(parse_list(invalid, 10, false), None, "{invalid}");
         }
     }
 

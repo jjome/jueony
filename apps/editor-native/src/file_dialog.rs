@@ -417,6 +417,14 @@ fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, Fil
     configured_output_dialog(&filters, index, extension, w!("새 파일로 저장"))
 }
 
+/// 인쇄's 파일로 인쇄: where the printer's output is written.
+pub(crate) fn save_print_file(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("인쇄 파일 (*.prn)"), pszSpec: w!("*.prn") }];
+    let dialog = configured_output_dialog(&filters, 1, w!("prn"), w!("파일로 인쇄"))?;
+    selected_filesystem_path(&dialog, owner)
+}
+
 pub(crate) fn save_new_pdf(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("PDF 문서 (*.pdf)"), pszSpec: w!("*.pdf") }];

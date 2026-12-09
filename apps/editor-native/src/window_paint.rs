@@ -160,6 +160,7 @@ impl WindowState {
                     painted_object_owners: Some(&painted_object_owners),
                 };
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
+                renderer.set_body_gutter(self.chrome_body_gutter(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });
                 crate::render::set_table_line_colors(preview.table_line_colors());
                 renderer.set_change_marks(if self.chrome_attached() { self.tracked_change_marks(&preview) } else { Default::default() });

@@ -1339,13 +1339,13 @@ impl<E: DocumentEngine> Editing<E> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_table_with_layout(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16,
-        width: PageLength, height: Option<PageLength>, treat_as_char: bool,
+        width: PageLength, height: Option<PageLength>, placement: crate::TablePlacement,
     ) -> Result<TableCreationReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
         let (version, (table, dimensions, width)) = self.record_change(document, |engine, document| {
-            engine.insert_table_with_layout(document, at, rows, columns, width, height, treat_as_char)
+            engine.insert_table_with_layout(document, at, rows, columns, width, height, placement)
         })?;
         Ok(TableCreationReceipt { version, table, dimensions, width })
     }
@@ -3437,6 +3437,14 @@ impl<E: DocumentEngine> Editing<E> {
         pages: Range<u32>,
     ) -> Result<Vec<u8>, DocumentError> {
         self.engine.pdf(&document.document, pages)
+    }
+
+    pub(crate) fn print_pdf(&self, document: &EngineDocument<E>, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.engine.print_pdf(&document.document, pages, omit)
+    }
+
+    pub(crate) fn printed_page_numbers(&self, document: &EngineDocument<E>) -> Result<Vec<u32>, DocumentError> {
+        self.engine.printed_page_numbers(&document.document)
     }
 
     pub(crate) fn preview_pdf_pages(

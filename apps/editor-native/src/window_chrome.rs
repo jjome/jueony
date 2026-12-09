@@ -311,6 +311,20 @@ impl WindowState {
         ])
     }
 
+    /// 제본's width in page DIPs and its kind (0 한쪽, 1 맞쪽, 2 위로), which the corner marks leave out.
+    pub(super) fn chrome_body_gutter(&self, preview: &Preview) -> (f32, u8) {
+        if !self.chrome_attached() {
+            return (0.0, 0);
+        }
+        let Ok((_, _, setup)) = preview.current_page_setup() else { return (0.0, 0) };
+        let kind = match preview.current_page_binding() {
+            Some(jueony_editor_native::PageBinding::Facing) => 1,
+            Some(jueony_editor_native::PageBinding::Top) => 2,
+            _ => 0,
+        };
+        (mm(setup.margins.gutter) * 96.0 / 25.4, kind)
+    }
+
     /// The header (or footer) band of the shown page in screen pixels, between the body's side
     /// margins, and the page zoom, for typing header text in place.
     pub(super) fn header_band_screen_rect(&self, owner: HWND, footer: bool) -> Option<(RECT, f32)> {
@@ -342,7 +356,20 @@ impl WindowState {
         let (width, height) = self.document_viewport(owner)?;
         let preview = self.preview.try_borrow().ok()?;
         let page = self.view.get().page(width, height, preview.sheet());
-        let setup = preview.current_page_setup().ok().map(|(_, _, setup)| setup);
+        // 제본 widens the shown page's left margin (맞쪽: the right one on even pages; 위로: the top),
+        // so the rulers and header band measure the body as it is laid out.
+        let even = preview.page().is_some_and(|shown| shown.index % 2 == 1);
+        let binding = preview.current_page_binding();
+        let setup = preview.current_page_setup().ok().map(|(_, _, mut setup)| {
+            let margins = &mut setup.margins;
+            match binding {
+                Some(jueony_editor_native::PageBinding::Top) => margins.top.0 += margins.gutter.0,
+                Some(jueony_editor_native::PageBinding::Facing) if even => margins.right.0 += margins.gutter.0,
+                _ => margins.left.0 += margins.gutter.0,
+            }
+            margins.gutter.0 = 0;
+            setup
+        });
         Some((page, setup))
     }
 
@@ -682,9 +709,11 @@ impl WindowState {
         if !matches!(part, Part::Top | Part::Bottom) {
             return;
         }
-        let hot = self.chrome_hit(part, x, y).filter(|hit| !matches!(hit.action, Action::Tab(_))).map(|hit| (part.index(), hit.rect));
+        let hit = self.chrome_hit(part, x, y).filter(|hit| !matches!(hit.action, Action::Tab(_)));
+        let hot = hit.map(|hit| (part.index(), hit.rect));
         if hot != self.chrome.hot.get() {
             self.chrome.hot.set(hot);
+            show_chrome_tip(owner, hwnd, hit);
             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -710,6 +739,7 @@ impl WindowState {
         // Paint the highlighted menu row entry before the modal menu loop starts.
         let _ = unsafe { InvalidateRect(Some(source), None, false) };
         let _ = unsafe { UpdateWindow(source) };
+        show_chrome_tip(owner, source, None);
         let _ = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, None, owner, None) };
         self.chrome.menu_open.set(None);
         self.chrome.hot.set(None);
@@ -741,6 +771,42 @@ impl WindowState {
 
     /// Builds a Hangul-ordered dropdown. Borrowed classic popups (recent documents and attached
     /// classic menus) are detached again before the dropdown is destroyed.
+    /// 환경 설정: the dialog keeps its own choices and hands back 새 문서's paper and 자동 저장.
+    pub(super) fn open_preferences(&self, owner: HWND) {
+        let paper = self.new_document_defaults().ok().and_then(|defaults| defaults.paper).or_else(|| {
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().ok()?;
+            editor.section_page_setup(blank, 0).ok()
+        });
+        let Some(paper) = paper else {
+            return self.set_notice(owner, "환경 설정에 보일 새 문서 용지를 읽을 수 없습니다.");
+        };
+        let recent = crate::preference_session::recent_fonts(self.view_profile.borrow().as_ref()).unwrap_or_default();
+        let offer = crate::preference_dialog::PreferenceOffer {
+            paper, recovery: self.auto_recovery_schedule.get(), recent_fonts: (recent.shown, recent.count),
+        };
+        let choice = crate::preference_dialog::show(owner, offer);
+        if let Some(count) = choice.recent_fonts {
+            let profile = self.view_profile.borrow().clone();
+            let saved = profile.ok_or(crate::profile_directory::ProfileError::InvalidDirectory.into())
+                .and_then(|profile| crate::preference_session::ensure(&profile))
+                .and_then(|store| Ok(store.set_recent_font_display(count)?));
+            if saved.is_err() {
+                self.set_notice(owner, "최근 글꼴 표시 옵션을 저장할 수 없습니다.");
+            }
+        }
+        if let Some(paper) = choice.paper {
+            self.save_new_document_paper(owner, paper);
+        }
+        if let Some(schedule) = choice.recovery {
+            self.store_auto_recovery_schedule(owner, schedule);
+        }
+        self.refresh_file_view(owner);
+        if choice.recovery_dialog {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
+        }
+    }
+
     fn show_hangul_menu(&self, owner: HWND, source: HWND, anchor: POINT, entries: &[FileEntry]) {
         use FileEntry::*;
         let classic = crate::document_menu::document_menu(owner);
@@ -890,14 +956,7 @@ impl WindowState {
                     }
                 }
             }
-            LIST_PREFERENCES => {
-                // The dialog keeps three choices itself and hands the recovery settings over.
-                let recovery = crate::preference_dialog::show(owner);
-                self.refresh_file_view(owner);
-                if recovery {
-                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
-                }
-            }
+            LIST_PREFERENCES => self.open_preferences(owner),
             LIST_MEMO_SHAPE => {
                 crate::look_dialogs::show_memo_shape(owner);
                 invalidate(owner);
@@ -1554,7 +1613,10 @@ unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         }
         WM_PAINT => state.paint_chrome(owner, hwnd, part),
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN => state.chrome_mouse_down(owner, hwnd, part, lparam),
+        WM_LBUTTONDOWN => {
+            show_chrome_tip(owner, hwnd, None);
+            state.chrome_mouse_down(owner, hwnd, part, lparam)
+        }
         WM_MOUSEMOVE => state.chrome_mouse_move(owner, hwnd, part, lparam),
         WM_LBUTTONUP => {
             if state.chrome.thumb_drag.take().is_some() {
@@ -1565,6 +1627,7 @@ unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             state.chrome.thumb_drag.set(None);
         }
         WM_MOUSELEAVE => {
+            show_chrome_tip(owner, hwnd, None);
             if state.chrome.hot.take().is_some() {
                 let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             }
@@ -1578,4 +1641,66 @@ unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+thread_local! {
+    /// The chrome's 풍선 도움말 window, made on first use.
+    static CHROME_TIP: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+}
+
+/// What a ribbon or toolbar button's 풍선 도움말 says: its command's name and shortcut.
+fn chrome_tip_text(action: Action) -> Option<String> {
+    let command = match action {
+        Action::Command(command) => command,
+        Action::Dropdown(commands) => *commands.first()?,
+        Action::Missing(name) => return Some(name.replace('\n', " ")),
+        _ => return None,
+    };
+    let title = crate::document_menu::command_title(command)?.replace('&', "").replace("...", "").replace('…', "");
+    let title = title.split('(').next().unwrap_or_default().trim().to_owned();
+    Some(match crate::document_menu::command_shortcut(command) {
+        Some(keys) => format!("{title} ({keys})"),
+        None => title,
+    })
+}
+
+/// Shows 도구 상자 풍선 도움말 under the button `hit` of `source`, or hides it.
+fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
+    // The tool record without `lpReserved`, which every common controls version accepts.
+    const TIP_INFO_SIZE: u32 = (size_of::<windows::Win32::UI::Controls::TTTOOLINFOW>() - size_of::<*mut core::ffi::c_void>()) as u32;
+    use windows::Win32::UI::Controls::{
+        TOOLTIPS_CLASS, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW,
+        TTTOOLINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP};
+    let text = hit.filter(|_| crate::phrases::preference(crate::phrases::TOOLTIPS)).and_then(|hit| chrome_tip_text(hit.action).map(|text| (hit, text)));
+    let tip = CHROME_TIP.get().or_else(|| {
+        // TTS_ALWAYSTIP | TTS_NOPREFIX
+        let tip = unsafe {
+            CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASS, None, WS_POPUP | WINDOW_STYLE(0x01 | 0x02), 0, 0, 0, 0, Some(owner), None, None, None)
+        }.ok()?;
+        let mut tool = TTTOOLINFOW {
+            cbSize: TIP_INFO_SIZE, uFlags: TTF_TRACK | TTF_ABSOLUTE, hwnd: owner, uId: 1,
+            ..Default::default()
+        };
+        unsafe { SendMessageW(tip, TTM_ADDTOOLW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+        CHROME_TIP.set(Some(tip));
+        Some(tip)
+    });
+    let Some(tip) = tip else { return };
+    let mut tool = TTTOOLINFOW { cbSize: TIP_INFO_SIZE, hwnd: owner, uId: 1, ..Default::default() };
+    let Some((hit, text)) = text else {
+        unsafe { SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&mut tool as *mut _ as isize))) };
+        return;
+    };
+    let mut wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    tool.lpszText = windows::core::PWSTR(wide.as_mut_ptr());
+    let scale = dpi(owner).max(96) as f32 / 96.0;
+    let mut point = POINT { x: (hit.rect.left * scale) as i32, y: (hit.rect.bottom * scale) as i32 + 2 };
+    let _ = unsafe { ClientToScreen(source, &mut point) };
+    unsafe {
+        SendMessageW(tip, TTM_UPDATETIPTEXTW, None, Some(LPARAM(&mut tool as *mut _ as isize)));
+        SendMessageW(tip, TTM_TRACKPOSITION, None, Some(LPARAM(((point.y as isize & 0xFFFF) << 16) | (point.x as isize & 0xFFFF))));
+        SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(LPARAM(&mut tool as *mut _ as isize)));
+    }
 }

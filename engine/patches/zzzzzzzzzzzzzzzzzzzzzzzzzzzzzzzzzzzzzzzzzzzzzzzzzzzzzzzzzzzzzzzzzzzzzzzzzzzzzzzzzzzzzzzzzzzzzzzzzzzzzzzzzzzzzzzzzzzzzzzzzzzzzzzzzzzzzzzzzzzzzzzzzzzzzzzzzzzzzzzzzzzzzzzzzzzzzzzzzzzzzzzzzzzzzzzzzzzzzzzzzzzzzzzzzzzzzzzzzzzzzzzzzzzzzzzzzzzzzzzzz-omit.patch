@@ -1,0 +1,98 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -1282,9 +1282,13 @@
+         let idx = page_num as usize;
+         let fingerprint = self
+             .layer_output_options_fingerprint(profile, crate::paint::LayerJsonOptions::default());
+-        if let Some(variants) = self.page_layer_tree_cache.borrow().get(idx) {
+-            if let Some((_, tree)) = variants.iter().find(|(value, _)| *value == fingerprint) {
+-                return Ok(tree.clone());
++        // 인쇄 대상: a filtered tree is built afresh and never cached.
++        let omit = PRINT_OMISSIONS.with(|cell| cell.get());
++        if omit == 0 {
++            if let Some(variants) = self.page_layer_tree_cache.borrow().get(idx) {
++                if let Some((_, tree)) = variants.iter().find(|(value, _)| *value == fingerprint) {
++                    return Ok(tree.clone());
++                }
+             }
+         }
+         let show_editor_visuals = profile.shows_editor_visuals();
+@@ -1296,6 +1300,15 @@
+             debug_overlay: show_editor_visuals && self.debug_overlay,
+         };
+         let layer_tree = self.with_page_tree_cached(page_num, |tree| {
++            let pruned;
++            let tree = if omit == 0 {
++                tree
++            } else {
++                let mut copy = tree.clone();
++                prune_print_omissions(&mut copy.root, omit);
++                pruned = copy;
++                &pruned
++            };
+             let mut used_font_slots = Vec::new();
+             let mut nodes = vec![&tree.root];
+             while let Some(node) = nodes.pop() {
+@@ -1451,6 +1464,9 @@
+                 .with_bin_data_epoch(self.bin_data_epoch);
+             Ok(builder.build_with_embedded_fonts(tree, &embedded_fonts))
+         })?;
++        if omit != 0 {
++            return Ok(layer_tree);
++        }
+         {
+             let mut cache = self.page_layer_tree_cache.borrow_mut();
+             if cache.len() <= idx {
+@@ -1584,6 +1600,20 @@
+ 
+     /// Jueony PDF output for the verified single-run Print color-slot subset.
+     #[cfg(not(target_arch = "wasm32"))]
++    /// 인쇄 대상 flags for [`Self::render_pages_pdf_native_omitting`]: 그리기 개체, 그림 개체, 양식 개체.
++    pub const PRINT_OMIT_DRAWINGS: u8 = 1;
++    pub const PRINT_OMIT_PICTURES: u8 = 2;
++    pub const PRINT_OMIT_FORMS: u8 = 4;
++
++    /// The print PDF without the object kinds `omit` names, as 인쇄's 선택 사항 leave them out.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn render_pages_pdf_native_omitting(&self, page_nums: &[u32], omit: u8) -> Result<Vec<u8>, HwpError> {
++        let previous = PRINT_OMISSIONS.with(|cell| cell.replace(omit));
++        let result = self.render_pages_pdf_native_with_owned_color_slot(page_nums);
++        PRINT_OMISSIONS.with(|cell| cell.set(previous));
++        result
++    }
++
+     pub fn render_pages_pdf_native_with_owned_color_slot(&self, page_nums: &[u32]) -> Result<Vec<u8>, HwpError> {
+         let options = crate::renderer::pdf::PdfExportOptions::default();
+         self.render_pages_pdf_using(page_nums, RenderProfile::Print, &options, true)
+@@ -10225,3 +10255,30 @@
+     let slot=if page_number==0 {None} else if page_number.is_multiple_of(2) {Some(0)} else {Some(1)};
+     slot.and_then(|index|section.extra_page_border_fills.get(index)).unwrap_or(&section.page_border_fill)
+ }
++
++thread_local! {
++    /// 인쇄 대상 left out of the print PDF being made on this thread.
++    static PRINT_OMISSIONS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
++}
++
++/// Drops the objects 인쇄 leaves out: drawings and groups, pictures and form objects that a
++/// shape control owns. Paragraph and character boxes have no owner and stay.
++fn prune_print_omissions(node: &mut crate::renderer::render_tree::RenderNode, omit: u8) {
++    use crate::renderer::render_tree::RenderNodeType;
++    let drawings = omit & DocumentCore::PRINT_OMIT_DRAWINGS != 0;
++    let pictures = omit & DocumentCore::PRINT_OMIT_PICTURES != 0;
++    let forms = omit & DocumentCore::PRINT_OMIT_FORMS != 0;
++    node.children.retain(|child| !match &child.node_type {
++        RenderNodeType::Image(image) => pictures && image.section_index.is_some(),
++        RenderNodeType::FormObject(_) => forms,
++        RenderNodeType::Group(group) => drawings && group.section_index.is_some(),
++        RenderNodeType::Rectangle(shape) => drawings && shape.section_index.is_some(),
++        RenderNodeType::Ellipse(shape) => drawings && shape.section_index.is_some(),
++        RenderNodeType::Path(shape) => drawings && shape.section_index.is_some(),
++        RenderNodeType::Line(shape) => drawings && shape.section_index.is_some(),
++        _ => false,
++    });
++    for child in &mut node.children {
++        prune_print_omissions(child, omit);
++    }
++}

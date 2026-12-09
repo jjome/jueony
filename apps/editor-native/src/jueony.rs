@@ -224,6 +224,13 @@ impl Jueony {
         self.host.create_document_with_defaults(paper, font_ids)
     }
 
+    /// Like [`Self::create_document_with_defaults`], with 환경 설정's 제본 (none keeps 한쪽).
+    pub fn create_document_with_page_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>, binding: Option<crate::PageBinding>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_document_with_page_defaults(paper, font_ids, binding)
+    }
+
     /// Load an unbound, read-only snapshot.
     #[cfg(windows)]
     pub fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
@@ -1502,9 +1509,9 @@ impl Jueony {
     #[allow(clippy::too_many_arguments)]
     pub fn insert_table_with_layout(
         &mut self, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16, width: PageLength,
-        height: Option<PageLength>, treat_as_char: bool,
+        height: Option<PageLength>, placement: crate::TablePlacement,
     ) -> Result<TableCreationReceipt, DocumentError> {
-        self.host.insert_table_with_layout(version, at, rows, columns, width, height, treat_as_char)
+        self.host.insert_table_with_layout(version, at, rows, columns, width, height, placement)
     }
 
     pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
@@ -3707,6 +3714,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     /// Renders the specified zero-based, half-open page range at the requested version.
     pub fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         self.host.pdf_bytes(version, pages)
+    }
+
+    /// The print PDF without the object kinds `omit` names: 1 그리기 개체, 2 그림 개체, 4 양식 개체.
+    pub fn print_pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.host.print_pdf(version, pages, omit)
+    }
+
+    /// The number each page prints (쪽 번호 매기기 and 새 번호 applied), in page order.
+    pub fn printed_page_numbers(&self, version: DocumentVersion) -> Result<Vec<u32>, DocumentError> {
+        self.host.printed_page_numbers(version)
     }
 
     /// Renders a preview snapshot of only the requested zero-based pages, in order.

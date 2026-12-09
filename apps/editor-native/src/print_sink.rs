@@ -24,6 +24,8 @@ const N_UP_GUTTER_DIPS: f64 = 6.0 * DIPS_PER_INCH / 25.4;
 pub(crate) enum PrintScale {
     ActualSize,
     Fit,
+    /// 확대/축소: 가로 and 세로 in percent of the actual size, centred on the paper.
+    Percent { across: u16, down: u16 },
 }
 
 #[derive(Debug)]
@@ -369,16 +371,20 @@ fn place_page(caps: PrinterCaps, width_dips: f32, height_dips: f32, mode: PrintS
     }
     let native_width = f64::from(width_dips) * f64::from(caps.dpi_x) / DIPS_PER_INCH;
     let native_height = f64::from(height_dips) * f64::from(caps.dpi_y) / DIPS_PER_INCH;
-    let (scale, area_width, area_height, offset_x, offset_y) = match mode {
-        PrintScale::ActualSize => (1.0, caps.paper_width, caps.paper_height, caps.offset_x, caps.offset_y),
+    let (scale_x, scale_y, area_width, area_height, offset_x, offset_y) = match mode {
+        PrintScale::ActualSize => (1.0, 1.0, caps.paper_width, caps.paper_height, caps.offset_x, caps.offset_y),
+        PrintScale::Percent { across, down } => (
+            f64::from(across.clamp(10, 400)) / 100.0, f64::from(down.clamp(10, 400)) / 100.0,
+            caps.paper_width, caps.paper_height, caps.offset_x, caps.offset_y,
+        ),
         PrintScale::Fit => {
             let scale = (f64::from(caps.printable_width) / native_width)
                 .min(f64::from(caps.printable_height) / native_height);
-            (scale, caps.printable_width, caps.printable_height, 0, 0)
+            (scale, scale, caps.printable_width, caps.printable_height, 0, 0)
         }
     };
-    let width = rounded_extent(native_width * scale)?;
-    let height = rounded_extent(native_height * scale)?;
+    let width = rounded_extent(native_width * scale_x)?;
+    let height = rounded_extent(native_height * scale_y)?;
     let x = (i64::from(area_width) - i64::from(width)).div_euclid(2) - i64::from(offset_x);
     let y = (i64::from(area_height) - i64::from(height)).div_euclid(2) - i64::from(offset_y);
     let clipped = x < 0 || y < 0 || x + i64::from(width) > i64::from(caps.printable_width)
@@ -516,6 +522,11 @@ mod tests {
         assert_eq!(fit, Placement { x: 0, y: 123, width: 2300, height: 5953, clipped: false });
         let small = place_page(PRINTER, 408.0, 528.0, PrintScale::ActualSize).unwrap();
         assert_eq!(small, Placement { x: 537, y: 1450, width: 1275, height: 3300, clipped: false });
+        // 확대/축소 50% 가로 and 세로 is the half-size page, centred like the actual size.
+        let half = place_page(PRINTER, 816.0, 1056.0, PrintScale::Percent { across: 50, down: 50 }).unwrap();
+        assert_eq!(half, small);
+        let squeezed = place_page(PRINTER, 816.0, 1056.0, PrintScale::Percent { across: 50, down: 100 }).unwrap();
+        assert_eq!((squeezed.width, squeezed.height), (1275, 6600));
     }
 
     #[test]

@@ -1711,9 +1711,12 @@ impl DocumentFileSession<'_> {
         let _ = store.set_aside_damaged_view_records();
         let snapshot = store.load().ok()?;
         let mut view = self.startup_view.get();
+        let at_start = crate::phrases::preference(crate::phrases::OPEN_AT_START);
         if let Some(state) = snapshot.document_state().filter(|_| restore) {
             view = View::from_preference(state.view);
-            if let Some(selection) = state.selection {
+            if at_start {
+                // 문서를 불러올 때 문서 첫 줄로 커서 이동: the caret stays at the top.
+            } else if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.direct_object_view(), store.cell_fingerprint_for_content(fingerprint))
@@ -1756,11 +1759,11 @@ impl DocumentFileSession<'_> {
             {
                 preview.restore_rectangle_triple_view(fingerprint, selection);
             }
-            if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
+            if let (Some(scroll), Some((width, height))) = (state.scroll.filter(|_| !at_start), viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
-        let ordered = restore && {
+        let ordered = restore && !at_start && {
             let body = snapshot.document_state().and_then(|state| state.selection);
             rectangle_set_view::restore(&store, preview, fingerprint, body)
         };

@@ -295,6 +295,21 @@ mod tests {
     }
 
     #[test]
+    fn print_pdf_leaves_out_pictures_when_asked() {
+        let source = source(1, false);
+        let has_image = |pdf: &[u8]| pdf.windows(13).any(|window| window == b"/Subtype /Ima") || pdf.windows(12).any(|window| window == b"/Subtype/Ima");
+        let all = source.export_print_pdf(crate::PageRange(0..1), 0).unwrap();
+        assert!(has_image(&all), "the picture is printed by default");
+        let shapes_only = source.export_print_pdf(crate::PageRange(0..1), 1).unwrap();
+        assert!(has_image(&shapes_only), "leaving out drawings keeps pictures");
+        let without = source.export_print_pdf(crate::PageRange(0..1), 2).unwrap();
+        assert!(!has_image(&without), "그림 개체 off leaves the picture out");
+        assert_eq!(source.export_print_pdf(crate::PageRange(0..1), 8), Err(crate::PdfExportError::InvalidPageRange));
+        // The cached page is untouched: a plain export still has the picture.
+        assert!(has_image(&source.export_pdf(crate::PageRange(0..1)).unwrap()));
+    }
+
+    #[test]
     fn n021_inline_png_is_not_a_floating_object() {
         let source = source(1, false);
         for format in FORMATS {

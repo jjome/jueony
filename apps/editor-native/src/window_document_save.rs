@@ -76,7 +76,19 @@ impl WindowState {
                     return false;
                 }
             },
-            None => session.save(None),
+            None => {
+                // 백업 파일 만듦: the file as it was on disk is kept before it is saved over.
+                if crate::phrases::preference(crate::phrases::BACKUP) {
+                    let current = self.preview.borrow().file_path().map(std::path::Path::to_path_buf);
+                    if let Some(current) = current.filter(|path| path.is_file()) {
+                        let copied = crate::phrases::backup_path(&current).map(|backup| std::fs::copy(&current, backup));
+                        if !matches!(copied, Some(Ok(_))) {
+                            self.set_notice(hwnd, "백업 파일을 만들지 못했습니다. 저장 경로를 확인하세요.");
+                        }
+                    }
+                }
+                session.save(None)
+            }
         };
         match outcome {
             Ok(FileSaveOutcome::Unchanged) => true,

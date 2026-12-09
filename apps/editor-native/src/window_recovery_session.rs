@@ -30,8 +30,18 @@ impl WindowState {
                         } else {
                             preview.show_notice("자동 복구 초안을 열지 못했습니다.");
                         }
-                    } else if draft.skipped_unreadable {
-                        preview.show_notice("확인할 수 없는 자동 복구본이 있습니다.");
+                    } else {
+                        // The first blank was made before the profile was read: 새 문서 기본값 and
+                        // 환경 설정's 제본 apply to it as to any later new document.
+                        let defaults = self.new_document_defaults().unwrap_or_default();
+                        if (defaults.paper.is_some() || defaults.font_ids.is_some() || crate::phrases::new_document_binding().is_some())
+                            && preview.restart_blank_with_defaults(defaults).is_ok()
+                        {
+                            self.sync_active_tsf(&mut preview);
+                        }
+                        if draft.skipped_unreadable {
+                            preview.show_notice("확인할 수 없는 자동 복구본이 있습니다.");
+                        }
                     }
                 }
                 Err(_) => preview.show_notice("자동 복구 폴더나 안내를 열지 못했습니다."),

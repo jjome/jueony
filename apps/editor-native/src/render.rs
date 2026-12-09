@@ -152,6 +152,8 @@ pub struct Renderer {
     hwnd_target_type: D2D1_RENDER_TARGET_TYPE,
     /// Body margins (left, top, right, bottom) in page DIPs for Hangul's corner marks.
     body_margins: Option<[f32; 4]>,
+    /// 제본: its width in page DIPs and 0 한쪽, 1 맞쪽 or 2 위로, which moves it per page.
+    body_gutter: (f32, u8),
     /// Paragraph ends (x, y, height in page DIPs) shown by 보기 > 문단 부호.
     paragraph_marks: Vec<[f32; 3]>,
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
@@ -212,6 +214,7 @@ impl Renderer {
                 status_format,
                 surface: None,
                 body_margins: None,
+                body_gutter: (0.0, 0),
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
@@ -238,6 +241,11 @@ impl Renderer {
     /// Sets the body margins used for the page corner marks, in page DIPs.
     pub fn set_body_margins(&mut self, margins: Option<[f32; 4]>) {
         self.body_margins = margins;
+    }
+
+    /// Sets the 제본 width (page DIPs) and kind the corner marks leave out on each page.
+    pub fn set_body_gutter(&mut self, gutter: (f32, u8)) {
+        self.body_gutter = gutter;
     }
 
     /// Sets the paragraph-end marks to draw; empty hides them.
@@ -310,6 +318,7 @@ impl Renderer {
         let panes = pane_count(split().mode);
         surface.resize(size, dpi)?;
         surface.body_margins = self.body_margins;
+        surface.body_gutter = self.body_gutter;
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
@@ -343,6 +352,7 @@ impl Renderer {
 
 struct Surface {
     body_margins: Option<[f32; 4]>,
+    body_gutter: (f32, u8),
     paragraph_marks: Vec<[f32; 3]>,
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
@@ -390,6 +400,7 @@ impl Surface {
             let target = factory.CreateHwndRenderTarget(&properties, &hwnd_properties)?;
             Ok(Self {
                 body_margins: None,
+                body_gutter: (0.0, 0),
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
@@ -658,7 +669,14 @@ impl Surface {
                     self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
                 }
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                if let Some([left, top, right, bottom]) = self.body_margins.filter(|_| crate::hangul_chrome::view_flag("쪽 윤곽")) {
+                // 제본 belongs to the body.s outside: the left (맞쪽: right on even pages) or the top.
+                let even = frame.document_page.is_some_and(|shown| shown.index % 2 == 1);
+                let body_margins = self.body_margins.map(|[left, top, right, bottom]| match self.body_gutter {
+                    (gutter, 1) if even => [left, top, right + gutter, bottom],
+                    (gutter, 2) => [left, top + gutter, right, bottom],
+                    (gutter, _) => [left + gutter, top, right, bottom],
+                });
+                if let Some([left, top, right, bottom]) = body_margins.filter(|_| crate::hangul_chrome::view_flag("쪽 윤곽")) {
                     // Hangul marks the body corners with short grey angles outside the body.
                     let arm = 18.4 * page.zoom;
                     let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);
@@ -676,7 +694,7 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if let Some([left, top, right, bottom]) = self.body_margins.filter(|_| crate::hangul_chrome::view_flag("격자")) {
+                if let Some([left, top, right, bottom]) = body_margins.filter(|_| crate::hangul_chrome::view_flag("격자")) {
                     // 보기 > 격자: grey dots over the body, 6 mm across and 5 mm down, as Hangul shows.
                     const ACROSS: f32 = 6.0 * 96.0 / 25.4;
                     const DOWN: f32 = 5.0 * 96.0 / 25.4;

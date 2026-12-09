@@ -609,6 +609,15 @@ pub struct TableColumnReceipt {
     pub dimensions: TableDimensions,
 }
 
+/// 표 만들기's 글자처럼 취급, and for a table that is not, 환경 설정's 표 위치.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TablePlacement {
+    pub treat_as_char: bool,
+    /// 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로), 가로 (0 왼쪽, 1 가운데, 2 오른쪽 of the
+    /// column) and 세로 (0 위 of the paragraph, 1 가운데 or 2 아래 of the page); `None` keeps the engine's own.
+    pub position: Option<[u8; 3]>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableCreationReceipt {
     pub version: DocumentVersion,

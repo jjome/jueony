@@ -158,6 +158,11 @@ struct Choice {
     read_failed: bool,
 }
 
+/// Today as 2026-12-09, for 인쇄용 머리말/꼬리말.
+pub(crate) fn today_iso() -> String {
+    format_time(local_time(), CalendarStampFormat::DateIso)
+}
+
 fn local_time() -> SYSTEMTIME {
     windows::core::link!("kernel32.dll" "system" fn GetLocalTime(time: *mut SYSTEMTIME) -> ());
     let mut time = SYSTEMTIME::default();

@@ -836,6 +836,10 @@ pub struct TableCreationLayout {
     /// The whole table's height, shared equally by its rows; `None` keeps the automatic height.
     pub height: Option<PageLength>,
     pub treat_as_char: bool,
+    /// For a table not treated as a character: 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로,
+    /// 3 글 뒤로), 가로 (0 왼쪽, 1 가운데, 2 오른쪽 of the column) and 세로 (0 위 of the paragraph,
+    /// 1 가운데 or 2 아래 of the page). `None` keeps the engine's own placement.
+    pub position: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4703,6 +4707,18 @@ impl Document {
     /// Return a print-profile PDF for a non-empty range without writing an output file.
     pub fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
         self.inner.export_pdf(range)
+    }
+
+    /// As [`Self::export_pdf`], leaving out what 인쇄's 선택 사항 turn off: 그리기 개체 (1),
+    /// 그림 개체 (2) and 양식 개체 (4).
+    pub fn export_print_pdf(&self, range: PageRange, omit: u8) -> Result<Vec<u8>, PdfExportError> {
+        self.inner.export_print_pdf(range, omit)
+    }
+
+    /// The number printed on each page in page order, with 쪽 번호 매기기 and 새 번호로 시작
+    /// applied; `None` when a page cannot be read.
+    pub fn printed_page_numbers(&self) -> Option<Vec<u32>> {
+        self.inner.printed_page_numbers()
     }
 
     /// Render zero-based document pages in the supplied order.

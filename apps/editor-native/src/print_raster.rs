@@ -94,6 +94,29 @@ pub(crate) fn render_page_sequence(
     Ok(())
 }
 
+/// A picture file as width, height and top-down blue, green, red, alpha bytes, for 그림
+/// 워터마크. Runs on the print worker.
+pub(crate) fn decode_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), PrintRasterError> {
+    let _apartment = RuntimeApartment::enter()?;
+    let input = input_stream(bytes)?;
+    let decoder = BitmapDecoder::CreateAsync(&input)?.join()?;
+    let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) * 4 > MAX_PAGE_BYTES as u64 {
+        return Err(PrintRasterError::RasterTooLarge);
+    }
+    let pixels = decoder.GetPixelDataTransformedAsync(
+        BitmapPixelFormat::Bgra8,
+        BitmapAlphaMode::Straight,
+        &BitmapTransform::new()?,
+        ExifOrientationMode::RespectExifOrientation,
+        ColorManagementMode::ColorManageToSRgb,
+    )?.join()?.DetachPixelData()?;
+    if pixels.len() != width as usize * height as usize * 4 {
+        return Err(PrintRasterError::UnexpectedBitmap);
+    }
+    Ok((width, height, pixels.to_vec()))
+}
+
 fn input_stream(pdf: &[u8]) -> Result<InMemoryRandomAccessStream, PrintRasterError> {
     let count = u32::try_from(pdf.len()).map_err(|_| PrintRasterError::InputTooLarge)?;
     let stream = InMemoryRandomAccessStream::new()?;

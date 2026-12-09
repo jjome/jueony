@@ -42,14 +42,28 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
         };
         let mut mode = mode;
+        let mut scale = scale;
+        let mut extras = crate::print_extras::PrintExtras::default();
+        let mut output = None;
         let settings = if !choose_order && mode == NUpMode::One && matches!(scale, PrintScale::ActualSize) {
             // The plain 인쇄 command opens Hangul's 인쇄 dialog, which also picks N-up and order.
             let current = self.preview.borrow().page().map_or(0, |page| page.index);
             let section = self.preview.borrow().current_section_pages();
+            crate::hangul_print_dialog::offer_printed_numbers(self.preview.borrow().printed_page_numbers().ok());
             match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current, section) {
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => return self.preview_print(hwnd),
-                Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen })) => {
+                Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen, extras: chosen_extras, to_file, scale: chosen_scale })) => {
                     mode = chosen;
+                    scale = chosen_scale;
+                    extras = chosen_extras;
+                    if to_file {
+                        // 파일로 인쇄: the printer's own output, written to a file of the user's choosing.
+                        output = match file_dialog::save_print_file(hwnd) {
+                            Ok(Some(path)) => Some(path),
+                            Ok(None) => return,
+                            Err(error) => return show_file_error(hwnd, &error.to_string()),
+                        };
+                    }
                     Ok(Some((settings, order)))
                 }
                 Ok(None) => Ok(None),
@@ -73,7 +87,7 @@ impl WindowState {
             Ok(source) => source,
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
-        let pdf = self.preview.borrow().print_pdf(settings.pages());
+        let pdf = self.preview.borrow().print_pdf(settings.pages(), extras.omit);
         drop(source);
         let pdf = match pdf {
             Ok(bytes) => bytes,
@@ -83,7 +97,11 @@ impl WindowState {
             NUpMode::One => "Jueony 문서".into(),
             NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
         };
-        self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale));
+        extras.page_total = page_count;
+        extras.document_name = self.preview.borrow().file_path()
+            .and_then(|path| path.file_name()).map_or_else(|| "빈 문서".to_owned(), |name| name.to_string_lossy().into_owned());
+        extras.date = super::window_calendar_stamp::today_iso();
+        self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale, extras, output));
     }
 
     pub(super) fn queue_print(

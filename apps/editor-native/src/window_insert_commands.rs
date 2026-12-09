@@ -60,7 +60,12 @@ impl WindowState {
             return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
         }
         let result = self.preview.borrow_mut().insert_table_with_layout(
-            base, options.dimensions, options.width, options.height, options.treat_as_char,
+            base, options.dimensions, options.width, options.height,
+            jueony_editor_native::TablePlacement {
+                treat_as_char: options.treat_as_char,
+                // 환경 설정 › 개체 › 표 위치 places a table that does not sit in the line as a character.
+                position: (!options.treat_as_char).then(crate::phrases::table_position).flatten(),
+            },
         );
         let look = crate::insert_table_dialog::take_table_look();
         match result {

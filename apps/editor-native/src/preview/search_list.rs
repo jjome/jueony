@@ -64,7 +64,7 @@ impl Preview {
     /// 새 메모: a memo with `text` at the body caret.
     pub(crate) fn insert_memo(&mut self, text: &str) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
-        let updated = self.editor.insert_memo(version, at, text, "사용자")?;
+        let updated = self.editor.insert_memo(version, at, text, &crate::phrases::user_name())?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
         Ok(())

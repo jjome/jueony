@@ -21,6 +21,10 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // 표 안에서 <Tab>으로 셀 이동: the key already moved the caret; its tab character is not typed.
+        if input.0 == 0x09 && self.cell_has_focus() && crate::phrases::preference(crate::phrases::TABLE_TAB) {
+            return;
+        }
         let mut typed = false;
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             if preview.committed_unit(input.0 as u16) {

@@ -82,4 +82,17 @@ mod tests {
             assert_eq!(reopened.new_numbers(paragraph), vec![(4, 7)], "{format:?}");
         }
     }
+
+    /// 인쇄's 쪽 번호 기준으로 인쇄 reads the number each page prints, which 쪽 새 번호 restarts.
+    #[test]
+    fn printed_page_numbers_follow_a_new_page_number() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가" }).unwrap();
+        document.insert_page_break(TextPosition { paragraph: first, byte: "가".len() }).unwrap();
+        assert_eq!(document.printed_page_numbers(), Some(vec![1, 2]));
+        let second = BodyParagraph { section: 0, paragraph: 1 };
+        document.apply(DocumentEdit::InsertNewNumber { at: TextPosition { paragraph: second, byte: 0 }, kind: 0, start: 7 }).unwrap();
+        assert_eq!(document.printed_page_numbers(), Some(vec![1, 7]));
+    }
 }

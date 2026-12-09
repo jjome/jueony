@@ -182,8 +182,19 @@ impl Host {
     pub(crate) fn create_document_with_defaults(
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.create_document_with_page_defaults(paper, font_ids, None)
+    }
+
+    /// A new document on the default paper and fonts, bound by 환경 설정's 제본; the binding is
+    /// part of the blank document, not an edit to undo.
+    pub(crate) fn create_document_with_page_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>, binding: Option<crate::PageBinding>,
+    ) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| {
-            let document = editing.engine().create_with_defaults(paper, font_ids)?;
+            let mut document = editing.engine().create_with_defaults(paper, font_ids)?;
+            if let Some(binding) = binding {
+                editing.engine().set_section_range_page_binding(&mut document, 0..1, binding)?;
+            }
             editing.create_from(id, document)
         })
     }
@@ -1414,10 +1425,10 @@ impl Host {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_table_with_layout(
         &mut self, version: DocumentVersion, at: TextPosition, rows: u16, columns: u16, width: PageLength,
-        height: Option<PageLength>, treat_as_char: bool,
+        height: Option<PageLength>, placement: crate::TablePlacement,
     ) -> Result<TableCreationReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_table_with_layout(doc, version, at, rows, columns, width, height, treat_as_char)
+        self.editing.insert_table_with_layout(doc, version, at, rows, columns, width, height, placement)
     }
 
     pub(crate) fn convert_tabular_text(
@@ -3415,6 +3426,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         self.editing.pdf(self.current_document(version)?, pages)
+    }
+
+    pub(crate) fn print_pdf(&self, version: DocumentVersion, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.editing.print_pdf(self.current_document(version)?, pages, omit)
+    }
+
+    pub(crate) fn printed_page_numbers(&self, version: DocumentVersion) -> Result<Vec<u32>, DocumentError> {
+        self.editing.printed_page_numbers(self.current_document(version)?)
     }
 
     pub(crate) fn preview_pdf_pages(

@@ -64,6 +64,8 @@ const USER_ORDER: u16 = 1425;
 const BY_NUMBER: u16 = 1426;
 /// 나눠 찍기: each page on four sheets, two across and two down.
 const SPLIT: u16 = 1427;
+/// 고급 선택: tick the pages to print.
+const ADVANCED: u16 = 1409;
 /// 빈 쪽 없이 이어서 인쇄 and 끊어 찍기.
 const SKIP_BLANK: u16 = 1428;
 const CHUNK: u16 = 1429;
@@ -160,7 +162,7 @@ static CONTROLS: [Control; 111] = [
     Control { enabled: false, ..field(STATUS, [66, 195, 180, 18], "") },
     c(TO_FILE, Kind::Check, [262, 192, 84, 22], "파일로 인쇄"),
     c(SETUP, Kind::Button, [351, 191, 48, 24], "설정..."),
-    off(0, Kind::Button, [405, 191, 68, 24], "고급 선택..."),
+    c(ADVANCED, Kind::Button, [405, 191, 68, 24], "고급 선택..."),
     c(0, Kind::Section, [32, 231, 222, 16], "인쇄 범위"),
     c(ALL, Kind::Radio, [46, 253, 50, 20], "모두"),
     c(CURRENT, Kind::Radio, [46, 276, 100, 20], "현재 쪽"),
@@ -834,6 +836,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 (PRINTERS, 0) => {
                     if let Some(index) = tile_under_cursor(window, state) {
                         choose_printer(window, state, index);
+                    }
+                }
+                (ADVANCED, 0) => {
+                    // 고급 선택: the ticked pages become 일부분, in page order.
+                    let typed = get_text(window, RANGE);
+                    let chosen = parse_list(&typed, state.page_count, false).unwrap_or_default();
+                    if let Some(pages) = crate::print_page_picker::choose(window, state.page_count, &chosen) {
+                        set_text(window, RANGE, &crate::print_page_picker::range_text(&pages));
+                        let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(SOME)) };
+                        let _ = unsafe { CheckDlgButton(window, i32::from(USER_ORDER), windows::Win32::UI::Controls::BST_UNCHECKED) };
                     }
                 }
                 // Typing a range chooses 일부분, as in Hangul.

@@ -14,6 +14,31 @@ fn class(ch: char) -> Class {
     }
 }
 
+/// The word a double click at `byte` picks: the run of the same kind of character around it
+/// (Hangul, Latin, digits or punctuation); none on a space or an empty paragraph.
+pub(crate) fn word_at(text: &str, byte: usize) -> Option<Range<usize>> {
+    let after = text.get(byte..)?.chars().next();
+    let before = text.get(..byte)?.chars().next_back();
+    // At a word's end the click belongs to the word before it.
+    let kind = after.map(class).filter(|kind| *kind != Class::Space).or_else(|| before.map(class))?;
+    if kind == Class::Space {
+        return None;
+    }
+    let start = text[..byte].trim_end_matches(|ch| class(ch) == kind).len();
+    let end = byte + text[byte..].len() - text[byte..].trim_start_matches(|ch| class(ch) == kind).len();
+    (start < end).then_some(start..end)
+}
+
+impl Preview {
+    /// 두 번 누르기: selects the body word at the caret; false where there is none.
+    pub(crate) fn select_word_at_caret(&mut self) -> bool {
+        let Ok(snapshot) = self.text_snapshot() else { return false };
+        let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = snapshot.paragraph else { return false };
+        let Some(bytes) = word_at(snapshot.text, snapshot.caret) else { return false };
+        self.select_found_range(&TextRange { paragraph, bytes }).is_some()
+    }
+}
+
 fn word_range(text: &str, byte: usize, direction: Direction) -> Option<Range<usize>> {
     let range = match direction {
         Direction::Left => {
@@ -189,6 +214,31 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_picks_the_run_of_one_kind_of_character() {
+        let text = "한글 word123, 끝";
+        assert_eq!(word_at(text, 3), Some(0.."한글".len()), "inside 한글");
+        assert_eq!(word_at(text, "한글".len()), Some(0.."한글".len()), "just after a word");
+        let word = "한글 ".len();
+        assert_eq!(word_at(text, word + 2), Some(word..word + 4), "Latin stops at the digits");
+        assert_eq!(word_at(text, word + 5), Some(word + 4..word + 7), "digits");
+        assert_eq!(word_at("  ", 1), None);
+        assert_eq!(word_at("", 0), None);
+        assert_eq!(word_at(text, 1), None, "not a character boundary");
+    }
+
+    #[test]
+    fn double_click_selects_the_word_at_the_caret() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "첫 낱말".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        assert!(preview.select_word_at_caret());
+        assert!(preview.insert_character('X'));
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "첫 X");
+    }
 
     #[test]
     fn legacy_word_classes_use_complete_unicode_scalars_and_unbounded_runs() {

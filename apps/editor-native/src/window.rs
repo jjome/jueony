@@ -1162,7 +1162,11 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONDOWN if {
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)
-        } => (),
+        } => {
+            if wparam.0 & (MK_CONTROL | MK_SHIFT) == 0 {
+                state.double_click_word(hwnd, lparam);
+            }
+        }
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => {
             state.update_body_drag_edge(hwnd, lparam);
         }

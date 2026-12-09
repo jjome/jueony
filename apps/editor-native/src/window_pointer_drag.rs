@@ -217,3 +217,41 @@ impl WindowState {
         }
     }
 }
+
+thread_local! {
+    /// The last left click in the page: when (ms) and where (client pixels).
+    static LAST_CLICK: std::cell::Cell<Option<(u32, i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a click at `at` and `time` is the second of a double click, as Windows counts them.
+fn second_click(at: (i32, i32), time: u32) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK};
+    let previous = LAST_CLICK.replace(Some((time, at.0, at.1)));
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXDOUBLECLK) / 2, GetSystemMetrics(SM_CYDOUBLECLK) / 2) };
+    let double = previous.is_some_and(|(then, x, y)| {
+        time.wrapping_sub(then) <= unsafe { GetDoubleClickTime() } && (at.0 - x).abs() <= width && (at.1 - y).abs() <= height
+    });
+    if double {
+        // A third click starts counting again.
+        LAST_CLICK.set(None);
+    }
+    double
+}
+
+impl WindowState {
+    /// 두 번 누르기 in body text selects the word under the pointer, as Hangul does.
+    pub(super) fn double_click_word(&self, hwnd: HWND, lparam: LPARAM) {
+        let at = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+        let time = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMessageTime() } as u32;
+        if !second_click(at, time) || self.tsf_is_composing() {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let selected = self.preview.try_borrow_mut().is_ok_and(|mut preview| preview.select_word_at_caret());
+        if selected {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            invalidate(hwnd);
+        }
+    }
+}

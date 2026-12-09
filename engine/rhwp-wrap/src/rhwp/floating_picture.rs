@@ -309,6 +309,21 @@ mod tests {
         assert!(has_image(&source.export_pdf(crate::PageRange(0..1)).unwrap()));
     }
 
+    /// 개체 설명문: a picture's description is read back; one without, or no object, gives none.
+    #[test]
+    fn a_picture_gives_its_description() {
+        let mut source = source(1, false);
+        let picture = source.pictures_in_paragraph(ANCHOR).unwrap()[0];
+        let address = crate::BodyObjectAddress { anchor: picture.anchor, control: picture.control };
+        assert_eq!(source.body_object_description(address), None, "the fixture has none");
+        let model = source.inner.core.document_mut();
+        let paragraph = &mut model.sections[ANCHOR.section].paragraphs[ANCHOR.paragraph];
+        let ::rhwp::model::control::Control::Picture(stored) = &mut paragraph.controls[picture.control] else { panic!("a picture") };
+        stored.common.description = "  회사 로고  ".into();
+        assert_eq!(source.body_object_description(address).as_deref(), Some("회사 로고"));
+        assert_eq!(source.body_object_description(crate::BodyObjectAddress { control: picture.control + 50, ..address }), None);
+    }
+
     /// 인쇄's 형광펜 off prints highlighted text as if it had no 형광펜.
     #[test]
     fn print_pdf_leaves_out_highlights_when_asked() {

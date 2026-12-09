@@ -3650,6 +3650,12 @@ impl Document {
         self.inner.pictures_in_paragraph(paragraph)
     }
 
+    /// 개체 설명문: the description a body picture, table or drawing object carries; none when
+    /// it has none or the address holds no object.
+    pub fn body_object_description(&self, address: BodyObjectAddress) -> Option<String> {
+        self.inner.body_object_description(address)
+    }
+
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)

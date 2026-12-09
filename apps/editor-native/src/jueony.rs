@@ -1394,6 +1394,11 @@ impl Jueony {
         self.host.insert_hyperlink(version, range, uri)
     }
 
+    /// 개체 설명문 of a body picture, table or drawing object; none when it has none.
+    pub fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
+        self.host.body_object_description(version, object)
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         self.host.body_hyperlinks(version, paragraph)

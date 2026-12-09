@@ -816,6 +816,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 개체 설명문 of a body picture, table or drawing object.
+    fn body_object_description(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<String> {
+        None
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)

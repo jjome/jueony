@@ -890,6 +890,17 @@ impl Preview {
         Some((top, bottom))
     }
 
+    /// 개체 설명문 표시: the description of the picture at page point (x, y), the topmost first.
+    pub(crate) fn object_description_at(&self, x: f64, y: f64) -> Option<String> {
+        let page = self.page()?;
+        page.pictures.iter().rev()
+            .filter(|picture| {
+                let bounds = picture.bounds;
+                (bounds.x..=bounds.x + bounds.width).contains(&x) && (bounds.y..=bounds.y + bounds.height).contains(&y)
+            })
+            .find_map(|picture| self.editor.body_object_description(self.version, picture.owner?))
+    }
+
     /// 편집 영역에서 마우스로 가리키면 설명 표시: the web address of the link at page point (x, y).
     pub(crate) fn hyperlink_at(&self, x: f64, y: f64) -> Option<String> {
         let page = self.page()?.index;

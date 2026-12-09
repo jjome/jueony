@@ -278,7 +278,9 @@ impl WindowState {
             let mut point = ClientPoint::from_mouse_parameter(lparam.0);
             point.x -= self.document_client_left(hwnd);
             let (x, y) = point.on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
-            preview.hyperlink_at(x, y)
+            preview.hyperlink_at(x, y).or_else(|| {
+                crate::phrases::preference(crate::phrases::OBJECT_TIPS).then(|| preview.object_description_at(x, y)).flatten()
+            })
         }).flatten();
         show_document_tip(hwnd, link, lparam);
     }

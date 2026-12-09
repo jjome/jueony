@@ -2924,3 +2924,17 @@ fn flatten_path(commands: &[::rhwp::renderer::PathCommand]) -> (Vec<(f64, f64)>,
     }
     (points, closed)
 }
+
+impl EngineDocument {
+    pub(super) fn body_object_description(&self, address: crate::BodyObjectAddress) -> Option<String> {
+        let paragraph = body_paragraph(&self.core, address.anchor)?;
+        let description = match paragraph.controls.get(address.control)? {
+            Control::Picture(picture) => &picture.common.description,
+            Control::Shape(shape) => &shape.common().description,
+            Control::Table(table) => &table.common.description,
+            _ => return None,
+        };
+        let description = description.trim();
+        (!description.is_empty()).then(|| description.to_owned())
+    }
+}

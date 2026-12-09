@@ -134,6 +134,7 @@ mod print_preview;
 mod print_extras;
 mod proof_marks;
 mod text_import;
+mod font_check;
 mod print_raster;
 #[cfg(windows)]
 mod pdf_ocr_copy_dialog;

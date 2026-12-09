@@ -185,6 +185,15 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
+                if crate::phrases::preference(crate::phrases::FONT_WARNING) {
+                    // 주의 글꼴 알림: fonts the text uses that this computer lacks.
+                    let missing = crate::font_check::missing_fonts(self.preview.borrow().used_font_names());
+                    if !missing.is_empty() {
+                        let shown: Vec<&str> = missing.iter().take(5).map(String::as_str).collect();
+                        let more = if missing.len() > 5 { format!(" 외 {}개", missing.len() - 5) } else { String::new() };
+                        self.set_notice(hwnd, format!("이 컴퓨터에 없는 글꼴이 있어 다른 글꼴로 보입니다: {}{more}", shown.join(", ")));
+                    }
+                }
             }
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }

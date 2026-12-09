@@ -890,6 +890,19 @@ impl Preview {
         Some((top, bottom))
     }
 
+    /// The fonts the text on the first pages asks for (up to 30 pages, to keep opening quick).
+    pub(crate) fn used_font_names(&self) -> Vec<String> {
+        let count = self.page_count().unwrap_or(0).min(30);
+        let Ok(layout) = self.editor.page_layout(self.version, 0..count) else { return Vec::new() };
+        let mut names: Vec<String> = Vec::new();
+        for run in layout.pages.iter().flat_map(|page| &page.text) {
+            if !run.text.trim().is_empty() && !names.contains(&run.font_family) {
+                names.push(run.font_family.clone());
+            }
+        }
+        names
+    }
+
     /// 빈 쪽 없이 이어서 인쇄: the pages in `pages` with no text, table, picture or equation on them.
     pub(crate) fn blank_pages(&self, pages: std::ops::Range<u32>) -> Vec<u32> {
         let Ok(layout) = self.editor.page_layout(self.version, pages) else { return Vec::new() };

@@ -569,6 +569,8 @@ mod tests {
                                 None => assert!(number.is_none()),
                                 Some(TopCenter) => assert!(number.unwrap().bounds.y < page.size.height / 4.0),
                                 Some(BottomCenter) => assert!(number.unwrap().bounds.y > page.size.height * 0.75),
+                                // This flow only places the number top or bottom centre.
+                                Some(other) => unreachable!("{other:?}"),
                             }
                         }
                     }

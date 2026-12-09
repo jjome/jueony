@@ -209,9 +209,9 @@ static CONTROLS: [Control; 232] = [
     c(3503, Kind::Radio, [45, 108, 96, 20], "판단 후 확인"),
     c(3504, Kind::Check, [45, 132, 82, 20], "문단 단위"),
     c(3505, Kind::Section, [287, 57, 265, 16], "텍스트 저장"),
-    off(3506, Kind::Radio, [297, 78, 57, 20], "지정"),
-    off(3507, Kind::Combo, [355, 79, 150, 23], ""),
-    off(3508, Kind::Radio, [297, 108, 96, 20], "판단 후 확인"),
+    c(3506, Kind::Radio, [297, 78, 57, 20], "지정"),
+    c(3507, Kind::Combo, [355, 79, 150, 23], ""),
+    c(3508, Kind::Radio, [297, 108, 96, 20], "판단 후 확인"),
     off(3509, Kind::Check, [297, 132, 93, 20], "줄바꿈 유지"),
     c(3510, Kind::Section, [35, 160, 517, 16], "HTML 읽기"),
     off(3511, Kind::Radio, [45, 181, 57, 20], "지정"),
@@ -424,6 +424,12 @@ fn initialize_values(window: HWND, state: &State) {
     let code = crate::phrases::preference_text(crate::phrases::TEXT_READ_CODE).trim().parse::<usize>().ok()
         .filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0);
     hd::fill_combo(window, crate::phrases::TEXT_READ_CODE, &crate::text_import::TEXT_CODES, code);
+    // 텍스트 저장: 지정 with its code, or 판단 후 확인.
+    let fixed = crate::phrases::preference_text(crate::phrases::TEXT_SAVE_FIXED).trim() == "1";
+    let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, if fixed { 3506 } else { 3508 }) };
+    let code = crate::phrases::preference_text(crate::phrases::TEXT_SAVE_CODE).trim().parse::<usize>().ok()
+        .filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0);
+    hd::fill_combo(window, crate::phrases::TEXT_SAVE_CODE, &crate::text_import::TEXT_CODES, code);
     // 동시 저장: 형식, where, and 저장 경로.
     for (id, names) in [(crate::phrases::SIM_SAVE_FORMAT, &crate::phrases::SIM_SAVE_FORMATS[..]), (crate::phrases::SIM_SAVE_PLACE, &crate::phrases::SIM_SAVE_PLACES[..]), (crate::phrases::SAVE_FORMAT, &crate::phrases::SAVE_FORMATS[..])] {
         let chosen = crate::phrases::preference_text(id).trim().parse::<usize>().ok().filter(|&index| index < names.len()).unwrap_or(0);
@@ -511,6 +517,8 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
+    texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));
+    texts.push((crate::phrases::TEXT_SAVE_CODE, hd::combo_selection(window, crate::phrases::TEXT_SAVE_CODE).unwrap_or(0).to_string()));
     for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
@@ -703,6 +711,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             (id @ (3501 | 3503), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3501, 3503, i32::from(id)) };
+            }
+            (id @ (3506 | 3508), 0) => {
+                let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, i32::from(id)) };
             }
             (id @ (3001 | 3002 | 3008 | 3009), 0) => {
                 let first = if id < 3005 { 3001 } else { 3008 };

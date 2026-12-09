@@ -43,6 +43,37 @@ fn korean(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+/// 텍스트 저장: `text` in code `code` (an index into [`TEXT_CODES`]; 자동 writes UTF-8 with its
+/// byte order mark). None when 한국어 cannot hold a character.
+pub(crate) fn encode(text: &str, code: usize) -> Option<Vec<u8>> {
+    match code {
+        1 => Some([0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect()),
+        2 => Some(text.as_bytes().to_vec()),
+        3 => to_korean(text),
+        _ => Some([0xEF, 0xBB, 0xBF].iter().copied().chain(text.bytes()).collect()),
+    }
+}
+
+fn to_korean(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let count = i32::try_from(units.len()).ok()?;
+    let mut lossy = 0i32;
+    let length = unsafe { WideCharToMultiByte(949, 0, units.as_ptr(), count, std::ptr::null_mut(), 0, std::ptr::null(), &mut lossy) };
+    if lossy != 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; usize::try_from(length).ok().filter(|length| *length > 0)?];
+    let written = unsafe { WideCharToMultiByte(949, 0, units.as_ptr(), count, bytes.as_mut_ptr(), length, std::ptr::null(), &mut lossy) };
+    if lossy != 0 {
+        return None;
+    }
+    bytes.truncate(usize::try_from(written).ok()?);
+    Some(bytes)
+}
+
 /// The paragraphs of `text`, one per line, or with `by_paragraph` (문단 단위) one per block of
 /// lines between empty lines, its lines joined by a space. Lines end with "\r\n".
 pub(crate) fn paragraphs(text: &str, by_paragraph: bool) -> String {
@@ -90,6 +121,18 @@ mod tests {
     }
 
     #[test]
+    fn text_is_written_in_the_chosen_code_and_read_back() {
+        let text = "가나 abc
+둘째";
+        for code in 0..TEXT_CODES.len() {
+            let bytes = encode(text, code).unwrap();
+            assert_eq!(decode(&bytes, 0).unwrap().0, text, "code {code}");
+        }
+        assert_eq!(encode("가나", 3).unwrap(), vec![0xB0, 0xA1, 0xB3, 0xAA]);
+        assert_eq!(encode("😀", 3), None, "한국어 has no emoji");
+    }
+
+    #[test]
     fn lines_become_paragraphs_or_join_by_blank_lines() {
         let text = "첫 줄\r\n이어진 줄\r\n\r\n둘째 문단\n";
         assert_eq!(paragraphs(text, false), "첫 줄\r\n이어진 줄\r\n\r\n둘째 문단");
@@ -99,4 +142,8 @@ mod tests {
 
 windows::core::link!("kernel32.dll" "system" fn MultiByteToWideChar(
     code_page: u32, flags: u32, source: *const u8, source_length: i32, target: *mut u16, target_length: i32,
+) -> i32);
+windows::core::link!("kernel32.dll" "system" fn WideCharToMultiByte(
+    code_page: u32, flags: u32, source: *const u16, source_length: i32, target: *mut u8, target_length: i32,
+    default_char: *const u8, used_default: *mut i32,
 ) -> i32);

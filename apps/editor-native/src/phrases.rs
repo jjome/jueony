@@ -164,6 +164,19 @@ pub(crate) fn hyperlink_look() -> jueony_editor_native::HyperlinkLook {
 /// 코드 형식 › 텍스트 읽기: 지정 (3501 "1") reads text files in 3502's code; 판단 후 확인 works it out.
 pub(crate) const TEXT_READ_FIXED: u16 = 3501;
 pub(crate) const TEXT_READ_CODE: u16 = 3502;
+/// 코드 형식 › 텍스트 저장: 지정 (3506 "1") writes text files in 3507's code; 판단 후 확인 writes UTF-8.
+pub(crate) const TEXT_SAVE_FIXED: u16 = 3506;
+pub(crate) const TEXT_SAVE_CODE: u16 = 3507;
+
+/// The code a text file is saved in: an index into `text_import::TEXT_CODES`, 0 for UTF-8 with a
+/// byte order mark.
+pub(crate) fn text_save_code() -> usize {
+    if preference_text(TEXT_SAVE_FIXED).trim() != "1" {
+        return 0;
+    }
+    preference_text(TEXT_SAVE_CODE).trim().parse::<usize>().ok().filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0)
+}
+
 /// 텍스트 읽기 › 문단 단위: lines between empty lines join into one paragraph.
 pub(crate) const TEXT_BY_PARAGRAPH: u16 = 3504;
 

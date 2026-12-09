@@ -64,6 +64,15 @@ impl WindowState {
                 }
             }
             Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                // 텍스트 문서 (*.txt): the body text; the document keeps its own file.
+                Ok(Some(path)) if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) => {
+                    let written = self.preview.borrow().save_text_copy(&path, crate::phrases::text_save_code());
+                    match written {
+                        Ok(()) => self.set_notice(hwnd, "텍스트 문서로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다."),
+                        Err(message) => show_file_error(hwnd, message),
+                    }
+                    return written.is_ok();
+                }
                 // 인터넷 문서 (*.htm): an HTML copy; the document keeps its own file.
                 Ok(Some(path)) if path.extension().is_some_and(|extension| {
                     extension.eq_ignore_ascii_case("htm") || extension.eq_ignore_ascii_case("html")

@@ -7853,6 +7853,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
     }
 
+    /// 텍스트 문서로 저장: the body paragraphs, one per line, in code `code` (see
+    /// `text_import::TEXT_CODES`). Err names why when it cannot be written.
+    pub(crate) fn save_text_copy(&self, path: &Path, code: usize) -> Result<(), &'static str> {
+        let text = self.body_paragraph_texts().into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\r\n");
+        let bytes = crate::text_import::encode(&text, code).ok_or("한국어(KS 완성형)로 쓸 수 없는 글자가 있습니다. 다른 코드를 고르세요.")?;
+        std::fs::write(path, bytes).map_err(|_| "텍스트 문서를 쓸 수 없습니다.")
+    }
+
     /// 인터넷 문서로 저장: writes the document as HTML at `path`; the document stays bound to its
     /// own file.
     pub(crate) fn save_html_copy(&self, path: &Path) -> bool {
@@ -9834,6 +9842,23 @@ mod tests {
 
     /// 수정 (<Insert>): a typed character replaces the next one, a whole emoji included, and
     /// adds at the paragraph end; 삽입 inserts again.
+    /// 텍스트 문서로 저장: the body text in the chosen code, read back the same.
+    #[test]
+    fn a_text_copy_holds_the_body_in_its_code() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut preview = Preview::new().unwrap();
+        for unit in "첫 문단\r둘째 문단".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.cancel_pending_input();
+        for code in 0..crate::text_import::TEXT_CODES.len() {
+            let path = scratch.path().join(format!("본문{code}.txt"));
+            preview.save_text_copy(&path, code).unwrap();
+            let (text, _) = crate::text_import::decode(&std::fs::read(&path).unwrap(), 0).unwrap();
+            assert_eq!(text, "첫 문단\r\n둘째 문단", "code {code}");
+        }
+    }
+
     /// 빈 쪽 없이 이어서 인쇄: a page with nothing on it is found; pages with text are not.
     #[test]
     fn blank_pages_are_the_ones_with_nothing_on_them() {

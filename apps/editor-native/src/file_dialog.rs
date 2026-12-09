@@ -405,8 +405,8 @@ fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Opt
         return modal_test::drive_form_save(dialog, owner, &path, cancel).map(new_destination).transpose();
     }
     // 인터넷 문서 (*.htm) when 환경 설정 adds it to the types.
-    let html: &[&str] = if crate::phrases::preference(crate::phrases::HTML_TYPE) { &["htm", "html"] } else { &[] };
-    selected_path_or(dialog, owner, html)?.map(new_destination).transpose()
+    let other: &[&str] = if crate::phrases::preference(crate::phrases::HTML_TYPE) { &["txt", "htm", "html"] } else { &["txt"] };
+    selected_path_or(dialog, owner, other)?.map(new_destination).transpose()
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
@@ -414,6 +414,8 @@ fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, Fil
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
     ];
+    // 텍스트 문서: the body text in 환경 설정 › 코드 형식 › 텍스트 저장's code.
+    filters.push(COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") });
     // 환경 설정 › 저장 파일 형식에 인터넷 문서(*.htm) 추가.
     if crate::phrases::preference(crate::phrases::HTML_TYPE) {
         filters.push(COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm)"), pszSpec: w!("*.htm;*.html") });

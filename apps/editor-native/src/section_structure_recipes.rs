@@ -967,6 +967,6 @@ mod tests {
             assert_eq!(location_from_code(location_code(location)), Some(location));
         }
         assert_eq!(location_from_code(0), None);
-        assert_eq!(location_from_code(7), None);
+        assert_eq!(location_from_code(11), None);
     }
 }

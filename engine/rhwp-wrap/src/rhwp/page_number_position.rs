@@ -12,8 +12,8 @@ use crate::{BodyParagraph, Document, DocumentFormat, EditDocumentError, NewDocum
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
 
-/// Decimal page numbers with the standard dash decoration, at the left, centre or right of the top
-/// or bottom of every page. The values are the stored HWP position codes.
+/// Decimal page numbers with the standard dash decoration, at the left, centre, right, outer or inner edge of
+/// the top or bottom of every page. The values are the stored HWP position codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageNumberLocation {
     TopLeft = 1,
@@ -22,17 +22,26 @@ pub enum PageNumberLocation {
     BottomLeft = 4,
     BottomCenter = 5,
     BottomRight = 6,
+    /// Top, at the outer edge: right on odd pages and left on even ones.
+    OutsideTop = 7,
+    OutsideBottom = 8,
+    /// Top, at the inner edge: left on odd pages and right on even ones.
+    InsideTop = 9,
+    InsideBottom = 10,
 }
 
 impl PageNumberLocation {
-    pub(crate) const ALL: [Self; 6] = [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
+    pub(crate) const ALL: [Self; 10] = [
+        Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight,
+        Self::OutsideTop, Self::OutsideBottom, Self::InsideTop, Self::InsideBottom,
+    ];
 
     fn from_code(code: u64) -> Option<Self> {
         Self::ALL.into_iter().find(|location| *location as u64 == code)
     }
 
     fn is_top(self) -> bool {
-        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight | Self::OutsideTop | Self::InsideTop)
     }
 }
 
@@ -43,9 +52,37 @@ pub struct PageNumberPlacement {
 }
 
 impl PageNumberLocation {
-    fn props(self) -> String {
-        serde_json::json!({"format": 0, "position": self as u8, "sideChar": "-"}).to_string()
+    fn props(self, format: u8) -> String {
+        serde_json::json!({"format": format, "position": self as u8, "sideChar": "-"}).to_string()
     }
+}
+
+/// The number shapes this module lays out: 1, ①, I, i, A, a.
+const SHAPES: u8 = 6;
+
+/// Page `number` (1 or 2) in shape `format`, with the dash decoration when `dashes`.
+fn number_text(number: usize, (format, dashes): (u8, bool)) -> Option<String> {
+    let text = match (format, number) {
+        (0, _) => number.to_string(),
+        (1, 1) => "①".to_owned(), (1, 2) => "②".to_owned(),
+        (2, 1) => "I".to_owned(), (2, 2) => "II".to_owned(),
+        (3, 1) => "i".to_owned(), (3, 2) => "ii".to_owned(),
+        (4, 1) => "A".to_owned(), (4, 2) => "B".to_owned(),
+        (5, 1) => "a".to_owned(), (5, 2) => "b".to_owned(),
+        _ => return None,
+    };
+    Some(if dashes { format!("- {text} -") } else { text })
+}
+
+/// The shape and dash decoration of the section's page number, when it is one of `SHAPES`.
+fn number_style(source: &Section) -> Option<(u8, bool)> {
+    source.paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter()).find_map(|control| match control {
+        Control::PageNumberPos(value) if value.format < SHAPES && matches!(value.dash_char, '-' | '\0')
+            && value.prefix_char == '\0' && value.suffix_char == '\0' && value.user_symbol == '\0' => {
+            Some((value.format, value.dash_char == '-'))
+        }
+        _ => None,
+    })
 }
 
 fn section(document: &Document) -> Result<&Section, EditDocumentError> {
@@ -102,11 +139,12 @@ fn body_pages(document: &Document, current: Option<PageNumberPlacement>) -> Resu
     if layout.total_pages != page_count || layout.pages.len() != page_count as usize {
         return Err(UNSUPPORTED);
     }
+    let style = document.inner.core.document().sections.first().and_then(number_style);
     let mut pages = layout.pages;
     for (index, page) in pages.iter_mut().enumerate() {
         if page.index as usize != index { return Err(UNSUPPORTED); }
         if let Some(placement) = current {
-            let expected_number = format!("- {} -", index + 1);
+            let expected_number = style.and_then(|style| number_text(index + 1, style)).ok_or(UNSUPPORTED)?;
             let matches = |run: &crate::PageTextRun| {
                 let halfway = page.size.x + page.size.width / 2.0;
                 let offset = run.bounds.x + run.bounds.width / 2.0 - halfway;
@@ -114,6 +152,9 @@ fn body_pages(document: &Document, current: Option<PageNumberPlacement>) -> Resu
                     PageNumberLocation::TopCenter | PageNumberLocation::BottomCenter => offset.abs() < 1.0,
                     PageNumberLocation::TopLeft | PageNumberLocation::BottomLeft => offset < -1.0,
                     PageNumberLocation::TopRight | PageNumberLocation::BottomRight => offset > 1.0,
+                    // The first page is numbered 1, so an even index is an odd page.
+                    PageNumberLocation::OutsideTop | PageNumberLocation::OutsideBottom => if index % 2 == 0 { offset > 1.0 } else { offset < -1.0 },
+                    PageNumberLocation::InsideTop | PageNumberLocation::InsideBottom => if index % 2 == 0 { offset < -1.0 } else { offset > 1.0 },
                 };
                 let y = run.bounds.y - page.size.y;
                 let in_band = if placement.location.is_top() {
@@ -150,10 +191,9 @@ impl Document {
         let location = state["position"].as_u64().and_then(PageNumberLocation::from_code).ok_or(UNSUPPORTED)?;
         let supported = host.controls.iter().any(|control| {
             matches!(control, Control::PageNumberPos(value)
-                if value.format == 0 && value.position == location as u8 && value.dash_char == '-'
-                && value.prefix_char == '\0' && value.suffix_char == '\0' && value.user_symbol == '\0')
+                if value.position == location as u8)
         });
-        if !supported || state["format"].as_u64() != Some(0) || state["sideChar"].as_str() != Some("-") {
+        if !supported || number_style(section).is_none() {
             return Err(UNSUPPORTED);
         }
         Ok(Some(PageNumberPlacement { owner: BodyParagraph { section: 0, paragraph }, location }))
@@ -260,9 +300,15 @@ impl Document {
                 if let Control::PageNumberPos(value) = control { Some(value) } else { None }
             }).ok_or(UNSUPPORTED)?;
             value.position = location as u8;
-            staged.inner.core.update_page_number_position_native(
-                0, current.owner.paragraph, &current.location.props(), &location.props(),
-            ).map_err(|_| UNSUPPORTED)?;
+            let (shape, dashes) = number_style(source).ok_or(UNSUPPORTED)?;
+            if dashes {
+                staged.inner.core.update_page_number_position_native(
+                    0, current.owner.paragraph, &current.location.props(shape), &location.props(shape),
+                ).map_err(|_| UNSUPPORTED)?;
+            } else {
+                // The engine's command cannot name a number without dashes; the control is moved here.
+                move_number(&mut staged, location as u8, None)?;
+            }
             current.owner
         } else {
             let host = &mut predicted.paragraphs[anchor.paragraph];
@@ -285,7 +331,7 @@ impl Document {
             }
             host.char_count = host.char_count.checked_add(8).ok_or_else(|| report_failure("staged character count", UNSUPPORTED))?;
             host.has_para_text = true;
-            staged.inner.core.insert_page_number_position_native(0, anchor.paragraph, &location.props())
+            staged.inner.core.insert_page_number_position_native(0, anchor.paragraph, &location.props(0))
                 .map_err(|_| report_failure("staged page-number insertion", UNSUPPORTED))?;
             anchor
         };
@@ -322,6 +368,68 @@ impl Document {
     }
 }
 
+/// Rewrites the section's page number control and lays the pages out again.
+fn move_number(document: &mut Document, position: u8, style: Option<(u8, bool)>) -> Result<(), EditDocumentError> {
+    let core = &mut document.inner.core;
+    let section = core.document_mut().sections.first_mut().ok_or(UNSUPPORTED)?;
+    let value = section.paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()).find_map(|control| {
+        if let Control::PageNumberPos(value) = control { Some(value) } else { None }
+    }).ok_or(UNSUPPORTED)?;
+    value.position = position;
+    if let Some((format, dashes)) = style {
+        value.format = format;
+        value.dash_char = if dashes { '-' } else { '\0' };
+    }
+    section.raw_stream = None;
+    core.set_section_def_all_native("{}").map_err(|_| UNSUPPORTED)?;
+    Ok(())
+}
+
+impl Document {
+    /// 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) and 줄표 넣기 of the page number, when there is one.
+    pub fn page_number_style(&self) -> Result<Option<(u8, bool)>, EditDocumentError> {
+        if self.page_number_placement()?.is_none() {
+            return Ok(None);
+        }
+        Ok(number_style(section(self)?))
+    }
+
+    /// Gives the existing page number a new shape and dash decoration. The change is kept
+    /// only when the saved document reads back the same and its body is laid out as before.
+    pub fn set_page_number_style(&mut self, format: u8, dashes: bool) -> Result<bool, EditDocumentError> {
+        if format >= SHAPES {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let placement = self.page_number_placement()?.ok_or(UNSUPPORTED)?;
+        let source = section(self)?;
+        if number_style(source) == Some((format, dashes)) {
+            return Ok(false);
+        }
+        if !raw_section_can_rebuild(source, &copy_section_model(source)) {
+            return Err(UNSUPPORTED);
+        }
+        let opened = self.inner.opened_format.ok_or(UNSUPPORTED)?;
+        let original = self.inner.core.document();
+        let resources = document_resource_state(original);
+        let before_layout = body_pages(self, Some(placement))?;
+        let mut staged = new_document(NewDocument::default()).map_err(|_| UNSUPPORTED)?;
+        staged.inner.core.set_document(original.clone());
+        move_number(&mut staged, placement.location as u8, Some((format, dashes)))?;
+        let reopened = open_document(&staged.encode(opened).map_err(|_| UNSUPPORTED)?).map_err(|_| UNSUPPORTED)?;
+        if reopened.page_number_placement() != Ok(Some(placement))
+            || number_style(section(&reopened)?) != Some((format, dashes))
+            || document_resource_state(reopened.inner.core.document()) != resources
+            || body_pages(&reopened, Some(placement)).ok().as_ref() != Some(&before_layout)
+        {
+            return Err(UNSUPPORTED);
+        }
+        self.inner.atomic_edit(|core| {
+            core.set_document(reopened.inner.core.document().clone());
+            Ok(true)
+        })
+    }
+}
+
 #[cfg(debug_assertions)]
 fn trace_reopened_first_number(
     original: &::rhwp::model::document::Document, predicted: &Section, actual: &Section,
@@ -354,3 +462,6 @@ fn trace_reopened_first_number(
 #[cfg(test)]
 #[path = "page_number_position_probe.rs"]
 mod tests;
+
+#[path = "page_number_general.rs"]
+mod general;

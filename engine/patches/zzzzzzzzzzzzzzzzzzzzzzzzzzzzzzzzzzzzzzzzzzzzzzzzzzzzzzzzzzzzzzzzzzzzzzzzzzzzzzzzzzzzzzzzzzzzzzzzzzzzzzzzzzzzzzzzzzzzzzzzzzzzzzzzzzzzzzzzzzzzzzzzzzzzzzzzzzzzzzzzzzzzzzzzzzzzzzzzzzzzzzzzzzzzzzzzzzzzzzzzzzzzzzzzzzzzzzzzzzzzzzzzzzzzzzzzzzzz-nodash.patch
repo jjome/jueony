@@ -1,0 +1,38 @@
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -5361,7 +5361,8 @@
+             }
+             b"sideChar" => {
+                 let s = attr_str(&attr);
+-                pn.dash_char = s.chars().next().unwrap_or('-');
++                // An empty sideChar is a number without 줄표.
++                pn.dash_char = s.chars().next().unwrap_or('\0');
+             }
+             _ => {}
+         }
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -3118,17 +3118,17 @@
+ 
+ /// `<hp:ctrl><hp:pageNum .../></hp:ctrl>` — 쪽 번호 위치(PageNumberPos) 컨트롤.
+ fn render_page_num(pn: &PageNumberPos) -> String {
+-    // dash_char 기본값은 '-' (모델: 항상 '-'); '\0'이면 '-'로 폴백.
++    // A number without 줄표 (dash_char '\0') is written with an empty sideChar.
+     let side = if pn.dash_char == '\0' {
+-        '-'
++        String::new()
+     } else {
+-        pn.dash_char
++        pn.dash_char.to_string()
+     };
+     format!(
+         r#"<hp:ctrl><hp:pageNum pos="{}" formatType="{}" sideChar="{}"/></hp:ctrl>"#,
+         page_num_pos_to_str(pn.position),
+         page_num_format_to_str(pn.format),
+-        xml_escape(&side.to_string()),
++        xml_escape(&side),
+     )
+ }
+ 

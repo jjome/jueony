@@ -31,7 +31,9 @@ const BOTTOM: u16 = 1606;
 const BOTTOM_RIGHT: u16 = 1607;
 
 /// The live position radios with the place each one chooses.
-const POSITIONS: [(u16, PageNumberLocation); 6] = [
+const POSITIONS: [(u16, PageNumberLocation); 10] = [
+    (1603, PageNumberLocation::InsideTop), (1604, PageNumberLocation::OutsideTop),
+    (1608, PageNumberLocation::InsideBottom), (1609, PageNumberLocation::OutsideBottom),
     (TOP_LEFT, PageNumberLocation::TopLeft), (TOP, PageNumberLocation::TopCenter), (TOP_RIGHT, PageNumberLocation::TopRight),
     (BOTTOM_LEFT, PageNumberLocation::BottomLeft), (BOTTOM, PageNumberLocation::BottomCenter),
     (BOTTOM_RIGHT, PageNumberLocation::BottomRight),
@@ -63,25 +65,45 @@ static CONTROLS: [Control; 24] = [
     c(TOP_LEFT, Kind::Radio, [42, 45, 16, 20], ""),
     c(TOP, Kind::Radio, [93, 45, 16, 20], ""),
     c(TOP_RIGHT, Kind::Radio, [144, 45, 16, 20], ""),
-    off(1603, Kind::Radio, [180, 45, 80, 20], "안쪽 위"),
-    off(1604, Kind::Radio, [302, 45, 90, 20], "바깥쪽 위"),
+    c(1603, Kind::Radio, [180, 45, 80, 20], "안쪽 위"),
+    c(1604, Kind::Radio, [302, 45, 90, 20], "바깥쪽 위"),
     c(BOTTOM_LEFT, Kind::Radio, [42, 224, 16, 20], ""),
     c(BOTTOM, Kind::Radio, [93, 224, 16, 20], ""),
     c(BOTTOM_RIGHT, Kind::Radio, [144, 224, 16, 20], ""),
-    off(1608, Kind::Radio, [180, 224, 80, 20], "안쪽 아래"),
-    off(1609, Kind::Radio, [302, 224, 90, 20], "바깥쪽 아래"),
+    c(1608, Kind::Radio, [180, 224, 80, 20], "안쪽 아래"),
+    c(1609, Kind::Radio, [302, 224, 90, 20], "바깥쪽 아래"),
     off(NONE, Kind::Radio, [42, 247, 110, 20], "쪽 번호 없음"),
     c(PAGE, Kind::OwnerStatic, [42, 70, 118, 148], ""),
     c(0, Kind::Section, [32, 279, 400, 16], "번호 모양"),
     c(0, Kind::Label, [44, 300, 52, 20], "번호 모양"),
-    off(SHAPE, Kind::Combo, [98, 299, 87, 23], ""),
-    off(DASHES, Kind::Check, [194, 300, 80, 20], "줄표 넣기"),
+    c(SHAPE, Kind::Combo, [98, 299, 87, 23], ""),
+    c(DASHES, Kind::Check, [194, 300, 80, 20], "줄표 넣기"),
     c(0, Kind::Label, [44, 331, 52, 20], "시작 번호"),
     Control { enabled: false, ..field(START, [102, 334, 60, 18], "") },
     off(START + SPIN, Kind::Spin, [166, 330, 15, 25], ""),
-    c(0, Kind::Status, [30, 372, 404, 36], "쪽 번호는 구역의 쪽마다 아라비아 숫자로 넣습니다. 위나 아래의 왼쪽, 가운데, 오른쪽을 고르세요."),
-    c(0, Kind::Status, [30, 412, 404, 36], "안쪽·바깥쪽 위치, 번호 모양과 시작 번호는 이 편집기에서 아직 바꿀 수 없습니다."),
+    c(0, Kind::Status, [30, 372, 404, 36], "쪽 번호를 구역의 쪽마다 넣습니다. 위나 아래의 왼쪽, 가운데, 오른쪽, 안쪽, 바깥쪽을 고르세요."),
+    c(0, Kind::Status, [30, 412, 404, 36], "시작 번호와 쪽 번호 없음은 이 편집기에서 아직 바꿀 수 없습니다."),
 ];
+
+thread_local! {
+    /// 번호 모양 and 줄표 넣기 the dialog starts with, and as 넣기 left them.
+    static STYLE_OFFER: Cell<(u8, bool)> = const { Cell::new((0, true)) };
+    static STYLE_CHOICE: Cell<Option<(u8, bool)>> = const { Cell::new(None) };
+}
+
+/// The number shapes 번호 모양 lists, in the stored order.
+const SHAPES: [&str; 6] = ["1,2,3", "①,②,③", "I,II,III", "i,ii,iii", "A,B,C", "a,b,c"];
+
+/// Lets the next dialog start with the document's 번호 모양 and 줄표 넣기.
+pub(crate) fn offer_style(current: Option<(u8, bool)>) {
+    STYLE_OFFER.set(current.unwrap_or((0, true)));
+    STYLE_CHOICE.set(None);
+}
+
+/// 번호 모양 and 줄표 넣기 as the last dialog's 넣기 left them.
+pub(crate) fn take_style() -> Option<(u8, bool)> {
+    STYLE_CHOICE.take()
+}
 
 /// Shows 쪽 번호 매기기 and returns the chosen position on 넣기.
 pub(crate) fn choose_page_number_location(owner: HWND, current: Option<PageNumberLocation>) -> Option<PageNumberLocation> {
@@ -128,8 +150,8 @@ fn draw_page(window: HWND, item: &DRAWITEMSTRUCT, location: PageNumberLocation) 
         let row = if location.is_top() { RECT { bottom: rect.top + band, ..rect } } else { RECT { top: rect.bottom - band, ..rect } };
         let mut area = RECT { left: row.left + inset, right: row.right - inset, ..row };
         let align = match location {
-            PageNumberLocation::TopLeft | PageNumberLocation::BottomLeft => DT_LEFT,
-            PageNumberLocation::TopRight | PageNumberLocation::BottomRight => DT_RIGHT,
+            PageNumberLocation::TopLeft | PageNumberLocation::BottomLeft | PageNumberLocation::InsideTop | PageNumberLocation::InsideBottom => DT_LEFT,
+            PageNumberLocation::TopRight | PageNumberLocation::BottomRight | PageNumberLocation::OutsideTop | PageNumberLocation::OutsideBottom => DT_RIGHT,
             _ => DT_CENTER,
         };
         let mut text: Vec<u16> = "-1-".encode_utf16().collect();
@@ -152,8 +174,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let id = POSITIONS.iter().find(|(_, place)| *place == location.get()).map_or(BOTTOM, |(id, _)| *id);
             let _ = unsafe { CheckRadioButton(window, i32::from(TOP_LEFT), i32::from(NONE), i32::from(id)) };
         }
-        hd::fill_combo(window, SHAPE, &["1,2,3"], 0);
-        let _ = unsafe { CheckDlgButton(window, i32::from(DASHES), BST_CHECKED) };
+        let (shape, dashes) = STYLE_OFFER.get();
+        hd::fill_combo(window, SHAPE, &SHAPES, usize::from(shape.min(5)));
+        if dashes {
+            let _ = unsafe { CheckDlgButton(window, i32::from(DASHES), BST_CHECKED) };
+        }
         let _ = unsafe { SetDlgItemTextW(window, i32::from(START), w!("1")) };
         return 1;
     }
@@ -181,6 +206,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         INSERT => {
             accepted.set(true);
+            STYLE_CHOICE.set(Some((hd::combo_selection(window, SHAPE).unwrap_or(0).min(5) as u8, checked(window, DASHES))));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         id if POSITIONS.iter().any(|(radio, _)| *radio == id) => {

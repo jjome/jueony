@@ -59,6 +59,12 @@ pub enum PageNumberLocation {
     BottomLeft = 4,
     BottomCenter = 5,
     BottomRight = 6,
+    /// Top, at the outer edge: right on odd pages and left on even ones.
+    OutsideTop = 7,
+    OutsideBottom = 8,
+    /// Top, at the inner edge: left on odd pages and right on even ones.
+    InsideTop = 9,
+    InsideBottom = 10,
 }
 
 /// The owning body paragraph and current location of a page number.
@@ -1241,8 +1247,10 @@ impl Default for BodyCharacterMetrics {
 
 impl PageNumberLocation {
     /// Every supported position, in Hangul's dialog order: the top row, then the bottom row.
-    pub const ALL: [Self; 6] =
-        [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
+    pub const ALL: [Self; 10] = [
+        Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight,
+        Self::OutsideTop, Self::OutsideBottom, Self::InsideTop, Self::InsideBottom,
+    ];
 
     /// The position stored as HWP code `code`.
     pub fn from_code(code: u8) -> Option<Self> {
@@ -1250,6 +1258,6 @@ impl PageNumberLocation {
     }
 
     pub fn is_top(self) -> bool {
-        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight | Self::OutsideTop | Self::InsideTop)
     }
 }

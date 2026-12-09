@@ -203,8 +203,9 @@ fn n021_plain_two_page_hwp_page_number_roundtrip() {
     document.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(document.encode(format).unwrap(), before_bytes);
 
-    // The left and right corners are placed, read back and laid out like the centre positions.
-    for corner in [PageNumberLocation::TopLeft, PageNumberLocation::TopRight, PageNumberLocation::BottomLeft, PageNumberLocation::BottomRight] {
+    // The left, right, outer and inner corners are placed, read back and laid out like the centre positions.
+    for corner in [PageNumberLocation::TopLeft, PageNumberLocation::TopRight, PageNumberLocation::BottomLeft, PageNumberLocation::BottomRight,
+        PageNumberLocation::OutsideTop, PageNumberLocation::OutsideBottom, PageNumberLocation::InsideTop, PageNumberLocation::InsideBottom] {
         assert_eq!(document.set_page_number_placement(second, None, corner), Ok(true), "{corner:?}");
         let placement = Some(PageNumberPlacement { owner: second, location: corner });
         let reopened = open_document(&document.encode(format).unwrap()).unwrap();
@@ -212,6 +213,28 @@ fn n021_plain_two_page_hwp_page_number_roundtrip() {
         assert_eq!(body_pages(&reopened, placement).map(|pages| pages.len()), Ok(2), "{corner:?}");
         document.restore_checkpoint(&checkpoint).unwrap();
     }
+
+    // 번호 모양과 줄표: every shape with and without dashes reads back, and a number without
+    // dashes still moves.
+    assert_eq!(document.set_page_number_placement(second, None, bottom), Ok(true));
+    assert_eq!(document.page_number_style(), Ok(Some((0, true))));
+    for shape in 0..6_u8 {
+        for dashes in [false, true] {
+            if (shape, dashes) == (0, true) { continue; }
+            assert_eq!(document.set_page_number_style(shape, dashes), Ok(true), "{shape} {dashes}");
+            assert_eq!(document.set_page_number_style(shape, dashes), Ok(false));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.page_number_style(), Ok(Some((shape, dashes))), "{shape} {dashes}");
+        }
+    }
+    assert_eq!(document.set_page_number_style(6, true), Err(EditDocumentError::InvalidRange));
+    assert_eq!(document.set_page_number_style(2, false), Ok(true));
+    let plain = Some(PageNumberPlacement { owner: second, location: bottom });
+    assert_eq!(document.set_page_number_placement(first, plain, PageNumberLocation::OutsideTop), Ok(true));
+    let moved = open_document(&document.encode(format).unwrap()).unwrap();
+    assert_eq!(moved.page_number_style(), Ok(Some((2, false))));
+    assert_eq!(moved.page_number_placement().map(|placement| placement.map(|placement| placement.location)), Ok(Some(PageNumberLocation::OutsideTop)));
+    document.restore_checkpoint(&checkpoint).unwrap();
 
     seed.inner.core.insert_page_break_native(0, 1, 2).unwrap();
     let unsupported_bytes = seed.encode(format).unwrap();

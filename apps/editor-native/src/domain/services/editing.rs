@@ -2997,6 +2997,34 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_column_separator(&document.document, section)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    pub(crate) fn section_page_number_anywhere(&self, document: &EngineDocument<E>, section: usize) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        self.engine.section_page_number_anywhere(&document.document, section)
+    }
+
+    /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
+    pub(crate) fn set_section_page_number_anywhere(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, number: (usize, u8, u8, bool),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_number_anywhere(document, section, number)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn section_page_number_style(&self, document: &EngineDocument<E>, section: usize) -> Result<Option<(u8, bool)>, DocumentError> {
+        self.engine.section_page_number_style(&document.document, section)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn section_column_direction(&self, document: &EngineDocument<E>, section: usize) -> Result<u8, DocumentError> {
+        self.engine.section_column_direction(&document.document, section)
+    }
+
     pub(crate) fn set_section_column_separator(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -3005,6 +3033,32 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_column_separator(document, section, line)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn set_section_page_number_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, style: Option<(u8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_number_style(document, section, style)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn set_section_column_direction(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, direction: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_column_direction(document, section, direction)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }

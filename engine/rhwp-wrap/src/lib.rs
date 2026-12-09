@@ -4465,6 +4465,11 @@ impl Document {
         self.inner.section_column_separator(section)
     }
 
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub fn section_column_direction(&self, section: usize) -> Result<u8, PageSetupError> {
+        self.inner.section_column_direction(section)
+    }
+
     /// 개요 번호 모양: each outline level's format string and number format code.
     pub fn outline_scheme(&self) -> Result<[(String, u8); 7], EditDocumentError> {
         self.inner.outline_scheme()
@@ -4478,6 +4483,11 @@ impl Document {
     /// Draws a thin solid 구분선 between the section's columns, or removes it.
     pub fn set_section_column_separator(&mut self, section: usize, line: Option<(u8, u8, u32)>) -> Result<bool, PageSetupError> {
         self.inner.set_section_column_separator(section, line)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub fn set_section_column_direction(&mut self, section: usize, direction: u8) -> Result<bool, PageSetupError> {
+        self.inner.set_section_column_direction(section, direction)
     }
 
     /// Sets equal-width, left-to-right columns in an eligible body section.

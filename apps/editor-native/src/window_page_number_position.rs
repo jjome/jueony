@@ -254,13 +254,27 @@ impl WindowState {
         let captured = self.preview.borrow().current_page_number_placement();
         // Hangul's 쪽 번호 매기기 dialog opens in any document; a document the editor cannot
         // number is reported after 넣기.
-        let current = captured.as_ref().ok().and_then(|captured| captured.2.map(|placement| placement.location));
+        // A document the reviewed path refuses (unsaved, long, several sections) is read loosely.
+        let loose = if captured.is_err() { self.preview.borrow().section_page_number_anywhere().ok().flatten() } else { None };
+        let current = captured.as_ref().ok().and_then(|captured| captured.2.map(|placement| placement.location)).or_else(|| {
+            loose.and_then(|(code, _, _)| jueony_editor_native::PageNumberLocation::ALL.into_iter().find(|place| *place as u8 == code))
+        });
+        let style = self.preview.borrow().section_page_number_style().ok().flatten().or(loose.map(|(_, shape, dashes)| (shape, dashes)));
+        crate::page_number_dialog::offer_style(style);
         self.file_prompt.set(true);
         let chosen = crate::page_number_dialog::choose_page_number_location(hwnd, current);
         self.file_prompt.set(false);
+        let wanted_style = crate::page_number_dialog::take_style();
         let Some(position) = chosen else { return };
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "편집 가능한 단일 구역의 일반 본문에서 쪽 번호 위치를 설정하세요. HWP는 두 쪽, HWPX는 한 쪽까지 지원합니다. 첫 번호는 지원되는 빈 HWPX 또는 HWP에서 변환한 HWPX의 저장된 커서가 있는 뒤쪽 문단에 넣을 수 있습니다.");
+            let (shape, dashes) = wanted_style.unwrap_or((0, true));
+            let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+            if self.tsf_is_composing() { return; }
+            return self.run_formatting_edit(hwnd, scope, |preview| {
+                if preview.set_section_page_number_anywhere(position as u8, shape, dashes).is_err() {
+                    preview.show_notice("현재 문서에 쪽 번호를 안전하게 넣을 수 없습니다.");
+                }
+            });
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         if self.tsf_is_composing() { return; }
@@ -271,6 +285,11 @@ impl WindowState {
                     eprintln!("First HWPX page number application returned {_error:?}.");
                 }
                 preview.show_notice("현재 문서에 쪽 번호 위치를 안전하게 적용할 수 없습니다.");
+            } else if let Some(wanted) = wanted_style {
+                // 번호 모양 and 줄표 넣기 go onto the number once it is in place.
+                if Some(wanted) != style.or(Some((0, true))) && preview.set_section_page_number_style(Some(wanted)).is_err() {
+                    preview.show_notice("쪽 번호는 넣었지만 이 번호 모양은 적용할 수 없습니다.");
+                }
             }
         });
     }

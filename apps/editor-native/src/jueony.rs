@@ -3407,11 +3407,47 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.section_column_separator(version, section)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    pub fn section_page_number_anywhere(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        self.host.section_page_number_anywhere(version, section)
+    }
+
+    /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
+    pub fn set_section_page_number_anywhere(
+        &mut self, version: DocumentVersion, section: usize, number: (usize, u8, u8, bool),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_number_anywhere(version, section, number)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub fn section_page_number_style(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, bool)>, DocumentError> {
+        self.host.section_page_number_style(version, section)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub fn section_column_direction(&self, version: DocumentVersion, section: usize) -> Result<u8, DocumentError> {
+        self.host.section_column_direction(version, section)
+    }
+
     /// Draws or removes the 구분선 between one section's columns, as one undoable edit.
     pub fn set_section_column_separator(
         &mut self, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_column_separator(version, section, line)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub fn set_section_page_number_style(
+        &mut self, version: DocumentVersion, section: usize, style: Option<(u8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_number_style(version, section, style)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub fn set_section_column_direction(
+        &mut self, version: DocumentVersion, section: usize, direction: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_column_direction(version, section, direction)
     }
 
     /// Reads one section's equal-width column count and gap in HWPUNIT.

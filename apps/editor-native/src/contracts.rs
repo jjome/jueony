@@ -1542,7 +1542,37 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    fn section_page_number_anywhere(&self, _document: &Self::Document, _section: usize) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
+    fn set_section_page_number_anywhere(&self, _document: &mut Self::Document, _section: usize, _number: (usize, u8, u8, bool)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    fn section_page_number_style(&self, _document: &Self::Document, _section: usize) -> Result<Option<(u8, bool)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    fn section_column_direction(&self, _document: &Self::Document, _section: usize) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_section_column_separator(&self, _document: &mut Self::Document, _section: usize, _line: Option<(u8, u8, u32)>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    fn set_section_page_number_style(&self, _document: &mut Self::Document, _section: usize, _style: Option<(u8, bool)>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    fn set_section_column_direction(&self, _document: &mut Self::Document, _section: usize, _direction: u8) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

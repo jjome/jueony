@@ -3104,11 +3104,50 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.section_column_separator(self.current_document(version)?, section)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    pub(crate) fn section_page_number_anywhere(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        self.editing.section_page_number_anywhere(self.current_document(version)?, section)
+    }
+
+    /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
+    pub(crate) fn set_section_page_number_anywhere(
+        &mut self, version: DocumentVersion, section: usize, number: (usize, u8, u8, bool),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_number_anywhere(document, version, section, number)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn section_page_number_style(&self, version: DocumentVersion, section: usize) -> Result<Option<(u8, bool)>, DocumentError> {
+        self.editing.section_page_number_style(self.current_document(version)?, section)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn section_column_direction(&self, version: DocumentVersion, section: usize) -> Result<u8, DocumentError> {
+        self.editing.section_column_direction(self.current_document(version)?, section)
+    }
+
     pub(crate) fn set_section_column_separator(
         &mut self, version: DocumentVersion, section: usize, line: Option<(u8, u8, u32)>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_column_separator(document, version, section, line)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn set_section_page_number_style(
+        &mut self, version: DocumentVersion, section: usize, style: Option<(u8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_number_style(document, version, section, style)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn set_section_column_direction(
+        &mut self, version: DocumentVersion, section: usize, direction: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_column_direction(document, version, section, direction)
     }
 
     pub(crate) fn set_section_columns(

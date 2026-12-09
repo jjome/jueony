@@ -2041,6 +2041,10 @@ impl DocumentEngine for RhwpWrap {
             crate::PageNumberLocation::BottomLeft => rhwp_wrap::PageNumberLocation::BottomLeft,
             crate::PageNumberLocation::BottomCenter => rhwp_wrap::PageNumberLocation::BottomCenter,
             crate::PageNumberLocation::BottomRight => rhwp_wrap::PageNumberLocation::BottomRight,
+            crate::PageNumberLocation::OutsideTop => rhwp_wrap::PageNumberLocation::OutsideTop,
+            crate::PageNumberLocation::OutsideBottom => rhwp_wrap::PageNumberLocation::OutsideBottom,
+            crate::PageNumberLocation::InsideTop => rhwp_wrap::PageNumberLocation::InsideTop,
+            crate::PageNumberLocation::InsideBottom => rhwp_wrap::PageNumberLocation::InsideBottom,
         };
         let previous = previous.map(|value| rhwp_wrap::PageNumberPlacement {
             owner: body_paragraph(value.owner),
@@ -2133,8 +2137,40 @@ impl DocumentEngine for RhwpWrap {
         document.section_column_separator(section).map_err(page_setup_error)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    fn section_page_number_anywhere(&self, document: &Document, _section: usize) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        document.any_page_number().map_err(edit_error)
+    }
+
+    /// 어느 문서에서나 넣는 쪽 번호: (문단, 위치, 번호 모양, 줄표 넣기).
+    fn set_section_page_number_anywhere(&self, document: &mut Document, section: usize, number: (usize, u8, u8, bool)) -> Result<bool, DocumentError> {
+        let anchor = rhwp_wrap::BodyParagraph { section, paragraph: number.0 };
+        document.set_any_page_number(anchor, number.1, number.2, number.3).map_err(edit_error)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    fn section_page_number_style(&self, document: &Document, _section: usize) -> Result<Option<(u8, bool)>, DocumentError> {
+        document.page_number_style().map_err(edit_error)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    fn section_column_direction(&self, document: &Document, section: usize) -> Result<u8, DocumentError> {
+        document.section_column_direction(section).map_err(page_setup_error)
+    }
+
     fn set_section_column_separator(&self, document: &mut Document, section: usize, line: Option<(u8, u8, u32)>) -> Result<bool, DocumentError> {
         document.set_section_column_separator(section, line).map_err(page_setup_error)
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    fn set_section_page_number_style(&self, document: &mut Document, _section: usize, style: Option<(u8, bool)>) -> Result<bool, DocumentError> {
+        let (shape, dashes) = style.ok_or(DocumentError::Unsupported)?;
+        document.set_page_number_style(shape, dashes).map_err(edit_error)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    fn set_section_column_direction(&self, document: &mut Document, section: usize, direction: u8) -> Result<bool, DocumentError> {
+        document.set_section_column_direction(section, direction).map_err(page_setup_error)
     }
 
     fn set_section_columns(

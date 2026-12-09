@@ -82,8 +82,11 @@ impl WindowState {
         // Hangul's 단 설정 dialog: common shapes, count and the gap in millimetres.
         let divider = self.preview.borrow().section_column_separator().ok();
         crate::column_dialog::offer_divider(divider);
+        let side = self.preview.borrow().section_column_direction().ok();
+        crate::column_dialog::offer_direction(side.unwrap_or(0));
         let chosen = crate::column_dialog::choose_columns(hwnd, count, gap.0);
         let wanted = crate::column_dialog::take_divider();
+        let turned = crate::column_dialog::take_direction();
         let Some((count, gap)) = chosen else { return };
         let gap = jueony_editor_native::PageLength(gap);
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
@@ -95,6 +98,12 @@ impl WindowState {
                 let wanted = wanted.filter(|_| count >= 2);
                 if wanted != before && self.preview.borrow_mut().set_section_column_separator(wanted).is_err() {
                     self.set_notice(hwnd, "이 구역에는 구분선을 바꿀 수 없습니다.");
+                }
+            }
+            // 단 방향 needs two or more columns as well.
+            if let (Some(before), Some(turned)) = (side, turned) {
+                if turned != before && count >= 2 && self.preview.borrow_mut().set_section_column_direction(turned).is_err() {
+                    self.set_notice(hwnd, "이 구역에는 단 방향을 바꿀 수 없습니다.");
                 }
             }
             self.sync_active_tsf(&mut self.preview.borrow_mut());

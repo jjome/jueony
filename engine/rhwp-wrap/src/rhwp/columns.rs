@@ -12,7 +12,7 @@ use crate::{EditDocumentError, PageLength, PageSetupError};
 impl EngineDocument {
     pub(crate) fn section_columns(&self, index: usize) -> Result<(u8, PageLength), PageSetupError> {
         let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
-        read_columns(column_owner(section)?.1)
+        read_any_direction(column_owner(section)?.1)
     }
 
     pub(crate) fn set_section_columns(&mut self, index: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
@@ -21,7 +21,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let (owner, current) = column_owner(section)?;
-        let current = read_columns(current)?;
+        let current = read_any_direction(current)?;
         let setup = self.section_page_setup(index)?;
         let spacing = i16::try_from(gap.0).map_err(|_| geometry)?;
         if count == 0 || (count == 1 && gap.0 != 0) || !valid_geometry(setup) {
@@ -79,7 +79,7 @@ impl EngineDocument {
     pub(crate) fn section_column_separator(&self, index: usize) -> Result<Option<(u8, u8, u32)>, PageSetupError> {
         let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let definition = column_owner(section)?.1;
-        read_columns(definition)?;
+        read_any_direction(definition)?;
         Ok((definition.separator_type != 0).then_some((definition.separator_type, definition.separator_width, definition.separator_color)))
     }
 
@@ -91,7 +91,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let (owner, current) = column_owner(section)?;
-        let (count, gap) = read_columns(current)?;
+        let (count, gap) = read_any_direction(current)?;
         if line.is_some_and(|(kind, width, colour)| !(1..=5).contains(&kind) || width > 15 || colour > 0x00FF_FFFF) {
             return Err(PageSetupError::InvalidGeometry);
         }
@@ -151,6 +151,97 @@ impl EngineDocument {
     }
 }
 
+impl EngineDocument {
+    /// 단 방향: 0 fills the columns from the left, 1 from the right, 2 mirrors on even pages.
+    pub(crate) fn section_column_direction(&self, index: usize) -> Result<u8, PageSetupError> {
+        let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+        let definition = column_owner(section)?.1;
+        read_any_direction(definition)?;
+        Ok(direction_code(definition.direction))
+    }
+
+    /// Changes the side the section's columns are filled from. One column has no side.
+    pub(crate) fn set_section_column_direction(&mut self, index: usize, direction: u8) -> Result<bool, PageSetupError> {
+        let unsupported = PageSetupError::UnsupportedContent;
+        let wanted = match direction {
+            0 => ColumnDirection::LeftToRight,
+            1 => ColumnDirection::RightToLeft,
+            2 => ColumnDirection::Mirror,
+            _ => return Err(PageSetupError::InvalidGeometry),
+        };
+        let document = self.core.document();
+        let section = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+        let (owner, current) = column_owner(section)?;
+        let (count, gap) = read_any_direction(current)?;
+        if current.direction == wanted {
+            return Ok(false);
+        }
+        if count < 2 {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+            return Err(unsupported);
+        }
+        let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(unsupported);
+        }
+        let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
+            return Err(unsupported);
+        };
+        columns.direction = wanted;
+        columns.raw_attr = 0;
+        columns.widths.clear();
+        columns.gaps.clear();
+        let neighbors = other_section_state(document, index);
+        let resources = document_resource_state(document);
+        let format = self.opened_format;
+        self.atomic_edit(|core| {
+            let failed = EditDocumentError::EditFailed;
+            let Some(Control::ColumnDef(columns)) = core.document_mut().sections.get_mut(index)
+                .and_then(|section| section.paragraphs.first_mut()).and_then(|first| first.controls.get_mut(owner))
+            else {
+                return Err(failed);
+            };
+            columns.direction = wanted;
+            core.set_column_def_native(index, u16::from(count), 0, true, spacing).map_err(|_| failed)?;
+            let document = core.document();
+            let updated = document.sections.get(index).ok_or(failed)?;
+            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+                || other_section_state(document, index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(failed);
+            }
+            // The side is kept only when the document's own format stores it.
+            let saved = match format {
+                Some(crate::DocumentFormat::Hwpx) => core.export_hwpx_native_with_report(),
+                _ => core.export_hwp_with_adapter_snapshot_with_report(),
+            }.map_err(|_| failed)?;
+            let reopened = Self::open(&saved.into_bytes()).map_err(|_| failed)?;
+            let kept = reopened.core.document().sections.get(index).and_then(|section| column_owner(section).ok())
+                .map(|(_, definition)| definition.direction);
+            if kept != Some(wanted) {
+                return Err(failed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PageSetupError::RecoveryFailed,
+            _ => PageSetupError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+}
+
+fn direction_code(direction: ColumnDirection) -> u8 {
+    match direction {
+        ColumnDirection::LeftToRight => 0,
+        ColumnDirection::RightToLeft => 1,
+        ColumnDirection::Mirror => 2,
+    }
+}
+
 pub(super) fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), PageSetupError> {
     let unsupported = PageSetupError::UnsupportedContent;
     let mut columns = section.paragraphs.iter().enumerate().flat_map(|(paragraph, owner)| {
@@ -167,8 +258,16 @@ pub(super) fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), Pag
 }
 
 pub(super) fn read_columns(definition: &ColumnDef) -> Result<(u8, PageLength), PageSetupError> {
+    if definition.direction != ColumnDirection::LeftToRight {
+        return Err(PageSetupError::UnsupportedContent);
+    }
+    read_any_direction(definition)
+}
+
+/// Equal ordinary columns filled from either side.
+fn read_any_direction(definition: &ColumnDef) -> Result<(u8, PageLength), PageSetupError> {
     let unsupported = PageSetupError::UnsupportedContent;
-    if !definition.same_width || definition.direction != ColumnDirection::LeftToRight
+    if !definition.same_width
         || definition.column_type != ColumnType::Normal || definition.column_count == 0
     {
         return Err(unsupported);
@@ -225,6 +324,14 @@ mod tests {
             let dashed = open_document(&lined.encode(format).unwrap()).unwrap();
             assert_eq!(dashed.section_column_separator(0), Ok(Some((2, 10, 0xFF))), "{format:?}");
             assert_eq!(lined.set_section_column_separator(0, Some((6, 1, 0))), Err(PageSetupError::InvalidGeometry));
+            // 단 방향: filled from the right, kept through a save, and back again.
+            assert_eq!(lined.section_column_direction(0), Ok(0));
+            assert_eq!(lined.set_section_column_direction(0, 1), Ok(true), "{format:?}");
+            let turned = open_document(&lined.encode(format).unwrap()).unwrap();
+            assert_eq!(turned.section_column_direction(0), Ok(1), "{format:?}");
+            assert_eq!(lined.set_section_column_direction(0, 2), Ok(true), "{format:?}");
+            assert_eq!(lined.set_section_column_direction(0, 3), Err(PageSetupError::InvalidGeometry));
+            assert_eq!(lined.set_section_column_direction(0, 0), Ok(true));
             assert_eq!(lined.set_section_column_separator(0, None), Ok(true));
             assert_eq!(lined.section_column_separator(1), Ok(None));
             assert_eq!(lined.set_section_column_separator(1, Some((1, 1, 0))), Err(PageSetupError::InvalidGeometry));

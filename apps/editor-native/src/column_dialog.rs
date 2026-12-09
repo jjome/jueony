@@ -88,8 +88,8 @@ static CONTROLS: [Control; 53] = [
     off(SAME_WIDTH, Kind::Check, [42, 507, 160, 20], "단 너비 동일하게(&E)"),
     c(0, Kind::Section, [322, 366, 177, 16], "단 방향"),
     c(DIRECTION, Kind::Radio, [332, 387, 100, 20], "왼쪽부터(&N)"),
-    off(DIRECTION + 1, Kind::Radio, [332, 411, 110, 20], "오른쪽부터(&G)"),
-    off(DIRECTION + 2, Kind::Radio, [332, 435, 80, 20], "맞쪽(&I)"),
+    c(DIRECTION + 1, Kind::Radio, [332, 411, 110, 20], "오른쪽부터(&G)"),
+    c(DIRECTION + 2, Kind::Radio, [332, 435, 80, 20], "맞쪽(&I)"),
     c(0, Kind::Label, [30, 537, 56, 20], "적용 범위"),
     off(3345, Kind::Combo, [88, 535, 145, 23], ""),
     c(0, Kind::Label, [30, 572, 82, 23], "대화 상자 설정"),
@@ -102,6 +102,9 @@ thread_local! {
     static DIVIDER_OFFER: Cell<Option<Option<(u8, u8, u32)>>> = const { Cell::new(None) };
     /// 구분선 넣기 as 설정 left it.
     static DIVIDER_CHOICE: Cell<Option<Option<(u8, u8, u32)>>> = const { Cell::new(None) };
+    /// 단 방향 as the document has it (0 왼쪽부터, 1 오른쪽부터, 2 맞쪽) and as 설정 left it.
+    static DIRECTION_OFFER: Cell<u8> = const { Cell::new(0) };
+    static DIRECTION_CHOICE: Cell<Option<u8>> = const { Cell::new(None) };
 }
 
 /// The line kinds 종류 lists, in the engine's order from 1.
@@ -134,6 +137,17 @@ fn enable_line_rows(window: HWND) {
             let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, on) };
         }
     }
+}
+
+/// Lets the next dialog start with this 단 방향.
+pub(crate) fn offer_direction(current: u8) {
+    DIRECTION_OFFER.set(current.min(2));
+    DIRECTION_CHOICE.set(None);
+}
+
+/// 단 방향 as the last dialog's 설정 left it; `None` when cancelled.
+pub(crate) fn take_direction() -> Option<u8> {
+    DIRECTION_CHOICE.take()
 }
 
 /// Lets the next dialog offer 구분선 넣기, showing the line `current` holds.
@@ -291,6 +305,7 @@ fn accept(window: HWND, state: &State) {
     let gap = if count == 1 { Some(0) } else if typed == gap_text(state.initial.1) && state.initial.1 != 0 { Some(state.initial.1) } else { parse_gap(&typed) };
     let Some(gap) = gap else { return focus(window, GAP) };
     state.result.set(Some((count, gap)));
+    DIRECTION_CHOICE.set((0..3_u8).find(|side| unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(DIRECTION + u16::from(*side))) } == 1));
     if DIVIDER_OFFER.get().is_some() {
         DIVIDER_CHOICE.set(Some(chosen_line(window)));
     }
@@ -310,7 +325,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::place(window, owner, &LAYOUT);
         let Some(state) = state(window) else { return 1 };
         let _ = unsafe { CheckRadioButton(window, i32::from(KIND), i32::from(KIND + 2), i32::from(KIND)) };
-        let _ = unsafe { CheckRadioButton(window, i32::from(DIRECTION), i32::from(DIRECTION + 2), i32::from(DIRECTION)) };
+        let _ = unsafe { CheckRadioButton(window, i32::from(DIRECTION), i32::from(DIRECTION + 2), i32::from(DIRECTION + u16::from(DIRECTION_OFFER.get()))) };
         let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(SAME_WIDTH), windows::Win32::UI::Controls::BST_CHECKED) };
         let (count, gap) = state.initial;
         set_text(window, COUNT, &count.max(1).to_string());

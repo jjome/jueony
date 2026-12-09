@@ -1380,10 +1380,59 @@ impl Preview {
         self.editor.section_column_separator(version, at.paragraph.section)
     }
 
+    /// 어느 문서에서나 읽는 쪽 번호: (위치 1–10, 번호 모양 0–5, 줄표 넣기).
+    pub(crate) fn section_page_number_anywhere(&self) -> Result<Option<(u8, u8, bool)>, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_page_number_anywhere(version, at.paragraph.section)
+    }
+
+    /// 커서가 있는 문단에 쪽 번호를 넣거나, 있는 쪽 번호를 바꾼다.
+    pub(crate) fn set_section_page_number_anywhere(&mut self, position: u8, shape: u8, dashes: bool) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let number = (at.paragraph.index, position, shape, dashes);
+        let updated = self.editor.set_section_page_number_anywhere(version, at.paragraph.section, number)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn section_page_number_style(&self) -> Result<Option<(u8, bool)>, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_page_number_style(version, at.paragraph.section)
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn section_column_direction(&self) -> Result<u8, DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        self.editor.section_column_direction(version, at.paragraph.section)
+    }
+
     /// Draws or removes the 구분선 between the columns of the caret's section.
     pub(crate) fn set_section_column_separator(&mut self, line: Option<(u8, u8, u32)>) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
         let updated = self.editor.set_section_column_separator(version, at.paragraph.section, line)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    /// 쪽 번호의 번호 모양 (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a) 과 줄표 넣기.
+    pub(crate) fn set_section_page_number_style(&mut self, style: Option<(u8, bool)>) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.set_section_page_number_style(version, at.paragraph.section, style)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
+    /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
+    pub(crate) fn set_section_column_direction(&mut self, direction: u8) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let updated = self.editor.set_section_column_direction(version, at.paragraph.section, direction)?;
         if updated != version {
             self.refresh_formatted_body(updated);
         }

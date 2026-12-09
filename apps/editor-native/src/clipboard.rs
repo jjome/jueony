@@ -327,7 +327,8 @@ fn paste_formats() -> Result<impl Fn(PasteFormat) -> Option<u32>, ClipboardError
         PasteFormat::Table => table,
         PasteFormat::Rectangle => rectangle,
         PasteFormat::Equation => equation,
-        PasteFormat::Html => Some(html),
+        // 코드 형식 › HTML 문서 붙이기 형식 지정 › 텍스트만: the page's plain text instead.
+        PasteFormat::Html => (!crate::phrases::html_paste_as_text()).then_some(html),
         PasteFormat::Unicode => Some(UNICODE_TEXT),
         PasteFormat::Png => (png != 0).then_some(png),
     })

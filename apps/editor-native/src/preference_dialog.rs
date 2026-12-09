@@ -222,8 +222,8 @@ static CONTROLS: [Control; 232] = [
     c(3516, Kind::Section, [35, 287, 231, 16], "클립보드로부터 붙이기"),
     off(3517, Kind::Label, [45, 311, 32, 20], "지정"),
     off(3518, Kind::Combo, [73, 309, 150, 23], ""),
-    off(3519, Kind::Check, [45, 338, 179, 20], "HTML 문서 붙이기 형식 지정"),
-    off(3520, Kind::Combo, [45, 363, 200, 23], ""),
+    c(3519, Kind::Check, [45, 338, 179, 20], "HTML 문서 붙이기 형식 지정"),
+    c(3520, Kind::Combo, [45, 363, 200, 23], ""),
     c(3521, Kind::Section, [287, 287, 265, 16], "클립보드로 복사하기"),
     off(3522, Kind::Label, [297, 311, 32, 20], "지정"),
     off(3523, Kind::Combo, [325, 309, 150, 23], ""),
@@ -424,6 +424,9 @@ fn initialize_values(window: HWND, state: &State) {
     let code = crate::phrases::preference_text(crate::phrases::TEXT_READ_CODE).trim().parse::<usize>().ok()
         .filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0);
     hd::fill_combo(window, crate::phrases::TEXT_READ_CODE, &crate::text_import::TEXT_CODES, code);
+    // HTML 문서 붙이기 형식 지정's choice.
+    let kind = usize::from(crate::phrases::preference_text(crate::phrases::HTML_PASTE_KIND).trim() == "1");
+    hd::fill_combo(window, crate::phrases::HTML_PASTE_KIND, &crate::phrases::HTML_PASTE_KINDS, kind);
     // HTML 읽기: 지정 with its code, 자동 판단 or 판단 후 확인.
     let reading = crate::phrases::preference_text(crate::phrases::HTML_READ_FIXED);
     let chosen = match reading.trim() { "1" => 3511, "2" => 3514, _ => 3513 };
@@ -524,6 +527,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
+    texts.push((crate::phrases::HTML_PASTE_KIND, hd::combo_selection(window, crate::phrases::HTML_PASTE_KIND).unwrap_or(0).min(1).to_string()));
     texts.push((crate::phrases::HTML_READ_FIXED, if ticked(window, 3511) { "1" } else if ticked(window, 3514) { "2" } else { "0" }.to_owned()));
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));

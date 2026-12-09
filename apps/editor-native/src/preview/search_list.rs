@@ -871,6 +871,25 @@ impl Preview {
         }).collect()
     }
 
+    /// The caret's body paragraph on the shown page: its top and bottom in page DIPs, cut to the
+    /// page when it runs over from or onto another.
+    pub(crate) fn caret_paragraph_extent(&self) -> Option<(f64, f64)> {
+        if self.cell_focus.is_some() {
+            return None;
+        }
+        let shown = self.page()?;
+        let paragraph = self.caret.paragraph;
+        let length = self.editor.paragraph(self.version, paragraph).ok()?.len();
+        let at = |byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph, byte }).ok();
+        let (first, last) = (at(0)?, at(length)?);
+        if last.page_index < shown.index || first.page_index > shown.index {
+            return None;
+        }
+        let top = if first.page_index == shown.index { first.y } else { 0.0 };
+        let bottom = if last.page_index == shown.index { last.y + last.height } else { shown.size.height };
+        Some((top, bottom))
+    }
+
     /// 편집 영역에서 마우스로 가리키면 설명 표시: the web address of the link at page point (x, y).
     pub(crate) fn hyperlink_at(&self, x: f64, y: f64) -> Option<String> {
         let page = self.page()?.index;

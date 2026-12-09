@@ -1063,6 +1063,8 @@ pub(crate) struct VRulerPage {
     pub(crate) body_top: f32,
     pub(crate) body_bottom: f32,
     pub(crate) per_cm: f32,
+    /// 세로 눈금자에 문단 시작/끝 기호 표시: where the caret's paragraph starts and ends.
+    pub(crate) paragraph: Option<(f32, f32)>,
 }
 
 pub(crate) fn paint_vruler(canvas: &Canvas<'_>, page: Option<VRulerPage>) {
@@ -1098,6 +1100,14 @@ pub(crate) fn paint_vruler(canvas: &Canvas<'_>, page: Option<VRulerPage>) {
                 index += 1;
             }
         }
+    }
+    if let Some((start, end)) = page.paragraph {
+        // A bracket down the ruler's left from the paragraph's first line to its last.
+        let mark = crate::hangul_chrome::rgb(40, 110, 200);
+        let (start, end) = (start.round(), end.round().max(start.round() + 2.0));
+        canvas.vline(band.left + 2.0, start, end, mark);
+        canvas.hline(band.left + 2.0, band.left + 7.0, start, mark);
+        canvas.hline(band.left + 2.0, band.left + 7.0, end - 1.0, mark);
     }
 }
 

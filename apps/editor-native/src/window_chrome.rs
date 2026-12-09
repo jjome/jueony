@@ -311,6 +311,15 @@ impl WindowState {
         ])
     }
 
+    /// 세로 눈금자에 문단 시작/끝 기호 표시: the caret paragraph's top and bottom on the ruler.
+    fn ruler_paragraph(&self, page: &crate::page::Page) -> Option<(f32, f32)> {
+        if !crate::phrases::preference(crate::phrases::RULER_PARAGRAPH) {
+            return None;
+        }
+        let (top, bottom) = self.preview.try_borrow().ok()?.caret_paragraph_extent()?;
+        Some((page.top + top as f32 * page.zoom, page.top + bottom as f32 * page.zoom))
+    }
+
     /// 제본's width in page DIPs and its kind (0 한쪽, 1 맞쪽, 2 위로), which the corner marks leave out.
     pub(super) fn chrome_body_gutter(&self, preview: &Preview) -> (f32, u8) {
         if !self.chrome_attached() {
@@ -502,7 +511,7 @@ impl WindowState {
                     Vec::new()
                 }
                 Part::VRuler => {
-                    let page = geometry.as_ref().map(|(page, setup)| vruler_page(page, setup.as_ref()));
+                    let page = geometry.as_ref().map(|(page, setup)| VRulerPage { paragraph: self.ruler_paragraph(page), ..vruler_page(page, setup.as_ref()) });
                     ribbon::paint_vruler(canvas, page);
                     Vec::new()
                 }
@@ -1483,6 +1492,7 @@ fn vruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>) -> VR
         body_top: page.top + top_margin * per_mm,
         body_bottom: page.bottom - bottom_margin * per_mm,
         per_cm: per_mm * 10.0,
+        paragraph: None,
     }
 }
 

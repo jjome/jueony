@@ -873,111 +873,27 @@ impl Surface {
                                 // 교정 부호, in red as Hangul draws them round or beside the text.
                                 self.paper.SetColor(&rgb(230, 40, 40));
                                 let D2D_RECT_F { left, top, right, bottom } = bounds;
-                                let loop_at = |target: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, x: f32, y: f32| {
-                                    line(target, brush, (x - 2.0, y), (x + 3.0, y - 5.0), 1.0);
-                                    line(target, brush, (x + 3.0, y - 5.0), (x + 6.0, y - 2.0), 1.0);
-                                    line(target, brush, (x + 6.0, y - 2.0), (x + 2.0, y - 1.0), 1.0);
-                                };
-                                match kind {
-                                    // 뺌표: a rounded box with a small loop at its top right.
-                                    100 => {
-                                        let rounded = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT { rect: bounds, radiusX: 3.0, radiusY: 3.0 };
-                                        self.target.DrawRoundedRectangle(&rounded, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
-                                        loop_at(&self.target, &self.paper, right, top);
-                                    }
-                                    // 고침표: an arch over the text with the new wording above it.
-                                    101 => {
-                                        line(&self.target, &self.paper, (left, middle), (left + 3.0, top), 1.0);
-                                        line(&self.target, &self.paper, (left + 3.0, top), (right - 3.0, top), 1.0);
-                                        line(&self.target, &self.paper, (right - 3.0, top), (right, middle), 1.0);
-                                        let wide: Vec<u16> = label.encode_utf16().collect();
-                                        let area = D2D_RECT_F { left, top: top - 15.0, right: right + 200.0, bottom: top };
-                                        self.target.DrawText(&wide, status_format, &area, &self.paper,
-                                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
-                                    }
-                                    // 지움표: a line through the text ending in a small loop.
-                                    102 => {
-                                        line(&self.target, &self.paper, (left, middle), (right + 4.0, middle), 1.0);
-                                        loop_at(&self.target, &self.paper, right + 4.0, middle);
-                                    }
-                                    // 붙임표: a bow under the text drawing it together.
-                                    103 => {
-                                        line(&self.target, &self.paper, (left, bottom - 3.0), (left + 3.0, bottom), 1.0);
-                                        line(&self.target, &self.paper, (left + 3.0, bottom), (right - 3.0, bottom), 1.0);
-                                        line(&self.target, &self.paper, (right - 3.0, bottom), (right, bottom - 3.0), 1.0);
-                                    }
-                                    // 줄 붙임표: brackets round the text.
-                                    104 => {
-                                        line(&self.target, &self.paper, (left + 3.0, top), (left, middle), 1.0);
-                                        line(&self.target, &self.paper, (left, middle), (left + 3.0, bottom), 1.0);
-                                        line(&self.target, &self.paper, (right - 3.0, top), (right, middle), 1.0);
-                                        line(&self.target, &self.paper, (right, middle), (right - 3.0, bottom), 1.0);
-                                    }
-                                    // 톱니표: a saw-tooth line under the text.
-                                    105 => {
-                                        let mut x = left;
-                                        let mut up = true;
-                                        while x < right {
-                                            let next = (x + 3.0).min(right);
-                                            let (from, to) = if up { (bottom + 2.0, bottom - 1.0) } else { (bottom - 1.0, bottom + 2.0) };
-                                            line(&self.target, &self.paper, (x, from), (next, to), 1.0);
-                                            x = next;
-                                            up = !up;
+                                for shape in crate::proof_marks::proof_shapes(kind - 100, [left, top, right, bottom], label, 1.0) {
+                                    match shape {
+                                        crate::proof_marks::ProofShape::Line(from, to) => line(&self.target, &self.paper, (from[0], from[1]), (to[0], to[1]), 1.0),
+                                        crate::proof_marks::ProofShape::Rounded([left, top, right, bottom]) => {
+                                            let rounded = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
+                                                rect: D2D_RECT_F { left, top, right, bottom }, radiusX: 3.0, radiusY: 3.0,
+                                            };
+                                            self.target.DrawRoundedRectangle(&rounded, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
                                         }
-                                    }
-                                    // 생각표: a question mark and a wave above the start.
-                                    106 => {
-                                        let wide: Vec<u16> = "?~".encode_utf16().collect();
-                                        let area = D2D_RECT_F { left: left - 2.0, top: top - 14.0, right: left + 40.0, bottom: top + 1.0 };
-                                        self.target.DrawText(&wide, status_format, &area, &self.paper,
-                                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
-                                    }
-                                    // 칭찬표: a small ring under the start of the text.
-                                    107 => {
-                                        let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                                            point: windows_numerics::Vector2 { X: left + 3.0, Y: bottom + 2.0 }, radiusX: 3.0, radiusY: 3.0,
-                                        };
-                                        self.target.DrawEllipse(&ring, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
-                                    }
-                                    // 줄표: a straight line under the text.
-                                    108 => line(&self.target, &self.paper, (left, bottom + 1.0), (right, bottom + 1.0), 1.0),
-                                    // Caret marks, drawn at the caret point.
-                                    _ => {
-                                        let x = (left + right) / 2.0;
-                                        match kind {
-                                            // 띄움표: a V over the gap.
-                                            109 => {
-                                                line(&self.target, &self.paper, (x - 3.0, top), (x, middle), 1.0);
-                                                line(&self.target, &self.paper, (x, middle), (x + 3.0, top), 1.0);
-                                            }
-                                            // 줄 바꿈표: a hook down from the line and on to the next.
-                                            112 => {
-                                                line(&self.target, &self.paper, (x - 5.0, top), (x, top), 1.0);
-                                                line(&self.target, &self.paper, (x, top), (x, bottom), 1.0);
-                                                line(&self.target, &self.paper, (x, bottom), (x + 5.0, bottom), 1.0);
-                                            }
-                                            // 줄 비움표: a small cross.
-                                            113 => {
-                                                line(&self.target, &self.paper, (x - 3.0, middle - 3.0), (x + 3.0, middle + 3.0), 1.0);
-                                                line(&self.target, &self.paper, (x - 3.0, middle + 3.0), (x + 3.0, middle - 3.0), 1.0);
-                                            }
-                                            // 넣음표 (a bow) and 부호 넣음표 (a peak) under the gap, with the wording above.
-                                            _ => {
-                                                if *kind == 110 {
-                                                    line(&self.target, &self.paper, (x - 4.0, bottom - 3.0), (x, bottom), 1.0);
-                                                    line(&self.target, &self.paper, (x, bottom), (x + 4.0, bottom - 3.0), 1.0);
-                                                } else {
-                                                    line(&self.target, &self.paper, (x - 3.0, bottom), (x, middle), 1.0);
-                                                    line(&self.target, &self.paper, (x, middle), (x + 3.0, bottom), 1.0);
-                                                }
-                                                let wide: Vec<u16> = label.encode_utf16().collect();
-                                                let area = D2D_RECT_F { left: x - 4.0, top: top - 15.0, right: x + 200.0, bottom: top };
-                                                self.target.DrawText(&wide, status_format, &area, &self.paper,
-                                                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                                    windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
-                                            }
+                                        crate::proof_marks::ProofShape::Ring([x, y], radius) => {
+                                            let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                                                point: windows_numerics::Vector2 { X: x, Y: y }, radiusX: radius, radiusY: radius,
+                                            };
+                                            self.target.DrawEllipse(&ring, &self.paper, 1.0, None::<&ID2D1StrokeStyle>);
+                                        }
+                                        crate::proof_marks::ProofShape::Text([left, top, right, bottom], text) => {
+                                            let wide: Vec<u16> = text.encode_utf16().collect();
+                                            let area = D2D_RECT_F { left, top, right, bottom };
+                                            self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                                windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                                         }
                                     }
                                 }

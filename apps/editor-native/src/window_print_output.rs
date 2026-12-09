@@ -101,8 +101,8 @@ impl WindowState {
         extras.document_name = self.preview.borrow().file_path()
             .and_then(|path| path.file_name()).map_or_else(|| "빈 문서".to_owned(), |name| name.to_string_lossy().into_owned());
         extras.date = super::window_calendar_stamp::today_iso();
-        if extras.field_guides || extras.memos {
-            extras.marks = self.preview.borrow().print_marks(extras.field_guides, extras.memos);
+        if extras.field_guides || extras.memos || extras.proofs {
+            extras.marks = self.preview.borrow().print_marks(extras.field_guides, extras.memos, extras.proofs);
         }
         self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale, extras, output));
     }

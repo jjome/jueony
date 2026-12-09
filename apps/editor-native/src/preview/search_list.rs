@@ -739,12 +739,13 @@ impl Preview {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
         let mut marks = self.editor.form_marks(self.version, shown).unwrap_or_default();
         // 교정 부호 ride along as kind 100 and up, drawn round their text.
-        marks.extend(self.proof_mark_bounds(shown).into_iter().map(|(bounds, kind, text)| (bounds, 100 + kind, text, false)));
+        marks.extend(self.proof_mark_bounds(Some(shown)).into_iter().map(|(_, bounds, kind, text)| (bounds, 100 + kind, text, false)));
         marks
     }
 
-    /// Each 교정 부호 on page `shown` whose text lies on one line: its box and kind.
-    fn proof_mark_bounds(&self, shown: u32) -> Vec<([f32; 4], u8, String)> {
+    /// Each 교정 부호 on page `shown` (every page when none) whose text lies on one line: its
+    /// page, box and kind.
+    pub(crate) fn proof_mark_bounds(&self, shown: Option<u32>) -> Vec<(u32, [f32; 4], u8, String)> {
         let mut found = Vec::new();
         for section in 0.. {
             if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() || found.len() > 256 {
@@ -759,10 +760,10 @@ impl Preview {
                 for (bytes, kind, text) in marks {
                     let at = |byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph, byte }).ok();
                     let (Some(start), Some(end)) = (at(bytes.start), at(bytes.end)) else { continue };
-                    if start.page_index != shown || end.page_index != shown || (start.y - end.y).abs() > 0.5 {
+                    if shown.is_some_and(|shown| start.page_index != shown) || end.page_index != start.page_index || (start.y - end.y).abs() > 0.5 {
                         continue;
                     }
-                    found.push(([start.x as f32 - 1.0, start.y as f32, (end.x - start.x) as f32 + 2.0, start.height as f32], kind, text));
+                    found.push((start.page_index, [start.x as f32 - 1.0, start.y as f32, (end.x - start.x) as f32 + 2.0, start.height as f32], kind, text));
                 }
             }
         }
@@ -870,8 +871,8 @@ impl Preview {
         }).collect()
     }
 
-    /// For 인쇄's 누름틀 안내문 and 메모: every empty field's prompt and every memo, with its page.
-    pub(crate) fn print_marks(&self, guides: bool, memos: bool) -> Vec<crate::print_extras::PrintMark> {
+    /// For 인쇄's 누름틀 안내문, 메모 and 교정 부호: every empty field's prompt, memo and mark, with its page.
+    pub(crate) fn print_marks(&self, guides: bool, memos: bool, proofs: bool) -> Vec<crate::print_extras::PrintMark> {
         use crate::print_extras::PrintMark;
         let mut marks = Vec::new();
         if guides {
@@ -886,6 +887,11 @@ impl Preview {
                 if let Ok(rect) = self.editor.caret_rect(self.version, memo.position) {
                     marks.push(PrintMark::Memo { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text: memo.text });
                 }
+            }
+        }
+        if proofs {
+            for (page, bounds, kind, text) in self.proof_mark_bounds(None) {
+                marks.push(PrintMark::Proof { page, bounds, kind, text });
             }
         }
         marks

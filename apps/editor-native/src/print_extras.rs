@@ -46,6 +46,8 @@ pub(crate) struct PrintExtras {
     pub(crate) field_guides: bool,
     pub(crate) memos: bool,
     pub(crate) memo_text: bool,
+    /// 교정 부호, in red round the text they mark.
+    pub(crate) proofs: bool,
     /// What those choices add, gathered from the document for the printed pages.
     pub(crate) marks: Vec<PrintMark>,
 }
@@ -57,12 +59,14 @@ pub(crate) enum PrintMark {
     FieldGuide { page: u32, at: [f32; 3], text: String },
     /// A memo's anchor, with its text for 메모 내용's box in the right margin.
     Memo { page: u32, at: [f32; 3], text: String },
+    /// A 교정 부호 of `kind` round text in `bounds` (x, y, width, height), with its wording.
+    Proof { page: u32, bounds: [f32; 4], kind: u8, text: String },
 }
 
 impl PrintMark {
     fn page(&self) -> u32 {
         match self {
-            Self::FieldGuide { page, .. } | Self::Memo { page, .. } => *page,
+            Self::FieldGuide { page, .. } | Self::Memo { page, .. } | Self::Proof { page, .. } => *page,
         }
     }
 }
@@ -457,6 +461,45 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
                     }
                     let _ = DeleteObject(HGDIOBJ(brush.0));
                 }
+                PrintMark::Proof { bounds: [x, y, width, height], kind, text, .. } => {
+                    use crate::proof_marks::ProofShape;
+                    use windows::Win32::Graphics::Gdi::{LineTo, MoveToEx, RoundRect};
+                    let red = COLORREF(0x0028_28E6);
+                    let unit = scale as f32;
+                    let pen = CreatePen(PS_SOLID, unit.round().max(1.0) as i32, red);
+                    let old_pen = SelectObject(surface.dc, HGDIOBJ(pen.0));
+                    let old_brush = SelectObject(surface.dc, GetStockObject(NULL_BRUSH));
+                    let handle = font("맑은 고딕", (12.0 * unit).round().max(1.0) as i32, 0);
+                    let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
+                    SetTextColor(surface.dc, red);
+                    let at = |value: f32| value.round() as i32;
+                    let box_px = [*x * unit, *y * unit, (*x + *width) * unit, (*y + *height) * unit];
+                    for shape in crate::proof_marks::proof_shapes(*kind, box_px, text, unit) {
+                        match shape {
+                            ProofShape::Line(from, to) => {
+                                let _ = MoveToEx(surface.dc, at(from[0]), at(from[1]), None);
+                                let _ = LineTo(surface.dc, at(to[0]), at(to[1]));
+                            }
+                            ProofShape::Rounded([left, top, right, bottom]) => {
+                                let corner = at(6.0 * unit);
+                                let _ = RoundRect(surface.dc, at(left), at(top), at(right), at(bottom), corner, corner);
+                            }
+                            ProofShape::Ring([cx, cy], radius) => {
+                                let _ = Ellipse(surface.dc, at(cx - radius), at(cy - radius), at(cx + radius), at(cy + radius));
+                            }
+                            ProofShape::Text([left, top, right, bottom], wording) => {
+                                let mut wide: Vec<u16> = wording.encode_utf16().collect();
+                                let mut area = RECT { left: at(left), top: at(top), right: at(right), bottom: at(bottom) };
+                                DrawTextW(surface.dc, &mut wide, &mut area, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+                            }
+                        }
+                    }
+                    SelectObject(surface.dc, old_font);
+                    let _ = DeleteObject(HGDIOBJ(handle.0));
+                    SelectObject(surface.dc, old_brush);
+                    SelectObject(surface.dc, old_pen);
+                    let _ = DeleteObject(HGDIOBJ(pen.0));
+                }
             }
         }
     }
@@ -488,6 +531,17 @@ mod tests {
         let mut page = blank(40, 40);
         extras.apply(&mut page, 1, 1);
         assert_eq!(inked(&page), 0);
+    }
+
+    #[test]
+    fn proof_marks_print_in_red_round_their_text() {
+        let red = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[2] > 150 && pixel[1] < 120 && pixel[0] < 120).count();
+        for kind in 0..=13 {
+            let mark = PrintMark::Proof { page: 0, bounds: [40.0, 60.0, 80.0, 16.0], kind, text: "고침".into() };
+            let mut page = blank(300, 300);
+            PrintExtras { marks: vec![mark], ..PrintExtras::default() }.apply(&mut page, 1, 1);
+            assert!(red(&page) > 3, "kind {kind} prints");
+        }
     }
 
     #[test]

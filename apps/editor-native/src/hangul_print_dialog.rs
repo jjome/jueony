@@ -64,6 +64,11 @@ const USER_ORDER: u16 = 1425;
 const BY_NUMBER: u16 = 1426;
 /// 나눠 찍기: each page on four sheets, two across and two down.
 const SPLIT: u16 = 1427;
+/// 빈 쪽 없이 이어서 인쇄 and 끊어 찍기.
+const SKIP_BLANK: u16 = 1428;
+const CHUNK: u16 = 1429;
+/// 끊어 찍기's pages per print job.
+pub(crate) const CHUNK_PAGES: usize = 10;
 const TO_FILE: u16 = 1424;
 /// 확장: 인쇄용 머리말/꼬리말, 편집 용지 표시 and 바인더 구멍.
 /// 확대/축소: 가로, 세로 and 가로 세로 같은 비율 유지.
@@ -181,8 +186,8 @@ static CONTROLS: [Control; 111] = [
     c(BOOKLET, Kind::Radio, [46, 587, 160, 20], "소책자 모양으로 찍기"),
     c(BASIC_KIND, Kind::Combo, [128, 476, 149, 23], ""),
     off(NUP_COUNT, Kind::Combo, [128, 534, 90, 23], ""),
-    off(0, Kind::Check, [62, 563, 180, 20], "빈 쪽 없이 이어서 인쇄"),
-    off(0, Kind::Check, [46, 624, 80, 20], "끊어 찍기"),
+    c(SKIP_BLANK, Kind::Check, [62, 563, 180, 20], "빈 쪽 없이 이어서 인쇄"),
+    c(CHUNK, Kind::Check, [46, 624, 80, 20], "끊어 찍기"),
     c(REVERSE, Kind::Check, [46, 651, 80, 20], "역순 인쇄"),
     c(SAVING, Kind::Check, [46, 678, 80, 20], "절약 인쇄"),
     c(0, Kind::Label, [298, 626, 80, 20], "프린터 용지"),
@@ -605,6 +610,8 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
         toner_saving: checked(window, SAVING),
         booklet: checked(window, BOOKLET),
         split: checked(window, SPLIT),
+        skip_blank: checked(window, SKIP_BLANK),
+        chunk: if checked(window, CHUNK) { CHUNK_PAGES } else { 0 },
         omit: [(1446_u16, 1_u8), (1447, 2), (1448, 4), (1450, 8)].iter().filter(|(id, _)| !checked(window, *id)).map(|(_, flag)| flag).sum(),
         field_guides: checked(window, 1449),
         memos: checked(window, 1452),

@@ -170,6 +170,7 @@ impl fmt::Display for PrintDialogError {
 }
 
 /// Owns the transferred driver configuration and the zero-based, half-open page range.
+#[derive(Clone)]
 pub(crate) struct PrintSettings {
     pages: Range<u32>,
     device_name: Vec<u16>,

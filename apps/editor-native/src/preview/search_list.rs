@@ -890,6 +890,15 @@ impl Preview {
         Some((top, bottom))
     }
 
+    /// 빈 쪽 없이 이어서 인쇄: the pages in `pages` with no text, table, picture or equation on them.
+    pub(crate) fn blank_pages(&self, pages: std::ops::Range<u32>) -> Vec<u32> {
+        let Ok(layout) = self.editor.page_layout(self.version, pages) else { return Vec::new() };
+        layout.pages.iter().filter(|page| {
+            page.text.iter().all(|run| run.text.trim().is_empty()) && page.tables.is_empty()
+                && page.pictures.is_empty() && page.equations.is_empty()
+        }).map(|page| page.index).collect()
+    }
+
     /// 개체 설명문 표시: the description of the picture at page point (x, y), the topmost first.
     pub(crate) fn object_description_at(&self, x: f64, y: f64) -> Option<String> {
         let page = self.page()?;

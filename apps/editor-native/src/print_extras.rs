@@ -38,6 +38,11 @@ pub(crate) struct PrintExtras {
     pub(crate) booklet: bool,
     /// 나눠 찍기: each page enlarged onto four sheets.
     pub(crate) split: bool,
+    /// 빈 쪽 없이 이어서 인쇄: the document pages left out because nothing is on them.
+    pub(crate) skip_blank: bool,
+    pub(crate) blank_pages: Vec<u32>,
+    /// 끊어 찍기: pages per print job; 0 sends one job.
+    pub(crate) chunk: usize,
     /// 일부분 with separate pages, as offsets into the approved span in printing order.
     pub(crate) page_list: Option<Vec<u32>>,
     /// 선택 사항 turned off: 1 그리기 개체, 2 그림 개체, 4 양식 개체, 8 형광펜, left out of the print PDF.

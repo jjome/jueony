@@ -74,7 +74,32 @@ pub(crate) fn start_print_with_options(
             // 소책자: folding order, two to a side; the printer's 양면 setting prints the back.
             let (pages, mode) = if extras.booklet { (booklet_order(&pages), NUpMode::Two) } else { (pages, mode) };
             // 나눠 찍기: each page goes out as its four enlarged quarters.
-            let pages = if extras.split { pages.iter().flat_map(|&page| [page; SPLIT_SHEETS]).collect() } else { pages };
+            let pages: Vec<u32> = if extras.split { pages.iter().flat_map(|&page| [page; SPLIT_SHEETS]).collect() } else { pages };
+            // 빈 쪽 없이 이어서 인쇄: pages with nothing on them are left out.
+            let start = settings.pages().start;
+            let pages: Vec<u32> = pages.into_iter().filter(|offset| *offset == BLANK || !extras.blank_pages.contains(&(start + offset))).collect();
+            // 끊어 찍기: the pages go to the printer as several smaller jobs.
+            if extras.chunk > 0 && output.is_none() && !extras.split && pages.len() > extras.chunk {
+                let mut total: Option<QueuedPrintJob> = None;
+                // Whole sheets per job when 모아 찍기 puts several pages on one.
+                let per_sheet = mode.pages_per_sheet() as usize;
+                let size = extras.chunk.div_ceil(per_sheet) * per_sheet;
+                for (part, chunk) in pages.chunks(size).enumerate() {
+                    let queued = submit_pdf_with(
+                        &pdf, settings.clone(), &format!("{name} ({})", part + 1), mode, chunk.to_vec(), scale, None, None, &extras,
+                    )?;
+                    total = Some(match total {
+                        None => queued,
+                        Some(sum) => QueuedPrintJob {
+                            id: queued.id, pages: sum.pages + queued.pages, sheets: sum.sheets + queued.sheets,
+                            clipped_pages: sum.clipped_pages + queued.clipped_pages,
+                        },
+                    });
+                }
+                if let Some(total) = total {
+                    return Ok(total);
+                }
+            }
             submit_pdf_with(&pdf, settings, &name, mode, pages, scale, output.as_deref(), None, &extras)
         })
 }

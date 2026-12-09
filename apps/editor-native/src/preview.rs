@@ -9824,6 +9824,24 @@ mod tests {
 
     /// 수정 (<Insert>): a typed character replaces the next one, a whole emoji included, and
     /// adds at the paragraph end; 삽입 inserts again.
+    /// 빈 쪽 없이 이어서 인쇄: a page with nothing on it is found; pages with text are not.
+    #[test]
+    fn blank_pages_are_the_ones_with_nothing_on_them() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "첫 쪽".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        assert!(preview.insert_page_break());
+        assert!(preview.insert_page_break());
+        for unit in "셋째 쪽".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.cancel_pending_input();
+        assert_eq!(preview.page_count().unwrap(), 3);
+        assert_eq!(preview.blank_pages(0..3), vec![1]);
+        assert_eq!(preview.blank_pages(2..3), Vec::<u32>::new());
+    }
+
     /// 가리키면 설명 표시: the link under a page point gives its address; plain text gives none.
     #[test]
     fn a_link_under_the_pointer_gives_its_address() {

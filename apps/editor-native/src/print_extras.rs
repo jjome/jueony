@@ -36,6 +36,8 @@ pub(crate) struct PrintExtras {
     pub(crate) page_total: u32,
     /// 소책자 모양으로 찍기: two pages a side in folding order.
     pub(crate) booklet: bool,
+    /// 나눠 찍기: each page enlarged onto four sheets.
+    pub(crate) split: bool,
     /// 일부분 with separate pages, as offsets into the approved span in printing order.
     pub(crate) page_list: Option<Vec<u32>>,
     /// 선택 사항 turned off: 1 그리기 개체, 2 그림 개체, 4 양식 개체, 8 형광펜, left out of the print PDF.

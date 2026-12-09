@@ -62,6 +62,8 @@ const BOOKLET: u16 = 1419;
 const USER_ORDER: u16 = 1425;
 /// 쪽 번호 기준으로 인쇄: 일부분 names the numbers printed on the pages, not their places.
 const BY_NUMBER: u16 = 1426;
+/// 나눠 찍기: each page on four sheets, two across and two down.
+const SPLIT: u16 = 1427;
 const TO_FILE: u16 = 1424;
 /// 확장: 인쇄용 머리말/꼬리말, 편집 용지 표시 and 바인더 구멍.
 /// 확대/축소: 가로, 세로 and 가로 세로 같은 비율 유지.
@@ -174,7 +176,7 @@ static CONTROLS: [Control; 111] = [
     c(COLLATE, Kind::Check, [292, 425, 100, 20], "한 부씩 인쇄"),
     c(0, Kind::Section, [32, 452, 440, 16], "인쇄 방식"),
     c(BASIC, Kind::Radio, [46, 476, 80, 20], "기본 인쇄"),
-    off(0, Kind::Radio, [46, 505, 80, 20], "나눠 찍기"),
+    c(SPLIT, Kind::Radio, [46, 505, 80, 20], "나눠 찍기"),
     c(NUP, Kind::Radio, [46, 534, 80, 20], "모아 찍기"),
     c(BOOKLET, Kind::Radio, [46, 587, 160, 20], "소책자 모양으로 찍기"),
     c(BASIC_KIND, Kind::Combo, [128, 476, 149, 23], ""),
@@ -602,6 +604,7 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
     Ok(PrintExtras {
         toner_saving: checked(window, SAVING),
         booklet: checked(window, BOOKLET),
+        split: checked(window, SPLIT),
         omit: [(1446_u16, 1_u8), (1447, 2), (1448, 4), (1450, 8)].iter().filter(|(id, _)| !checked(window, *id)).map(|(_, flag)| flag).sum(),
         field_guides: checked(window, 1449),
         memos: checked(window, 1452),
@@ -829,7 +832,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 (RANGE, 0x0300) if !get_text(window, RANGE).is_empty() => {
                     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(SOME)) };
                 }
-                (BASIC | NUP | BOOKLET, 0) => {
+                (BASIC | SPLIT | NUP | BOOKLET, 0) => {
                     enable(window, NUP_COUNT, checked(window, NUP));
                     enable(window, BASIC_KIND, checked(window, BASIC));
                 }

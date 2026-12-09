@@ -73,8 +73,35 @@ pub(crate) fn start_print_with_options(
             };
             // 소책자: folding order, two to a side; the printer's 양면 setting prints the back.
             let (pages, mode) = if extras.booklet { (booklet_order(&pages), NUpMode::Two) } else { (pages, mode) };
+            // 나눠 찍기: each page goes out as its four enlarged quarters.
+            let pages = if extras.split { pages.iter().flat_map(|&page| [page; SPLIT_SHEETS]).collect() } else { pages };
             submit_pdf_with(&pdf, settings, &name, mode, pages, scale, output.as_deref(), None, &extras)
         })
+}
+
+/// 나눠 찍기: sheets per page, two across and two down.
+pub(crate) const SPLIT_SHEETS: usize = 4;
+
+/// 나눠 찍기: one page picture as its quarters, left to right then top to bottom, each grown to
+/// the whole sheet so the four sheets join into a page twice as wide and tall.
+pub(crate) fn split_quarters(page: &crate::print_raster::PrintRasterPage) -> Vec<crate::print_raster::PrintRasterPage> {
+    let (width, height) = (page.width as usize, page.height as usize);
+    let stride = width * 4;
+    [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().map(|(across, down)| {
+        let mut bgrx = vec![255; stride * height];
+        for (y, row) in bgrx.chunks_exact_mut(stride).enumerate() {
+            let source_y = (down * height + y) / 2;
+            let source = &page.bgrx[source_y * page.stride..source_y * page.stride + stride];
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let source_x = (across * width + x) / 2;
+                pixel.copy_from_slice(&source[source_x * 4..source_x * 4 + 4]);
+            }
+        }
+        crate::print_raster::PrintRasterPage {
+            index: page.index, width: page.width, height: page.height, source_width_dips: page.source_width_dips,
+            source_height_dips: page.source_height_dips, stride, bgrx,
+        }
+    }).collect()
 }
 
 /// A blank side of a 소책자 sheet, where the pages do not fill the last sheet.
@@ -206,7 +233,11 @@ fn submit_pdf_with(
     };
     let mut next = 0;
     let mut last = None;
-    let real: Vec<u32> = pages.iter().copied().filter(|index| *index != BLANK).collect();
+    let mut real: Vec<u32> = pages.iter().copied().filter(|index| *index != BLANK).collect();
+    if extras.split {
+        // 나눠 찍기 lists each page once per sheet; it is drawn once and cut in four.
+        real.dedup();
+    }
     let rendered = render_page_sequence(pdf, real.iter().copied(), RASTER_DPI, |mut page| {
         while pages.get(next) == Some(&BLANK) {
             if !send(&blank(&page), &mut job) {
@@ -216,11 +247,14 @@ fn submit_pdf_with(
         }
         let number = first + page.index + 1;
         extras.apply(&mut page, number, extras.page_total.max(number));
-        if !send(&page, &mut job) {
-            return ControlFlow::Break(());
+        let sheets = if extras.split { split_quarters(&page) } else { vec![page] };
+        for sheet in &sheets {
+            if !send(sheet, &mut job) {
+                return ControlFlow::Break(());
+            }
+            next += 1;
         }
-        next += 1;
-        last = Some(blank(&page));
+        last = sheets.last().map(blank);
         ControlFlow::Continue(())
     });
     // Blank sides after the last page.
@@ -273,6 +307,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_quarters_enlarge_each_corner_to_a_whole_sheet() {
+        // A 4 x 4 page whose blue byte is the pixel's own number.
+        let page = crate::print_raster::PrintRasterPage {
+            index: 3, width: 4, height: 4, source_width_dips: 4.0, source_height_dips: 4.0, stride: 16,
+            bgrx: (0..16u8).flat_map(|pixel| [pixel, 0, 0, 0]).collect(),
+        };
+        let sheets = super::split_quarters(&page);
+        assert_eq!(sheets.len(), super::SPLIT_SHEETS);
+        let blue = |sheet: &crate::print_raster::PrintRasterPage, x: usize, y: usize| sheet.bgrx[y * sheet.stride + x * 4];
+        for (sheet, (left, top)) in sheets.iter().zip([(0, 0), (2, 0), (0, 2), (2, 2)]) {
+            assert_eq!((sheet.index, sheet.width, sheet.height), (3, 4, 4));
+            for (x, y) in [(0, 0), (1, 1), (3, 0), (2, 3)] {
+                assert_eq!(blue(sheet, x, y), (left + x / 2 + (top + y / 2) * 4) as u8, "{left},{top} at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
     fn booklet_order_folds_and_fills_the_last_sheet_with_blanks() {
         assert_eq!(booklet_order(&[0, 1, 2, 3]), [3, 0, 1, 2]);
         assert_eq!(booklet_order(&[0, 1, 2, 3, 4, 5, 6, 7]), [7, 0, 1, 6, 5, 2, 3, 4]);
@@ -297,6 +349,47 @@ mod tests {
         let queued = submit_pdf_with(&pdf, settings, "Jueony booklet", NUpMode::Two, booklet_order(&[0]),
             PrintScale::ActualSize, Some(&output), None, &extras).unwrap();
         assert_eq!((queued.pages, queued.sheets), (4, 2));
+    }
+
+    #[test]
+    #[ignore = "explicitly submits one page split in four to Microsoft Print to PDF"]
+    fn a_split_page_prints_on_four_sheets() {
+        use crate::print_extras::PrintExtras;
+        let directory = PathBuf::from(std::env::var_os("JUEONY_PRINT_EXTRAS_OUTPUT").expect("supply a new, empty directory"));
+        assert!(directory.is_absolute() && std::fs::read_dir(&directory).unwrap().next().is_none());
+        let output = directory.join("split.pdf");
+        let mut editor = jueony_editor_native::open();
+        let document = editor.create_document().unwrap();
+        let pdf = editor.pdf_bytes(document, 0..1).unwrap();
+        let name = "Microsoft Print to PDF";
+        let mode = crate::print_dialog::printer_device_mode(windows::Win32::Foundation::HWND::default(), name, None, false)
+            .unwrap().expect("Microsoft Print to PDF is installed");
+        let settings = crate::print_dialog::printer_settings(name, mode, 0..1, 1).unwrap();
+        let extras = PrintExtras { split: true, paper_frame: true, page_total: 1, ..PrintExtras::default() };
+        let queued = submit_pdf_with(&pdf, settings, "Jueony split", NUpMode::One, vec![0; super::SPLIT_SHEETS],
+            PrintScale::ActualSize, Some(&output), None, &extras).unwrap();
+        assert_eq!(queued.pages, 4);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let bytes = loop {
+            if let Ok(bytes) = std::fs::read(&output) {
+                if bytes.starts_with(b"%PDF-") && bytes.trim_ascii_end().ends_with(b"%%EOF") {
+                    break bytes;
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "the virtual printer did not write its PDF");
+            thread::sleep(std::time::Duration::from_millis(50));
+        };
+        // 편집 용지 표시's frame runs round the whole page, so each sheet shows two of its sides.
+        let mut framed = Vec::new();
+        crate::print_raster::render_pages(&bytes, 0..4, 48, |page| {
+            let dark = |x: usize, y: usize| page.bgrx[y * page.stride + x * 4..][..3].iter().all(|value| *value < 200);
+            let (width, height) = (page.width as usize, page.height as usize);
+            let column = |x: usize| (0..height).filter(|&y| dark(x, y)).count() > height / 2;
+            let row = |y: usize| (0..width).filter(|&x| dark(x, y)).count() > width / 2;
+            framed.push(((0..width / 8).any(column), (width * 7 / 8..width).any(column), (0..height / 8).any(row), (height * 7 / 8..height).any(row)));
+            ControlFlow::Continue(())
+        }).unwrap();
+        assert_eq!(framed, vec![(true, false, true, false), (false, true, true, false), (true, false, false, true), (false, true, false, true)]);
     }
 
     #[test]

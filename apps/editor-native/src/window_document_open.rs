@@ -20,7 +20,9 @@ impl WindowState {
             self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
             return;
         }
-        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) {
+        if path.extension().is_some_and(|extension| {
+            ["txt", "htm", "html"].iter().any(|wanted| extension.eq_ignore_ascii_case(wanted))
+        }) {
             return self.open_text_document(hwnd, &path);
         }
         use jueony_editor_native::PreparedFileOpen;
@@ -128,17 +130,28 @@ impl WindowState {
             Ok(bytes) => bytes,
             Err(_) => return show_file_error(hwnd, "텍스트 문서를 읽을 수 없습니다."),
         };
-        let Some((text, code)) = crate::text_import::decode(&bytes, crate::phrases::text_read_code()) else {
-            return show_file_error(hwnd, "텍스트 문서를 고른 코드로 읽을 수 없습니다. 환경 설정 › 코드 형식을 확인하세요.");
+        let html = path.extension().is_some_and(|extension| !extension.eq_ignore_ascii_case("txt"));
+        // HTML 읽기: 지정's code, else the page's own charset (자동 판단), else worked out.
+        let code = if html {
+            crate::phrases::html_read_code().or_else(|| crate::text_import::html_declared_code(&bytes)).unwrap_or(0)
+        } else {
+            crate::phrases::text_read_code()
         };
-        let body = crate::text_import::paragraphs(&text, crate::phrases::preference(crate::phrases::TEXT_BY_PARAGRAPH));
+        let Some((text, code)) = crate::text_import::decode(&bytes, code) else {
+            return show_file_error(hwnd, "문서를 고른 코드로 읽을 수 없습니다. 환경 설정 › 코드 형식을 확인하세요.");
+        };
+        let body = if html && !crate::phrases::preference(crate::phrases::HTML_WITH_SOURCE) {
+            crate::text_import::paragraphs(&crate::text_import::html_text(&text), false)
+        } else {
+            crate::text_import::paragraphs(&text, !html && crate::phrases::preference(crate::phrases::TEXT_BY_PARAGRAPH))
+        };
         let Ok(defaults) = self.new_document_defaults() else {
             return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
         };
         match Preview::new_body_draft(defaults, &body) {
             Ok(preview) => {
                 if self.publish_document_tab(hwnd, preview) {
-                    self.set_notice(hwnd, format!("텍스트 문서를 {}(으)로 읽어 새 문서로 열었습니다.", crate::text_import::TEXT_CODES[code]));
+                    self.set_notice(hwnd, format!("문서를 {}(으)로 읽어 새 문서로 열었습니다.", crate::text_import::TEXT_CODES[code]));
                 }
             }
             Err(_) => show_file_error(hwnd, "텍스트 문서를 새 문서로 만들 수 없습니다."),

@@ -84,7 +84,7 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
         return Ok(selected);
     }
     // 텍스트 문서 open as a new document.
-    selected_path_or(&dialog, owner, &["txt"])
+    selected_path_or(&dialog, owner, &["txt", "htm", "html"])
 }
 
 pub(crate) fn open_work_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -187,6 +187,7 @@ fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") },
         // 텍스트 문서 open as a new document, read as 환경 설정 › 코드 형식 says.
         COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
+        COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm; *.html)"), pszSpec: w!("*.htm;*.html") },
     ])
 }
 

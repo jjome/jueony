@@ -43,6 +43,87 @@ fn korean(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+/// HTML 읽기: the text a browser would show, one paragraph per block (p, div, li, headings,
+/// table rows, br); script and style are left out and character references decoded.
+pub(crate) fn html_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        // Line breaks in the source are spaces, as a browser shows them.
+        text.push_str(&rest[..open].replace(['\r', '\n'], " "));
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('>') else { rest = ""; break };
+        let tag = after[..close].trim().to_ascii_lowercase();
+        let name: String = tag.trim_start_matches('/').chars().take_while(|ch| ch.is_ascii_alphanumeric()).collect();
+        rest = &after[close + 1..];
+        if (name == "script" || name == "style") && !tag.starts_with('/') {
+            // Skip to the matching end tag.
+            let end = format!("</{name}");
+            let lower = rest.to_ascii_lowercase();
+            rest = lower.find(&end).and_then(|at| rest[at..].find('>').map(|close| &rest[at + close + 1..])).unwrap_or("");
+            continue;
+        }
+        let block = matches!(name.as_str(), "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "title" | "table");
+        if block && (name == "br" || tag.starts_with('/')) {
+            text.push('\n');
+        } else if name == "td" || name == "th" {
+            text.push('\t');
+        }
+    }
+    text.push_str(&rest.replace(['\r', '\n'], " "));
+    let decoded = decode_references(&text);
+    decoded.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn decode_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let end = after.find(';').filter(|end| *end <= 10);
+        let decoded = end.and_then(|end| {
+            let name = &after[..end];
+            match name {
+                "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" => Some('\''), "nbsp" => Some(' '),
+                _ => name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")).and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .or_else(|| name.strip_prefix('#').and_then(|number| number.parse().ok()))
+                    .and_then(char::from_u32),
+            }
+        });
+        match (decoded, end) {
+            (Some(ch), Some(end)) => {
+                out.push(ch);
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character set an HTML page declares in a meta tag, as a [`TEXT_CODES`] index.
+pub(crate) fn html_declared_code(bytes: &[u8]) -> Option<usize> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
+    let at = head.find("charset=")? + "charset=".len();
+    let name: String = head[at..].trim_start_matches(['"', '\'']).chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_').collect();
+    match name.as_str() {
+        "utf-8" | "utf8" => Some(2),
+        "euc-kr" | "ks_c_5601-1987" | "cp949" | "x-windows-949" | "korean" => Some(3),
+        "utf-16" | "utf-16le" => Some(1),
+        _ => None,
+    }
+}
+
 /// 텍스트 저장: `text` in code `code` (an index into [`TEXT_CODES`]; 자동 writes UTF-8 with its
 /// byte order mark). None when 한국어 cannot hold a character.
 pub(crate) fn encode(text: &str, code: usize) -> Option<Vec<u8>> {
@@ -118,6 +199,17 @@ mod tests {
         assert_eq!(decode(&korean, 0), Some(("가나".to_owned(), 3)));
         assert_eq!(decode(&korean, 3).unwrap().0, "가나");
         assert_eq!(decode(&korean, 2), None, "not UTF-8");
+    }
+
+    #[test]
+    fn html_gives_its_shown_text_by_blocks() {
+        let html = "<html><head><title>제목</title><style>p{color:red}</style><script>var a = '<p>';</script></head>\
+            <body><h1>큰 &amp; 제목</h1><p>첫 문단\n  이어짐<br>새 줄</p><table><tr><td>가</td><td>나</td></tr></table>\
+            <p>&lt;끝&gt; &#54620;&#xAE00;</p></body></html>";
+        assert_eq!(html_text(html), "제목\n큰 & 제목\n첫 문단 이어짐\n새 줄\n가 나\n<끝> 한글");
+        assert_eq!(html_declared_code(b"<meta charset=\"euc-kr\">"), Some(3));
+        assert_eq!(html_declared_code(b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">"), Some(2));
+        assert_eq!(html_declared_code(b"<p>no meta</p>"), None);
     }
 
     #[test]

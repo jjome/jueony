@@ -106,6 +106,17 @@ impl WindowState {
                     // 임시 폴더에 저장할 때 안내문 띄우기.
                     self.set_notice(hwnd, "임시 폴더에 저장했습니다. 임시 폴더의 파일은 정리될 때 지워질 수 있으니 다른 폴더에도 저장해 두세요.");
                 }
+                if self.tracking_changes() && crate::phrases::preference(crate::phrases::FINAL_COPY) {
+                    // 변경 내용 저장 시 최종본 함께 저장: the changes are already in the saved text, so
+                    // the 최종본 is that file under its own name.
+                    let saved = self.preview.borrow().file_path().map(Path::to_path_buf);
+                    let copied = saved.as_deref().and_then(final_copy_path).is_some_and(|target| {
+                        saved.as_deref().is_some_and(|saved| std::fs::copy(saved, &target).is_ok())
+                    });
+                    if !copied {
+                        self.set_notice(hwnd, "최종본을 함께 저장하지 못했습니다.");
+                    }
+                }
                 if crate::phrases::preference(crate::phrases::SIM_SAVE) {
                     // 동시 저장: the same document again in the chosen format.
                     let (kind, folder) = crate::phrases::companion_copy();
@@ -153,5 +164,26 @@ impl WindowState {
         let _ = unsafe { SetWindowTextW(hwnd, text) };
         self.update_tab_name();
         invalidate(hwnd);
+    }
+}
+
+/// Where 최종본 함께 저장 puts the final copy of `saved`: "이름_최종본" with the same extension.
+fn final_copy_path(saved: &Path) -> Option<PathBuf> {
+    let mut name = saved.file_stem()?.to_os_string();
+    name.push("_최종본");
+    let mut target = saved.with_file_name(name);
+    if let Some(extension) = saved.extension() {
+        target.set_extension(extension);
+    }
+    Some(target)
+}
+
+#[cfg(test)]
+mod final_copy_tests {
+    #[test]
+    fn the_final_copy_sits_beside_the_document() {
+        let saved = std::path::Path::new(r"C:\문서\보고서.hwpx");
+        assert_eq!(super::final_copy_path(saved).unwrap(), std::path::Path::new(r"C:\문서\보고서_최종본.hwpx"));
+        assert_eq!(super::final_copy_path(std::path::Path::new(r"C:\문서\메모")).unwrap(), std::path::Path::new(r"C:\문서\메모_최종본"));
     }
 }

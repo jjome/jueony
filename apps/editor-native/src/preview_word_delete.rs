@@ -30,6 +30,31 @@ pub(crate) fn word_at(text: &str, byte: usize) -> Option<Range<usize>> {
 }
 
 impl Preview {
+    /// 마우스로 두 번 누르기 한 곳에 입력 가능: a double click at `y` (page DIPs) below the end of the
+    /// body adds empty paragraphs down to that line and leaves the caret there. False when the caret
+    /// is not at the end of the last body paragraph or the click is on or above its line.
+    pub(crate) fn add_lines_down_to(&mut self, y: f64) -> bool {
+        let (caret, below, height) = {
+            let Ok(snapshot) = self.text_snapshot() else { return false };
+            let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = snapshot.paragraph else { return false };
+            let last = self.editor.paragraph(self.version, Paragraph { index: paragraph.index + 1, ..paragraph }).is_err()
+                && self.editor.paragraph(self.version, Paragraph { section: paragraph.section + 1, index: 0 }).is_err();
+            if !last || snapshot.caret != snapshot.text.len() {
+                return false;
+            }
+            let Ok(rect) = self.active_caret_at(snapshot.caret) else { return false };
+            (snapshot.caret, y - (rect.y + rect.height), rect.height)
+        };
+        if height <= 0.0 || below < height / 2.0 || caret != self.caret.byte {
+            return false;
+        }
+        let lines = (below / height).ceil().min(200.0) as usize;
+        for _ in 0..lines {
+            self.committed_unit(13);
+        }
+        true
+    }
+
     /// 두 번 누르기: selects the body word at the caret; false where there is none.
     pub(crate) fn select_word_at_caret(&mut self) -> bool {
         let Ok(snapshot) = self.text_snapshot() else { return false };
@@ -226,6 +251,21 @@ mod tests {
         assert_eq!(word_at("  ", 1), None);
         assert_eq!(word_at("", 0), None);
         assert_eq!(word_at(text, 1), None, "not a character boundary");
+    }
+
+    #[test]
+    fn a_double_click_below_the_text_adds_lines_down_to_it() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "끝".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let rect = preview.active_caret_at(preview.caret.byte).unwrap();
+        preview.move_horizontal(Direction::Left, false);
+        assert!(!preview.add_lines_down_to(rect.y + rect.height * 9.0), "only from the end of the text");
+        preview.move_horizontal(Direction::Right, false);
+        assert!(!preview.add_lines_down_to(rect.y + rect.height * 0.8), "on the last line");
+        assert!(preview.add_lines_down_to(rect.y + rect.height * 3.5));
+        assert_eq!(preview.caret.paragraph.index, 3, "three new lines");
     }
 
     #[test]

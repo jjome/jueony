@@ -248,6 +248,13 @@ impl WindowState {
             return;
         }
         self.cancel_text_drag(hwnd);
+        if crate::phrases::preference(crate::phrases::CLICK_TYPE)
+            && self.with_pointer(hwnd, lparam, |preview, _, y| preview.add_lines_down_to(y).then_some(())).is_some()
+        {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            invalidate(hwnd);
+            return;
+        }
         let selected = self.preview.try_borrow_mut().is_ok_and(|mut preview| preview.select_word_at_caret());
         if selected {
             self.sync_active_tsf(&mut self.preview.borrow_mut());

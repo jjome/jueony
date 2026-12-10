@@ -704,6 +704,30 @@ mod tests {
     }
 
     #[test]
+    fn linked_text_in_an_opened_file_refuses_a_new_font_and_changes_nothing() {
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "link text" }).unwrap();
+        source.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes: 0..4 }, uri: "https://example.com/" }).unwrap();
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            let original = document.body_font_ids_at(TextPosition { paragraph, byte: 0 }).unwrap();
+            let names: [String; 7] = std::array::from_fn(|slot| {
+                document.font_declarations(slot).unwrap().into_iter().find(|(id, _)| *id == original[slot]).unwrap().1
+            });
+            let mut names: [&str; 7] = std::array::from_fn(|slot| names[slot].as_str());
+            names[1] = "Jueony Opened Face";
+            let mut confirmed = [false; 7];
+            confirmed[1] = true;
+            // The proofs behind an opened file's font table do not cover a linked line yet.
+            let before = document.encode(format).unwrap();
+            assert!(document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed).is_err(), "{format:?}");
+            assert!(document.encode(format).unwrap() == before, "{format:?}");
+            assert_eq!(document.body_hyperlinks(paragraph), vec![(0..4, "https://example.com/".to_owned())]);
+        }
+    }
+
+    #[test]
     fn a_new_document_takes_an_installed_font_that_both_formats_keep() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };

@@ -644,8 +644,10 @@ impl Preview {
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: range.end } }));
         // 하이퍼링크 글자 모양's 글꼴; a font the document cannot take leaves the link as made.
-        if let Some(font) = crate::phrases::hyperlink_font() {
-            let _ = self.put_font_name_on(TextRange { paragraph, bytes: range }, &font);
+        if let Some(font) = crate::phrases::hyperlink_font()
+            && self.put_font_name_on(TextRange { paragraph, bytes: range }, &font).is_err()
+        {
+            self.show_notice(format!("하이퍼링크를 넣었지만 이 문서의 링크 글자에는 '{font}' 글꼴을 입힐 수 없습니다."));
         }
         Ok(())
     }
@@ -676,8 +678,9 @@ impl Preview {
         self.refresh_formatted_body(version);
         // 글꼴 goes on each link after the look; a link the font cannot reach keeps its font.
         if let Some(font) = crate::phrases::hyperlink_font() {
-            for range in &ranges {
-                let _ = self.put_font_name_on(range.clone(), &font);
+            let missed = ranges.iter().filter(|range| self.put_font_name_on((*range).clone(), &font).is_err()).count();
+            if missed > 0 {
+                self.show_notice(format!("링크 {missed}개에는 '{font}' 글꼴을 입힐 수 없어 모양만 바꿨습니다."));
             }
         }
         Ok(ranges.len())

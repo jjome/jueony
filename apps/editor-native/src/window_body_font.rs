@@ -87,25 +87,7 @@ impl WindowState {
                     Ok(_) => {}
                 }
             }),
-            Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                // A saved choice no version can read is moved aside, bytes kept, so the new one can be saved.
-                let expected = match representative {
-                    Ok(expected) => Some(expected),
-                    Err(_) => self.font_preferences_store().ok()
-                        .and_then(|store| store.set_aside_damaged_representative_fonts().ok().flatten())
-                        .map(|_| None),
-                };
-                let committed = expected.is_some_and(|expected| {
-                    let Ok((fonts, confirmed_ttf)) = preview.capture_representative_fonts(&captured) else { return false };
-                    self.font_preferences_store()
-                        .is_ok_and(|store| store.save_verified_representative_fonts(expected.as_ref(), fonts, confirmed_ttf).is_ok())
-                });
-                preview.show_notice(if committed {
-                    "선택의 대표 글꼴을 저장했습니다."
-                } else {
-                    "대표 글꼴을 저장할 수 없습니다. 선택과 설정을 확인하고 다시 시도하세요."
-                });
-            }),
+            Ok(Some(BodyFontChoice::SaveRepresentative)) => self.save_representative_fonts(hwnd, scope, captured, representative),
             Ok(Some(BodyFontChoice::ApplyRepresentative)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 let applied = representative.ok().flatten().is_some_and(|expected| {
                     self.load_representative_fonts().ok().flatten().is_some_and(|current| {
@@ -126,6 +108,47 @@ impl WindowState {
 
     fn load_recent_fonts(&self) -> std::result::Result<RecentFonts, Box<dyn std::error::Error>> {
         crate::preference_session::recent_fonts(self.view_profile.borrow().as_ref())
+    }
+
+    /// 대표 글꼴 등록: the block's fonts become the representative fonts.
+    fn save_representative_fonts(
+        &self, hwnd: HWND, scope: super::window_paragraph_tabs::FormattingTarget, captured: crate::preview::body_font_menu::BodyFontMenu,
+        representative: std::result::Result<Option<RepresentativeFontSnapshot>, Box<dyn std::error::Error>>,
+    ) {
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            // A saved choice no version can read is moved aside, bytes kept, so the new one can be saved.
+            let expected = match representative {
+                Ok(expected) => Some(expected),
+                Err(_) => self.font_preferences_store().ok()
+                    .and_then(|store| store.set_aside_damaged_representative_fonts().ok().flatten())
+                    .map(|_| None),
+            };
+            let committed = expected.is_some_and(|expected| {
+                let Ok((fonts, confirmed_ttf)) = preview.capture_representative_fonts(&captured) else { return false };
+                self.font_preferences_store()
+                    .is_ok_and(|store| store.save_verified_representative_fonts(expected.as_ref(), fonts, confirmed_ttf).is_ok())
+            });
+            preview.show_notice(if committed {
+                "선택의 대표 글꼴을 저장했습니다."
+            } else {
+                "대표 글꼴을 저장할 수 없습니다. 선택과 설정을 확인하고 다시 시도하세요."
+            });
+        });
+    }
+
+    /// 환경 설정's 대표 글꼴 등록하기: the fonts of the block in the document become the
+    /// representative fonts.
+    pub(super) fn register_representative_fonts(&self, hwnd: HWND) {
+        if !self.body_font_context_allows_edit() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let captured = self.preview.borrow().capture_body_font_menu(0);
+        let Ok(captured) = captured else {
+            return self.set_notice(hwnd, "대표 글꼴로 등록할 글자를 한 문단 안에서 블록으로 선택하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let representative = self.load_representative_fonts();
+        self.save_representative_fonts(hwnd, scope, captured, representative);
     }
 
     fn load_representative_fonts(&self) -> std::result::Result<Option<RepresentativeFontSnapshot>, Box<dyn std::error::Error>> {

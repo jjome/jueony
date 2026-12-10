@@ -810,6 +810,9 @@ impl WindowState {
         if let Some(schedule) = choice.recovery {
             self.store_auto_recovery_schedule(owner, schedule);
         }
+        if choice.register_representative {
+            self.register_representative_fonts(owner);
+        }
         // 금칙 문자 설정 takes effect for lines laid out from now on.
         crate::phrases::apply_line_break_rules();
         if choice.restyle_links {

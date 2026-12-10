@@ -170,7 +170,7 @@ static CONTROLS: [Control; 232] = [
     c(3310, Kind::Check, [65, 256, 132, 20], "오피스 글꼴 우선 표시"),
     c(3311, Kind::Section, [35, 287, 517, 16], "대표 글꼴 등록"),
     off(3312, Kind::Check, [45, 308, 386, 20], "영문 글꼴을 대표 글꼴로 자동 등록 (글을 끝내고 다시 실행할 때 적용)"),
-    off(3313, Kind::Button, [45, 333, 118, 24], "대표 글꼴 등록하기"),
+    c(3313, Kind::Button, [45, 333, 118, 24], "대표 글꼴 등록하기"),
     c(3314, Kind::Section, [35, 366, 517, 16], "글꼴 호환성"),
     off(3315, Kind::Check, [45, 387, 158, 20], "글 전용 HFT 글꼴 사용"),
     off(3316, Kind::Button, [45, 412, 59, 24], "글꼴 검색"),
@@ -293,6 +293,8 @@ pub(crate) struct PreferenceChoice {
     pub(crate) recent_fonts: Option<Option<u8>>,
     /// 하이퍼링크 글자 모양's 문서 전체 적용: every link in the document takes the chosen look.
     pub(crate) restyle_links: bool,
+    /// 대표 글꼴 등록하기: the document's block gives the representative fonts.
+    pub(crate) register_representative: bool,
 }
 
 /// 용지 종류 as listed, with width and length in millimetres; the last is 사용자 정의.
@@ -756,6 +758,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     crate::phrases::save_preferences(&kept);
                 }
                 let _ = unsafe { EndDialog(window, (word.0 as u16) as isize) };
+            }
+            // 대표 글꼴 등록하기: 설정 first, then the window registers the block's fonts.
+            (3313, 0) => {
+                if let Err(message) = read_values(window, state) {
+                    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+                    unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("환경 설정"), MB_ICONWARNING) };
+                    return 1;
+                }
+                let kept = crate::phrases::PREFERENCES.map(|(id, _)| (id, unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0));
+                crate::phrases::save_preferences(&kept);
+                state.choice.set(PreferenceChoice { register_representative: true, ..state.choice.get() });
+                let _ = unsafe { EndDialog(window, SET as isize) };
             }
             (RECOVERY, 0) => {
                 state.choice.set(PreferenceChoice { recovery_dialog: true, ..state.choice.get() });

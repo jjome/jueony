@@ -1422,6 +1422,17 @@ impl Jueony {
     }
 
     /// The web addresses linked in a body paragraph, with their byte ranges.
+    /// 문서 연결: the next document's path, as the file names it; `None` without a link.
+    pub fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {
+        self.host.linked_document(version)
+    }
+
+    /// 문서 연결: links to `path` (`None` or blank removes it) as one undo step. HWPX keeps the
+    /// link; an HWP save does not.
+    pub fn set_linked_document(&mut self, version: DocumentVersion, path: Option<&str>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_linked_document(version, path)
+    }
+
     pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         self.host.body_hyperlinks(version, paragraph)
     }

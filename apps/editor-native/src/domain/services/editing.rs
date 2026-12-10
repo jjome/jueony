@@ -1175,6 +1175,19 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// 문서 연결 as one history entry; the version stays when the link is already `path`.
+    pub(crate) fn set_linked_document(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_linked_document(document, path)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

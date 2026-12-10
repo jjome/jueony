@@ -40,6 +40,45 @@ impl Preview {
 
 impl Preview {
     /// The pages the caret's section covers, for 인쇄's 현재 구역.
+    /// 문서 연결: the next document's path as the file names it; None without a link.
+    pub(crate) fn linked_document(&self) -> Option<String> {
+        self.editor.linked_document(self.version).ok().flatten()
+    }
+
+    /// 문서 연결: links to `path` (None removes it) as one undo step.
+    pub(crate) fn set_linked_document(&mut self, path: Option<&str>) -> Result<(), DocumentError> {
+        let version = self.editor.set_linked_document(self.version, path)?;
+        if version != self.version {
+            let caret = self.caret;
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+        }
+        Ok(())
+    }
+
+    /// 인쇄's 연결된 문서 포함: the documents after this one, following each one's 문서 연결, as
+    /// existing files (a relative link is read beside the document that names it). Stops at a
+    /// missing or unreadable file, a repeat, or 32 documents.
+    pub(crate) fn linked_chain(&self) -> Vec<PathBuf> {
+        let mut chain: Vec<PathBuf> = Vec::new();
+        let mut seen: Vec<PathBuf> = self.file_path().map(Path::to_path_buf).into_iter().collect();
+        let mut base = self.file_path().and_then(Path::parent).map(Path::to_path_buf);
+        let mut next = self.linked_document();
+        while let Some(link) = next.take() {
+            let path = PathBuf::from(&link);
+            let path = if path.is_relative() { base.as_ref().map_or(path.clone(), |base| base.join(&path)) } else { path };
+            if chain.len() >= 32 || seen.contains(&path) || !path.is_file() {
+                break;
+            }
+            let mut editor = jueony_editor_native::open();
+            let Ok(version) = editor.open_file(path.clone()) else { break };
+            next = editor.linked_document(version).ok().flatten();
+            base = path.parent().map(Path::to_path_buf);
+            seen.push(path.clone());
+            chain.push(path);
+        }
+        chain
+    }
+
     /// 인쇄's 선택한 쪽만: the pages the block runs over, first to last; None without a block.
     pub(crate) fn selected_pages(&self) -> Option<std::ops::Range<u32>> {
         let anchor = self.selection.anchor().filter(|anchor| *anchor != self.caret)?;

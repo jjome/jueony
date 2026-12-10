@@ -592,6 +592,8 @@ pub(crate) enum MenuCommand {
     BodyBookmarks = 2489,
     /// 환경 설정: the whole dialog, as 도구's ribbon opens it.
     Preferences = 2490,
+    /// 문서 연결: the document this one goes on into when printed.
+    DocumentLink = 2491,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -941,6 +943,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SortParagraphs, w!("정렬(&B)...")),
         (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
         (MenuCommand::Preferences, w!("환경 설정(&U)...")),
+        (MenuCommand::DocumentLink, w!("문서 연결(&N)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),

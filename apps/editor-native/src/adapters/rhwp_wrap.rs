@@ -2872,6 +2872,14 @@ impl DocumentEngine for RhwpWrap {
         document.body_object_description(engine_body_object(object))
     }
 
+    fn linked_document(&self, document: &Document) -> Result<Option<String>, DocumentError> {
+        Ok(document.linked_document())
+    }
+
+    fn set_linked_document(&self, document: &mut Document, path: Option<&str>) -> Result<bool, DocumentError> {
+        document.set_linked_document(path).map(|applied| applied.changed).map_err(edit_error)
+    }
+
     fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         let paragraph = engine_position(TextPosition { paragraph, byte: 0 }).paragraph;
         Ok(document.body_hyperlinks(paragraph))

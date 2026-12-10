@@ -104,6 +104,33 @@ pub(crate) fn start_print_with_options(
         })
 }
 
+/// 연결된 문서 포함: each document's own job, one after another, on the same printer and
+/// choices; the result counts them all. Stops at the first job that fails.
+pub(crate) fn start_print_sequence(
+    jobs: Vec<(Vec<u8>, PrintSettings, String, crate::print_extras::PrintExtras)>,
+    mode: NUpMode,
+    order: PageOrder,
+    scale: PrintScale,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    thread::Builder::new().name("jueony-print-chain".into()).spawn(move || {
+        let mut total: Option<QueuedPrintJob> = None;
+        for (pdf, settings, name, extras) in jobs {
+            let handle = start_print_with_options(pdf, settings, name, mode, order, scale, extras, None)
+                .map_err(|error| PrintWorkflowError::PreviewLayout(format!("연결된 문서 인쇄를 시작할 수 없습니다. {error}")))?;
+            let queued = handle.join()
+                .map_err(|_| PrintWorkflowError::PreviewLayout("연결된 문서 인쇄가 멈췄습니다.".to_owned()))??;
+            total = Some(match total {
+                None => queued,
+                Some(sum) => QueuedPrintJob {
+                    id: queued.id, pages: sum.pages + queued.pages, sheets: sum.sheets + queued.sheets,
+                    clipped_pages: sum.clipped_pages + queued.clipped_pages,
+                },
+            });
+        }
+        total.ok_or(PrintWorkflowError::NoPages)
+    })
+}
+
 /// 나눠 찍기: sheets per page, two across and two down.
 pub(crate) const SPLIT_SHEETS: usize = 4;
 

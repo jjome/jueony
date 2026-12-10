@@ -187,6 +187,11 @@ impl PrintSettings {
         self.pages.clone()
     }
 
+    /// The same printer and driver settings for `pages` of another document.
+    pub(crate) fn with_pages(&self, pages: Range<u32>) -> Self {
+        Self { pages, ..self.clone() }
+    }
+
     /// Call on the worker that will use and drop the printer DC.
     pub(crate) fn open_dc(&self) -> Result<PrinterDc, PrintDialogError> {
         self.open_dc_with(&self.device_mode)

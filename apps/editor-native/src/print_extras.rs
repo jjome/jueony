@@ -55,6 +55,8 @@ pub(crate) struct PrintExtras {
     pub(crate) proofs: bool,
     /// What those choices add, gathered from the document for the printed pages.
     pub(crate) marks: Vec<PrintMark>,
+    /// 연결된 문서 포함: the documents 문서 연결 chains after this one print after it.
+    pub(crate) linked: bool,
 }
 
 /// One screen-only mark 인쇄 adds to a page, at a caret (x, y, height in page DIPs).

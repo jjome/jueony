@@ -832,6 +832,16 @@ pub(crate) trait DocumentEngine {
     }
 
     /// The web addresses linked in a body paragraph, with their byte ranges.
+    /// 문서 연결: the next document's path; `None` without a link.
+    fn linked_document(&self, _document: &Self::Document) -> Result<Option<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 연결: links to `path` (`None` removes the link); true when it changed.
+    fn set_linked_document(&self, _document: &mut Self::Document, _path: Option<&str>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

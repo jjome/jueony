@@ -1,0 +1,147 @@
+diff --git a/src/model/document.rs b/src/model/document.rs
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -242,6 +242,9 @@ pub struct DocInfo {
+     /// splice 해 무손실을 보장한다(content.hpf metadata 보존과 동일 전략).
+     /// 원본 HWPX가 없으면(HWP5 경로 등) None → serializer가 하드코딩 폴백.
+     pub hwpx_head_tail: Option<String>,
++    /// 문서 연결: the next document's path, HWPX `<hh:linkinfo path>`. `None` when the
++    /// document links nowhere; written into the head tail (or the fallback) on save.
++    pub link_path: Option<String>,
+     /// HWPX `<hh:head version="X.Y">` 의 HWPML 스키마 버전. 문서별로 다르므로
+     /// (1.2~1.5 등) 원본 값을 보존해 직렬화 때 그대로 재방출한다.
+     /// 원본 HWPX가 없으면 None → serializer가 "1.2" 폴백.
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -140,6 +140,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         hwpx_head_tail,
+         hwpml_version,
+         raw_provenance: _,
++        link_path,
+     } = doc_info;
+ 
+     #[derive(Serialize)]
+@@ -159,6 +160,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         memo_properties_xml: &'a Option<String>,
+         hwpx_head_tail: &'a Option<String>,
+         hwpml_version: &'a Option<String>,
++        link_path: &'a Option<String>,
+         props: &'a DocProperties,
+     }
+ 
+@@ -178,6 +180,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         memo_properties_xml,
+         hwpx_head_tail,
+         hwpml_version,
++        link_path,
+         props: doc_props,
+     };
+ 
+@@ -938,7 +941,8 @@ impl crate::model::document::Document {
+             tab_defs, numberings, bullets, para_shapes, styles, extra_records,
+             print_method: _, raw_stream: _, bullet_count, memo_shape_count,
+             memo_properties_xml, distribute_doc_data_removed: _, raw_stream_dirty: _,
+-            hwpx_head_tail, hwpml_version, raw_provenance: _ } = &self.doc_info;
++            // 문서 연결 names another file; it does not change this document's layout.
++            hwpx_head_tail, hwpml_version, raw_provenance: _, link_path: _ } = &self.doc_info;
+         let mut budget = RESET_INPUT_PASS_BYTES;
+         let Some(definitions) = bounded_reset_digest(&(
+             bin_data_list, font_faces, border_fills, char_shapes, tab_defs,
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -284,6 +284,11 @@ fn parse_doc_option_linkinfo(e: &quick_xml::events::BytesStart, doc_info: &mut D
+         match attr.key.as_ref().as_bytes() {
+             b"pageInherit" => page_inherit = parse_bool(&attr),
+             b"footnoteInherit" => footnote_inherit = parse_bool(&attr),
++            // 문서 연결: the next document.
++            b"path" => {
++                let path = attr_str(&attr).trim().to_string();
++                doc_info.link_path = (!path.is_empty()).then_some(path);
++            }
+             _ => {}
+         }
+     }
+diff --git a/src/serializer/hwpx/current_frame_rows.rs b/src/serializer/hwpx/current_frame_rows.rs
+--- a/src/serializer/hwpx/current_frame_rows.rs
++++ b/src/serializer/hwpx/current_frame_rows.rs
+@@ -84,7 +84,7 @@ pub(super) fn document_digest157(doc:&Document,resource:[u8;32],generation:[u8;3
+  let HwpVersion{major,minor,build,revision}=version;
+  let DocInfo{bin_data_list,font_faces,border_fills,char_shapes,tab_defs,numberings,bullets,para_shapes,styles,
+   extra_records,print_method,raw_stream,bullet_count,memo_shape_count,memo_properties_xml,
+-  distribute_doc_data_removed,raw_stream_dirty,hwpx_head_tail,hwpml_version,raw_provenance:_}=doc_info;
++  distribute_doc_data_removed,raw_stream_dirty,hwpx_head_tail,hwpml_version,raw_provenance:_,link_path:_}=doc_info;
+  let sections:Vec<_>=sections.iter().map(|Section{section_def,paragraphs,raw_stream,raw_provenance:_}|
+   (section_def,paragraphs,raw_stream)).collect();
+  let preview=preview.as_ref().map(|Preview{image,text}|(text,image.as_ref().map(|PreviewImage{format,data}|(image_format(format),data))));
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -108,13 +108,15 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+     // docOption/trackchageConfig 무손실 보존), 없으면 하드코딩 폴백.
+     match &doc.doc_info.hwpx_head_tail {
+         Some(tail) => {
++            // 문서 연결 is the one part of the tail an edit may change.
++            let tail = tail_with_link_path(tail, doc.doc_info.link_path.as_deref().unwrap_or(""));
+             w.get_mut()
+                 .write_all(tail.as_bytes())
+                 .map_err(|e| SerializeError::XmlError(format!("head tail splice: {e}")))?;
+         }
+         None => {
+             write_compatible_document(&mut w)?;
+-            write_doc_option(&mut w)?;
++            write_doc_option(&mut w, doc.doc_info.link_path.as_deref().unwrap_or(""))?;
+             write_track_change_config(&mut w, track_change_flags(&doc.doc_info))?;
+         }
+     }
+@@ -1367,12 +1369,35 @@ fn write_compatible_document<W: Write>(w: &mut Writer<W>) -> Result<(), Serializ
+     Ok(())
+ }
+ 
+-fn write_doc_option<W: Write>(w: &mut Writer<W>) -> Result<(), SerializeError> {
++/// 문서 연결: `tail` with its `<hh:linkinfo>` naming `path` (empty for none). A tail without
++/// that element is kept as it is.
++fn tail_with_link_path<'a>(tail: &'a str, path: &str) -> std::borrow::Cow<'a, str> {
++    use std::borrow::Cow;
++    let Some(start) = tail.find("<hh:linkinfo") else { return Cow::Borrowed(tail) };
++    let Some(length) = tail[start..].find('>') else { return Cow::Borrowed(tail) };
++    let element = &tail[start..start + length];
++    let escaped = quick_xml::escape::escape(path);
++    let rewritten = match element.find(" path=\"") {
++        Some(at) => {
++            let value = at + " path=\"".len();
++            let Some(close) = element[value..].find('"') else { return Cow::Borrowed(tail) };
++            if element[value..value + close] == *escaped {
++                return Cow::Borrowed(tail);
++            }
++            format!("{}{}{}", &element[..value], escaped, &element[value + close..])
++        }
++        None if path.is_empty() => return Cow::Borrowed(tail),
++        None => format!("<hh:linkinfo path=\"{escaped}\"{}", &element["<hh:linkinfo".len()..]),
++    };
++    Cow::Owned(format!("{}{}{}", &tail[..start], rewritten, &tail[start + length..]))
++}
++
++fn write_doc_option<W: Write>(w: &mut Writer<W>, link_path: &str) -> Result<(), SerializeError> {
+     super::utils::start_tag(w, "hh:docOption")?;
+     empty_tag(
+         w,
+         "hh:linkinfo",
+-        &[("path", ""), ("pageInherit", "0"), ("footnoteInherit", "0")],
++        &[("path", link_path), ("pageInherit", "0"), ("footnoteInherit", "0")],
+     )?;
+     end_tag(w, "hh:docOption")?;
+     Ok(())
+diff --git a/src/serializer/hwpx/standard_rows.rs b/src/serializer/hwpx/standard_rows.rs
+--- a/src/serializer/hwpx/standard_rows.rs
++++ b/src/serializer/hwpx/standard_rows.rs
+@@ -56,7 +56,7 @@ fn definitions(doc:&Document)->Option<[u8;32]>{
+  let DocInfo{bin_data_list,font_faces,border_fills,char_shapes,tab_defs,numberings,bullets,
+   para_shapes,styles,extra_records,print_method,raw_stream,bullet_count,memo_shape_count,
+   memo_properties_xml,distribute_doc_data_removed,raw_stream_dirty:_,hwpx_head_tail,hwpml_version,
+-  raw_provenance:_}=&doc.doc_info;
++  raw_provenance:_,link_path:_}=&doc.doc_info;
+  // Exhaustive definition binding, including unknown input bytes. Only derived
+  // cache-validity/seal fields are excluded; this does not mint either seal.
+  digest(&((bin_data_list,font_faces,border_fills,char_shapes,tab_defs,numberings,bullets,

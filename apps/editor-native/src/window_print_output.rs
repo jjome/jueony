@@ -51,6 +51,7 @@ impl WindowState {
             let section = self.preview.borrow().current_section_pages();
             crate::hangul_print_dialog::offer_printed_numbers(self.preview.borrow().printed_page_numbers().ok());
             crate::hangul_print_dialog::offer_selected_pages(self.preview.borrow().selected_pages());
+            crate::hangul_print_dialog::offer_linked_documents(self.preview.borrow().linked_chain().len());
             match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current, section) {
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => return self.preview_print(hwnd),
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen, extras: chosen_extras, to_file, scale: chosen_scale })) => {
@@ -107,6 +108,39 @@ impl WindowState {
         }
         if extras.field_guides || extras.memos || extras.proofs {
             extras.marks = self.preview.borrow().print_marks(extras.field_guides, extras.memos, extras.proofs);
+        }
+        // 연결된 문서 포함: each linked document follows, whole, on the same printer and choices.
+        // A document that cannot be opened ends the chain there, as a missing link would.
+        if extras.linked && output.is_none() {
+            let mut jobs = vec![(pdf, settings.clone(), title.clone(), extras.clone())];
+            for path in self.preview.borrow().linked_chain() {
+                let Ok(mut linked) = Preview::new() else { break };
+                if linked.open_file(path.clone()).is_err() {
+                    break;
+                }
+                let Ok(count) = linked.page_count() else { break };
+                let Ok(bytes) = linked.print_pdf(0..count, extras.omit) else { break };
+                let own = crate::print_extras::PrintExtras {
+                    page_total: count,
+                    document_name: path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                    blank_pages: if extras.skip_blank { linked.blank_pages(0..count) } else { Vec::new() },
+                    marks: if extras.field_guides || extras.memos || extras.proofs {
+                        linked.print_marks(extras.field_guides, extras.memos, extras.proofs)
+                    } else {
+                        Vec::new()
+                    },
+                    page_list: None,
+                    linked: false,
+                    ..extras.clone()
+                };
+                jobs.push((bytes, settings.with_pages(0..count), title.clone(), own));
+            }
+            let documents = jobs.len();
+            self.queue_print(hwnd, || crate::print_workflow::start_print_sequence(jobs, mode, order, scale));
+            if documents > 1 {
+                self.set_notice(hwnd, format!("연결된 문서까지 {documents}개 문서를 인쇄 큐로 보냅니다."));
+            }
+            return;
         }
         self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale, extras, output));
     }

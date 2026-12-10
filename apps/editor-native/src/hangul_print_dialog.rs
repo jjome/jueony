@@ -48,6 +48,8 @@ const COPIES: u16 = 1406;
 const SECTION: u16 = 1407;
 /// 선택한 쪽만: the pages the block runs over.
 const SELECTED: u16 = 1408;
+/// 연결된 문서 포함: the documents 문서 연결 chains after this one.
+const LINKED: u16 = 1480;
 const BASIC: u16 = 1410;
 const NUP: u16 = 1411;
 const NUP_COUNT: u16 = 1412;
@@ -173,7 +175,7 @@ static CONTROLS: [Control; 111] = [
     c(FROM_CURRENT, Kind::Radio, [165, 299, 100, 20], "현재부터"),
     c(SELECTED, Kind::Radio, [46, 322, 100, 20], "선택한 쪽만"),
     c(SOME, Kind::Radio, [46, 345, 80, 20], "일부분"),
-    off(0, Kind::Check, [104, 253, 150, 20], "연결된 문서 포함"),
+    c(LINKED, Kind::Check, [104, 253, 150, 20], "연결된 문서 포함"),
     field(RANGE, [70, 377, 78, 18], ""),
     c(0, Kind::Label, [158, 375, 90, 22], "예) 3-7"),
     c(USER_ORDER, Kind::Check, [66, 398, 200, 20], "사용자가 입력한 순서대로 인쇄"),
@@ -333,6 +335,13 @@ thread_local! {
     static PRINTED_NUMBERS: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
     /// 선택한 쪽만: the pages the document's block runs over, offered before 인쇄 opens.
     static SELECTED_PAGES: RefCell<Option<Range<u32>>> = const { RefCell::new(None) };
+    /// 연결된 문서 포함: how many documents 문서 연결 chains after this one.
+    static LINKED_DOCUMENTS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Gives 연결된 문서 포함 the number of linked documents; 0 leaves it off.
+pub(crate) fn offer_linked_documents(count: usize) {
+    LINKED_DOCUMENTS.set(count);
 }
 
 /// Gives 선택한 쪽만 the pages the block spans; `None` when nothing is chosen.
@@ -498,6 +507,7 @@ fn initialize(window: HWND, state: &State) {
     }
     enable(window, SECTION, state.section.is_some());
     enable(window, SELECTED, selected_pages(state.page_count).is_some());
+    enable(window, LINKED, LINKED_DOCUMENTS.get() > 0);
     // Hangul opens with 인쇄 focused; this runs after the toolkit's first-field focus.
     if let Some(button) = item(window, PRINT) {
         const WM_NEXTDLGCTL: u32 = 0x0028;
@@ -633,6 +643,7 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
         memos: checked(window, 1452),
         memo_text: checked(window, 1453),
         proofs: checked(window, 1451),
+        linked: checked(window, LINKED),
         header: checked(window, HEADER_ON).then(|| state.header.borrow().clone()),
         footer: checked(window, FOOTER_ON).then(|| state.footer.borrow().clone()),
         paper_frame: checked(window, FRAME),

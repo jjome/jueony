@@ -4376,6 +4376,17 @@ impl Document {
 
     /// Links body text to `uri` in 하이퍼링크 글자 모양: `colour`, a matching underline when
     /// `underline`, and a `shade` behind it, in one edit.
+    /// 문서 연결: the next document's path, as the file names it; `None` without a link.
+    pub fn linked_document(&self) -> Option<String> {
+        self.inner.linked_document()
+    }
+
+    /// 문서 연결: links to `path` (`None` or blank removes it) as one undo step. HWPX keeps the
+    /// link; an HWP save does not.
+    pub fn set_linked_document(&mut self, path: Option<&str>) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_linked_document(path)
+    }
+
     /// Gives linked text at `ranges` the look `colour`, an underline or none, and `shade` or
     /// none, in one edit (하이퍼링크 글자 모양's 문서 전체 적용, 열어 본 링크).
     pub fn restyle_hyperlinks(

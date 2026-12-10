@@ -766,7 +766,7 @@ impl WindowState {
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
-            Item("문서 정보(&I)...", M::CurrentDocumentHistory), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
+            Item("문서 정보(&I)...", M::CurrentDocumentHistory), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),

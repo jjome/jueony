@@ -32,6 +32,9 @@ mod template_document_test;
 #[cfg(test)]
 #[path = "preview/hyperlink_typing_test.rs"]
 mod hyperlink_typing_test;
+#[cfg(test)]
+#[path = "preview/document_link_test.rs"]
+mod document_link_test;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
 #[path = "preview/group_draft.rs"]

@@ -128,6 +128,28 @@ impl WindowState {
         unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
     }
 
+    /// 파일 › 문서 연결: which document this one goes on into when printed.
+    pub(super) fn open_document_link(&self, hwnd: HWND) {
+        if self.preview.borrow().content_read_only() {
+            return self.set_notice(hwnd, "읽기 전용 문서는 연결을 바꿀 수 없습니다.");
+        }
+        let current = self.preview.borrow().linked_document();
+        let Some(chosen) = crate::document_link_dialog::show(hwnd, current.as_deref()) else { return };
+        let result = self.preview.borrow_mut().set_linked_document(chosen.as_deref());
+        match (result, chosen) {
+            (Ok(()), Some(path)) => {
+                self.refresh_file_view(hwnd);
+                self.set_notice(hwnd, format!("{path} 문서를 연결했습니다. HWPX로 저장하면 연결도 함께 저장됩니다."));
+            }
+            (Ok(()), None) => {
+                self.refresh_file_view(hwnd);
+                self.set_notice(hwnd, "문서 연결을 해제했습니다.");
+            }
+            (Err(_), _) => self.set_notice(hwnd, "문서 연결을 바꿀 수 없습니다. 경로를 확인하세요."),
+        }
+        invalidate(hwnd);
+    }
+
     /// 불러오기 of a text file: its lines as a new, unsaved document in a tab of its own.
     pub(super) fn open_text_document(&self, hwnd: HWND, path: &std::path::Path) {
         let bytes = match std::fs::read(path) {

@@ -4382,7 +4382,7 @@ impl Document {
     }
 
     /// 문서 연결: links to `path` (`None` or blank removes it) as one undo step. HWPX keeps the
-    /// link; an HWP save does not.
+    /// link in `linkinfo`, HWP in its `_LinkDoc` stream, as Hangul 2024 reads them.
     pub fn set_linked_document(&mut self, path: Option<&str>) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_linked_document(path)
     }

@@ -139,7 +139,7 @@ impl WindowState {
         match (result, chosen) {
             (Ok(()), Some(path)) => {
                 self.refresh_file_view(hwnd);
-                self.set_notice(hwnd, format!("{path} 문서를 연결했습니다. HWPX로 저장하면 연결도 함께 저장됩니다."));
+                self.set_notice(hwnd, format!("{path} 문서를 연결했습니다. 저장하면 연결도 함께 저장됩니다."));
             }
             (Ok(()), None) => {
                 self.refresh_file_view(hwnd);

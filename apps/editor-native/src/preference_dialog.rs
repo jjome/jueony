@@ -265,8 +265,8 @@ static CONTROLS: [Control; 232] = [
     off(3709, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
     off(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
     c(3711, Kind::Check, [45, 301, 179, 20], "제목 표시줄에 파일 경로 표시"),
-    off(3712, Kind::Label, [45, 328, 57, 20], "단위 표시"),
-    off(3713, Kind::Combo, [98, 326, 150, 23], ""),
+    c(3712, Kind::Label, [45, 328, 57, 20], "단위 표시"),
+    c(3713, Kind::Combo, [98, 326, 150, 23], ""),
     c(3714, Kind::Section, [35, 359, 517, 16], "기타"),
     off(3715, Kind::Label, [45, 383, 80, 20], "PDF 드라이버"),
     off(3716, Kind::Combo, [121, 381, 250, 23], ""),
@@ -485,6 +485,10 @@ fn initialize_values(window: HWND, state: &State) {
     let [_, across, down] = crate::phrases::table_position().unwrap_or(TABLE_POSITION_START);
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
+    // 단위 표시: the rulers' unit.
+    let unit = crate::phrases::preference_text(crate::phrases::UNIT_SHOWN).trim().parse::<usize>().ok()
+        .filter(|&index| index < crate::phrases::UNITS.len()).unwrap_or(0);
+    hd::fill_combo(window, crate::phrases::UNIT_SHOWN, &crate::phrases::UNITS.map(|(name, _)| name), unit);
     // 본문 위치 beside an 어울림 table.
     let flow = crate::phrases::table_text_flow().map_or(0, usize::from);
     hd::fill_combo(window, crate::phrases::TABLE_TEXT_FLOW, &crate::phrases::TABLE_TEXT_FLOWS, flow);
@@ -572,7 +576,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_SAVE_CODE, hd::combo_selection(window, crate::phrases::TEXT_SAVE_CODE).unwrap_or(0).to_string()));
-    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
+    for id in [crate::phrases::UNIT_SHOWN, crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
     // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.

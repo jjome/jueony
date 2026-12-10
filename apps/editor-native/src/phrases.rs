@@ -242,6 +242,16 @@ pub(crate) fn apply_line_break_rules() {
 /// 글꼴 목록 › 탭별 목록으로 표시 ("1"): the format bar's 글꼴 list comes in tabs by kind.
 pub(crate) const FONT_LIST_TABS: u16 = 3307;
 
+/// 단위 표시: the unit the rulers count in, an index into `UNITS`.
+pub(crate) const UNIT_SHOWN: u16 = 3713;
+pub(crate) const UNITS: [(&str, f32); 2] = [("센티미터 (cm)", 10.0), ("인치 (in)", 25.4)];
+
+/// Millimetres in one numbered ruler step.
+pub(crate) fn ruler_unit_mm() -> f32 {
+    let index = preference_text(UNIT_SHOWN).trim().parse::<usize>().unwrap_or(0);
+    UNITS.get(index).map_or(UNITS[0].1, |(_, mm)| *mm)
+}
+
 /// 글꼴 목록 설정: installed fonts the 글꼴 list leaves out, one name per line.
 pub(crate) const FONT_HIDDEN: u16 = 3308;
 
@@ -765,6 +775,15 @@ mod tests {
         CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
         memo_look, parse_preferences, preference, upsert,
     };
+
+    #[test]
+    fn the_ruler_counts_in_centimetres_unless_inches_are_chosen() {
+        for (text, wanted) in [("", 10.0), ("0", 10.0), ("1", 25.4), ("7", 10.0)] {
+            super::save_preference_texts(&[(super::UNIT_SHOWN, text.to_owned())]);
+            assert_eq!(super::ruler_unit_mm(), wanted, "{text}");
+        }
+        super::save_preference_texts(&[]);
+    }
 
     #[test]
     fn hidden_fonts_read_one_name_a_line() {

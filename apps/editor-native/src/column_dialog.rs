@@ -142,7 +142,11 @@ pub(crate) fn equal_widths(columns: &[(u32, u32)]) -> bool {
     columns.iter().enumerate().all(|(at, (have, after))| have.abs_diff(*width) <= 3 && (at == last || after.abs_diff(*gap) <= 3))
 }
 
+/// A width or gap in millimetres to 0.1 mm, or in 단위 표시's unit once one is chosen.
 fn mm_text(units: u32) -> String {
+    if crate::phrases::shown_unit().is_some() {
+        return crate::phrases::format_length(f64::from(units), "mm");
+    }
     format!("{:.1}", f64::from(units) / UNITS_PER_MM)
 }
 
@@ -328,6 +332,8 @@ fn state(window: HWND) -> Option<&'static State> {
 /// Shows 단 설정 on the current `count` and `gap` (HWPUNIT); returns the chosen pair for 설정.
 pub(crate) fn choose_columns(owner: HWND, count: u8, gap: u32) -> Option<(u8, u32)> {
     let state = State { result: Cell::new(None), initial: (count, gap) };
+    // 단위 표시: widths and gaps take the chosen unit.
+    let _units = hd::LengthUnits::enter();
     let template = hd::template("단 설정", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -346,15 +352,19 @@ pub(crate) fn parse_count(text: &str) -> Option<u8> {
 
 /// The gap typed in millimetres, in HWPUNIT, within what a section can store.
 pub(crate) fn parse_gap(text: &str) -> Option<u32> {
-    let mm = text.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm >= 0.0)?;
-    let units = (mm * UNITS_PER_MM).round();
+    let (suffix, _) = crate::phrases::length_unit("mm");
+    let value = text.trim().trim_end_matches(suffix).trim().parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0)?;
+    let units = (value * crate::phrases::length_unit("mm").1).round();
     (units <= f64::from(i16::MAX)).then_some(units as u32)
 }
 
 /// The gap field's text: millimetres to 0.1 mm, or Hangul's 8.0 mm when there is no gap yet.
 fn gap_text(gap: u32) -> String {
-    let mm = if gap == 0 { 8.0 } else { f64::from(gap) / UNITS_PER_MM };
-    format!("{mm:.1}")
+    let gap = if gap == 0 { 8.0 * UNITS_PER_MM } else { f64::from(gap) };
+    if crate::phrases::shown_unit().is_some() {
+        return crate::phrases::format_length(gap, "mm");
+    }
+    format!("{:.1}", gap / UNITS_PER_MM)
 }
 
 fn text(window: HWND, id: u16) -> String {

@@ -1589,8 +1589,7 @@ fn ruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>, offset
         right: offset + page.right,
         body_left: offset + page.left + left_margin * per_mm,
         body_right: offset + page.right - right_margin * per_mm,
-        // 단위 표시: one labelled step is a centimetre or an inch.
-        per_cm: per_mm * crate::phrases::ruler_unit_mm(),
+        per_cm: per_mm * 10.0,
     }
 }
 
@@ -1604,8 +1603,7 @@ fn vruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>) -> VR
         bottom: page.bottom,
         body_top: page.top + top_margin * per_mm,
         body_bottom: page.bottom - bottom_margin * per_mm,
-        // 단위 표시: one labelled step is a centimetre or an inch.
-        per_cm: per_mm * crate::phrases::ruler_unit_mm(),
+        per_cm: per_mm * 10.0,
         paragraph: None,
     }
 }

@@ -242,14 +242,40 @@ pub(crate) fn apply_line_break_rules() {
 /// 글꼴 목록 › 탭별 목록으로 표시 ("1"): the format bar's 글꼴 list comes in tabs by kind.
 pub(crate) const FONT_LIST_TABS: u16 = 3307;
 
-/// 단위 표시: the unit the rulers count in, an index into `UNITS`.
+/// 기타 › 단위 표시: the unit dialogs show lengths and widths in, as Hangul 2024's help puts it;
+/// an index into `UNITS`, unset until chosen (each dialog then keeps its own unit). Dialogs that
+/// do not take a unit (편집 용지, 인쇄 and the like) keep theirs, as in Hangul.
 pub(crate) const UNIT_SHOWN: u16 = 3713;
-pub(crate) const UNITS: [(&str, f32); 2] = [("센티미터 (cm)", 10.0), ("인치 (in)", 25.4)];
+/// Name, field suffix and HWPUNITs (1/7200 inch) per unit.
+pub(crate) const UNITS: [(&str, &str, f64); 6] = [
+    ("포인트(pt)", "pt", 100.0), ("밀리미터(mm)", "mm", 7200.0 / 25.4), ("센티미터(cm)", "cm", 7200.0 / 2.54),
+    ("인치(˝)", "˝", 7200.0), ("파이카(pi)", "pi", 1200.0), ("픽셀(px)", "px", 75.0),
+];
 
-/// Millimetres in one numbered ruler step.
-pub(crate) fn ruler_unit_mm() -> f32 {
-    let index = preference_text(UNIT_SHOWN).trim().parse::<usize>().unwrap_or(0);
-    UNITS.get(index).map_or(UNITS[0].1, |(_, mm)| *mm)
+/// The chosen 단위 표시, as an index into `UNITS`.
+pub(crate) fn shown_unit() -> Option<usize> {
+    preference_text(UNIT_SHOWN).trim().parse::<usize>().ok().filter(|index| *index < UNITS.len())
+}
+
+/// The unit a dialog field shows: 단위 표시's when chosen, else the field's own (`suffix`).
+pub(crate) fn length_unit(suffix: &str) -> (&'static str, f64) {
+    let own = UNITS.iter().position(|(_, unit, _)| *unit == suffix).unwrap_or(1);
+    let (_, unit, per) = UNITS[shown_unit().unwrap_or(own)];
+    (unit, per)
+}
+
+/// `hwp` HWPUNITs in the field's unit, with at most two decimals and no trailing zeros.
+pub(crate) fn format_length(hwp: f64, suffix: &str) -> String {
+    let (_, per) = length_unit(suffix);
+    let text = format!("{:.2}", hwp / per);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+}
+
+/// A typed length in the field's unit, as HWPUNITs.
+pub(crate) fn parse_length(text: &str, suffix: &str) -> Option<f64> {
+    let value = text.trim().parse::<f64>().ok().filter(|value| value.is_finite())?;
+    Some(value * length_unit(suffix).1)
 }
 
 /// 글꼴 목록 설정: the user's own list of often used fonts, shown as a tab of 탭별 목록 under
@@ -799,11 +825,22 @@ mod tests {
     };
 
     #[test]
-    fn the_ruler_counts_in_centimetres_unless_inches_are_chosen() {
-        for (text, wanted) in [("", 10.0), ("0", 10.0), ("1", 25.4), ("7", 10.0)] {
-            super::save_preference_texts(&[(super::UNIT_SHOWN, text.to_owned())]);
-            assert_eq!(super::ruler_unit_mm(), wanted, "{text}");
-        }
+    fn dialog_lengths_follow_the_chosen_unit_or_keep_their_own() {
+        super::save_preference_texts(&[]);
+        // Unset: a mm field stays in mm, a pt field in pt.
+        assert_eq!(super::length_unit("mm").0, "mm");
+        assert_eq!(super::format_length(2834.6457, "mm"), "10");
+        assert_eq!(super::format_length(1000.0, "pt"), "10");
+        // 센티미터 chosen: both show centimetres and read them back.
+        super::save_preference_texts(&[(super::UNIT_SHOWN, "2".to_owned())]);
+        assert_eq!(super::length_unit("pt").0, "cm");
+        assert_eq!(super::format_length(7200.0, "mm"), "2.54");
+        assert_eq!(super::parse_length(" 2.54 ", "pt").map(f64::round), Some(7200.0));
+        super::save_preference_texts(&[(super::UNIT_SHOWN, "3".to_owned())]);
+        assert_eq!(super::format_length(3600.0, "mm"), "0.5");
+        assert_eq!(super::parse_length("abc", "mm"), None);
+        super::save_preference_texts(&[(super::UNIT_SHOWN, "9".to_owned())]);
+        assert_eq!(super::length_unit("mm").0, "mm", "an index past the list is unset");
         super::save_preference_texts(&[]);
     }
 

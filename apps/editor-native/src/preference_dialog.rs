@@ -27,6 +27,8 @@ const CANCEL: u16 = IDCANCEL.0 as u16;
 const RECOVERY: u16 = 3990;
 /// 매크로와 상용구 파일's folder field.
 const DATA_FOLDER: u16 = 3133;
+/// What 단위 표시 shows before a unit is chosen: 밀리미터.
+const UNIT_UNSET_SHOWS: usize = 1;
 /// Tab `n` holds ids `FIRST + 100 * n ..`.
 const FIRST: u16 = 3000;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
@@ -487,9 +489,9 @@ fn initialize_values(window: HWND, state: &State) {
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
     // 단위 표시: the rulers' unit.
-    let unit = crate::phrases::preference_text(crate::phrases::UNIT_SHOWN).trim().parse::<usize>().ok()
-        .filter(|&index| index < crate::phrases::UNITS.len()).unwrap_or(0);
-    hd::fill_combo(window, crate::phrases::UNIT_SHOWN, &crate::phrases::UNITS.map(|(name, _)| name), unit);
+    // Until a unit is chosen the combo shows 밀리미터, and dialogs keep their own units.
+    let unit = crate::phrases::shown_unit().unwrap_or(UNIT_UNSET_SHOWS);
+    hd::fill_combo(window, crate::phrases::UNIT_SHOWN, &crate::phrases::UNITS.map(|(name, _, _)| name), unit);
     // 본문 위치 beside an 어울림 table.
     let flow = crate::phrases::table_text_flow().map_or(0, usize::from);
     hd::fill_combo(window, crate::phrases::TABLE_TEXT_FLOW, &crate::phrases::TABLE_TEXT_FLOWS, flow);
@@ -578,7 +580,12 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_SAVE_CODE, hd::combo_selection(window, crate::phrases::TEXT_SAVE_CODE).unwrap_or(0).to_string()));
-    for id in [crate::phrases::UNIT_SHOWN, crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
+    // 단위 표시 is stored once chosen; left on what it showed unset, dialogs keep their units.
+    let unit = hd::combo_selection(window, crate::phrases::UNIT_SHOWN).unwrap_or(UNIT_UNSET_SHOWS);
+    if crate::phrases::shown_unit().is_some() || unit != UNIT_UNSET_SHOWS {
+        texts.push((crate::phrases::UNIT_SHOWN, unit.to_string()));
+    }
+    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
     // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.

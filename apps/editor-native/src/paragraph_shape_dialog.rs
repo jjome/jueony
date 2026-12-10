@@ -294,6 +294,8 @@ pub(crate) fn edit_paragraph_shape(
         sides: Cell::new(decoration.map_or([NO_SIDE; 4], |frame| frame.sides)),
         result: RefCell::new(None),
     };
+    // 단위 표시: margins, spacing and tab positions take the chosen unit.
+    let _units = hd::LengthUnits::enter();
     let template = hd::template("문단 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -374,12 +376,18 @@ fn get_number(window: HWND, id: u16) -> Option<f64> {
     String::from_utf16_lossy(&buffer[..length]).trim().parse().ok()
 }
 
+/// A margin or spacing (half-HWPUNITs: 200 a point) in points to 0.1 pt, or in 단위 표시's unit
+/// once one is chosen.
 fn points(units: i32) -> String {
+    if crate::phrases::shown_unit().is_some() {
+        return crate::phrases::format_length(f64::from(units) / 2.0, "pt");
+    }
     format!("{:.1}", f64::from(units) / 200.0)
 }
 
-fn units(points: f64) -> i32 {
-    (points * 200.0).round() as i32
+/// A typed margin or spacing in the field's unit, as half-HWPUNITs.
+fn units(value: f64) -> i32 {
+    (value * crate::phrases::length_unit("pt").1 * 2.0).round() as i32
 }
 
 fn checked(window: HWND, id: u16) -> bool {
@@ -473,7 +481,12 @@ fn read_options(window: HWND, options: Option<ParagraphOptions>) -> Option<Parag
 fn tab_row(stop: &ParagraphTabStop) -> String {
     let kind = TAB_KINDS[usize::from(stop.alignment.min(3))];
     let leader = TAB_LEADERS[usize::from(stop.leader.min(3))];
-    format!("{:.1} pt\t{kind} · {leader}", f64::from(stop.position) / 100.0)
+    let position = if crate::phrases::shown_unit().is_some() {
+        crate::phrases::format_length(f64::from(stop.position), "pt")
+    } else {
+        format!("{:.1}", f64::from(stop.position) / 100.0)
+    };
+    format!("{position} {}\t{kind} · {leader}", crate::phrases::length_unit("pt").0)
 }
 
 fn show_tab_list(window: HWND, state: &State, selected: Option<usize>) {
@@ -494,7 +507,7 @@ fn show_tab_list(window: HWND, state: &State, selected: Option<usize>) {
 fn initialize_tabs(window: HWND, state: &State) {
     hd::fill_combo(window, TAB_LEADER, &TAB_LEADERS, 0);
     let _ = unsafe { CheckRadioButton(window, i32::from(TAB_KIND), i32::from(TAB_KIND + 3), i32::from(TAB_KIND)) };
-    set_text(window, TAB_POSITION, "40.0");
+    set_text(window, TAB_POSITION, &if crate::phrases::shown_unit().is_some() { crate::phrases::format_length(4000.0, "pt") } else { "40.0".to_owned() });
     let tabs = state.tabs.borrow();
     match tabs.as_ref() {
         Some(tabs) => {
@@ -513,7 +526,7 @@ fn initialize_tabs(window: HWND, state: &State) {
 
 /// 추가: puts a stop of the chosen kind at 탭 위치, replacing one already there.
 fn add_tab(window: HWND, state: &State) -> Result<(), &'static str> {
-    let position = get_number(window, TAB_POSITION).map(|points| (points * 100.0).round())
+    let position = get_number(window, TAB_POSITION).map(|value| (value * crate::phrases::length_unit("pt").1).round())
         .filter(|units| (1.0..=f64::from(MAX_TAB_UNITS)).contains(units))
         .ok_or("탭 위치에 0보다 큰 수를 입력하세요.")? as u32;
     let alignment = (0..4_u16).find(|&kind| checked(window, TAB_KIND + kind)).unwrap_or(0) as u8;

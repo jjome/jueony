@@ -67,6 +67,8 @@ pub(crate) fn insert_table_options(owner: HWND) -> Result<Option<InsertTableOpti
         return Err(InsertTableDialogError::InvalidOwner);
     }
     let state = DialogState::default();
+    // 단위 표시: the width and height fields take the chosen unit.
+    let _units = crate::hangul_dialog::LengthUnits::enter();
     let template = native_template();
     let instance = unsafe { GetModuleHandleW(None) }.map_err(InsertTableDialogError::Windows)?;
     // The aligned template and its state both live through the synchronous modal call.
@@ -193,6 +195,15 @@ fn read_field(window: HWND, id: u16) -> WinResult<Option<String>> {
     Ok(String::from_utf16(&text[..read]).ok())
 }
 
+/// A typed width or height in 단위 표시's unit (millimetres until one is chosen).
+fn dialog_length(text: &str) -> Option<PageLength> {
+    if crate::phrases::shown_unit().is_none() {
+        return parse_mm(text);
+    }
+    crate::phrases::parse_length(text, "mm").filter(|value| *value >= 0.0 && *value < f64::from(u32::MAX))
+        .map(|value| PageLength(value.round() as u32))
+}
+
 fn parse_axis(text: &str) -> Option<u16> {
     let text = text.trim();
     if !text.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -214,8 +225,8 @@ fn options(rows: Option<u16>, columns: Option<u16>, width: Option<&str>) -> Resu
     let dimensions = dimensions(rows, columns)?;
     let width = match width.map(str::trim) {
         Some("") => None,
-        input => Some(input.and_then(parse_mm).filter(|width| width.0 > 0)
-            .ok_or((WIDTH, w!("너비는 밀리미터 단위의 양수로 입력하세요. 예 75.85")))?),
+        input => Some(input.and_then(dialog_length).filter(|width| width.0 > 0)
+            .ok_or((WIDTH, w!("너비에 0보다 큰 길이를 입력하세요. 예 75.85")))?),
     };
     Ok(InsertTableOptions { dimensions, width, height: None, treat_as_char: false })
 }
@@ -298,8 +309,8 @@ fn is_checked(window: HWND, id: u16) -> bool {
 fn with_height(options: InsertTableOptions, height: Option<&str>) -> Result<InsertTableOptions, (u16, PCWSTR)> {
     let Some(text) = height else { return Ok(options) };
     let rows = u32::from(options.dimensions.rows);
-    let height = parse_mm(text.trim()).filter(|height| height.0 >= rows * 283)
-        .ok_or((HEIGHT, w!("높이는 줄마다 1mm 이상이 되도록 밀리미터로 입력하세요.")))?;
+    let height = dialog_length(text.trim()).filter(|height| height.0 >= rows * 283)
+        .ok_or((HEIGHT, w!("높이는 줄마다 1mm 이상이 되도록 입력하세요.")))?;
     Ok(InsertTableOptions { height: Some(height), ..options })
 }
 /// 너비: 단에 맞춤 leaves the width to the editor's default; 임의 값 enables the millimetre field.

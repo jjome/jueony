@@ -101,6 +101,26 @@ pub(crate) const fn off(id: u16, kind: Kind, rect: [i32; 4], text: &'static str)
 }
 
 /// A field with a unit painted inside its box. Its spin button uses ID `id + SPIN`.
+thread_local! {
+    /// Whether the open dialog shows its mm and pt fields in 단위 표시's unit.
+    static LENGTH_UNITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Held while a dialog that converts its lengths to 단위 표시's unit is open.
+pub(crate) struct LengthUnits(bool);
+
+impl LengthUnits {
+    pub(crate) fn enter() -> Self {
+        Self(LENGTH_UNITS.replace(true))
+    }
+}
+
+impl Drop for LengthUnits {
+    fn drop(&mut self) {
+        LENGTH_UNITS.set(self.0);
+    }
+}
+
 pub(crate) const fn field(id: u16, rect: [i32; 4], unit: &'static str) -> Control {
     Control { id, kind: Kind::Field, rect, text: "", enabled: true, unit }
 }
@@ -580,7 +600,13 @@ fn paint(dialog: HWND) {
                         SelectObject(hdc, HGDIOBJ(resources.font.0));
                         SetBkMode(hdc, TRANSPARENT);
                         SetTextColor(hdc, rgb(34, 34, 34));
-                        let mut text: Vec<u16> = control.unit.encode_utf16().collect();
+                        // 단위 표시: a dialog that converts lengths shows the chosen unit.
+                        let unit = if LENGTH_UNITS.get() && matches!(control.unit, "mm" | "pt") {
+                            crate::phrases::length_unit(control.unit).0
+                        } else {
+                            control.unit
+                        };
+                        let mut text: Vec<u16> = unit.encode_utf16().collect();
                         let mut area = RECT { left: s(x + w + 2), top: s(y), right: s(x + w + unit_width + 2), bottom: s(y + h) };
                         DrawTextW(hdc, &mut text, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                     }

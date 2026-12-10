@@ -622,7 +622,7 @@ impl Surface {
                 // With 쪽 윤곽 off Hangul shows the page without its grey surround.
                 self.target.Clear(Some(&if crate::hangul_chrome::view_flag("쪽 윤곽") {
                     // The space around the page follows 스킨 설정; the page itself stays as it is.
-                    crate::hangul_chrome::skin_colour(crate::phrases::skin(), rgb(245, 245, 245))
+                    crate::custom_skin::active().map_or_else(|| crate::hangul_chrome::skin_colour(crate::phrases::skin(), rgb(245, 245, 245)), |skin| { let [r, g, b] = skin.colours[crate::custom_skin::EDIT]; rgb(r, g, b) })
                 } else {
                     rgb(255, 255, 255)
                 }));

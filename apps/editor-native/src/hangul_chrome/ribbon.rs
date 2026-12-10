@@ -5,7 +5,8 @@ use crate::document_menu::MenuCommand;
 
 use super::icons::{self, Icon};
 use super::palette::*;
-use super::{Align, Canvas, FORMAT_BAR, Font, MENU_ROW, RIBBON as RIBBON_HEIGHT, Rect, TITLE_ROW, rgb};
+use crate::custom_skin;
+use super::{custom_part, Align, Canvas, FORMAT_BAR, Font, MENU_ROW, RIBBON as RIBBON_HEIGHT, Rect, TITLE_ROW, rgb};
 
 /// Ribbon tab names after 파일, in Hangul 2024 order.
 pub(crate) const TABS: [&str; 8] = ["편집", "보기", "입력", "서식", "쪽", "보안", "검토", "도구"];
@@ -485,6 +486,10 @@ pub(crate) fn paint_top(canvas: &Canvas<'_>, state: &TopState<'_>) -> Vec<Hit> {
     let mut hits = Vec::new();
     canvas.clear(RIBBON);
     let title = if state.custom_frame { TITLE_ROW } else { 0.0 };
+    // A user skin colours the 프로그램 제목/메뉴 영역 behind the title and the menu tabs.
+    if let Some(back) = custom_part(custom_skin::BACK) {
+        canvas.fill(Rect::new(0.0, 0.0, canvas.width, title + MENU_ROW), back);
+    }
     if state.custom_frame {
         paint_title_row(canvas, state, &mut hits);
     }
@@ -497,7 +502,8 @@ pub(crate) fn paint_top(canvas: &Canvas<'_>, state: &TopState<'_>) -> Vec<Hit> {
     paint_format_bar(canvas, state, format_top, &mut hits);
     if let Some(hot) = state.hot {
         // Hot tracking is drawn last as a light frame so it never hides content.
-        canvas.round_outline(hot, 2.0, PRESSED_EDGE, 1.0);
+        let edge = if hot.top < title + MENU_ROW { custom_part(custom_skin::HOT_EDGE).unwrap_or(PRESSED_EDGE) } else { PRESSED_EDGE };
+        canvas.round_outline(hot, 2.0, edge, 1.0);
     }
     hits
 }
@@ -515,10 +521,11 @@ fn paint_title_row(canvas: &Canvas<'_>, state: &TopState<'_>, hits: &mut Vec<Hit
     push(hits, mark, Action::FileMenu);
     // Title text centred in the window.
     canvas.text(state.title, Rect::new(200.0, 0.0, width - 200.0, center * 2.0), Font::Menu, Align::Center,
-        if state.active { DISABLED } else { rgb(200, 200, 200) });
+        if state.active { custom_part(custom_skin::TITLE_TEXT).unwrap_or(DISABLED) } else { rgb(200, 200, 200) });
 
     // Window buttons at the right edge.
-    let glyph = if state.active { TITLE_GLYPH } else { rgb(210, 210, 210) };
+    let glyph = if state.active { custom_part(custom_skin::GLYPH).unwrap_or(TITLE_GLYPH) } else { rgb(210, 210, 210) };
+    let separator = custom_part(custom_skin::SEPARATOR).unwrap_or(SEPARATOR);
     let close = Rect::new(width - 34.0, 0.0, width, 34.0);
     if state.hot == Some(close) {
         canvas.fill(close, rgb(232, 17, 35));
@@ -541,7 +548,7 @@ fn paint_title_row(canvas: &Canvas<'_>, state: &TopState<'_>, hits: &mut Vec<Hit
     let nx = (minimize.left + minimize.right) / 2.0;
     canvas.hline(nx - 7.0, nx + 7.0, center + 6.0, glyph);
     push(hits, minimize, Action::WindowMinimize);
-    canvas.vline(minimize.left - 8.0, 8.0, 26.0, SEPARATOR);
+    canvas.vline(minimize.left - 8.0, 8.0, 26.0, separator);
     // Help, touch, full screen and settings buttons, then the account button.
     // Centres measured from Hangul: ? at -24 from the minimize button, then every 29-30 DIPs.
     let mut x = minimize.left - 24.0;
@@ -552,12 +559,12 @@ fn paint_title_row(canvas: &Canvas<'_>, state: &TopState<'_>, hits: &mut Vec<Hit
         (Icon::Gear, Action::Command(MenuCommand::AutoRecoverySettings)),
     ] {
         let rect = Rect::new(x - 14.0, 4.0, x + 14.0, 30.0);
-        icons::draw(canvas, icon, x - 9.0, center - 9.0, 18.0, true);
+        icons::draw_inked(canvas, icon, x - 9.0, center - 9.0, 18.0, true, if state.active { custom_part(custom_skin::GLYPH) } else { None });
         push(hits, rect, action);
         x -= 30.0;
     }
     let gear = x + 30.0;
-    canvas.vline(gear - 19.0, 8.0, 26.0, SEPARATOR);
+    canvas.vline(gear - 19.0, 8.0, 26.0, separator);
     let login_width = canvas.text_width("로그인", Font::Menu) + 6.0;
     let login = Rect::new(gear - 24.0 - login_width, 5.0, gear - 24.0, 29.0);
     canvas.round_fill(login, 4.0, rgb(51, 51, 51));
@@ -577,12 +584,14 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
     // 파일
     let file = Rect::new(8.0, text_top, 58.0, text_bottom);
     let file_open = state.menu_open == Some(usize::MAX);
-    canvas.text("파일", Rect::new(20.0, text_top, 58.0, text_bottom), Font::Menu, Align::Left, if file_open { ACCENT } else { TEXT });
+    let menu_text = custom_part(custom_skin::MENU_TEXT).unwrap_or(TEXT);
+    let glyph = custom_part(custom_skin::GLYPH).unwrap_or(DISABLED);
+    canvas.text("파일", Rect::new(20.0, text_top, 58.0, text_bottom), Font::Menu, Align::Left, if file_open { ACCENT } else { menu_text });
     if file_open {
         canvas.fill(Rect::new(8.0, underline, 58.0, underline + 3.0), ACCENT);
     }
     push(hits, file, Action::FileMenu);
-    canvas.vline(70.0, center - 8.0, center + 8.0, PRESSED_EDGE);
+    canvas.vline(70.0, center - 8.0, center + 8.0, custom_part(custom_skin::SEPARATOR).unwrap_or(PRESSED_EDGE));
     let mut x = 91.0;
     for (index, name) in TABS.iter().enumerate() {
         let text_width = canvas.text_width(name, Font::Menu);
@@ -590,7 +599,7 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
         let label = Rect::new(x - 10.0, text_top, chevron_x - 7.0, underline);
         let arrow = Rect::new(chevron_x - 7.0, text_top, chevron_x + 14.0, underline);
         let active = index == state.active_tab;
-        let colour = if active { ACCENT } else { TEXT };
+        let colour = if active { ACCENT } else { menu_text };
         canvas.text(name, Rect::new(x, text_top, x + text_width + 2.0, text_bottom), Font::Menu, Align::Left, colour);
         canvas.chevron(chevron_x, center, if active { ACCENT } else { MUTED });
         if active && !file_open {
@@ -608,15 +617,15 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
     let width = canvas.width;
     let close = Rect::new(width - 28.0, top + 2.0, width - 8.0, top + 24.0);
     let (cx, cy) = ((close.left + close.right) / 2.0, center);
-    canvas.line(cx - 5.0, cy - 5.0, cx + 5.0, cy + 5.0, DISABLED, 1.0);
-    canvas.line(cx + 5.0, cy - 5.0, cx - 5.0, cy + 5.0, DISABLED, 1.0);
+    canvas.line(cx - 5.0, cy - 5.0, cx + 5.0, cy + 5.0, glyph, 1.0);
+    canvas.line(cx + 5.0, cy - 5.0, cx - 5.0, cy + 5.0, glyph, 1.0);
     push(hits, close, Action::Command(MenuCommand::CloseTab));
     let collapse = Rect::new(close.left - 30.0, top + 2.0, close.left - 10.0, top + 24.0);
     let cx = (collapse.left + collapse.right) / 2.0;
     if state.collapsed {
-        canvas.chevron(cx, cy, DISABLED);
+        canvas.chevron(cx, cy, glyph);
     } else {
-        canvas.path(&[(cx - 4.5, cy + 2.0), (cx, cy - 2.5), (cx + 4.5, cy + 2.0)], DISABLED, false, false, 1.0);
+        canvas.path(&[(cx - 4.5, cy + 2.0), (cx, cy - 2.5), (cx + 4.5, cy + 2.0)], glyph, false, false, 1.0);
     }
     push(hits, collapse, Action::ToggleRibbon);
     let search = Rect::new(collapse.left - 170.0, top + 2.0, collapse.left - 12.0, top + 25.0);

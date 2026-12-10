@@ -48,11 +48,13 @@ struct Pen<'a, 'b> {
     y: f32,
     k: f32,
     enabled: bool,
+    /// Replaces the icon's ink, as a user skin's 오른쪽 위 아이콘 색 does.
+    ink: Option<D2D1_COLOR_F>,
 }
 
 impl Pen<'_, '_> {
     fn c(&self, colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
-        if self.enabled { colour } else if colour == PAPER { PAPER } else { rgb_fade(colour) }
+        if colour == INK && self.ink.is_some() { self.ink.unwrap_or(INK) } else if self.enabled { colour } else if colour == PAPER { PAPER } else { rgb_fade(colour) }
     }
     fn px(&self, value: f32) -> f32 { self.x + value * self.k }
     fn py(&self, value: f32) -> f32 { self.y + value * self.k }
@@ -134,7 +136,12 @@ fn rgb_fade(colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
 
 /// Draws `icon` into a `size` pixel square whose top-left corner is (x, y).
 pub(crate) fn draw(canvas: &Canvas<'_>, icon: Icon, x: f32, y: f32, size: f32, enabled: bool) {
-    let p = Pen { canvas, x, y, k: size / 24.0, enabled };
+    draw_inked(canvas, icon, x, y, size, enabled, None);
+}
+
+/// Draws `icon` with its ink replaced by `ink` when one is given.
+pub(crate) fn draw_inked(canvas: &Canvas<'_>, icon: Icon, x: f32, y: f32, size: f32, enabled: bool, ink: Option<D2D1_COLOR_F>) {
+    let p = Pen { canvas, x, y, k: size / 24.0, enabled, ink };
     use Icon::*;
     match icon {
         Cut => {

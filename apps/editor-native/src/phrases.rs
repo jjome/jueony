@@ -14,7 +14,7 @@ fn file() -> Option<std::path::PathBuf> {
     named_file("phrases.tsv")
 }
 
-fn named_file(name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn named_file(name: &str) -> Option<std::path::PathBuf> {
     Some(user_data_folder()?.join(name))
 }
 
@@ -669,18 +669,23 @@ thread_local! {
     static SKIN: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
 }
 
-/// 스킨 설정 as chosen: 0 밝게, 1 연한 회색, 2 어둡게, 3 시스템 설정. Tests never read the user's file.
+/// 스킨 설정 as chosen: 0 밝게, 1 연한 회색, 2 어둡게, 3 시스템 설정, 4 사용자 정의.
+/// Tests never read the user's file.
 pub(crate) fn skin_choice() -> u8 {
     SKIN.get().unwrap_or_else(|| {
         let saved = if cfg!(test) { None } else { named_file("skin.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
-        let skin = saved.and_then(|text| text.trim().parse::<u8>().ok()).filter(|skin| *skin <= 3).unwrap_or(0);
+        let skin = saved.and_then(|text| text.trim().parse::<u8>().ok()).filter(|skin| *skin <= 4).unwrap_or(0);
         SKIN.set(Some(skin));
         skin
     })
 }
 
-/// The skin to draw: 시스템 설정 follows Windows' app mode (어둡게 when apps are dark, else 밝게).
+/// The skin to draw: 시스템 설정 follows Windows' app mode (어둡게 when apps are dark, else 밝게);
+/// 사용자 정의, or a user skin under 미리 보기, is 4.
 pub(crate) fn skin() -> u8 {
+    if crate::custom_skin::previewing() {
+        return 4;
+    }
     resolve_skin(skin_choice(), windows_apps_dark)
 }
 
@@ -688,6 +693,7 @@ fn resolve_skin(choice: u8, apps_dark: impl FnOnce() -> bool) -> u8 {
     match choice {
         3 if apps_dark() => 2,
         3 => 0,
+        4 => 4,
         other => other.min(2),
     }
 }
@@ -713,8 +719,8 @@ fn windows_apps_dark() -> bool {
 }
 
 pub(crate) fn save_skin(skin: u8) -> bool {
-    SKIN.set(Some(skin.min(3)));
-    named_file("skin.txt").is_some_and(|path| std::fs::write(path, skin.min(3).to_string()).is_ok())
+    SKIN.set(Some(skin.min(4)));
+    named_file("skin.txt").is_some_and(|path| std::fs::write(path, skin.min(4).to_string()).is_ok())
 }
 
 /// 메모 모양: how memo boxes are drawn in the page margin.
@@ -884,6 +890,7 @@ mod tests {
         for choice in 0..=2 {
             assert_eq!(super::resolve_skin(choice, || true), choice);
         }
+        assert_eq!(super::resolve_skin(4, || true), 4);
         assert_eq!(super::resolve_skin(9, || true), 2);
         // Reading Windows' setting does not fail, whichever mode this computer uses.
         let _ = super::windows_apps_dark();

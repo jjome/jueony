@@ -1,6 +1,5 @@
-//! Hangul 2024's 메모 모양 and 스킨 설정 dialogs, laid out as Hangul measures them. Jueony
-//! draws memos one way and has one (light) look, so each shows the current state with the
-//! choices it cannot keep greyed.
+//! Hangul 2024's 메모 모양 and 스킨 설정 dialogs, laid out as Hangul measures them. Choices
+//! Jueony cannot keep (such as 스킨 그림) stay greyed; 사용자 정의 skins live in [`crate::custom_skin`].
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -49,11 +48,12 @@ static MEMO_CONTROLS: [Control; 20] = [
 
 const SKIN_MODE: u16 = 2980;
 const SKIN_FILE: u16 = 2986;
+const SKIN_CUSTOM: u16 = 2990;
 
 // Positions follow Hangul 2024's 스킨 설정 (586 x 421 with its title bar).
 static SKIN_LAYOUT: Layout = Layout { width: 584, height: 390, controls: &SKIN_CONTROLS, decor: &[] };
 
-static SKIN_CONTROLS: [Control; 14] = [
+static SKIN_CONTROLS: [Control; 18] = [
     c(SET, Kind::DefaultButton, [493, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [493, 45, 80, 28], "취소"),
     c(0, Kind::Section, [32, 24, 436, 16], "모드 선택"),
@@ -61,7 +61,11 @@ static SKIN_CONTROLS: [Control; 14] = [
     c(SKIN_MODE + 1, Kind::Radio, [42, 69, 100, 20], "연한 회색"),
     c(SKIN_MODE + 2, Kind::Radio, [42, 93, 80, 20], "어둡게"),
     c(SKIN_MODE + 3, Kind::Radio, [42, 117, 110, 20], "시스템 설정"),
-    off(SKIN_MODE + 4, Kind::Radio, [42, 141, 110, 20], "사용자 정의"),
+    c(SKIN_MODE + 4, Kind::Radio, [42, 141, 110, 20], "사용자 정의"),
+    c(SKIN_CUSTOM, Kind::Combo, [160, 139, 188, 23], ""),
+    c(SKIN_CUSTOM + 1, Kind::Button, [160, 167, 60, 24], "추가(&A)"),
+    c(SKIN_CUSTOM + 2, Kind::Button, [224, 167, 60, 24], "고치기(&E)"),
+    c(SKIN_CUSTOM + 3, Kind::Button, [288, 167, 60, 24], "지우기(&R)"),
     c(0, Kind::Section, [32, 199, 436, 16], "스킨 그림"),
     off(0, Kind::Label, [42, 223, 140, 20], "도구 상자 배경용 그림 파일"),
     Control { enabled: false, ..field(SKIN_FILE, [186, 224, 204, 18], "") },
@@ -207,11 +211,60 @@ pub(crate) fn memo_width_mm(text: &str) -> Option<f64> {
     crate::phrases::parse_length(text, "mm").map(|hwp| hwp * 25.4 / 7200.0)
 }
 
-/// Shows 스킨 설정; returns whether a different skin was chosen and saved.
+/// Shows 스킨 설정; returns whether a different skin, or a changed user skin, was saved.
 pub(crate) fn show_skin(owner: HWND) -> bool {
-    let before = phrases::skin_choice();
+    let before = (phrases::skin_choice(), crate::custom_skin::saved());
+    crate::custom_skin::begin_working();
     show(owner, "스킨 설정", &SKIN_LAYOUT, Which::Skin);
-    phrases::skin_choice() != before
+    (phrases::skin_choice(), crate::custom_skin::saved()) != before
+}
+
+/// Lists the user skins in 스킨 설정 and greys 고치기/지우기 while there is none.
+fn fill_custom_skins(window: HWND) {
+    const CB_RESETCONTENT: u32 = 0x014B;
+    let skins = crate::custom_skin::working();
+    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(SKIN_CUSTOM)) } {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(combo, CB_RESETCONTENT, None, None) };
+    }
+    let names: Vec<&str> = skins.skins.iter().map(|skin| skin.name.as_str()).collect();
+    hd::fill_combo(window, SKIN_CUSTOM, &names, skins.selected);
+    for id in [SKIN_CUSTOM + 2, SKIN_CUSTOM + 3] {
+        if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, !skins.skins.is_empty()) };
+        }
+    }
+}
+
+/// 추가, 고치기 and 지우기 under 사용자 정의.
+fn change_custom_skins(window: HWND, button: u16) {
+    let mut skins = crate::custom_skin::working();
+    if let Some(index) = hd::combo_selection(window, SKIN_CUSTOM).filter(|index| *index < skins.skins.len()) {
+        skins.selected = index;
+    }
+    match button {
+        1 => {
+            let Some(skin) = crate::custom_skin::edit(window, crate::custom_skin::fresh(&skins.skins)) else { return };
+            skins.skins.push(skin);
+            skins.selected = skins.skins.len() - 1;
+        }
+        2 => {
+            let Some(current) = skins.chosen().cloned() else { return };
+            let Some(skin) = crate::custom_skin::edit(window, current) else { return };
+            skins.skins[skins.selected] = skin;
+        }
+        _ => {
+            if skins.selected >= skins.skins.len() {
+                return;
+            }
+            skins.skins.remove(skins.selected);
+            skins.selected = skins.selected.min(skins.skins.len().saturating_sub(1));
+        }
+    }
+    crate::custom_skin::set_working(skins);
+    fill_custom_skins(window);
+    if button != 3 {
+        let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + 4)) };
+    }
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -236,6 +289,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin_choice()))) };
+                fill_custom_skins(window);
             }
             Which::Password => {}
             Which::DropCap => {
@@ -269,6 +323,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         return 1;
     }
+    if message == WM_COMMAND && matches!(word.0 as u16, 2991..=2993) && (word.0 >> 16) as u16 == 0 {
+        change_custom_skins(window, word.0 as u16 - SKIN_CUSTOM);
+        return 1;
+    }
     if message == WM_COMMAND && matches!(word.0 as u16, SET | CANCEL) && (word.0 >> 16) as u16 == 0 {
         let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const (&'static Layout, Which)).as_ref() };
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Memo))) {
@@ -278,7 +336,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             DROP_SET.set(true);
         }
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Skin))) {
-            let chosen = (0..4u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
+            let mut skins = crate::custom_skin::working();
+            if let Some(index) = hd::combo_selection(window, SKIN_CUSTOM).filter(|index| *index < skins.skins.len()) {
+                skins.selected = index;
+            }
+            if skins != crate::custom_skin::saved() {
+                crate::custom_skin::save(&skins);
+            }
+            let chosen = (0..5u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
             if let Some(mode) = chosen {
                 phrases::save_skin(mode);
             }

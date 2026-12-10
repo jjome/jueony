@@ -176,11 +176,22 @@ impl Drop for SkinScope {
 /// A chrome colour under a skin: greys shift, while icon and accent colours keep their hue.
 pub(crate) fn skin_colour(skin: u8, colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
     let (high, low) = (colour.r.max(colour.g).max(colour.b), colour.r.min(colour.g).min(colour.b));
-    if skin == 0 || high - low > 0.06 {
+    if skin == 0 || skin >= 4 || high - low > 0.06 {
         return colour;
     }
     let shift = |value: f32| if skin == 1 { value - 0.09 * value * value } else { 0.13 + (1.0 - value) * 0.80 };
     D2D1_COLOR_F { r: shift(colour.r), g: shift(colour.g), b: shift(colour.b), a: colour.a }
+}
+
+/// One colour of the user skin the main window's chrome draws, or None outside that skin.
+pub(crate) fn custom_part(part: usize) -> Option<D2D1_COLOR_F> {
+    if !SKIN_SCOPE.get() {
+        return None;
+    }
+    crate::custom_skin::active().map(|skin| {
+        let [r, g, b] = skin.colours[part];
+        rgb(r, g, b)
+    })
 }
 
 fn skinned(colour: D2D1_COLOR_F) -> D2D1_COLOR_F {

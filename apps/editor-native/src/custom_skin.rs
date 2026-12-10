@@ -324,6 +324,98 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
 }
 
+/// 스킨 그림: a picture drawn behind the 도구 상자 (the ribbon), as premultiplied BGRA rows.
+pub(crate) struct Picture {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) bytes: Vec<u8>,
+}
+
+const PICTURE_FILE: &str = "skin_picture.txt";
+/// Pictures past these sides are refused rather than decoded.
+const PICTURE_MAX: (u32, u32) = (8192, 2048);
+
+thread_local! {
+    static PICTURE_PATH: RefCell<Option<Option<std::path::PathBuf>>> = const { RefCell::new(None) };
+    /// While 스킨 설정 is open, the picture it shows in the window (Some(None) = none).
+    static PICTURE_TRIAL: RefCell<Option<Option<std::path::PathBuf>>> = const { RefCell::new(None) };
+    static PICTURE_LOADED: RefCell<Option<(std::path::PathBuf, Option<std::rc::Rc<Picture>>)>> = const { RefCell::new(None) };
+}
+
+/// The saved 도구 상자 배경용 그림 파일. Tests never read the user's file.
+pub(crate) fn picture_path() -> Option<std::path::PathBuf> {
+    PICTURE_PATH.with_borrow_mut(|saved| {
+        saved
+            .get_or_insert_with(|| {
+                let text = if cfg!(test) { None } else { crate::phrases::named_file(PICTURE_FILE).and_then(|path| std::fs::read_to_string(path).ok()) };
+                text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()).map(std::path::PathBuf::from)
+            })
+            .clone()
+    })
+}
+
+pub(crate) fn save_picture_path(path: Option<&std::path::Path>) -> bool {
+    PICTURE_PATH.set(Some(path.map(std::path::Path::to_path_buf)));
+    let text = path.map(|path| path.display().to_string()).unwrap_or_default();
+    crate::phrases::named_file(PICTURE_FILE).is_some_and(|file| std::fs::write(file, text).is_ok())
+}
+
+/// Shows `path` (or no picture) in the window while 스킨 설정 is open.
+pub(crate) fn try_picture(window: HWND, path: Option<std::path::PathBuf>) {
+    PICTURE_TRIAL.set(Some(path));
+    redraw_main(window);
+}
+
+/// Ends [`try_picture`]: the window draws the saved picture again.
+pub(crate) fn end_picture_trial(window: HWND) {
+    if PICTURE_TRIAL.take().is_some() {
+        redraw_main(window);
+    }
+}
+
+/// The picture the 도구 상자 draws now, decoded once per file.
+pub(crate) fn toolbox_picture() -> Option<std::rc::Rc<Picture>> {
+    let path = PICTURE_TRIAL.with_borrow(Clone::clone).unwrap_or_else(picture_path)?;
+    PICTURE_LOADED.with_borrow_mut(|loaded| {
+        if loaded.as_ref().is_none_or(|(known, _)| *known != path) {
+            *loaded = Some((path.clone(), decode_picture(&path).map(std::rc::Rc::new)));
+        }
+        loaded.as_ref().and_then(|(_, picture)| picture.clone())
+    })
+}
+
+/// Decodes any picture Windows Imaging reads (BMP, PNG, JPEG, GIF, TIFF and others).
+pub(crate) fn decode_picture(path: &std::path::Path) -> Option<Picture> {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    let entered = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let picture = decode_with_wic(path);
+    if entered {
+        unsafe { CoUninitialize() };
+    }
+    picture
+}
+
+fn decode_with_wic(path: &std::path::Path) -> Option<Picture> {
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    let factory: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let name = windows::core::HSTRING::from(path.as_os_str());
+    let decoder = unsafe { factory.CreateDecoderFromFilename(&name, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.ok()?;
+    let frame = unsafe { decoder.GetFrame(0) }.ok()?;
+    let converted = unsafe { WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame) }.ok()?;
+    let (mut width, mut height) = (0_u32, 0_u32);
+    unsafe { converted.GetSize(&mut width, &mut height) }.ok()?;
+    if width == 0 || height == 0 || width > PICTURE_MAX.0 || height > PICTURE_MAX.1 {
+        return None;
+    }
+    let mut bytes = vec![0_u8; width as usize * height as usize * 4];
+    unsafe { converted.CopyPixels(std::ptr::null(), width * 4, &mut bytes) }.ok()?;
+    Some(Picture { width, height, bytes })
+}
+
 /// A new skin made from the light skin's colours.
 pub(crate) fn fresh(skins: &[CustomSkin]) -> CustomSkin {
     CustomSkin::new(new_name(skins))
@@ -362,6 +454,44 @@ mod tests {
         let skin = fresh(&taken);
         assert_eq!(skin.name, "사용자 스킨 2");
         assert_eq!(skin.colours, LIGHT);
+    }
+
+    #[test]
+    fn skin_pictures_decode_any_windows_format_and_refuse_the_rest() {
+        let folder = std::env::temp_dir().join(format!("jueony-skin-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // A 2 x 1 24-bit BMP: one red and one blue pixel (rows are bottom-up, BGR, padded to 4 bytes).
+        let mut bmp = Vec::new();
+        bmp.extend(b"BM");
+        bmp.extend(62_u32.to_le_bytes());
+        bmp.extend([0; 4]);
+        bmp.extend(54_u32.to_le_bytes());
+        bmp.extend(40_u32.to_le_bytes());
+        bmp.extend(2_i32.to_le_bytes());
+        bmp.extend(1_i32.to_le_bytes());
+        bmp.extend(1_u16.to_le_bytes());
+        bmp.extend(24_u16.to_le_bytes());
+        bmp.extend([0; 24]);
+        bmp.extend([0, 0, 255, 255, 0, 0, 0, 0]);
+        let picture_file = folder.join("toolbox.bmp");
+        std::fs::write(&picture_file, &bmp).unwrap();
+        let picture = decode_picture(&picture_file).expect("the BMP decodes");
+        assert_eq!((picture.width, picture.height), (2, 1));
+        assert_eq!(picture.bytes, vec![0, 0, 255, 255, 255, 0, 0, 255]);
+        let not_a_picture = folder.join("note.bmp");
+        std::fs::write(&not_a_picture, b"not a picture").unwrap();
+        assert!(decode_picture(&not_a_picture).is_none());
+        assert!(decode_picture(&folder.join("missing.png")).is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_tried_picture_shows_until_the_trial_ends() {
+        assert!(toolbox_picture().is_none());
+        PICTURE_TRIAL.set(Some(Some(std::path::PathBuf::from(r"C:\no\such\picture.png"))));
+        assert!(toolbox_picture().is_none());
+        assert!(PICTURE_TRIAL.take().is_some());
+        assert_eq!(picture_path(), None);
     }
 
     #[test]

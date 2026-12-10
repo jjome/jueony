@@ -194,6 +194,14 @@ pub(crate) fn custom_part(part: usize) -> Option<D2D1_COLOR_F> {
     })
 }
 
+/// 스킨 그림 for the main window's 도구 상자, or None outside the main window's chrome.
+pub(crate) fn toolbox_picture() -> Option<std::rc::Rc<crate::custom_skin::Picture>> {
+    if !SKIN_SCOPE.get() {
+        return None;
+    }
+    crate::custom_skin::toolbox_picture()
+}
+
 fn skinned(colour: D2D1_COLOR_F) -> D2D1_COLOR_F {
     if SKIN_SCOPE.get() { skin_colour(crate::phrases::skin(), colour) } else { colour }
 }
@@ -502,6 +510,23 @@ impl Canvas<'_> {
 
     pub(crate) fn fill(&self, rect: Rect, colour: D2D1_COLOR_F) {
         unsafe { self.target.FillRectangle(&rect.d2d(), self.colour(colour)) };
+    }
+
+    /// Draws premultiplied BGRA `pixels` (`width` x `height`) stretched over `rect`.
+    pub(crate) fn picture(&self, rect: Rect, width: u32, height: u32, pixels: &[u8]) {
+        use windows::Win32::Graphics::Direct2D::Common::{D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+        use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES};
+        if pixels.len() != width as usize * height as usize * 4 {
+            return;
+        }
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U { width, height };
+        let Ok(bitmap) = (unsafe { self.target.CreateBitmap(size, Some(pixels.as_ptr().cast()), width * 4, &properties) }) else { return };
+        unsafe { self.target.DrawBitmap(&bitmap, Some(&rect.d2d()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
     }
 
     /// Fills a vertical gradient by blending a few bands; chrome gradients are subtle.

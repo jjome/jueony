@@ -496,6 +496,18 @@ pub(crate) fn paint_top(canvas: &Canvas<'_>, state: &TopState<'_>) -> Vec<Hit> {
     paint_menu_row(canvas, state, title, &mut hits);
     let ribbon_top = title + MENU_ROW;
     if !state.collapsed {
+        // 스킨 그림: the picture fills the 도구 상자's height and repeats across its width.
+        if let Some(picture) = super::toolbox_picture() {
+            let band = Rect::new(0.0, ribbon_top, canvas.width, ribbon_top + RIBBON_HEIGHT);
+            let tile = picture.width as f32 * RIBBON_HEIGHT / picture.height as f32;
+            canvas.clip(band, || {
+                let mut x = 0.0;
+                while x < canvas.width && tile >= 1.0 {
+                    canvas.picture(Rect::new(x, band.top, x + tile, band.bottom), picture.width, picture.height, &picture.bytes);
+                    x += tile;
+                }
+            });
+        }
         paint_ribbon(canvas, state, ribbon_top, &mut hits);
     }
     let format_top = if state.collapsed { ribbon_top } else { ribbon_top + RIBBON_HEIGHT };

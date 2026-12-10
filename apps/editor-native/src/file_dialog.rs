@@ -210,6 +210,16 @@ pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, File
     selected_filesystem_path(&dialog, owner)
 }
 
+/// 스킨 그림's 찾아보기: a picture for the 도구 상자 background.
+pub(crate) fn open_skin_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("도구 상자 배경용 그림 파일", &[
+        COMDLG_FILTERSPEC { pszName: w!("그림 파일 (*.bmp;*.png;*.jpg;*.jpeg;*.gif;*.tif;*.tiff)"), pszSpec: w!("*.bmp;*.png;*.jpg;*.jpeg;*.gif;*.tif;*.tiff") },
+        COMDLG_FILTERSPEC { pszName: w!("모든 파일 (*.*)"), pszSpec: w!("*.*") },
+    ])?;
+    selected_filesystem_path(&dialog, owner)
+}
+
 pub(crate) fn open_style_gallery(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_input_dialog("기관 스타일 프로필 선택", &[COMDLG_FILTERSPEC {

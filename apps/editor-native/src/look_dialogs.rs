@@ -1,5 +1,5 @@
 //! Hangul 2024's 메모 모양 and 스킨 설정 dialogs, laid out as Hangul measures them. Choices
-//! Jueony cannot keep (such as 스킨 그림) stay greyed; 사용자 정의 skins live in [`crate::custom_skin`].
+//! Jueony cannot keep (such as 메모's 선택 색) stay greyed; 사용자 정의 skins and 스킨 그림 live in [`crate::custom_skin`].
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -67,11 +67,11 @@ static SKIN_CONTROLS: [Control; 18] = [
     c(SKIN_CUSTOM + 2, Kind::Button, [224, 167, 60, 24], "고치기(&E)"),
     c(SKIN_CUSTOM + 3, Kind::Button, [288, 167, 60, 24], "지우기(&R)"),
     c(0, Kind::Section, [32, 199, 436, 16], "스킨 그림"),
-    off(0, Kind::Label, [42, 223, 140, 20], "도구 상자 배경용 그림 파일"),
-    Control { enabled: false, ..field(SKIN_FILE, [186, 224, 204, 18], "") },
-    off(SKIN_FILE + 1, Kind::Button, [401, 221, 24, 24], "..."),
-    off(SKIN_FILE + 2, Kind::Button, [431, 221, 24, 24], "×"),
-    off(0, Kind::Label, [362, 342, 104, 20], "권장 높이: 78 픽셀"),
+    c(0, Kind::Label, [42, 223, 140, 20], "도구 상자 배경용 그림 파일"),
+    field(SKIN_FILE, [186, 224, 204, 18], ""),
+    c(SKIN_FILE + 1, Kind::Button, [401, 221, 24, 24], "..."),
+    c(SKIN_FILE + 2, Kind::Button, [431, 221, 24, 24], "×"),
+    c(0, Kind::Label, [362, 342, 104, 20], "권장 높이: 78 픽셀"),
 ];
 
 const fn password_rows(first: u16, top: i32) -> [Control; 8] {
@@ -213,10 +213,28 @@ pub(crate) fn memo_width_mm(text: &str) -> Option<f64> {
 
 /// Shows 스킨 설정; returns whether a different skin, or a changed user skin, was saved.
 pub(crate) fn show_skin(owner: HWND) -> bool {
-    let before = (phrases::skin_choice(), crate::custom_skin::saved());
+    let before = (phrases::skin_choice(), crate::custom_skin::saved(), crate::custom_skin::picture_path());
     crate::custom_skin::begin_working();
     show(owner, "스킨 설정", &SKIN_LAYOUT, Which::Skin);
-    (phrases::skin_choice(), crate::custom_skin::saved()) != before
+    crate::custom_skin::end_picture_trial(owner);
+    (phrases::skin_choice(), crate::custom_skin::saved(), crate::custom_skin::picture_path()) != before
+}
+
+/// Shows the 도구 상자 배경용 그림 파일's path, or leaves the box empty without one.
+fn set_picture_text(window: HWND, path: Option<&std::path::Path>) {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(SKIN_FILE)) }) else { return };
+    let text = path.map(|path| path.display().to_string()).unwrap_or_default();
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+}
+
+/// The picture path in the 스킨 그림 box, which may also be typed.
+fn picture_text(window: HWND) -> Option<std::path::PathBuf> {
+    let control = unsafe { GetDlgItem(Some(window), i32::from(SKIN_FILE)) }.ok()?;
+    let mut buffer = [0_u16; 1024];
+    let length = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+    let text = String::from_utf16_lossy(&buffer[..length]).trim().trim_matches('"').to_owned();
+    (!text.is_empty()).then(|| std::path::PathBuf::from(text))
 }
 
 /// Lists the user skins in 스킨 설정 and greys 고치기/지우기 while there is none.
@@ -290,6 +308,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin_choice()))) };
                 fill_custom_skins(window);
+                set_picture_text(window, crate::custom_skin::picture_path().as_deref());
             }
             Which::Password => {}
             Which::DropCap => {
@@ -323,6 +342,20 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         return 1;
     }
+    // 스킨 그림: 찾아보기 picks a picture and × takes it away; the window shows the result at once.
+    if message == WM_COMMAND && matches!(word.0 as u16, 2987 | 2988) && (word.0 >> 16) as u16 == 0 {
+        let picture = if word.0 as u16 == SKIN_FILE + 1 {
+            match crate::file_dialog::open_skin_picture(window) {
+                Ok(Some(path)) => Some(path),
+                _ => return 1,
+            }
+        } else {
+            None
+        };
+        set_picture_text(window, picture.as_deref());
+        crate::custom_skin::try_picture(window, picture);
+        return 1;
+    }
     if message == WM_COMMAND && matches!(word.0 as u16, 2991..=2993) && (word.0 >> 16) as u16 == 0 {
         change_custom_skins(window, word.0 as u16 - SKIN_CUSTOM);
         return 1;
@@ -342,6 +375,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             if skins != crate::custom_skin::saved() {
                 crate::custom_skin::save(&skins);
+            }
+            let picture = picture_text(window);
+            if picture != crate::custom_skin::picture_path() {
+                crate::custom_skin::save_picture_path(picture.as_deref());
             }
             let chosen = (0..5u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
             if let Some(mode) = chosen {

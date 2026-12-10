@@ -242,6 +242,13 @@ pub(crate) fn apply_line_break_rules() {
 /// 글꼴 목록 › 탭별 목록으로 표시 ("1"): the format bar's 글꼴 list comes in tabs by kind.
 pub(crate) const FONT_LIST_TABS: u16 = 3307;
 
+/// 글꼴 목록 설정: installed fonts the 글꼴 list leaves out, one name per line.
+pub(crate) const FONT_HIDDEN: u16 = 3308;
+
+pub(crate) fn hidden_fonts() -> Vec<String> {
+    preference_text(FONT_HIDDEN).lines().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+}
+
 pub(crate) fn font_list_tabs() -> bool {
     preference_text(FONT_LIST_TABS).trim() == "1"
 }
@@ -758,6 +765,16 @@ mod tests {
         CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
         memo_look, parse_preferences, preference, upsert,
     };
+
+    #[test]
+    fn hidden_fonts_read_one_name_a_line() {
+        super::save_preference_texts(&[(super::FONT_HIDDEN, "Arial\n\n  Courier New \nBatang".to_owned())]);
+        assert_eq!(super::hidden_fonts(), ["Arial", "Courier New", "Batang"]);
+        let saved = super::format_preference_texts(&[(super::FONT_HIDDEN, "Arial\nBatang".to_owned())]);
+        assert_eq!(super::parse_preference_texts(&saved), vec![(super::FONT_HIDDEN, "Arial\nBatang".to_owned())]);
+        super::save_preference_texts(&[]);
+        assert!(super::hidden_fonts().is_empty());
+    }
 
     #[test]
     fn table_text_flow_reads_one_of_four_sides() {

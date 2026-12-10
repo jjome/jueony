@@ -1244,8 +1244,10 @@ impl WindowState {
         // Hangul fonts and the others under tabs of their own.
         let own = names.len();
         let tabs = crate::phrases::font_list_tabs();
+        // 글꼴 목록 설정 may hide some installed fonts; the document's own always show.
+        let hidden = crate::phrases::hidden_fonts();
         let installed: Vec<(String, bool)> = crate::font_check::installed_family_scripts().into_iter()
-            .filter(|(name, _)| !declared.contains(name)).collect();
+            .filter(|(name, _)| !declared.contains(name) && !hidden.contains(name)).collect();
         let mut groups = vec![("문서 글꼴", 0..own)];
         let kinds: &[Option<bool>] = if tabs { &[Some(true), Some(false)] } else { &[None] };
         for kind in kinds {

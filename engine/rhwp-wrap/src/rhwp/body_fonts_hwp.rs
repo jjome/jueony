@@ -106,6 +106,24 @@ enum FontContext {
     Latin,
 }
 
+/// Whether new faces may go on characters `range` of `text` in an opened HWP: the whole
+/// paragraph, or with one added face a whole run of its script (all of the range in it, neither
+/// neighbour continuing it), as the byte proof also requires.
+pub(super) fn fits_font_context(text: &str, range: Range<usize>, additions: &[(usize, Font)]) -> bool {
+    let count = text.chars().count();
+    if range.start == 0 && range.end == count {
+        return true;
+    }
+    let [(language, _)] = additions else { return false };
+    let Some(context) = FontContext::for_slot(*language) else { return false };
+    let mut chars = text.chars();
+    let before = range.start.checked_sub(1).and_then(|index| text.chars().nth(index));
+    let selected: Vec<char> = chars.by_ref().skip(range.start).take(range.len()).collect();
+    let after = chars.next();
+    !selected.is_empty() && selected.iter().all(|ch| context.accepts(*ch))
+        && !before.is_some_and(|ch| context.continues(ch)) && !after.is_some_and(|ch| context.continues(ch))
+}
+
 impl FontContext {
     fn for_slot(slot: usize) -> Option<Self> {
         match slot {

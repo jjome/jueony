@@ -12,7 +12,7 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
-use super::{character_shapes_match, replacement_source, structurally_editable_paragraph, EngineDocument};
+use super::{character_shapes_match, replacement_source, EngineDocument};
 use crate::{AppliedEdit, CharacterFormatQueryError, EditDocumentError, TextPosition, TextRange};
 
 impl EngineDocument {
@@ -247,13 +247,18 @@ impl EngineDocument {
         if planned.doc_info.char_shapes.len() != resources.char_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let hwp_proof = if self.opened_format == Some(crate::DocumentFormat::Hwp) && !additions.is_empty() {
-            Some(hwp::FontRunProof::prepare(
-                &self.core, target, start..end, selected, font_ids, &additions, &planned.doc_info,
-            ).ok_or(EditDocumentError::UnsupportedContent)?)
+        let opened_hwp = self.opened_format == Some(crate::DocumentFormat::Hwp) && !additions.is_empty();
+        // The byte-exact proof covers a one-run paragraph; any other opened HWP is proven by
+        // writing it as HWP and reading it back (see `hwp_round_trip_holds`).
+        let hwp_proof = if opened_hwp {
+            hwp::FontRunProof::prepare(&self.core, target, start..end, selected, font_ids, &additions, &planned.doc_info)
         } else {
             None
         };
+        let hwp_round_trip = opened_hwp && hwp_proof.is_none();
+        if hwp_round_trip && !hwp::fits_font_context(&paragraph.text, start..end, &additions) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         let expected_resources = document_resource_state_with_doc_info(document, &planned.doc_info);
         let expected_faces = (!additions.is_empty()).then(|| font_table_state(&planned.doc_info.font_faces));
         drop(planned);
@@ -296,6 +301,8 @@ impl EngineDocument {
             }
             if let Some(proof) = &hwp_proof {
                 proof.verify(core, target, actual)?;
+            } else if hwp_round_trip {
+                hwp_round_trip_holds(core, range.clone(), font_ids)?;
             } else if let Some(expected_faces) = &expected_faces {
                 let copy = core.export_hwpx_native_with_report().map_err(|_| EditDocumentError::EditFailed)?;
                 if !copy.content_loss().is_empty() {
@@ -338,6 +345,34 @@ pub(super) fn effective_shape_ids(paragraph: &Paragraph) -> impl Iterator<Item =
         }
         current
     })
+}
+
+/// An opened HWP the byte proof does not cover takes new faces only when writing it as HWP and
+/// reading that back reports nothing lost and gives every paragraph's text, fields and controls,
+/// the font table (names and kinds, in order: a written face gains stored bytes) and the range's
+/// fonts exactly as they are now.
+fn hwp_round_trip_holds(core: &::rhwp::DocumentCore, range: TextRange, font_ids: [u16; 7]) -> Result<(), EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let copy = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| unsupported)?;
+    if !copy.content_loss().is_empty() {
+        return Err(unsupported);
+    }
+    let reopened = EngineDocument::open(&copy.into_bytes()).map_err(|_| EditDocumentError::EditFailed)?;
+    let shape = |document: &Document| -> Vec<Vec<(String, usize, usize)>> {
+        document.sections.iter().map(|section| section.paragraphs.iter()
+            .map(|paragraph| (paragraph.text.clone(), paragraph.field_ranges.len(), paragraph.controls.len())).collect()).collect()
+    };
+    let faces = |document: &Document| -> Vec<Vec<(String, u8)>> {
+        document.doc_info.font_faces.iter().map(|table| table.iter().map(|face| (face.name.clone(), face.alt_type)).collect()).collect()
+    };
+    let read = reopened.core.document();
+    if shape(core.document()) != shape(read)
+        || faces(core.document()) != faces(read)
+        || reopened.body_font_range_ids(range).ok() != Some((font_ids, [false; 7]))
+    {
+        return Err(EditDocumentError::EditFailed);
+    }
+    Ok(())
 }
 
 fn raw_shape_can_rebuild(shape: &CharShape) -> bool {
@@ -725,14 +760,9 @@ mod tests {
             confirmed[1] = true;
             let before = document.encode(format).unwrap();
             let result = document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed);
-            if format == DocumentFormat::Hwp {
-                // An opened HWP keeps its stored DocInfo; the proof for that path does not cover a
-                // linked line yet, so it refuses and leaves the file as it was.
-                assert!(result.is_err(), "{format:?}");
-                assert!(document.encode(format).unwrap() == before, "{format:?}");
-                continue;
-            }
+            // An opened HWP's linked line is beyond the byte proof; writing it back proves it.
             assert!(result.is_ok(), "{format:?}: {result:?}");
+            assert!(document.encode(format).unwrap() != before, "{format:?}");
             for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let Ok(bytes) = document.encode(saved) else { continue };
                 let reopened = open_document(&bytes).unwrap();

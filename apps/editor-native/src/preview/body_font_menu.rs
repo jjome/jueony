@@ -99,6 +99,48 @@ impl Preview {
         Ok(None)
     }
 
+    /// 글꼴 list's installed font: the block takes `name`, which joins the document as a TrueType
+    /// face where it is not declared yet. `language` is the format bar's 글꼴 언어: 0 대표 sets
+    /// every slot, otherwise slot `language - 1` only. InvalidRange without a block.
+    pub(crate) fn apply_installed_font(&mut self, language: usize, name: &str) -> Result<(), DocumentError> {
+        let selection = self.body_font_selection()?;
+        let changes = |slot: usize| language == 0 || slot + 1 == language;
+        let mut names: [String; 7] = Default::default();
+        let mut confirmed_ttf = [false; 7];
+        for slot in 0..7 {
+            let declarations = self.editor.font_declarations(self.version, slot)?;
+            if changes(slot) {
+                names[slot] = name.to_owned();
+                confirmed_ttf[slot] = !declarations.iter().any(|(_, declared)| declared == name);
+            } else {
+                // A slot that keeps its font needs one font over the whole block.
+                if selection.mixed[slot] {
+                    return Err(DocumentError::Unsupported);
+                }
+                names[slot] = declarations.into_iter().find(|(id, _)| *id == selection.source_ids[slot])
+                    .ok_or(DocumentError::Unsupported)?.1;
+            }
+        }
+        let version = if confirmed_ttf.contains(&true) {
+            let names = std::array::from_fn(|slot| names[slot].as_str());
+            self.editor.add_verified_ttf_to_body_fonts(self.version, selection.range, names, confirmed_ttf)?
+        } else {
+            // Every name is declared already: only the block's references change.
+            let mut ids = selection.source_ids;
+            for (slot, id) in ids.iter_mut().enumerate() {
+                if changes(slot) {
+                    *id = self.editor.font_declarations(self.version, slot)?.into_iter()
+                        .find(|(_, declared)| *declared == names[slot]).ok_or(DocumentError::Unsupported)?.0;
+                }
+            }
+            self.editor.set_body_font_ids(self.version, selection.range, ids)?
+        };
+        if version != self.version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
+    }
+
     fn validate_font_selection(&self, captured: &BodyFontMenu) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
@@ -342,5 +384,30 @@ mod tests {
         assert_eq!(preview.editor.body_font_ids_at(preview.version, TextPosition { byte: 6, ..caret }), Ok(original));
         preview.restore_history(true);
         assert_eq!(preview.editor.body_font_ids_at(preview.version, TextPosition { byte: 6, ..caret }), Ok(expected));
+    }
+
+    #[test]
+    fn an_installed_font_joins_the_document_and_takes_the_block() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "앞글끝".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let paragraph = preview.caret.paragraph;
+        let (inside, outside) = (TextPosition { paragraph, byte: 3 }, TextPosition { paragraph, byte: 6 });
+        assert_eq!(preview.apply_installed_font(0, "Arial"), Err(DocumentError::InvalidRange), "no block");
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        let original = preview.editor.body_font_ids_at(preview.version, inside).unwrap();
+        // Latin only (slot 1, 글꼴 언어 2): the other slots keep their fonts.
+        preview.apply_installed_font(2, "Arial").unwrap();
+        let ids = preview.editor.body_font_ids_at(preview.version, inside).unwrap();
+        let latin = preview.editor.font_declarations(preview.version, 1).unwrap();
+        assert_eq!(latin.iter().find(|(id, _)| *id == ids[1]).map(|(_, name)| name.as_str()), Some("Arial"));
+        assert_eq!((ids[0], ids[2]), (original[0], original[2]));
+        assert_eq!(preview.editor.body_font_ids_at(preview.version, outside), Ok(original), "outside the block");
+        // Choosing it again reuses the one face.
+        preview.apply_installed_font(2, "Arial").unwrap();
+        let count = preview.editor.font_declarations(preview.version, 1).unwrap().iter().filter(|(_, name)| name == "Arial").count();
+        assert_eq!(count, 1);
     }
 }

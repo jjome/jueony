@@ -113,10 +113,10 @@ static CONTROLS: [Control; 232] = [
     Control { enabled: false, ..field(3133, [161, 456, 267, 18], "") },
     off(3134, Kind::Button, [439, 453, 24, 24], "..."),
     off(3135, Kind::Button, [469, 453, 70, 24], "처음 값으로"),
-    off(3136, Kind::Label, [45, 485, 57, 20], "바탕 문서"),
-    Control { enabled: false, ..field(3137, [161, 486, 267, 18], "") },
-    off(3138, Kind::Button, [439, 483, 24, 24], "..."),
-    off(3139, Kind::Button, [469, 483, 70, 24], "처음 값으로"),
+    c(3136, Kind::Label, [45, 485, 57, 20], "바탕 문서"),
+    Control { enabled: true, ..field(3137, [161, 486, 267, 18], "") },
+    c(3138, Kind::Button, [439, 483, 24, 24], "..."),
+    c(3139, Kind::Button, [469, 483, 70, 24], "처음 값으로"),
     c(3140, Kind::Section, [35, 516, 517, 16], "사용자 정의 데이터"),
     off(3141, Kind::Button, [45, 538, 165, 24], "사용자 정의 데이터 불러오기"),
     off(3142, Kind::Button, [216, 538, 165, 24], "사용자 정의 데이터 저장하기"),
@@ -446,6 +446,7 @@ fn initialize_values(window: HWND, state: &State) {
         hd::fill_combo(window, id, names, chosen);
     }
     set_text(window, crate::phrases::SIM_SAVE_FOLDER, &crate::phrases::preference_text(crate::phrases::SIM_SAVE_FOLDER));
+    set_text(window, crate::phrases::TEMPLATE_DOCUMENT, &crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT));
     // 하이퍼링크 글자 모양: 음영 색 and 열어 보지 않은 링크's colour.
     for (id, names) in [
         (crate::phrases::LINK_SHADE, crate::phrases::LINK_SHADES.map(|(name, _)| name)),
@@ -525,6 +526,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::BACKUP_FOLDER, text(window, crate::phrases::BACKUP_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::BINDING, state.binding.get().to_string()));
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
+    texts.push((crate::phrases::TEMPLATE_DOCUMENT, text(window, crate::phrases::TEMPLATE_DOCUMENT).trim().to_owned()));
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::HTML_PASTE_KIND, hd::combo_selection(window, crate::phrases::HTML_PASTE_KIND).unwrap_or(0).min(1).to_string()));
@@ -763,6 +765,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 }
             }
             (3121, 0) => set_text(window, crate::phrases::SIM_SAVE_FOLDER, ""),
+            // 바탕 문서: ... picks a document file, 처음 값으로 goes back to a blank new document.
+            (3138, 0) => {
+                if let Ok(Some(path)) = crate::file_dialog::open_document(window) {
+                    set_text(window, crate::phrases::TEMPLATE_DOCUMENT, &path.to_string_lossy());
+                }
+            }
+            (3139, 0) => set_text(window, crate::phrases::TEMPLATE_DOCUMENT, ""),
             // CBN_SELCHANGE: a listed paper fills in its size.
             (PAPER_KIND, 1) => {
                 if let Some((_, width, length)) = hd::combo_selection(window, PAPER_KIND).and_then(|index| PAPERS.get(index)).filter(|paper| paper.1 > 0.0) {

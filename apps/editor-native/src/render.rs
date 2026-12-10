@@ -1074,7 +1074,14 @@ impl Surface {
                 }
                 for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
                     let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
-                    self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    let outline = document_rect(bounds, &page);
+                    self.target.DrawRectangle(&outline, &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    // Hangul marks each chosen object with eight small handles on its outline.
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                    for handle in object_handles(outline) {
+                        self.target.FillRectangle(&handle, &self.paper);
+                        self.target.DrawRectangle(&handle, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
+                    }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
                     for (bounds, width) in [(first, 1.0), (active, 2.0)] {
@@ -1697,6 +1704,16 @@ impl TextSpan {
             Ok(Self { layout, origin })
         }
     }
+}
+
+/// The eight handle squares on an object's outline: corners, then side middles.
+fn object_handles(outline: D2D_RECT_F) -> [D2D_RECT_F; 8] {
+    const HALF: f32 = 3.0;
+    let (middle_x, middle_y) = ((outline.left + outline.right) / 2.0, (outline.top + outline.bottom) / 2.0);
+    [
+        (outline.left, outline.top), (outline.right, outline.top), (outline.left, outline.bottom), (outline.right, outline.bottom),
+        (middle_x, outline.top), (middle_x, outline.bottom), (outline.left, middle_y), (outline.right, middle_y),
+    ].map(|(x, y)| D2D_RECT_F { left: x - HALF, top: y - HALF, right: x + HALF, bottom: y + HALF })
 }
 
 fn document_rect(bounds: PageRect, page: &Page) -> D2D_RECT_F {

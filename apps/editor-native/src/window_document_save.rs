@@ -13,7 +13,16 @@ impl WindowState {
             return;
         }
         self.persist_document_view_before_transition(hwnd);
-        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
+        // 바탕 문서: a chosen template file starts the new document; without one, or when it
+        // cannot be read, the document starts blank.
+        let template = crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT);
+        let template = template.trim();
+        let from_template = !template.is_empty() && std::path::Path::new(template).is_file()
+            && self.preview.borrow_mut().new_document_from_template(PathBuf::from(template)).is_ok();
+        let result = if from_template { Ok(()) } else { self.preview.borrow_mut().new_document_with_defaults(defaults) };
+        if !from_template && !template.is_empty() && result.is_ok() {
+            self.preview.borrow_mut().show_notice("바탕 문서를 열 수 없어 빈 문서로 시작했습니다.");
+        }
         match result {
             Ok(()) => {
                 self.document_view.take();

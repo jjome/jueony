@@ -26,6 +26,9 @@ mod rectangle_set_view;
 mod rectangle_object_mix;
 #[path = "preview/object_box.rs"]
 mod object_box;
+#[cfg(test)]
+#[path = "preview/template_document_test.rs"]
+mod template_document_test;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
 #[path = "preview/group_draft.rs"]
@@ -7656,6 +7659,18 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.file = None;
         self.recovered_format = None;
         self.show_notice("새 문서를 열었습니다.");
+        Ok(())
+    }
+
+    /// 바탕 문서: a new document starts as the content of `template`, untitled, so 저장 asks for
+    /// a name and the template file itself is never written.
+    pub(crate) fn new_document_from_template(&mut self, template: PathBuf) -> Result<(), FileError> {
+        let version = self.editor.open_file(template)?;
+        self.activate_document(version).map_err(FileError::Document)?;
+        self.saved_version = Some(version);
+        self.file = None;
+        self.recovered_format = None;
+        self.show_notice("바탕 문서로 새 문서를 열었습니다.");
         Ok(())
     }
 

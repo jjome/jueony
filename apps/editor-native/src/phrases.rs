@@ -64,7 +64,8 @@ pub(crate) fn save_symbols(symbols: &[char]) -> bool {
 /// 편집 용지's registered paper kinds: name, short edge and long edge in millimetres.
 pub(crate) fn load_papers() -> Vec<(String, f64, f64)> {
     let source = named_file("papers.tsv").and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
-    source.lines().filter_map(|line| {
+    // A file saved by another editor may start with a byte-order mark.
+    source.trim_start_matches('\u{feff}').lines().filter_map(|line| {
         let mut parts = line.split('\t');
         let (name, short, long) = (parts.next()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
         (!name.is_empty() && short > 0.0 && long > 0.0).then(|| (name.to_owned(), short, long))
@@ -267,6 +268,8 @@ pub(crate) const SIM_SAVE: u16 = 3115;
 pub(crate) const SIM_SAVE_FORMAT: u16 = 3116;
 pub(crate) const SIM_SAVE_PLACE: u16 = 3117;
 pub(crate) const SIM_SAVE_FOLDER: u16 = 3119;
+/// 바탕 문서: the file a new document starts from; empty for a blank one.
+pub(crate) const TEMPLATE_DOCUMENT: u16 = 3137;
 pub(crate) const SIM_SAVE_FORMATS: [&str; 4] = ["PDF 문서(*.pdf)", "한글 문서(*.hwp)", "한글 표준 문서(*.hwpx)", "인터넷 문서(*.htm)"];
 pub(crate) const SIM_SAVE_PLACES: [&str; 2] = ["문서와 같은 폴더", "저장 경로"];
 /// 다음 형식으로 파일 저장: the format a new document is first saved in.
@@ -384,7 +387,8 @@ thread_local! {
 
 /// Reads `id=value` lines of typed 환경 설정 values; a line break in a value is kept as `\n`.
 pub(crate) fn parse_preference_texts(source: &str) -> Vec<(u16, String)> {
-    source.lines().filter_map(|line| {
+    // A file saved by another editor may start with a byte-order mark.
+    source.trim_start_matches('\u{feff}').lines().filter_map(|line| {
         let (key, value) = line.split_once('=')?;
         Some((key.trim().parse::<u16>().ok()?, value.replace("\\n", "\n").replace("\\\\", "\\")))
     }).collect()
@@ -581,7 +585,8 @@ pub(crate) fn correction<'a>(corrections: &'a [Phrase], before_space: &str) -> O
 /// Reads the list from its text form: one `short<TAB>text` per line, tabs and line breaks in
 /// the text escaped as `\t` and `\n`.
 pub(crate) fn parse(source: &str) -> Vec<Phrase> {
-    source.lines().filter_map(|line| {
+    // A file saved by another editor may start with a byte-order mark.
+    source.trim_start_matches('\u{feff}').lines().filter_map(|line| {
         let (short, text) = line.split_once('\t')?;
         let text = text.replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\");
         (!short.is_empty()).then(|| Phrase { short: short.to_owned(), text })
@@ -629,6 +634,13 @@ mod tests {
         CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
         memo_look, parse_preferences, preference, upsert,
     };
+
+    #[test]
+    fn a_text_preference_file_with_a_byte_order_mark_still_reads() {
+        let values = super::parse_preference_texts("\u{feff}3137=C:\\\\문서\\\\바탕.hwp\n3119=\n");
+        assert_eq!(values, vec![(3137, "C:\\문서\\바탕.hwp".to_owned()), (3119, String::new())]);
+        assert_eq!(super::parse_preference_texts(&super::format_preference_texts(&values)), values);
+    }
 
     #[test]
     fn quick_correct_replaces_a_whole_typed_word() {

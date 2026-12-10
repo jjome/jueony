@@ -67,6 +67,50 @@ impl EngineDocument {
     }
 
     /// Add missing, verified TTF declarations within the opened format's supported scope.
+    /// A new, never-saved document's 글꼴 choice of an installed face: the face joins each
+    /// confirmed slot that lacks it as a TrueType declaration, and the block takes `names`.
+    fn add_fonts_to_new_document(
+        &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if self.core.document().doc_info.font_faces.len() != 7 || names.iter().any(|name| {
+                name.trim().is_empty() || name.len() > 512 || name.chars().any(char::is_control)
+            })
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if range.bytes.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = range.paragraph;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
+        let start = before.chars().count();
+        let end = start + selected.chars().count();
+        self.atomic_edit(|core| {
+            let mut ids = [0u16; 7];
+            for (language, (name, confirmed)) in names.into_iter().zip(confirmed_ttf).enumerate() {
+                let table = &mut core.document_mut().doc_info.font_faces[language];
+                let index = match table.iter().position(|face| face.name == name) {
+                    Some(index) => index,
+                    None if confirmed => {
+                        table.push(Font {
+                            name: name.to_owned(), alt_type: 1,
+                            hwpx_type_origin: Some(FontTypeOrigin::TrueType), ..Font::default()
+                        });
+                        table.len() - 1
+                    }
+                    None => return Err(EditDocumentError::UnsupportedContent),
+                };
+                ids[language] = u16::try_from(index).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            }
+            let properties = serde_json::json!({ "fontIds": ids }).to_string();
+            core.apply_char_format_native(target.section, target.paragraph, start, end, &properties)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+
     pub(crate) fn add_verified_ttf_to_body_fonts(
         &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -76,6 +120,8 @@ impl EngineDocument {
                 && doc_info.raw_provenance.is_some() => true,
             Some(crate::DocumentFormat::Hwpx) if doc_info.raw_stream.is_none()
                 && doc_info.raw_provenance.is_none() => false,
+            // A new document has no stored original to prove against.
+            None => return self.add_fonts_to_new_document(range, names, confirmed_ttf),
             _ => return Err(EditDocumentError::UnsupportedContent),
         };
         if doc_info.font_faces.len() != 7 || names.iter().any(|name| {
@@ -629,6 +675,33 @@ mod tests {
             copy.inner.core.document().doc_info.font_faces[0].last().unwrap().hwpx_type_origin,
             Some(FontTypeOrigin::Representative),
         );
+    }
+
+    #[test]
+    fn a_new_document_takes_an_installed_font_that_both_formats_keep() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞Latin끝" }).unwrap();
+        let at = |byte| TextPosition { paragraph, byte };
+        let original = document.body_font_ids_at(at(0)).unwrap();
+        let mut names: [String; 7] = std::array::from_fn(|slot| {
+            document.font_declarations(slot).unwrap().into_iter().find(|(id, _)| *id == original[slot]).unwrap().1
+        });
+        names[1] = "Jueony Installed Face".to_owned();
+        let mut confirmed = [false; 7];
+        confirmed[1] = true;
+        let block = TextRange { paragraph, bytes: 3..8 };
+        let applied = document.add_verified_ttf_to_body_fonts(block, std::array::from_fn(|slot| names[slot].as_str()), confirmed).unwrap();
+        assert!(applied.changed);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let ids = reopened.body_font_ids_at(at(3)).unwrap();
+            let latin = reopened.font_declarations(1).unwrap();
+            assert_eq!(latin.iter().find(|(id, _)| *id == ids[1]).unwrap().1, "Jueony Installed Face", "{format:?}");
+            assert!(reopened.is_plain_ttf_font(1, ids[1]).unwrap(), "{format:?}");
+            assert_eq!((ids[0], ids[2]), (original[0], original[2]), "{format:?}");
+            assert_eq!(reopened.body_font_ids_at(at(0)).unwrap(), original, "{format:?}");
+        }
     }
 }
 

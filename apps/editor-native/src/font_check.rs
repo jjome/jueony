@@ -27,11 +27,56 @@ pub(crate) fn missing_fonts(names: impl IntoIterator<Item = String>) -> Vec<Stri
     missing
 }
 
+/// Every installed font family, by its Korean name where it has one, sorted, without the
+/// vertical-writing "@" faces: what 글꼴 lists after the document's own fonts.
+pub(crate) fn installed_families() -> Vec<String> {
+    let Ok(factory) = (unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }) else { return Vec::new() };
+    let mut collection = None;
+    if unsafe { factory.GetSystemFontCollection(&mut collection, false) }.is_err() {
+        return Vec::new();
+    }
+    let Some(collection) = collection else { return Vec::new() };
+    let mut families: Vec<String> = Vec::new();
+    for index in 0..unsafe { collection.GetFontFamilyCount() } {
+        let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else { continue };
+        let Ok(names) = (unsafe { family.GetFamilyNames() }) else { continue };
+        let mut at = 0u32;
+        let mut exists = BOOL(0);
+        let mut chosen = None;
+        for locale in ["ko-kr", "en-us"] {
+            if unsafe { names.FindLocaleName(&HSTRING::from(locale), &mut at, &mut exists) }.is_ok() && exists.as_bool() {
+                chosen = Some(at);
+                break;
+            }
+        }
+        let at = chosen.unwrap_or(0);
+        let Ok(length) = (unsafe { names.GetStringLength(at) }) else { continue };
+        let mut buffer = vec![0u16; length as usize + 1];
+        if unsafe { names.GetString(at, &mut buffer) }.is_err() {
+            continue;
+        }
+        let name = String::from_utf16_lossy(&buffer[..length as usize]);
+        if !name.trim().is_empty() && !name.starts_with('@') && !families.contains(&name) {
+            families.push(name);
+        }
+    }
+    families.sort();
+    families
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn installed_fonts_pass_and_made_up_ones_are_named_once() {
         let names = ["Arial", "없는 글꼴 이름 7731", "Arial", "없는 글꼴 이름 7731", ""].map(str::to_owned);
         assert_eq!(super::missing_fonts(names), vec!["없는 글꼴 이름 7731".to_owned()]);
+    }
+
+    #[test]
+    fn installed_families_are_sorted_names_without_vertical_faces() {
+        let families = super::installed_families();
+        assert!(families.iter().any(|name| name == "Arial"), "{families:?}");
+        assert!(families.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(!families.iter().any(|name| name.starts_with('@')));
     }
 }

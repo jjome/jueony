@@ -1152,10 +1152,14 @@ impl WindowState {
     }
 
     /// 서식 도구 상자에서 글꼴 미리 보기: the font list with each name drawn in its own font.
-    fn chrome_font_choice(&self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>) -> Option<usize> {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, TPM_NONOTIFY, TPM_RETURNCMD};
+    fn chrome_font_choice(&self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>, declared: usize) -> Option<usize> {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, MF_SEPARATOR, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         for index in 0..names.len() {
+            // A line parts the document's own fonts from the installed ones after them.
+            if index == declared && index > 0 {
+                let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+            }
             let flags = if checked == Some(index) { MF_OWNERDRAW | MF_CHECKED } else { MF_OWNERDRAW };
             // An owner-drawn item's "text" is its item data: the index into FONT_PREVIEW.
             let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(index as *const u16)) };
@@ -1200,15 +1204,36 @@ impl WindowState {
         let declared: Vec<String> = fonts.iter().map(|(_, name)| name.clone()).collect();
         // 오피스 글꼴 우선 표시 may put some names first.
         let order = crate::phrases::font_list_order(&declared);
-        let names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
+        let mut names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
         let current = order.iter().position(|&index| fonts[index].0 == target.shape.fonts[slot]);
+        // Hangul lists every installed font after the document's own ones.
+        let own = names.len();
+        let installed: Vec<String> = crate::font_check::installed_families().into_iter().filter(|name| !declared.contains(name)).collect();
+        let installed_order = crate::phrases::font_list_order(&installed);
+        names.extend(installed_order.iter().map(|&index| installed[index].clone()));
         let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
-            self.chrome_font_choice(source, anchor, &names, current)
+            self.chrome_font_choice(source, anchor, &names, current, own)
         } else {
             self.chrome_choice(source, anchor, &names, current)
         };
         let Some(index) = chosen else { return };
         let name = names[index].clone();
+        if index >= own {
+            // A font the document does not declare yet joins it as a TrueType face.
+            let result = self.preview.try_borrow_mut().map_err(|_| DocumentError::Unsupported)
+                .and_then(|mut preview| preview.apply_installed_font(language, &name));
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(owner);
+                    self.refresh_chrome();
+                }
+                Err(DocumentError::InvalidRange) => self.set_notice(owner, "문서에 없는 글꼴은 글자를 블록으로 선택한 뒤 고르세요."),
+                Err(_) => self.set_notice(owner, "이 문서에는 설치된 글꼴을 더할 수 없습니다."),
+            }
+            invalidate(owner);
+            return;
+        }
         self.chrome_change_shape(owner, |shape, target| {
             for (each, fonts) in target.fonts.iter().enumerate().take(7) {
                 if language != 0 && each != slot {
@@ -1784,7 +1809,8 @@ fn measure_font_item(source: HWND, lparam: LPARAM) -> bool {
         ReleaseDC(Some(source), dc);
     }
     item.itemWidth = (size.cx + (40.0 * scale) as i32).max((120.0 * scale) as i32) as u32;
-    item.itemHeight = (size.cy.max(height) + (8.0 * scale) as i32) as u32;
+    // One height for every entry: a face with tall line spacing (Cambria Math) stays one line.
+    item.itemHeight = (height * 3 / 2) as u32;
     true
 }
 
@@ -1812,7 +1838,7 @@ fn draw_font_item(lparam: LPARAM) -> bool {
             let mut area = RECT { left: item.rcItem.left + 6, right: item.rcItem.left + 28, ..item.rcItem };
             DrawTextW(item.hDC, &mut mark, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         }
-        let font = preview_font(&name, (height - 8).max(8));
+        let font = preview_font(&name, (height * 2 / 3).max(8));
         let old = SelectObject(item.hDC, HGDIOBJ(font.0));
         let mut wide: Vec<u16> = name.encode_utf16().collect();
         let mut area = RECT { left: item.rcItem.left + 30, ..item.rcItem };

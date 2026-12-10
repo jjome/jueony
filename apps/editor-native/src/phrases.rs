@@ -244,7 +244,7 @@ pub(crate) const FONT_LIST_TABS: u16 = 3307;
 
 /// 기타 › 단위 표시: the unit dialogs show lengths and widths in, as Hangul 2024's help puts it;
 /// an index into `UNITS`, unset until chosen (each dialog then keeps its own unit). Dialogs that
-/// do not take a unit (편집 용지, 인쇄 and the like) keep theirs, as in Hangul.
+/// do not take a unit in Hangul's list (편집 용지, 인쇄, 글자 모양, 문단 모양 and the like) keep theirs.
 pub(crate) const UNIT_SHOWN: u16 = 3713;
 /// Name, field suffix and HWPUNITs (1/7200 inch) per unit.
 pub(crate) const UNITS: [(&str, &str, f64); 6] = [

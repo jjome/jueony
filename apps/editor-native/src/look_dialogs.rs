@@ -177,7 +177,34 @@ fn show(owner: HWND, title: &str, layout: &'static Layout, which: Which) {
 
 /// Shows 메모 모양 with the way memos are drawn now.
 pub(crate) fn show_memo_shape(owner: HWND) {
+    // 단위 표시: 메모 너비 takes the chosen unit.
+    let _units = hd::LengthUnits::enter();
     show(owner, "메모 모양", &MEMO_LAYOUT, Which::Memo);
+}
+
+/// 메모 너비 (tenths of a millimetre) as the field shows it: mm to 0.1, or 단위 표시's unit.
+pub(crate) fn memo_width_text(tenths: u16) -> String {
+    let mm = f64::from(tenths) / 10.0;
+    if crate::phrases::shown_unit().is_some() {
+        return crate::phrases::format_length(mm * 7200.0 / 25.4, "mm");
+    }
+    format!("{mm:.1}")
+}
+
+#[test]
+fn widths_in_tenths_follow_the_chosen_unit() {
+    crate::phrases::save_preference_texts(&[]);
+    assert_eq!(memo_width_text(450), "45.0");
+    assert_eq!(memo_width_mm("45").map(|mm| (mm * 10.0).round()), Some(450.0));
+    crate::phrases::save_preference_texts(&[(crate::phrases::UNIT_SHOWN, "2".to_owned())]);
+    assert_eq!(memo_width_text(450), "4.5");
+    assert_eq!(memo_width_mm("4.5").map(|mm| (mm * 10.0).round()), Some(450.0));
+    crate::phrases::save_preference_texts(&[]);
+}
+
+/// A typed 메모 너비 in the field's unit, as millimetres.
+pub(crate) fn memo_width_mm(text: &str) -> Option<f64> {
+    crate::phrases::parse_length(text, "mm").map(|hwp| hwp * 25.4 / 7200.0)
 }
 
 /// Shows 스킨 설정; returns whether a different skin was chosen and saved.
@@ -197,7 +224,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             Which::Memo => {
                 let look = phrases::memo_look();
                 if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
-                    let wide: Vec<u16> = format!("{:.1}", f64::from(look.width) / 10.0).encode_utf16().chain([0]).collect();
+                    let wide: Vec<u16> = memo_width_text(look.width).encode_utf16().chain([0]).collect();
                     let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
                 }
                 hd::fill_combo(window, MEMO_COMBO, &phrases::MEMO_EDGES.map(|(name, _)| name), usize::from(look.edge));
@@ -270,7 +297,7 @@ fn read_memo_look(window: HWND) -> phrases::MemoLook {
     if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
-        if let Ok(mm) = String::from_utf16_lossy(&buffer[..length]).trim().parse::<f64>() {
+        if let Some(mm) = memo_width_mm(&String::from_utf16_lossy(&buffer[..length])) {
             if mm.is_finite() {
                 look.width = ((mm * 10.0).round() as i64).clamp(100, 1000) as u16;
             }

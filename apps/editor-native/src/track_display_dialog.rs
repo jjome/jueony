@@ -159,6 +159,8 @@ struct State {
 /// Shows 변경 내용 표시 설정 on `start`; returns the choices when 설정 is chosen.
 pub(crate) fn choose_display(owner: HWND, start: Display) -> Option<Display> {
     let state = State { start, result: Cell::new(None) };
+    // 단위 표시: the balloon width takes the chosen unit.
+    let _units = hd::LengthUnits::enter();
     let template = hd::template("변경 내용 표시 설정", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -184,7 +186,7 @@ fn read(window: HWND, start: Display) -> Display {
     if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(WIDTH)) } {
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
-        if let Ok(mm) = String::from_utf16_lossy(&buffer[..length]).trim().parse::<f64>() {
+        if let Some(mm) = crate::look_dialogs::memo_width_mm(&String::from_utf16_lossy(&buffer[..length])) {
             if mm.is_finite() {
                 display.width = ((mm * 10.0).round() as i64).clamp(100, 2000) as u16;
             }
@@ -208,7 +210,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { CheckDlgButton(window, i32::from(id), DLG_BUTTON_CHECK_STATE(u32::from(on))) };
             }
             if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(WIDTH)) } {
-                let wide: Vec<u16> = format!("{:.1}", f64::from(start.width) / 10.0).encode_utf16().chain([0]).collect();
+                let wide: Vec<u16> = crate::look_dialogs::memo_width_text(start.width).encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
             }
         }

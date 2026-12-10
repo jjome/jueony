@@ -62,6 +62,7 @@ mod inplace_editor;
 mod paragraph_shape_dialog;
 #[cfg(windows)]
 mod dictionary_dialog;
+mod font_search_dialog;
 mod bookmark_dialog;
 mod bullet_dialog;
 mod ccl_dialog;

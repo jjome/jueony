@@ -631,6 +631,8 @@ pub struct TablePlacement {
     /// 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로), 가로 (0 왼쪽, 1 가운데, 2 오른쪽 of the
     /// column) and 세로 (0 위 of the paragraph, 1 가운데 or 2 아래 of the page); `None` keeps the engine's own.
     pub position: Option<[u8; 3]>,
+    /// 본문 위치 beside an 어울림 table: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽; `None` keeps the engine's own.
+    pub text_flow: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

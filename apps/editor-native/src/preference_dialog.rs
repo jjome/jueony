@@ -173,7 +173,7 @@ static CONTROLS: [Control; 232] = [
     c(3313, Kind::Button, [45, 333, 118, 24], "대표 글꼴 등록하기"),
     c(3314, Kind::Section, [35, 366, 517, 16], "글꼴 호환성"),
     off(3315, Kind::Check, [45, 387, 158, 20], "글 전용 HFT 글꼴 사용"),
-    off(3316, Kind::Button, [45, 412, 59, 24], "글꼴 검색"),
+    c(3316, Kind::Button, [45, 412, 59, 24], "글꼴 검색"),
     c(3317, Kind::Section, [35, 445, 517, 16], "주의 글꼴"),
     c(3318, Kind::Check, [45, 466, 107, 20], "주의 글꼴 알림"),
     c(3400, Kind::Section, [35, 57, 517, 16], "용지 종류"),
@@ -241,8 +241,8 @@ static CONTROLS: [Control; 232] = [
     c(3605, Kind::OwnerButton, [91, 158, 40, 26], "자리 차지"),
     c(3606, Kind::OwnerButton, [137, 158, 40, 26], "글 앞으로"),
     c(3607, Kind::OwnerButton, [183, 158, 40, 26], "글 뒤로"),
-    off(3608, Kind::Label, [229, 160, 57, 20], "본문 위치"),
-    off(3609, Kind::Combo, [282, 158, 91, 23], ""),
+    c(3608, Kind::Label, [229, 160, 57, 20], "본문 위치"),
+    c(3609, Kind::Combo, [282, 158, 91, 23], ""),
     c(3610, Kind::Label, [45, 206, 32, 20], "가로"),
     c(3611, Kind::Combo, [73, 204, 91, 23], ""),
     c(3612, Kind::Label, [170, 206, 32, 20], "세로"),
@@ -482,6 +482,9 @@ fn initialize_values(window: HWND, state: &State) {
     let [_, across, down] = crate::phrases::table_position().unwrap_or(TABLE_POSITION_START);
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
+    // 본문 위치 beside an 어울림 table.
+    let flow = crate::phrases::table_text_flow().map_or(0, usize::from);
+    hd::fill_combo(window, crate::phrases::TABLE_TEXT_FLOW, &crate::phrases::TABLE_TEXT_FLOWS, flow);
     let paper = state.offer.paper;
     let names: Vec<&str> = PAPERS.iter().map(|(name, _, _)| *name).collect();
     hd::fill_combo(window, PAPER_KIND, &names, paper_kind(paper.paper_width, paper.paper_height));
@@ -578,6 +581,11 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     // 표 위치 is kept once it was chosen; left alone, new tables stay as the engine makes them.
     let combo = |id| hd::combo_selection(window, id).and_then(|index| u8::try_from(index).ok()).unwrap_or(0);
     let position = [state.table_wrap.get(), combo(TABLE_ACROSS), combo(TABLE_DOWN)];
+    // 본문 위치 is kept once moved off 양쪽, like 표 위치.
+    let flow = combo(crate::phrases::TABLE_TEXT_FLOW);
+    if flow != 0 || crate::phrases::table_text_flow().is_some() {
+        texts.push((crate::phrases::TABLE_TEXT_FLOW, flow.to_string()));
+    }
     let kept = crate::phrases::table_position();
     if kept.is_some() || position != TABLE_POSITION_START {
         texts.push((crate::phrases::TABLE_POSITION, position.map(|value| value.to_string()).join(",")));
@@ -792,6 +800,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (id @ (3226 | 3227), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3226, 3227, i32::from(id)) };
             }
+            // 글꼴 검색: finds installed fonts by name.
+            (3316, 0) => crate::font_search_dialog::show(window),
             // 글꼴 목록's 처음 값으로: back to one list.
             (3309, 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, 3306) };

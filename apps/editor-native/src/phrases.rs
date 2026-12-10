@@ -567,6 +567,15 @@ pub(crate) fn open_target(id: u16) -> u8 {
 /// 2 오른쪽; 0 위 / 1 가운데 / 2 아래).
 pub(crate) const TABLE_POSITION: u16 = 3603;
 
+/// 표 위치 › 본문 위치: which side text runs on beside an 어울림 table (0 양쪽, 1 왼쪽, 2 오른쪽,
+/// 3 큰 쪽); none until chosen.
+pub(crate) const TABLE_TEXT_FLOW: u16 = 3609;
+pub(crate) const TABLE_TEXT_FLOWS: [&str; 4] = ["양쪽", "왼쪽", "오른쪽", "큰 쪽"];
+
+pub(crate) fn table_text_flow() -> Option<u8> {
+    preference_text(TABLE_TEXT_FLOW).trim().parse::<u8>().ok().filter(|flow| usize::from(*flow) < TABLE_TEXT_FLOWS.len())
+}
+
 /// The 표 위치 chosen in 환경 설정; none until one is set, leaving new tables as the engine makes them.
 pub(crate) fn table_position() -> Option<[u8; 3]> {
     parse_table_position(&preference_text(TABLE_POSITION))
@@ -749,6 +758,15 @@ mod tests {
         CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
         memo_look, parse_preferences, preference, upsert,
     };
+
+    #[test]
+    fn table_text_flow_reads_one_of_four_sides() {
+        for (text, wanted) in [("", None), ("2", Some(2)), ("3", Some(3)), ("4", None), ("왼쪽", None)] {
+            super::save_preference_texts(&[(super::TABLE_TEXT_FLOW, text.to_owned())]);
+            assert_eq!(super::table_text_flow(), wanted, "{text}");
+        }
+        super::save_preference_texts(&[]);
+    }
 
     #[test]
     fn user_data_copies_only_jueony_data_files() {

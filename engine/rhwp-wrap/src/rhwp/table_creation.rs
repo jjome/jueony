@@ -5,7 +5,7 @@ use ::rhwp::model::{
     page::PageAreas,
     paragraph::{ColumnBreakType, Paragraph},
     raw_provenance::{record_digest, section_model_digest},
-    shape::{CommonObjAttr, HorzAlign, HorzRelTo, TextWrap, VertAlign, VertRelTo},
+    shape::{CommonObjAttr, HorzAlign, HorzRelTo, TextFlow, TextWrap, VertAlign, VertRelTo},
     style::{BorderFill, BorderLineType},
 };
 use ::rhwp::renderer::render_tree::RenderNodeType;
@@ -132,6 +132,22 @@ impl EngineDocument {
             } else if let Some(position) = layout.position {
                 core.set_table_properties_native(section, paragraph, control, &placement_json(position).ok_or(EditFailed)?)
                     .map_err(|_| EditFailed)?;
+                // 본문 위치: the engine's table properties do not take it, so it goes on the model,
+                // in the object attributes' bits 24-25 that the HWP writer keeps.
+                if let Some(flow) = layout.text_flow {
+                    let side = [TextFlow::BothSides, TextFlow::LeftOnly, TextFlow::RightOnly, TextFlow::LargestOnly]
+                        .get(usize::from(flow)).copied().ok_or(EditFailed)?;
+                    let Some(Control::Table(made)) = core.document_mut().sections.get_mut(section)
+                        .and_then(|found| found.paragraphs.get_mut(paragraph)).and_then(|found| found.controls.get_mut(control))
+                    else { return Err(EditFailed) };
+                    made.common.text_flow = side;
+                    made.attr = (made.attr & !(0x03 << 24)) | (u32::from(flow) << 24);
+                    // The HWP writer reuses the control's stored bytes, whose first four are these flags.
+                    if let Some(flags) = made.raw_ctrl_data.get_mut(0..4) {
+                        let value = u32::from_le_bytes([flags[0], flags[1], flags[2], flags[3]]);
+                        flags.copy_from_slice(&((value & !(0x03 << 24)) | (u32::from(flow) << 24)).to_le_bytes());
+                    }
+                }
             }
             let row_height = layout.height.map(|height| height.0 / u32::from(rows));
             if let Some(row_height) = row_height {
@@ -401,10 +417,10 @@ mod tests {
     fn creation_layout_sets_row_heights_and_inline_placement_and_survives_saving() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let at = TextPosition { paragraph: FIRST, byte: 0 };
-        let tiny = crate::TableCreationLayout { height: Some(PageLength(300)), treat_as_char: false, position: None };
+        let tiny = crate::TableCreationLayout { height: Some(PageLength(300)), treat_as_char: false, position: None, text_flow: None };
         assert_eq!(document.insert_table_with_layout(at, 3, 2, CUSTOM, tiny),
             Err(TableCreationError::Edit(EditDocumentError::InvalidTableSize)));
-        let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true, position: None };
+        let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true, position: None, text_flow: None };
         let receipt = document.insert_table_with_layout(at, 3, 2, CUSTOM, layout).unwrap();
         let check = |document: &Document, label: &str| {
             let tables = document.tables_in_paragraph(FIRST).unwrap();
@@ -425,7 +441,7 @@ mod tests {
         for position in [[0, 2, 0], [1, 0, 0], [2, 1, 2], [3, 2, 1]] {
             let mut document = new_document(NewDocument::default()).unwrap();
             let at = TextPosition { paragraph: FIRST, byte: 0 };
-            let layout = crate::TableCreationLayout { height: None, treat_as_char: false, position: Some(position) };
+            let layout = crate::TableCreationLayout { height: None, treat_as_char: false, position: Some(position), text_flow: None };
             document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).unwrap_or_else(|error| panic!("{position:?}: {error:?}"));
             let check = |document: &Document, label: &str| {
                 let tables = document.tables_in_paragraph(FIRST).unwrap();
@@ -441,9 +457,34 @@ mod tests {
         // 글자처럼 취급 wins over a position.
         let mut document = new_document(NewDocument::default()).unwrap();
         let at = TextPosition { paragraph: FIRST, byte: 0 };
-        let layout = crate::TableCreationLayout { height: None, treat_as_char: true, position: Some([2, 1, 2]) };
+        let layout = crate::TableCreationLayout { height: None, treat_as_char: true, position: Some([2, 1, 2]), text_flow: None };
         let receipt = document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).unwrap();
         assert!(body_table(&document.inner.core, receipt.table).unwrap().common.treat_as_char);
+    }
+
+    #[test]
+    fn creation_text_flow_puts_text_on_one_side_and_survives_saving() {
+        let sides = [TextFlow::BothSides, TextFlow::LeftOnly, TextFlow::RightOnly, TextFlow::LargestOnly];
+        for (flow, side) in sides.into_iter().enumerate() {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let layout = crate::TableCreationLayout { height: None, treat_as_char: false, position: Some([0, 0, 0]), text_flow: Some(flow as u8) };
+            document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).unwrap();
+            let check = |document: &Document, label: &str| {
+                let tables = document.tables_in_paragraph(FIRST).unwrap();
+                let table = body_table(&document.inner.core, tables[0]).unwrap();
+                assert_eq!(table.common.text_flow, side, "{label}");
+                assert!(placed_as(&table.common, [0, 0, 0]), "{label}");
+            };
+            check(&document, "edited");
+            for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+                check(&open_document(&bytes).unwrap(), &format!("{format:?} {side:?}"));
+            }
+        }
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let layout = crate::TableCreationLayout { height: None, treat_as_char: false, position: Some([0, 0, 0]), text_flow: Some(4) };
+        assert!(document.insert_table_with_layout(at, 2, 2, CUSTOM, layout).is_err());
     }
 
     #[test]

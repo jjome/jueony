@@ -2991,7 +2991,7 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
         use rhwp_wrap::TableCreationError;
 
-        let layout = rhwp_wrap::TableCreationLayout { height: height.map(|height| rhwp_wrap::PageLength(height.0)), treat_as_char: placement.treat_as_char, position: placement.position };
+        let layout = rhwp_wrap::TableCreationLayout { height: height.map(|height| rhwp_wrap::PageLength(height.0)), treat_as_char: placement.treat_as_char, position: placement.position, text_flow: placement.text_flow };
         let created = document.insert_table_with_layout(engine_position(at), rows, columns, rhwp_wrap::PageLength(width.0), layout)
             .map_err(|error| match error {
                 TableCreationError::InvalidWidth => DocumentError::InvalidTableWidth,

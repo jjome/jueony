@@ -840,6 +840,9 @@ pub struct TableCreationLayout {
     /// 3 글 뒤로), 가로 (0 왼쪽, 1 가운데, 2 오른쪽 of the column) and 세로 (0 위 of the paragraph,
     /// 1 가운데 or 2 아래 of the page). `None` keeps the engine's own placement.
     pub position: Option<[u8; 3]>,
+    /// 본문 위치 for 어울림: which side text runs on (0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽). `None` keeps
+    /// the engine's own.
+    pub text_flow: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

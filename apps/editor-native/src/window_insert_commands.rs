@@ -65,6 +65,9 @@ impl WindowState {
                 treat_as_char: options.treat_as_char,
                 // 환경 설정 › 개체 › 표 위치 places a table that does not sit in the line as a character.
                 position: (!options.treat_as_char).then(crate::phrases::table_position).flatten(),
+                // 본문 위치 only means something beside an 어울림 table.
+                text_flow: (!options.treat_as_char && crate::phrases::table_position().is_some_and(|[wrap, _, _]| wrap == 0))
+                    .then(crate::phrases::table_text_flow).flatten(),
             },
         );
         let look = crate::insert_table_dialog::take_table_look();

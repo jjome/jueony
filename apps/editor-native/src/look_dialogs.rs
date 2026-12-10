@@ -60,7 +60,7 @@ static SKIN_CONTROLS: [Control; 14] = [
     c(SKIN_MODE, Kind::Radio, [42, 45, 80, 20], "밝게(&B)"),
     c(SKIN_MODE + 1, Kind::Radio, [42, 69, 100, 20], "연한 회색"),
     c(SKIN_MODE + 2, Kind::Radio, [42, 93, 80, 20], "어둡게"),
-    off(SKIN_MODE + 3, Kind::Radio, [42, 117, 110, 20], "시스템 설정"),
+    c(SKIN_MODE + 3, Kind::Radio, [42, 117, 110, 20], "시스템 설정"),
     off(SKIN_MODE + 4, Kind::Radio, [42, 141, 110, 20], "사용자 정의"),
     c(0, Kind::Section, [32, 199, 436, 16], "스킨 그림"),
     off(0, Kind::Label, [42, 223, 140, 20], "도구 상자 배경용 그림 파일"),
@@ -209,9 +209,9 @@ pub(crate) fn memo_width_mm(text: &str) -> Option<f64> {
 
 /// Shows 스킨 설정; returns whether a different skin was chosen and saved.
 pub(crate) fn show_skin(owner: HWND) -> bool {
-    let before = phrases::skin();
+    let before = phrases::skin_choice();
     show(owner, "스킨 설정", &SKIN_LAYOUT, Which::Skin);
-    phrases::skin() != before
+    phrases::skin_choice() != before
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -235,7 +235,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체"], 0);
             }
             Which::Skin => {
-                let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin()))) };
+                let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin_choice()))) };
             }
             Which::Password => {}
             Which::DropCap => {
@@ -278,7 +278,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             DROP_SET.set(true);
         }
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Skin))) {
-            let chosen = (0..3u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
+            let chosen = (0..4u8).find(|&mode| unsafe { IsDlgButtonChecked(window, i32::from(SKIN_MODE + u16::from(mode))) } == BST_CHECKED.0);
             if let Some(mode) = chosen {
                 phrases::save_skin(mode);
             }

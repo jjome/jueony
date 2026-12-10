@@ -669,19 +669,52 @@ thread_local! {
     static SKIN: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
 }
 
-/// 스킨 설정: 0 밝게, 1 연한 회색, 2 어둡게. Tests never read the user's file.
-pub(crate) fn skin() -> u8 {
+/// 스킨 설정 as chosen: 0 밝게, 1 연한 회색, 2 어둡게, 3 시스템 설정. Tests never read the user's file.
+pub(crate) fn skin_choice() -> u8 {
     SKIN.get().unwrap_or_else(|| {
         let saved = if cfg!(test) { None } else { named_file("skin.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
-        let skin = saved.and_then(|text| text.trim().parse::<u8>().ok()).filter(|skin| *skin <= 2).unwrap_or(0);
+        let skin = saved.and_then(|text| text.trim().parse::<u8>().ok()).filter(|skin| *skin <= 3).unwrap_or(0);
         SKIN.set(Some(skin));
         skin
     })
 }
 
+/// The skin to draw: 시스템 설정 follows Windows' app mode (어둡게 when apps are dark, else 밝게).
+pub(crate) fn skin() -> u8 {
+    resolve_skin(skin_choice(), windows_apps_dark)
+}
+
+fn resolve_skin(choice: u8, apps_dark: impl FnOnce() -> bool) -> u8 {
+    match choice {
+        3 if apps_dark() => 2,
+        3 => 0,
+        other => other.min(2),
+    }
+}
+
+/// Windows › 개인 설정 › 색: whether apps are set to the dark mode.
+fn windows_apps_dark() -> bool {
+    windows::core::link!("advapi32.dll" "system" fn RegGetValueW(
+        key: isize, subkey: windows::core::PCWSTR, value: windows::core::PCWSTR, flags: u32,
+        kind: *mut u32, data: *mut core::ffi::c_void, size: *mut u32
+    ) -> i32);
+    const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    let mut light: u32 = 1;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER, windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            windows::core::w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, std::ptr::null_mut(),
+            (&mut light as *mut u32).cast(), &mut size,
+        )
+    };
+    read == 0 && light == 0
+}
+
 pub(crate) fn save_skin(skin: u8) -> bool {
-    SKIN.set(Some(skin.min(2)));
-    named_file("skin.txt").is_some_and(|path| std::fs::write(path, skin.min(2).to_string()).is_ok())
+    SKIN.set(Some(skin.min(3)));
+    named_file("skin.txt").is_some_and(|path| std::fs::write(path, skin.min(3).to_string()).is_ok())
 }
 
 /// 메모 모양: how memo boxes are drawn in the page margin.
@@ -842,6 +875,18 @@ mod tests {
         super::save_preference_texts(&[(super::UNIT_SHOWN, "9".to_owned())]);
         assert_eq!(super::length_unit("mm").0, "mm", "an index past the list is unset");
         super::save_preference_texts(&[]);
+    }
+
+    #[test]
+    fn the_system_skin_follows_windows_and_the_others_stay_as_chosen() {
+        assert_eq!(super::resolve_skin(3, || true), 2);
+        assert_eq!(super::resolve_skin(3, || false), 0);
+        for choice in 0..=2 {
+            assert_eq!(super::resolve_skin(choice, || true), choice);
+        }
+        assert_eq!(super::resolve_skin(9, || true), 2);
+        // Reading Windows' setting does not fail, whichever mode this computer uses.
+        let _ = super::windows_apps_dark();
     }
 
     #[test]

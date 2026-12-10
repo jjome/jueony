@@ -2150,12 +2150,11 @@ fn character_shape_ids_match(
     let unsupported = EditDocumentError::UnsupportedContent;
     let offsets = &paragraph.char_offsets;
     let start = *offsets.get(range.start).ok_or(unsupported)?;
-    let end = if range.end == offsets.len() {
-        let last = paragraph.text.chars().last().ok_or(unsupported)?;
-        offsets[range.end - 1].checked_add(last.len_utf16() as u32).ok_or(unsupported)?
-    } else {
-        *offsets.get(range.end).ok_or(unsupported)?
-    };
+    // The range ends where its last character ends, not where the next one starts: a field's
+    // end mark (a link, a 누름틀) between them would otherwise count as part of the range.
+    let last_index = range.end.checked_sub(1).ok_or(unsupported)?;
+    let last = paragraph.text.chars().nth(last_index).ok_or(unsupported)?;
+    let end = offsets.get(last_index).ok_or(unsupported)?.checked_add(last.len_utf16() as u32).ok_or(unsupported)?;
     if start >= end || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos) {
         return Err(unsupported);
     }

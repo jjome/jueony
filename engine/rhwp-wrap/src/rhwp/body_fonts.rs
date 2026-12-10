@@ -194,7 +194,8 @@ impl EngineDocument {
         &mut self, range: TextRange, font_ids: [u16; 7], additions: Vec<(usize, Font)>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        // Linked text takes a font too: the core keeps each link mark with its text.
+        let paragraph = super::marked_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let document = self.core.document();
         let resources = &document.doc_info;
@@ -693,18 +694,21 @@ mod tests {
         let mut confirmed = [false; 7];
         confirmed[1] = true;
         document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed).unwrap();
+        assert_eq!(document.body_font_range_ids(TextRange { paragraph, bytes: 0..4 }).unwrap().1, [false; 7], "edited");
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.body_hyperlinks(paragraph), vec![(0..4, "https://example.com/".to_owned())], "{format:?}");
             let ids = reopened.body_font_ids_at(TextPosition { paragraph, byte: 0 }).unwrap();
             let latin = reopened.font_declarations(1).unwrap();
             assert_eq!(latin.iter().find(|(id, _)| *id == ids[1]).unwrap().1, "Jueony Link Face", "{format:?}");
+            // The whole link takes it, not only its first letters.
+            assert_eq!(reopened.body_font_range_ids(TextRange { paragraph, bytes: 0..4 }).unwrap().1, [false; 7], "{format:?}");
             assert_eq!(reopened.body_font_ids_at(TextPosition { paragraph, byte: 5 }).unwrap(), original, "{format:?}");
         }
     }
 
     #[test]
-    fn linked_text_in_an_opened_file_refuses_a_new_font_and_changes_nothing() {
+    fn linked_text_in_an_opened_file_takes_an_installed_font_and_stays_linked() {
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };
         let mut source = new_document(NewDocument::default()).unwrap();
         source.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "link text" }).unwrap();
@@ -719,11 +723,26 @@ mod tests {
             names[1] = "Jueony Opened Face";
             let mut confirmed = [false; 7];
             confirmed[1] = true;
-            // The proofs behind an opened file's font table do not cover a linked line yet.
             let before = document.encode(format).unwrap();
-            assert!(document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed).is_err(), "{format:?}");
-            assert!(document.encode(format).unwrap() == before, "{format:?}");
-            assert_eq!(document.body_hyperlinks(paragraph), vec![(0..4, "https://example.com/".to_owned())]);
+            let result = document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed);
+            if format == DocumentFormat::Hwp {
+                // An opened HWP keeps its stored DocInfo; the proof for that path does not cover a
+                // linked line yet, so it refuses and leaves the file as it was.
+                assert!(result.is_err(), "{format:?}");
+                assert!(document.encode(format).unwrap() == before, "{format:?}");
+                continue;
+            }
+            assert!(result.is_ok(), "{format:?}: {result:?}");
+            for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let Ok(bytes) = document.encode(saved) else { continue };
+                let reopened = open_document(&bytes).unwrap();
+                assert_eq!(reopened.body_hyperlinks(paragraph), vec![(0..4, "https://example.com/".to_owned())], "{format:?} -> {saved:?}");
+                let (ids, mixed) = reopened.body_font_range_ids(TextRange { paragraph, bytes: 0..4 }).unwrap();
+                assert_eq!(mixed, [false; 7], "{format:?} -> {saved:?}");
+                let latin = reopened.font_declarations(1).unwrap();
+                assert_eq!(latin.iter().find(|(id, _)| *id == ids[1]).unwrap().1, "Jueony Opened Face", "{format:?} -> {saved:?}");
+                assert_eq!(reopened.body_font_ids_at(TextPosition { paragraph, byte: 5 }).unwrap(), original, "{format:?} -> {saved:?}");
+            }
         }
     }
 

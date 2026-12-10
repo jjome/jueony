@@ -1240,31 +1240,44 @@ impl WindowState {
         let order = crate::phrases::font_list_order(&declared);
         let mut names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
         let current = order.iter().position(|&index| fonts[index].0 == target.shape.fonts[slot]);
-        // Hangul lists every installed font after the document's own ones; 탭별 목록 puts the
-        // Hangul fonts and the others under tabs of their own.
+        // Hangul lists every installed font after the document's own ones. 탭별 목록 groups them
+        // as Hangul's tabs do: 모든 글꼴, 한컴 글꼴, 시스템 글꼴, and 글꼴 목록 설정's own list.
+        // (Hangul's 제목/본문/꾸미기 tabs come from its own font catalogue, which Jueony lacks.)
         let own = names.len();
         let tabs = crate::phrases::font_list_tabs();
-        // 글꼴 목록 설정 may hide some installed fonts; the document's own always show.
-        let hidden = crate::phrases::hidden_fonts();
-        let installed: Vec<(String, bool)> = crate::font_check::installed_family_scripts().into_iter()
-            .filter(|(name, _)| !declared.contains(name) && !hidden.contains(name)).collect();
-        let mut groups = vec![("문서 글꼴", 0..own)];
-        let kinds: &[Option<bool>] = if tabs { &[Some(true), Some(false)] } else { &[None] };
-        for kind in kinds {
-            let part: Vec<String> = installed.iter().filter(|(_, hangul)| kind.is_none_or(|wanted| *hangul == wanted))
-                .map(|(name, _)| name.clone()).collect();
+        let details = crate::font_check::installed_font_details();
+        let installed: Vec<&crate::font_check::FontDetails> = details.iter().filter(|font| !declared.contains(&font.name)).collect();
+        let push_group = |names: &mut Vec<String>, part: Vec<String>| {
             let start = names.len();
             names.extend(crate::phrases::font_list_order(&part).into_iter().map(|index| part[index].clone()));
-            groups.push((match kind { Some(true) => "한글 글꼴", Some(false) => "영문·기타 글꼴", None => "설치된 글꼴" }, start..names.len()));
+            start..names.len()
+        };
+        let all = push_group(&mut names, installed.iter().map(|font| font.name.clone()).collect());
+        let mut groups = vec![("모든 글꼴".to_owned(), 0..all.end)];
+        if tabs {
+            let hancom = push_group(&mut names, details.iter().filter(|font| font.hancom).map(|font| font.name.clone()).collect());
+            let system = push_group(&mut names, details.iter().filter(|font| !font.hancom).map(|font| font.name.clone()).collect());
+            groups.push(("한컴 글꼴".to_owned(), hancom));
+            groups.push(("시스템 글꼴".to_owned(), system));
+            if let Some((list_name, fonts)) = crate::phrases::user_font_list() {
+                let mine = names.len()..names.len() + fonts.len();
+                names.extend(fonts);
+                groups.push((list_name, mine));
+            }
         }
+        let tab_view: Vec<(&str, std::ops::Range<usize>)> = groups.iter().map(|(label, range)| (label.as_str(), range.clone())).collect();
         let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
-            self.chrome_font_choice(source, anchor, &names, current, if tabs { Some(&groups) } else { None }, own)
+            self.chrome_font_choice(source, anchor, &names, current, if tabs { Some(&tab_view) } else { None }, own)
         } else {
             self.chrome_choice(source, anchor, &names, current)
         };
         let Some(index) = chosen else { return };
         let name = names[index].clone();
-        if index >= own {
+        // 영문 글꼴을 대표 글꼴로 자동 등록 off: an English-only font chosen as 대표 goes on 영문 only.
+        let english_only = details.iter().any(|font| font.name == name && !font.hangul);
+        let language = if language == 0 && english_only && !crate::phrases::preference(crate::phrases::ENGLISH_REPRESENTATIVE) { 2 } else { language };
+        let slot = language.saturating_sub(1).min(6);
+        if !declared.contains(&name) {
             // A font the document does not declare yet joins it as a TrueType face.
             let result = self.preview.try_borrow_mut().map_err(|_| DocumentError::Unsupported)
                 .and_then(|mut preview| preview.apply_installed_font(language, &name));

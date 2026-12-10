@@ -252,12 +252,34 @@ pub(crate) fn ruler_unit_mm() -> f32 {
     UNITS.get(index).map_or(UNITS[0].1, |(_, mm)| *mm)
 }
 
-/// 글꼴 목록 설정: installed fonts the 글꼴 list leaves out, one name per line.
-pub(crate) const FONT_HIDDEN: u16 = 3308;
+/// 글꼴 목록 설정: the user's own list of often used fonts, shown as a tab of 탭별 목록 under
+/// its name. Stored as the name on the first line, then one font per line.
+pub(crate) const FONT_USER_LIST: u16 = 3308;
+pub(crate) const FONT_USER_LIST_DEFAULT_NAME: &str = "자주 쓰는 글꼴";
 
-pub(crate) fn hidden_fonts() -> Vec<String> {
-    preference_text(FONT_HIDDEN).lines().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+/// The user's font list and its name; None while it holds no font.
+pub(crate) fn user_font_list() -> Option<(String, Vec<String>)> {
+    parse_user_font_list(&preference_text(FONT_USER_LIST))
 }
+
+pub(crate) fn parse_user_font_list(text: &str) -> Option<(String, Vec<String>)> {
+    let mut lines = text.lines().map(str::trim);
+    let name = lines.next().filter(|name| !name.is_empty()).unwrap_or(FONT_USER_LIST_DEFAULT_NAME).to_owned();
+    let fonts: Vec<String> = lines.filter(|font| !font.is_empty()).map(str::to_owned).collect();
+    (!fonts.is_empty()).then_some((name, fonts))
+}
+
+pub(crate) fn format_user_font_list(name: &str, fonts: &[String]) -> String {
+    if fonts.is_empty() {
+        return String::new();
+    }
+    let name = Some(name.trim()).filter(|name| !name.is_empty()).unwrap_or(FONT_USER_LIST_DEFAULT_NAME);
+    std::iter::once(name.to_owned()).chain(fonts.iter().cloned()).collect::<Vec<_>>().join("\n")
+}
+
+/// 대표 글꼴 등록 › 영문 글꼴을 대표 글꼴로 자동 등록: an English-only font chosen as 대표 goes on
+/// every language, as Hangul's registered English fonts do; off, it goes on 영문 only.
+pub(crate) const ENGLISH_REPRESENTATIVE: u16 = 3312;
 
 pub(crate) fn font_list_tabs() -> bool {
     preference_text(FONT_LIST_TABS).trim() == "1"
@@ -429,9 +451,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 31] = [
+pub(crate) const PREFERENCES: [(u16, bool); 32] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true),
 ];
 
 thread_local! {
@@ -786,13 +808,19 @@ mod tests {
     }
 
     #[test]
-    fn hidden_fonts_read_one_name_a_line() {
-        super::save_preference_texts(&[(super::FONT_HIDDEN, "Arial\n\n  Courier New \nBatang".to_owned())]);
-        assert_eq!(super::hidden_fonts(), ["Arial", "Courier New", "Batang"]);
-        let saved = super::format_preference_texts(&[(super::FONT_HIDDEN, "Arial\nBatang".to_owned())]);
-        assert_eq!(super::parse_preference_texts(&saved), vec![(super::FONT_HIDDEN, "Arial\nBatang".to_owned())]);
+    fn the_user_font_list_keeps_its_name_and_fonts() {
+        let text = super::format_user_font_list(" 보고서 ", &["Arial".to_owned(), "맑은 고딕".to_owned()]);
+        assert_eq!(super::parse_user_font_list(&text), Some(("보고서".to_owned(), vec!["Arial".to_owned(), "맑은 고딕".to_owned()])));
+        let unnamed = super::format_user_font_list("", &["Arial".to_owned()]);
+        assert_eq!(super::parse_user_font_list(&unnamed).unwrap().0, super::FONT_USER_LIST_DEFAULT_NAME);
+        assert_eq!(super::format_user_font_list("보고서", &[]), "");
+        assert_eq!(super::parse_user_font_list(""), None);
+        // It survives the text preference file's line-break escaping.
+        super::save_preference_texts(&[(super::FONT_USER_LIST, text.clone())]);
+        let saved = super::format_preference_texts(&[(super::FONT_USER_LIST, text.clone())]);
+        assert_eq!(super::parse_preference_texts(&saved), vec![(super::FONT_USER_LIST, text)]);
+        assert_eq!(super::user_font_list().unwrap().1.len(), 2);
         super::save_preference_texts(&[]);
-        assert!(super::hidden_fonts().is_empty());
     }
 
     #[test]
@@ -878,8 +906,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false), (3109, false), (3601, false), (3006, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true), (3109, true), (3601, true), (3006, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false), (3109, false), (3601, false), (3006, false), (3312, true)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true), (3109, true), (3601, true), (3006, true), (3312, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

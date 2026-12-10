@@ -169,7 +169,7 @@ static CONTROLS: [Control; 232] = [
     c(3309, Kind::Button, [167, 227, 70, 24], "처음 값으로"),
     c(3310, Kind::Check, [65, 256, 132, 20], "오피스 글꼴 우선 표시"),
     c(3311, Kind::Section, [35, 287, 517, 16], "대표 글꼴 등록"),
-    off(3312, Kind::Check, [45, 308, 386, 20], "영문 글꼴을 대표 글꼴로 자동 등록 (글을 끝내고 다시 실행할 때 적용)"),
+    c(3312, Kind::Check, [45, 308, 386, 20], "영문 글꼴을 대표 글꼴로 자동 등록 (글을 끝내고 다시 실행할 때 적용)"),
     c(3313, Kind::Button, [45, 333, 118, 24], "대표 글꼴 등록하기"),
     c(3314, Kind::Section, [35, 366, 517, 16], "글꼴 호환성"),
     off(3315, Kind::Check, [45, 387, 158, 20], "글 전용 HFT 글꼴 사용"),
@@ -329,8 +329,8 @@ struct State {
     binding: Cell<u16>,
     /// 표 위치's pressed 본문과의 배치, as an index into [`TABLE_WRAPS`].
     table_wrap: Cell<u8>,
-    /// 글꼴 목록 설정's hidden fonts, kept until 설정.
-    hidden_fonts: std::cell::RefCell<Vec<String>>,
+    /// 글꼴 목록 설정's own list (name and fonts), kept until 설정.
+    font_list: std::cell::RefCell<(String, Vec<String>)>,
 }
 
 /// 개체 › 표 위치: 본문과의 배치 (어울림, 자리 차지, 글 앞으로, 글 뒤로), 가로 and 세로.
@@ -352,7 +352,8 @@ pub(crate) fn show(owner: HWND, offer: PreferenceOffer) -> PreferenceChoice {
             _ => 0,
         }),
         table_wrap: Cell::new(crate::phrases::table_position().unwrap_or(TABLE_POSITION_START)[0]),
-        hidden_fonts: std::cell::RefCell::new(crate::phrases::hidden_fonts()),
+        font_list: std::cell::RefCell::new(crate::phrases::user_font_list()
+            .unwrap_or_else(|| (crate::phrases::FONT_USER_LIST_DEFAULT_NAME.to_owned(), Vec::new()))),
     };
     let template = hd::template("환경 설정", &LAYOUT);
     let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return PreferenceChoice::default() };
@@ -562,7 +563,8 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::TEMPLATE_DOCUMENT, text(window, crate::phrases::TEMPLATE_DOCUMENT).trim().to_owned()));
     texts.push((crate::phrases::FONT_LIST_TABS, if ticked(window, 3307) { "1" } else { "0" }.to_owned()));
-    texts.push((crate::phrases::FONT_HIDDEN, state.hidden_fonts.borrow().join("\n")));
+    let (list_name, list_fonts) = state.font_list.borrow().clone();
+    texts.push((crate::phrases::FONT_USER_LIST, crate::phrases::format_user_font_list(&list_name, &list_fonts)));
     texts.push((crate::phrases::LINE_RULES_CUSTOM, if ticked(window, 3227) { "1" } else { "0" }.to_owned()));
     for (id, default) in [(crate::phrases::LINE_START_CHARS, crate::phrases::DEFAULT_LINE_START), (crate::phrases::LINE_END_CHARS, crate::phrases::DEFAULT_LINE_END)] {
         // A list left as the built-in one is not stored, so a later Jueony's own list applies.
@@ -808,11 +810,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (id @ (3226 | 3227), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3226, 3227, i32::from(id)) };
             }
-            // 글꼴 목록 설정: which installed fonts the 글꼴 list shows, saved with 설정.
+            // 글꼴 목록 설정: a named list of often used fonts, saved with 설정.
             (3308, 0) => {
-                let current = state.hidden_fonts.borrow().clone();
-                if let Some(hidden) = crate::font_list_dialog::show(window, &current) {
-                    *state.hidden_fonts.borrow_mut() = hidden;
+                let (name, fonts) = state.font_list.borrow().clone();
+                if let Some(list) = crate::font_list_dialog::show(window, &name, &fonts) {
+                    *state.font_list.borrow_mut() = list;
                 }
             }
             // 글꼴 검색: finds installed fonts by name.
@@ -820,7 +822,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             // 글꼴 목록's 처음 값으로: back to one list.
             (3309, 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, 3306) };
-                state.hidden_fonts.borrow_mut().clear();
+                state.font_list.borrow_mut().1.clear();
             }
             (id @ (3506 | 3508), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, i32::from(id)) };

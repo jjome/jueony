@@ -40,6 +40,14 @@ impl Preview {
 
 impl Preview {
     /// The pages the caret's section covers, for 인쇄's 현재 구역.
+    /// 인쇄's 선택한 쪽만: the pages the block runs over, first to last; None without a block.
+    pub(crate) fn selected_pages(&self) -> Option<std::ops::Range<u32>> {
+        let anchor = self.selection.anchor().filter(|anchor| *anchor != self.caret)?;
+        let page = |at| self.editor.caret_rect(self.version, at).ok().map(|rect| rect.page_index);
+        let (first, last) = (page(anchor)?, page(self.caret)?);
+        Some(first.min(last)..first.max(last) + 1)
+    }
+
     pub(crate) fn current_section_pages(&self) -> Option<std::ops::Range<u32>> {
         let section = self.active_section();
         let first_page = |section: usize| {

@@ -46,6 +46,8 @@ const SOME: u16 = 1404;
 const RANGE: u16 = 1405;
 const COPIES: u16 = 1406;
 const SECTION: u16 = 1407;
+/// 선택한 쪽만: the pages the block runs over.
+const SELECTED: u16 = 1408;
 const BASIC: u16 = 1410;
 const NUP: u16 = 1411;
 const NUP_COUNT: u16 = 1412;
@@ -169,7 +171,7 @@ static CONTROLS: [Control; 111] = [
     c(TO_CURRENT, Kind::Radio, [165, 276, 100, 20], "현재까지"),
     c(SECTION, Kind::Radio, [46, 299, 100, 20], "현재 구역"),
     c(FROM_CURRENT, Kind::Radio, [165, 299, 100, 20], "현재부터"),
-    off(0, Kind::Radio, [46, 322, 100, 20], "선택한 쪽만"),
+    c(SELECTED, Kind::Radio, [46, 322, 100, 20], "선택한 쪽만"),
     c(SOME, Kind::Radio, [46, 345, 80, 20], "일부분"),
     off(0, Kind::Check, [104, 253, 150, 20], "연결된 문서 포함"),
     field(RANGE, [70, 377, 78, 18], ""),
@@ -329,6 +331,17 @@ fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>>
 thread_local! {
     /// The number each page prints, offered by the window before 인쇄 opens.
     static PRINTED_NUMBERS: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
+    /// 선택한 쪽만: the pages the document's block runs over, offered before 인쇄 opens.
+    static SELECTED_PAGES: RefCell<Option<Range<u32>>> = const { RefCell::new(None) };
+}
+
+/// Gives 선택한 쪽만 the pages the block spans; `None` when nothing is chosen.
+pub(crate) fn offer_selected_pages(pages: Option<Range<u32>>) {
+    SELECTED_PAGES.set(pages);
+}
+
+fn selected_pages(page_count: u32) -> Option<Range<u32>> {
+    SELECTED_PAGES.with_borrow(|pages| pages.clone()).filter(|pages| pages.start < pages.end && pages.end <= page_count)
 }
 
 /// Gives 쪽 번호 기준으로 인쇄 the number printed on each page, in page order.
@@ -484,6 +497,7 @@ fn initialize(window: HWND, state: &State) {
         }
     }
     enable(window, SECTION, state.section.is_some());
+    enable(window, SELECTED, selected_pages(state.page_count).is_some());
     // Hangul opens with 인쇄 focused; this runs after the toolkit's first-field focus.
     if let Some(button) = item(window, PRINT) {
         const WM_NEXTDLGCTL: u32 = 0x0028;
@@ -632,6 +646,8 @@ fn chosen_pages(window: HWND, state: &State) -> Result<Range<u32>, &'static str>
     let (count, current) = (state.page_count, state.current);
     if checked(window, CURRENT) {
         Ok(current..current + 1)
+    } else if let (true, Some(pages)) = (checked(window, SELECTED), selected_pages(state.page_count)) {
+        Ok(pages)
     } else if let (true, Some(section)) = (checked(window, SECTION), &state.section) {
         Ok(section.clone())
     } else if checked(window, TO_CURRENT) {
@@ -845,12 +861,20 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     if let Some(pages) = crate::print_page_picker::choose(window, state.page_count, &chosen) {
                         set_text(window, RANGE, &crate::print_page_picker::range_text(&pages));
                         let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(SOME)) };
+                        // 현재 구역 and 선택한 쪽만 sit outside that id run.
+                        for other in [SECTION, SELECTED] {
+                            let _ = unsafe { CheckDlgButton(window, i32::from(other), windows::Win32::UI::Controls::BST_UNCHECKED) };
+                        }
                         let _ = unsafe { CheckDlgButton(window, i32::from(USER_ORDER), windows::Win32::UI::Controls::BST_UNCHECKED) };
                     }
                 }
                 // Typing a range chooses 일부분, as in Hangul.
                 (RANGE, 0x0300) if !get_text(window, RANGE).is_empty() => {
                     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(SOME)) };
+                    // 현재 구역 and 선택한 쪽만 sit outside that id run.
+                    for other in [SECTION, SELECTED] {
+                        let _ = unsafe { CheckDlgButton(window, i32::from(other), windows::Win32::UI::Controls::BST_UNCHECKED) };
+                    }
                 }
                 (BASIC | SPLIT | NUP | BOOKLET, 0) => {
                     enable(window, NUP_COUNT, checked(window, NUP));

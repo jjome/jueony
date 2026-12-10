@@ -50,6 +50,7 @@ impl WindowState {
             let current = self.preview.borrow().page().map_or(0, |page| page.index);
             let section = self.preview.borrow().current_section_pages();
             crate::hangul_print_dialog::offer_printed_numbers(self.preview.borrow().printed_page_numbers().ok());
+            crate::hangul_print_dialog::offer_selected_pages(self.preview.borrow().selected_pages());
             match crate::hangul_print_dialog::hangul_print(hwnd, page_count, current, section) {
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => return self.preview_print(hwnd),
                 Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode: chosen, extras: chosen_extras, to_file, scale: chosen_scale })) => {

@@ -116,3 +116,23 @@ fn the_shown_default_line_break_lists_lay_out_like_the_built_in_ones() {
     assert_eq!(shown, built_in);
     assert_ne!(none, built_in, "empty lists let marks start lines");
 }
+
+#[test]
+fn a_block_over_a_page_break_selects_both_pages_to_print() {
+    use crate::selection::Direction;
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞쪽".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    assert_eq!(preview.selected_pages(), None, "no block");
+    assert!(preview.insert_page_break());
+    for unit in "뒤쪽".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.move_horizontal(Direction::Left, true);
+    assert_eq!(preview.selected_pages(), Some(1..2), "a block on the second page");
+    for _ in 0..4 {
+        preview.move_horizontal(Direction::Left, true);
+    }
+    assert_eq!(preview.selected_pages(), Some(0..2), "a block over the break");
+}

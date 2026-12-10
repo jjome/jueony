@@ -25,6 +25,8 @@ use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, o
 const SET: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const RECOVERY: u16 = 3990;
+/// 매크로와 상용구 파일's folder field.
+const DATA_FOLDER: u16 = 3133;
 /// Tab `n` holds ids `FIRST + 100 * n ..`.
 const FIRST: u16 = 3000;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
@@ -109,18 +111,18 @@ static CONTROLS: [Control; 232] = [
     field(3129, [402, 401, 81, 18], ""),
     c(3130, Kind::Label, [494, 400, 21, 20], "초"),
     c(3131, Kind::Section, [35, 431, 517, 16], "파일 위치 지정"),
-    off(3132, Kind::Label, [45, 455, 115, 20], "매크로와 상용구 파일"),
-    Control { enabled: false, ..field(3133, [161, 456, 267, 18], "") },
-    off(3134, Kind::Button, [439, 453, 24, 24], "..."),
-    off(3135, Kind::Button, [469, 453, 70, 24], "처음 값으로"),
+    c(3132, Kind::Label, [45, 455, 115, 20], "매크로와 상용구 파일"),
+    Control { enabled: true, ..field(3133, [161, 456, 267, 18], "") },
+    c(3134, Kind::Button, [439, 453, 24, 24], "..."),
+    c(3135, Kind::Button, [469, 453, 70, 24], "처음 값으로"),
     c(3136, Kind::Label, [45, 485, 57, 20], "바탕 문서"),
     Control { enabled: true, ..field(3137, [161, 486, 267, 18], "") },
     c(3138, Kind::Button, [439, 483, 24, 24], "..."),
     c(3139, Kind::Button, [469, 483, 70, 24], "처음 값으로"),
     c(3140, Kind::Section, [35, 516, 517, 16], "사용자 정의 데이터"),
-    off(3141, Kind::Button, [45, 538, 165, 24], "사용자 정의 데이터 불러오기"),
-    off(3142, Kind::Button, [216, 538, 165, 24], "사용자 정의 데이터 저장하기"),
-    off(3143, Kind::Label, [45, 577, 504, 20], "사용자 정의 데이터는  매크로, 상용구, 빠른 교정, 입력 자동 명령 데이터, 로마자 등록 데이터  등입니다."),
+    c(3141, Kind::Button, [45, 538, 165, 24], "사용자 정의 데이터 불러오기"),
+    c(3142, Kind::Button, [216, 538, 165, 24], "사용자 정의 데이터 저장하기"),
+    c(3143, Kind::Label, [45, 577, 504, 20], "사용자 정의 데이터는  매크로, 상용구, 빠른 교정, 입력 자동 명령 데이터, 로마자 등록 데이터  등입니다."),
     c(3200, Kind::Section, [35, 57, 517, 16], "사용자 정보"),
     c(3201, Kind::Label, [45, 81, 68, 20], "사용자 이름"),
     field(3202, [132, 82, 161, 18], ""),
@@ -164,7 +166,7 @@ static CONTROLS: [Control; 232] = [
     c(3306, Kind::Radio, [45, 181, 129, 20], "단일 목록으로 표시"),
     c(3307, Kind::Radio, [45, 205, 129, 20], "탭별 목록으로 표시"),
     off(3308, Kind::Button, [65, 227, 96, 24], "글꼴 목록 설정"),
-    off(3309, Kind::Button, [167, 227, 70, 24], "처음 값으로"),
+    c(3309, Kind::Button, [167, 227, 70, 24], "처음 값으로"),
     c(3310, Kind::Check, [65, 256, 132, 20], "오피스 글꼴 우선 표시"),
     c(3311, Kind::Section, [35, 287, 517, 16], "대표 글꼴 등록"),
     off(3312, Kind::Check, [45, 308, 386, 20], "영문 글꼴을 대표 글꼴로 자동 등록 (글을 끝내고 다시 실행할 때 적용)"),
@@ -449,6 +451,7 @@ fn initialize_values(window: HWND, state: &State) {
     }
     set_text(window, crate::phrases::SIM_SAVE_FOLDER, &crate::phrases::preference_text(crate::phrases::SIM_SAVE_FOLDER));
     set_text(window, crate::phrases::TEMPLATE_DOCUMENT, &crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT));
+    set_text(window, DATA_FOLDER, &crate::phrases::moved_data_folder());
     // 글꼴 목록: 단일 목록 or 탭별 목록.
     let tabs = crate::phrases::font_list_tabs();
     let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, if tabs { 3307 } else { 3306 }) };
@@ -568,6 +571,15 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     let font = hd::combo_selection(window, crate::phrases::LINK_FONT).filter(|&index| index > 0)
         .and_then(|index| link_fonts().get(index).cloned()).unwrap_or_default();
     texts.push((crate::phrases::LINK_FONT, font));
+    // 매크로와 상용구 파일: the data files move before this dialog writes its own values there.
+    let location = text(window, DATA_FOLDER).trim().to_owned();
+    if location != crate::phrases::moved_data_folder() {
+        let folder = (!location.is_empty()).then(|| std::path::PathBuf::from(&location));
+        if folder.as_ref().is_some_and(|folder| !folder.is_dir()) {
+            return Err("매크로와 상용구 파일에 있는 폴더를 고르세요.");
+        }
+        crate::phrases::move_user_data(folder.as_deref()).map_err(|_| "사용자 정의 데이터를 새 폴더로 옮길 수 없습니다.")?;
+    }
     crate::phrases::save_preference_texts(&texts);
     let mut choice = state.choice.get();
     choice.paper = (paper != state.offer.paper).then_some(paper);
@@ -751,6 +763,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (id @ (3306 | 3307), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, i32::from(id)) };
             }
+            // 글꼴 목록's 처음 값으로: back to one list.
+            (3309, 0) => {
+                let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, 3306) };
+            }
             (id @ (3506 | 3508), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, i32::from(id)) };
             }
@@ -779,6 +795,32 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 }
             }
             (3105, 0) => set_text(window, crate::phrases::BACKUP_FOLDER, ""),
+            // 매크로와 상용구 파일: ... picks the folder for Jueony's data files, 처음 값으로 keeps
+            // them in the profile folder.
+            (3134, 0) => {
+                if let Ok(Some(folder)) = crate::folder_picker::pick_folder(window) {
+                    set_text(window, DATA_FOLDER, &folder.to_string_lossy());
+                }
+            }
+            (3135, 0) => set_text(window, DATA_FOLDER, ""),
+            // 사용자 정의 데이터: 저장하기 copies Jueony's data files to a folder; 불러오기 copies
+            // them back and closes 환경 설정 so its own values do not overwrite what came in.
+            (3141 | 3142, 0) => {
+                let saving = word.0 as u16 == 3142;
+                if let (Ok(Some(folder)), Some(data)) = (crate::folder_picker::pick_folder(window), crate::phrases::user_data_folder()) {
+                    let (from, to) = if saving { (data, folder) } else { (folder, data) };
+                    let message = match crate::phrases::copy_user_data(&from, &to) {
+                        Ok(count) if saving => format!("사용자 정의 데이터 파일 {count}개를 저장했습니다."),
+                        Ok(count) => format!("사용자 정의 데이터 파일 {count}개를 불러왔습니다. Jueony를 다시 시작하면 적용됩니다."),
+                        Err(_) => "사용자 정의 데이터를 옮길 수 없습니다.".to_owned(),
+                    };
+                    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+                    unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("환경 설정"), MB_ICONWARNING) };
+                    if !saving {
+                        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+                    }
+                }
+            }
             // 동시 저장's 저장 경로: ... picks a folder, 처음 값으로 empties it.
             (3120, 0) => {
                 if let Ok(Some(folder)) = crate::folder_picker::pick_folder(window) {

@@ -15,8 +15,70 @@ fn file() -> Option<std::path::PathBuf> {
 }
 
 fn named_file(name: &str) -> Option<std::path::PathBuf> {
-    let directory = ProfileDirectory::for_current_user(ProfileArea::Phrases).ok()?.ensure().ok()?;
-    Some(directory.join(name))
+    Some(user_data_folder()?.join(name))
+}
+
+/// Kept in the profile folder: the folder 매크로와 상용구 파일 moved Jueony's data files to.
+/// Not a `.txt` file, so [`copy_user_data`] never carries it along.
+const DATA_LOCATION: &str = "data-location.ini";
+
+fn profile_folder() -> Option<std::path::PathBuf> {
+    ProfileDirectory::for_current_user(ProfileArea::Phrases).ok()?.ensure().ok()
+}
+
+/// The folder holding Jueony's own data files: the profile folder, or where 매크로와 상용구
+/// 파일 moved them while that folder still exists.
+pub(crate) fn user_data_folder() -> Option<std::path::PathBuf> {
+    let home = profile_folder()?;
+    let moved = std::fs::read_to_string(home.join(DATA_LOCATION)).ok()
+        .map(|text| std::path::PathBuf::from(text.trim())).filter(|folder| !folder.as_os_str().is_empty() && folder.is_dir());
+    Some(moved.unwrap_or(home))
+}
+
+/// The folder 매크로와 상용구 파일 shows: empty while the data stays in the profile folder.
+pub(crate) fn moved_data_folder() -> String {
+    match (user_data_folder(), profile_folder()) {
+        (Some(current), Some(home)) if current != home => current.to_string_lossy().into_owned(),
+        _ => String::new(),
+    }
+}
+
+/// 매크로와 상용구 파일: copies the data files to `folder` (None: back to the profile folder)
+/// and keeps them there from now on.
+pub(crate) fn move_user_data(folder: Option<&std::path::Path>) -> std::io::Result<()> {
+    let home = profile_folder().ok_or_else(|| std::io::Error::other("no profile folder"))?;
+    let current = user_data_folder().unwrap_or_else(|| home.clone());
+    let target = folder.map_or_else(|| home.clone(), std::path::Path::to_path_buf);
+    if target == current {
+        return Ok(());
+    }
+    copy_user_data(&current, &target)?;
+    match folder.filter(|_| target != home) {
+        Some(folder) => std::fs::write(home.join(DATA_LOCATION), folder.to_string_lossy().as_bytes()),
+        None => match std::fs::remove_file(home.join(DATA_LOCATION)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// 사용자 정의 데이터 저장하기 / 불러오기: copies Jueony's own data files (상용구, 빠른 교정,
+/// 환경 설정 and the like: `.txt`, `.tsv` and `.json` files directly in `from`) into `to`.
+/// Returns how many were copied; other files and folders are left alone.
+pub(crate) fn copy_user_data(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<usize> {
+    std::fs::create_dir_all(to)?;
+    let mut copied = 0;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        let data = path.extension().and_then(|extension| extension.to_str())
+            .is_some_and(|extension| ["txt", "tsv", "json"].iter().any(|wanted| extension.eq_ignore_ascii_case(wanted)));
+        if entry.file_type()?.is_file() && data {
+            std::fs::copy(&path, to.join(entry.file_name()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
 }
 
 /// 빠른 교정: Jueony's own starting list of 틀린 말 → 맞는 말, used until the user saves one.
@@ -662,6 +724,23 @@ mod tests {
         CONFIRM_QUIT, MemoLook, PREFERENCES, Phrase, SHOW_RECENT, TITLE_PATH, correction, expansion, format, format_preferences, parse,
         memo_look, parse_preferences, preference, upsert,
     };
+
+    #[test]
+    fn user_data_copies_only_jueony_data_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (from, to) = (scratch.path().join("from"), scratch.path().join("to"));
+        std::fs::create_dir_all(from.join("nested")).unwrap();
+        for (name, text) in [("preferences.txt", "3003=1"), ("papers.tsv", "A4"), ("defaults.json", "{}"), ("notes.exe", "x"), ("nested/inner.txt", "y")] {
+            std::fs::write(from.join(name), text).unwrap();
+        }
+        assert_eq!(super::copy_user_data(&from, &to).unwrap(), 3);
+        assert_eq!(std::fs::read_to_string(to.join("preferences.txt")).unwrap(), "3003=1");
+        assert!(!to.join("notes.exe").exists() && !to.join("nested").exists());
+        // Copying back over older files replaces them.
+        std::fs::write(to.join("preferences.txt"), "3003=0").unwrap();
+        assert_eq!(super::copy_user_data(&to, &from).unwrap(), 3);
+        assert_eq!(std::fs::read_to_string(from.join("preferences.txt")).unwrap(), "3003=0");
+    }
 
     #[test]
     fn a_text_preference_file_with_a_byte_order_mark_still_reads() {

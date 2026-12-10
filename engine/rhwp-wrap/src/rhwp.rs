@@ -1164,6 +1164,7 @@ impl EngineDocument {
             rotated_text_boxes: Vec::new(),
             cell_text_boxes: Vec::new(),
             simple_shapes: Vec::new(),
+            simple_shape_owners: Vec::new(),
             rules: Vec::new(), paragraph_patterns: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
@@ -2418,6 +2419,7 @@ fn collect_preview(
                 let inside = bounds.x >= clip.x && bounds.y >= clip.y
                     && bounds.x + bounds.width <= clip.x + clip.width && bounds.y + bounds.height <= clip.y + clip.height;
                 if inside {
+                    page.simple_shape_owners.push(shape_owner(ellipse.section_index, ellipse.para_index, ellipse.control_index));
                     let solid = |color: u32| (color >> 24 == 0).then(|| page_background::rgb(color));
                     page.simple_shapes.push(crate::PageSimpleShape::Ellipse {
                         bounds,
@@ -2434,6 +2436,7 @@ fn collect_preview(
             if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
                 let inside = |x: f64, y: f64| x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height;
                 if inside(line.x1, line.y1) && inside(line.x2, line.y2) {
+                    page.simple_shape_owners.push(shape_owner(line.section_index, line.para_index, line.control_index));
                     page.simple_shapes.push(crate::PageSimpleShape::Line {
                         from: (line.x1, line.y1), to: (line.x2, line.y2),
                         color: page_background::rgb(line.style.color), width: line.style.width,
@@ -2451,6 +2454,7 @@ fn collect_preview(
                     x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height
                 });
                 if inside && points.len() >= 2 && points.len() <= 4096 {
+                    page.simple_shape_owners.push(shape_owner(path.section_index, path.para_index, path.control_index));
                     let solid = |color: u32| (color >> 24 == 0).then(|| page_background::rgb(color));
                     page.simple_shapes.push(crate::PageSimpleShape::Path {
                         points, closed,
@@ -2961,6 +2965,11 @@ fn page_rule(node: &RenderNode) -> Option<crate::PageRule> {
             StrokeDash::DashDotDot => 4,
         },
     })
+}
+
+/// A drawn shape's body control, from its render node's indices.
+fn shape_owner(section: Option<usize>, paragraph: Option<usize>, control: Option<usize>) -> Option<crate::BodyObjectAddress> {
+    Some(crate::BodyObjectAddress { anchor: BodyParagraph { section: section?, paragraph: paragraph? }, control: control? })
 }
 
 fn flatten_path(commands: &[::rhwp::renderer::PathCommand]) -> (Vec<(f64, f64)>, bool) {

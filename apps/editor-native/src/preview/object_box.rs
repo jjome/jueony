@@ -35,6 +35,22 @@ pub(crate) fn page_box_objects(page: &DocumentPage) -> Vec<(BodyObjectAddress, P
     for rectangle in rectangles {
         add(rectangle.owner, rectangle.bounds);
     }
+    // 타원, 직선 and other drawn shapes: their box, a line's from end to end.
+    for (shape, owner) in page.simple_shapes.iter().zip(&page.simple_shape_owners) {
+        let Some(owner) = *owner else { continue };
+        let points: Vec<(f64, f64)> = match shape {
+            jueony_editor_native::PageSimpleShape::Ellipse { bounds, .. } => {
+                vec![(bounds.x, bounds.y), (bounds.x + bounds.width, bounds.y + bounds.height)]
+            }
+            jueony_editor_native::PageSimpleShape::Line { from, to, .. } => vec![*from, *to],
+            jueony_editor_native::PageSimpleShape::Path { points, .. } => points.clone(),
+        };
+        let (Some(left), Some(top)) = (points.iter().map(|p| p.0).reduce(f64::min), points.iter().map(|p| p.1).reduce(f64::min)) else { continue };
+        let right = points.iter().map(|p| p.0).fold(left, f64::max);
+        let bottom = points.iter().map(|p| p.1).fold(top, f64::max);
+        // A level or upright line still gets a box one point thick, so it can be chosen.
+        add(owner, PageRect { x: left, y: top, width: (right - left).max(1.0), height: (bottom - top).max(1.0) });
+    }
     for cell in &page.table_cells {
         add(BodyObjectAddress { anchor: cell.table.anchor, control: cell.table.control }, cell.bounds);
     }
@@ -153,5 +169,20 @@ mod tests {
         assert!(!preview.has_box_selection());
         preview.restore_history(false);
         assert_eq!(page_box_objects(preview.page().unwrap()).len(), 2, "one undo brings both back");
+    }
+
+    #[test]
+    fn drawn_ellipses_and_lines_are_boxed_and_deleted_too() {
+        let mut preview = Preview::new().unwrap();
+        preview.insert_shape(2, "").unwrap();
+        preview.insert_shape(3, "").unwrap();
+        let page = preview.page().unwrap();
+        assert_eq!(page.simple_shapes.len(), page.simple_shape_owners.len());
+        let objects = page_box_objects(page);
+        assert_eq!(objects.len(), 2, "{objects:?} from {:?}", page.simple_shape_owners);
+        let size = page.size;
+        assert_eq!(preview.select_objects_in_box((size.x, size.y), (size.x + size.width, size.y + size.height), false), 2);
+        assert_eq!(preview.delete_box_objects(), Ok(2));
+        assert!(page_box_objects(preview.page().unwrap()).is_empty());
     }
 }

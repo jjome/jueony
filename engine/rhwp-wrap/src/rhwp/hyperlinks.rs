@@ -198,6 +198,32 @@ mod tests {
     }
 
     #[test]
+    fn custom_line_break_lists_keep_a_mark_off_line_starts() {
+        let line_starts = || {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            let text = "가나다라마바사아자차#".repeat(60);
+            document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+            let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            let mut lines: Vec<(f64, f64, char)> = page.text.iter().filter_map(|run| {
+                Some((run.baseline_y, run.bounds.x, run.text.chars().next()?))
+            }).collect();
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            lines.dedup_by(|later, earlier| (later.0 - earlier.0).abs() < 0.5);
+            lines.into_iter().map(|(_, _, first)| first).collect::<Vec<char>>()
+        };
+        let plain = line_starts();
+        assert!(plain.len() > 5, "{plain:?}");
+        crate::Document::set_line_break_forbidden(Some(("# ", "")));
+        let custom = line_starts();
+        crate::Document::set_line_break_forbidden(None);
+        assert!(!custom.contains(&'#'), "{custom:?}");
+        assert_eq!(line_starts(), plain, "None brings back the built-in lists");
+        assert!(plain.contains(&'#'), "the built-in lists let # start a line: {plain:?}");
+        assert_ne!(custom, plain);
+    }
+
+    #[test]
     fn highlight_shades_runs_and_white_removes_it() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };

@@ -1235,6 +1235,8 @@ pub struct Page {
     pub cell_text_boxes: Vec<PageCellTextBox>,
     /// Unrotated body ellipses and straight lines with plain solid paint.
     pub simple_shapes: Vec<PageSimpleShape>,
+    /// Each simple shape's body control, in the same order, when it is a direct body object.
+    pub simple_shape_owners: Vec<Option<BodyObjectAddress>>,
     /// Lines drawn one by one: 단 구분선 and the sides of paragraph borders that are not one
     /// plain rectangle.
     pub rules: Vec<PageRule>,
@@ -4358,6 +4360,13 @@ impl Document {
     }
 
     /// Sets the 형광펜 shade behind body text; white removes it.
+    /// 금칙 문자 사용자 설정: the characters no line may start with and those no line may end
+    /// with, for every document laid out on this thread from now on; `None` keeps the
+    /// built-in 기본 값. Lines kept from a saved file stay as they were until edited.
+    pub fn set_line_break_forbidden(lists: Option<(&str, &str)>) {
+        ::rhwp::renderer::composer::set_custom_line_break_forbidden(lists);
+    }
+
     pub fn set_body_shade_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_shade_color(range, rgb)
     }

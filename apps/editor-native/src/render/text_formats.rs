@@ -360,7 +360,7 @@ mod tests {
             }
         }).collect();
         DocumentPage {
-            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(),
+            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(),
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },

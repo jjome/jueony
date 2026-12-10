@@ -3928,6 +3928,8 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 rhwp_wrap::PageSimpleShape::Path { points, closed, fill, stroke } =>
                     crate::model::PageSimpleShape::Path { points, closed, fill, stroke },
             }).collect(),
+            simple_shape_owners: page.simple_shape_owners.into_iter()
+                .map(|owner| owner.map(|owner| crate::BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control })).collect(),
             paragraph_patterns: page.paragraph_patterns.into_iter()
                 .map(|(bounds, kind, ink)| (page_rect(bounds), kind, ink)).collect(),
             rules: page.rules.into_iter().map(|rule| crate::model::PageRule {

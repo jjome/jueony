@@ -810,6 +810,8 @@ impl WindowState {
         if let Some(schedule) = choice.recovery {
             self.store_auto_recovery_schedule(owner, schedule);
         }
+        // 금칙 문자 설정 takes effect for lines laid out from now on.
+        crate::phrases::apply_line_break_rules();
         if choice.restyle_links {
             let restyled = self.preview.try_borrow_mut().map_err(|_| DocumentError::Unsupported)
                 .and_then(|mut preview| preview.restyle_all_hyperlinks(crate::phrases::hyperlink_look()));

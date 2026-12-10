@@ -149,12 +149,12 @@ static CONTROLS: [Control; 232] = [
     c(3223, Kind::Label, [45, 291, 32, 20], "기타"),
     field(3224, [132, 292, 402, 18], ""),
     c(3225, Kind::Section, [35, 322, 517, 16], "금칙 문자 설정"),
-    off(3226, Kind::Radio, [45, 343, 118, 20], "기본 값으로 설정"),
-    off(3227, Kind::Radio, [45, 367, 93, 20], "사용자 설정"),
-    off(3228, Kind::Label, [65, 394, 85, 20], "줄 앞 금칙 문자"),
-    Control { enabled: false, ..field(3229, [151, 395, 383, 18], "") },
-    off(3230, Kind::Label, [65, 424, 85, 20], "줄 뒤 금칙 문자"),
-    Control { enabled: false, ..field(3231, [151, 425, 383, 18], "") },
+    c(3226, Kind::Radio, [45, 343, 118, 20], "기본 값으로 설정"),
+    c(3227, Kind::Radio, [45, 367, 93, 20], "사용자 설정"),
+    c(3228, Kind::Label, [65, 394, 85, 20], "줄 앞 금칙 문자"),
+    Control { enabled: true, ..field(3229, [151, 395, 383, 18], "") },
+    c(3230, Kind::Label, [65, 424, 85, 20], "줄 뒤 금칙 문자"),
+    Control { enabled: true, ..field(3231, [151, 425, 383, 18], "") },
     off(3232, Kind::Check, [45, 451, 182, 20], "현재 설정 값을 새 문서에 적용"),
     off(3233, Kind::Label, [45, 485, 504, 20], "[줄 앞/뒤 금칙 문자]를 변경하고 [현재 설정 값을 새 문서에 적용]을 선택하면 현재 문서와 바탕 문서에 금칙 문자를 적용해 주고 이 항목은 자동으로 꺼집니다."),
     c(3300, Kind::Section, [35, 57, 517, 16], "글꼴 보기"),
@@ -452,6 +452,12 @@ fn initialize_values(window: HWND, state: &State) {
     set_text(window, crate::phrases::SIM_SAVE_FOLDER, &crate::phrases::preference_text(crate::phrases::SIM_SAVE_FOLDER));
     set_text(window, crate::phrases::TEMPLATE_DOCUMENT, &crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT));
     set_text(window, DATA_FOLDER, &crate::phrases::moved_data_folder());
+    // 금칙 문자 설정: 기본 값 or 사용자 설정, with the lists the latter uses.
+    let custom_rules = crate::phrases::preference_text(crate::phrases::LINE_RULES_CUSTOM).trim() == "1";
+    let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3226, 3227, if custom_rules { 3227 } else { 3226 }) };
+    let (line_start, line_end) = crate::phrases::line_break_lists();
+    set_text(window, crate::phrases::LINE_START_CHARS, &line_start);
+    set_text(window, crate::phrases::LINE_END_CHARS, &line_end);
     // 글꼴 목록: 단일 목록 or 탭별 목록.
     let tabs = crate::phrases::font_list_tabs();
     let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, if tabs { 3307 } else { 3306 }) };
@@ -544,6 +550,12 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::TEMPLATE_DOCUMENT, text(window, crate::phrases::TEMPLATE_DOCUMENT).trim().to_owned()));
     texts.push((crate::phrases::FONT_LIST_TABS, if ticked(window, 3307) { "1" } else { "0" }.to_owned()));
+    texts.push((crate::phrases::LINE_RULES_CUSTOM, if ticked(window, 3227) { "1" } else { "0" }.to_owned()));
+    for (id, default) in [(crate::phrases::LINE_START_CHARS, crate::phrases::DEFAULT_LINE_START), (crate::phrases::LINE_END_CHARS, crate::phrases::DEFAULT_LINE_END)] {
+        // A list left as the built-in one is not stored, so a later Jueony's own list applies.
+        let typed = text(window, id).trim().to_owned();
+        texts.push((id, if typed == default { String::new() } else { typed }));
+    }
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::HTML_PASTE_KIND, hd::combo_selection(window, crate::phrases::HTML_PASTE_KIND).unwrap_or(0).min(1).to_string()));
@@ -762,6 +774,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             (id @ (3306 | 3307), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, i32::from(id)) };
+            }
+            (id @ (3226 | 3227), 0) => {
+                let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3226, 3227, i32::from(id)) };
             }
             // 글꼴 목록's 처음 값으로: back to one list.
             (3309, 0) => {

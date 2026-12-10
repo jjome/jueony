@@ -90,3 +90,29 @@ fn a_chosen_link_font_goes_on_new_links() {
     assert_ne!(name_at(5), "Arial", "text after the link keeps its font");
     assert_eq!(preview.editor.body_hyperlinks(preview.version, paragraph).unwrap(), vec![(0..4, "https://example.com/".to_owned())]);
 }
+
+#[test]
+fn the_shown_default_line_break_lists_lay_out_like_the_built_in_ones() {
+    let line_starts = || {
+        use jueony_editor_native::{EditReceipt, ReplaceText, TextPosition, TextRange};
+        let mut preview = Preview::new().unwrap();
+        let paragraph = preview.caret.paragraph;
+        let text = "가나다라마바사아자(차.카)타,파「하」!".repeat(40);
+        let version = preview.editor.replace_text(ReplaceText { version: preview.version, range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+        preview.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph, byte: 0 } }));
+        let page = preview.page().unwrap();
+        let mut runs: Vec<(f64, f64, String)> = page.text.iter().map(|run| (run.bounds.y, run.bounds.x, run.text.clone())).collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        runs.dedup_by(|later, earlier| (later.0 - earlier.0).abs() < 0.5);
+        runs.into_iter().map(|(_, _, text)| text.chars().next().unwrap_or(' ')).collect::<String>()
+    };
+    let built_in = line_starts();
+    jueony_editor_native::set_line_break_forbidden(Some((crate::phrases::DEFAULT_LINE_START, crate::phrases::DEFAULT_LINE_END)));
+    let shown = line_starts();
+    jueony_editor_native::set_line_break_forbidden(Some(("", "")));
+    let none = line_starts();
+    jueony_editor_native::set_line_break_forbidden(None);
+    assert!(built_in.len() > 5, "{built_in}");
+    assert_eq!(shown, built_in);
+    assert_ne!(none, built_in, "empty lists let marks start lines");
+}

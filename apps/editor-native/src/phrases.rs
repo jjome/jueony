@@ -214,6 +214,31 @@ pub(crate) const LINK_COLOURS: [(&str, [u8; 3]); 5] =
 pub(crate) const LINK_SHADES: [(&str, Option<[u8; 3]>); 5] =
     [("없음", None), ("노랑", Some([255, 255, 0])), ("연두", Some([204, 255, 153])), ("하늘색", Some([204, 236, 255])), ("분홍", Some([255, 204, 229]))];
 
+/// 금칙 문자 설정: 사용자 설정 ("1" in 3227) lays lines out by 줄 앞 (3229: no line starts with
+/// these) and 줄 뒤 (3231: no line ends with these) instead of the built-in lists.
+pub(crate) const LINE_RULES_CUSTOM: u16 = 3227;
+pub(crate) const LINE_START_CHARS: u16 = 3229;
+pub(crate) const LINE_END_CHARS: u16 = 3231;
+/// The engine's built-in lists, shown in the fields until the user edits them.
+pub(crate) const DEFAULT_LINE_START: &str = ")]},.!?;:'\"\u{3001}\u{3002}\u{2026}\u{00B7}\u{2027}\u{2015}\u{30FC}\u{300B}\u{300D}\u{300F}\u{3011}\u{FF09}\u{FF5D}\u{3015}\u{3009}\u{FF1E}\u{226B}\u{FF3D}\u{FE5E}\u{301E}\u{2019}\u{201D}\u{FF0C}\u{FF0E}\u{FF01}\u{FF1F}\u{FF1B}\u{FF1A}%\u{2030}\u{2103}\u{00B0}\u{FF05}";
+pub(crate) const DEFAULT_LINE_END: &str = "([{'\"\u{300A}\u{300C}\u{300E}\u{3010}\u{FF08}\u{FF5B}\u{3014}\u{3008}\u{FF1C}\u{226A}\u{FF3B}\u{301D}\u{2018}\u{201C}$\u{20A9}\u{00A3}\u{20AC}\u{00A5}\u{FF04}\u{FFE5}";
+
+/// The 줄 앞 and 줄 뒤 lists 사용자 설정 uses: the saved ones, or the built-in ones.
+pub(crate) fn line_break_lists() -> (String, String) {
+    let pick = |id, default: &str| Some(preference_text(id)).filter(|text| !text.trim().is_empty()).unwrap_or_else(|| default.to_owned());
+    (pick(LINE_START_CHARS, DEFAULT_LINE_START), pick(LINE_END_CHARS, DEFAULT_LINE_END))
+}
+
+/// Hands 금칙 문자 설정 to the engine for layout on this thread.
+pub(crate) fn apply_line_break_rules() {
+    if preference_text(LINE_RULES_CUSTOM).trim() == "1" {
+        let (start, end) = line_break_lists();
+        jueony_editor_native::set_line_break_forbidden(Some((&start, &end)));
+    } else {
+        jueony_editor_native::set_line_break_forbidden(None);
+    }
+}
+
 /// 글꼴 목록 › 탭별 목록으로 표시 ("1"): the format bar's 글꼴 list comes in tabs by kind.
 pub(crate) const FONT_LIST_TABS: u16 = 3307;
 

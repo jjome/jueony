@@ -1,0 +1,58 @@
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4646,6 +4646,8 @@ fn convert_pua_enclosed_numbers(composed: &mut ComposedParagraph) {
+ }
+ 
+ mod line_breaking;
++/// 금칙 문자 사용자 설정 for the layout that follows.
++pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+     control_is_width_neutral_marker, frame_metrics_for_line, text_word_ranges,
+ };
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -160,8 +160,32 @@ struct FilledInterval {
+     termination: FillTermination,
+ }
+ 
++thread_local! {
++    /// 금칙 문자 사용자 설정: while set, these lists replace the built-in ones below for layout
++    /// on this thread (layout never leaves the thread that asks for it).
++    static CUSTOM_FORBIDDEN: std::cell::RefCell<Option<(Vec<char>, Vec<char>)>> = const { std::cell::RefCell::new(None) };
++}
++
++/// Sets the characters no line may start with and those no line may end with (whitespace in
++/// the lists is ignored); `None` goes back to the built-in lists. Layout done afterwards on this
++/// thread uses them.
++pub fn set_custom_line_break_forbidden(lists: Option<(&str, &str)>) {
++    let keep = |text: &str| text.chars().filter(|ch| !ch.is_whitespace()).collect::<Vec<char>>();
++    CUSTOM_FORBIDDEN.with_borrow_mut(|slot| *slot = lists.map(|(start, end)| (keep(start), keep(end))));
++}
++
++/// The user's answer for `ch` (line start when `start`), or None while the built-in lists rule.
++fn custom_forbidden(ch: char, start: bool) -> Option<bool> {
++    CUSTOM_FORBIDDEN.with_borrow(|lists| {
++        lists.as_ref().map(|(starts, ends)| if start { starts.contains(&ch) } else { ends.contains(&ch) })
++    })
++}
++
+ /// 줄 머리 금칙: 줄 시작에 올 수 없는 문자
+ pub(crate) fn is_line_start_forbidden(ch: char) -> bool {
++    if let Some(forbidden) = custom_forbidden(ch, true) {
++        return forbidden;
++    }
+     matches!(
+         ch,
+         ')' | ']'
+@@ -239,6 +263,9 @@ fn break_before_hangul_char(
+ }
+ 
+ pub(crate) fn is_line_end_forbidden(ch: char) -> bool {
++    if let Some(forbidden) = custom_forbidden(ch, false) {
++        return forbidden;
++    }
+     matches!(
+         ch,
+         '(' | '['

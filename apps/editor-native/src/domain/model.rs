@@ -1047,6 +1047,8 @@ pub struct DocumentPage {
     pub cell_text_boxes: Vec<PageCellTextBox>,
     /// Unrotated body ellipses and straight lines with plain solid paint.
     pub simple_shapes: Vec<PageSimpleShape>,
+    /// Each simple shape's body control, in the same order, when it is a direct body object.
+    pub simple_shape_owners: Vec<Option<BodyObjectAddress>>,
     /// Lines drawn one by one: 단 구분선 and the sides of paragraph borders that are not one
     /// plain rectangle.
     pub rules: Vec<PageRule>,

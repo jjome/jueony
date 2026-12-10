@@ -801,6 +801,8 @@ mod window_message_dispatch;
 
 pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
+    // 금칙 문자 설정 before the first document is laid out on this thread.
+    crate::phrases::apply_line_break_rules();
     let window = Window::start(launch, Window::draw_initial_frame)?;
     unsafe {
         let mut message = MSG::default();

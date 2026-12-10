@@ -25,6 +25,10 @@ impl WindowState {
         }) {
             return self.open_text_document(hwnd, &path);
         }
+        // A Word document picked under 모든 오피스 문서 goes through the reviewed DOCX copy.
+        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx")) {
+            return self.import_docx_copy_from(hwnd, Some(path));
+        }
         use jueony_editor_native::PreparedFileOpen;
         let chosen = path.clone();
         let prepared = self.preview.borrow().prepare_file_open(path);

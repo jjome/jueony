@@ -2,10 +2,19 @@ use super::*;
 
 impl WindowState {
     pub(super) fn import_docx_copy(&self, hwnd: HWND) {
+        self.import_docx_copy_from(hwnd, None);
+    }
+
+    /// The reviewed DOCX copy, from `picked` when 문서 열기 already chose the file.
+    pub(super) fn import_docx_copy_from(&self, hwnd: HWND, picked: Option<PathBuf>) {
         use jueony_editor_native::docx_copy::{self, DocxCopyError, Reviewed};
         let result = (|| -> std::result::Result<Option<PathBuf>, String> {
-            let Some(source) = file_dialog::open_docx_import(hwnd).map_err(|error| error.to_string())? else {
-                return Ok(None);
+            let source = match picked {
+                Some(source) => source,
+                None => match file_dialog::open_docx_import(hwnd).map_err(|error| error.to_string())? {
+                    Some(source) => source,
+                    None => return Ok(None),
+                },
             };
             let review = Reviewed::load(&source).map_err(docx_copy_message)?;
             let Some(target) = file_dialog::save_text_import(hwnd).map_err(|error| error.to_string())? else {

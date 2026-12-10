@@ -2877,6 +2877,13 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.body_hyperlinks(paragraph))
     }
 
+    fn restyle_hyperlinks(&self, document: &mut Document, ranges: &[TextRange], look: crate::HyperlinkLook) -> Result<(), DocumentError> {
+        let ranges: Vec<rhwp_wrap::TextRange> = ranges.iter().map(|range| rhwp_wrap::TextRange {
+            paragraph: engine_position(TextPosition { paragraph: range.paragraph, byte: 0 }).paragraph, bytes: range.bytes.clone(),
+        }).collect();
+        document.restyle_hyperlinks(&ranges, look.text, look.underline, look.shade).map(|_| ()).map_err(edit_error)
+    }
+
     fn insert_hyperlink_with_look(
         &self, document: &mut Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<(), DocumentError> {

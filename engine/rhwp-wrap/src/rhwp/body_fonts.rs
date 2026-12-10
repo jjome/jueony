@@ -82,7 +82,8 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         }
         let target = range.paragraph;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        // Linked text takes a font too: the core keeps each link mark with its text.
+        let paragraph = super::marked_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let start = before.chars().count();
         let end = start + selected.chars().count();
@@ -675,6 +676,31 @@ mod tests {
             copy.inner.core.document().doc_info.font_faces[0].last().unwrap().hwpx_type_origin,
             Some(FontTypeOrigin::Representative),
         );
+    }
+
+    #[test]
+    fn linked_text_in_a_new_document_takes_an_installed_font_and_stays_linked() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "link text" }).unwrap();
+        document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes: 0..4 }, uri: "https://example.com/" }).unwrap();
+        let original = document.body_font_ids_at(TextPosition { paragraph, byte: 0 }).unwrap();
+        let names: [String; 7] = std::array::from_fn(|slot| {
+            document.font_declarations(slot).unwrap().into_iter().find(|(id, _)| *id == original[slot]).unwrap().1
+        });
+        let mut names: [&str; 7] = std::array::from_fn(|slot| names[slot].as_str());
+        names[1] = "Jueony Link Face";
+        let mut confirmed = [false; 7];
+        confirmed[1] = true;
+        document.add_verified_ttf_to_body_fonts(TextRange { paragraph, bytes: 0..4 }, names, confirmed).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_hyperlinks(paragraph), vec![(0..4, "https://example.com/".to_owned())], "{format:?}");
+            let ids = reopened.body_font_ids_at(TextPosition { paragraph, byte: 0 }).unwrap();
+            let latin = reopened.font_declarations(1).unwrap();
+            assert_eq!(latin.iter().find(|(id, _)| *id == ids[1]).unwrap().1, "Jueony Link Face", "{format:?}");
+            assert_eq!(reopened.body_font_ids_at(TextPosition { paragraph, byte: 5 }).unwrap(), original, "{format:?}");
+        }
     }
 
     #[test]

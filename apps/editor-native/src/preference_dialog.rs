@@ -47,7 +47,7 @@ static CONTROLS: [Control; 232] = [
     c(3003, Kind::Check, [45, 105, 179, 20], "파일 메뉴에 최근 문서 보이기"),
     field(3004, [221, 106, 81, 18], ""),
     c(3005, Kind::Check, [45, 132, 218, 20], "최근 문서 목록에 임시 폴더 문서 표시"),
-    off(3006, Kind::Check, [45, 156, 165, 20], "모든 오피스 문서 표시"),
+    c(3006, Kind::Check, [45, 156, 165, 20], "모든 오피스 문서 표시"),
     c(3007, Kind::Section, [35, 184, 247, 16], "불러오기"),
     c(3008, Kind::Radio, [45, 205, 82, 20], "새 창으로"),
     c(3009, Kind::Radio, [125, 205, 132, 20], "현재 창에 새 탭으로"),
@@ -67,16 +67,16 @@ static CONTROLS: [Control; 232] = [
     off(3023, Kind::Label, [45, 401, 57, 20], "시작 설정"),
     off(3024, Kind::Combo, [98, 399, 250, 23], ""),
     c(3025, Kind::Section, [35, 432, 517, 16], "하이퍼링크 글자 모양"),
-    off(3026, Kind::Label, [45, 456, 32, 20], "글꼴"),
-    off(3027, Kind::Combo, [112, 454, 200, 23], ""),
+    c(3026, Kind::Label, [45, 456, 32, 20], "글꼴"),
+    c(3027, Kind::Combo, [112, 454, 200, 23], ""),
     c(3028, Kind::Label, [45, 486, 46, 20], "음영 색"),
     c(3029, Kind::Combo, [112, 484, 91, 23], ""),
     c(3030, Kind::Check, [209, 486, 57, 20], "밑줄"),
-    off(3031, Kind::Label, [45, 516, 71, 20], "열어 본 링크"),
-    off(3032, Kind::Combo, [112, 514, 91, 23], ""),
+    c(3031, Kind::Label, [45, 516, 71, 20], "열어 본 링크"),
+    c(3032, Kind::Combo, [112, 514, 91, 23], ""),
     c(3033, Kind::Label, [209, 516, 107, 20], "열어 보지 않은 링크"),
     c(3034, Kind::Combo, [312, 514, 91, 23], ""),
-    off(3035, Kind::Check, [45, 543, 107, 20], "문서 전체 적용"),
+    c(3035, Kind::Check, [45, 543, 107, 20], "문서 전체 적용"),
     c(3100, Kind::Section, [35, 57, 517, 16], "저장"),
     c(3101, Kind::Check, [45, 81, 107, 20], "백업 파일 만듦"),
     c(3102, Kind::Label, [150, 81, 57, 20], "저장 경로"),
@@ -161,8 +161,8 @@ static CONTROLS: [Control; 232] = [
     field(RECENT_FONT_COUNT, [207, 106, 81, 18], ""),
     c(3304, Kind::Check, [45, 132, 176, 20], "화면 글꼴을 뚜렷하게 보이기"),
     c(3305, Kind::Section, [35, 160, 517, 16], "글꼴 목록"),
-    off(3306, Kind::Radio, [45, 181, 129, 20], "단일 목록으로 표시"),
-    off(3307, Kind::Radio, [45, 205, 129, 20], "탭별 목록으로 표시"),
+    c(3306, Kind::Radio, [45, 181, 129, 20], "단일 목록으로 표시"),
+    c(3307, Kind::Radio, [45, 205, 129, 20], "탭별 목록으로 표시"),
     off(3308, Kind::Button, [65, 227, 96, 24], "글꼴 목록 설정"),
     off(3309, Kind::Button, [167, 227, 70, 24], "처음 값으로"),
     c(3310, Kind::Check, [65, 256, 132, 20], "오피스 글꼴 우선 표시"),
@@ -289,6 +289,8 @@ pub(crate) struct PreferenceChoice {
     pub(crate) recovery: Option<AutoRecoverySchedule>,
     /// 최근에 사용한 글꼴: `Some(None)` hides them, `Some(Some(n))` shows n.
     pub(crate) recent_fonts: Option<Option<u8>>,
+    /// 하이퍼링크 글자 모양's 문서 전체 적용: every link in the document takes the chosen look.
+    pub(crate) restyle_links: bool,
 }
 
 /// 용지 종류 as listed, with width and length in millimetres; the last is 사용자 정의.
@@ -447,6 +449,9 @@ fn initialize_values(window: HWND, state: &State) {
     }
     set_text(window, crate::phrases::SIM_SAVE_FOLDER, &crate::phrases::preference_text(crate::phrases::SIM_SAVE_FOLDER));
     set_text(window, crate::phrases::TEMPLATE_DOCUMENT, &crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT));
+    // 글꼴 목록: 단일 목록 or 탭별 목록.
+    let tabs = crate::phrases::font_list_tabs();
+    let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, if tabs { 3307 } else { 3306 }) };
     // 하이퍼링크 글자 모양: 음영 색 and 열어 보지 않은 링크's colour.
     for (id, names) in [
         (crate::phrases::LINK_SHADE, crate::phrases::LINK_SHADES.map(|(name, _)| name)),
@@ -455,6 +460,14 @@ fn initialize_values(window: HWND, state: &State) {
         let chosen = crate::phrases::preference_text(id).trim().parse::<usize>().ok().filter(|&index| index < names.len()).unwrap_or(0);
         hd::fill_combo(window, id, &names, chosen);
     }
+    let visited = crate::phrases::preference_text(crate::phrases::LINK_VISITED_COLOUR).trim().parse::<usize>().ok()
+        .filter(|&index| index < crate::phrases::LINK_COLOURS.len()).unwrap_or(crate::phrases::LINK_VISITED_DEFAULT);
+    hd::fill_combo(window, crate::phrases::LINK_VISITED_COLOUR, &crate::phrases::LINK_COLOURS.map(|(name, _)| name), visited);
+    // 글꼴: the text's own font, or any installed one.
+    let fonts = link_fonts();
+    let names: Vec<&str> = fonts.iter().map(String::as_str).collect();
+    let kept = crate::phrases::hyperlink_font().and_then(|font| fonts.iter().position(|name| *name == font)).unwrap_or(0);
+    hd::fill_combo(window, crate::phrases::LINK_FONT, &names, kept);
     let [_, across, down] = crate::phrases::table_position().unwrap_or(TABLE_POSITION_START);
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
@@ -527,6 +540,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::BINDING, state.binding.get().to_string()));
     texts.push((crate::phrases::SIM_SAVE_FOLDER, text(window, crate::phrases::SIM_SAVE_FOLDER).trim().to_owned()));
     texts.push((crate::phrases::TEMPLATE_DOCUMENT, text(window, crate::phrases::TEMPLATE_DOCUMENT).trim().to_owned()));
+    texts.push((crate::phrases::FONT_LIST_TABS, if ticked(window, 3307) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::HTML_PASTE_KIND, hd::combo_selection(window, crate::phrases::HTML_PASTE_KIND).unwrap_or(0).min(1).to_string()));
@@ -534,7 +548,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_SAVE_CODE, hd::combo_selection(window, crate::phrases::TEXT_SAVE_CODE).unwrap_or(0).to_string()));
-    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
+    for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
     // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.
@@ -551,10 +565,14 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     if kept.is_some() || position != TABLE_POSITION_START {
         texts.push((crate::phrases::TABLE_POSITION, position.map(|value| value.to_string()).join(",")));
     }
+    let font = hd::combo_selection(window, crate::phrases::LINK_FONT).filter(|&index| index > 0)
+        .and_then(|index| link_fonts().get(index).cloned()).unwrap_or_default();
+    texts.push((crate::phrases::LINK_FONT, font));
     crate::phrases::save_preference_texts(&texts);
     let mut choice = state.choice.get();
     choice.paper = (paper != state.offer.paper).then_some(paper);
     choice.recovery = (schedule != state.offer.recovery).then_some(schedule);
+    choice.restyle_links = ticked(window, 3035);
     let (was_shown, was_count) = state.offer.recent_fonts;
     choice.recent_fonts = (shown != was_shown || (shown && count != was_count)).then_some(shown.then_some(count));
     state.choice.set(choice);
@@ -730,6 +748,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (id @ (3511 | 3513 | 3514), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3511, 3514, i32::from(id)) };
             }
+            (id @ (3306 | 3307), 0) => {
+                let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3306, 3307, i32::from(id)) };
+            }
             (id @ (3506 | 3508), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, i32::from(id)) };
             }
@@ -788,4 +809,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 fn state_of(window: HWND) -> &'static State {
     unsafe { &*(GetWindowLongPtrW(window, STATE) as *const State) }
+}
+
+/// 하이퍼링크 글자 모양's 글꼴 list: keep the text's font, then every installed font.
+fn link_fonts() -> Vec<String> {
+    std::iter::once(crate::phrases::LINK_FONT_KEEP.to_owned()).chain(crate::font_check::installed_families()).collect()
 }

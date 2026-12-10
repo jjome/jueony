@@ -29,6 +29,9 @@ mod object_box;
 #[cfg(test)]
 #[path = "preview/template_document_test.rs"]
 mod template_document_test;
+#[cfg(test)]
+#[path = "preview/hyperlink_typing_test.rs"]
+mod hyperlink_typing_test;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
 #[path = "preview/group_draft.rs"]

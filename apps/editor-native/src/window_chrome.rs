@@ -810,6 +810,18 @@ impl WindowState {
         if let Some(schedule) = choice.recovery {
             self.store_auto_recovery_schedule(owner, schedule);
         }
+        if choice.restyle_links {
+            let restyled = self.preview.try_borrow_mut().map_err(|_| DocumentError::Unsupported)
+                .and_then(|mut preview| preview.restyle_all_hyperlinks(crate::phrases::hyperlink_look()));
+            match restyled {
+                Ok(0) => self.set_notice(owner, "문서에 하이퍼링크가 없습니다."),
+                Ok(count) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.set_notice(owner, &format!("하이퍼링크 {count}개에 글자 모양을 적용했습니다."));
+                }
+                Err(_) => self.set_notice(owner, "하이퍼링크 글자 모양을 문서 전체에 적용할 수 없습니다."),
+            }
+        }
         self.refresh_file_view(owner);
         if choice.recovery_dialog {
             let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::AutoRecoverySettings as usize), windows::Win32::Foundation::LPARAM(0)) };
@@ -1152,17 +1164,34 @@ impl WindowState {
     }
 
     /// 서식 도구 상자에서 글꼴 미리 보기: the font list with each name drawn in its own font.
-    fn chrome_font_choice(&self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>, declared: usize) -> Option<usize> {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, MF_SEPARATOR, TPM_NONOTIFY, TPM_RETURNCMD};
+    fn chrome_font_choice(
+        &self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>,
+        tabs: Option<&[(&str, std::ops::Range<usize>)]>, declared: usize,
+    ) -> Option<usize> {
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, MF_POPUP, MF_SEPARATOR, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
-        for index in 0..names.len() {
-            // A line parts the document's own fonts from the installed ones after them.
-            if index == declared && index > 0 {
-                let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-            }
+        let add = |menu: HMENU, index: usize| {
             let flags = if checked == Some(index) { MF_OWNERDRAW | MF_CHECKED } else { MF_OWNERDRAW };
             // An owner-drawn item's "text" is its item data: the index into FONT_PREVIEW.
             let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(index as *const u16)) };
+        };
+        match tabs {
+            // 탭별 목록: one submenu per kind of font; the menu owns and frees them.
+            Some(tabs) => for (label, range) in tabs {
+                let Ok(part) = (unsafe { CreatePopupMenu() }) else { continue };
+                for index in range.clone() {
+                    add(part, index);
+                }
+                let wide: Vec<u16> = label.encode_utf16().chain([0]).collect();
+                let _ = unsafe { AppendMenuW(menu, MF_POPUP, part.0 as usize, PCWSTR(wide.as_ptr())) };
+            },
+            None => for index in 0..names.len() {
+                // A line parts the document's own fonts from the installed ones after them.
+                if index == declared && index > 0 {
+                    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+                }
+                add(menu, index);
+            },
         }
         FONT_PREVIEW.set(names.to_vec());
         let mut point = anchor;
@@ -1206,13 +1235,23 @@ impl WindowState {
         let order = crate::phrases::font_list_order(&declared);
         let mut names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
         let current = order.iter().position(|&index| fonts[index].0 == target.shape.fonts[slot]);
-        // Hangul lists every installed font after the document's own ones.
+        // Hangul lists every installed font after the document's own ones; 탭별 목록 puts the
+        // Hangul fonts and the others under tabs of their own.
         let own = names.len();
-        let installed: Vec<String> = crate::font_check::installed_families().into_iter().filter(|name| !declared.contains(name)).collect();
-        let installed_order = crate::phrases::font_list_order(&installed);
-        names.extend(installed_order.iter().map(|&index| installed[index].clone()));
+        let tabs = crate::phrases::font_list_tabs();
+        let installed: Vec<(String, bool)> = crate::font_check::installed_family_scripts().into_iter()
+            .filter(|(name, _)| !declared.contains(name)).collect();
+        let mut groups = vec![("문서 글꼴", 0..own)];
+        let kinds: &[Option<bool>] = if tabs { &[Some(true), Some(false)] } else { &[None] };
+        for kind in kinds {
+            let part: Vec<String> = installed.iter().filter(|(_, hangul)| kind.is_none_or(|wanted| *hangul == wanted))
+                .map(|(name, _)| name.clone()).collect();
+            let start = names.len();
+            names.extend(crate::phrases::font_list_order(&part).into_iter().map(|index| part[index].clone()));
+            groups.push((match kind { Some(true) => "한글 글꼴", Some(false) => "영문·기타 글꼴", None => "설치된 글꼴" }, start..names.len()));
+        }
         let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
-            self.chrome_font_choice(source, anchor, &names, current, own)
+            self.chrome_font_choice(source, anchor, &names, current, if tabs { Some(&groups) } else { None }, own)
         } else {
             self.chrome_choice(source, anchor, &names, current)
         };

@@ -30,13 +30,18 @@ pub(crate) fn missing_fonts(names: impl IntoIterator<Item = String>) -> Vec<Stri
 /// Every installed font family, by its Korean name where it has one, sorted, without the
 /// vertical-writing "@" faces: what 글꼴 lists after the document's own fonts.
 pub(crate) fn installed_families() -> Vec<String> {
+    installed_family_scripts().into_iter().map(|(name, _)| name).collect()
+}
+
+/// [`installed_families`] with whether each family draws Hangul (가), for 탭별 목록's tabs.
+pub(crate) fn installed_family_scripts() -> Vec<(String, bool)> {
     let Ok(factory) = (unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }) else { return Vec::new() };
     let mut collection = None;
     if unsafe { factory.GetSystemFontCollection(&mut collection, false) }.is_err() {
         return Vec::new();
     }
     let Some(collection) = collection else { return Vec::new() };
-    let mut families: Vec<String> = Vec::new();
+    let mut families: Vec<(String, bool)> = Vec::new();
     for index in 0..unsafe { collection.GetFontFamilyCount() } {
         let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else { continue };
         let Ok(names) = (unsafe { family.GetFamilyNames() }) else { continue };
@@ -56,8 +61,9 @@ pub(crate) fn installed_families() -> Vec<String> {
             continue;
         }
         let name = String::from_utf16_lossy(&buffer[..length as usize]);
-        if !name.trim().is_empty() && !name.starts_with('@') && !families.contains(&name) {
-            families.push(name);
+        if !name.trim().is_empty() && !name.starts_with('@') && !families.iter().any(|(known, _)| *known == name) {
+            let hangul = unsafe { family.GetFont(0) }.and_then(|font| unsafe { font.HasCharacter(0xAC00) }).is_ok_and(|has| has.as_bool());
+            families.push((name, hangul));
         }
     }
     families.sort();
@@ -70,6 +76,14 @@ mod tests {
     fn installed_fonts_pass_and_made_up_ones_are_named_once() {
         let names = ["Arial", "없는 글꼴 이름 7731", "Arial", "없는 글꼴 이름 7731", ""].map(str::to_owned);
         assert_eq!(super::missing_fonts(names), vec!["없는 글꼴 이름 7731".to_owned()]);
+    }
+
+    #[test]
+    fn families_say_whether_they_draw_hangul() {
+        let families = super::installed_family_scripts();
+        // Windows ships 맑은 고딕 with Hangul and Arial without it.
+        assert_eq!(families.iter().find(|(name, _)| name == "맑은 고딕").map(|(_, hangul)| *hangul), Some(true), "{families:?}");
+        assert_eq!(families.iter().find(|(name, _)| name == "Arial").map(|(_, hangul)| *hangul), Some(false));
     }
 
     #[test]

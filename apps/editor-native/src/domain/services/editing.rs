@@ -1176,6 +1176,16 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
+    pub(crate) fn restyle_hyperlinks(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.restyle_hyperlinks(document, ranges, look))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_hyperlink_with_look(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<DocumentVersion, DocumentError> {

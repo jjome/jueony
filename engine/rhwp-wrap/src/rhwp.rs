@@ -579,6 +579,14 @@ impl EngineDocument {
         &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
+        // A caret right on a field's edge (just after a new link) types plain text beside it.
+        if range.bytes.is_empty() && !replacement.is_empty()
+            && matches!(typable_paragraph(&self.core, target, &range.bytes), Err(EditDocumentError::UnsupportedContent))
+        {
+            if let Some(edit) = self.insert_beside_field(range.clone(), replacement, snapshot)? {
+                return Ok(edit);
+            }
+        }
         let original = typable_paragraph(&self.core, target, &range.bytes)?.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
 
@@ -609,6 +617,92 @@ impl EngineDocument {
             affected_from: target,
             insertion_end,
         })
+    }
+
+    /// Typing with the caret on a field's edge: the new text goes outside the field (after a
+    /// field that ends there, before one that starts there), and every field keeps its span.
+    /// None when the caret is not on such an edge, so the usual refusal stands.
+    fn insert_beside_field(
+        &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
+    ) -> Result<Option<AppliedEdit>, EditDocumentError> {
+        use ::rhwp::model::control::CTRL_CHAR_CODE_UNITS;
+        let target = range.paragraph;
+        let Some(paragraph) = body_paragraph(&self.core, target) else { return Ok(None) };
+        let only_fields = paragraph.controls.iter().all(|control| {
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
+        });
+        let Some(at) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return Ok(None) };
+        let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
+        let on_edge = fields.iter().any(|&(start, end)| start == at || end == at);
+        let inside = fields.iter().any(|&(start, end)| start == end || (start < at && at < end));
+        if !only_fields || !on_edge || inside || replacement.chars().any(char::is_control)
+            || has_unmapped_paragraph_metadata(paragraph) || !form_objects::edit_keeps_forms(paragraph, at, at)
+        {
+            return Ok(None);
+        }
+        // Where the new text's code units start: after the end marks of fields ending here,
+        // before the start marks of fields starting here.
+        let offsets = paragraph.char_offsets.clone();
+        let chars: Vec<char> = paragraph.text.chars().collect();
+        if offsets.len() != chars.len() {
+            return Ok(None);
+        }
+        let ends_here = fields.iter().filter(|&&(_, end)| end == at).count() as u32;
+        let starts_here = fields.iter().filter(|&&(start, _)| start == at).count() as u32;
+        let base = match at {
+            0 => match offsets.first() {
+                Some(&first) => first.checked_sub((ends_here + starts_here) * CTRL_CHAR_CODE_UNITS),
+                None => return Ok(None),
+            },
+            _ => Some(offsets[at - 1] + chars[at - 1].len_utf16() as u32),
+        };
+        let Some(base) = base else { return Ok(None) };
+        if at < chars.len() && offsets[at] != base + (ends_here + starts_here) * CTRL_CHAR_CODE_UNITS {
+            // Something other than field marks sits on this edge.
+            return Ok(None);
+        }
+        let new_start = base + ends_here * CTRL_CHAR_CODE_UNITS;
+        let added = replacement.encode_utf16().count() as u32;
+        let added_chars = replacement.chars().count();
+        let mut expected_offsets: Vec<u32> = offsets[..at].to_vec();
+        let mut next = new_start;
+        for ch in replacement.chars() {
+            expected_offsets.push(next);
+            next += ch.len_utf16() as u32;
+        }
+        expected_offsets.extend(offsets[at..].iter().map(|offset| offset + added));
+        let expected_fields: Vec<(usize, usize)> = fields.iter().map(|&(start, end)| {
+            if start >= at { (start + added_chars, end + added_chars) } else { (start, end) }
+        }).collect();
+        let expected_count = paragraph.char_count + added;
+        let mut expected_text = paragraph.text.clone();
+        expected_text.insert_str(range.bytes.start, replacement);
+        let apply = |core: &mut DocumentCore| {
+            replace_body_scalars(core, target, at..at, replacement)?;
+            require_body_text(core, target, &expected_text)?;
+            let paragraph = core.document_mut().sections.get_mut(target.section)
+                .and_then(|section| section.paragraphs.get_mut(target.paragraph)).ok_or(EditDocumentError::EditFailed)?;
+            if paragraph.field_ranges.len() != expected_fields.len() || paragraph.char_offsets.len() != expected_offsets.len() {
+                return Err(EditDocumentError::EditFailed);
+            }
+            for (field, &(start, end)) in paragraph.field_ranges.iter_mut().zip(&expected_fields) {
+                field.start_char_idx = start;
+                field.end_char_idx = end;
+            }
+            paragraph.char_offsets = expected_offsets;
+            paragraph.char_count = expected_count;
+            Ok(())
+        };
+        if let Some(snapshot) = snapshot {
+            Self::apply_with_rollback(&mut self.core, snapshot, apply)?;
+        } else {
+            self.atomic_edit(apply)?;
+        }
+        Ok(Some(AppliedEdit {
+            changed: true,
+            affected_from: target,
+            insertion_end: Some(TextPosition { paragraph: target, byte: range.bytes.start + replacement.len() }),
+        }))
     }
 
     pub(super) fn replace_body_text_ranges(

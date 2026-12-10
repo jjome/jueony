@@ -643,7 +643,57 @@ impl Preview {
         let updated = self.editor.insert_hyperlink_with_look(version, TextRange { paragraph, bytes: range.clone() }, uri, crate::phrases::hyperlink_look())?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: range.end } }));
+        // 하이퍼링크 글자 모양's 글꼴; a font the document cannot take leaves the link as made.
+        if let Some(font) = crate::phrases::hyperlink_font() {
+            let _ = self.put_font_name_on(TextRange { paragraph, bytes: range }, &font);
+        }
         Ok(())
+    }
+
+    /// 하이퍼링크 글자 모양's 문서 전체 적용: every link in the body takes `look`, in one undo step.
+    /// Returns how many links changed.
+    pub(crate) fn restyle_all_hyperlinks(&mut self, look: jueony_editor_native::HyperlinkLook) -> Result<usize, DocumentError> {
+        let mut ranges = Vec::new();
+        let mut section = 0;
+        loop {
+            let mut index = 0;
+            while self.editor.paragraph(self.version, jueony_editor_native::Paragraph { section, index }).is_ok() {
+                let paragraph = jueony_editor_native::Paragraph { section, index };
+                for (bytes, _) in self.editor.body_hyperlinks(self.version, paragraph)? {
+                    ranges.push(TextRange { paragraph, bytes });
+                }
+                index += 1;
+            }
+            if index == 0 {
+                break;
+            }
+            section += 1;
+        }
+        if ranges.is_empty() {
+            return Ok(0);
+        }
+        let version = self.editor.restyle_hyperlinks(self.version, &ranges, look)?;
+        self.refresh_formatted_body(version);
+        // 글꼴 goes on each link after the look; a link the font cannot reach keeps its font.
+        if let Some(font) = crate::phrases::hyperlink_font() {
+            for range in &ranges {
+                let _ = self.put_font_name_on(range.clone(), &font);
+            }
+        }
+        Ok(ranges.len())
+    }
+
+    /// Ctrl+클릭 on a link: its address, after the link takes 열어 본 링크's look.
+    pub(crate) fn visit_hyperlink_at(&mut self, x: f64, y: f64) -> Option<String> {
+        let page = self.page()?.index;
+        let at = self.editor.hit_test_body(self.version, page, x, y).ok()??;
+        let (bytes, uri) = self.editor.body_hyperlinks(self.version, at.paragraph).ok()?
+            .into_iter().find(|(bytes, _)| bytes.contains(&at.byte))?;
+        let range = TextRange { paragraph: at.paragraph, bytes };
+        if let Ok(version) = self.editor.restyle_hyperlinks(self.version, &[range], crate::phrases::visited_hyperlink_look()) {
+            self.refresh_formatted_body(version);
+        }
+        Some(uri)
     }
 
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the

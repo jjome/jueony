@@ -1290,6 +1290,11 @@ impl Host {
         self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
     }
 
+    pub(crate) fn restyle_hyperlinks(&mut self, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.restyle_hyperlinks(doc, version, ranges, look)
+    }
+
     pub(crate) fn insert_hyperlink_with_look(
         &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<DocumentVersion, DocumentError> {

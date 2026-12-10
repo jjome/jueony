@@ -4364,6 +4364,14 @@ impl Document {
 
     /// Links body text to `uri` in 하이퍼링크 글자 모양: `colour`, a matching underline when
     /// `underline`, and a `shade` behind it, in one edit.
+    /// Gives linked text at `ranges` the look `colour`, an underline or none, and `shade` or
+    /// none, in one edit (하이퍼링크 글자 모양's 문서 전체 적용, 열어 본 링크).
+    pub fn restyle_hyperlinks(
+        &mut self, ranges: &[TextRange], colour: [u8; 3], underline: bool, shade: Option<[u8; 3]>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.restyle_hyperlinks(ranges, colour, underline, shade)
+    }
+
     pub fn insert_hyperlink_with_look(
         &mut self, range: TextRange, uri: &str, colour: [u8; 3], underline: bool, shade: Option<[u8; 3]>,
     ) -> Result<AppliedEdit, EditDocumentError> {

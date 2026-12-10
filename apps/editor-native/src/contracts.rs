@@ -837,6 +837,11 @@ pub(crate) trait DocumentEngine {
     }
 
     /// As [`Self::insert_hyperlink`], in 환경 설정's 하이퍼링크 글자 모양.
+    /// 하이퍼링크 글자 모양's 문서 전체 적용 and 열어 본 링크: linked text at `ranges` takes `look`.
+    fn restyle_hyperlinks(&self, _document: &mut Self::Document, _ranges: &[TextRange], _look: crate::HyperlinkLook) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_hyperlink_with_look(
         &self, document: &mut Self::Document, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<(), DocumentError> {

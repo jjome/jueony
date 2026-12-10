@@ -83,7 +83,10 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
         });
         return Ok(selected);
     }
-    // 텍스트 문서 open as a new document.
+    // 텍스트 문서 open as a new document; DOCX only when 모든 오피스 문서 표시 lists it.
+    if crate::phrases::preference(crate::phrases::ALL_OFFICE) {
+        return selected_path_or(&dialog, owner, &["txt", "htm", "html", "docx"]);
+    }
     selected_path_or(&dialog, owner, &["txt", "htm", "html"])
 }
 
@@ -183,12 +186,22 @@ pub(crate) use modal_test::{LINKED_REFERENCE_REQUEST, REFERENCE_PICKER_OPENED};
 pub(crate) use modal_test::TEMPORARY_REFERENCE_REQUEST;
 
 fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
-    configured_input_dialog("문서 열기", &[
+    let mut filters = Vec::new();
+    // 환경 설정 › 모든 오피스 문서 표시: one list of every document Jueony can bring in, Word's
+    // DOCX included (it comes in as a reviewed HWPX copy).
+    if crate::phrases::preference(crate::phrases::ALL_OFFICE) {
+        filters.push(COMDLG_FILTERSPEC {
+            pszName: w!("모든 오피스 문서 (*.hwp; *.hwpx; *.docx; *.txt; *.htm; *.html)"),
+            pszSpec: w!("*.hwp;*.hwpx;*.docx;*.txt;*.htm;*.html"),
+        });
+    }
+    filters.extend([
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") },
         // 텍스트 문서 open as a new document, read as 환경 설정 › 코드 형식 says.
         COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
         COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm; *.html)"), pszSpec: w!("*.htm;*.html") },
-    ])
+    ]);
+    configured_input_dialog("문서 열기", &filters)
 }
 
 pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

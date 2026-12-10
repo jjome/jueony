@@ -152,6 +152,32 @@ pub(crate) const LINK_COLOURS: [(&str, [u8; 3]); 5] =
 pub(crate) const LINK_SHADES: [(&str, Option<[u8; 3]>); 5] =
     [("없음", None), ("노랑", Some([255, 255, 0])), ("연두", Some([204, 255, 153])), ("하늘색", Some([204, 236, 255])), ("분홍", Some([255, 204, 229]))];
 
+/// 글꼴 목록 › 탭별 목록으로 표시 ("1"): the format bar's 글꼴 list comes in tabs by kind.
+pub(crate) const FONT_LIST_TABS: u16 = 3307;
+
+pub(crate) fn font_list_tabs() -> bool {
+    preference_text(FONT_LIST_TABS).trim() == "1"
+}
+
+/// 하이퍼링크 글자 모양's 글꼴: a font name links take; empty keeps the text's own font.
+pub(crate) const LINK_FONT: u16 = 3027;
+pub(crate) const LINK_FONT_KEEP: &str = "본문 글꼴 유지";
+
+pub(crate) fn hyperlink_font() -> Option<String> {
+    Some(preference_text(LINK_FONT).trim().to_owned()).filter(|name| !name.is_empty())
+}
+
+/// 열어 본 링크: the colour a link takes once followed (an index into `LINK_COLOURS`, 보라 when unset).
+pub(crate) const LINK_VISITED_COLOUR: u16 = 3032;
+pub(crate) const LINK_VISITED_DEFAULT: usize = 4;
+
+/// How a followed link looks: 열어 본 링크's colour with the new-link underline and shade.
+pub(crate) fn visited_hyperlink_look() -> jueony_editor_native::HyperlinkLook {
+    let index = preference_text(LINK_VISITED_COLOUR).trim().parse::<usize>().unwrap_or(LINK_VISITED_DEFAULT);
+    let colour = LINK_COLOURS.get(index).map_or(LINK_COLOURS[LINK_VISITED_DEFAULT].1, |(_, colour)| *colour);
+    jueony_editor_native::HyperlinkLook { text: colour, ..hyperlink_look() }
+}
+
 /// How a new hyperlink looks, from 환경 설정.
 pub(crate) fn hyperlink_look() -> jueony_editor_native::HyperlinkLook {
     let index = |id| preference_text(id).trim().parse::<usize>().unwrap_or(0);
@@ -197,6 +223,8 @@ pub(crate) fn html_read_code() -> Option<usize> {
 /// 글꼴 › 오피스 글꼴 우선 표시: the font list puts the fonts Windows and Office share first.
 /// 일부분 선택만으로 개체 전체 선택: 개체 선택's box takes every object it touches, not only those inside.
 pub(crate) const PARTIAL_OBJECT_SELECT: u16 = 3601;
+/// 모든 오피스 문서 표시: 문서 열기 lists every document Jueony can bring in, Word's DOCX included.
+pub(crate) const ALL_OFFICE: u16 = 3006;
 pub(crate) const OFFICE_FONTS_FIRST: u16 = 3310;
 const OFFICE_FONTS: [&str; 18] = [
     "맑은 고딕", "굴림", "굴림체", "돋움", "돋움체", "바탕", "바탕체", "궁서", "궁서체",
@@ -297,9 +325,9 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 30] = [
+pub(crate) const PREFERENCES: [(u16, bool); 31] = [
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
-    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false),
+    (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, false), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false),
 ];
 
 thread_local! {
@@ -692,8 +720,8 @@ mod tests {
     #[test]
     fn preferences_keep_their_start_until_a_valid_line_changes_them() {
         assert_eq!(parse_preferences(""), PREFERENCES.to_vec());
-        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false), (3109, false), (3601, false)]);
-        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true), (3109, true), (3601, true)];
+        assert_eq!(parse_preferences("3003=0\n3711=1\n3017=yes\n9=1\n3101=1\n"), vec![(3003, false), (3015, true), (3017, false), (3711, true), (3101, true), (3010, false), (3706, true), (3020, false), (3014, false), (3005, true), (3107, false), (3030, true), (3106, false), (3304, false), (3016, false), (3115, false), (3707, true), (3705, false), (3708, true), (3301, true), (3108, false), (3113, false), (3504, false), (3509, false), (3515, false), (3519, false), (3318, true), (3310, false), (3109, false), (3601, false), (3006, false)]);
+        let saved = [(3003, false), (3015, false), (3017, true), (3711, true), (3101, false), (3010, true), (3706, false), (3020, true), (3014, true), (3005, false), (3107, true), (3030, false), (3106, true), (3304, true), (3016, true), (3115, true), (3707, false), (3705, true), (3708, false), (3301, false), (3108, true), (3113, true), (3504, true), (3509, true), (3515, true), (3519, true), (3318, false), (3310, true), (3109, true), (3601, true), (3006, true)];
         assert_eq!(parse_preferences(&format_preferences(&saved)), saved.to_vec());
         assert!(preference(SHOW_RECENT) && preference(super::TABLE_TAB) && !preference(CONFIRM_QUIT) && !preference(TITLE_PATH));
     }

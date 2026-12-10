@@ -1421,6 +1421,12 @@ impl Jueony {
     }
 
     /// As [`Self::insert_hyperlink`], with 환경 설정's 하이퍼링크 글자 모양, as one undo step.
+    /// 하이퍼링크 글자 모양's 문서 전체 적용 and 열어 본 링크: linked text at `ranges` takes `look`
+    /// in one undo step; every range must lie inside one link.
+    pub fn restyle_hyperlinks(&mut self, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook) -> Result<DocumentVersion, DocumentError> {
+        self.host.restyle_hyperlinks(version, ranges, look)
+    }
+
     pub fn insert_hyperlink_with_look(
         &mut self, version: DocumentVersion, range: TextRange, uri: &str, look: crate::HyperlinkLook,
     ) -> Result<DocumentVersion, DocumentError> {

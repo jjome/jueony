@@ -104,6 +104,16 @@ impl Preview {
     /// every slot, otherwise slot `language - 1` only. InvalidRange without a block.
     pub(crate) fn apply_installed_font(&mut self, language: usize, name: &str) -> Result<(), DocumentError> {
         let selection = self.body_font_selection()?;
+        self.put_font_name(selection, language, name)
+    }
+
+    /// 하이퍼링크 글자 모양's 글꼴 on body text at `range`, every language slot.
+    pub(crate) fn put_font_name_on(&mut self, range: TextRange, name: &str) -> Result<(), DocumentError> {
+        let (source_ids, mixed) = self.editor.body_font_range_ids(self.version, range.clone())?;
+        self.put_font_name(BodyFontSelection { range, source_ids, mixed }, 0, name)
+    }
+
+    fn put_font_name(&mut self, selection: BodyFontSelection, language: usize, name: &str) -> Result<(), DocumentError> {
         let changes = |slot: usize| language == 0 || slot + 1 == language;
         let mut names: [String; 7] = Default::default();
         let mut confirmed_ttf = [false; 7];

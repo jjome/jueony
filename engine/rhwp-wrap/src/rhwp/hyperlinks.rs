@@ -47,6 +47,47 @@ impl EngineDocument {
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
     }
 
+    /// 하이퍼링크 글자 모양's 문서 전체 적용 and 열어 본 링크: gives linked text at `ranges` the
+    /// look `colour`, an underline in that colour or none, and `shade` or no shade, in one edit.
+    /// Every range must lie in one link.
+    pub(crate) fn restyle_hyperlinks(
+        &mut self, ranges: &[TextRange], colour: [u8; 3], underline: bool, shade: Option<[u8; 3]>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let Some(first) = ranges.first() else { return Err(EditDocumentError::InvalidRange) };
+        let mut spans = Vec::new();
+        for range in ranges {
+            let target = range.paragraph;
+            let linked = self.body_hyperlinks(target).into_iter()
+                .any(|(bytes, _)| bytes.start <= range.bytes.start && range.bytes.end <= bytes.end);
+            let paragraph = super::body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
+            let (Some(start), Some(end)) = (scalar(range.bytes.start), scalar(range.bytes.end)) else {
+                return Err(EditDocumentError::InvalidRange);
+            };
+            if !linked || start >= end {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            spans.push((target, start, end));
+        }
+        let hex = |[red, green, blue]: [u8; 3]| format!("#{red:02X}{green:02X}{blue:02X}");
+        let mut look = serde_json::json!({ "textColor": hex(colour), "underline": underline });
+        if underline {
+            look["underlineType"] = "Bottom".into();
+            look["underlineColor"] = hex(colour).into();
+        }
+        // White is how 형광펜 takes a shade away.
+        look["shadeColor"] = hex(shade.unwrap_or([255, 255, 255])).into();
+        let look = look.to_string();
+        self.atomic_edit(|core| {
+            for (target, start, end) in &spans {
+                core.apply_char_format_native(target.section, target.paragraph, *start, *end, &look)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: first.paragraph, insertion_end: None })
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     pub(crate) fn body_hyperlinks(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, String)> {
         let Some(paragraph) = super::body_paragraph(&self.core, target) else { return Vec::new() };
@@ -97,6 +138,62 @@ mod tests {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "첫가 주어니 나", "{format:?}");
             assert_eq!(reopened.body_hyperlinks(paragraph), vec![(moved.clone(), "https://example.com/a".to_owned())], "{format:?}");
+        }
+    }
+
+    #[test]
+    fn typing_on_a_link_edge_stays_outside_the_link_in_both_formats() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "Link here" }).unwrap();
+        document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes: 0..8 }, uri: "https://example.com/" }).unwrap();
+        let uri = "https://example.com/".to_owned();
+        // Just after the link, then just before it.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 8..8 }, replacement: "X한" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "Link herX한e");
+        assert_eq!(document.body_hyperlinks(paragraph), vec![(0..8, uri.clone())]);
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "S" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "SLink herX한e");
+        assert_eq!(document.body_hyperlinks(paragraph), vec![(1..9, uri.clone())]);
+        assert!(document.caret_rect(TextPosition { paragraph, byte: 9 }).is_ok());
+        // Inside the link is still refused.
+        assert!(document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 3..3 }, replacement: "Q" }).is_err());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "SLink herX한e", "{format:?}");
+            assert_eq!(reopened.body_hyperlinks(paragraph), vec![(1..9, uri.clone())], "{format:?}");
+        }
+    }
+
+    #[test]
+    fn links_take_a_new_look_together_and_keep_their_addresses() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "one two three" }).unwrap();
+        for (bytes, uri) in [(0..3, "https://a.example/"), (8..13, "https://b.example/")] {
+            document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes }, uri }).unwrap();
+        }
+        let links = document.body_hyperlinks(paragraph);
+        let ranges: Vec<TextRange> = links.iter().map(|(bytes, _)| TextRange { paragraph, bytes: bytes.clone() }).collect();
+        // Text outside a link is refused, and nothing changes.
+        assert!(document.inner.restyle_hyperlinks(&[TextRange { paragraph, bytes: 3..6 }], [255, 0, 0], false, None).is_err());
+        assert!(document.inner.restyle_hyperlinks(&[], [255, 0, 0], false, None).is_err());
+        document.inner.restyle_hyperlinks(&ranges, [128, 0, 128], false, Some([255, 255, 0])).unwrap();
+        let check = |document: &crate::Document, label: &str| {
+            let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            for word in ["one", "three"] {
+                let run = page.text.iter().find(|run| run.text.contains(word)).unwrap();
+                assert_eq!(run.color, [128, 0, 128], "{label} {word}");
+                assert_eq!(run.underline, crate::BodyUnderline::Off, "{label} {word}");
+                assert_eq!(run.highlight, Some([255, 255, 0]), "{label} {word}");
+            }
+            let plain = page.text.iter().find(|run| run.text.contains("two")).unwrap();
+            assert_eq!(plain.color, [0, 0, 0], "{label}");
+            assert_eq!(document.body_hyperlinks(paragraph), links, "{label}");
+        };
+        check(&document, "edited");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{format:?}"));
         }
     }
 

@@ -16,6 +16,10 @@ impl WindowState {
             // A click on the page lets 개체 선택's box go.
             preview.clear_box_selection();
         }
+        // Ctrl+클릭 follows a link, as in Hangul and Word.
+        if input.0 & (MK_CONTROL | MK_SHIFT) == MK_CONTROL && self.follow_link(hwnd, lparam) {
+            return true;
+        }
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
         enum PointerSelection {
@@ -404,6 +408,20 @@ impl WindowState {
         if chosen == 0 {
             self.set_notice(hwnd, if partial { "사각형에 걸친 개체가 없습니다." } else { "사각형 안에 다 들어온 개체가 없습니다." });
         }
+        invalidate(hwnd);
+        true
+    }
+
+    /// Ctrl+클릭 on a link: the link takes 열어 본 링크's look and its web or mail address opens;
+    /// false when no link is under the pointer.
+    pub(super) fn follow_link(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let Some((x, y)) = self.page_point(hwnd, lparam) else { return false };
+        let uri = self.preview.try_borrow_mut().ok().and_then(|mut preview| preview.visit_hyperlink_at(x, y));
+        let Some(uri) = uri else { return false };
+        let lower = uri.to_ascii_lowercase();
+        let opened = ["http://", "https://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme))
+            && super::window_google_account::launch_default_browser(hwnd, &uri);
+        self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
         invalidate(hwnd);
         true
     }

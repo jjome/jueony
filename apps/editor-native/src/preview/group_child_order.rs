@@ -91,6 +91,11 @@ impl Preview {
     /// Bounds of the ordered selection the renderer outlines, the last one as active:
     /// a rectangle mix when present, otherwise the picked group children.
     pub(crate) fn ordered_object_bounds(&self) -> Vec<PageRect> {
+        // 개체 선택's box comes first: it is the newest choice when it holds anything.
+        let boxed = self.box_selection_bounds();
+        if !boxed.is_empty() {
+            return boxed;
+        }
         let mix = self.rectangle_object_mix_bounds();
         if !mix.is_empty() {
             return mix;

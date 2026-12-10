@@ -319,3 +319,71 @@ mod lock_tests {
         assert_eq!(document.locked_object_count(), 0);
     }
 }
+
+impl EngineDocument {
+    /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
+    /// tables and equations) as one edit, later controls first so the others keep their places.
+    /// A paragraph that also holds a field is refused, as the core cannot keep its range right.
+    pub(crate) fn delete_body_objects(&mut self, objects: &[crate::BodyObjectAddress]) -> Result<AppliedEdit, EditDocumentError> {
+        let mut targets: Vec<(BodyParagraph, usize)> = objects.iter().map(|object| (object.anchor, object.control)).collect();
+        targets.sort_by_key(|(at, control)| (at.section, at.paragraph, *control));
+        targets.dedup();
+        let Some(&(first, _)) = targets.first() else { return Err(EditDocumentError::InvalidRange) };
+        for (at, control) in &targets {
+            let paragraph = super::body_paragraph(&self.core, *at).ok_or(EditDocumentError::InvalidRange)?;
+            let item = paragraph.controls.get(*control).ok_or(EditDocumentError::InvalidRange)?;
+            let object = matches!(item, Control::Picture(_) | Control::Shape(_) | Control::Table(_) | Control::Equation(_));
+            if !object || !paragraph.field_ranges.is_empty() {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+        }
+        self.atomic_edit(|core| {
+            for (at, control) in targets.iter().rev() {
+                let BodyParagraph { section, paragraph } = *at;
+                let item = super::body_paragraph(core, *at).and_then(|found| found.controls.get(*control))
+                    .ok_or(EditDocumentError::EditFailed)?;
+                let result = match item {
+                    Control::Picture(_) => core.delete_picture_control_native(section, paragraph, *control).map(|_| ()),
+                    Control::Equation(_) => core.delete_equation_control_native(section, paragraph, *control).map(|_| ()),
+                    _ => core.delete_control_native(section, paragraph, *control).map(|_| ()),
+                };
+                result.map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None })
+    }
+}
+
+#[cfg(test)]
+mod object_deletion_tests {
+    use crate::{new_document, open_document, BodyObjectAddress, BodyParagraph, DocumentEdit, DocumentFormat, EditDocumentError, NewDocument, PageLength, TextPosition, TextRange};
+
+    #[test]
+    fn chosen_objects_go_in_one_edit_and_the_text_stays() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문" }).unwrap();
+        let end = TextPosition { paragraph: first, byte: "본문".len() };
+        document.insert_table_with_width(end, 1, 1, PageLength(20_000)).unwrap();
+        document.insert_table_with_width(end, 1, 1, PageLength(20_000)).unwrap();
+        let tables = |document: &crate::Document| (0..12).flat_map(|paragraph| {
+            document.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).unwrap_or_default()
+        }).collect::<Vec<_>>();
+        let count = |document: &crate::Document| tables(document).len();
+        let objects: Vec<BodyObjectAddress> = tables(&document).into_iter()
+            .map(|table| BodyObjectAddress { anchor: table.anchor, control: table.control }).collect();
+        assert_eq!(count(&document), 2);
+        let missing = BodyObjectAddress { control: 40, ..objects[0] };
+        assert_eq!(document.delete_body_objects(&[objects[0], missing]), Err(EditDocumentError::InvalidRange));
+        assert_eq!(count(&document), 2, "a refused delete changes nothing");
+        document.delete_body_objects(&objects).unwrap();
+        assert_eq!(count(&document), 0);
+        assert_eq!(document.paragraph_text(first).unwrap(), "본문");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(count(&reopened), 0, "{format:?}");
+        }
+        assert_eq!(document.delete_body_objects(&[]), Err(EditDocumentError::InvalidRange));
+    }
+}

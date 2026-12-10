@@ -299,7 +299,7 @@ impl WindowState {
             MenuCommand::InsertHyperlink => self.insert_body_hyperlink(hwnd),
             MenuCommand::InsertNewNumber => self.insert_body_new_number(hwnd),
             MenuCommand::RemoveControlCodes => self.remove_body_control_codes(hwnd),
-            MenuCommand::SelectObjectMode => self.set_notice(hwnd, "개체를 누르면 선택됩니다. 여러 개체는 Shift를 누른 채 차례로 누르세요."),
+            MenuCommand::SelectObjectMode => self.toggle_object_box_mode(hwnd),
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),

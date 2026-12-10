@@ -1159,6 +1159,9 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        // 개체 선택: a box drag chooses objects instead of placing the caret.
+        WM_LBUTTONDOWN if state.begin_object_box(hwnd, lparam) => {}
+        WM_LBUTTONUP if state.end_object_box(hwnd, lparam) => {}
         WM_LBUTTONDOWN if {
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)

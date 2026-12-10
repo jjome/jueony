@@ -13,6 +13,8 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             preview.clear_wrapped_line_end();
+            // A click on the page lets 개체 선택's box go.
+            preview.clear_box_selection();
         }
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
@@ -339,4 +341,91 @@ fn show_document_tip(owner: HWND, text: Option<String>, lparam: LPARAM) {
 /// Takes the page's hover tip down, as when the pointer leaves the window.
 pub(super) fn hide_document_tip(owner: HWND) {
     show_document_tip(owner, None, LPARAM(0));
+}
+
+thread_local! {
+    /// 개체 선택: dragging on the page draws a box that chooses the objects in it.
+    static OBJECT_BOX_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the current box drag started, in page DIPs.
+    static OBJECT_BOX_START: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+impl WindowState {
+    /// A mouse position as a point on the shown page, in page DIPs.
+    fn page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
+        let size = self.document_client_size(hwnd)?;
+        let preview = self.preview.try_borrow().ok()?;
+        let mut point = ClientPoint::from_mouse_parameter(lparam.0);
+        point.x -= self.document_client_left(hwnd);
+        point.on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())
+    }
+
+    /// 개체 선택: switches the box-drag mode on or off.
+    pub(super) fn toggle_object_box_mode(&self, hwnd: HWND) {
+        let on = !OBJECT_BOX_MODE.get();
+        OBJECT_BOX_MODE.set(on);
+        OBJECT_BOX_START.set(None);
+        self.set_notice(hwnd, if on {
+            "개체 선택: 쪽 위를 끌어 사각형 안의 개체를 고르세요. Esc나 개체 선택을 다시 누르면 끝냅니다."
+        } else {
+            "개체 선택을 끝냈습니다."
+        });
+    }
+
+    /// Esc ends 개체 선택; true when it was on.
+    pub(super) fn end_object_box_mode(&self, hwnd: HWND) -> bool {
+        if !OBJECT_BOX_MODE.get() {
+            return false;
+        }
+        OBJECT_BOX_MODE.set(false);
+        OBJECT_BOX_START.set(None);
+        self.set_notice(hwnd, "개체 선택을 끝냈습니다.");
+        true
+    }
+
+    /// Starts a box in 개체 선택; false outside the mode or off the page.
+    pub(super) fn begin_object_box(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        if !OBJECT_BOX_MODE.get() || self.file_prompt.get() || self.tsf_is_composing() {
+            return false;
+        }
+        let Some(start) = self.page_point(hwnd, lparam) else { return false };
+        OBJECT_BOX_START.set(Some(start));
+        let _ = unsafe { SetCapture(hwnd) };
+        true
+    }
+
+    /// Ends a box: chooses the objects in it as 일부분 선택만으로 개체 전체 선택 says.
+    pub(super) fn end_object_box(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let Some(start) = OBJECT_BOX_START.take() else { return false };
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
+        let Some(end) = self.page_point(hwnd, lparam) else { return true };
+        let partial = crate::phrases::preference(crate::phrases::PARTIAL_OBJECT_SELECT);
+        let chosen = self.preview.try_borrow_mut().map_or(0, |mut preview| preview.select_objects_in_box(start, end, partial));
+        if chosen == 0 {
+            self.set_notice(hwnd, if partial { "사각형에 걸친 개체가 없습니다." } else { "사각형 안에 다 들어온 개체가 없습니다." });
+        }
+        invalidate(hwnd);
+        true
+    }
+
+    /// Delete on 개체 선택's box: the chosen objects go together; false when nothing is boxed.
+    pub(super) fn delete_boxed_objects(&self, hwnd: HWND) -> bool {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_box_selection()) {
+            return false;
+        }
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
+            self.set_notice(hwnd, "현재 문서의 개체를 지울 수 없습니다.");
+            return true;
+        }
+        let result = self.preview.borrow_mut().delete_box_objects();
+        match result {
+            Ok(_) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "고른 개체를 지울 수 없습니다. 하이퍼링크 같은 필드가 함께 있는 문단의 개체는 하나씩 지우세요."),
+        }
+        invalidate(hwnd);
+        true
+    }
 }

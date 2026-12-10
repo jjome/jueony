@@ -2410,6 +2410,11 @@ impl Document {
         self.inner.empty_field_guides()
     }
 
+    /// 개체 선택's 지우기: removes the body objects at `objects` as one edit.
+    pub fn delete_body_objects(&mut self, objects: &[BodyObjectAddress]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.delete_body_objects(objects)
+    }
+
     /// How many body objects are 보호 (locked).
     pub fn locked_object_count(&self) -> usize {
         self.inner.locked_object_count()

@@ -125,10 +125,21 @@ impl WindowState {
             }
             return true;
         }
+        // Delete on 개체 선택's box takes every chosen object.
+        if key == VK_DELETE.0 && !control && !shift && self.delete_boxed_objects(hwnd) {
+            return true;
+        }
         if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
             && self.preview.try_borrow().is_ok_and(|preview| preview.has_ordered_object_selection())
         {
-            self.run_edit_key(hwnd, Preview::clear_picture_pair_focus);
+            self.run_edit_key(hwnd, |preview| {
+                preview.clear_box_selection();
+                preview.clear_picture_pair_focus();
+            });
+            return true;
+        }
+        // Esc, once nothing is chosen, ends 개체 선택.
+        if key == VK_ESCAPE.0 && !control && !shift && self.end_object_box_mode(hwnd) {
             return true;
         }
         if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()

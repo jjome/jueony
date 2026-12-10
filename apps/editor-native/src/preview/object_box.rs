@@ -1,0 +1,157 @@
+//! 개체 선택's box: drag on a page to choose the pictures, equations, text boxes, rectangles and
+//! tables in it, then delete them together.
+
+use super::Preview;
+use jueony_editor_native::{BodyObjectAddress, DocumentError, DocumentPage, EditReceipt, PageRect, TextPosition};
+
+/// Every object on `page` that 개체 선택 can choose, once each, with its bounds there. A table's
+/// bounds are those of all its cells.
+pub(crate) fn page_box_objects(page: &DocumentPage) -> Vec<(BodyObjectAddress, PageRect)> {
+    let mut objects: Vec<(BodyObjectAddress, PageRect)> = Vec::new();
+    let mut add = |owner: BodyObjectAddress, bounds: PageRect| {
+        match objects.iter_mut().find(|(known, _)| *known == owner) {
+            Some((_, known)) => *known = union(*known, bounds),
+            None => objects.push((owner, bounds)),
+        }
+    };
+    for picture in &page.pictures {
+        if let Some(owner) = picture.owner {
+            add(owner, picture.bounds);
+        }
+    }
+    for equation in &page.equations {
+        add(equation.owner, equation.bounds);
+    }
+    for text_box in &page.text_boxes {
+        add(text_box.owner, text_box.bounds);
+    }
+    for text_box in &page.rotated_text_boxes {
+        add(text_box.owner, text_box.bounds);
+    }
+    let rectangles = page.basic_rectangle.iter()
+        .chain(page.basic_rectangle_pair.iter().flatten())
+        .chain(page.basic_rectangle_triple.iter().flatten())
+        .chain(page.basic_rectangle_set.iter());
+    for rectangle in rectangles {
+        add(rectangle.owner, rectangle.bounds);
+    }
+    for cell in &page.table_cells {
+        add(BodyObjectAddress { anchor: cell.table.anchor, control: cell.table.control }, cell.bounds);
+    }
+    objects.retain(|(_, bounds)| bounds.width > 0.0 && bounds.height > 0.0);
+    objects
+}
+
+fn union(a: PageRect, b: PageRect) -> PageRect {
+    let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+    let (right, bottom) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
+    PageRect { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/// Whether an object with `bounds` is chosen by a box: fully inside it, or with `partial`
+/// (일부분 선택만으로 개체 전체 선택) touching it at all.
+pub(crate) fn chosen_by_box(bounds: PageRect, (left, top, right, bottom): (f64, f64, f64, f64), partial: bool) -> bool {
+    if partial {
+        bounds.x <= right && bounds.x + bounds.width >= left && bounds.y <= bottom && bounds.y + bounds.height >= top
+    } else {
+        bounds.x >= left && bounds.x + bounds.width <= right && bounds.y >= top && bounds.y + bounds.height <= bottom
+    }
+}
+
+impl Preview {
+    /// Chooses the objects a box from (x0, y0) to (x1, y1) on the shown page takes; returns how
+    /// many. None chosen leaves any earlier choice as it was.
+    pub(crate) fn select_objects_in_box(&mut self, (x0, y0): (f64, f64), (x1, y1): (f64, f64), partial: bool) -> usize {
+        let Some(page) = self.page() else { return 0 };
+        let index = page.index;
+        let area = (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
+        let chosen: Vec<(BodyObjectAddress, PageRect)> = page_box_objects(page).into_iter()
+            .filter(|(_, bounds)| chosen_by_box(*bounds, area, partial)).collect();
+        let Some(&(last, _)) = chosen.last() else { return 0 };
+        let caret = TextPosition { paragraph: last.anchor, byte: 0 };
+        if self.set_pointer_selection(caret, caret).is_none() {
+            return 0;
+        }
+        let count = chosen.len();
+        self.box_selection = Some((self.version, index, chosen));
+        self.show_notice(format!("개체 {count}개를 선택했습니다. Delete로 지우고 Esc로 선택을 풉니다."));
+        count
+    }
+
+    /// Whether 개체 선택's box holds objects of this version and page.
+    pub(crate) fn has_box_selection(&self) -> bool {
+        self.box_selection.as_ref().is_some_and(|(version, index, chosen)| {
+            *version == self.version && !chosen.is_empty() && self.page().is_some_and(|page| page.index == *index)
+        })
+    }
+
+    /// The chosen objects' bounds, for the renderer's selection outlines.
+    pub(crate) fn box_selection_bounds(&self) -> Vec<PageRect> {
+        if !self.has_box_selection() {
+            return Vec::new();
+        }
+        self.box_selection.as_ref().map(|(_, _, chosen)| chosen.iter().map(|(_, bounds)| *bounds).collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn clear_box_selection(&mut self) {
+        self.box_selection = None;
+    }
+
+    /// 지우기 on the box: every chosen object goes as one undo step.
+    pub(crate) fn delete_box_objects(&mut self) -> Result<usize, DocumentError> {
+        if !self.has_box_selection() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let Some((_, _, chosen)) = self.box_selection.take() else { return Err(DocumentError::InvalidRange) };
+        let owners: Vec<BodyObjectAddress> = chosen.iter().map(|(owner, _)| *owner).collect();
+        self.cancel_pending_input();
+        let version = self.editor.delete_body_objects(self.version, &owners)?;
+        let first = owners.iter().map(|owner| owner.anchor).min_by_key(|anchor| (anchor.section, anchor.index)).unwrap_or(self.caret.paragraph);
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: first, byte: 0 } }));
+        self.show_notice(format!("개체 {}개를 지웠습니다.", owners.len()));
+        Ok(owners.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_takes_what_is_inside_or_with_partial_what_it_touches() {
+        let bounds = PageRect { x: 10.0, y: 10.0, width: 20.0, height: 20.0 };
+        assert!(chosen_by_box(bounds, (0.0, 0.0, 40.0, 40.0), false));
+        assert!(!chosen_by_box(bounds, (0.0, 0.0, 20.0, 40.0), false), "half inside");
+        assert!(chosen_by_box(bounds, (0.0, 0.0, 20.0, 40.0), true), "touched");
+        assert!(!chosen_by_box(bounds, (31.0, 0.0, 40.0, 40.0), true), "beside");
+    }
+
+    #[test]
+    fn boxed_tables_are_chosen_outlined_and_deleted_together() {
+        let mut preview = Preview::new().unwrap();
+        for index in 0..2 {
+            // A table on an empty paragraph leaves the next paragraph for the second one.
+            let at = TextPosition { paragraph: jueony_editor_native::Paragraph { section: 0, index }, byte: 0 };
+            let made = preview.editor.insert_table_with_width(preview.version, at, 1, 2, jueony_editor_native::PageLength(20_000)).unwrap();
+            preview.apply_edit(Ok(EditReceipt { version: made.version, caret: at }));
+        }
+        let page = preview.page().unwrap();
+        let objects = page_box_objects(page);
+        assert_eq!(objects.len(), 2, "{objects:?}");
+        let size = page.size;
+        let whole = ((size.x, size.y), (size.x + size.width, size.y + size.height));
+        let first = objects[0].1;
+        // Half of the first table only: none whole, one touched.
+        let half = ((first.x - 1.0, first.y - 1.0), (first.x + first.width / 2.0, first.y + first.height + 1.0));
+        assert_eq!(preview.select_objects_in_box(half.0, half.1, false), 0);
+        assert_eq!(preview.select_objects_in_box(half.0, half.1, true), 1);
+        assert_eq!(preview.select_objects_in_box(whole.1, whole.0, false), 2, "dragged either way");
+        assert!(preview.has_ordered_object_selection());
+        assert_eq!(preview.ordered_object_bounds().len(), 2);
+        assert_eq!(preview.delete_box_objects(), Ok(2));
+        assert!(page_box_objects(preview.page().unwrap()).is_empty());
+        assert!(!preview.has_box_selection());
+        preview.restore_history(false);
+        assert_eq!(page_box_objects(preview.page().unwrap()).len(), 2, "one undo brings both back");
+    }
+}

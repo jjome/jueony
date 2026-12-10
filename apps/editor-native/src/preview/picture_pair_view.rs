@@ -683,7 +683,7 @@ impl Preview {
     }
 
     pub(crate) fn has_ordered_object_selection(&self) -> bool {
-        self.picture_pair_owners().is_some() || self.has_read_only_direct_objects()
+        self.picture_pair_owners().is_some() || self.has_read_only_direct_objects() || self.has_box_selection()
     }
 
     pub(crate) fn begin_picture_pair_drag(&mut self, x: f64, y: f64, extend: bool) -> Option<TextDrag> {

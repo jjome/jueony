@@ -1372,6 +1372,12 @@ impl Jueony {
         self.host.remove_control_codes(version, range, kinds)
     }
 
+    /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
+    /// tables, equations) as one undo step.
+    pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_body_objects(version, objects)
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
     pub fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,

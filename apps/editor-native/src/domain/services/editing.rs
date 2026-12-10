@@ -1133,6 +1133,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn delete_body_objects(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.delete_body_objects(document, objects)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_object_lock(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

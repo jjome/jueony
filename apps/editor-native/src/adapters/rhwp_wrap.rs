@@ -2836,6 +2836,11 @@ impl DocumentEngine for RhwpWrap {
         document.control_code_counts()
     }
 
+    fn delete_body_objects(&self, document: &mut Document, objects: &[BodyObjectAddress]) -> Result<bool, DocumentError> {
+        let objects: Vec<rhwp_wrap::BodyObjectAddress> = objects.iter().map(|owner| engine_body_object(*owner)).collect();
+        document.delete_body_objects(&objects).map(|applied| applied.changed).map_err(edit_error)
+    }
+
     fn set_object_lock(&self, document: &mut Document, object: Option<BodyObjectAddress>, locked: bool) -> Result<bool, DocumentError> {
         let object = object.map(|owner| (body_paragraph(owner.anchor), owner.control));
         document.apply(DocumentEdit::SetObjectLock { object, locked })

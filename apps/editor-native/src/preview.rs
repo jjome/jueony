@@ -24,6 +24,8 @@ mod rectangle_view;
 mod rectangle_set_view;
 #[path = "preview/rectangle_object_mix.rs"]
 mod rectangle_object_mix;
+#[path = "preview/object_box.rs"]
+mod object_box;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
 #[path = "preview/group_draft.rs"]
@@ -277,6 +279,8 @@ pub struct Preview {
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
     /// N015 click order over the page's mixed rectangle, picture and equation set.
     rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// 개체 선택's box: the chosen objects on one page, with their bounds there.
+    box_selection: Option<(DocumentVersion, u32, Vec<(jueony_editor_native::BodyObjectAddress, PageRect)>)>,
     /// N014 text box in a direct table cell, read and viewed through its cell path.
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
     /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
@@ -546,6 +550,7 @@ impl Preview {
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
             rectangle_object_mix: None,
+            box_selection: None,
             cell_text_box_focus: None,
             cell_text_box_draft: None,
             deep_group_focus: None,

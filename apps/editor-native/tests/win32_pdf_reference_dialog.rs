@@ -16,6 +16,13 @@ mod story_dialog;
 #[path = "../src/picture_input.rs"]
 mod picture_input;
 
+// `clipboard.rs` reads one 코드 형식 choice from the editor's preferences; these tests keep HTML.
+mod phrases {
+    pub(crate) fn html_paste_as_text() -> bool {
+        false
+    }
+}
+
 // `story_dialog.rs` only needs the COM apartment guard from `file_dialog.rs`. That file has nested
 // modules that do not resolve under `#[path]`, so this mirrors its `DialogApartment` exactly.
 mod file_dialog {

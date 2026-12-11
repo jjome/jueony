@@ -263,6 +263,8 @@ fn select_and_check(window: &Window, page: u32, expected_word: &str, record: boo
         (current.text.to_owned(), current.version)
     };
     let started = Instant::now();
+    // Hangul's F3 starts the block on the first press and takes the word on the second.
+    unsafe { SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F3.0.into())), Some(LPARAM(1))) };
     unsafe { SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F3.0.into())), Some(LPARAM(1))) };
     repaint(window, "F3 block selection");
     let elapsed = started.elapsed();

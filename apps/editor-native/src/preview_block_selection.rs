@@ -51,15 +51,6 @@ fn word_at(text: &str, byte: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-fn sentence_at(text: &str, byte: usize) -> Option<Range<usize>> {
-    const STOPS: [char; 6] = ['.', '?', '!', '。', '？', '！'];
-    let prefix = text.get(..byte)?;
-    let start = prefix.rmatch_indices(STOPS).next().map_or(0, |(at, stop)| at + stop.len());
-    let start = byte - text[start..byte].trim_start_matches([' ', '\t']).len();
-    let end = text[byte..].match_indices(STOPS).next().map_or(text.len(), |(offset, stop)| byte + offset + stop.len());
-    Some(start..end)
-}
-
 impl Preview {
     pub(crate) fn block_selection_active(&self) -> bool {
         self.block_selection.is_some_and(|block| block.version == self.version)
@@ -461,9 +452,37 @@ impl Preview {
         let Ok(snapshot) = self.text_snapshot() else { return };
         let current = BlockSelection { version: snapshot.version, origin: snapshot.paragraph, byte: snapshot.caret };
         let previous = self.block_selection.filter(|block| block.version == current.version && block.origin == current.origin);
-        let range = match previous {
-            Some(block) => sentence_at(snapshot.text, block.byte),
-            None => word_at(snapshot.text, current.byte),
+        // Hangul's F3: the first press starts a block at the caret, the second takes the word,
+        // the third the paragraph and the fourth the whole document.
+        let Some(block) = previous else {
+            let applied = match current.origin {
+                DocumentSourceLocation::Body(paragraph) => {
+                    let at = TextPosition { paragraph, byte: current.byte };
+                    self.set_body_selection(at, at, true)
+                }
+                DocumentSourceLocation::Cell(paragraph) => {
+                    self.set_cell_selection(CellTextPosition { paragraph, byte: current.byte }, current.byte)
+                }
+            };
+            if applied.is_some() {
+                self.block_selection = Some(current);
+            }
+            return;
+        };
+        let selected = snapshot.anchor.filter(|anchor| *anchor != snapshot.caret)
+            .map(|anchor| anchor.min(snapshot.caret)..anchor.max(snapshot.caret));
+        let whole = 0..snapshot.text.len();
+        let word = word_at(snapshot.text, block.byte);
+        let range = match selected {
+            None => word.or(Some(whole.clone())),
+            Some(range) if range == whole => {
+                // The fourth press: the whole document, in the body.
+                if matches!(current.origin, DocumentSourceLocation::Body(_)) {
+                    self.select_all_body();
+                }
+                return;
+            }
+            Some(_) => Some(whole),
         };
         let Some(range) = range else { return };
         let applied = match current.origin {

@@ -190,6 +190,8 @@ mod tests {
                 find("target");
                 key(VK_LEFT.0, false, false);
                 key(VK_RIGHT.0, false, false);
+                // The first F3 starts the block; the second takes the word, as in Hangul.
+                key(windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, false, false);
                 key(windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, false, false);
                 assert_eq!((selected().0, selected().1), (end, Some(prefix)));
                 review(&window, IDOK.0);

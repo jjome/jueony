@@ -148,7 +148,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "0%~500% 안에서 바꾼다. 한글의 Ctrl+Shift+W(넓게)는 업무와 채팅 관리에 쓴다."),
     row("Ctrl+Backspace / Ctrl+Delete", "앞·뒤 낱말 지우기", None, Same, [R, R, X, X, X, X, D], ""),
     row("Ctrl+A", "전체 선택", Some(M::SelectAllBody), Same, [R, X, X, X, X, R, D], ""),
-    row("F3", "블록 확대", Some(M::ExpandBlockSelection), Same, [R, R, X, X, X, X, X], "낱말, 문장 순서로 넓힌다."),
+    row("F3", "블록 설정·확대", Some(M::ExpandBlockSelection), Same, [R, R, X, X, X, X, X], "한글처럼 처음에는 블록을 시작하고, 다시 누르면 낱말, 문단, 문서 전체 순서로 넓힌다."),
     row("F5", "셀 블록", Some(M::ToggleCellBlock), Same, [X, R, R, X, X, X, X], ""),
     row("Esc", "블록·개체 선택·읽기 선택 해제", None, Same, [R, P, P, R, R, R, D], ""),
     row("Ctrl+Q,F / Ctrl+F", "찾기", Some(M::Find), Differs, [R, R, R, R, X, R, X], "한글의 Ctrl+F는 탐색 작업 창이다."),

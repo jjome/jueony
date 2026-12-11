@@ -337,6 +337,23 @@ mod tests {
     }
 
     #[test]
+    fn f3_starts_a_block_then_takes_word_paragraph_and_document_like_hangul() {
+        let mut preview = three_paragraphs();
+        assert!(preview.go_to_body_position(at(0, "가".len())).is_ok());
+        let selection = |preview: &Preview| (preview.selection.anchor(), preview.caret);
+        preview.expand_block_selection();
+        assert!(preview.block_selection_active());
+        assert_eq!(selection(&preview).1, at(0, "가".len()));
+        assert!(selection(&preview).0.is_none_or(|anchor| anchor == preview.caret), "the first press selects nothing");
+        preview.expand_block_selection();
+        assert_eq!(selection(&preview), (Some(at(0, 0)), at(0, "가나다".len())));
+        preview.expand_block_selection();
+        assert_eq!(selection(&preview), (Some(at(0, 0)), at(0, "가나다 라마바".len())));
+        preview.expand_block_selection();
+        assert!(preview.has_body_span(), "the fourth press takes the whole document");
+    }
+
+    #[test]
     fn alt_shift_words_cross_paragraphs_and_paragraphs_move_selected() {
         let mut preview = three_paragraphs();
         // From the end of the first paragraph, Alt+Shift+→ goes on into the second.

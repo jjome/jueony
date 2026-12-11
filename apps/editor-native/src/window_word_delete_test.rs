@@ -425,6 +425,8 @@ fn exercise_f3_visual_lines(_: usize) {
                 let snap = preview.paragraph_snapshot().unwrap();
                 (snap.caret, snap.anchor, snap.version, preview.page().unwrap().index)
             };
+            // As in Hangul, the first F3 starts the block and the second takes the word.
+            key(&window, VK_F3.0, false);
             key(&window, VK_F3.0, false);
             let selected = current();
             let origin = editor.caret_rect(model, at(selected.0)).unwrap();
@@ -527,12 +529,17 @@ fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
                     (snap.caret, snap.anchor, snap.version)
                 };
                 let (_, _, version) = current();
+                // Hangul's F3: block start, then the word, then the whole paragraph.
+                key(&window, VK_F3.0, false);
+                let (caret, anchor, _) = current();
+                assert_eq!(caret, "😀w".len());
+                assert!(anchor.is_none_or(|anchor| anchor == caret), "the first F3 selects nothing");
                 key(&window, VK_F3.0, false);
                 assert_eq!(current(), ("😀word".len(), Some("😀".len()), version));
                 key(&window, VK_RIGHT.0, false);
                 assert_eq!(current(), ("😀word ".len(), Some("😀".len()), version));
                 key(&window, VK_F3.0, false);
-                assert_eq!(current(), ("😀word tail.".len(), Some(0), version));
+                assert_eq!(current(), (source.len(), Some(0), version));
                 key(&window, VK_ESCAPE.0, false);
                 assert_eq!(current().1, None);
                 click(&window, editor.caret_rect(reopened, TextPosition { paragraph: left, byte: source.len() }).unwrap());
@@ -559,7 +566,7 @@ fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
                     assert_eq!(editor.paragraph(restored, right), Ok("둘째"));
                 }
             }
-            println!("{ext}: F3 word/sentence/arrow anchor, empty no-op, simple section join and complex section refusal");
+            println!("{ext}: F3 block/word/paragraph/arrow anchor, empty no-op, simple section join and complex section refusal");
         }
     });
 }

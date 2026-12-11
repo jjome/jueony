@@ -12,7 +12,7 @@ pub(crate) struct TableProperties {
     /// 모든 셀의 안 여백: left, right, top, bottom in HWP units; `None` when Jueony cannot change it here.
     pub(crate) padding: Option<[i16; 4]>,
     /// 쪽 경계에서 나누는 방식과 제목 줄 자동 반복.
-    pub(crate) pagination: TablePagination,
+    pub(crate) pagination: Option<TablePagination>,
     /// Whether the table has a caption.
     pub(crate) caption: bool,
     /// The fill of every cell when they share one; `None` for no fill or mixed fills.
@@ -24,6 +24,8 @@ pub(crate) struct TableProperties {
     pub(crate) cell_spacing: Option<i16>,
     /// 너비 and 높이 of the whole table; `None` when Jueony cannot change them here.
     pub(crate) size: Option<(jueony_editor_native::PageLength, jueony_editor_native::PageLength)>,
+    /// 크기 고정 and 개체 보호하기; `None` when Jueony cannot change them here.
+    pub(crate) protection: Option<(bool, bool)>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -47,7 +49,7 @@ impl Preview {
         let table = self.properties_table()?;
         let outer = self.editor.table_outer_margin(self.version, table).ok();
         let padding = self.editor.table_default_padding(self.version, table).ok();
-        let pagination = self.editor.table_pagination(self.version, table).ok()?;
+        let pagination = self.editor.table_pagination(self.version, table).ok();
         let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
         let caption = self.editor.body_object_owners(self.version, table.anchor, BodyObjectStory::Caption)
             .is_ok_and(|owners| owners.contains(&owner));
@@ -56,7 +58,8 @@ impl Preview {
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size }))
+        let protection = self.editor.table_protection(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection }))
     }
 
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
@@ -130,6 +133,14 @@ impl Preview {
         let table = target.table;
         let mut version = self.version;
         let result = (|| {
+            // Protection that comes off goes first and protection that goes on goes last, so the
+            // other changes apply to an unprotected table.
+            if let (Some(was), Some(will)) = (before.protection, after.protection) {
+                let kept = (was.0 && will.0, was.1 && will.1);
+                if kept != was {
+                    version = self.editor.set_table_protection(version, table, kept)?;
+                }
+            }
             // The size goes first, so a narrower table can then take wider margins.
             if let (Some(size), true) = (after.size, after.size != before.size) {
                 version = self.editor.set_table_size(version, table, size)?;
@@ -140,8 +151,8 @@ impl Preview {
             if let (Some(padding), true) = (after.padding, after.padding != before.padding) {
                 version = self.editor.set_table_default_padding(version, table, padding)?;
             }
-            if after.pagination != before.pagination {
-                version = self.editor.set_table_pagination(version, table, after.pagination)?;
+            if let (Some(pagination), true) = (after.pagination, after.pagination != before.pagination) {
+                version = self.editor.set_table_pagination(version, table, pagination)?;
             }
             if after.fill != before.fill {
                 version = self.editor.set_table_fill(version, table, after.fill)?;
@@ -154,6 +165,11 @@ impl Preview {
             }
             if after.caption && !before.caption {
                 version = self.editor.create_table_caption(version, table, "")?;
+            }
+            if let (Some(will), Some(was)) = (after.protection, before.protection) {
+                if will != (was.0 && will.0, was.1 && will.1) {
+                    version = self.editor.set_table_protection(version, table, will)?;
+                }
             }
             Ok::<(), DocumentError>(())
         })();
@@ -190,11 +206,12 @@ mod tests {
         let after = TableProperties {
             outer: Some([0, 0, 567, 283]),
             padding: Some([283, 283, 141, 141]),
-            pagination: TablePagination { page_break: TablePageBreak::None, ..before.pagination },
+            pagination: before.pagination.map(|pagination| TablePagination { page_break: TablePageBreak::None, ..pagination }),
             caption: true,
             fill: Some([255, 255, 0]),
             placement: Some((false, 2)),
             cell_spacing: Some(141),
+            protection: before.protection,
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
@@ -221,5 +238,32 @@ mod tests {
         assert_eq!((text(&preview, 0), text(&preview, 1)), (String::new(), "가".to_owned()));
         let caret = preview.cell_focus.expect("the caret stays in the table").caret.paragraph;
         assert_eq!((caret.row, caret.column), (0, 0));
+    }
+
+    #[test]
+    fn a_protected_table_greys_its_sizes_and_opens_up_again() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let (target, before) = preview.table_properties().unwrap();
+        assert_eq!(before.protection, Some((false, false)));
+        let protected = TableProperties { protection: Some((true, true)), ..before };
+        assert_eq!(preview.apply_table_properties(target, before, protected), Ok(true));
+        // A protected table is reached by choosing it, as in Hangul.
+        let cells = preview.page().unwrap().table_cells.clone();
+        let left = cells.iter().map(|cell| cell.bounds.x).fold(f64::MAX, f64::min) - 2.0;
+        let top = cells.iter().map(|cell| cell.bounds.y).fold(f64::MAX, f64::min) - 2.0;
+        let right = cells.iter().map(|cell| cell.bounds.x + cell.bounds.width).fold(f64::MIN, f64::max) + 2.0;
+        let bottom = cells.iter().map(|cell| cell.bounds.y + cell.bounds.height).fold(f64::MIN, f64::max) + 2.0;
+        if preview.table_properties().is_none() {
+            assert_eq!(preview.select_objects_in_box((left, top), (right, bottom), false), 1);
+        }
+        let (target, read) = preview.table_properties().unwrap();
+        assert_eq!(read.protection, Some((true, true)));
+        assert_eq!(read.size, None, "a protected table's size is not offered");
+        // Taking protection off and widening the margins in one go: the protection comes off first.
+        let open = TableProperties { protection: Some((false, false)), ..read };
+        assert_eq!(preview.apply_table_properties(target, read, open), Ok(true));
+        assert!(preview.table_properties().unwrap().1.size.is_some());
     }
 }

@@ -2437,6 +2437,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_size(&document.document, table)
     }
 
+    pub(crate) fn table_protection(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<(bool, bool), DocumentError> {
+        self.engine.table_protection(&document.document, table)
+    }
+
+    pub(crate) fn set_table_protection(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, protection: (bool, bool),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_protection(document, table, protection).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_size(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, size: (PageLength, PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1874,6 +1874,14 @@ impl DocumentEngine for RhwpWrap {
         document.table_size(engine_table(table)).map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
     }
 
+    fn table_protection(&self, document: &Document, table: TableAddress) -> Result<(bool, bool), DocumentError> {
+        document.table_protection(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_protection(&self, document: &mut Document, table: TableAddress, protection: (bool, bool)) -> Result<bool, DocumentError> {
+        document.set_table_protection(engine_table(table), protection).map_err(edit_error)
+    }
+
     fn set_table_size(&self, document: &mut Document, table: TableAddress, (width, height): (PageLength, PageLength)) -> Result<bool, DocumentError> {
         document.set_table_size(engine_table(table), (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0))).map_err(edit_error)
     }

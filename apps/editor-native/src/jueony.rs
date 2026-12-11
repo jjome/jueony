@@ -2704,6 +2704,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// 크기 고정 and 개체 보호하기 of a body table.
+    pub fn table_protection(&self, version: DocumentVersion, table: TableAddress) -> Result<(bool, bool), DocumentError> {
+        self.host.table_protection(version, table)
+    }
+
+    /// Sets 크기 고정 and 개체 보호하기 of a body table, as one edit.
+    pub fn set_table_protection(&mut self, version: DocumentVersion, table: TableAddress, protection: (bool, bool)) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_protection(version, table, protection)
+    }
+
     /// 너비 and 높이 of a whole simple body table.
     pub fn table_size(&self, version: DocumentVersion, table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
         self.host.table_size(version, table)

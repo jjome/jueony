@@ -2414,6 +2414,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_protection(&self, version: DocumentVersion, table: TableAddress) -> Result<(bool, bool), DocumentError> {
+        self.editing.table_protection(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_protection(&mut self, version: DocumentVersion, table: TableAddress, protection: (bool, bool)) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_protection(document, version, table, protection)
+    }
+
     pub(crate) fn set_table_size(&mut self, version: DocumentVersion, table: TableAddress, size: (PageLength, PageLength)) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_table_size(document, version, table, size)

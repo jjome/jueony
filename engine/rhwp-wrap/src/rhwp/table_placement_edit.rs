@@ -226,6 +226,73 @@ impl EngineDocument {
     }
 }
 
+/// The object flag bits of 크기 고정 and 개체 보호하기 in an HWP object header.
+const SIZE_PROTECT_BIT: u32 = 1 << 20;
+const LOCKED_BIT: u32 = 1 << 30;
+
+impl EngineDocument {
+    /// 크기 고정 and 개체 보호하기 of a body table.
+    pub(crate) fn table_protection(&self, address: TableAddress) -> Result<(bool, bool), EditDocumentError> {
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        Ok((table.common.size_protect, table.common.locked))
+    }
+
+    /// Sets 크기 고정 and 개체 보호하기 of a body table, protected or not; both survive HWP and
+    /// HWPX saves. False when it already had them.
+    pub(crate) fn set_table_protection(&mut self, address: TableAddress, (size_protect, locked): (bool, bool)) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        if self.table_protection(address)? == (size_protect, locked) {
+            return Ok(false);
+        }
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let mut staged = document.clone();
+        let Some(Control::Table(table)) = staged.sections[address.anchor.section].paragraphs.get_mut(address.anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+        else { return Err(InvalidRange) };
+        if table.raw_ctrl_data.get(..4).is_some_and(|flags| flags != table.attr.to_le_bytes()) {
+            return Err(UnsupportedContent);
+        }
+        let set = |flags: u32| {
+            let flags = if size_protect { flags | SIZE_PROTECT_BIT } else { flags & !SIZE_PROTECT_BIT };
+            if locked { flags | LOCKED_BIT } else { flags & !LOCKED_BIT }
+        };
+        table.common.size_protect = size_protect;
+        table.common.locked = locked;
+        table.attr = set(table.attr);
+        table.common.attr = set(table.common.attr);
+        if let Some(flags) = table.raw_ctrl_data.get_mut(..4) {
+            flags.copy_from_slice(&table.attr.to_le_bytes());
+        }
+        if table.raw_ctrl_seal.is_some() {
+            table.raw_ctrl_seal = Some(record_digest(&table.common));
+        }
+        staged.sections[address.anchor.section].raw_stream = None;
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (candidate.table_protection(address)? == (size_protect, locked) && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(staged);
+        let verified = check(self).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::TablePlacementState;
@@ -288,6 +355,22 @@ mod tests {
             assert_eq!(reopened.inner.table_cell_spacing(table), Ok(283), "{format:?}");
             assert_eq!(copy.inner.set_table_cell_spacing(table, 283), Ok(false));
             assert_eq!(copy.inner.set_table_cell_spacing(table, 9000), Err(crate::EditDocumentError::InvalidRange));
+        }
+    }
+
+    #[test]
+    fn size_and_object_protection_survive_both_formats_and_come_off_again() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(copy.inner.set_table_protection(table, (true, true)), Ok(true), "{format:?}");
+            let mut reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.table_protection(table), Ok((true, true)), "{format:?}");
+            assert_eq!(reopened.inner.set_table_protection(table, (false, false)), Ok(true), "{format:?}: protection comes off");
+            let again = open_document(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(again.inner.table_protection(table), Ok((false, false)), "{format:?}");
         }
     }
 }

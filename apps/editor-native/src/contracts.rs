@@ -1418,6 +1418,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 크기 고정 and 개체 보호하기 of a body table.
+    fn table_protection(&self, _document: &Self::Document, _table: TableAddress) -> Result<(bool, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_protection(&self, _document: &mut Self::Document, _table: TableAddress, _protection: (bool, bool)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_size(&self, _document: &mut Self::Document, _table: TableAddress, _size: (PageLength, PageLength)) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

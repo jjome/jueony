@@ -34,6 +34,8 @@ pub(crate) const TABS: [&str; 5] = ["기본", "여백/캡션", "테두리", "배
 // 기본
 const WIDTH: u16 = 4003;
 const HEIGHT: u16 = 4006;
+const SIZE_LOCK: u16 = 4007;
+const OBJECT_LOCK: u16 = 4043;
 const TREAT: u16 = 4009;
 /// 본문과의 배치: 어울림, 자리 차지, 글 앞으로, 글 뒤로.
 const WRAP_FIRST: u16 = 4011;
@@ -89,7 +91,7 @@ static CONTROLS: [Control; 121] = {
         c(4004, Kind::Label, [44, 109, 22, 24], "높이"),
         off(4005, Kind::Combo, [72, 109, 150, 24], ""),
         field(HEIGHT, [232, 112, 70, 18], "mm"),
-        off(4007, Kind::Check, [44, 139, 90, 18], "크기 고정"),
+        c(SIZE_LOCK, Kind::Check, [44, 139, 90, 18], "크기 고정"),
         c(4008, Kind::Section, [29, 163, 521, 16], "위치"),
         c(TREAT, Kind::Check, [44, 188, 110, 18], "글자처럼 취급"),
         c(4010, Kind::Label, [44, 212, 80, 24], "본문과의 배치"),
@@ -125,7 +127,7 @@ static CONTROLS: [Control; 121] = {
         c(4040, Kind::Section, [29, 513, 521, 16], "기타"),
         c(4041, Kind::Label, [44, 538, 56, 24], "번호 종류"),
         off(4042, Kind::Combo, [102, 538, 91, 24], ""),
-        off(4043, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
+        c(OBJECT_LOCK, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
         off(4044, Kind::Button, [300, 538, 82, 24], "개체 설명문"),
         // 여백/캡션
         c(4200, Kind::Section, [29, 54, 521, 16], "바깥 여백"),
@@ -232,7 +234,7 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties) -> Option<
     let choices = Choices {
         tab: Cell::new(tab.min(TABS.len() - 1)),
         caption: Cell::new(current.caption),
-        page_break: Cell::new(current.pagination.page_break),
+        page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
         wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
     };
@@ -371,8 +373,15 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     fill_lengths(window, PADDING, current.padding);
     let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT),
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
-    let repeat = if current.pagination.repeat_header { BST_CHECKED } else { BST_UNCHECKED };
+    let repeat = if current.pagination.is_some_and(|pagination| pagination.repeat_header) { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
+    if current.pagination.is_none() {
+        for id in [BREAK_ROW, BREAK_CELL, BREAK_NONE, REPEAT] {
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+            }
+        }
+    }
     let treat = current.placement.is_some_and(|(treat, _)| treat);
     let _ = unsafe { CheckDlgButton(window, i32::from(TREAT), if treat { BST_CHECKED } else { BST_UNCHECKED }) };
     enable_placement(window, current.placement.is_some(), treat);
@@ -380,6 +389,15 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let _ = unsafe { CheckDlgButton(window, i32::from(SPACING_ON), if spaced { BST_CHECKED } else { BST_UNCHECKED }) };
     set_text(window, SPACING, &mm_text(current.cell_spacing.unwrap_or(0)));
     enable_spacing(window, current.cell_spacing.is_some(), spaced);
+    let (size_lock, object_lock) = current.protection.unwrap_or_default();
+    for (id, on) in [(SIZE_LOCK, size_lock), (OBJECT_LOCK, object_lock)] {
+        let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
+        if current.protection.is_none() {
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+            }
+        }
+    }
     for (id, length) in [(WIDTH, current.size.map(|size| size.0)), (HEIGHT, current.size.map(|size| size.1))] {
         match length {
             Some(length) => set_text(window, id, &length_text(length)),
@@ -453,12 +471,12 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
     let repeat = unsafe { IsDlgButtonChecked(window, i32::from(REPEAT)) } == BST_CHECKED.0;
     let page_break = choices.page_break.get();
     // A title row to repeat: the table's own, or its first row when it has none.
-    let header_rows = if repeat { current.pagination.header_rows.max(1) } else { current.pagination.header_rows };
+    let header_rows = current.pagination.map_or(0, |pagination| if repeat { pagination.header_rows.max(1) } else { pagination.header_rows });
     let coloured = unsafe { IsDlgButtonChecked(window, i32::from(FILL_COLOUR)) } == BST_CHECKED.0;
     Ok(TableProperties {
         outer,
         padding,
-        pagination: TablePagination { page_break, header_rows, repeat_header: repeat },
+        pagination: current.pagination.map(|_| TablePagination { page_break, header_rows, repeat_header: repeat }),
         caption: choices.caption.get(),
         fill: coloured.then(|| choices.fill.get()),
         placement: current.placement.map(|_| {
@@ -466,6 +484,10 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         }),
         cell_spacing,
         size,
+        protection: current.protection.map(|_| {
+            let checked = |id: u16| unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
+            (checked(SIZE_LOCK), checked(OBJECT_LOCK))
+        }),
     })
 }
 

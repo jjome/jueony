@@ -3830,6 +3830,16 @@ impl Document {
         self.inner.set_table_look(table, look)
     }
 
+    /// 크기 고정 and 개체 보호하기 of a body table.
+    pub fn table_protection(&self, table: TableAddress) -> Result<(bool, bool), EditDocumentError> {
+        self.inner.table_protection(table)
+    }
+
+    /// Sets 크기 고정 and 개체 보호하기 of a body table; false when it already had them.
+    pub fn set_table_protection(&mut self, table: TableAddress, protection: (bool, bool)) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_protection(table, protection)
+    }
+
     /// 표/셀 속성's 너비 and 높이 of a simple body table.
     pub fn table_size(&self, table: TableAddress) -> Result<(PageLength, PageLength), EditDocumentError> {
         self.inner.table_size(table)

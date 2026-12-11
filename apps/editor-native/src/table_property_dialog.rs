@@ -175,8 +175,7 @@ static CONTROLS: [Control; 120] = {
         c(4800, Kind::Section, [29, 54, 521, 16], "여러 쪽 지원"),
         c(4801, Kind::Label, [44, 79, 70, 24], "쪽 경계에서"),
         c(BREAK_ROW, Kind::OwnerButton, [44, 109, 80, 64], "나눔"),
-        c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로
-나눔"),
+        c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로\n나눔"),
         c(BREAK_NONE, Kind::OwnerButton, [216, 109, 80, 64], "나누지 않음"),
         c(REPEAT, Kind::Check, [44, 179, 140, 18], "제목 줄 자동 반복"),
         off(4814, Kind::Check, [44, 203, 220, 18], "자동으로 나뉜 표의 경계선 설정"),

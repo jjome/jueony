@@ -47,10 +47,11 @@ const VERT_ALIGN: u16 = 4026;
 const VERT_OFFSET: u16 = 4028;
 const RESTRICT: u16 = 4029;
 const OVERLAP: u16 = 4030;
+const KEEP: u16 = 4031;
 /// 본문 위치 beside an 어울림 table.
 const TEXT_FLOW: u16 = 4016;
 const TEXT_FLOWS: [&str; 4] = ["양쪽", "왼쪽", "오른쪽", "큰 쪽"];
-const POSITION_CONTROLS: [u16; 9] = [HORZ_RELATIVE, HORZ_ALIGN, HORZ_OFFSET, VERT_RELATIVE, VERT_ALIGN, VERT_OFFSET, RESTRICT, OVERLAP, TEXT_FLOW];
+const POSITION_CONTROLS: [u16; 10] = [HORZ_RELATIVE, HORZ_ALIGN, HORZ_OFFSET, VERT_RELATIVE, VERT_ALIGN, VERT_OFFSET, RESTRICT, OVERLAP, TEXT_FLOW, KEEP];
 const HORZ_RELATIVES: [&str; 4] = ["종이", "쪽", "단", "문단"];
 const HORZ_ALIGNS: [&str; 5] = ["왼쪽", "가운데", "오른쪽", "안쪽", "바깥쪽"];
 const VERT_RELATIVES: [&str; 3] = ["종이", "쪽", "문단"];
@@ -134,7 +135,7 @@ static CONTROLS: [Control; 121] = {
         field(VERT_OFFSET, [315, 325, 70, 18], "mm"),
         c(RESTRICT, Kind::Check, [44, 356, 140, 18], "쪽 영역 안으로 제한"),
         c(OVERLAP, Kind::Check, [44, 380, 120, 18], "서로 겹침 허용"),
-        off(4031, Kind::Check, [44, 404, 250, 18], "개체와 조판 부호를 항상 같은 쪽에 놓기"),
+        c(KEEP, Kind::Check, [44, 404, 250, 18], "개체와 조판 부호를 항상 같은 쪽에 놓기"),
         c(4032, Kind::Section, [29, 428, 254, 16], "개체 회전"),
         c(4033, Kind::Label, [44, 453, 42, 24], "회전각"),
         off_field(4034, [91, 456, 56, 18], "°"),
@@ -458,7 +459,7 @@ fn fill_position(window: HWND, position: Option<jueony_editor_native::TablePosit
     hd::fill_combo(window, TEXT_FLOW, &TEXT_FLOWS, usize::from(at.text_flow));
     set_text(window, HORZ_OFFSET, &length_text(jueony_editor_native::PageLength(at.horz_offset.max(0) as u32)));
     set_text(window, VERT_OFFSET, &length_text(jueony_editor_native::PageLength(at.vert_offset.max(0) as u32)));
-    for (id, on) in [(RESTRICT, at.restrict_in_page), (OVERLAP, at.allow_overlap)] {
+    for (id, on) in [(RESTRICT, at.restrict_in_page), (OVERLAP, at.allow_overlap), (KEEP, at.keep_with_anchor)] {
         let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
     }
 }
@@ -522,6 +523,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
                 vert_offset: offset(VERT_OFFSET, at.vert_offset)?,
                 restrict_in_page: checked(RESTRICT), allow_overlap: checked(OVERLAP),
                 text_flow: choice(TEXT_FLOW, at.text_flow),
+                keep_with_anchor: checked(KEEP),
             })
         }
     };

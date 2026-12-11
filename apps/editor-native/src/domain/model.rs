@@ -655,6 +655,8 @@ pub struct TablePosition {
     pub allow_overlap: bool,
     /// 본문 위치 beside an 어울림 table: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽.
     pub text_flow: u8,
+    /// 개체와 조판 부호를 항상 같은 쪽에 놓기.
+    pub keep_with_anchor: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -246,6 +246,8 @@ pub struct TablePosition {
     pub allow_overlap: bool,
     /// 본문 위치 beside an 어울림 table: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽.
     pub text_flow: u8,
+    /// 개체와 조판 부호를 항상 같은 쪽에 놓기.
+    pub keep_with_anchor: bool,
 }
 
 const HORZ_RELATIVE: [&str; 4] = ["Paper", "Page", "Column", "Para"];
@@ -274,6 +276,7 @@ impl EngineDocument {
                 ::rhwp::model::shape::TextFlow::BothSides => 0, ::rhwp::model::shape::TextFlow::LeftOnly => 1,
                 ::rhwp::model::shape::TextFlow::RightOnly => 2, ::rhwp::model::shape::TextFlow::LargestOnly => 3,
             },
+            keep_with_anchor: common.prevent_page_break != 0,
         })
     }
 
@@ -298,8 +301,8 @@ impl EngineDocument {
         }
         let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
         let request = format!(
-            r#"{{"horzRelTo":"{horz_relative}","horzAlign":"{horz_align}","horzOffset":{},"vertRelTo":"{vert_relative}","vertAlign":"{vert_align}","vertOffset":{},"restrictInPage":{},"allowOverlap":{}}}"#,
-            wanted.horz_offset, wanted.vert_offset, wanted.restrict_in_page, wanted.allow_overlap,
+            r#"{{"horzRelTo":"{horz_relative}","horzAlign":"{horz_align}","horzOffset":{},"vertRelTo":"{vert_relative}","vertAlign":"{vert_align}","vertOffset":{},"restrictInPage":{},"allowOverlap":{},"keepWithAnchor":{}}}"#,
+            wanted.horz_offset, wanted.vert_offset, wanted.restrict_in_page, wanted.allow_overlap, wanted.keep_with_anchor,
         );
         let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
             let same_text = candidate.core.document().sections.get(address.anchor.section)
@@ -319,6 +322,14 @@ impl EngineDocument {
                 .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
                 .and_then(|paragraph| paragraph.controls.get_mut(address.control))
             else { return Err(EditFailed) };
+            // A stored HWP header too short to hold 개체와 조판 부호를 항상 같은 쪽에 놓기 gives way to one
+            // the writer composes from the model.
+            if !live.raw_ctrl_data.is_empty() && live.raw_ctrl_data.len() < 40
+                && (live.common.prevent_page_break != 0) == wanted.keep_with_anchor && wanted.keep_with_anchor
+            {
+                live.raw_ctrl_data.clear();
+                live.raw_ctrl_seal = None;
+            }
             live.common.text_flow = flow;
             live.attr = (live.attr & !(0x03 << 24)) | (u32::from(wanted.text_flow) << 24);
             live.common.attr = live.attr;
@@ -558,7 +569,7 @@ mod tests {
             let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
             let wanted = super::TablePosition {
                 horz_relative: 1, horz_align: 1, horz_offset: 1000, vert_relative: 1, vert_align: 0, vert_offset: 2000,
-                restrict_in_page: true, allow_overlap: true, text_flow: 2,
+                restrict_in_page: true, allow_overlap: true, text_flow: 2, keep_with_anchor: true,
             };
             assert_eq!(copy.inner.set_table_position(table, wanted), Ok(true), "{format:?}");
             let reopened = open_document(&copy.encode(format).unwrap()).unwrap();

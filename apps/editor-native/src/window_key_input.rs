@@ -47,7 +47,12 @@ impl WindowState {
                 }
                 return Some(None);
             }
-            (false, false) if key == VK_T.0 => "표 뒤집기",
+            (false, false) if key == VK_T.0 => {
+                if first {
+                    self.open_table_flip(hwnd);
+                }
+                return Some(None);
+            }
             (false, true) if key == VK_PRIOR.0 => "맨 앞으로",
             (false, true) if key == VK_NEXT.0 => "맨 뒤로",
             // 글 앞으로 (Shift+Home) and 글 뒤로 (Shift+End) float the table over or under the text.

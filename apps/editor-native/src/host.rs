@@ -2396,6 +2396,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_table_placement(document, version, table, placement)
     }
 
+    pub(crate) fn flip_table(&mut self, version: DocumentVersion, table: TableAddress, flip: u8) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.flip_table(document, version, table, flip)
+    }
+
     /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table.
     pub(crate) fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;

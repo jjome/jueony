@@ -1856,6 +1856,12 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_placement(engine_table(table), rhwp_wrap::TablePlacementState { treat_as_char, wrap }).map_err(edit_error)
     }
 
+    fn flip_table(&self, document: &mut Document, table: TableAddress, flip: u8) -> Result<bool, DocumentError> {
+        use rhwp_wrap::TableFlip::{Columns, Rows, Transpose, TurnHalf, TurnLeft, TurnRight};
+        let flip = [Rows, Columns, Transpose, TurnLeft, TurnHalf, TurnRight].get(usize::from(flip)).copied().ok_or(DocumentError::InvalidRange)?;
+        document.flip_table(engine_table(table), flip).map_err(edit_error)
+    }
+
     fn set_table_fill(&self, document: &mut Document, table: TableAddress, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         document.set_table_fill(engine_table(table), color).map_err(edit_error)
     }

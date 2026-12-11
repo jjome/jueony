@@ -63,6 +63,8 @@ mod sources;
 mod body_format_copy;
 mod table_caption_create;
 mod table_placement_edit;
+mod table_flip;
+pub use table_flip::TableFlip;
 pub use table_placement_edit::TablePlacementState;
 mod body_form_table;
 pub use body_form_table::{FlatTableForm, FormSourceParagraph};

@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TablePlacementState};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableFlip, TablePlacementState};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -3828,6 +3828,11 @@ impl Document {
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
     pub fn set_table_look(&mut self, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<bool, EditDocumentError> {
         self.inner.set_table_look(table, look)
+    }
+
+    /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
+    pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
+        self.inner.flip_table(table, flip)
     }
 
     /// A body table's 글자처럼 취급 and 본문과의 배치 (Hangul's button order).

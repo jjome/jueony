@@ -1398,6 +1398,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 표 뒤집기: `flip` in Hangul's dialog order (줄 기준, 칸 기준, 줄/칸, 반시계 90도, 180도, 시계 90도).
+    fn flip_table(&self, _document: &mut Self::Document, _table: TableAddress, _flip: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_fill(&self, _document: &mut Self::Document, _table: TableAddress, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

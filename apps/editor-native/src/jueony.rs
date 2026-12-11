@@ -2693,6 +2693,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_table_placement(version, table, placement)
     }
 
+    /// 표 뒤집기: `flip` in Hangul's dialog order (줄 기준, 칸 기준, 줄/칸, 반시계 90도, 180도, 시계 90도),
+    /// as one edit.
+    pub fn flip_table(&mut self, version: DocumentVersion, table: TableAddress, flip: u8) -> Result<DocumentVersion, DocumentError> {
+        self.host.flip_table(version, table, flip)
+    }
+
     /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table, as one edit.
     pub fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_table_fill(version, table, color)

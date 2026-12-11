@@ -598,6 +598,8 @@ pub(crate) enum MenuCommand {
     GoTo = 2492,
     /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
     TableProperties = 2493,
+    /// 표 뒤집기: mirror or turn the table.
+    TableFlip = 2494,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -800,6 +802,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TableProperties, w!("표/셀 속성(&Q)...")),
+        (MenuCommand::TableFlip, w!("표 뒤집기...")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::ToggleCellBlock, w!("셀 블록\tF5")),

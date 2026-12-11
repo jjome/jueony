@@ -53,6 +53,40 @@ impl Preview {
         Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement }))
     }
 
+    /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
+    fn choose_table_again(&mut self, table: TableAddress) {
+        let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+        let Some(page) = self.page() else { return };
+        let index = page.index;
+        if let Some(found) = super::object_box::page_box_objects(page).into_iter().find(|(object, _)| *object == owner) {
+            self.box_selection = Some((self.version, index, vec![found]));
+        }
+    }
+
+    /// 표 뒤집기 on the chosen table or the one holding the caret; `flip` is the dialog's choice
+    /// (줄 기준, 칸 기준, 줄/칸, 반시계 90도, 180도, 시계 90도). A chosen table stays chosen; from a
+    /// cell the caret goes to the first cell.
+    pub(crate) fn flip_properties_table(&mut self, flip: u8) -> Result<bool, DocumentError> {
+        let table = self.properties_table().ok_or(DocumentError::Unsupported)?;
+        let chosen = self.boxed_table().is_some();
+        let version = self.editor.flip_table(self.version, table, flip)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        self.cancel_pending_input();
+        self.box_selection = None;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        if chosen {
+            self.choose_table_again(table);
+        } else {
+            let caret = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+            if self.editor.cell_caret_rect(self.version, caret).is_ok() {
+                self.set_cell_selection(caret, 0);
+            }
+        }
+        Ok(true)
+    }
+
     /// 글 앞으로 (Shift+Home, `wrap` 2) and 글 뒤로 (Shift+End, `wrap` 3) on a chosen table: it
     /// floats with that 본문과의 배치 and stays chosen.
     pub(crate) fn place_chosen_table(&mut self, wrap: u8) -> Result<bool, DocumentError> {
@@ -106,14 +140,7 @@ impl Preview {
             if let Some(caret) = cell.filter(|caret| self.editor.cell_caret_rect(self.version, *caret).is_ok()) {
                 self.set_cell_selection(caret, caret.byte);
             } else if chosen {
-                let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
-                if let Some(page) = self.page() {
-                    let index = page.index;
-                    let bounds = super::object_box::page_box_objects(page).into_iter().find(|(object, _)| *object == owner);
-                    if let Some(found) = bounds {
-                        self.box_selection = Some((self.version, index, vec![found]));
-                    }
-                }
+                self.choose_table_again(table);
             }
         }
         result.map(|()| version != target.version)
@@ -152,4 +179,18 @@ mod tests {
         assert_eq!(preview.apply_table_properties(target, read, before), Err(DocumentError::StaleVersion), "an old target");
     }
 
+
+    #[test]
+    fn flipping_from_a_cell_moves_the_rows_and_leaves_the_caret_in_the_first_cell() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        assert!(preview.insert_character('가'));
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        assert_eq!(preview.flip_properties_table(0), Ok(true));
+        let text = |preview: &Preview, row| preview.editor.cell_paragraph(preview.version, CellParagraph { table, row, column: 0, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!((text(&preview, 0), text(&preview, 1)), (String::new(), "가".to_owned()));
+        let caret = preview.cell_focus.expect("the caret stays in the table").caret.paragraph;
+        assert_eq!((caret.row, caret.column), (0, 0));
+    }
 }

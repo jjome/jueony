@@ -2407,6 +2407,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn flip_table(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, flip: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.flip_table(document, table, flip).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_fill(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {

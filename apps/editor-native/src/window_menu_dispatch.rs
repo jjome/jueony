@@ -140,6 +140,7 @@ impl WindowState {
             MenuCommand::EditStoredTableFormula => self.run_stored_table_formula_edit(hwnd),
             MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
             MenuCommand::TableProperties => self.open_table_properties(hwnd, 0),
+            MenuCommand::TableFlip => self.open_table_flip(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
             MenuCommand::EditCellBlockFocus => {

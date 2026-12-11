@@ -188,6 +188,30 @@ impl WindowState {
         });
     }
 
+    /// 표 뒤집기 for the chosen table or the one holding the caret.
+    pub(super) fn open_table_flip(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if self.preview.borrow().table_properties().is_none() {
+            return self.set_notice(hwnd, "뒤집을 본문 표를 고르거나 표 안에 캐럿을 두세요.");
+        }
+        let document = self.active_document_tab();
+        self.file_prompt.set(true);
+        let chosen = crate::table_flip_dialog::choose(hwnd);
+        self.file_prompt.set(false);
+        let Some(flip) = chosen else { return };
+        if self.active_document_tab() != document {
+            return self.set_notice(hwnd, "문서가 바뀌어 표를 뒤집지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.flip_properties_table(flip) {
+            Ok(true) => preview.show_notice("표를 뒤집었습니다."),
+            Ok(false) => preview.show_notice("뒤집어도 표가 그대로입니다."),
+            Err(_) => preview.show_notice("이 표는 뒤집을 수 없습니다. 병합된 셀이나 제목 셀이 없는 단순한 표에서 쓰세요."),
+        });
+    }
+
     pub(super) fn edit_table_column(&self, hwnd: HWND, side: TableColumnSide) {
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 표에 열을 넣으세요.");

@@ -2447,6 +2447,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_size(&document.document, table)
     }
 
+    pub(crate) fn table_fill_gradient(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
+        self.engine.table_fill_gradient(&document.document, table)
+    }
+
+    pub(crate) fn set_table_fill_gradient(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, gradient: crate::TableGradient,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_fill_gradient(document, table, gradient).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn table_fill_pattern(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
         self.engine.table_fill_pattern(&document.document, table)
     }

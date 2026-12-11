@@ -2710,6 +2710,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// The two-colour gradation every cell of a body table shares.
+    pub fn table_fill_gradient(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
+        self.host.table_fill_gradient(version, table)
+    }
+
+    /// Gives every cell of a body table the same gradation, as one edit.
+    pub fn set_table_fill_gradient(&mut self, version: DocumentVersion, table: TableAddress, gradient: crate::TableGradient) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_fill_gradient(version, table, gradient)
+    }
+
     /// 무늬 over a body table's shared fill: (모양 1 가로줄 … 6 격자, 무늬 색).
     pub fn table_fill_pattern(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
         self.host.table_fill_pattern(version, table)

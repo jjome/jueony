@@ -19,6 +19,8 @@ pub(crate) struct TableProperties {
     pub(crate) fill: Option<[u8; 3]>,
     /// 무늬 over that fill: (모양 1 가로줄 … 6 격자, 무늬 색).
     pub(crate) pattern: Option<(u8, [u8; 3])>,
+    /// 그러데이션 shared by every cell, read instead of a fill colour.
+    pub(crate) gradient: Option<jueony_editor_native::TableGradient>,
     /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
     /// Jueony cannot change them here.
     pub(crate) placement: Option<(bool, u8)>,
@@ -62,13 +64,14 @@ impl Preview {
         // Cells with different fills read as no shared fill.
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
         let pattern = self.editor.table_fill_pattern(self.version, table).ok().flatten();
+        let gradient = self.editor.table_fill_gradient(self.version, table).ok().flatten();
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
         let position = self.editor.table_position(self.version, table).ok();
         let border = self.editor.table_border(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, placement, cell_spacing, size, protection, position, border }))
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, gradient, placement, cell_spacing, size, protection, position, border }))
     }
 
     /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
@@ -192,7 +195,9 @@ impl Preview {
             if let (Some(pagination), true) = (after.pagination, after.pagination != before.pagination) {
                 version = self.editor.set_table_pagination(version, table, pagination)?;
             }
-            if after.fill != before.fill || after.pattern != before.pattern {
+            if let (Some(gradient), true) = (after.gradient, after.gradient != before.gradient) {
+                version = self.editor.set_table_fill_gradient(version, table, gradient)?;
+            } else if after.gradient.is_none() && (after.fill != before.fill || after.pattern != before.pattern || before.gradient.is_some()) {
                 version = match after.pattern {
                     Some(_) => self.editor.set_table_fill_pattern(version, table, after.fill, after.pattern)?,
                     None => self.editor.set_table_fill(version, table, after.fill)?,
@@ -263,6 +268,7 @@ mod tests {
             position: before.position.map(|position| jueony_editor_native::TablePosition { horz_align: 1, vert_offset: 567, ..position }),
             border: Some((2, 3, [200, 30, 30])),
             pattern: Some((6, [20, 40, 160])),
+            gradient: None,
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
@@ -274,6 +280,29 @@ mod tests {
         assert_eq!(read, after);
         assert_eq!(preview.apply_table_properties(again, read, read), Ok(false), "nothing to change");
         assert_eq!(preview.apply_table_properties(target, read, before), Err(DocumentError::StaleVersion), "an old target");
+    }
+
+    #[test]
+    fn a_gradient_applies_reads_back_and_clears() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let (target, before) = preview.table_properties().unwrap();
+        assert_eq!(before.gradient, None);
+        let gradient = jueony_editor_native::TableGradient {
+            start: [255, 255, 255], end: [0, 0, 128], kind: 1, angle: 90, center_x: 50, center_y: 50, blur: 0, blur_center: 50,
+        };
+        let after = TableProperties { gradient: Some(gradient), ..before };
+        assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
+        let table = target.table;
+        let caret = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+        preview.set_cell_selection(caret, 0).unwrap();
+        let (again, read) = preview.table_properties().unwrap();
+        assert_eq!((read.gradient, read.fill), (Some(gradient), None));
+        // 색 채우기 없음 takes the gradation away.
+        assert_eq!(preview.apply_table_properties(again, read, TableProperties { gradient: None, ..read }), Ok(true));
+        preview.set_cell_selection(caret, 0).unwrap();
+        assert_eq!(preview.table_properties().unwrap().1.gradient, None);
     }
 
 

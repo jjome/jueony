@@ -2785,6 +2785,19 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
+    fn table_fill_gradient(&self, document: &Document, table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
+        let gradient = document.table_fill_gradient(engine_table(table)).map_err(edit_error)?;
+        Ok(gradient.map(|g| crate::TableGradient {
+            start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y, blur: g.blur, blur_center: g.blur_center,
+        }))
+    }
+
+    fn set_table_fill_gradient(&self, document: &mut Document, table: TableAddress, g: crate::TableGradient) -> Result<bool, DocumentError> {
+        document.set_table_fill_gradient(engine_table(table), rhwp_wrap::TableGradient {
+            start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y, blur: g.blur, blur_center: g.blur_center,
+        }).map_err(edit_error)
+    }
+
     fn table_fill_pattern(&self, document: &Document, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
         document.table_fill_pattern(engine_table(table)).map_err(edit_error)
     }

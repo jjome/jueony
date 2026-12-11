@@ -659,6 +659,20 @@ pub struct TablePosition {
     pub keep_with_anchor: bool,
 }
 
+/// 표/셀 속성's 그러데이션: two colours, 형태 (1 줄무늬, 2 원형, 3 원뿔, 4 사각형), 기울임 in
+/// degrees, 가로·세로 중심 in percent, 번짐 정도 and 번짐 중심.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableGradient {
+    pub start: [u8; 3],
+    pub end: [u8; 3],
+    pub kind: u8,
+    pub angle: i16,
+    pub center_x: i16,
+    pub center_y: i16,
+    pub blur: i16,
+    pub blur_center: u8,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableCreationReceipt {
     pub version: DocumentVersion,

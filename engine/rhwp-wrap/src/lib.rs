@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableBorder, TableFlip, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -3938,6 +3938,16 @@ impl Document {
         &mut self, table: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
     ) -> Result<bool, EditDocumentError> {
         self.inner.set_table_fill_pattern(table, color, pattern)
+    }
+
+    /// The two-colour gradation every cell of a table shares (표/셀 속성's 그러데이션).
+    pub fn table_fill_gradient(&self, table: TableAddress) -> Result<Option<TableGradient>, EditDocumentError> {
+        self.inner.table_fill_gradient(table)
+    }
+
+    /// Gives every cell of a table the same two-colour gradation; false when they had it.
+    pub fn set_table_fill_gradient(&mut self, table: TableAddress, gradient: TableGradient) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_fill_gradient(table, gradient)
     }
 
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {

@@ -67,6 +67,7 @@ mod table_flip;
 mod document_insert;
 mod table_border;
 pub use table_border::TableBorder;
+pub use cell_fill::TableGradient;
 pub use table_flip::TableFlip;
 pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;

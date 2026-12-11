@@ -1,7 +1,7 @@
 use ::rhwp::model::{
     control::Control,
     raw_provenance::section_model_digest,
-    style::{BorderFill, BorderLine, BorderLineType, Fill, FillType, SolidFill},
+    style::{BorderFill, BorderLine, BorderLineType, Fill, FillType, GradientFill, SolidFill},
 };
 use ::rhwp::serializer::doc_info::serialize_border_fill;
 
@@ -10,6 +10,57 @@ use super::cell_bold::cell_grid_bounds;
 use super::preservation::{copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild};
 use crate::{CellParagraph, EditDocumentError, TableAddress};
+
+/// 표/셀 속성's 그러데이션: two colours, its 형태 (1 줄무늬, 2 원형, 3 원뿔, 4 사각형), 기울임 in
+/// degrees, 가로·세로 중심 in percent, 번짐 정도 and 번짐 중심 (0–100).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableGradient {
+    pub start: [u8; 3],
+    pub end: [u8; 3],
+    pub kind: u8,
+    pub angle: i16,
+    pub center_x: i16,
+    pub center_y: i16,
+    pub blur: i16,
+    pub blur_center: u8,
+}
+
+impl TableGradient {
+    fn valid(&self) -> bool {
+        (1..=4).contains(&self.kind) && (0..360).contains(&self.angle) && (0..=100).contains(&self.center_x)
+            && (0..=100).contains(&self.center_y) && (0..=255).contains(&self.blur) && self.blur_center <= 100
+    }
+
+    fn model(&self) -> GradientFill {
+        let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
+        GradientFill {
+            gradient_type: i16::from(self.kind),
+            angle: self.angle,
+            center_x: self.center_x,
+            center_y: self.center_y,
+            blur: self.blur,
+            step_center: self.blur_center,
+            colors: vec![colour(self.start), colour(self.end)],
+            positions: Vec::new(),
+        }
+    }
+
+    fn from_model(model: &GradientFill) -> Option<Self> {
+        let [start, end] = model.colors.as_slice() else { return None };
+        let rgb = |colour: u32| { let [r, g, b, _] = colour.to_le_bytes(); [r, g, b] };
+        let gradient = Self {
+            start: rgb(*start),
+            end: rgb(*end),
+            kind: u8::try_from(model.gradient_type).ok()?,
+            angle: model.angle,
+            center_x: model.center_x,
+            center_y: model.center_y,
+            blur: model.blur,
+            blur_center: model.step_center,
+        };
+        gradient.valid().then_some(gradient)
+    }
+}
 
 impl EngineDocument {
     pub(crate) fn cell_fill(&self, target: CellParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
@@ -155,6 +206,39 @@ impl EngineDocument {
             });
             desired.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
         })
+    }
+
+    /// 표/셀 속성's 배경 with 그러데이션: every cell takes the same two-colour gradation.
+    pub(crate) fn set_table_fill_gradient(&mut self, address: TableAddress, gradient: TableGradient) -> Result<bool, EditDocumentError> {
+        if !gradient.valid() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        self.rework_table_cells(address, false, &|_, _, desired| {
+            desired.fill = Fill { fill_type: FillType::Gradient, gradient: Some(gradient.model()), ..Fill::default() };
+        })
+    }
+
+    /// The two-colour gradation every cell of a table shares, or `None` when they have none.
+    pub(crate) fn table_fill_gradient(&self, address: TableAddress) -> Result<Option<TableGradient>, EditDocumentError> {
+        use EditDocumentError::UnsupportedContent;
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        let fills = &self.core.document().doc_info.border_fills;
+        let mut shared = None;
+        for (index, cell) in table.cells.iter().enumerate() {
+            let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
+            let gradient = match (&border.fill.fill_type, &border.fill.gradient) {
+                (FillType::Gradient, Some(model)) if border.fill.solid.is_none() && border.fill.image.is_none() && border.fill.alpha == 0 => {
+                    Some(TableGradient::from_model(model).ok_or(UnsupportedContent)?)
+                }
+                (FillType::Gradient, _) => return Err(UnsupportedContent),
+                _ => None,
+            };
+            if index > 0 && gradient != shared {
+                return Err(UnsupportedContent);
+            }
+            shared = gradient;
+        }
+        Ok(shared)
     }
 
     /// The one fill colour every cell of a table shares (`None` when no cell has a fill); cells
@@ -514,6 +598,31 @@ mod pattern_tests {
             // A plain fill takes the pattern away.
             assert_eq!(copy.set_table_fill(table, Some([250, 240, 200])), Ok(true), "{format:?}");
             assert_eq!(copy.table_fill_pattern(table), Ok(None), "{format:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod gradient_tests {
+    use crate::{BodyParagraph, DocumentFormat, EditDocumentError, NewDocument, PageLength, TableGradient, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_gradient_table_fill_survives_both_formats() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        let gradient = TableGradient { start: [255, 255, 255], end: [30, 60, 200], kind: 2, angle: 45, center_x: 30, center_y: 70, blur: 50, blur_center: 40 };
+        assert_eq!(doc.set_table_fill_gradient(table, TableGradient { kind: 5, ..gradient }), Err(EditDocumentError::InvalidRange));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(copy.set_table_fill_gradient(table, gradient), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.table_fill_gradient(table), Ok(Some(gradient)), "{format:?}");
+            assert!(reopened.table_fill(table).is_err(), "a gradation is not a plain colour");
+            assert_eq!(copy.set_table_fill_gradient(table, gradient), Ok(false));
+            // A plain colour takes the gradation away.
+            assert_eq!(copy.set_table_fill(table, Some([250, 240, 200])), Ok(true), "{format:?}");
+            assert_eq!(copy.table_fill_gradient(table), Ok(None), "{format:?}");
         }
     }
 }

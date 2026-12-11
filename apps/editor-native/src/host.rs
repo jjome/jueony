@@ -2419,6 +2419,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_fill_gradient(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
+        self.editing.table_fill_gradient(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_fill_gradient(&mut self, version: DocumentVersion, table: TableAddress, gradient: crate::TableGradient) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_fill_gradient(document, version, table, gradient)
+    }
+
     pub(crate) fn table_fill_pattern(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
         self.editing.table_fill_pattern(self.current_document(version)?, table)
     }

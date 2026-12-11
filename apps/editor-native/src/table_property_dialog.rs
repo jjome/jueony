@@ -88,6 +88,22 @@ const PATTERN: u16 = 4616;
 /// 무늬 모양: none, then the six hatches in the engine's order.
 const PATTERN_KIND: u16 = 4618;
 const PATTERN_KINDS: [&str; 7] = ["없음", "가로줄", "세로줄", "역대각선", "대각선", "십자", "대각선 십자"];
+/// 그러데이션: its two colours, 유형 preset, 형태 buttons and number fields.
+const GRAD_START: u16 = 4621;
+const GRAD_END: u16 = 4623;
+const GRAD_PRESET: u16 = 4625;
+/// 줄무늬, 원형, 사각형 and 원뿔, as Hangul lays them out; each holds the engine's 형태 number.
+const GRAD_SHAPES: [(u16, u8); 4] = [(4626, 1), (4627, 2), (4628, 4), (4629, 3)];
+const GRAD_CENTER_X: u16 = 4631;
+const GRAD_CENTER_Y: u16 = 4633;
+const GRAD_ANGLE: u16 = 4635;
+const GRAD_BLUR: u16 = 4637;
+const GRAD_BLUR_CENTER: u16 = 4639;
+/// 유형: the plain directions, each as (형태, 기울임, 가로 중심, 세로 중심); the last entry keeps the fields.
+const GRAD_PRESETS: [(&str, Option<(u8, i16, i16, i16)>); 6] = [
+    ("세로", Some((1, 0, 50, 50))), ("가로", Some((1, 90, 50, 50))), ("오른쪽 대각선", Some((1, 45, 50, 50))),
+    ("왼쪽 대각선", Some((1, 135, 50, 50))), ("가운데에서", Some((2, 0, 50, 50))), ("사용자 정의", None),
+];
 // 표
 const BREAK_ROW: u16 = 4810;
 const BREAK_CELL: u16 = 4811;
@@ -109,7 +125,7 @@ static DECOR: [Decor; 2] = [
     Decor::Frame([16, 40, 549, 589]),
 ];
 
-static CONTROLS: [Control; 121] = {
+static CONTROLS: [Control; 146] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(638, 668);
     [
         c(APPLY, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
@@ -206,7 +222,32 @@ static CONTROLS: [Control; 121] = {
         c(4600, Kind::Section, [29, 54, 521, 16], "채우기"),
         c(FILL_NONE, Kind::Radio, [44, 79, 120, 18], "색 채우기 없음"),
         c(FILL_COLOUR, Kind::Radio, [44, 103, 50, 18], "색"),
-        off(FILL_GRADIENT, Kind::Radio, [44, 187, 100, 18], "그러데이션"),
+        c(FILL_GRADIENT, Kind::Radio, [44, 187, 100, 18], "그러데이션"),
+        c(4620, Kind::Label, [64, 208, 40, 24], "시작 색"),
+        c(GRAD_START, Kind::OwnerButton, [107, 208, 91, 24], "시작 색"),
+        c(4622, Kind::Label, [220, 208, 30, 24], "끝 색"),
+        c(GRAD_END, Kind::OwnerButton, [252, 208, 91, 24], "끝 색"),
+        c(4624, Kind::Label, [64, 238, 24, 24], "유형"),
+        c(GRAD_PRESET, Kind::Combo, [89, 238, 224, 24], ""),
+        c(4626, Kind::OwnerButton, [316, 320, 30, 30], "줄무늬"),
+        c(4627, Kind::OwnerButton, [352, 320, 30, 30], "원형"),
+        c(4628, Kind::OwnerButton, [316, 356, 30, 30], "사각형"),
+        c(4629, Kind::OwnerButton, [352, 356, 30, 30], "원뿔"),
+        c(4630, Kind::Label, [388, 280, 50, 24], "가로 중심"),
+        field(GRAD_CENTER_X, [446, 284, 50, 18], "%"),
+        c(GRAD_CENTER_X + SPIN, Kind::Spin, [523, 280, 15, 25], ""),
+        c(4632, Kind::Label, [388, 310, 50, 24], "세로 중심"),
+        field(GRAD_CENTER_Y, [446, 314, 50, 18], "%"),
+        c(GRAD_CENTER_Y + SPIN, Kind::Spin, [523, 310, 15, 25], ""),
+        c(4634, Kind::Label, [388, 340, 50, 24], "기울임"),
+        field(GRAD_ANGLE, [446, 344, 50, 18], ""),
+        c(GRAD_ANGLE + SPIN, Kind::Spin, [523, 340, 15, 25], ""),
+        c(4636, Kind::Label, [388, 370, 50, 24], "번짐 정도"),
+        field(GRAD_BLUR, [446, 374, 50, 18], ""),
+        c(GRAD_BLUR + SPIN, Kind::Spin, [523, 370, 15, 25], ""),
+        c(4638, Kind::Label, [388, 400, 50, 24], "번짐 중심"),
+        field(GRAD_BLUR_CENTER, [446, 404, 50, 18], ""),
+        c(GRAD_BLUR_CENTER + SPIN, Kind::Spin, [523, 400, 15, 25], ""),
         c(4614, Kind::Label, [64, 124, 30, 24], "면 색"),
         c(FACE, Kind::OwnerButton, [107, 124, 91, 24], "면 색"),
         c(4615, Kind::Label, [64, 154, 40, 24], "무늬 색"),
@@ -252,6 +293,10 @@ struct Choices {
     fill: Cell<[u8; 3]>,
     /// 무늬 색 over the fill.
     pattern_colour: Cell<[u8; 3]>,
+    /// 그러데이션's 시작 색, 끝 색 and 형태.
+    gradient_start: Cell<[u8; 3]>,
+    gradient_end: Cell<[u8; 3]>,
+    gradient_kind: Cell<u8>,
     /// 본문과의 배치 chosen while the table is not 글자처럼 취급.
     wrap: Cell<u8>,
     /// 테두리 색 of the table's own border.
@@ -275,6 +320,9 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, descriptio
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
         pattern_colour: Cell::new(current.pattern.map_or([0, 0, 0], |(_, colour)| colour)),
+        gradient_start: Cell::new(current.gradient.map_or([255, 255, 255], |gradient| gradient.start)),
+        gradient_end: Cell::new(current.gradient.map_or([0, 0, 0], |gradient| gradient.end)),
+        gradient_kind: Cell::new(current.gradient.map_or(1, |gradient| gradient.kind)),
         wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
         border_colour: Cell::new(current.border.map_or([0, 0, 0], |(_, _, colour)| colour)),
     };
@@ -345,6 +393,7 @@ fn selected(id: u16, choices: &Choices) -> bool {
         BREAK_CELL => choices.page_break.get() == TablePageBreak::Cell,
         BREAK_NONE => choices.page_break.get() == TablePageBreak::None,
         id if (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) => u16::from(choices.wrap.get()) == id - WRAP_FIRST,
+        id if GRAD_SHAPES.iter().any(|(shape, _)| *shape == id) => GRAD_SHAPES.iter().any(|&(shape, kind)| shape == id && kind == choices.gradient_kind.get()),
         _ => false,
     }
 }
@@ -361,9 +410,9 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
         FillRect(item.hDC, &item.rcItem, white);
         let _ = DeleteObject(HGDIOBJ(white.0));
-        if id == FACE || id == PATTERN || id == BORDER_COLOUR {
+        if swatch(id) {
             let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
-            let colour = if disabled { [225, 225, 225] } else if id == PATTERN { choices.pattern_colour.get() } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
+            let colour = if disabled { [225, 225, 225] } else if id == GRAD_START { choices.gradient_start.get() } else if id == GRAD_END { choices.gradient_end.get() } else if id == PATTERN { choices.pattern_colour.get() } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
             let fill = CreateSolidBrush(colour_ref(colour));
             FillRect(item.hDC, &inner, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
@@ -376,7 +425,9 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let edge = CreateSolidBrush(if selected(id, choices) { COLORREF(0x00D7_7800) } else { COLORREF(0x00AD_ADAD) });
         FrameRect(item.hDC, &item.rcItem, edge);
         let _ = DeleteObject(HGDIOBJ(edge.0));
-        if id != FACE && id != PATTERN && id != BORDER_COLOUR {
+        if let Some(&(_, kind)) = GRAD_SHAPES.iter().find(|(shape, _)| *shape == id) {
+            draw_gradient_shape(item.hDC, item.rcItem, kind, disabled);
+        } else if !swatch(id) {
             let label = CONTROLS.iter().find(|control| control.id == id).map_or("", |control| control.text);
             let mut wide: Vec<u16> = label.encode_utf16().collect();
             let mut rect = RECT { left: item.rcItem.left + 2, right: item.rcItem.right - 2, ..item.rcItem };
@@ -387,6 +438,38 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
             DrawTextW(item.hDC, &mut wide, &mut measure, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
             rect.top += ((rect.bottom - rect.top) - (measure.bottom - measure.top)).max(0) / 2;
             DrawTextW(item.hDC, &mut wide, &mut rect, DT_CENTER | DT_WORDBREAK);
+        }
+    }
+}
+
+/// The buttons drawn as a colour swatch.
+fn swatch(id: u16) -> bool {
+    matches!(id, FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END)
+}
+
+/// A small picture of a 형태: grey steps as stripes, rings, nested squares or a fan.
+fn draw_gradient_shape(dc: windows::Win32::Graphics::Gdi::HDC, rect: RECT, kind: u8, disabled: bool) {
+    let inner = RECT { left: rect.left + 5, top: rect.top + 5, right: rect.right - 5, bottom: rect.bottom - 5 };
+    let (width, height) = (inner.right - inner.left, inner.bottom - inner.top);
+    for step in 0..4_i32 {
+        let shade = if disabled { 0xD8 } else { 0x30 + step as u32 * 0x38 };
+        let brush = unsafe { CreateSolidBrush(COLORREF(shade | (shade << 8) | (shade << 16))) };
+        let part = match kind {
+            1 => RECT { left: inner.left + width * step / 4, right: inner.left + width * (step + 1) / 4, ..inner },
+            3 => RECT { top: inner.top + height * step / 4, bottom: inner.top + height * (step + 1) / 4, left: inner.left + width * step / 8, right: inner.right - width * step / 8 },
+            // 원형 and 사각형 shade inward from the edge; 원형 rounds its rings by trimming the corners.
+            _ => RECT { left: inner.left + width * step / 8, top: inner.top + height * step / 8, right: inner.right - width * step / 8, bottom: inner.bottom - height * step / 8 },
+        };
+        unsafe {
+            FillRect(dc, &part, brush);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+        }
+        if kind == 2 {
+            let white = unsafe { CreateSolidBrush(COLORREF(0x00FF_FFFF)) };
+            for (x, y) in [(part.left, part.top), (part.right - 2, part.top), (part.left, part.bottom - 2), (part.right - 2, part.bottom - 2)] {
+                unsafe { FillRect(dc, &RECT { left: x, top: y, right: x + 2, bottom: y + 2 }, white) };
+            }
+            let _ = unsafe { DeleteObject(HGDIOBJ(white.0)) };
         }
     }
 }
@@ -415,6 +498,7 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT),
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
     hd::fill_combo(window, PATTERN_KIND, &PATTERN_KINDS, current.pattern.map_or(0, |(kind, _)| usize::from(kind)));
+    fill_gradient(window, current.gradient);
     let repeat = if current.pagination.is_some_and(|pagination| pagination.repeat_header) { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
     if current.pagination.is_none() {
@@ -571,6 +655,20 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         fill: coloured.then(|| choices.fill.get()),
         pattern: hd::combo_selection(window, PATTERN_KIND).and_then(|kind| u8::try_from(kind).ok())
             .filter(|&kind| coloured && kind > 0).map(|kind| (kind, choices.pattern_colour.get())),
+        gradient: if unsafe { IsDlgButtonChecked(window, i32::from(FILL_GRADIENT)) } == BST_CHECKED.0 {
+            Some(jueony_editor_native::TableGradient {
+                start: choices.gradient_start.get(),
+                end: choices.gradient_end.get(),
+                kind: choices.gradient_kind.get(),
+                center_x: number(window, GRAD_CENTER_X, 0..=100)?,
+                center_y: number(window, GRAD_CENTER_Y, 0..=100)?,
+                angle: number(window, GRAD_ANGLE, 0..=359)?,
+                blur: number(window, GRAD_BLUR, 0..=255)?,
+                blur_center: number(window, GRAD_BLUR_CENTER, 0..=100)? as u8,
+            })
+        } else {
+            None
+        },
         placement: current.placement.map(|_| {
             (unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0, choices.wrap.get())
         }),
@@ -598,6 +696,37 @@ fn choose_border_colour(window: HWND, choices: &Choices) {
     if let Some(colour) = crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom }) {
         choices.border_colour.set(colour);
         repaint(window, &[BORDER_COLOUR]);
+    }
+}
+
+/// The palette under a swatch button; `None` when nothing was picked.
+fn pick_under(window: HWND, id: u16) -> Option<[u8; 3]> {
+    let button = unsafe { GetDlgItem(Some(window), i32::from(id)) }.ok()?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(button, &mut rect) }.ok()?;
+    crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom })
+}
+
+/// A whole number in `range` from a field, or the field's id to go back to.
+fn number(window: HWND, id: u16, range: std::ops::RangeInclusive<i16>) -> Result<i16, u16> {
+    text(window, id).trim().trim_end_matches('%').trim().parse::<i16>().ok().filter(|value| range.contains(value)).ok_or(id)
+}
+
+/// 그러데이션's fields: the table's own, or Hangul's plain 세로 start.
+fn fill_gradient(window: HWND, gradient: Option<jueony_editor_native::TableGradient>) {
+    if gradient.is_some() {
+        let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
+    }
+    let shown = gradient.unwrap_or(jueony_editor_native::TableGradient {
+        start: [255, 255, 255], end: [0, 0, 0], kind: 1, angle: 0, center_x: 50, center_y: 50, blur: 50, blur_center: 50,
+    });
+    let preset = GRAD_PRESETS.iter().position(|(_, values)| *values == Some((shown.kind, shown.angle, shown.center_x, shown.center_y)))
+        .unwrap_or(GRAD_PRESETS.len() - 1);
+    hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), preset);
+    for (id, value) in [(GRAD_CENTER_X, shown.center_x), (GRAD_CENTER_Y, shown.center_y), (GRAD_ANGLE, shown.angle), (GRAD_BLUR, shown.blur),
+        (GRAD_BLUR_CENTER, i16::from(shown.blur_center))]
+    {
+        set_text(window, id, &value.to_string());
     }
 }
 
@@ -650,7 +779,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         let id = item.CtlID as u16;
-        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN | BORDER_COLOUR) {
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END)
+            || GRAD_SHAPES.iter().any(|(shape, _)| *shape == id)
+        {
             CURRENT.with_borrow(|current| {
                 if let Some((_, choices)) = current {
                     draw(item, choices);
@@ -685,6 +816,23 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             if hd::combo_selection(window, PATTERN_KIND).is_some_and(|kind| kind > 0) {
                 let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_COLOUR)) };
             }
+            0
+        }
+        // A 유형 sets the 형태, 기울임 and centres, and turns 그러데이션 on.
+        WM_COMMAND if (word.0 >> 16) as u16 == CBN_SELCHANGE as u16 && word.0 as u16 == GRAD_PRESET => {
+            let preset = hd::combo_selection(window, GRAD_PRESET).and_then(|index| GRAD_PRESETS.get(index)).and_then(|(_, values)| *values);
+            if let Some((kind, angle, center_x, center_y)) = preset {
+                CURRENT.with_borrow(|current| {
+                    if let Some((_, choices)) = current {
+                        choices.gradient_kind.set(kind);
+                    }
+                });
+                for (id, value) in [(GRAD_ANGLE, angle), (GRAD_CENTER_X, center_x), (GRAD_CENTER_Y, center_y)] {
+                    set_text(window, id, &value.to_string());
+                }
+                repaint(window, &GRAD_SHAPES.map(|(shape, _)| shape));
+            }
+            let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
             0
         }
         WM_COMMAND if (word.0 >> 16) as u16 == 0 => {
@@ -729,6 +877,22 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     FACE => choose_face(window, choices),
                     BORDER_COLOUR => choose_border_colour(window, choices),
                     PATTERN => choose_pattern_colour(window, choices),
+                    GRAD_START | GRAD_END => {
+                        let cell = if id == GRAD_START { &choices.gradient_start } else { &choices.gradient_end };
+                        if let Some(colour) = pick_under(window, id) {
+                            cell.set(colour);
+                            let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
+                            repaint(window, &[id]);
+                        }
+                    }
+                    id if GRAD_SHAPES.iter().any(|(shape, _)| *shape == id) => {
+                        if let Some(&(_, kind)) = GRAD_SHAPES.iter().find(|(shape, _)| *shape == id) {
+                            choices.gradient_kind.set(kind);
+                        }
+                        hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), GRAD_PRESETS.len() - 1);
+                        let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
+                        repaint(window, &GRAD_SHAPES.map(|(shape, _)| shape));
+                    }
                     DESCRIBE => {
                         let shown = DESCRIPTION.with_borrow(|text| text.clone().unwrap_or_default());
                         if let Ok(Some(text)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "표를 설명하는 글 (화면 읽기 프로그램이 읽는다)", &shown) {

@@ -725,6 +725,15 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// The two-colour gradation every cell of a body table shares.
+    fn table_fill_gradient(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_fill_gradient(&self, _document: &mut Self::Document, _table: TableAddress, _gradient: crate::TableGradient) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 무늬 over a body table's shared fill: (모양 1 가로줄 … 6 격자, 무늬 색).
     fn table_fill_pattern(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
         Err(DocumentError::Unsupported)

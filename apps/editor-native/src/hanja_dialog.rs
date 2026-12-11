@@ -53,6 +53,9 @@ static CONTROLS: [Control; 15] = [
 
 struct State {
     syllable: char,
+    /// For a registered word: the Hangul word and the Hanja words it was registered as.
+    word: Option<(String, Vec<String>)>,
+    word_choice: std::cell::RefCell<Option<(String, usize)>>,
     category: Cell<Category>,
     shown: std::cell::RefCell<Vec<Candidate>>,
     choice: Cell<Option<(char, usize)>>,
@@ -62,7 +65,7 @@ struct State {
 /// 1 漢字(한글), 2 한글(漢字)).
 pub(crate) fn choose_hanja(owner: HWND, syllable: char) -> Option<(char, usize)> {
     let state = State {
-        syllable, category: Cell::new(Category::All), shown: Default::default(), choice: Cell::new(None),
+        syllable, word: None, word_choice: Default::default(), category: Cell::new(Category::All), shown: Default::default(), choice: Cell::new(None),
     };
     let template = hd::template("한자로 바꾸기", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -73,6 +76,28 @@ pub(crate) fn choose_hanja(owner: HWND, syllable: char) -> Option<(char, usize)>
         )
     };
     state.choice.get()
+}
+
+/// Shows 한자로 바꾸기 for a registered word: its Hanja words, and the 입력 형식.
+pub(crate) fn choose_hanja_word(owner: HWND, hangul: &str, written: Vec<String>) -> Option<(String, usize)> {
+    let state = State {
+        syllable: hangul.chars().next()?, word: Some((hangul.to_owned(), written)), word_choice: Default::default(),
+        category: Cell::new(Category::All), shown: Default::default(), choice: Cell::new(None),
+    };
+    let template = hd::template("한자로 바꾸기", &LAYOUT);
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+        )
+    };
+    state.word_choice.take()
+}
+
+fn selected_index(window: HWND) -> Option<usize> {
+    let list = unsafe { GetDlgItem(Some(window), i32::from(LIST)) }.ok()?;
+    usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok()
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -91,9 +116,16 @@ fn selected(window: HWND, state: &State) -> Option<char> {
 
 /// Shows what the syllable becomes, e.g. 한 → 韓(한).
 fn show_preview(window: HWND, state: &State) {
-    let text = match selected(window, state) {
-        Some(hanja) => format!("{} → {}", state.syllable, hanja::formatted(hanja, state.syllable, form(window))),
-        None => format!("'{}'의 한자가 없습니다.", state.syllable),
+    let text = if let Some((hangul, written)) = &state.word {
+        match selected_index(window).and_then(|index| written.get(index)) {
+            Some(hanja) => format!("{hangul} → {}", crate::hanja_words::formatted_word(hanja, hangul, form(window))),
+            None => format!("'{hangul}'의 한자가 없습니다."),
+        }
+    } else {
+        match selected(window, state) {
+            Some(hanja) => format!("{} → {}", state.syllable, hanja::formatted(hanja, state.syllable, form(window))),
+            None => format!("'{}'의 한자가 없습니다.", state.syllable),
+        }
     };
     if let Ok(label) = unsafe { GetDlgItem(Some(window), i32::from(PREVIEW)) } {
         let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -103,6 +135,15 @@ fn show_preview(window: HWND, state: &State) {
 
 fn fill(window: HWND, state: &State) {
     let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(LIST)) }) else { return };
+    if let Some((_, written)) = &state.word {
+        unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
+        for hanja in written {
+            let wide: Vec<u16> = format!("{hanja}\t등록 단어").encode_utf16().chain([0]).collect();
+            unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+        }
+        unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None) };
+        return show_preview(window, state);
+    }
     let shown: Vec<Candidate> = hanja::candidates(state.syllable).iter().copied()
         .filter(|candidate| candidate.in_category(state.category.get()))
         .collect();
@@ -155,7 +196,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         // 바꾸기, or a double click on a Hanja (LBN_DBLCLK).
         (CHANGE, 0) | (LIST, 2) => {
-            if let Some(hanja) = selected(window, state) {
+            if let Some((_, written)) = &state.word {
+                if let Some(hanja) = selected_index(window).and_then(|index| written.get(index)) {
+                    *state.word_choice.borrow_mut() = Some((hanja.clone(), form(window)));
+                    let _ = unsafe { EndDialog(window, CHANGE as isize) };
+                }
+            } else if let Some(hanja) = selected(window, state) {
                 state.choice.set(Some((hanja, form(window))));
                 let _ = unsafe { EndDialog(window, CHANGE as isize) };
             }

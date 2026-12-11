@@ -973,6 +973,28 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // With 바꾸기 set to a 등록된 단어 mode, a registered word at the caret goes first.
+        let words = crate::hanja_words::load();
+        if words.mode != crate::hanja_words::MODE_SYLLABLES {
+            let found = self.preview.borrow().hanja_word_target(&words);
+            if let Some((range, hangul, written)) = found {
+                self.file_prompt.set(true);
+                let choice = crate::hanja_dialog::choose_hanja_word(hwnd, &hangul, written);
+                self.file_prompt.set(false);
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let Some((hanja, form)) = choice else { return };
+                let replacement = crate::hanja_words::formatted_word(&hanja, &hangul, form);
+                let result = self.preview.borrow_mut().replace_body_range(range, &replacement);
+                match result {
+                    Ok(()) => {
+                        self.sync_active_tsf(&mut self.preview.borrow_mut());
+                        self.refresh_file_view(hwnd);
+                    }
+                    Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+                }
+                return;
+            }
+        }
         let Some((range, syllable)) = self.preview.borrow().hanja_target() else {
             return self.set_notice(hwnd, "한자로 바꿀 한글 글자 뒤에 커서를 놓거나 그 글자를 선택하세요.");
         };
@@ -992,6 +1014,28 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 한자 단어 등록 (Ctrl+Alt+F9): registers a Hangul word and its Hanja, and sets how
+    /// 한자로 바꾸기 uses the registered words.
+    pub(super) fn register_hanja_word(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let word = self.preview.borrow().hangul_word_before_caret().unwrap_or_default();
+        let mut words = crate::hanja_words::load();
+        self.file_prompt.set(true);
+        let chosen = crate::hanja_word_dialog::register(hwnd, &word, words.mode);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((hangul, hanja, mode)) = chosen else { return };
+        words.mode = mode;
+        let added = words.add(&hangul, &hanja);
+        match crate::hanja_words::save(&words) {
+            Ok(()) if added => self.set_notice(hwnd, &format!("한자 단어를 등록했습니다: {hangul} → {hanja}")),
+            Ok(()) => self.set_notice(hwnd, &format!("이미 등록된 한자 단어입니다: {hangul} → {hanja}")),
+            Err(_) => self.set_notice(hwnd, "한자 단어를 저장하지 못했습니다."),
         }
     }
 

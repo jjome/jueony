@@ -130,6 +130,10 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("F7", "용지 설정 · 셀 블록에서 칸 전체 블록", Some(M::PageSetup), Same, [R, R, R, R, X, X, X],
         "최상위 표 셀 블록에서는 칸 전체 블록(F7)으로 쓴다."),
     row("F8", "셀 블록에서 줄 전체 블록", Some(M::SelectBlockRows), Same, [X, X, R, X, X, X, X], ""),
+    row("F9", "한자로 바꾸기", Some(M::ConvertHanja), Same, [R, X, X, X, X, X, X],
+        "캐럿 앞 한 글자를 바꾼다. 한자 단어 등록의 바꾸기가 등록된 단어 참조이면 등록한 낱말을 먼저 찾는다."),
+    row("Ctrl+Alt+F9", "한자 단어 등록", Some(M::RegisterHanjaWord), Same, [R, X, X, X, X, X, X],
+        "캐럿 앞 한글 낱말과 한자를 등록하고 한자로 바꾸기가 쓸 바꾸기 방식을 정한다."),
     // 편집
     row("Ctrl+Z", "실행 취소", Some(M::Undo), Same, [R, R, R, R, R, X, D], ""),
     row("Ctrl+Shift+Z / Ctrl+Y", "다시 실행", Some(M::Redo), Differs, [R, R, R, R, X, X, X], "한글의 Ctrl+Y는 한 줄 지우기다."),

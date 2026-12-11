@@ -42,6 +42,8 @@ mod new_number_dialog;
 mod control_codes_dialog;
 mod hanja;
 mod hanja_dialog;
+mod hanja_word_dialog;
+mod hanja_words;
 mod romanize;
 mod phrases;
 mod phrases_dialog;

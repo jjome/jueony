@@ -602,6 +602,8 @@ pub(crate) enum MenuCommand {
     TableFlip = 2494,
     /// 문서 끼워 넣기 (Ctrl+O): another HWP or HWPX file's body goes in at the caret.
     InsertDocument = 2495,
+    /// 한자 단어 등록 (Ctrl+Alt+F9): the user's Hangul → Hanja words for 한자로 바꾸기.
+    RegisterHanjaWord = 2496,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -896,6 +898,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),
         (MenuCommand::ConvertHanja, w!("한자로 바꾸기...	F9")),
+        (MenuCommand::RegisterHanjaWord, w!("한자 단어 등록...\tCtrl+Alt+F9")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),

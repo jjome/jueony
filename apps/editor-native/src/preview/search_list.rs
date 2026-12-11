@@ -137,6 +137,42 @@ impl Preview {
         Some((TextRange { paragraph, bytes }, syllable))
     }
 
+    /// A registered 한자 단어 ending at the caret (or the selected one): its range, the Hangul word
+    /// and the Hanja words it was registered as.
+    pub(crate) fn hanja_word_target(&self, words: &crate::hanja_words::HanjaWords) -> Option<(TextRange, String, Vec<String>)> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        let text = self.editor.paragraph(self.version, paragraph).ok()?;
+        let end = match self.selected_bytes().ok()?.filter(|bytes| !bytes.is_empty()) {
+            Some(bytes) => bytes.end,
+            None => self.caret.byte,
+        };
+        let (length, hangul, written) = words.word_ending(text.get(..end)?)?;
+        let start = end - length;
+        if self.selected_bytes().ok()?.filter(|bytes| !bytes.is_empty()).is_some_and(|bytes| bytes.start != start) {
+            return None;
+        }
+        Some((TextRange { paragraph, bytes: start..end }, hangul, written))
+    }
+
+    /// The Hangul word 한자 단어 등록 starts with: the selection when it is all Hangul syllables,
+    /// or the syllables just before the caret.
+    pub(crate) fn hangul_word_before_caret(&self) -> Option<String> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return None;
+        }
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
+        if let Some(bytes) = self.selected_bytes().ok()?.filter(|bytes| !bytes.is_empty()) {
+            let selected = text.get(bytes)?;
+            return selected.chars().all(crate::hanja::is_syllable).then(|| selected.to_owned());
+        }
+        let before = text.get(..self.caret.byte)?;
+        let word: String = before.chars().rev().take_while(|ch| crate::hanja::is_syllable(*ch)).collect::<Vec<_>>().into_iter().rev().collect();
+        (!word.is_empty()).then_some(word)
+    }
+
     /// 상호 참조 targets by kind (Hangul's order): 개요 headings at 5, 책갈피 at 6, the rest empty.
     pub(crate) fn reference_targets(&self) -> Vec<Vec<crate::cross_reference_dialog::Target>> {
         use crate::cross_reference_dialog::Target;
@@ -1118,6 +1154,28 @@ mod tests {
         let start = "가".repeat(20).len();
         let shown = super::context(&long, start..start + "찾기".len());
         assert_eq!(shown, "가".repeat(12) + "[찾기]" + &"나".repeat(12));
+    }
+}
+
+#[cfg(test)]
+mod hanja_word_tests {
+    use super::*;
+
+    #[test]
+    fn a_registered_word_before_the_caret_is_found() {
+        let mut preview = Preview::new().unwrap();
+        for ch in "우리 한국".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        assert_eq!(preview.hangul_word_before_caret().as_deref(), Some("한국"));
+        let mut words = crate::hanja_words::HanjaWords::default();
+        assert!(preview.hanja_word_target(&words).is_none(), "nothing registered");
+        words.add("한국", "韓國");
+        let (range, hangul, written) = preview.hanja_word_target(&words).expect("the registered word");
+        assert_eq!((hangul.as_str(), written), ("한국", vec!["韓國".to_owned()]));
+        assert_eq!(range.bytes, "우리 ".len().."우리 한국".len());
+        assert_eq!(preview.replace_body_range(range, "韓國"), Ok(()));
+        assert_eq!(preview.editor.paragraph(preview.version, preview.caret.paragraph).unwrap(), "우리 韓國");
     }
 }
 

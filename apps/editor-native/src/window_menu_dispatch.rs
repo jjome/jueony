@@ -308,6 +308,7 @@ impl WindowState {
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),
+            MenuCommand::RegisterHanjaWord => self.register_hanja_word(hwnd),
             MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),
             MenuCommand::InputHelperPhrases => self.open_body_phrases(hwnd),
             MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),

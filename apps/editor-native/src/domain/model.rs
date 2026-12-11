@@ -635,6 +635,26 @@ pub struct TablePlacement {
     pub text_flow: Option<u8>,
 }
 
+/// 표/셀 속성's 위치 of a floating table, as indexes into Hangul's lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TablePosition {
+    /// 가로 기준: 0 종이, 1 쪽, 2 단, 3 문단.
+    pub horz_relative: u8,
+    /// 가로 정렬: 0 왼쪽, 1 가운데, 2 오른쪽, 3 안쪽, 4 바깥쪽.
+    pub horz_align: u8,
+    /// Distance from the 가로 기준, HWP units.
+    pub horz_offset: i32,
+    /// 세로 기준: 0 종이, 1 쪽, 2 문단.
+    pub vert_relative: u8,
+    /// 세로 정렬: 0 위, 1 가운데, 2 아래, 3 안쪽, 4 바깥쪽.
+    pub vert_align: u8,
+    pub vert_offset: i32,
+    /// 쪽 영역 안으로 제한.
+    pub restrict_in_page: bool,
+    /// 서로 겹침 허용.
+    pub allow_overlap: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableCreationReceipt {
     pub version: DocumentVersion,

@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableFlip, TablePlacementState};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableFlip, TablePlacementState, TablePosition};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -3828,6 +3828,16 @@ impl Document {
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
     pub fn set_table_look(&mut self, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<bool, EditDocumentError> {
         self.inner.set_table_look(table, look)
+    }
+
+    /// 표/셀 속성's 위치 of a body table.
+    pub fn table_position(&self, table: TableAddress) -> Result<TablePosition, EditDocumentError> {
+        self.inner.table_position(table)
+    }
+
+    /// Moves a body table to a 위치; false when it already was there.
+    pub fn set_table_position(&mut self, table: TableAddress, position: TablePosition) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_position(table, position)
     }
 
     /// 크기 고정 and 개체 보호하기 of a body table.

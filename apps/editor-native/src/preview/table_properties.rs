@@ -26,6 +26,8 @@ pub(crate) struct TableProperties {
     pub(crate) size: Option<(jueony_editor_native::PageLength, jueony_editor_native::PageLength)>,
     /// 크기 고정 and 개체 보호하기; `None` when Jueony cannot change them here.
     pub(crate) protection: Option<(bool, bool)>,
+    /// 가로·세로 위치 of a floating table; `None` when Jueony cannot change it here.
+    pub(crate) position: Option<jueony_editor_native::TablePosition>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -59,7 +61,8 @@ impl Preview {
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection }))
+        let position = self.editor.table_position(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection, position }))
     }
 
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
@@ -160,6 +163,10 @@ impl Preview {
             if let (Some(placement), true) = (after.placement, after.placement != before.placement) {
                 version = self.editor.set_table_placement(version, table, placement)?;
             }
+            // The position comes after the placement: a table floats before it can be placed.
+            if let (Some(position), true) = (after.position, after.position != before.position) {
+                version = self.editor.set_table_position(version, table, position)?;
+            }
             if let (Some(spacing), true) = (after.cell_spacing, after.cell_spacing != before.cell_spacing) {
                 version = self.editor.set_table_cell_spacing(version, table, spacing)?;
             }
@@ -212,6 +219,7 @@ mod tests {
             placement: Some((false, 2)),
             cell_spacing: Some(141),
             protection: before.protection,
+            position: before.position.map(|position| jueony_editor_native::TablePosition { horz_align: 1, vert_offset: 567, ..position }),
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));

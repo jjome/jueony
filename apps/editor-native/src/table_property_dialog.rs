@@ -36,6 +36,20 @@ const WIDTH: u16 = 4003;
 const HEIGHT: u16 = 4006;
 const SIZE_LOCK: u16 = 4007;
 const OBJECT_LOCK: u16 = 4043;
+/// 가로·세로 위치: 기준, 정렬 and 거리, then 쪽 영역 안으로 제한 and 서로 겹침 허용.
+const HORZ_RELATIVE: u16 = 4018;
+const HORZ_ALIGN: u16 = 4020;
+const HORZ_OFFSET: u16 = 4022;
+const VERT_RELATIVE: u16 = 4024;
+const VERT_ALIGN: u16 = 4026;
+const VERT_OFFSET: u16 = 4028;
+const RESTRICT: u16 = 4029;
+const OVERLAP: u16 = 4030;
+const POSITION_CONTROLS: [u16; 8] = [HORZ_RELATIVE, HORZ_ALIGN, HORZ_OFFSET, VERT_RELATIVE, VERT_ALIGN, VERT_OFFSET, RESTRICT, OVERLAP];
+const HORZ_RELATIVES: [&str; 4] = ["종이", "쪽", "단", "문단"];
+const HORZ_ALIGNS: [&str; 5] = ["왼쪽", "가운데", "오른쪽", "안쪽", "바깥쪽"];
+const VERT_RELATIVES: [&str; 3] = ["종이", "쪽", "문단"];
+const VERT_ALIGNS: [&str; 5] = ["위", "가운데", "아래", "안쪽", "바깥쪽"];
 const TREAT: u16 = 4009;
 /// 본문과의 배치: 어울림, 자리 차지, 글 앞으로, 글 뒤로.
 const WRAP_FIRST: u16 = 4011;
@@ -102,19 +116,19 @@ static CONTROLS: [Control; 121] = {
         c(4015, Kind::Label, [236, 242, 58, 24], "본문 위치"),
         off(4016, Kind::Combo, [297, 242, 91, 24], ""),
         c(4017, Kind::Label, [44, 292, 22, 24], "가로"),
-        off(4018, Kind::Combo, [72, 292, 91, 24], ""),
+        c(HORZ_RELATIVE, Kind::Combo, [72, 292, 91, 24], ""),
         c(4019, Kind::Label, [169, 292, 11, 24], "의"),
-        off(4020, Kind::Combo, [186, 292, 91, 24], ""),
+        c(HORZ_ALIGN, Kind::Combo, [186, 292, 91, 24], ""),
         c(4021, Kind::Label, [283, 292, 22, 24], "기준"),
-        off_field(4022, [315, 295, 70, 18], "mm"),
+        field(HORZ_OFFSET, [315, 295, 70, 18], "mm"),
         c(4023, Kind::Label, [44, 322, 22, 24], "세로"),
-        off(4024, Kind::Combo, [72, 322, 91, 24], ""),
+        c(VERT_RELATIVE, Kind::Combo, [72, 322, 91, 24], ""),
         c(4025, Kind::Label, [169, 322, 11, 24], "의"),
-        off(4026, Kind::Combo, [186, 322, 91, 24], ""),
+        c(VERT_ALIGN, Kind::Combo, [186, 322, 91, 24], ""),
         c(4027, Kind::Label, [283, 322, 22, 24], "기준"),
-        off_field(4028, [315, 325, 70, 18], "mm"),
-        off(4029, Kind::Check, [44, 356, 140, 18], "쪽 영역 안으로 제한"),
-        off(4030, Kind::Check, [44, 380, 120, 18], "서로 겹침 허용"),
+        field(VERT_OFFSET, [315, 325, 70, 18], "mm"),
+        c(RESTRICT, Kind::Check, [44, 356, 140, 18], "쪽 영역 안으로 제한"),
+        c(OVERLAP, Kind::Check, [44, 380, 120, 18], "서로 겹침 허용"),
         off(4031, Kind::Check, [44, 404, 250, 18], "개체와 조판 부호를 항상 같은 쪽에 놓기"),
         c(4032, Kind::Section, [29, 428, 254, 16], "개체 회전"),
         c(4033, Kind::Label, [44, 453, 42, 24], "회전각"),
@@ -384,7 +398,8 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     }
     let treat = current.placement.is_some_and(|(treat, _)| treat);
     let _ = unsafe { CheckDlgButton(window, i32::from(TREAT), if treat { BST_CHECKED } else { BST_UNCHECKED }) };
-    enable_placement(window, current.placement.is_some(), treat);
+    fill_position(window, current.position);
+    enable_placement(window, current.placement.is_some(), treat, current.position.is_some());
     let spaced = current.cell_spacing.is_some_and(|spacing| spacing > 0);
     let _ = unsafe { CheckDlgButton(window, i32::from(SPACING_ON), if spaced { BST_CHECKED } else { BST_UNCHECKED }) };
     set_text(window, SPACING, &mm_text(current.cell_spacing.unwrap_or(0)));
@@ -423,9 +438,25 @@ fn enable_spacing(window: HWND, known: bool, on: bool) {
 }
 
 /// 글자처럼 취급 takes the table into the line, so 본문과의 배치 only applies to a floating table.
-fn enable_placement(window: HWND, known: bool, treat: bool) {
-    for (id, on) in [(TREAT, known), (WRAP_FIRST, known && !treat), (WRAP_FIRST + 1, known && !treat),
-        (WRAP_FIRST + 2, known && !treat), (WRAP_FIRST + 3, known && !treat)]
+/// 가로·세로 위치's lists, distances and the two check boxes.
+fn fill_position(window: HWND, position: Option<jueony_editor_native::TablePosition>) {
+    let at = position.unwrap_or_default();
+    hd::fill_combo(window, HORZ_RELATIVE, &HORZ_RELATIVES, usize::from(at.horz_relative));
+    hd::fill_combo(window, HORZ_ALIGN, &HORZ_ALIGNS, usize::from(at.horz_align));
+    hd::fill_combo(window, VERT_RELATIVE, &VERT_RELATIVES, usize::from(at.vert_relative));
+    hd::fill_combo(window, VERT_ALIGN, &VERT_ALIGNS, usize::from(at.vert_align));
+    set_text(window, HORZ_OFFSET, &length_text(jueony_editor_native::PageLength(at.horz_offset.max(0) as u32)));
+    set_text(window, VERT_OFFSET, &length_text(jueony_editor_native::PageLength(at.vert_offset.max(0) as u32)));
+    for (id, on) in [(RESTRICT, at.restrict_in_page), (OVERLAP, at.allow_overlap)] {
+        let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
+    }
+}
+
+fn enable_placement(window: HWND, known: bool, treat: bool, placed: bool) {
+    let floating = known && !treat;
+    let position = POSITION_CONTROLS.map(|id| (id, floating && placed));
+    for (id, on) in [(TREAT, known), (WRAP_FIRST, floating), (WRAP_FIRST + 1, floating), (WRAP_FIRST + 2, floating), (WRAP_FIRST + 3, floating)]
+        .into_iter().chain(position)
     {
         if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
             let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, on) };
@@ -461,6 +492,27 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
             Some((read(WIDTH, width)?, read(HEIGHT, height)?))
         }
     };
+    let position = match current.position {
+        None => None,
+        Some(at) => {
+            // A distance left as shown keeps its exact length.
+            let offset = |id: u16, shown: i32| -> Result<i32, u16> {
+                let typed = text(window, id);
+                if typed.trim() == length_text(jueony_editor_native::PageLength(shown.max(0) as u32)) { return Ok(shown) }
+                let length = crate::page_setup_dialog::parse_mm(typed.trim().trim_end_matches("mm").trim()).ok_or(id)?;
+                i32::try_from(length.0).map_err(|_| id)
+            };
+            let choice = |id: u16, current: u8| hd::combo_selection(window, id).and_then(|index| u8::try_from(index).ok()).unwrap_or(current);
+            let checked = |id: u16| unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
+            Some(jueony_editor_native::TablePosition {
+                horz_relative: choice(HORZ_RELATIVE, at.horz_relative), horz_align: choice(HORZ_ALIGN, at.horz_align),
+                horz_offset: offset(HORZ_OFFSET, at.horz_offset)?,
+                vert_relative: choice(VERT_RELATIVE, at.vert_relative), vert_align: choice(VERT_ALIGN, at.vert_align),
+                vert_offset: offset(VERT_OFFSET, at.vert_offset)?,
+                restrict_in_page: checked(RESTRICT), allow_overlap: checked(OVERLAP),
+            })
+        }
+    };
     let spaced = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
     let cell_spacing = match (current.cell_spacing, spaced) {
         (None, _) => None,
@@ -488,6 +540,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
             let checked = |id: u16| unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
             (checked(SIZE_LOCK), checked(OBJECT_LOCK))
         }),
+        position,
     })
 }
 
@@ -597,7 +650,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     }
                     TREAT => {
                         let treat = unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0;
-                        enable_placement(window, current.placement.is_some(), treat);
+                        enable_placement(window, current.placement.is_some(), treat, current.position.is_some());
                         repaint(window, &[WRAP_FIRST, WRAP_FIRST + 1, WRAP_FIRST + 2, WRAP_FIRST + 3]);
                     }
                     id if (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) => {

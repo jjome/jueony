@@ -1874,6 +1874,23 @@ impl DocumentEngine for RhwpWrap {
         document.table_size(engine_table(table)).map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
     }
 
+    fn table_position(&self, document: &Document, table: TableAddress) -> Result<crate::TablePosition, DocumentError> {
+        let at = document.table_position(engine_table(table)).map_err(edit_error)?;
+        Ok(crate::TablePosition {
+            horz_relative: at.horz_relative, horz_align: at.horz_align, horz_offset: at.horz_offset,
+            vert_relative: at.vert_relative, vert_align: at.vert_align, vert_offset: at.vert_offset,
+            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap,
+        })
+    }
+
+    fn set_table_position(&self, document: &mut Document, table: TableAddress, at: crate::TablePosition) -> Result<bool, DocumentError> {
+        document.set_table_position(engine_table(table), rhwp_wrap::TablePosition {
+            horz_relative: at.horz_relative, horz_align: at.horz_align, horz_offset: at.horz_offset,
+            vert_relative: at.vert_relative, vert_align: at.vert_align, vert_offset: at.vert_offset,
+            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap,
+        }).map_err(edit_error)
+    }
+
     fn table_protection(&self, document: &Document, table: TableAddress) -> Result<(bool, bool), DocumentError> {
         document.table_protection(engine_table(table)).map_err(edit_error)
     }

@@ -65,7 +65,7 @@ mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;
 pub use table_flip::TableFlip;
-pub use table_placement_edit::TablePlacementState;
+pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;
 pub use body_form_table::{FlatTableForm, FormSourceParagraph};
 mod table_calculation;

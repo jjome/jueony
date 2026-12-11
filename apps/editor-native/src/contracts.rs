@@ -1418,6 +1418,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 표/셀 속성's 위치 of a body table.
+    fn table_position(&self, _document: &Self::Document, _table: TableAddress) -> Result<crate::TablePosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_position(&self, _document: &mut Self::Document, _table: TableAddress, _position: crate::TablePosition) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 크기 고정 and 개체 보호하기 of a body table.
     fn table_protection(&self, _document: &Self::Document, _table: TableAddress) -> Result<(bool, bool), DocumentError> {
         Err(DocumentError::Unsupported)

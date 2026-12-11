@@ -226,6 +226,100 @@ impl EngineDocument {
     }
 }
 
+/// 표/셀 속성's 위치 of a floating table, as indexes into Hangul's lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TablePosition {
+    /// 가로 기준: 0 종이, 1 쪽, 2 단, 3 문단.
+    pub horz_relative: u8,
+    /// 가로 정렬: 0 왼쪽, 1 가운데, 2 오른쪽, 3 안쪽, 4 바깥쪽.
+    pub horz_align: u8,
+    /// 가로 기준에서 떨어진 거리, HWP units.
+    pub horz_offset: i32,
+    /// 세로 기준: 0 종이, 1 쪽, 2 문단.
+    pub vert_relative: u8,
+    /// 세로 정렬: 0 위, 1 가운데, 2 아래, 3 안쪽, 4 바깥쪽.
+    pub vert_align: u8,
+    pub vert_offset: i32,
+    /// 쪽 영역 안으로 제한.
+    pub restrict_in_page: bool,
+    /// 서로 겹침 허용.
+    pub allow_overlap: bool,
+}
+
+const HORZ_RELATIVE: [&str; 4] = ["Paper", "Page", "Column", "Para"];
+const HORZ_ALIGN: [&str; 5] = ["Left", "Center", "Right", "Inside", "Outside"];
+const VERT_RELATIVE: [&str; 3] = ["Paper", "Page", "Para"];
+const VERT_ALIGN: [&str; 5] = ["Top", "Center", "Bottom", "Inside", "Outside"];
+
+impl EngineDocument {
+    pub(crate) fn table_position(&self, address: TableAddress) -> Result<TablePosition, EditDocumentError> {
+        use ::rhwp::model::shape::{HorzAlign, HorzRelTo, VertAlign, VertRelTo};
+        let common = &body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?.common;
+        Ok(TablePosition {
+            horz_relative: match common.horz_rel_to { HorzRelTo::Paper => 0, HorzRelTo::Page => 1, HorzRelTo::Column => 2, HorzRelTo::Para => 3 },
+            horz_align: match common.horz_align {
+                HorzAlign::Left => 0, HorzAlign::Center => 1, HorzAlign::Right => 2, HorzAlign::Inside => 3, HorzAlign::Outside => 4,
+            },
+            horz_offset: common.horizontal_offset as i32,
+            vert_relative: match common.vert_rel_to { VertRelTo::Paper => 0, VertRelTo::Page => 1, VertRelTo::Para => 2 },
+            vert_align: match common.vert_align {
+                VertAlign::Top => 0, VertAlign::Center => 1, VertAlign::Bottom => 2, VertAlign::Inside => 3, VertAlign::Outside => 4,
+            },
+            vert_offset: common.vertical_offset as i32,
+            restrict_in_page: common.flow_with_text,
+            allow_overlap: common.allow_overlap,
+        })
+    }
+
+    /// Moves a body table to `wanted`; the position survives HWP and HWPX saves. False when the
+    /// table already had it.
+    pub(crate) fn set_table_position(&mut self, address: TableAddress, wanted: TablePosition) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        if self.table_position(address)? == wanted {
+            return Ok(false);
+        }
+        let names = (
+            HORZ_RELATIVE.get(usize::from(wanted.horz_relative)), HORZ_ALIGN.get(usize::from(wanted.horz_align)),
+            VERT_RELATIVE.get(usize::from(wanted.vert_relative)), VERT_ALIGN.get(usize::from(wanted.vert_align)),
+        );
+        let (Some(horz_relative), Some(horz_align), Some(vert_relative), Some(vert_align)) = names else { return Err(InvalidRange) };
+        if !(0..=1_000_000).contains(&wanted.horz_offset) || !(0..=1_000_000).contains(&wanted.vert_offset) {
+            return Err(InvalidRange);
+        }
+        let section = &self.core.document().sections[address.anchor.section];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) || body_table(&self.core, address).is_some_and(|table| table.common.locked) {
+            return Err(UnsupportedContent);
+        }
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let request = format!(
+            r#"{{"horzRelTo":"{horz_relative}","horzAlign":"{horz_align}","horzOffset":{},"vertRelTo":"{vert_relative}","vertAlign":"{vert_align}","vertOffset":{},"restrictInPage":{},"allowOverlap":{}}}"#,
+            wanted.horz_offset, wanted.vert_offset, wanted.restrict_in_page, wanted.allow_overlap,
+        );
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (candidate.table_position(address)? == wanted && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let edited = self.atomic_edit(|core| {
+            core.set_table_properties_native(address.anchor.section, address.anchor.paragraph, address.control, &request)
+                .map_err(|_| EditFailed)?;
+            Ok(())
+        });
+        let verified = edited.and_then(|()| check(self)).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
 /// The object flag bits of 크기 고정 and 개체 보호하기 in an HWP object header.
 const SIZE_PROTECT_BIT: u32 = 1 << 20;
 const LOCKED_BIT: u32 = 1 << 30;
@@ -371,6 +465,25 @@ mod tests {
             assert_eq!(reopened.inner.set_table_protection(table, (false, false)), Ok(true), "{format:?}: protection comes off");
             let again = open_document(&reopened.encode(format).unwrap()).unwrap();
             assert_eq!(again.inner.table_protection(table), Ok((false, false)), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_floating_table_moves_and_keeps_its_position_in_both_formats() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        doc.inner.set_table_placement(table, TablePlacementState { treat_as_char: false, wrap: 2 }).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            let wanted = super::TablePosition {
+                horz_relative: 1, horz_align: 1, horz_offset: 1000, vert_relative: 1, vert_align: 0, vert_offset: 2000,
+                restrict_in_page: true, allow_overlap: true,
+            };
+            assert_eq!(copy.inner.set_table_position(table, wanted), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.table_position(table), Ok(wanted), "{format:?}");
+            assert_eq!(copy.inner.set_table_position(table, wanted), Ok(false));
         }
     }
 }

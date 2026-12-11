@@ -36,6 +36,8 @@ const WIDTH: u16 = 4003;
 const HEIGHT: u16 = 4006;
 const SIZE_LOCK: u16 = 4007;
 const OBJECT_LOCK: u16 = 4043;
+/// 개체 설명문: opens a one-line editor for the table's description.
+const DESCRIBE: u16 = 4044;
 /// 가로·세로 위치: 기준, 정렬 and 거리, then 쪽 영역 안으로 제한 and 서로 겹침 허용.
 const HORZ_RELATIVE: u16 = 4018;
 const HORZ_ALIGN: u16 = 4020;
@@ -145,7 +147,7 @@ static CONTROLS: [Control; 121] = {
         c(4041, Kind::Label, [44, 538, 56, 24], "번호 종류"),
         off(4042, Kind::Combo, [102, 538, 91, 24], ""),
         c(OBJECT_LOCK, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
-        off(4044, Kind::Button, [300, 538, 82, 24], "개체 설명문"),
+        c(DESCRIBE, Kind::Button, [300, 538, 82, 24], "개체 설명문..."),
         // 여백/캡션
         c(4200, Kind::Section, [29, 54, 521, 16], "바깥 여백"),
         c(4201, Kind::Label, [44, 79, 40, 24], "왼쪽"),
@@ -243,11 +245,14 @@ struct Choices {
 thread_local! {
     static CURRENT: RefCell<Option<(TableProperties, Choices)>> = const { RefCell::new(None) };
     static RESULT: Cell<Option<TableProperties>> = const { Cell::new(None) };
+    /// 개체 설명문 as the dialog holds it; `None` when the table's cannot be changed.
+    static DESCRIPTION: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Shows 표/셀 속성 on `tab` (0 기본 for P, 2 테두리 for L, 3 배경 for C); returns the settings to
-/// apply, or None when cancelled.
-pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties) -> Option<TableProperties> {
+/// apply with the new 개체 설명문 when it changed, or None when cancelled.
+pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, description: Option<String>) -> Option<(TableProperties, Option<String>)> {
+    DESCRIPTION.set(description.clone());
     let choices = Choices {
         tab: Cell::new(tab.min(TABS.len() - 1)),
         caption: Cell::new(current.caption),
@@ -266,7 +271,9 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties) -> Option<
         };
     }
     CURRENT.set(None);
-    RESULT.take()
+    let edited = DESCRIPTION.take();
+    let changed = edited.filter(|text| Some(text) != description.as_ref());
+    RESULT.take().map(|chosen| (chosen, changed))
 }
 
 /// A length in HWP units as the field shows it: millimetres to two places, as Hangul does.
@@ -570,6 +577,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         CURRENT.with_borrow(|current| {
             if let Some((current, choices)) = current {
                 fill_fields(window, current);
+                if DESCRIPTION.with_borrow(Option::is_none) {
+                    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(DESCRIBE)) } {
+                        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+                    }
+                }
                 hd::set_active_tab(window, choices.tab.get());
                 show_tab(window, choices.tab.get());
             }
@@ -649,6 +661,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         repaint(window, &[BREAK_ROW, BREAK_CELL, BREAK_NONE]);
                     }
                     FACE => choose_face(window, choices),
+                    DESCRIBE => {
+                        let shown = DESCRIPTION.with_borrow(|text| text.clone().unwrap_or_default());
+                        if let Ok(Some(text)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "표를 설명하는 글 (화면 읽기 프로그램이 읽는다)", &shown) {
+                            DESCRIPTION.set(Some(text.trim().to_owned()));
+                        }
+                    }
                     SPACING_ON => {
                         let on = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
                         enable_spacing(window, current.cell_spacing.is_some(), on);

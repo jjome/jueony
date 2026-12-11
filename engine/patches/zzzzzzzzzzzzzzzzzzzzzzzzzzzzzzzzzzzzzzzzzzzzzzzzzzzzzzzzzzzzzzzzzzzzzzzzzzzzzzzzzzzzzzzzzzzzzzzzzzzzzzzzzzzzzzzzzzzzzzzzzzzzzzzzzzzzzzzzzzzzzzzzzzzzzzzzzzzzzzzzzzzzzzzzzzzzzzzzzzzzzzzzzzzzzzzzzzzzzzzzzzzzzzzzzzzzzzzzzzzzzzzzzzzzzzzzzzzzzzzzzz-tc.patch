@@ -1,0 +1,26 @@
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -2379,6 +2379,10 @@
+                         let caption = parse_caption(ce, reader)?;
+                         table.caption = Some(caption);
+                     }
++                    // 개체 설명문: a table keeps it as pictures and shapes do.
++                    b"shapeComment" => {
++                        table.common.description = read_dutmal_text(reader, b"shapeComment")?;
++                    }
+                     _ => {}
+                 }
+             }
+diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
+--- a/src/serializer/hwpx/table.rs
++++ b/src/serializer/hwpx/table.rs
+@@ -106,6 +106,8 @@
+     if let Some(caption) = &table.caption {
+         write_caption(w, caption, ctx)?;
+     }
++    // 개체 설명문: after the caption and before inMargin, in OWPML's shape child order.
++    super::shape::write_shape_comment(w, &table.common)?;
+     write_in_margin(w, table)?;
+     // cellzoneList: inMargin 다음, tr 앞 (OWPML 자식 순서). 셀 영역 테두리/배경
+     // 오버레이를 정의한다. 파서가 table.zones 로 보존하므로 그대로 되살린다.

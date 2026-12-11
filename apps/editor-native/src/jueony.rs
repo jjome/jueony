@@ -2704,6 +2704,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// 개체 설명문 of a body table.
+    pub fn table_description(&self, version: DocumentVersion, table: TableAddress) -> Result<String, DocumentError> {
+        self.host.table_description(version, table)
+    }
+
+    /// Sets 개체 설명문 of a body table, as one edit.
+    pub fn set_table_description(&mut self, version: DocumentVersion, table: TableAddress, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_description(version, table, text)
+    }
+
     /// 표/셀 속성's 위치 of a body table.
     pub fn table_position(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePosition, DocumentError> {
         self.host.table_position(version, table)

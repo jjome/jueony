@@ -65,6 +65,35 @@ impl Preview {
         Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection, position }))
     }
 
+    /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
+    pub(crate) fn table_description(&self, target: TablePropertiesTarget) -> Option<String> {
+        self.editor.table_description(self.version, target.table).ok()
+    }
+
+    /// Sets 개체 설명문 after the dialog's other changes; the table stays chosen or the caret stays
+    /// in its cell, as for those.
+    pub(crate) fn apply_table_description(&mut self, table_of: TablePropertiesTarget, text: &str) -> Result<bool, DocumentError> {
+        let table = table_of.table;
+        if self.properties_table() != Some(table) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_table_description(self.version, table, text)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        let chosen = self.boxed_table().is_some();
+        let cell = self.cell_focus.map(|focus| focus.caret);
+        self.cancel_pending_input();
+        self.box_selection = None;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        if let Some(caret) = cell.filter(|caret| self.editor.cell_caret_rect(self.version, *caret).is_ok()) {
+            self.set_cell_selection(caret, caret.byte);
+        } else if chosen {
+            self.choose_table_again(table);
+        }
+        Ok(true)
+    }
+
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
     fn choose_table_again(&mut self, table: TableAddress) {
         let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
@@ -273,5 +302,17 @@ mod tests {
         let open = TableProperties { protection: Some((false, false)), ..read };
         assert_eq!(preview.apply_table_properties(target, read, open), Ok(true));
         assert!(preview.table_properties().unwrap().1.size.is_some());
+    }
+
+    #[test]
+    fn a_description_goes_on_after_the_other_settings() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let (target, _) = preview.table_properties().unwrap();
+        assert_eq!(preview.table_description(target).as_deref(), Some(""));
+        assert_eq!(preview.apply_table_description(target, "월별 실적"), Ok(true));
+        let (target, _) = preview.table_properties().expect("the caret stays in the table");
+        assert_eq!(preview.table_description(target).as_deref(), Some("월별 실적"));
     }
 }

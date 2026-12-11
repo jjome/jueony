@@ -1874,6 +1874,14 @@ impl DocumentEngine for RhwpWrap {
         document.table_size(engine_table(table)).map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
     }
 
+    fn table_description(&self, document: &Document, table: TableAddress) -> Result<String, DocumentError> {
+        document.table_description(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_description(&self, document: &mut Document, table: TableAddress, text: &str) -> Result<bool, DocumentError> {
+        document.set_table_description(engine_table(table), text).map_err(edit_error)
+    }
+
     fn table_position(&self, document: &Document, table: TableAddress) -> Result<crate::TablePosition, DocumentError> {
         let at = document.table_position(engine_table(table)).map_err(edit_error)?;
         Ok(crate::TablePosition {

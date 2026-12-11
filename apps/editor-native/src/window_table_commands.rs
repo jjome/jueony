@@ -171,9 +171,10 @@ impl WindowState {
         };
         let document = self.active_document_tab();
         self.file_prompt.set(true);
-        let chosen = crate::table_property_dialog::edit(hwnd, tab, before);
+        let description = self.preview.borrow().table_description(target);
+        let chosen = crate::table_property_dialog::edit(hwnd, tab, before, description);
         self.file_prompt.set(false);
-        let Some(after) = chosen else { return };
+        let Some((after, description)) = chosen else { return };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 표 속성을 적용하지 않았습니다.");
         }
@@ -186,6 +187,14 @@ impl WindowState {
             }
             Err(_) => preview.show_notice("이 표에는 고른 속성 가운데 일부를 적용할 수 없습니다."),
         });
+        // 개체 설명문 goes after the other settings, as its own edit.
+        if let Some(text) = description {
+            self.run_edit_key(hwnd, |preview| {
+                if preview.apply_table_description(target, &text).is_err() {
+                    preview.show_notice("이 표의 개체 설명문은 바꿀 수 없습니다.");
+                }
+            });
+        }
     }
 
     /// 표 뒤집기 for the chosen table or the one holding the caret.

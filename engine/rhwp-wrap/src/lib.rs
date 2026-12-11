@@ -3830,6 +3830,16 @@ impl Document {
         self.inner.set_table_look(table, look)
     }
 
+    /// 개체 설명문 of a body table.
+    pub fn table_description(&self, table: TableAddress) -> Result<String, EditDocumentError> {
+        self.inner.table_description(table)
+    }
+
+    /// Sets 개체 설명문 of a body table; false when it already read so.
+    pub fn set_table_description(&mut self, table: TableAddress, text: &str) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_description(table, text)
+    }
+
     /// 표/셀 속성's 위치 of a body table.
     pub fn table_position(&self, table: TableAddress) -> Result<TablePosition, EditDocumentError> {
         self.inner.table_position(table)

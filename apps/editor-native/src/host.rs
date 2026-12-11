@@ -2414,6 +2414,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_description(&self, version: DocumentVersion, table: TableAddress) -> Result<String, DocumentError> {
+        self.editing.table_description(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_description(&mut self, version: DocumentVersion, table: TableAddress, text: &str) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_description(document, version, table, text)
+    }
+
     pub(crate) fn table_position(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePosition, DocumentError> {
         self.editing.table_position(self.current_document(version)?, table)
     }

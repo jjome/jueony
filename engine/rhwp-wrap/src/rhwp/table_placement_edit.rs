@@ -344,6 +344,62 @@ impl EngineDocument {
     }
 }
 
+impl EngineDocument {
+    /// 개체 설명문 of a body table.
+    pub(crate) fn table_description(&self, address: TableAddress) -> Result<String, EditDocumentError> {
+        Ok(body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?.common.description.clone())
+    }
+
+    /// Sets 개체 설명문. The HWP object header is composed again from the model with the new
+    /// text (HWPX keeps it as `shapeComment`), and every other placement setting must read the
+    /// same after HWP and HWPX saves.
+    pub(crate) fn set_table_description(&mut self, address: TableAddress, text: &str) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        if text.chars().count() > 1000 || text.trim() != text || text.chars().any(char::is_control) {
+            return Err(InvalidRange);
+        }
+        if self.table_description(address)? == text {
+            return Ok(false);
+        }
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let kept = (self.table_placement(address)?, self.table_position(address)?, self.table_protection(address)?, self.table_z_order(address)?);
+        let mut staged = document.clone();
+        let Some(Control::Table(table)) = staged.sections[address.anchor.section].paragraphs.get_mut(address.anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+        else { return Err(InvalidRange) };
+        if table.raw_ctrl_data.get(..4).is_some_and(|flags| flags != table.attr.to_le_bytes()) {
+            return Err(UnsupportedContent);
+        }
+        table.common.description = text.to_owned();
+        // The HWP writer composes the header from the model when no stored bytes are left.
+        table.raw_ctrl_data.clear();
+        table.raw_ctrl_seal = None;
+        staged.sections[address.anchor.section].raw_stream = None;
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same = (candidate.table_placement(address)?, candidate.table_position(address)?,
+                candidate.table_protection(address)?, candidate.table_z_order(address)?) == kept;
+            (candidate.table_description(address)? == text && same).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(staged);
+        let verified = check(self).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
 /// The object flag bits of 크기 고정 and 개체 보호하기 in an HWP object header.
 const SIZE_PROTECT_BIT: u32 = 1 << 20;
 const LOCKED_BIT: u32 = 1 << 30;
@@ -511,4 +567,19 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn a_description_survives_both_formats_with_the_rest_of_the_placement() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(copy.inner.set_table_description(table, "분기별 매출 표"), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.table_description(table).as_deref(), Ok("분기별 매출 표"), "{format:?}");
+            assert_eq!(copy.inner.set_table_description(table, "분기별 매출 표"), Ok(false));
+            assert_eq!(copy.inner.set_table_description(table, ""), Ok(true), "{format:?}: the description comes off");
+        }
+    }
 }

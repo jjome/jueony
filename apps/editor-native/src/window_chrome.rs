@@ -945,6 +945,12 @@ impl WindowState {
             }
         }
         let _ = unsafe { DestroyMenu(menu) };
+        self.run_chrome_choice(owner, source, anchor, chosen);
+    }
+
+    /// Runs a row chosen from a Hangul menu: a List row opens its own list or dialog, and any
+    /// other row is posted as its menu command. Hangul's chord shortcuts reach List rows here too.
+    pub(super) fn run_chrome_choice(&self, owner: HWND, source: HWND, anchor: POINT, chosen: usize) {
         match chosen {
             0 => {}
             LIST_QUICK_CORRECT => self.chrome_quick_correct_list(owner, source, anchor),
@@ -1670,13 +1676,13 @@ const LIST_OBJECT_PROPERTIES: usize = 0xE10A;
 const LIST_EDIT_OBJECT: usize = 0xE10B;
 const LIST_WINDOWS: usize = 0xE10C;
 const LIST_INSERT_DOCUMENT: usize = 0xE10D;
-const LIST_PARAGRAPH_BAND: usize = 0xE10E;
+pub(super) const LIST_PARAGRAPH_BAND: usize = 0xE10E;
 const LIST_FIND_DOCUMENT: usize = 0xE10F;
 const LIST_SORT: usize = 0xE110;
 const LIST_BOOKMARKS: usize = 0xE111;
 const LIST_BULLETS: usize = 0xE112;
 const LIST_TRACK_DISPLAY: usize = 0xE113;
-const LIST_OUTLINE_SHAPE: usize = 0xE114;
+pub(super) const LIST_OUTLINE_SHAPE: usize = 0xE114;
 const LIST_PREFERENCES: usize = 0xE115;
 const LIST_MEMO_SHAPE: usize = 0xE116;
 const LIST_SKIN: usize = 0xE117;

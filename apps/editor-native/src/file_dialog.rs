@@ -201,7 +201,7 @@ fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
         COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
         COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm; *.html)"), pszSpec: w!("*.htm;*.html") },
     ]);
-    configured_input_dialog("문서 열기", &filters)
+    configured_input_dialog("불러오기", &filters)
 }
 
 pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -448,7 +448,7 @@ fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, Fil
         DocumentFormat::Hwp => (1, w!("hwp")),
         DocumentFormat::Hwpx => (2, w!("hwpx")),
     };
-    configured_output_dialog(&filters, index, extension, w!("새 파일로 저장"))
+    configured_output_dialog(&filters, index, extension, w!("다른 이름으로 저장하기"))
 }
 
 /// 인쇄's 파일로 인쇄: where the printer's output is written.

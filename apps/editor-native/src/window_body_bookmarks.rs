@@ -80,7 +80,7 @@ impl WindowState {
             return self.set_notice(hwnd, "책갈피를 추가할 본문 위치에 캐럿을 놓으세요.");
         };
         let name = crate::story_dialog::edit_single_line(
-            hwnd, "책갈피 추가", "현재 본문 위치에 넣을 책갈피 이름", "",
+            hwnd, "책갈피", "현재 본문 위치에 넣을 책갈피 이름", "",
         );
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let name = match name {

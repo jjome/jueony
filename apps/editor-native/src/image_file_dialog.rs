@@ -77,7 +77,7 @@ pub(crate) fn open_png(owner: HWND) -> Result<Option<PathBuf>, ImageFileDialogEr
 pub(crate) fn open_picture(owner: HWND) -> Result<Option<PathBuf>, ImageFileDialogError> {
     validate_owner(owner)?;
     let _apartment = DialogApartment::enter()?;
-    let dialog = configured_picker(&PICTURE_FILTER, w!("삽입할 그림 선택"))?;
+    let dialog = configured_picker(&PICTURE_FILTER, w!("그림 넣기"))?;
     let path = selected_filesystem_path(&dialog, owner)?;
     if let Some(path) = &path {
         validate_picture_path(path)?;

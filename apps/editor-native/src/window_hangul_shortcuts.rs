@@ -18,6 +18,7 @@ const CHORD_MS: u32 = 500;
 const LEAD_N: u16 = VK_N.0;
 const LEAD_K: u16 = VK_K.0;
 const LEAD_G: u16 = VK_G.0;
+const LEAD_Q: u16 = windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0;
 
 /// 한 번에 누르는 한글 단축키가 가리키는 동작.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +66,11 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, false) if key == VK_J.0 => HangulAlias::Menu(MenuCommand::InsertPageBreak),
         (true, false, false) if key == VK_F10.0 => HangulAlias::Menu(MenuCommand::InsertSymbol),
         (true, true, false) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::NewTab),
+        // 문서마당(Ctrl+Alt+N)과 상용구 내용 보기(Ctrl+F3): 한글 메뉴의 같은 행이 여는 창
+        (true, true, false) if key == VK_N.0 => HangulAlias::Menu(MenuCommand::BusinessTemplates),
+        (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0 => {
+            HangulAlias::Menu(MenuCommand::InputHelperPhrases)
+        }
         (true, false, true) if key == VK_L.0 => HangulAlias::Menu(MenuCommand::ParagraphLeft),
         (true, false, true) if key == VK_C.0 => HangulAlias::Menu(MenuCommand::ParagraphCenter),
         (true, false, true) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphDistribute),
@@ -116,15 +122,37 @@ pub(super) enum ChordAction {
     HeaderFooter,
     /// 보기 탭의 표시 전환(조판 부호·문단 부호·쪽 윤곽).
     ViewToggle(&'static str),
+    /// 한글 메뉴의 목록 행(개요 번호 모양, 문단 띠처럼 메뉴 명령이 아닌 행)을 실행한다.
+    List(usize),
 }
 
 /// 기존 연속키(Ctrl+N의 E·I·M·N·P·T, Ctrl+K의 D, Ctrl+Q의 F·A·L)는 원래 처리기에 남긴다.
+/// 나머지는 한글 2024 도움말의 단축키 일람에서 같은 메뉴 행이 가리키는 Jueony 명령으로 잇는다.
 pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_D, VK_E, VK_H as H, VK_O, VK_R, VK_U};
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_S.0 => ChordAction::Menu(MenuCommand::HideBodyPage),
         (LEAD_N, key) if key == VK_H.0 => ChordAction::HeaderFooter,
+        // 구역 설정, 문단 띠, 글상자
+        (LEAD_N, key) if key == VK_G.0 => ChordAction::Menu(MenuCommand::AllSectionsPageSetup),
+        (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
+        (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::ParagraphNumbering),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
+        // 하이퍼링크, 상호 참조, 필드 입력(누름틀), 개요 번호 모양
+        (LEAD_K, key) if key == H.0 => ChordAction::Menu(MenuCommand::InsertHyperlink),
+        (LEAD_K, key) if key == VK_R.0 => ChordAction::Menu(MenuCommand::InsertCrossReference),
+        (LEAD_K, key) if key == VK_E.0 => ChordAction::Menu(MenuCommand::InsertInputField),
+        (LEAD_K, key) if key == VK_O.0 => ChordAction::List(super::window_chrome::LIST_OUTLINE_SHAPE),
+        // 차례 새로 고침·모든 차례 새로 고침, 제목 차례 표시, 차례 숨기기, 색인 표시 달기
+        (LEAD_K, key) if key == VK_U.0 || key == VK_A.0 => ChordAction::Menu(MenuCommand::RefreshContents),
+        (LEAD_K, key) if key == VK_T.0 => ChordAction::Menu(MenuCommand::MarkContentsTitle),
+        (LEAD_K, key) if key == VK_S.0 => ChordAction::Menu(MenuCommand::HideContents),
+        (LEAD_K, key) if key == VK_I.0 => ChordAction::Menu(MenuCommand::IndexMark),
+        // 날짜/시간 형식: 형식을 고르는 날짜·시간 창
+        (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::InsertCalendarStamp),
+        // 문서 정보(Ctrl+Q,I와 Ctrl+Q,D): 한글 메뉴의 문서 정보 행과 같은 명령
+        (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::CurrentDocumentHistory),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
         (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
@@ -367,6 +395,9 @@ impl WindowState {
                             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
                         }
                         Some(ChordAction::HeaderFooter) => self.choose_header_footer(hwnd),
+                        Some(ChordAction::List(id)) => {
+                            self.run_chrome_choice(hwnd, hwnd, windows::Win32::Foundation::POINT::default(), id);
+                        }
                         Some(ChordAction::ViewToggle(label)) => {
                             crate::hangul_chrome::toggle_view_flag(label);
                             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
@@ -393,7 +424,7 @@ impl WindowState {
         let control = pressed(VK_CONTROL.0);
         let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || flags & (1 << 29) != 0;
         let repeated = flags & PREVIOUS_KEY_STATE != 0;
-        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G].contains(&key);
+        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q].contains(&key);
 
         if let Some(chord) = pending {
             if chord.chosen == Some(key) && repeated {
@@ -669,6 +700,38 @@ mod key_tests {
         }
         assert_eq!(chord_action(LEAD_K, windows::Win32::UI::Input::KeyboardAndMouse::VK_D.0), None);
         assert_eq!(chord_action(LEAD_G, VK_S.0), None);
+    }
+
+    #[test]
+    fn hangul_help_chords_reach_the_commands_their_menu_rows_run() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_B, VK_D, VK_E, VK_F, VK_H, VK_L, VK_O, VK_R, VK_S, VK_T, VK_U};
+        let menu = |command| Some(ChordAction::Menu(command));
+        assert_eq!(chord_action(LEAD_N, VK_G.0), menu(MenuCommand::AllSectionsPageSetup));
+        assert_eq!(chord_action(LEAD_N, VK_L.0), Some(ChordAction::List(super::super::window_chrome::LIST_PARAGRAPH_BAND)));
+        assert_eq!(chord_action(LEAD_N, VK_B.0), menu(MenuCommand::ShapeTextBox));
+        assert_eq!(chord_action(LEAD_K, VK_H.0), menu(MenuCommand::InsertHyperlink));
+        assert_eq!(chord_action(LEAD_K, VK_R.0), menu(MenuCommand::InsertCrossReference));
+        assert_eq!(chord_action(LEAD_K, VK_E.0), menu(MenuCommand::InsertInputField));
+        assert_eq!(chord_action(LEAD_K, VK_O.0), Some(ChordAction::List(super::super::window_chrome::LIST_OUTLINE_SHAPE)));
+        assert_eq!(chord_action(LEAD_K, VK_U.0), menu(MenuCommand::RefreshContents));
+        assert_eq!(chord_action(LEAD_K, VK_A.0), menu(MenuCommand::RefreshContents));
+        // The menu labels already promised these three.
+        assert_eq!(chord_action(LEAD_K, VK_T.0), menu(MenuCommand::MarkContentsTitle));
+        assert_eq!(chord_action(LEAD_K, VK_S.0), menu(MenuCommand::HideContents));
+        assert_eq!(chord_action(LEAD_K, VK_I.0), menu(MenuCommand::IndexMark));
+        assert_eq!(chord_action(LEAD_K, VK_F.0), menu(MenuCommand::InsertCalendarStamp));
+        assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::CurrentDocumentHistory));
+        assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::CurrentDocumentHistory));
+        // Ctrl+Q,F·A·L stay with the find prefix.
+        for find in [VK_F.0, VK_A.0, VK_L.0] {
+            assert_eq!(chord_action(LEAD_Q, find), None);
+        }
+        let down = WM_KEYDOWN;
+        assert_eq!(hangul_alias(down, VK_N.0, true, true, false), Some(HangulAlias::Menu(MenuCommand::BusinessTemplates)));
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, true, false, false),
+            Some(HangulAlias::Menu(MenuCommand::InputHelperPhrases)));
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, false, false, false), None,
+            "plain F3 stays the block key");
     }
 
     #[test]

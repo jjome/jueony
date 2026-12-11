@@ -487,7 +487,7 @@ impl IFileDialogEvents_Impl for Driver_Impl {
             let class_length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
             let title_length = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
             let class_matches = class[..class_length].iter().copied().eq("#32770".encode_utf16());
-            let title_matches = title[..title_length].iter().copied().eq("문서 열기".encode_utf16());
+            let title_matches = title[..title_length].iter().copied().eq("불러오기".encode_utf16());
             eprintln!("protected-open shell-owner=true class-match={class_matches} title-match={title_matches}");
             DOCUMENT_OPEN_STAGE.set(if class_matches && title_matches { "shell-owned" } else { "shell-window-mismatch" });
         }

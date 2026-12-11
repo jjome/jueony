@@ -69,7 +69,6 @@ impl WindowState {
                 || file_shortcut(key, control, shift).is_some()
                 || find_shortcut(key, control, shift).is_some()
                 || model_shortcut(key, control, shift).is_some()
-                || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
                 || (body_select_all_shortcut(key, control, shift)

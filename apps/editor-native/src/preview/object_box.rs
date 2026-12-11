@@ -200,6 +200,20 @@ impl Preview {
             .map(|cell| cell.table)
     }
 
+    /// 캡션 넣기 (Ctrl+N,C) on a chosen table or the table holding the caret: a caption under it
+    /// reading Hangul's default, 표 and its number.
+    pub(crate) fn insert_table_caption(&mut self) -> Result<(), DocumentError> {
+        let table = self.boxed_table()
+            .or_else(|| self.cell_focus.map(|cell| cell.caret.paragraph.table))
+            .ok_or(DocumentError::Unsupported)?;
+        let version = self.editor.create_table_caption(self.version, table, "")?;
+        self.cancel_pending_input();
+        self.box_selection = None;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        self.show_notice("표 아래에 캡션을 넣었습니다.");
+        Ok(())
+    }
+
     /// F5 on a chosen table: its first cell as a cell block (첫째 셀 선택).
     pub(crate) fn select_boxed_table_first_cell(&mut self) -> bool {
         let Some(table) = self.boxed_table() else { return false };

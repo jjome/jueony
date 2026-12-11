@@ -2761,6 +2761,10 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn create_table_caption(&self, doc: &mut Document, table: TableAddress, text: &str) -> Result<(), DocumentError> {
+        doc.create_table_caption(engine_table(table), text).map_err(edit_error)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Document,

@@ -1,7 +1,7 @@
 use super::{FindDialog, HWND, WPARAM, WindowState, WM_KEYDOWN, invalidate, pressed};
 use jueony_editor_native::ParagraphAlignment;
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_F, VK_F5, VK_F6, VK_F7, VK_F8, VK_G, VK_I, VK_MENU, VK_SHIFT},
+    Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_E, VK_F, VK_F5, VK_F6, VK_F7, VK_F8, VK_G, VK_I, VK_MENU, VK_O, VK_SHIFT},
     WindowsAndMessaging::WM_SYSKEYDOWN,
 };
 
@@ -46,7 +46,9 @@ pub(super) fn measure_for_chord(alt: bool, shift: bool, key: u16, both: BothMarg
         (false, false, key) if key == VK_F6.0 => Some(ParagraphMeasure::FirstLine(point)),
         (false, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Both(widen_both)),
         (false, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Both(-widen_both)),
-        // Ctrl+Shift+E and Ctrl+Shift+O already belong to Export PDF and Open.
+        // Hangul gives Ctrl+Shift+E and Ctrl+Shift+O the same measures as Ctrl+Alt+F5 and Ctrl+F5.
+        (false, true, key) if key == VK_E.0 => Some(ParagraphMeasure::Left(-point)),
+        (false, true, key) if key == VK_O.0 => Some(ParagraphMeasure::FirstLine(-point)),
         (false, true, key) if key == VK_G.0 => Some(ParagraphMeasure::Left(point)),
         (false, true, key) if key == VK_D.0 => Some(ParagraphMeasure::Right(point)),
         (false, true, key) if key == VK_F.0 => Some(ParagraphMeasure::Right(-point)),
@@ -183,7 +185,6 @@ mod tests;
 mod g021_chords {
     use super::ParagraphMeasure::{Both, FirstLine, Left, Right};
     use super::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_O};
 
     const POINT: i32 = 200;
 
@@ -211,9 +212,8 @@ mod g021_chords {
         assert_eq!(measure_for_chord(false, false, VK_F7.0, published), Some(Both(-POINT)));
         assert_eq!(measure_for_chord(false, false, VK_F8.0, published), Some(Both(POINT)));
         assert_eq!(measure_for_chord(true, false, VK_F5.0, published), Some(Left(-POINT)));
-        // Ctrl+Shift+E and Ctrl+Shift+O stay Export PDF and Open.
-        for key in [VK_E, VK_O] {
-            assert_eq!(measure_for_chord(false, true, key.0, installed), None);
-        }
+        // Ctrl+Shift+E and Ctrl+Shift+O are Hangul's other keys for Ctrl+Alt+F5 and Ctrl+F5.
+        assert_eq!(measure_for_chord(false, true, VK_E.0, installed), Some(Left(-POINT)));
+        assert_eq!(measure_for_chord(false, true, VK_O.0, installed), Some(FirstLine(-POINT)));
     }
 }

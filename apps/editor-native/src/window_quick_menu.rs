@@ -61,7 +61,7 @@ const BODY_ITEMS: &[QuickItem] = &[
     None,
     Some((MenuCommand::Find, w!("찾기…\tCtrl+Q,F"))),
     Some((MenuCommand::Replace, w!("바꾸기…\tCtrl+F2"))),
-    Some((MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R"))),
+    Some((MenuCommand::ModelRewrite, w!("선택 본문 수정 제안"))),
 ];
 
 const CELL_ITEMS: &[QuickItem] = &[

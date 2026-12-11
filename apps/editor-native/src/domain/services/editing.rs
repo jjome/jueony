@@ -956,6 +956,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn create_table_caption(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            engine.create_table_caption(doc, table, text)?;
+            Ok(((), true))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,

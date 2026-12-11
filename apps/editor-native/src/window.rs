@@ -400,7 +400,7 @@ mod window_edit_clipboard;
 
 #[path = "window_shortcut_keys.rs"]
 mod window_shortcut_keys;
-use window_shortcut_keys::{body_select_all_shortcut, body_selection_edge_key, cell_view_arrow, character_shortcut, file_shortcut, find_shortcut, model_shortcut, page_break_shortcut, page_shortcut, word_delete_direction, workspace_shortcut};
+use window_shortcut_keys::{body_select_all_shortcut, body_selection_edge_key, cell_view_arrow, character_shortcut, file_shortcut, find_shortcut, model_shortcut, page_break_shortcut, page_shortcut, word_delete_direction};
 
 #[path = "window_find.rs"]
 mod window_find;
@@ -1826,8 +1826,11 @@ mod tests {
     }
 
     #[test]
-    fn pdf_export_requires_both_shortcut_modifiers() {
-        assert_eq!(file_shortcut(VK_E.0, true, true), Some(FileCommand::ExportPdf));
+    fn hanguls_paragraph_keys_leave_pdf_open_and_ai_to_the_menus() {
+        // Ctrl+Shift+E, Ctrl+Shift+O, Ctrl+Shift+R and Ctrl+Shift+W are Hangul's paragraph keys.
+        assert_eq!(file_shortcut(VK_E.0, true, true), None);
+        assert_eq!(file_shortcut(VK_O.0, true, true), None);
+        assert_eq!(file_shortcut(VK_O.0, true, false), Some(FileCommand::Open));
         assert_eq!(file_shortcut(VK_E.0, true, false), None);
         assert_eq!(file_shortcut(VK_E.0, false, true), None);
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
@@ -1836,11 +1839,9 @@ mod tests {
         assert_eq!(file_shortcut(VK_N.0, true, false), Some(FileCommand::New));
         assert_eq!(file_shortcut(VK_N.0, true, true), None);
         assert_eq!(model_shortcut(VK_M.0, true, true), Some(ModelCommand::Prompt));
-        assert_eq!(model_shortcut(VK_R.0, true, true), Some(ModelCommand::Rewrite));
+        assert_eq!(model_shortcut(VK_R.0, true, true), None);
         assert_eq!(model_shortcut(VK_M.0, true, false), None);
         assert_eq!(model_shortcut(VK_M.0, false, true), None);
-        assert!(workspace_shortcut(VK_W.0, true, true));
-        assert!(!workspace_shortcut(VK_W.0, true, false));
     }
 
     #[test]

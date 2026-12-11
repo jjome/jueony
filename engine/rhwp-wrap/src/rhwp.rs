@@ -61,6 +61,7 @@ pub(super) mod rectangle_fragment;
 mod preservation;
 mod sources;
 mod body_format_copy;
+mod table_caption_create;
 mod body_form_table;
 pub use body_form_table::{FlatTableForm, FormSourceParagraph};
 mod table_calculation;

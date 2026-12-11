@@ -1058,6 +1058,13 @@ impl Host {
         self.editing.copy_body_format_parts(doc, version, source, start, end, characters, paragraphs)
     }
 
+    pub(crate) fn create_table_caption(
+        &mut self, version: DocumentVersion, table: TableAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_table_caption(doc, version, table, text)
+    }
+
     pub(crate) fn join_paragraphs(
         &mut self,
         version: DocumentVersion,

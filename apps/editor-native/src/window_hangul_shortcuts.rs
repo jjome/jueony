@@ -87,6 +87,11 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, true) if key == VK_L.0 => HangulAlias::Menu(MenuCommand::ParagraphLeft),
         (true, false, true) if key == VK_C.0 => HangulAlias::Menu(MenuCommand::ParagraphCenter),
         (true, false, true) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphDistribute),
+        // 양쪽 정렬(Ctrl+Shift+M), 오른쪽 정렬(Ctrl+Shift+R), 줄 간격 넓게(Ctrl+Shift+W): 한글과 같은 키.
+        // AI 요청, 수정 제안, 업무와 채팅 관리는 메뉴로 연다.
+        (true, false, true) if key == VK_M.0 => HangulAlias::Menu(MenuCommand::ParagraphJustify),
+        (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_R.0 => HangulAlias::Menu(MenuCommand::ParagraphRight),
+        (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_W.0 => HangulAlias::LineSpacing(10),
         (false, true, false) if system && key == VK_X.0 => HangulAlias::Menu(MenuCommand::Close),
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
         (false, true, false) if system && key == VK_G.0 => HangulAlias::Menu(MenuCommand::GoTo),
@@ -146,6 +151,8 @@ pub(super) enum ChordAction {
     List(usize),
     /// 한글 단축키 일람에 있지만 Jueony에 아직 없는 기능. 둘째 키를 글자로 넘기지 않고 알린다.
     Missing(&'static str),
+    /// 표 캡션 넣기 (고른 표나 캐럿이 있는 표).
+    TableCaption,
 }
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
@@ -425,6 +432,13 @@ impl WindowState {
     /// The chord's action here: in a table cell Ctrl+N,T (표 안에 표 만들기) is taken too, since no
     /// other handler waits for it there.
     fn chord_for(&self, lead: u16, key: u16) -> Option<ChordAction> {
+        // 캡션 넣기 on a chosen table or the one holding the caret.
+        let table_here = self.preview.try_borrow().is_ok_and(|preview| {
+            preview.boxed_table().is_some() || (preview.cell_has_focus() && !preview.cell_view_active())
+        });
+        if table_here && lead == LEAD_N && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0 {
+            return Some(ChordAction::TableCaption);
+        }
         chord_action(lead, key).or_else(|| {
             let in_cell = self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active());
             (in_cell && lead == LEAD_N && key == VK_T.0).then_some(ChordAction::Missing("표 안에 표 만들기"))
@@ -458,6 +472,11 @@ impl WindowState {
                         Some(ChordAction::Missing(label)) => {
                             self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
                         }
+                        Some(ChordAction::TableCaption) => self.run_edit_key(hwnd, |preview| {
+                            if preview.insert_table_caption().is_err() {
+                                preview.show_notice("이 표에는 캡션을 넣을 수 없습니다. 이미 캡션이 있거나 보호된 표입니다.");
+                            }
+                        }),
                         Some(ChordAction::List(id)) => {
                             self.run_chrome_choice(hwnd, hwnd, windows::Win32::Foundation::POINT::default(), id);
                         }
@@ -524,7 +543,10 @@ impl WindowState {
         }));
         // Ctrl+N과 Ctrl+K는 기존 처리기가 이어서 받는다. Ctrl+G는 다른 뜻이 없어 여기서 끝낸다.
         // 표 셀 안에서는 Ctrl+N을 기다리는 처리기가 없어 새 문서가 열리므로, 한글처럼 연속키로만 받는다.
-        key == LEAD_G || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active()))
+        // 표를 고른 상태도 같다(Ctrl+N,C 캡션 넣기).
+        key == LEAD_G || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| {
+            preview.cell_has_focus() || preview.cell_view_active() || preview.boxed_table().is_some()
+        }))
     }
 
     fn route_hangul_alias(&self, hwnd: HWND, message: &MSG) -> bool {
@@ -540,6 +562,10 @@ impl WindowState {
         let key = message.wParam.0 as u16;
         let Some(alias) = hangul_alias(message.message, key, control, alt, pressed(VK_SHIFT.0)) else { return false };
         if !self.hangul_shortcut_ready(hwnd) || !self.document_read_input_ready() {
+            return false;
+        }
+        // 진행 중인 AI 요청이 있으면 Ctrl+Shift+M은 그 요청을 취소하는 키로 남는다.
+        if control && key == VK_M.0 && (self.model_session.has_request() || self.model_session.has_review()) {
             return false;
         }
         if let HangulAlias::ObjectResize(dx, dy) = alias {

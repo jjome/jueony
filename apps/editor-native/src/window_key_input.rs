@@ -381,12 +381,6 @@ impl WindowState {
             }
             return true;
         }
-        if workspace_shortcut(key, control, shift) {
-            if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.open_workspaces(hwnd);
-            }
-            return true;
-        }
         if let Some(command) = character_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_character_format(hwnd, command);

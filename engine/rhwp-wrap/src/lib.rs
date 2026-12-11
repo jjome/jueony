@@ -2903,6 +2903,12 @@ impl Document {
         self.inner.copy_body_format_parts(source, start, end, characters, paragraphs)
     }
 
+    /// 캡션 넣기: a one-paragraph caption reading `text` under a body table that has none. An
+    /// empty `text` reads as Hangul's default, "표" and the table's number among captioned tables.
+    pub fn create_table_caption(&mut self, table: TableAddress, text: &str) -> Result<(), EditDocumentError> {
+        self.inner.create_table_caption(table, text)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }

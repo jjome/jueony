@@ -765,6 +765,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 캡션 넣기: a caption reading `text` under a body table that has none.
+    fn create_table_caption(&self, _: &mut Self::Document, _: TableAddress, _: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,

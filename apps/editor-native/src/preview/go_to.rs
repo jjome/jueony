@@ -390,20 +390,50 @@ impl Preview {
         let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()).ok_or(DocumentError::Unsupported)?;
         let here = cell.caret.paragraph;
         let page = self.page.as_ref().ok_or(DocumentError::Unsupported)?;
-        let mut values = Vec::new();
+        // Hangul reads the cells before the caret's (LEFT, ABOVE), or after it (RIGHT, BELOW) when
+        // none before hold a number.
+        let (mut before, mut after) = (Vec::new(), Vec::new());
         for region in page.table_cells.iter().filter(|region| {
             region.table == here.table
                 && if across { region.row == here.row && region.column != here.column } else { region.column == here.column && region.row != here.row }
         }) {
             let address = CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 };
-            if let Some(value) = self.editor.cell_paragraph(self.version, address).ok().and_then(cell_number) {
-                values.push(value);
+            // A cell holding a calculation field counts with the value it shows.
+            let value = self.editor.cell_paragraph(self.version, address).ok().and_then(cell_number)
+                .or_else(|| self.editor.stored_formula_parts(self.version, address).and_then(|(_, _, shown)| cell_number(shown)));
+            if let Some(value) = value {
+                let earlier = if across { region.column < here.column } else { region.row < here.row };
+                if earlier { before.push(value) } else { after.push(value) }
             }
         }
+        let (values, side) = match (before.is_empty(), across) {
+            (false, true) => (before, "LEFT"),
+            (false, false) => (before, "ABOVE"),
+            (true, true) => (after, "RIGHT"),
+            (true, false) => (after, "BELOW"),
+        };
         if values.is_empty() {
             return Err(DocumentError::InvalidRange);
         }
         let text = aggregate_text(aggregate, &values);
+        // In an empty cell the value goes in as Hangul's calculation field, so it follows the cells.
+        let empty_cell = self.editor.cell_paragraph(self.version, here).is_ok_and(str::is_empty)
+            && self.editor.cell_paragraph(self.version, CellParagraph { paragraph: 1, ..here }).is_err();
+        if empty_cell && here.paragraph == 0 && self.active_selection().is_ok_and(|range| range.is_none()) {
+            let function = match aggregate { CellAggregate::Sum => "SUM", CellAggregate::Average => "AVG", CellAggregate::Product => "PRODUCT" };
+            let template = format!("={function}({side})");
+            let whole = values.iter().all(|value| value.fract().abs() < 1e-9) && aggregate != CellAggregate::Average;
+            let request = jueony_editor_native::TableFormulaFill {
+                first: here, through: (here.row, here.column), template: &template,
+                precision: if whole { jueony_editor_native::TablePrecision::Integer } else { jueony_editor_native::TablePrecision::TwoDecimals },
+                group_thousands: true,
+            };
+            if let Ok(version) = self.editor.fill_table_formulas(self.version, request) {
+                self.cancel_pending_input();
+                self.publish_cell_caret(version, CellTextPosition { paragraph: here, byte: 0 });
+                return Ok(text);
+            }
+        }
         let at = self.active_byte();
         let range = self.active_selection().map_err(|_| DocumentError::InvalidRange)?;
         let start = range.as_ref().map_or(at, |range| range.start);
@@ -540,9 +570,16 @@ mod tests {
         preview.move_table_cell(true);
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, true), Ok("55".to_owned()));
         let first = preview.cell_focus.unwrap().caret.paragraph;
-        assert_eq!(preview.editor.cell_paragraph(preview.version, first), Ok("55"));
+        let (expression, format, shown) = preview.editor.stored_formula_parts(preview.version, first).expect("a calculation field, as Hangul's");
+        assert_eq!((expression, format, shown), ("=SUM(RIGHT)", "%.0f,", "55"));
         assert_eq!(preview.cell_focus.unwrap().caret.byte, 0, "the caret stays before the value");
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, false), Err(DocumentError::InvalidRange), "no other row");
+        // In a cell that already holds text the value is typed before it.
+        preview.move_table_cell(false);
+        preview.move_table_cell(false);
+        assert_eq!(preview.insert_cell_aggregate(CellAggregate::Average, true), Ok("38.50".to_owned()), "LEFT: 55 and 22");
+        let last = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_paragraph(preview.version, last), Ok("38.5033"));
     }
 
     #[test]
@@ -615,6 +652,9 @@ mod tests {
         assert_eq!(path.root(), table);
         assert!(matches!(location, CellViewLocation::Block { anchor, focus } if (anchor.row, anchor.column, focus.row, focus.column) == (0, 0, 0, 0)));
         preview.leave_table();
+        choose(&mut preview);
+        assert_eq!(preview.insert_table_caption(), Ok(()), "Ctrl+N,C puts a caption under the chosen table");
+        assert!(preview.insert_table_caption().is_err(), "a table takes one caption");
         choose(&mut preview);
         preview.erase_selection();
         assert!(preview.page().unwrap().table_cells.is_empty(), "Ctrl+E takes the chosen table away");

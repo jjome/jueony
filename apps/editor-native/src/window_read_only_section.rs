@@ -12,7 +12,6 @@ impl WindowState {
 
     pub(super) fn independent_read_only_shortcut(&self, input: WPARAM, key: u16, control: bool, shift: bool) -> bool {
         self.reference_focus_key(WM_KEYDOWN, input)
-            || workspace_shortcut(key, control, shift)
             || matches!(find_shortcut(key, control, shift), Some(FindDialogMode::Find))
             || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control == shift)
             || (control && matches!(key, 0x30 | 0x31))

@@ -452,7 +452,7 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
 /// command that the same menu item runs. The pairs below are the item's arm in `menu_command`.
 #[test]
 fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_E, VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_N, VK_O, VK_P, VK_S, VK_T, VK_W};
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuStringW, MF_BYCOMMAND};
 
     on_worker_desktop("g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items", || {
@@ -471,7 +471,6 @@ fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
             (MenuCommand::CloseTab, "Ctrl+W", VK_W.0, false, FileCommand::CloseTab),
             (MenuCommand::Save, "Ctrl+S", VK_S.0, false, FileCommand::Save),
             (MenuCommand::SaveAs, "Ctrl+Shift+S", VK_S.0, true, FileCommand::SaveNew),
-            (MenuCommand::ExportPdf, "Ctrl+Shift+E", VK_E.0, true, FileCommand::ExportPdf),
             (MenuCommand::Print, "Ctrl+P", VK_P.0, false, FileCommand::Print(NUpMode::One)),
         ] {
             let text = label(command);

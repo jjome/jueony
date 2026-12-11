@@ -234,7 +234,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     missing(9, A::File, "XML 탭·서식·문서 입출력", "", X::Document, "XML 입출력이 없다."),
     mapped(10, A::File, "저장", "Alt+S / Ctrl+S", X::Document, &[M::Save], "Alt+S / Ctrl+S", C::Always, V::Full, ""),
     mapped(11, A::File, "다른 이름 저장", "Alt+V", X::Document, &[M::SaveAs], "Alt+V / Ctrl+Shift+S", C::Always, V::Full, ""),
-    mapped(12, A::File, "PDF 저장", "", X::Document, &[M::ExportPdf], "Ctrl+Shift+E", C::Always, V::Full, ""),
+    mapped(12, A::File, "PDF 저장", "", X::Document, &[M::ExportPdf], "파일 메뉴", C::Always, V::Full, ""),
     missing(13, A::File, "모바일 문서 저장", "", X::Document, "모바일 최적화 저장이 없다."),
     missing(14, A::File, "문서 정보", "Ctrl+Q,I / Ctrl+Q,D", X::Document, "문서 정보 창이 없다."),
     missing(15, A::File, "DAISY 문서", "", X::Document, "DAISY 출력이 없다."),

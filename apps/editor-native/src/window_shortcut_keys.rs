@@ -11,10 +11,9 @@ pub(super) fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<File
         key if key == VK_N.0 && !shift => Some(FileCommand::New),
         key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
         key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
-        key if key == VK_O.0 => Some(FileCommand::Open),
+        key if key == VK_O.0 && !shift => Some(FileCommand::Open),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
-        key if key == VK_E.0 && shift => Some(FileCommand::ExportPdf),
         key if key == VK_P.0 && !shift => Some(FileCommand::Print(NUpMode::One)),
         _ => None,
     }
@@ -39,13 +38,8 @@ pub(super) fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<Mod
     }
     match key {
         key if key == VK_M.0 => Some(ModelCommand::Prompt),
-        key if key == VK_R.0 => Some(ModelCommand::Rewrite),
         _ => None,
     }
-}
-
-pub(super) fn workspace_shortcut(key: u16, control: bool, shift: bool) -> bool {
-    key == VK_W.0 && control && shift
 }
 
 pub(super) fn character_shortcut(key: u16, control: bool, shift: bool) -> Option<CharacterCommand> {
@@ -115,7 +109,7 @@ mod tests {
     use super::*;
     use super::super::{FileCommand, ModelCommand};
     use crate::{find_dialog::FindDialogMode, page::PageDirection, preview::CharacterCommand, selection::Direction};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_F, VK_H, VK_NEXT, VK_R, VK_S, VK_TAB, VK_U, VK_UP, VK_W};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_F, VK_H, VK_NEXT, VK_R, VK_S, VK_TAB, VK_U, VK_UP};
 
     #[test]
     fn r12_shortcut_predicates_map_keys_to_window_commands() {
@@ -124,10 +118,9 @@ mod tests {
         assert_eq!(file_shortcut(VK_S.0, false, false), None);
         assert!(matches!(find_shortcut(VK_H.0, true, false), Some(FindDialogMode::Replace)));
         assert!(find_shortcut(VK_F.0, true, true).is_none());
-        assert!(matches!(model_shortcut(VK_R.0, true, true), Some(ModelCommand::Rewrite)));
-        assert!(model_shortcut(VK_R.0, true, false).is_none());
-        assert!(workspace_shortcut(VK_W.0, true, true));
-        assert!(!workspace_shortcut(VK_W.0, true, false));
+        // Ctrl+Shift+R and Ctrl+Shift+W are Hangul's 오른쪽 정렬 and 줄 간격 넓게 now.
+        assert!(model_shortcut(VK_R.0, true, true).is_none());
+        assert!(matches!(model_shortcut(VK_M.0, true, true), Some(ModelCommand::Prompt)));
         assert!(matches!(character_shortcut(VK_U.0, true, false), Some(CharacterCommand::Underline)));
         assert!(character_shortcut(VK_U.0, true, true).is_none());
         assert!(matches!(page_shortcut(VK_NEXT.0, true, false), Some(PageDirection::Next)));

@@ -978,6 +978,13 @@ impl Jueony {
         self.host.copy_body_format_parts(version, source, start, end, characters, paragraphs)
     }
 
+    /// 캡션 넣기: a caption reading `text` under a body table that has none.
+    pub fn create_table_caption(
+        &mut self, version: DocumentVersion, table: TableAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_table_caption(version, table, text)
+    }
+
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
         self.host.join_paragraphs(version, first)
     }

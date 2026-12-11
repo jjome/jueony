@@ -49,6 +49,8 @@ pub(super) enum HangulAlias {
     ObjectResize(i8, i8),
     /// 줄 뒤 지우기(Alt+Y).
     DeleteToLineEnd,
+    /// 문단 위·아래로 이동(Alt+Shift+↑ / Alt+Shift+↓).
+    MoveParagraph(bool),
     /// 줄 간격 넓게·좁게(Alt+Shift+Z / Alt+Shift+A·Ctrl+Shift+Q): 퍼센트 한 단계.
     LineSpacing(i8),
     /// 고른 떠 있는 그림의 이동(화살표)·순서(Shift+PageUp/PageDown·Shift+Home/End)·
@@ -89,6 +91,8 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
         (false, true, false) if system && key == VK_G.0 => HangulAlias::Menu(MenuCommand::GoTo),
         (false, true, false) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0 => HangulAlias::DeleteToLineEnd,
+        (false, true, true) if system && key == VK_UP.0 => HangulAlias::MoveParagraph(false),
+        (false, true, true) if system && key == VK_DOWN.0 => HangulAlias::MoveParagraph(true),
         (false, true, false) if system && key == VK_I.0 => HangulAlias::Menu(MenuCommand::ExpandPhrase),
         (false, true, false) if system && key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphShapeDialog),
         (false, true, false) if system && key == VK_C.0 => HangulAlias::FormatCopy,
@@ -532,6 +536,18 @@ impl WindowState {
             self.nudge_selected_picture(hwnd, dx, dy);
             return true;
         }
+        if let HangulAlias::MoveParagraph(down) = alias {
+            if message.lParam.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, |preview| {
+                    match preview.move_body_paragraph_text(down) {
+                        Ok(true) => {}
+                        Ok(false) => preview.show_notice(if down { "마지막 문단입니다." } else { "첫 문단입니다." }),
+                        Err(_) => preview.show_notice("이 문단은 옮길 수 없습니다. 표나 개체가 없는 본문 문단에서 쓰세요."),
+                    }
+                });
+            }
+            return true;
+        }
         if alias == HangulAlias::DeleteToLineEnd {
             if !self.tsf_is_composing() {
                 self.run_edit_key(hwnd, Preview::delete_to_line_end);
@@ -807,6 +823,8 @@ mod key_tests {
         assert_eq!(hangul_alias(system, VK_INSERT.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::InsertNewNumber)));
         assert_eq!(hangul_alias(WM_KEYDOWN, VK_DELETE.0, true, false, true), Some(HangulAlias::Menu(MenuCommand::ParagraphBullet)));
         assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, false), None, "Ctrl+Insert stays copy");
+        assert_eq!(hangul_alias(system, VK_UP.0, false, true, true), Some(HangulAlias::MoveParagraph(false)));
+        assert_eq!(hangul_alias(system, VK_DOWN.0, false, true, true), Some(HangulAlias::MoveParagraph(true)));
         assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::CurrentDocumentHistory));
         // Ctrl+Q,F·A·L stay with the find prefix.
         for find in [VK_F.0, VK_A.0, VK_L.0] {

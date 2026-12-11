@@ -158,6 +158,52 @@ impl Preview {
         Some(destination)
     }
 
+    /// 한 단어 왼쪽·오른쪽으로, 문단 나눔 포함 (Alt+Shift+← / Alt+Shift+→): Ctrl+←/→ that also steps
+    /// over a paragraph break to the next paragraph's start or the previous one's end.
+    pub(crate) fn move_body_word_across(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        let before = self.caret;
+        if let Some(rect) = self.move_body_word(forward) {
+            if self.caret != before {
+                return Some(rect);
+            }
+        }
+        if !self.allows_body_line_caret_move() {
+            return None;
+        }
+        let paragraph = self.adjacent_editable_body_paragraph(forward)?;
+        let byte = if forward { 0 } else { self.editor.paragraph(self.version, paragraph).ok()?.len() };
+        let target = TextPosition { paragraph, byte };
+        let rect = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        Some(rect)
+    }
+
+    /// 문단 위·아래로 이동 (Alt+Shift+↑ / Alt+Shift+↓): the caret's paragraph trades its text with the
+    /// one above or below, as 정렬 trades texts, and is left selected in its new place as Hangul
+    /// leaves it. Returns false at the first or last paragraph.
+    pub(crate) fn move_body_paragraph_text(&mut self, down: bool) -> Result<bool, DocumentError> {
+        if !self.plain_body_caret() || self.has_body_span() || self.has_ordered_object_selection() {
+            return Err(DocumentError::Unsupported);
+        }
+        let current = self.caret.paragraph;
+        let Some(other) = self.adjacent_editable_body_paragraph(down) else { return Ok(false) };
+        let moving = self.editor.paragraph(self.version, current)?.to_owned();
+        let staying = self.editor.paragraph(self.version, other)?.to_owned();
+        let mut version = self.version;
+        version = self.editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: current, bytes: 0..moving.len() }, replacement: &staying,
+        })?;
+        version = self.editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: other, bytes: 0..staying.len() }, replacement: &moving,
+        })?;
+        self.cancel_pending_input();
+        let start = TextPosition { paragraph: other, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret: start }));
+        self.set_body_selection(TextPosition { paragraph: other, byte: moving.len() }, start, true);
+        Ok(true)
+    }
+
     /// 문서의 처음·끝으로 (Ctrl+PageUp / Ctrl+PageDown).
     pub(crate) fn move_body_document_edge(&mut self, end: bool) -> Option<BodyCaretRect> {
         if !self.plain_body_caret() {
@@ -288,6 +334,26 @@ mod tests {
         // Alt+PageDown on a one-page document goes to this page's start.
         assert!(preview.move_body_page(true).is_some());
         assert_eq!(preview.caret, at(0, 0));
+    }
+
+    #[test]
+    fn alt_shift_words_cross_paragraphs_and_paragraphs_move_selected() {
+        let mut preview = three_paragraphs();
+        // From the end of the first paragraph, Alt+Shift+→ goes on into the second.
+        assert!(preview.go_to_body_position(at(0, "가나다 라마바".len())).is_ok());
+        assert!(preview.move_body_word_across(true).is_some());
+        assert_eq!(preview.caret, at(1, 0));
+        assert!(preview.move_body_word_across(false).is_some());
+        assert_eq!(preview.caret, at(0, "가나다 라마바".len()));
+        // Alt+Shift+↓ moves the first paragraph below the second and leaves it selected.
+        assert_eq!(preview.move_body_paragraph_text(true), Ok(true));
+        let text = |preview: &Preview, index| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).unwrap().to_owned();
+        assert_eq!((text(&preview, 0), text(&preview, 1)), ("사아자 차카타".to_owned(), "가나다 라마바".to_owned()));
+        assert_eq!(preview.selection.anchor(), Some(at(1, 0)));
+        assert_eq!(preview.caret, at(1, "가나다 라마바".len()));
+        // At the last paragraph there is nowhere to go.
+        assert!(preview.go_to_body_position(at(2, 0)).is_ok());
+        assert_eq!(preview.move_body_paragraph_text(true), Ok(false));
     }
 
     #[test]

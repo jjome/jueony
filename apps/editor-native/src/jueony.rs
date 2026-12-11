@@ -2710,6 +2710,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// The picture every cell of a body table shows: (채우기 유형, PNG or JPEG bytes).
+    pub fn table_fill_picture(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
+        self.host.table_fill_picture(version, table)
+    }
+
+    /// Gives every cell of a body table one picture (or keeps theirs, for `None`) placed by
+    /// 채우기 유형 `mode`, as one edit.
+    pub fn set_table_fill_picture(&mut self, version: DocumentVersion, table: TableAddress, picture: Option<&[u8]>, mode: u8) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_fill_picture(version, table, picture, mode)
+    }
+
     /// The two-colour gradation every cell of a body table shares.
     pub fn table_fill_gradient(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
         self.host.table_fill_gradient(version, table)

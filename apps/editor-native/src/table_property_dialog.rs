@@ -94,6 +94,15 @@ const GRAD_END: u16 = 4623;
 const GRAD_PRESET: u16 = 4625;
 /// 줄무늬, 원형, 사각형 and 원뿔, as Hangul lays them out; each holds the engine's 형태 number.
 const GRAD_SHAPES: [(u16, u8); 4] = [(4626, 1), (4627, 2), (4628, 4), (4629, 3)];
+/// 그림: a picture every cell shows, from a PNG or JPEG file, always kept in the document.
+const PICTURE_ON: u16 = 4619;
+const PICTURE_FILE: u16 = 4641;
+const PICTURE_PICK: u16 = 4642;
+const PICTURE_EMBED: u16 = 4643;
+const PICTURE_MODE: u16 = 4645;
+const PICTURE_MODES: [&str; 15] = ["바둑판식으로-모두", "바둑판식으로-가로/위", "바둑판식으로-가로/아래", "바둑판식으로-세로/왼쪽",
+    "바둑판식으로-세로/오른쪽", "크기에 맞추어", "가운데로", "가운데 위로", "가운데 아래로", "왼쪽 가운데로", "왼쪽 위로", "왼쪽 아래로",
+    "오른쪽 가운데로", "오른쪽 위로", "오른쪽 아래로"];
 const GRAD_CENTER_X: u16 = 4631;
 const GRAD_CENTER_Y: u16 = 4633;
 const GRAD_ANGLE: u16 = 4635;
@@ -125,7 +134,7 @@ static DECOR: [Decor; 2] = [
     Decor::Frame([16, 40, 549, 589]),
 ];
 
-static CONTROLS: [Control; 146] = {
+static CONTROLS: [Control; 152] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(638, 668);
     [
         c(APPLY, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
@@ -254,7 +263,13 @@ static CONTROLS: [Control; 146] = {
         c(PATTERN, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
         c(4617, Kind::Label, [216, 154, 56, 24], "무늬 모양"),
         c(PATTERN_KIND, Kind::Combo, [274, 154, 91, 24], ""),
-        off(4619, Kind::Check, [44, 476, 60, 18], "그림"),
+        c(PICTURE_ON, Kind::Check, [44, 476, 60, 18], "그림"),
+        c(4640, Kind::Label, [64, 497, 56, 24], "그림 파일"),
+        c(PICTURE_FILE, Kind::Label, [128, 500, 279, 20], ""),
+        c(PICTURE_PICK, Kind::Button, [413, 497, 24, 24], "..."),
+        off(PICTURE_EMBED, Kind::Check, [443, 500, 85, 18], "문서에 포함"),
+        c(4644, Kind::Label, [64, 527, 60, 24], "채우기 유형"),
+        c(PICTURE_MODE, Kind::Combo, [128, 527, 279, 24], ""),
         // 표
         c(4800, Kind::Section, [29, 54, 521, 16], "여러 쪽 지원"),
         c(4801, Kind::Label, [44, 79, 70, 24], "쪽 경계에서"),
@@ -308,12 +323,19 @@ thread_local! {
     static RESULT: Cell<Option<TableProperties>> = const { Cell::new(None) };
     /// 개체 설명문 as the dialog holds it; `None` when the table's cannot be changed.
     static DESCRIPTION: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A picture file chosen with 그림 선택, not yet in the document.
+    static PICTURE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
 }
 
 /// Shows 표/셀 속성 on `tab` (0 기본 for P, 2 테두리 for L, 3 배경 for C); returns the settings to
 /// apply with the new 개체 설명문 when it changed, or None when cancelled.
-pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, description: Option<String>) -> Option<(TableProperties, Option<String>)> {
+/// Also gives back a picture file chosen for 그림, when 그림 stays ticked.
+#[allow(clippy::type_complexity)]
+pub(crate) fn edit(
+    owner: HWND, tab: usize, current: TableProperties, description: Option<String>,
+) -> Option<(TableProperties, Option<String>, Option<Vec<u8>>)> {
     DESCRIPTION.set(description.clone());
+    PICTURE.set(None);
     let choices = Choices {
         tab: Cell::new(tab.min(TABS.len() - 1)),
         caption: Cell::new(current.caption),
@@ -339,7 +361,8 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, descriptio
     CURRENT.set(None);
     let edited = DESCRIPTION.take();
     let changed = edited.filter(|text| Some(text) != description.as_ref());
-    RESULT.take().map(|chosen| (chosen, changed))
+    let picture = PICTURE.take();
+    RESULT.take().map(|chosen| (chosen, changed, picture.filter(|_| chosen.picture.is_some())))
 }
 
 /// A length in HWP units as the field shows it: millimetres to two places, as Hangul does.
@@ -499,6 +522,11 @@ fn fill_fields(window: HWND, current: &TableProperties) {
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
     hd::fill_combo(window, PATTERN_KIND, &PATTERN_KINDS, current.pattern.map_or(0, |(kind, _)| usize::from(kind)));
     fill_gradient(window, current.gradient);
+    let picture = if current.picture.is_some() { BST_CHECKED } else { BST_UNCHECKED };
+    let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_ON), picture) };
+    let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_EMBED), BST_CHECKED) };
+    hd::fill_combo(window, PICTURE_MODE, &PICTURE_MODES, usize::from(current.picture.unwrap_or(0)));
+    set_text(window, PICTURE_FILE, if current.picture.is_some() { "(문서에 들어 있는 그림)" } else { "" });
     let repeat = if current.pagination.is_some_and(|pagination| pagination.repeat_header) { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
     if current.pagination.is_none() {
@@ -647,6 +675,16 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
     // A title row to repeat: the table's own, or its first row when it has none.
     let header_rows = current.pagination.map_or(0, |pagination| if repeat { pagination.header_rows.max(1) } else { pagination.header_rows });
     let coloured = unsafe { IsDlgButtonChecked(window, i32::from(FILL_COLOUR)) } == BST_CHECKED.0;
+    // 그림 replaces a colour or gradation: a cell holds one fill.
+    let picture = if unsafe { IsDlgButtonChecked(window, i32::from(PICTURE_ON)) } == BST_CHECKED.0 {
+        if current.picture.is_none() && PICTURE.with_borrow(Option::is_none) {
+            return Err(PICTURE_PICK);
+        }
+        Some(hd::combo_selection(window, PICTURE_MODE).and_then(|mode| u8::try_from(mode).ok()).unwrap_or(0))
+    } else {
+        None
+    };
+    let coloured = coloured && picture.is_none();
     Ok(TableProperties {
         outer,
         padding,
@@ -655,7 +693,8 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         fill: coloured.then(|| choices.fill.get()),
         pattern: hd::combo_selection(window, PATTERN_KIND).and_then(|kind| u8::try_from(kind).ok())
             .filter(|&kind| coloured && kind > 0).map(|kind| (kind, choices.pattern_colour.get())),
-        gradient: if unsafe { IsDlgButtonChecked(window, i32::from(FILL_GRADIENT)) } == BST_CHECKED.0 {
+        picture,
+        gradient: if picture.is_none() && unsafe { IsDlgButtonChecked(window, i32::from(FILL_GRADIENT)) } == BST_CHECKED.0 {
             Some(jueony_editor_native::TableGradient {
                 start: choices.gradient_start.get(),
                 end: choices.gradient_end.get(),
@@ -697,6 +736,20 @@ fn choose_border_colour(window: HWND, choices: &Choices) {
         choices.border_colour.set(colour);
         repaint(window, &[BORDER_COLOUR]);
     }
+}
+
+/// 그림 선택: a PNG or JPEG file for 그림; it ticks 그림 and shows the file's name.
+fn choose_picture(window: HWND) {
+    let Ok(Some(path)) = crate::file_dialog::open_fill_picture(window) else { return };
+    let picture = std::fs::read(&path).ok().filter(|bytes| {
+        bytes.starts_with(&[0x89, b'P', b'N', b'G']) || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+    });
+    let Some(bytes) = picture else {
+        return set_text(window, PICTURE_FILE, "PNG나 JPEG 그림만 넣을 수 있습니다.");
+    };
+    PICTURE.set(Some(bytes));
+    set_text(window, PICTURE_FILE, &path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()));
+    let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_ON), BST_CHECKED) };
 }
 
 /// The palette under a swatch button; `None` when nothing was picked.
@@ -877,6 +930,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     FACE => choose_face(window, choices),
                     BORDER_COLOUR => choose_border_colour(window, choices),
                     PATTERN => choose_pattern_colour(window, choices),
+                    PICTURE_PICK => choose_picture(window),
                     GRAD_START | GRAD_END => {
                         let cell = if id == GRAD_START { &choices.gradient_start } else { &choices.gradient_end };
                         if let Some(colour) = pick_under(window, id) {

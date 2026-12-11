@@ -174,7 +174,7 @@ impl WindowState {
         let description = self.preview.borrow().table_description(target);
         let chosen = crate::table_property_dialog::edit(hwnd, tab, before, description);
         self.file_prompt.set(false);
-        let Some((after, description)) = chosen else { return };
+        let Some((after, description, picture)) = chosen else { return };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 표 속성을 적용하지 않았습니다.");
         }
@@ -187,6 +187,14 @@ impl WindowState {
             }
             Err(_) => preview.show_notice("이 표에는 고른 속성 가운데 일부를 적용할 수 없습니다."),
         });
+        // 배경 그림 goes after the other settings too: a new picture, or a new 채우기 유형.
+        if let Some(mode) = after.picture.filter(|mode| picture.is_some() || before.picture != Some(*mode)) {
+            self.run_edit_key(hwnd, |preview| match preview.apply_table_picture(target, picture.as_deref(), mode) {
+                Ok(_) => {}
+                Err(jueony_editor_native::DocumentError::InvalidRange) => preview.show_notice("이 그림은 표 배경으로 넣을 수 없습니다."),
+                Err(_) => preview.show_notice("이 표에는 배경 그림을 넣을 수 없습니다."),
+            });
+        }
         // 개체 설명문 goes after the other settings, as its own edit.
         if let Some(text) = description {
             self.run_edit_key(hwnd, |preview| {

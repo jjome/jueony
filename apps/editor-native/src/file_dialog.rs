@@ -218,6 +218,15 @@ pub(crate) fn open_document_to_insert(owner: HWND) -> Result<Option<PathBuf>, Fi
     selected_path(&dialog, owner)
 }
 
+/// 배경 그림's 그림 선택: a PNG or JPEG picture for a table's cells.
+pub(crate) fn open_fill_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("그림 넣기", &[
+        COMDLG_FILTERSPEC { pszName: w!("그림 파일 (*.png;*.jpg;*.jpeg)"), pszSpec: w!("*.png;*.jpg;*.jpeg") },
+    ])?;
+    selected_filesystem_path(&dialog, owner)
+}
+
 /// 스킨 그림's 찾아보기: a picture for the 도구 상자 background.
 pub(crate) fn open_skin_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;

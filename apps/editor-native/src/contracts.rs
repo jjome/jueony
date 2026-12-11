@@ -725,6 +725,15 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// The picture every cell of a body table shows: (채우기 유형, PNG or JPEG bytes).
+    fn table_fill_picture(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_fill_picture(&self, _document: &mut Self::Document, _table: TableAddress, _picture: Option<&[u8]>, _mode: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The two-colour gradation every cell of a body table shares.
     fn table_fill_gradient(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<crate::TableGradient>, DocumentError> {
         Err(DocumentError::Unsupported)

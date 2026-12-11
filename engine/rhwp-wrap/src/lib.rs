@@ -3950,6 +3950,17 @@ impl Document {
         self.inner.set_table_fill_gradient(table, gradient)
     }
 
+    /// The picture every cell of a table shows: (채우기 유형 index, its PNG or JPEG bytes).
+    pub fn table_fill_picture(&self, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, EditDocumentError> {
+        self.inner.table_fill_picture(table)
+    }
+
+    /// Gives every cell of a table one PNG or JPEG picture (or keeps the one they show, for
+    /// `None`) placed by 채우기 유형 `mode`; false when they already had it.
+    pub fn set_table_fill_picture(&mut self, table: TableAddress, picture: Option<&[u8]>, mode: u8) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_fill_picture(table, picture, mode)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

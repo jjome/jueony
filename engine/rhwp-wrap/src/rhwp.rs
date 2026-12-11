@@ -83,6 +83,7 @@ mod table_outer_margin;
 mod table_cell_padding;
 mod cell_bold;
 mod cell_fill;
+mod table_picture_fill;
 mod cell_vertical_alignment;
 mod cell_alignment;
 mod table_pagination;

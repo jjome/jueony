@@ -21,6 +21,8 @@ pub(crate) struct TableProperties {
     pub(crate) pattern: Option<(u8, [u8; 3])>,
     /// 그러데이션 shared by every cell, read instead of a fill colour.
     pub(crate) gradient: Option<jueony_editor_native::TableGradient>,
+    /// 그림's 채우기 유형 when every cell shows one picture; a new picture goes separately.
+    pub(crate) picture: Option<u8>,
     /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
     /// Jueony cannot change them here.
     pub(crate) placement: Option<(bool, u8)>,
@@ -65,13 +67,14 @@ impl Preview {
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
         let pattern = self.editor.table_fill_pattern(self.version, table).ok().flatten();
         let gradient = self.editor.table_fill_gradient(self.version, table).ok().flatten();
+        let picture = self.editor.table_fill_picture(self.version, table).ok().flatten().map(|(mode, _)| mode);
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
         let position = self.editor.table_position(self.version, table).ok();
         let border = self.editor.table_border(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, gradient, placement, cell_spacing, size, protection, position, border }))
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, gradient, picture, placement, cell_spacing, size, protection, position, border }))
     }
 
     /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
@@ -87,6 +90,30 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let version = self.editor.set_table_description(self.version, table, text)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        let chosen = self.boxed_table().is_some();
+        let cell = self.cell_focus.map(|focus| focus.caret);
+        self.cancel_pending_input();
+        self.box_selection = None;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        if let Some(caret) = cell.filter(|caret| self.editor.cell_caret_rect(self.version, *caret).is_ok()) {
+            self.set_cell_selection(caret, caret.byte);
+        } else if chosen {
+            self.choose_table_again(table);
+        }
+        Ok(true)
+    }
+
+    /// 배경 그림: every cell shows `picture` (or keeps the one they show, for `None`), placed by
+    /// 채우기 유형 `mode`; one edit after the other settings.
+    pub(crate) fn apply_table_picture(&mut self, table_of: TablePropertiesTarget, picture: Option<&[u8]>, mode: u8) -> Result<bool, DocumentError> {
+        let table = table_of.table;
+        if self.properties_table() != Some(table) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_table_fill_picture(self.version, table, picture, mode)?;
         if version == self.version {
             return Ok(false);
         }
@@ -195,9 +222,13 @@ impl Preview {
             if let (Some(pagination), true) = (after.pagination, after.pagination != before.pagination) {
                 version = self.editor.set_table_pagination(version, table, pagination)?;
             }
-            if let (Some(gradient), true) = (after.gradient, after.gradient != before.gradient) {
+            if after.picture.is_some() {
+                // The picture goes in afterwards, through apply_table_picture.
+            } else if let (Some(gradient), true) = (after.gradient, after.gradient != before.gradient) {
                 version = self.editor.set_table_fill_gradient(version, table, gradient)?;
-            } else if after.gradient.is_none() && (after.fill != before.fill || after.pattern != before.pattern || before.gradient.is_some()) {
+            } else if after.gradient.is_none()
+                && (after.fill != before.fill || after.pattern != before.pattern || before.gradient.is_some() || before.picture.is_some())
+            {
                 version = match after.pattern {
                     Some(_) => self.editor.set_table_fill_pattern(version, table, after.fill, after.pattern)?,
                     None => self.editor.set_table_fill(version, table, after.fill)?,
@@ -269,6 +300,7 @@ mod tests {
             border: Some((2, 3, [200, 30, 30])),
             pattern: Some((6, [20, 40, 160])),
             gradient: None,
+            picture: None,
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
@@ -303,6 +335,32 @@ mod tests {
         assert_eq!(preview.apply_table_properties(again, read, TableProperties { gradient: None, ..read }), Ok(true));
         preview.set_cell_selection(caret, 0).unwrap();
         assert_eq!(preview.table_properties().unwrap().1.gradient, None);
+    }
+
+    #[test]
+    fn a_picture_fill_applies_moves_and_clears() {
+        const PNG: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
+            0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84,
+            120, 156, 99, 48, 41, 155, 2, 0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
+            0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let (target, before) = preview.table_properties().unwrap();
+        assert_eq!(before.picture, None);
+        assert_eq!(preview.apply_table_picture(target, Some(PNG), 5), Ok(true));
+        let (again, read) = preview.table_properties().expect("the caret stays in the table");
+        assert_eq!(read.picture, Some(5));
+        assert_eq!(preview.apply_table_picture(again, None, 6), Ok(true), "only the placement");
+        let (again, read) = preview.table_properties().unwrap();
+        assert_eq!(read.picture, Some(6));
+        // Unticking 그림 takes the picture away.
+        assert_eq!(preview.apply_table_properties(again, read, TableProperties { picture: None, ..read }), Ok(true));
+        let caret = CellTextPosition { paragraph: CellParagraph { table: target.table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+        preview.set_cell_selection(caret, 0).unwrap();
+        assert_eq!(preview.table_properties().unwrap().1.picture, None);
     }
 
 

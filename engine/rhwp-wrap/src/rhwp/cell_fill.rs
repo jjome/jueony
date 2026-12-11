@@ -283,7 +283,7 @@ impl EngineDocument {
 
     /// Reshapes every cell's border and fill with `shape(row, column, border_fill)`, and with `top`
     /// also aligns the cells to the top. False when nothing changed.
-    fn rework_table_cells(
+    pub(super) fn rework_table_cells(
         &mut self, address: TableAddress, top: bool, shape: &dyn Fn(u16, u16, &mut BorderFill),
     ) -> Result<bool, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::UnsupportedContent)?;

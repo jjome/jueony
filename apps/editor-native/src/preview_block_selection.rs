@@ -192,7 +192,8 @@ impl Preview {
     }
 
     pub(crate) fn has_save_canvas_focus(&self) -> bool {
-        (self.body_edge_has_focus() || self.cell_focus.is_some()) && self.text_snapshot().is_ok()
+        // A cell block (F5) holds no unfinished input, so Alt+S and Alt+V save from it as in Hangul.
+        ((self.body_edge_has_focus() || self.cell_focus.is_some()) && self.text_snapshot().is_ok()) || self.cell_view_active()
     }
 
     pub(crate) fn move_body_line_edge(&mut self, end: bool) {

@@ -2,6 +2,41 @@
 
 use super::*;
 
+/// What a table calculation shortcut works out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellAggregate {
+    Sum,
+    Average,
+    Product,
+}
+
+/// A cell's text as a number, with thousands separators and spaces ignored.
+fn cell_number(text: &str) -> Option<f64> {
+    let plain: String = text.chars().filter(|ch| !matches!(ch, ',' | ' ' | '\t')).collect();
+    plain.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+/// The value Hangul types: an average to two places, a whole sum or product with separators.
+fn aggregate_text(aggregate: CellAggregate, values: &[f64]) -> String {
+    let value = match aggregate {
+        CellAggregate::Sum => values.iter().sum(),
+        CellAggregate::Average => values.iter().sum::<f64>() / values.len() as f64,
+        CellAggregate::Product => values.iter().product(),
+    };
+    if aggregate == CellAggregate::Average || value.fract().abs() > 1e-9 {
+        return format!("{value:.2}");
+    }
+    let digits = format!("{}", value.abs().round() as u128);
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    if value < 0.0 { format!("-{grouped}") } else { grouped }
+}
+
 impl Preview {
     /// How many sections the body has.
     pub(crate) fn body_section_count(&self) -> usize {
@@ -117,6 +152,97 @@ impl Preview {
         runs.into_iter().find_map(|run| {
             self.editor.hit_test_body(self.version, page_index, x, run.bounds.y + run.bounds.height / 2.0).ok().flatten()
         })
+    }
+
+    /// ↑/↓ through a top-level table as Hangul's caret goes: from the body into the cell under the
+    /// caret, a line within the cell, then the cell above or below, and out of the table after its
+    /// first or last row. None when no table is involved; the body move handles that.
+    pub(crate) fn move_vertical_through_table(&mut self, down: bool) -> Option<BodyCaretRect> {
+        let page = self.page.as_ref()?.clone();
+        let regions = &page.table_cells;
+        let enter = |preview: &mut Self, region: &jueony_editor_native::TableCellRegion, x: f64| -> Option<BodyCaretRect> {
+            let bounds = region.bounds;
+            let x = x.clamp(bounds.x + 1.0, bounds.x + bounds.width - 1.0);
+            let y = if down { bounds.y + 2.0 } else { bounds.y + bounds.height - 2.0 };
+            let caret = preview.cell_hit(x, y).or_else(|| preview.cell_hit(x, bounds.y + bounds.height / 2.0))
+                .or_else(|| Some(CellTextPosition { paragraph: CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 }, byte: 0 }))?;
+            preview.set_cell_selection(caret, caret.byte)?;
+            let rect = preview.editor.cell_caret_rect(preview.version, caret).ok()?;
+            Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+        };
+        if let Some(cell) = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()) {
+            let caret = cell.caret;
+            let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
+            let current = regions.iter().find(|region| {
+                region.table == caret.paragraph.table && region.row == caret.paragraph.row && region.column == caret.paragraph.column
+            })?.clone();
+            // Another line of the same cell first.
+            let probe = if down { rect.y + rect.height * 1.5 } else { rect.y - rect.height * 0.5 };
+            let bounds = current.bounds;
+            if probe > bounds.y && probe < bounds.y + bounds.height {
+                if let Some(next) = self.cell_hit(rect.x, probe).filter(|next| {
+                    next.paragraph.row == caret.paragraph.row && next.paragraph.column == caret.paragraph.column
+                        && self.editor.cell_caret_rect(self.version, *next).is_ok_and(|line| (line.y - rect.y).abs() > rect.height / 2.0)
+                }) {
+                    self.set_cell_selection(next, next.byte)?;
+                    let line = self.editor.cell_caret_rect(self.version, next).ok()?;
+                    return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height });
+                }
+            }
+            // Then the cell above or below in the same column.
+            let column_x = rect.x;
+            let neighbour = regions.iter().filter(|region| {
+                region.table == current.table && region.bounds.x <= column_x && column_x < region.bounds.x + region.bounds.width
+                    && if down { region.bounds.y >= bounds.y + bounds.height - 0.5 } else { region.bounds.y + region.bounds.height <= bounds.y + 0.5 }
+            }).min_by(|a, b| {
+                let key = |region: &&jueony_editor_native::TableCellRegion| if down { region.bounds.y } else { -region.bounds.y };
+                key(a).total_cmp(&key(b))
+            }).cloned();
+            if let Some(region) = neighbour {
+                return enter(self, &region, column_x);
+            }
+            // Out of the table: the paragraph after or before the one that holds it.
+            let anchor = current.table.anchor;
+            let index = if down { anchor.index.checked_add(1)? } else { anchor.index.checked_sub(1)? };
+            let paragraph = Paragraph { index, ..anchor };
+            let text = self.editor.paragraph(self.version, paragraph).ok()?;
+            let target = TextPosition { paragraph, byte: if down { 0 } else { text.len() } };
+            self.cell_focus = None;
+            self.set_body_selection(target, target, true)?;
+            self.clear_wrapped_line_end();
+            return self.editor.caret_rect(self.version, target).ok();
+        }
+        if !self.plain_body_caret() || self.selection.anchor().is_some_and(|anchor| anchor != self.caret) {
+            return None;
+        }
+        // From the body: a table row between this line and the next body line takes the caret.
+        let rect = self.editor.caret_rect(self.version, self.caret).ok()?;
+        if rect.page_index != page.index {
+            return None;
+        }
+        let x = rect.x;
+        let next_body = self.body_line_neighbour(self.caret, x, down)
+            .and_then(|next| self.editor.caret_rect(self.version, next).ok())
+            .filter(|next| next.page_index == page.index);
+        let between = |region: &&jueony_editor_native::TableCellRegion| {
+            let bounds = region.bounds;
+            let beyond = if down { bounds.y >= rect.y + rect.height - 0.5 } else { bounds.y + bounds.height <= rect.y + 0.5 };
+            let before_next = next_body.is_none_or(|next| if down { bounds.y < next.y } else { bounds.y + bounds.height > next.y + next.height });
+            beyond && before_next && bounds.x <= x.max(bounds.x) && x.min(bounds.x + bounds.width - 1.0) < bounds.x + bounds.width
+        };
+        let row = regions.iter().filter(between).min_by(|a, b| {
+            let key = |region: &&jueony_editor_native::TableCellRegion| if down { region.bounds.y } else { -(region.bounds.y + region.bounds.height) };
+            key(a).total_cmp(&key(b))
+        })?.clone();
+        // The cell of that row under the caret, or the nearest one.
+        let in_row = regions.iter().filter(|region| region.table == row.table && (region.bounds.y - row.bounds.y).abs() < 0.5);
+        let cell = in_row.min_by(|a, b| {
+            let distance = |region: &&jueony_editor_native::TableCellRegion| {
+                if x < region.bounds.x { region.bounds.x - x } else if x > region.bounds.x + region.bounds.width { x - region.bounds.x - region.bounds.width } else { 0.0 }
+            };
+            distance(a).total_cmp(&distance(b))
+        })?.clone();
+        enter(self, &cell, x)
     }
 
     /// 한 줄 위·아래로 (↑/↓), or `lines` of them for 한 화면 앞·뒤로 (PageUp/PageDown). Shift keeps
@@ -237,6 +363,39 @@ impl Preview {
         self.editor.caret_rect(self.version, target).ok()
     }
 
+    /// 가로·세로 합계, 평균, 곱 (Ctrl+Shift+H·V, J·B, K·N in a cell): the other cells of the caret's
+    /// row (`across`) or column, read as numbers, give one value typed at the caret, as Hangul
+    /// writes it: a sum or product with thousands separators, an average to two places.
+    pub(crate) fn insert_cell_aggregate(&mut self, aggregate: CellAggregate, across: bool) -> Result<String, DocumentError> {
+        let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()).ok_or(DocumentError::Unsupported)?;
+        let here = cell.caret.paragraph;
+        let page = self.page.as_ref().ok_or(DocumentError::Unsupported)?;
+        let mut values = Vec::new();
+        for region in page.table_cells.iter().filter(|region| {
+            region.table == here.table
+                && if across { region.row == here.row && region.column != here.column } else { region.column == here.column && region.row != here.row }
+        }) {
+            let address = CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 };
+            if let Some(value) = self.editor.cell_paragraph(self.version, address).ok().and_then(cell_number) {
+                values.push(value);
+            }
+        }
+        if values.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let text = aggregate_text(aggregate, &values);
+        let at = self.active_byte();
+        let range = self.active_selection().map_err(|_| DocumentError::InvalidRange)?;
+        let start = range.as_ref().map_or(at, |range| range.start);
+        self.replace(range.unwrap_or(at..at), &text);
+        // Hangul leaves the caret before the value it typed.
+        if let Some(cell) = self.cell_focus {
+            let caret = CellTextPosition { byte: start, ..cell.caret };
+            self.set_cell_selection(caret, start);
+        }
+        Ok(text)
+    }
+
     /// Puts the caret at `caret` and shows the page it is on.
     pub(crate) fn go_to_body_position(&mut self, caret: TextPosition) -> Result<(), DocumentError> {
         // A block, even one across paragraphs, gives way to the new caret as in Hangul.
@@ -334,6 +493,80 @@ mod tests {
         // Alt+PageDown on a one-page document goes to this page's start.
         assert!(preview.move_body_page(true).is_some());
         assert_eq!(preview.caret, at(0, 0));
+    }
+
+    #[test]
+    fn cell_aggregates_read_like_hanguls() {
+        assert_eq!(aggregate_text(CellAggregate::Sum, &[22.0, 33.0]), "55");
+        assert_eq!(aggregate_text(CellAggregate::Average, &[22.0, 33.0]), "27.50");
+        assert_eq!(aggregate_text(CellAggregate::Product, &[44.0, 77.0]), "3,388");
+        assert_eq!(aggregate_text(CellAggregate::Sum, &[1_234_567.0]), "1,234,567");
+        assert_eq!(aggregate_text(CellAggregate::Sum, &[1.5, 1.25]), "2.75");
+        assert_eq!(cell_number(" 1,000 "), Some(1000.0));
+        assert_eq!(cell_number("가"), None);
+
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        preview.move_table_cell(false);
+        for character in "22".chars() {
+            assert!(preview.insert_character(character));
+        }
+        preview.move_table_cell(false);
+        for character in "33".chars() {
+            assert!(preview.insert_character(character));
+        }
+        preview.move_table_cell(true);
+        preview.move_table_cell(true);
+        assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, true), Ok("55".to_owned()));
+        let first = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_paragraph(preview.version, first), Ok("55"));
+        assert_eq!(preview.cell_focus.unwrap().caret.byte, 0, "the caret stays before the value");
+        assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, false), Err(DocumentError::InvalidRange), "no other row");
+    }
+
+    #[test]
+    fn deleting_a_cell_block_empties_its_cells() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        for text in ["11", "22", "33"] {
+            for character in text.chars() {
+                assert!(preview.insert_character(character));
+            }
+            preview.move_table_cell(false);
+        }
+        preview.move_table_cell(true);
+        preview.move_table_cell(true);
+        assert!(preview.toggle_cell_block());
+        preview.extend_cell_view(1, 0);
+        assert_eq!(preview.clear_cell_block(), Ok(true));
+        let text = |preview: &Preview, column| preview.editor.cell_paragraph(preview.version, CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!((text(&preview, 0), text(&preview, 1), text(&preview, 2)), (String::new(), String::new(), "33".to_owned()));
+        assert!(preview.cell_view_active(), "the block stays");
+    }
+
+    #[test]
+    fn arrows_go_into_through_and_out_of_a_table_like_hangul() {
+        let mut preview = Preview::new().unwrap();
+        for character in "앞 문단".chars() {
+            assert!(preview.insert_character(character));
+        }
+        assert!(preview.committed_unit(13));
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let cell = |preview: &Preview| preview.cell_focus.map(|focus| (focus.caret.paragraph.row, focus.caret.paragraph.column));
+        assert_eq!(cell(&preview), Some((0, 0)), "a new table takes the caret");
+        assert!(preview.move_vertical_through_table(true).is_some());
+        assert_eq!(cell(&preview), Some((1, 0)), "↓ goes to the cell below");
+        assert!(preview.move_vertical_through_table(false).is_some());
+        assert_eq!(cell(&preview), Some((0, 0)), "↑ comes back");
+        assert!(preview.move_vertical_through_table(false).is_some());
+        assert_eq!(cell(&preview), None, "↑ from the first row leaves the table");
+        assert_eq!(preview.caret.paragraph.index, 0);
+        assert!(preview.move_vertical_through_table(true).is_some());
+        assert_eq!(cell(&preview), Some((0, 0)), "↓ from the line above enters the table");
     }
 
     #[test]

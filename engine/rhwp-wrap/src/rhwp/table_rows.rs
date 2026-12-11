@@ -1234,12 +1234,15 @@ pub(super) fn simple_table_anchor(core: &DocumentCore, address: TableAddress) ->
 }
 
 pub(super) fn supports_simple_table(table: &Table) -> bool {
-    table.page_break == TablePageBreak::None && supports_simple_table_grid(table)
+    // Hangul's own tables split at a page edge (셀 단위로 나눔, read as a row break) by default; that only matters
+    // once a table runs over a page, which the layout handles the same way.
+    matches!(table.page_break, TablePageBreak::None | TablePageBreak::CellBreak | TablePageBreak::RowBreak) && supports_simple_table_grid(table)
 }
 
 pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
     if table.row_count == 0 || !(1..=256).contains(&table.col_count)
-        || table.repeat_header
+        // 제목 줄 자동 반복 is on in Hangul's new tables; without a header row it repeats nothing.
+        || (table.repeat_header && table.cells.iter().any(|cell| cell.is_header))
         || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
         || table.common.treat_as_char || table.common.locked || table.common.size_protect
         || table.cells.len() != usize::from(table.row_count) * usize::from(table.col_count)
@@ -2903,6 +2906,47 @@ mod tests {
             assert_eq!(document.insert_simple_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(document.insert_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod hangul_default_tables {
+    use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TableAddress, TextPosition};
+    use rhwp::model::control::Control;
+    use rhwp::model::table::TablePageBreak;
+
+    fn table_address(document: &crate::Document) -> TableAddress {
+        let section = &document.inner.core.document().sections[0];
+        section.paragraphs.iter().enumerate().find_map(|(paragraph, owner)| {
+            owner.controls.iter().position(|control| matches!(control, Control::Table(_)))
+                .map(|control| TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control })
+        }).expect("a table")
+    }
+
+    #[test]
+    fn rows_go_into_a_table_made_with_hanguls_defaults_and_keep_them() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::InsertTable { at: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 }, rows: 3, columns: 3 }).unwrap();
+        let address = table_address(&document);
+        // Hangul's 표 만들기 splits a table at a page edge and repeats its title row by default.
+        {
+            let section = &mut document.inner.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control] else { unreachable!() };
+            table.page_break = TablePageBreak::RowBreak;
+            table.repeat_header = true;
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&document.encode(format).unwrap()).unwrap();
+            let address = table_address(&copy);
+            copy.insert_table_row(address, 1).unwrap();
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            let address = table_address(&reopened);
+            let table = super::body_table(&reopened.inner.core, address).unwrap();
+            assert_eq!(table.row_count, 4, "{format:?}");
+            assert!(table.repeat_header, "{format:?}");
+            assert_ne!(table.page_break, TablePageBreak::None, "{format:?}");
         }
     }
 }

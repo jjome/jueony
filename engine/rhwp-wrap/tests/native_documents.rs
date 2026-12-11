@@ -101,7 +101,8 @@ fn invalid_ranges_and_unsupported_edits_leave_text_unchanged() {
     assert_eq!(
         document.apply(DocumentEdit::ReplaceText {
             range: first_range(0..3),
-            replacement: "두\n줄",
+            // A line break is body text now (Shift+Enter); other control characters stay refused.
+            replacement: "두\r줄",
         }),
         Err(EditDocumentError::UnsupportedContent)
     );

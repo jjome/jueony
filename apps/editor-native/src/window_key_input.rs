@@ -90,6 +90,51 @@ impl WindowState {
             self.run_edit_key(hwnd, |preview| preview.move_body_line_edge(end));
             return true;
         }
+        // In a table cell Hangul's Ctrl+Enter adds a row below, Ctrl+Backspace deletes the row, and
+        // Ctrl+Shift+H·V·J·B·K·N type the row or column sum, average or product at the caret.
+        let alt_down = pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
+        if control && !alt_down && self.cell_has_focus() && !self.cell_view_active() && unsafe { GetFocus() } == hwnd {
+            use crate::preview::CellAggregate::{Average, Product, Sum};
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_H, VK_J, VK_K, VK_N, VK_RETURN, VK_V};
+            let first = state.0 & PREVIOUS_KEY_STATE == 0;
+            if !shift && key == VK_RETURN.0 {
+                if first {
+                    let rows = self.preview.try_borrow().ok().and_then(|preview| preview.page().map(|page| page.table_cells.len()));
+                    self.menu_command(hwnd, WPARAM(MenuCommand::InsertRowBelow as usize), LPARAM(0));
+                    // Hangul's caret goes on into the new row.
+                    let grew = self.preview.try_borrow().ok().and_then(|preview| preview.page().map(|page| page.table_cells.len())) > rows;
+                    if grew {
+                        self.run_edit_key(hwnd, |preview| { preview.move_vertical_through_table(true); });
+                    }
+                }
+                return true;
+            }
+            if !shift && key == VK_BACK.0 {
+                if first {
+                    self.menu_command(hwnd, WPARAM(MenuCommand::DeleteTableRow as usize), LPARAM(0));
+                }
+                return true;
+            }
+            let aggregate = match key {
+                key if key == VK_H.0 => Some((Sum, true)),
+                key if key == VK_V.0 => Some((Sum, false)),
+                key if key == VK_J.0 => Some((Average, true)),
+                key if key == VK_B.0 => Some((Average, false)),
+                key if key == VK_K.0 => Some((Product, true)),
+                key if key == VK_N.0 => Some((Product, false)),
+                _ => None,
+            };
+            if let Some((aggregate, across)) = aggregate.filter(|_| shift) {
+                if first && !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, |preview| {
+                        if preview.insert_cell_aggregate(aggregate, across).is_err() {
+                            preview.show_notice("계산할 숫자 셀이 이 줄이나 칸에 없습니다.");
+                        }
+                    });
+                }
+                return true;
+            }
+        }
         if page_break_shortcut(key) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.insert_page_break(hwnd);
@@ -166,7 +211,8 @@ impl WindowState {
             self.run_edit_key(hwnd, Preview::cancel_block_selection);
             return true;
         }
-        if key == VK_F5.0 && !control && !shift {
+        // Shift+F5 also takes the current cell as a block (Hangul: 셀 블록 확장으로 시작).
+        if key == VK_F5.0 && !control && (!shift || (self.cell_has_focus() && !self.cell_view_active())) {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
             }
@@ -334,7 +380,12 @@ impl WindowState {
             }
             return true;
         } else if key == VK_DELETE.0 {
-            self.run_edit_key(hwnd, Preview::delete);
+            // Delete on a cell block empties its cells, as Hangul's 셀 내용 지우기 does.
+            self.run_edit_key(hwnd, |preview| {
+                if !(preview.cell_view_active() && preview.clear_cell_block().is_ok()) {
+                    preview.delete();
+                }
+            });
             return true;
         }
         // ↑/↓ move the caret a line and PageUp/PageDown a screen of lines, as in Hangul; the view
@@ -345,7 +396,15 @@ impl WindowState {
             let down = key == VK_DOWN.0 || key == VK_NEXT.0;
             let lines = if key == VK_PRIOR.0 || key == VK_NEXT.0 { self.screen_lines(hwnd) } else { 1 };
             let mut moved = None;
-            self.run_edit_key(hwnd, |preview| moved = preview.move_body_visual_lines(down, shift, lines));
+            self.run_edit_key(hwnd, |preview| {
+                // Into, through and out of a table first, as Hangul's ↑ and ↓ go.
+                if lines == 1 && !shift {
+                    moved = preview.move_vertical_through_table(down);
+                }
+                if moved.is_none() {
+                    moved = preview.move_body_visual_lines(down, shift, lines);
+                }
+            });
             if let Some(rect) = moved {
                 self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
                 return true;

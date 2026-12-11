@@ -136,7 +136,10 @@ fn cell(table: TableAddress, (row, column): (u16, u16)) -> CellParagraph {
 fn extract(source: &Document, address: TableAddress) -> Result<Grid, EditDocumentError> {
     let core = &source.inner.core;
     let table = body_table(core, address).ok_or(EditDocumentError::InvalidRange)?;
+    // A copied fragment becomes a plain table, so one that splits at a page edge or repeats a
+    // title row stays out rather than losing that.
     if !simple_table_anchor(core, address) || !supports_simple_table(table)
+        || table.page_break != ::rhwp::model::table::TablePageBreak::None || table.repeat_header
         || source.flat_source_table_size(address, 4) != Some((2, 2))
     {
         return Err(EditDocumentError::UnsupportedContent);

@@ -13,6 +13,7 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/go_to.rs"]
 mod go_to;
+pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
@@ -4657,6 +4658,40 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.publish_cell_view(CellViewFocus { version, path, location, text_anchor: None, page, caret, block, input_field: None })
     }
 
+    /// 셀 내용 지우기 (Ctrl+E or Delete on a cell block): every cell of the block in a top-level
+    /// table keeps its paragraphs but loses their text, as Hangul leaves them empty. Returns
+    /// whether a cell changed.
+    pub(crate) fn clear_cell_block(&mut self) -> Result<bool, DocumentError> {
+        let (path, location) = self.cell_view_location().ok_or(DocumentError::Unsupported)?;
+        let CellViewLocation::Block { anchor, focus } = location else { return Err(DocumentError::Unsupported) };
+        if !path.owners().is_empty() {
+            return Err(DocumentError::Unsupported);
+        }
+        let table = path.root();
+        let mut version = self.version;
+        for row in anchor.row.min(focus.row)..=anchor.row.max(focus.row) {
+            for column in anchor.column.min(focus.column)..=anchor.column.max(focus.column) {
+                for paragraph in 0.. {
+                    let address = CellParagraph { table, row, column, paragraph };
+                    let Ok(text) = self.editor.cell_paragraph(version, address) else { break };
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let length = text.len();
+                    version = self.editor.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph: address, bytes: 0..length }, replacement: "",
+                    })?.version;
+                }
+            }
+        }
+        if version == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(version);
+        self.set_cell_view(path, location);
+        Ok(true)
+    }
+
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
         self.block_selection = None;
         let Some((path, location)) = self.cell_view_location() else { return false };
@@ -8190,6 +8225,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// 지우기 (Ctrl+E): removes what is selected. As in Hangul, a bare caret with nothing selected
     /// is left alone instead of losing the next character.
     pub(crate) fn erase_selection(&mut self) {
+        // On a cell block it empties the cells (셀 내용 지우기).
+        if self.cell_view_active() && self.clear_cell_block().is_ok() {
+            return;
+        }
         let bare_caret = self.selection.anchor().is_none_or(|anchor| anchor == self.caret)
             && self.cell_focus.is_none() && !self.cell_view_active() && !self.block_selection_active()
             && !self.has_picture_focus() && !self.has_rectangle_focus() && self.equation_focus.is_none()

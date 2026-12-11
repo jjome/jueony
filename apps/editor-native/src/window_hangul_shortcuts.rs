@@ -179,6 +179,10 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == VK_H.0 => ChordAction::HeaderFooter,
         // 구역 설정, 문단 띠, 글상자
         (LEAD_N, key) if key == VK_G.0 => ChordAction::Menu(MenuCommand::AllSectionsPageSetup),
+        // 표 나누기, 표 붙이기, 계산식
+        (LEAD_N, key) if key == VK_A.0 => ChordAction::Menu(MenuCommand::SplitTableAtRow),
+        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::JoinTableWithNext),
+        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::FillTableFormulas),
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::ParagraphNumbering),
@@ -418,6 +422,15 @@ impl WindowState {
         });
     }
 
+    /// The chord's action here: in a table cell Ctrl+N,T (표 안에 표 만들기) is taken too, since no
+    /// other handler waits for it there.
+    fn chord_for(&self, lead: u16, key: u16) -> Option<ChordAction> {
+        chord_action(lead, key).or_else(|| {
+            let in_cell = self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active());
+            (in_cell && lead == LEAD_N && key == VK_T.0).then_some(ChordAction::Missing("표 안에 표 만들기"))
+        })
+    }
+
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {
         self.canvas_context_ready(hwnd) && !self.file_prompt.get() && self.paint_error.get().is_none()
     }
@@ -437,7 +450,7 @@ impl WindowState {
                 let Some(chord) = pending.filter(|chord| chord.chosen == Some(key)) else { return false };
                 HANGUL_CHORD.set(None);
                 if self.hangul_chord_current(hwnd, chord) && self.drain_tsf(hwnd, false) {
-                    match chord_action(chord.lead, key) {
+                    match self.chord_for(chord.lead, key) {
                         Some(ChordAction::Menu(command)) => {
                             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
                         }
@@ -489,7 +502,7 @@ impl WindowState {
                     return chord.lead == LEAD_G;
                 }
                 if !control && !modified && !repeated && !chord.expired(key_time)
-                    && chord_action(chord.lead, key).is_some() && self.hangul_chord_current(hwnd, chord)
+                    && self.chord_for(chord.lead, key).is_some() && self.hangul_chord_current(hwnd, chord)
                 {
                     HANGUL_CHORD.set(Some(HangulChord { chosen: Some(key), ..chord }));
                     // 같은 첫 키를 기다리던 기존 연속키가 만료되면서 새 문서를 열지 않게 한다.
@@ -510,7 +523,8 @@ impl WindowState {
             tab_epoch: self.manual_model_tab_epoch.get(), version, chosen: None,
         }));
         // Ctrl+N과 Ctrl+K는 기존 처리기가 이어서 받는다. Ctrl+G는 다른 뜻이 없어 여기서 끝낸다.
-        key == LEAD_G
+        // 표 셀 안에서는 Ctrl+N을 기다리는 처리기가 없어 새 문서가 열리므로, 한글처럼 연속키로만 받는다.
+        key == LEAD_G || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active()))
     }
 
     fn route_hangul_alias(&self, hwnd: HWND, message: &MSG) -> bool {

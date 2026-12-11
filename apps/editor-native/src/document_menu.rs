@@ -596,6 +596,8 @@ pub(crate) enum MenuCommand {
     DocumentLink = 2491,
     /// 찾아가기 (Alt+G): the start of a page or section, or a bookmark.
     GoTo = 2492,
+    /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
+    TableProperties = 2493,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -797,6 +799,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ViewTextBoxParagraphs, w!("글상자 문단 보기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::TableProperties, w!("표/셀 속성(&Q)...")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::ToggleCellBlock, w!("셀 블록\tF5")),

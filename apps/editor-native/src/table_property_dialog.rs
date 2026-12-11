@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, DrawTextW, FillRect, FrameRect, HGDIOBJ, InvalidateRect, SetBkMode, SetTextColor,
-    DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
+    DT_CALCRECT, DT_CENTER, DT_WORDBREAK, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
@@ -45,6 +45,7 @@ const FILL_NONE: u16 = 4610;
 const FILL_COLOUR: u16 = 4611;
 const FILL_GRADIENT: u16 = 4612;
 const FACE: u16 = 4613;
+const PATTERN: u16 = 4616;
 // 표
 const BREAK_ROW: u16 = 4810;
 const BREAK_CELL: u16 = 4811;
@@ -87,8 +88,8 @@ static CONTROLS: [Control; 120] = {
         off(4012, Kind::Button, [90, 242, 40, 40], "자리"),
         off(4013, Kind::Button, [136, 242, 40, 40], "글 앞"),
         off(4014, Kind::Button, [182, 242, 40, 40], "글 뒤"),
-        c(4015, Kind::Label, [242, 242, 47, 24], "본문 위치"),
-        off(4016, Kind::Combo, [295, 242, 91, 24], ""),
+        c(4015, Kind::Label, [236, 242, 58, 24], "본문 위치"),
+        off(4016, Kind::Combo, [297, 242, 91, 24], ""),
         c(4017, Kind::Label, [44, 292, 22, 24], "가로"),
         off(4018, Kind::Combo, [72, 292, 91, 24], ""),
         c(4019, Kind::Label, [169, 292, 11, 24], "의"),
@@ -105,32 +106,32 @@ static CONTROLS: [Control; 120] = {
         off(4030, Kind::Check, [44, 380, 120, 18], "서로 겹침 허용"),
         off(4031, Kind::Check, [44, 404, 250, 18], "개체와 조판 부호를 항상 같은 쪽에 놓기"),
         c(4032, Kind::Section, [29, 428, 254, 16], "개체 회전"),
-        c(4033, Kind::Label, [44, 453, 33, 24], "회전각"),
-        off_field(4034, [87, 456, 60, 18], "°"),
+        c(4033, Kind::Label, [44, 453, 42, 24], "회전각"),
+        off_field(4034, [91, 456, 56, 18], "°"),
         c(4035, Kind::Section, [297, 428, 253, 16], "기울이기"),
         c(4036, Kind::Label, [312, 453, 22, 24], "가로"),
         off_field(4037, [344, 456, 60, 18], "°"),
         c(4038, Kind::Label, [312, 483, 22, 24], "세로"),
         off_field(4039, [344, 486, 60, 18], "°"),
         c(4040, Kind::Section, [29, 513, 521, 16], "기타"),
-        c(4041, Kind::Label, [44, 538, 47, 24], "번호 종류"),
-        off(4042, Kind::Combo, [97, 538, 91, 24], ""),
+        c(4041, Kind::Label, [44, 538, 56, 24], "번호 종류"),
+        off(4042, Kind::Combo, [102, 538, 91, 24], ""),
         off(4043, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
         off(4044, Kind::Button, [300, 538, 82, 24], "개체 설명문"),
         // 여백/캡션
         c(4200, Kind::Section, [29, 54, 521, 16], "바깥 여백"),
-        c(4201, Kind::Label, [44, 79, 33, 24], "왼쪽"),
-        field(OUTER_LEFT, [87, 82, 60, 18], "mm"),
-        c(OUTER_LEFT + SPIN, Kind::Spin, [156, 78, 15, 25], ""),
-        c(4202, Kind::Label, [44, 109, 33, 24], "오른쪽"),
-        field(OUTER_RIGHT, [87, 112, 60, 18], "mm"),
-        c(OUTER_RIGHT + SPIN, Kind::Spin, [156, 108, 15, 25], ""),
-        c(4203, Kind::Label, [194, 79, 33, 24], "위쪽"),
-        field(OUTER_TOP, [237, 82, 60, 18], "mm"),
-        c(OUTER_TOP + SPIN, Kind::Spin, [306, 78, 15, 25], ""),
-        c(4204, Kind::Label, [194, 109, 33, 24], "아래쪽"),
-        field(OUTER_BOTTOM, [237, 112, 60, 18], "mm"),
-        c(OUTER_BOTTOM + SPIN, Kind::Spin, [306, 108, 15, 25], ""),
+        c(4201, Kind::Label, [44, 79, 40, 24], "왼쪽"),
+        field(OUTER_LEFT, [88, 82, 50, 18], "mm"),
+        c(OUTER_LEFT + SPIN, Kind::Spin, [165, 78, 15, 25], ""),
+        c(4202, Kind::Label, [44, 109, 40, 24], "오른쪽"),
+        field(OUTER_RIGHT, [88, 112, 50, 18], "mm"),
+        c(OUTER_RIGHT + SPIN, Kind::Spin, [165, 108, 15, 25], ""),
+        c(4203, Kind::Label, [194, 79, 40, 24], "위쪽"),
+        field(OUTER_TOP, [238, 82, 50, 18], "mm"),
+        c(OUTER_TOP + SPIN, Kind::Spin, [315, 78, 15, 25], ""),
+        c(4204, Kind::Label, [194, 109, 40, 24], "아래쪽"),
+        field(OUTER_BOTTOM, [238, 112, 50, 18], "mm"),
+        c(OUTER_BOTTOM + SPIN, Kind::Spin, [315, 108, 15, 25], ""),
         c(4205, Kind::Section, [29, 139, 521, 16], "캡션"),
         off(CAPTION_FIRST, Kind::OwnerButton, [44, 164, 44, 44], "↖"),
         off(CAPTION_FIRST + 1, Kind::OwnerButton, [94, 164, 44, 44], "↑"),
@@ -166,31 +167,32 @@ static CONTROLS: [Control; 120] = {
         c(4614, Kind::Label, [64, 124, 30, 24], "면 색"),
         c(FACE, Kind::OwnerButton, [107, 124, 91, 24], "면 색"),
         c(4615, Kind::Label, [64, 154, 40, 24], "무늬 색"),
-        off(4616, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
-        c(4617, Kind::Label, [220, 154, 47, 24], "무늬 모양"),
+        off(PATTERN, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
+        c(4617, Kind::Label, [216, 154, 56, 24], "무늬 모양"),
         off(4618, Kind::Combo, [274, 154, 91, 24], ""),
         off(4619, Kind::Check, [44, 476, 60, 18], "그림"),
         // 표
         c(4800, Kind::Section, [29, 54, 521, 16], "여러 쪽 지원"),
         c(4801, Kind::Label, [44, 79, 70, 24], "쪽 경계에서"),
         c(BREAK_ROW, Kind::OwnerButton, [44, 109, 80, 64], "나눔"),
-        c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로 나눔"),
+        c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로
+나눔"),
         c(BREAK_NONE, Kind::OwnerButton, [216, 109, 80, 64], "나누지 않음"),
         c(REPEAT, Kind::Check, [44, 179, 140, 18], "제목 줄 자동 반복"),
         off(4814, Kind::Check, [44, 203, 220, 18], "자동으로 나뉜 표의 경계선 설정"),
         c(4815, Kind::Section, [29, 317, 521, 16], "모든 셀의 안 여백"),
-        c(4816, Kind::Label, [44, 342, 33, 24], "왼쪽"),
-        field(PAD_LEFT, [87, 345, 60, 18], "mm"),
-        c(PAD_LEFT + SPIN, Kind::Spin, [156, 341, 15, 25], ""),
-        c(4817, Kind::Label, [44, 372, 33, 24], "오른쪽"),
-        field(PAD_RIGHT, [87, 375, 60, 18], "mm"),
-        c(PAD_RIGHT + SPIN, Kind::Spin, [156, 371, 15, 25], ""),
-        c(4818, Kind::Label, [194, 342, 33, 24], "위쪽"),
-        field(PAD_TOP, [237, 345, 60, 18], "mm"),
-        c(PAD_TOP + SPIN, Kind::Spin, [306, 341, 15, 25], ""),
-        c(4819, Kind::Label, [194, 372, 33, 24], "아래쪽"),
-        field(PAD_BOTTOM, [237, 375, 60, 18], "mm"),
-        c(PAD_BOTTOM + SPIN, Kind::Spin, [306, 371, 15, 25], ""),
+        c(4816, Kind::Label, [44, 342, 40, 24], "왼쪽"),
+        field(PAD_LEFT, [88, 345, 50, 18], "mm"),
+        c(PAD_LEFT + SPIN, Kind::Spin, [165, 341, 15, 25], ""),
+        c(4817, Kind::Label, [44, 372, 40, 24], "오른쪽"),
+        field(PAD_RIGHT, [88, 375, 50, 18], "mm"),
+        c(PAD_RIGHT + SPIN, Kind::Spin, [165, 371, 15, 25], ""),
+        c(4818, Kind::Label, [194, 342, 40, 24], "위쪽"),
+        field(PAD_TOP, [238, 345, 50, 18], "mm"),
+        c(PAD_TOP + SPIN, Kind::Spin, [315, 341, 15, 25], ""),
+        c(4819, Kind::Label, [194, 372, 40, 24], "아래쪽"),
+        field(PAD_BOTTOM, [238, 375, 50, 18], "mm"),
+        c(PAD_BOTTOM + SPIN, Kind::Spin, [315, 371, 15, 25], ""),
         settings_label, settings_combo, settings_button,
     ]
 };
@@ -302,9 +304,11 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
         FillRect(item.hDC, &item.rcItem, white);
         let _ = DeleteObject(HGDIOBJ(white.0));
-        if id == FACE {
+        if id == FACE || id == PATTERN {
             let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
-            let fill = CreateSolidBrush(colour_ref(choices.fill.get()));
+            // 무늬 색 stays a pale, greyed swatch until patterns can be set.
+            let colour = if id == PATTERN { [240, 240, 240] } else { choices.fill.get() };
+            let fill = CreateSolidBrush(colour_ref(colour));
             FillRect(item.hDC, &inner, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
         } else if selected(id, choices) {
@@ -316,13 +320,17 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let edge = CreateSolidBrush(if selected(id, choices) { COLORREF(0x00D7_7800) } else { COLORREF(0x00AD_ADAD) });
         FrameRect(item.hDC, &item.rcItem, edge);
         let _ = DeleteObject(HGDIOBJ(edge.0));
-        if id != FACE {
+        if id != FACE && id != PATTERN {
             let label = CONTROLS.iter().find(|control| control.id == id).map_or("", |control| control.text);
             let mut wide: Vec<u16> = label.encode_utf16().collect();
-            let mut rect = item.rcItem;
+            let mut rect = RECT { left: item.rcItem.left + 6, right: item.rcItem.right - 6, ..item.rcItem };
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, if disabled { COLORREF(0x00A0_A0A0) } else { COLORREF(0x0020_2020) });
-            DrawTextW(item.hDC, &mut wide, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            // Long labels such as 셀 단위로 나눔 wrap onto two centred lines.
+            let mut measure = rect;
+            DrawTextW(item.hDC, &mut wide, &mut measure, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
+            rect.top += ((rect.bottom - rect.top) - (measure.bottom - measure.top)).max(0) / 2;
+            DrawTextW(item.hDC, &mut wide, &mut rect, DT_CENTER | DT_WORDBREAK);
         }
     }
 }
@@ -415,7 +423,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         let id = item.CtlID as u16;
-        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE) {
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN) {
             CURRENT.with_borrow(|current| {
                 if let Some((_, choices)) = current {
                     draw(item, choices);

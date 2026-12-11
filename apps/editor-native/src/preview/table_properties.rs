@@ -78,9 +78,24 @@ impl Preview {
             Ok::<(), DocumentError>(())
         })();
         if version != self.version {
+            // As in Hangul, the table stays chosen, or the caret stays in its cell.
+            let chosen = self.boxed_table().is_some();
+            let cell = self.cell_focus.map(|focus| focus.caret);
             self.cancel_pending_input();
             self.box_selection = None;
             self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+            if let Some(caret) = cell.filter(|caret| self.editor.cell_caret_rect(self.version, *caret).is_ok()) {
+                self.set_cell_selection(caret, caret.byte);
+            } else if chosen {
+                let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+                if let Some(page) = self.page() {
+                    let index = page.index;
+                    let bounds = super::object_box::page_box_objects(page).into_iter().find(|(object, _)| *object == owner);
+                    if let Some(found) = bounds {
+                        self.box_selection = Some((self.version, index, vec![found]));
+                    }
+                }
+            }
         }
         result.map(|()| version != target.version)
     }

@@ -211,7 +211,17 @@ impl Preview {
             return None;
         }
         let page = self.page()?.index;
-        let (target, start_byte, affinity) = self.editor.viewport_body_line(self.version, page, viewport, end)?;
+        let (edge, start_byte, affinity) = self.editor.viewport_body_line(self.version, page, viewport, end)?;
+        // Hangul's 화면 첫 줄·끝 줄로 keep the caret's column on that line.
+        let column = self.editor.caret_rect(self.version, self.caret).ok().map(|rect| rect.x);
+        let line = self.editor.caret_rect(self.version, edge).ok();
+        let same_column = column.zip(line).and_then(|(x, line)| {
+            let at = self.editor.hit_test_body(self.version, line.page_index, x, line.y + line.height / 2.0).ok()??;
+            let found = self.editor.caret_rect(self.version, at).ok()?;
+            ((found.y - line.y).abs() < line.height / 2.0).then_some(at)
+        });
+        let target = same_column.unwrap_or(edge);
+        let affinity = if target == edge { affinity } else { None };
         self.set_body_selection(target, target, false)?;
         self.wrapped_line_end = affinity.map(|rect| WrappedLineEnd {
             version: self.version, caret: target, anchor: None, start_byte, rect,

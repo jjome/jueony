@@ -228,7 +228,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+Shift+Home / Ctrl+Shift+End", "문서나 셀 문단의 처음·끝까지 선택 / 개체 글 앞·글 뒤로", None, Same,
         [R, R, X, R, X, R, D],
         "표 셀에서는 그 셀 문단 밖으로 나가지 않는다. 떠 있는 PNG를 고르면 글 앞·글 뒤 배치로 바꾼다."),
-    row("Ctrl+Home / Ctrl+End", "화면의 첫 줄·끝 줄", None, Differs, [R, X, X, X, X, X, D], "한글은 문서의 처음·끝으로 간다."),
+    row("Ctrl+Home / Ctrl+End", "화면의 첫 줄·끝 줄", None, Same, [R, X, X, X, X, X, D], "한글처럼 캐럿의 가로 위치를 지킨다."),
     row("Alt+Home / Alt+End", "문단 처음·끝", None, Same, [R, P, P, P, P, P, X], ""),
     row("Ctrl+↑ / Ctrl+↓", "이전·다음 문단", None, Same, [R, P, P, P, X, P, D], ""),
     row("Ctrl+← / Ctrl+→ / Ctrl+Shift+← / Ctrl+Shift+→", "낱말 이동·선택", None, Same, [R, P, P, P, X, P, D], ""),

@@ -970,6 +970,14 @@ impl Jueony {
         self.host.copy_body_format(version, source, start, end)
     }
 
+    /// 모양 복사 limited to the 글자 모양 (`characters`), the 문단 모양 (`paragraphs`) or both.
+    pub fn copy_body_format_parts(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+        characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.copy_body_format_parts(version, source, start, end, characters, paragraphs)
+    }
+
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
         self.host.join_paragraphs(version, first)
     }

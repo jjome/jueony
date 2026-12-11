@@ -36,6 +36,47 @@ impl WindowState {
         }
     }
 
+    /// 찾아가기 (Alt+G): the start of a page or section, or a bookmark, as Hangul's dialog offers.
+    pub(super) fn go_to_place(&self, hwnd: HWND) {
+        use crate::go_to_dialog::{Places, Target};
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        let (places, owner) = {
+            let preview = self.preview.borrow();
+            if preview.body_insertion().is_err() {
+                drop(preview);
+                return self.set_notice(hwnd, "찾아가기는 본문에서 쓸 수 있습니다.");
+            }
+            let places = Places {
+                pages: preview.page_count().unwrap_or(1).max(1),
+                current_page: preview.page().map_or(0, |page| page.index),
+                sections: preview.body_section_count().max(1),
+                bookmarks: preview.body_bookmark_places().into_iter().map(|(name, _)| name).collect(),
+            };
+            (places, preview.bookmark_navigation_owner())
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::go_to_dialog::choose(hwnd, places);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(chosen) = chosen else { return };
+        let result = {
+            let mut preview = self.preview.borrow_mut();
+            match chosen {
+                Target::Bookmark(name) => preview.navigate_to_named_bookmark(owner, &name),
+                Target::Page(index) => preview.page_start_position(index).and_then(|at| preview.go_to_body_position(at)).map(|()| true),
+                Target::Section(index) => {
+                    preview.section_start_position(index).and_then(|at| preview.go_to_body_position(at)).map(|()| true)
+                }
+            }
+        };
+        match result {
+            Err(_) => self.set_notice(hwnd, "그 위치로 갈 수 없습니다."),
+            result => self.finish_bookmark_navigation(hwnd, result),
+        }
+    }
+
     /// Hangul's 책갈피 dialog: a new bookmark at the caret, or 이동 to one in the list.
     pub(super) fn open_body_bookmarks(&self, hwnd: HWND) {
         use crate::bookmark_dialog::Action;

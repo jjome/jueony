@@ -72,6 +72,8 @@ mod document_find_dialog;
 mod kogl_dialog;
 mod ruby_dialog;
 mod custom_skin;
+mod format_copy_dialog;
+mod go_to_dialog;
 mod look_dialogs;
 mod preference_dialog;
 mod outline_number_dialog;

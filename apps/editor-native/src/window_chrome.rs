@@ -1062,7 +1062,7 @@ impl WindowState {
             Item("오려 두기(&T)", M::Cut), Item("복사하기(&C)", M::Copy), Item("붙이기(&P)", M::Paste),
             Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
-            Sub("찾기(&F)", &[M::Find, M::FindNext, M::PreviousCaretPosition, M::NextCaretPosition]),
+            Sub("찾기(&F)", &[M::Find, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition]),
             Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), List("정렬(&B)...", LIST_SORT), Separator,
             List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), List("OLE 개체 속성(&E)...", LIST_OLE), Separator,
             Attach("기타 편집 명령", 1),

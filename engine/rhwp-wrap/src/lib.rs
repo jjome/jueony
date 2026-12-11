@@ -2896,6 +2896,13 @@ impl Document {
         self.inner.copy_body_format(source, start, end)
     }
 
+    /// 모양 복사 limited to the 글자 모양 (`characters`), the 문단 모양 (`paragraphs`) or both.
+    pub fn copy_body_format_parts(
+        &mut self, source: TextPosition, start: TextPosition, end: TextPosition, characters: bool, paragraphs: bool,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.copy_body_format_parts(source, start, end, characters, paragraphs)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }

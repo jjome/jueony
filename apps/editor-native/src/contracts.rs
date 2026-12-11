@@ -758,6 +758,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 모양 복사 limited to the 글자 모양, the 문단 모양 or both.
+    fn copy_body_format_parts(
+        &self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: TextPosition, _: bool, _: bool,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,

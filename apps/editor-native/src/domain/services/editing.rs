@@ -943,6 +943,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn copy_body_format_parts(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, start: TextPosition, end: TextPosition, characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format_parts(doc, source, start, end, characters, paragraphs)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,

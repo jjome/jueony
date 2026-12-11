@@ -6,9 +6,25 @@ impl WindowState {
         if self.tsf_is_composing() {
             return;
         }
+        // Hangul asks which shape to copy. Tests that drive the window keep copying both.
+        let parts = if cfg!(test) {
+            crate::format_copy_dialog::Parts::Both
+        } else {
+            self.file_prompt.set(true);
+            let parts = crate::format_copy_dialog::choose(hwnd);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(parts) = parts else { return };
+            parts
+        };
+        let (characters, paragraphs) = parts.flags();
         self.run_edit_key(hwnd, |preview| {
-            let notice = match preview.capture_format_copy() {
-                Ok(()) => "본문 모양을 복사했습니다.",
+            let notice = match preview.capture_format_copy_parts(characters, paragraphs) {
+                Ok(()) => match (characters, paragraphs) {
+                    (true, false) => "글자 모양을 복사했습니다.",
+                    (false, true) => "문단 모양을 복사했습니다.",
+                    _ => "본문 모양을 복사했습니다.",
+                },
                 Err(_) => "복사할 본문 위치를 확인할 수 없습니다.",
             };
             preview.show_notice(notice);

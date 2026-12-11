@@ -76,6 +76,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, true) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphDistribute),
         (false, true, false) if system && key == VK_X.0 => HangulAlias::Menu(MenuCommand::Close),
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
+        (false, true, false) if system && key == VK_G.0 => HangulAlias::Menu(MenuCommand::GoTo),
         (false, true, false) if system && key == VK_I.0 => HangulAlias::Menu(MenuCommand::ExpandPhrase),
         (false, true, false) if system && key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphShapeDialog),
         (false, true, false) if system && key == VK_C.0 => HangulAlias::FormatCopy,

@@ -594,6 +594,8 @@ pub(crate) enum MenuCommand {
     Preferences = 2490,
     /// 문서 연결: the document this one goes on into when printed.
     DocumentLink = 2491,
+    /// 찾아가기 (Alt+G): the start of a page or section, or a bookmark.
+    GoTo = 2492,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -752,6 +754,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Find, w!("본문 찾기\tCtrl+Q,F / Ctrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+F2 / Ctrl+Q,A / Ctrl+H")),
         (MenuCommand::FindNext, w!("다음 찾기\tCtrl+L")),
+        (MenuCommand::GoTo, w!("찾아가기...\tAlt+G")),
         (MenuCommand::PreviousCaretPosition, w!("이전 커서 위치\tCtrl+=")),
         (MenuCommand::NextCaretPosition, w!("다음 커서 위치\tCtrl+Shift+=")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),

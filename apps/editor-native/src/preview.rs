@@ -11,6 +11,8 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
+#[path = "preview/go_to.rs"]
+mod go_to;
 pub(crate) use search_list::{SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;

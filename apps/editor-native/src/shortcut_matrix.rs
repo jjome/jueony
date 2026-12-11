@@ -195,6 +195,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+Alt+N", "문서마당", Some(M::BusinessTemplates), Differs, [R, X, X, X, X, X, X],
         "Jueony의 문서마당은 업무의 기관 양식 템플릿이다."),
     row("Ctrl+F3", "상용구 내용", Some(M::InputHelperPhrases), Same, [R, X, X, X, X, X, X], ""),
+    row("Alt+G", "찾아가기", Some(M::GoTo), Same, [R, X, X, X, X, X, X], "쪽·구역·책갈피로 간다. 줄·스타일·조판 부호는 아직 없다."),
     row("Ctrl+F10", "문자표", Some(M::InsertSymbol), Same, [R, R, X, X, X, X, X], ""),
     row("Alt+Space / Ctrl+Alt+Space / Ctrl+Shift+-", "고정폭 빈칸·묶음 빈칸·줄 끝 하이픈", None, Same, [R, R, X, X, X, X, X], ""),
     row("Ctrl+Enter / Ctrl+J", "쪽 나누기", Some(M::InsertPageBreak), Same, [R, X, X, X, X, X, X], ""),

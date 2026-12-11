@@ -2754,6 +2754,13 @@ impl DocumentEngine for RhwpWrap {
         doc.copy_body_format(engine_position(source), engine_position(start), engine_position(end)).map_err(edit_error)
     }
 
+    fn copy_body_format_parts(
+        &self, doc: &mut Document, source: TextPosition, start: TextPosition, end: TextPosition, characters: bool, paragraphs: bool,
+    ) -> Result<bool, DocumentError> {
+        doc.copy_body_format_parts(engine_position(source), engine_position(start), engine_position(end), characters, paragraphs)
+            .map_err(edit_error)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Document,

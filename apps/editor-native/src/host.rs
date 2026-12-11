@@ -1050,6 +1050,14 @@ impl Host {
         self.editing.copy_body_format(doc, version, source, start, end)
     }
 
+    pub(crate) fn copy_body_format_parts(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+        characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.copy_body_format_parts(doc, version, source, start, end, characters, paragraphs)
+    }
+
     pub(crate) fn join_paragraphs(
         &mut self,
         version: DocumentVersion,

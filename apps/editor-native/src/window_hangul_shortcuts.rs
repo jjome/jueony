@@ -47,6 +47,10 @@ pub(super) enum HangulAlias {
     BlockLine(bool),
     /// 선택한 그림의 너비·높이를 한 단계 바꾼다(Shift+화살표).
     ObjectResize(i8, i8),
+    /// 줄 뒤 지우기(Alt+Y).
+    DeleteToLineEnd,
+    /// 줄 간격 넓게·좁게(Alt+Shift+Z / Alt+Shift+A·Ctrl+Shift+Q): 퍼센트 한 단계.
+    LineSpacing(i8),
     /// 고른 떠 있는 그림의 이동(화살표)·순서(Shift+PageUp/PageDown·Shift+Home/End)·
     /// 글 앞뒤(Ctrl+Shift+Home/End). 그림을 고르지 않았으면 기존 키 동작에 맡긴다.
     FloatingObject(FloatingPictureEdit),
@@ -66,6 +70,13 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, false) if key == VK_J.0 => HangulAlias::Menu(MenuCommand::InsertPageBreak),
         (true, false, false) if key == VK_F10.0 => HangulAlias::Menu(MenuCommand::InsertSymbol),
         (true, true, false) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::NewTab),
+        // 문단 번호 적용/해제(Ctrl+Shift+Insert), 새 번호로 시작(Alt+Shift+Insert), 글머리표(Ctrl+Shift+Delete):
+        // 한글 서식 메뉴의 같은 행이 쓰는 명령
+        (true, false, true) if key == VK_INSERT.0 => HangulAlias::Menu(MenuCommand::CreateBasicNumbering),
+        (false, true, true) if system && key == VK_INSERT.0 => HangulAlias::Menu(MenuCommand::InsertNewNumber),
+        (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_DELETE.0 => {
+            HangulAlias::Menu(MenuCommand::ParagraphBullet)
+        }
         // 문서마당(Ctrl+Alt+N)과 상용구 내용 보기(Ctrl+F3): 한글 메뉴의 같은 행이 여는 창
         (true, true, false) if key == VK_N.0 => HangulAlias::Menu(MenuCommand::BusinessTemplates),
         (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0 => {
@@ -77,6 +88,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_X.0 => HangulAlias::Menu(MenuCommand::Close),
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
         (false, true, false) if system && key == VK_G.0 => HangulAlias::Menu(MenuCommand::GoTo),
+        (false, true, false) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0 => HangulAlias::DeleteToLineEnd,
         (false, true, false) if system && key == VK_I.0 => HangulAlias::Menu(MenuCommand::ExpandPhrase),
         (false, true, false) if system && key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphShapeDialog),
         (false, true, false) if system && key == VK_C.0 => HangulAlias::FormatCopy,
@@ -84,6 +96,9 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_DELETE.0 => HangulAlias::DeleteStrip,
         (false, true, true) if system && key == VK_RETURN.0 => HangulAlias::Menu(MenuCommand::InsertSectionBreak),
         (false, true, true) if system && key == VK_C.0 => HangulAlias::Menu(MenuCommand::NormalCharacterShape),
+        (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => HangulAlias::LineSpacing(10),
+        (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_A.0 => HangulAlias::LineSpacing(-10),
+        (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => HangulAlias::LineSpacing(-10),
         (true, false, true) if key == VK_RETURN.0 => HangulAlias::ColumnBreak,
         (true, true, false) if key == VK_RETURN.0 => HangulAlias::MultiColumnBreak,
         (true, false, false) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(true),
@@ -125,6 +140,30 @@ pub(super) enum ChordAction {
     ViewToggle(&'static str),
     /// 한글 메뉴의 목록 행(개요 번호 모양, 문단 띠처럼 메뉴 명령이 아닌 행)을 실행한다.
     List(usize),
+    /// 한글 단축키 일람에 있지만 Jueony에 아직 없는 기능. 둘째 키를 글자로 넘기지 않고 알린다.
+    Missing(&'static str),
+}
+
+/// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
+fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_0, VK_9, VK_B, VK_C, VK_D, VK_K, VK_M, VK_O, VK_P, VK_R, VK_Z};
+    let digit = (VK_0.0..=VK_9.0).contains(&key);
+    Some(match (lead, key) {
+        (LEAD_N, key) if key == VK_K.0 => "고치기",
+        (LEAD_N, key) if key == VK_D.0 => "호환 문서",
+        (LEAD_N, key) if key == VK_O.0 => "OLE 개체 삽입",
+        (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
+        (LEAD_K, key) if key == VK_C.0 => "날짜/시간 코드",
+        (LEAD_K, key) if key == VK_M.0 => "메일 머지 필드 넣기",
+        (LEAD_K, key) if key == VK_P.0 => "프레젠테이션 실행",
+        (LEAD_K, _) if digit => "책갈피 바로 넣기",
+        (LEAD_Q, _) if digit => "기억된 책갈피 위치로 이동",
+        (LEAD_Q, key) if key == VK_B.0 => "하이퍼링크 뒤로",
+        (LEAD_Q, key) if key == VK_R.0 => "하이퍼링크 앞으로",
+        (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
+        (LEAD_G, key) if key == VK_Z.0 => "전체 화면",
+        _ => return None,
+    })
 }
 
 /// 기존 연속키(Ctrl+N의 E·I·M·N·P·T, Ctrl+K의 D, Ctrl+Q의 F·A·L)는 원래 처리기에 남긴다.
@@ -154,6 +193,9 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::InsertCalendarStamp),
         // 문서 정보(Ctrl+Q,I와 Ctrl+Q,D): 한글 메뉴의 문서 정보 행과 같은 명령
         (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::CurrentDocumentHistory),
+        // 화면 확대 100%
+        (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => ChordAction::Menu(MenuCommand::ActualSize),
+        (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
         (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
@@ -396,6 +438,9 @@ impl WindowState {
                             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
                         }
                         Some(ChordAction::HeaderFooter) => self.choose_header_footer(hwnd),
+                        Some(ChordAction::Missing(label)) => {
+                            self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
+                        }
                         Some(ChordAction::List(id)) => {
                             self.run_chrome_choice(hwnd, hwnd, windows::Win32::Foundation::POINT::default(), id);
                         }
@@ -485,6 +530,23 @@ impl WindowState {
                 return false;
             }
             self.nudge_selected_picture(hwnd, dx, dy);
+            return true;
+        }
+        if alias == HangulAlias::DeleteToLineEnd {
+            if !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, Preview::delete_to_line_end);
+            }
+            return true;
+        }
+        if let HangulAlias::LineSpacing(delta) = alias {
+            // Held down, the key keeps stepping, as in Hangul.
+            self.run_body_format_shortcut(hwnd, |preview| {
+                match preview.step_body_line_spacing(i32::from(delta)) {
+                    Ok(true) => {}
+                    Ok(false) => preview.show_notice("줄 간격이 조절 한계(0%~500%)에 있습니다."),
+                    Err(_) => preview.show_notice("이 위치의 줄 간격은 바꿀 수 없습니다."),
+                }
+            });
             return true;
         }
         if let HangulAlias::FloatingObject(edit) = alias {
@@ -722,6 +784,29 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_I.0), menu(MenuCommand::IndexMark));
         assert_eq!(chord_action(LEAD_K, VK_F.0), menu(MenuCommand::InsertCalendarStamp));
         assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::CurrentDocumentHistory));
+        // Documented chords Jueony lacks are taken, so their second key is never typed as text.
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_1, VK_C, VK_K, VK_M, VK_Z};
+        assert_eq!(chord_action(LEAD_K, VK_C.0), Some(ChordAction::Missing("날짜/시간 코드")));
+        assert_eq!(chord_action(LEAD_K, VK_1.0), Some(ChordAction::Missing("책갈피 바로 넣기")));
+        assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::Missing("기억된 책갈피 위치로 이동")));
+        assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));
+        assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
+        assert_eq!(chord_action(LEAD_K, VK_M.0), Some(ChordAction::Missing("메일 머지 필드 넣기")));
+        assert_eq!(chord_action(LEAD_G, VK_Z.0), Some(ChordAction::Missing("전체 화면")));
+        assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0), menu(MenuCommand::ActualSize));
+        let system = WM_SYSKEYDOWN;
+        assert_eq!(hangul_alias(system, VK_Z.0, false, true, true), Some(HangulAlias::LineSpacing(10)));
+        assert_eq!(hangul_alias(system, VK_A.0, false, true, true), Some(HangulAlias::LineSpacing(-10)));
+        assert_eq!(hangul_alias(WM_KEYDOWN, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0, true, false, true),
+            Some(HangulAlias::LineSpacing(-10)));
+        assert_eq!(hangul_alias(system, windows::Win32::UI::Input::KeyboardAndMouse::VK_G.0, false, true, false),
+            Some(HangulAlias::Menu(MenuCommand::GoTo)));
+        assert_eq!(hangul_alias(system, windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0, false, true, false),
+            Some(HangulAlias::DeleteToLineEnd));
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, true), Some(HangulAlias::Menu(MenuCommand::CreateBasicNumbering)));
+        assert_eq!(hangul_alias(system, VK_INSERT.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::InsertNewNumber)));
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_DELETE.0, true, false, true), Some(HangulAlias::Menu(MenuCommand::ParagraphBullet)));
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, false), None, "Ctrl+Insert stays copy");
         assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::CurrentDocumentHistory));
         // Ctrl+Q,F·A·L stay with the find prefix.
         for find in [VK_F.0, VK_A.0, VK_L.0] {

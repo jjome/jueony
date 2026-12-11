@@ -258,7 +258,8 @@ impl Preview {
         {
             return None;
         }
-        let paragraph = self.adjacent_editable_body_paragraph(down)?;
+        // Inside a paragraph, Ctrl+↑ first goes to that paragraph's start, as in Hangul.
+        let paragraph = if !down && self.caret.byte > 0 { self.caret.paragraph } else { self.adjacent_editable_body_paragraph(down)? };
         let target = TextPosition { paragraph, byte: 0 };
         let destination = self.editor.caret_rect(self.version, target).ok()?;
         self.set_body_selection(target, target, true)?;

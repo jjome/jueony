@@ -7,6 +7,8 @@ use jueony_editor_native::ParagraphGeometry;
 
 /// One point in stored paragraph units (1/14400 inch).
 const POINT: i32 = 200;
+/// The furthest a margin moves either way: 999pt.
+const LIMIT: i32 = 999 * POINT;
 const AT_LIMIT: &str = "현재 문단의 위치가 조절 한계에 있습니다.";
 const REFUSED: &str = "현재 문단의 여백 또는 첫 줄 위치를 바꿀 수 없습니다.";
 
@@ -52,9 +54,18 @@ fn g021_paragraph_measure_steps_one_point_with_limit_refusal_undo_and_reopen_in_
     assert_eq!(press(&mut preview, -POINT, -POINT, 0), 1);
     let narrowed = ParagraphGeometry { indent: -POINT, ..zero };
     assert_eq!(geometry(&preview), narrowed);
-    // At zero, narrowing again stops without an edit.
+    // As in Hangul 2024, narrowing past zero moves the margin below it; that edit is undone here.
+    assert_eq!(press(&mut preview, -POINT, 0, 0), 1);
+    assert_eq!(geometry(&preview), ParagraphGeometry { margin_left: -POINT, ..narrowed });
+    preview.restore_history(false);
+    assert_eq!(geometry(&preview), narrowed);
+    // At the lower limit (-999pt) narrowing stops without an edit.
+    let lowest = ParagraphGeometry { margin_left: -LIMIT, ..narrowed };
+    store(&mut preview, lowest);
     assert_eq!(press(&mut preview, -POINT, 0, 0), 0);
     assert_eq!(preview.notice(), Some(AT_LIMIT));
+    assert_eq!(geometry(&preview), lowest);
+    preview.restore_history(false);
     assert_eq!(geometry(&preview), narrowed);
 
     let scratch = tempfile::tempdir().unwrap();
@@ -77,9 +88,9 @@ fn g021_paragraph_measure_steps_one_point_with_limit_refusal_undo_and_reopen_in_
     preview.restore_history(true);
     assert_eq!(geometry(&preview), ParagraphGeometry { margin_left: POINT, ..zero });
 
-    // A stored margin outside 0–999pt refuses every key that would move it,
+    // A stored margin outside ±999pt refuses every key that would move it,
     // including the both-margins key, and leaves the other measures adjustable.
-    let outside = ParagraphGeometry { margin_left: -POINT, ..zero };
+    let outside = ParagraphGeometry { margin_left: -LIMIT - POINT, ..zero };
     store(&mut preview, outside);
     for (left, right) in [(POINT, 0), (POINT, POINT)] {
         assert_eq!(press(&mut preview, left, right, 0), 0);

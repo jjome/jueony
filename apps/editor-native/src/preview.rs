@@ -5412,8 +5412,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             Ok(())
         };
         let adjust_geometry = |geometry: &mut jueony_editor_native::ParagraphGeometry| {
-            adjust(&mut geometry.margin_left, left, 0)?;
-            adjust(&mut geometry.margin_right, right, 0)?;
+            // Hangul lets a paragraph reach past the page margins, so margins go below zero too.
+            adjust(&mut geometry.margin_left, left, -LIMIT)?;
+            adjust(&mut geometry.margin_right, right, -LIMIT)?;
             adjust(&mut geometry.indent, indent, -LIMIT)
         };
         if self.has_body_span() && (left != 0 || right != 0 || indent != 0)
@@ -8035,7 +8036,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return self.backspace();
         }
         if self.has_body_span() {
-            return false;
+            return self.type_over_body_span(unit);
         }
         if unit == 13 {
             self.cancel_pending_input();
@@ -8066,6 +8067,24 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         } else {
             self.insert_character(character);
         }
+    }
+
+    /// 강제 줄 나누기 (Shift+Enter): a line break inside the paragraph, as Hangul inserts it.
+    pub(crate) fn insert_line_break(&mut self) -> bool {
+        if self.has_ordered_object_selection() || self.has_read_only_direct_objects() || self.has_body_span() {
+            return false;
+        }
+        self.cancel_pending_input();
+        if self.cell_focus.is_some() {
+            self.show_notice("현재 표에서는 한 문단 안의 입력을 지원합니다.");
+            return true;
+        }
+        let at = self.active_byte();
+        match self.active_selection() {
+            Ok(range) => self.replace(range.unwrap_or(at..at), "\n"),
+            Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
+        }
+        true
     }
 
     pub fn insert_character(&mut self, character: char) -> bool {
@@ -8168,6 +8187,18 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         })
     }
 
+    /// 지우기 (Ctrl+E): removes what is selected. As in Hangul, a bare caret with nothing selected
+    /// is left alone instead of losing the next character.
+    pub(crate) fn erase_selection(&mut self) {
+        let bare_caret = self.selection.anchor().is_none_or(|anchor| anchor == self.caret)
+            && self.cell_focus.is_none() && !self.cell_view_active() && !self.block_selection_active()
+            && !self.has_picture_focus() && !self.has_rectangle_focus() && self.equation_focus.is_none()
+            && self.text_box_focus.is_none() && !self.has_body_span();
+        if !bare_caret {
+            self.delete();
+        }
+    }
+
     pub fn delete(&mut self) {
         if self.has_read_only_direct_objects() {
             return;
@@ -8193,6 +8224,40 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             Ok(Some(range)) => self.replace(range, ""),
             Ok(None) => {}
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
+        }
+    }
+
+    /// A character typed over a block that runs across paragraphs (Ctrl+A, Shift+↓) replaces the
+    /// whole block in one edit, as in Hangul. Enter and read-only spans are left alone.
+    fn type_over_body_span(&mut self, unit: u16) -> bool {
+        if self.has_read_only_body_span() || unit == 13 || self.has_read_only_direct_objects() {
+            return false;
+        }
+        let Some(character) = self.decode_unit(unit) else { return false };
+        if character.is_control() && character != '\t' {
+            return false;
+        }
+        let Some(anchor) = self.selection.anchor() else { return false };
+        if !self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version) {
+            return false;
+        }
+        let result = self.editor.paste_body(self.version, anchor, self.caret, character.encode_utf8(&mut [0; 4]));
+        self.apply_edit(result);
+        true
+    }
+
+    /// 줄 뒤 지우기 (Alt+Y): removes from the caret to the end of its line.
+    pub(crate) fn delete_to_line_end(&mut self) {
+        if !self.allows_body_line_caret_move() || self.has_body_span() || self.has_ordered_object_selection() {
+            return;
+        }
+        let caret = self.caret;
+        if self.selection.anchor().is_some_and(|anchor| anchor != caret) {
+            self.set_body_selection(caret, caret, false);
+        }
+        self.extend_body_line_edge(true);
+        if self.caret != caret {
+            self.delete();
         }
     }
 

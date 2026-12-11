@@ -26,8 +26,14 @@ impl WindowState {
             return;
         }
         let mut typed = false;
+        // Shift+Enter is 강제 줄 나누기: a new line inside the same paragraph.
+        let line_break = input.0 == 0x0D && pressed(VK_SHIFT.0) && !pressed(VK_CONTROL.0)
+            && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
-            if preview.committed_unit(input.0 as u16) {
+            if line_break && preview.insert_line_break() {
+                self.sync_active_tsf(&mut preview);
+                invalidate(hwnd);
+            } else if !line_break && preview.committed_unit(input.0 as u16) {
                 self.sync_active_tsf(&mut preview);
                 invalidate(hwnd);
                 typed = true;
@@ -37,6 +43,18 @@ impl WindowState {
         if typed && input.0 == 0x20 {
             self.apply_quick_correct(hwnd);
         }
+    }
+
+    /// How many caret lines fit in the document view: what 한 화면 앞·뒤로 moves.
+    fn screen_lines(&self, hwnd: HWND) -> usize {
+        let Some((width, height)) = self.document_viewport(hwnd) else { return 20 };
+        let Ok(preview) = self.preview.try_borrow() else { return 20 };
+        let zoom = f64::from(self.view.get().page(width, height, preview.sheet()).zoom);
+        let line = preview.caret_line_height().filter(|line| *line > 0.0).unwrap_or(16.0);
+        if zoom <= 0.0 {
+            return 20;
+        }
+        ((f64::from(height) / zoom / line).floor() as usize).saturating_sub(1).clamp(1, 200)
     }
 
     pub(super) fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
@@ -259,7 +277,15 @@ impl WindowState {
             return true;
         }
         if let Some(direction) = page_shortcut(key, control, shift) {
-            self.navigate_document_page(hwnd, direction);
+            // 문서의 처음·끝으로: the caret goes there; where it cannot, the pages turn as before.
+            let mut moved = None;
+            if !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, |preview| moved = preview.move_body_document_edge(direction == PageDirection::Next));
+            }
+            match moved {
+                Some(rect) => self.reveal_search_match(hwnd, rect.page_index, [rect; 2]),
+                None => self.navigate_document_page(hwnd, direction),
+            }
             return true;
         }
         if control && (key == VK_Z.0 || key == VK_Y.0) {
@@ -310,6 +336,20 @@ impl WindowState {
         } else if key == VK_DELETE.0 {
             self.run_edit_key(hwnd, Preview::delete);
             return true;
+        }
+        // ↑/↓ move the caret a line and PageUp/PageDown a screen of lines, as in Hangul; the view
+        // follows the caret. Where the caret cannot move (objects, cells), the keys scroll.
+        let alt = pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
+        let vertical = [VK_UP.0, VK_DOWN.0, VK_PRIOR.0, VK_NEXT.0].contains(&key);
+        if vertical && !control && !alt && !self.tsf_is_composing() && self.paint_error.get().is_none() {
+            let down = key == VK_DOWN.0 || key == VK_NEXT.0;
+            let lines = if key == VK_PRIOR.0 || key == VK_NEXT.0 { self.screen_lines(hwnd) } else { 1 };
+            let mut moved = None;
+            self.run_edit_key(hwnd, |preview| moved = preview.move_body_visual_lines(down, shift, lines));
+            if let Some(rect) = moved {
+                self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+                return true;
+            }
         }
         let change: fn(&mut View, f32, f32, Sheet) = match key {
             0x30 if control => |view, _, _, _| *view = View::fit(),

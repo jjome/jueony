@@ -117,7 +117,8 @@ fn percent_line_spacing_moves_wrapped_lines_and_roundtrips() {
         let original_spacing = document.body_percent_line_spacing(FIRST).unwrap();
         let shape = document.body_character_format_at(start).unwrap();
         let checkpoint = document.checkpoint().unwrap();
-        assert_eq!(document.set_body_percent_line_spacing(FIRST, 301), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.set_body_percent_line_spacing(FIRST, 501), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.set_body_percent_line_spacing(FIRST, -1), Err(EditDocumentError::InvalidRange));
         assert!(document.set_body_percent_line_spacing(FIRST, 250).unwrap().changed, "{format:?}");
         let moved = document.caret_rect(end).unwrap();
         assert!(moved.y > before.y, "{format:?}: {before:?} -> {moved:?}");

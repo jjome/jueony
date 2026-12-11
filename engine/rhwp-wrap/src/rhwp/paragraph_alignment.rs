@@ -2320,7 +2320,7 @@ impl EngineDocument {
     pub(crate) fn body_percent_line_spacing(&self, target: BodyParagraph) -> Result<i32, EditDocumentError> {
         let (_, shape) = supported_shape(&self.core, target)?;
         if shape.line_spacing_type != LineSpacingType::Percent || shape.attr3 & 0xf != 0
-            || !(100..=300).contains(&shape.line_spacing)
+            || !(0..=500).contains(&shape.line_spacing)
             || (shape.line_spacing_v2 != 0 && shape.line_spacing_v2 != shape.line_spacing as u32)
         {
             return Err(EditDocumentError::UnsupportedContent);
@@ -2338,7 +2338,8 @@ impl EngineDocument {
     pub(crate) fn set_body_percent_line_spacing(
         &mut self, target: BodyParagraph, percent: i32,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        if !(100..=300).contains(&percent) { return Err(EditDocumentError::InvalidRange); }
+        // Hangul accepts 0–500% (문단 모양 › 줄 간격).
+        if !(0..=500).contains(&percent) { return Err(EditDocumentError::InvalidRange); }
         self.body_percent_line_spacing(target)?;
         let (_, original) = supported_shape(&self.core, target)?;
         let mods = ParaShapeMods { line_spacing: Some(percent), ..ParaShapeMods::default() };

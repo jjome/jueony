@@ -589,7 +589,19 @@ impl EngineDocument {
             }
         }
         let original = typable_paragraph(&self.core, target, &range.bytes)?.text.as_str();
-        let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
+        // Body typing also takes the core's line-break character (Shift+Enter, 강제 줄 나누기),
+        // both as new text and in the text it replaces; other paths keep refusing it.
+        let (before, selected) = if replacement.contains('\n') || original.get(range.bytes.clone()).is_some_and(|text| text.contains('\n')) {
+            let checked = |text: &str| text.chars().all(|ch| !ch.is_control() || ch == '\t' || ch == '\n');
+            let before = original.get(..range.bytes.start).ok_or(EditDocumentError::InvalidRange)?;
+            let selected = original.get(range.bytes.clone()).ok_or(EditDocumentError::InvalidRange)?;
+            if !checked(replacement) || !checked(selected) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            (before, selected)
+        } else {
+            replacement_source(original, &range.bytes, replacement)?
+        };
 
         let insertion_end = Some(TextPosition {
             paragraph: target,
@@ -1974,6 +1986,7 @@ fn replacement_source<'a>(
     let before = original.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?;
     let selected = original.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?;
     // A tab is ordinary text in Hangul; the core stores it as its eight-unit tab character.
+    // A line break (Shift+Enter, 강제 줄 나누기) is the core's line-break character inside the paragraph.
     let refused = |ch: char| ch.is_control() && ch != '\t';
     if replacement.chars().any(refused) || selected.chars().any(refused) {
         return Err(EditDocumentError::UnsupportedContent);
@@ -2130,7 +2143,7 @@ fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
 fn supports_plain_body_edit(paragraph: &Paragraph) -> bool {
     supports_body_text_edit(paragraph)
         && !has_unmapped_annotations(paragraph)
-        && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
+        && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
 }
 
 fn character_shapes_match(

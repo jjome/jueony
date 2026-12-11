@@ -461,3 +461,32 @@ mod proof_tests {
     }
 }
 
+
+#[cfg(test)]
+mod line_break_tests {
+    use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange};
+
+    #[test]
+    fn a_line_break_stays_inside_its_paragraph_and_survives_both_formats() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가나다 라마바" }).unwrap();
+        let at = "가나다 ".len();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: at..at }, replacement: "\n" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나다 \n라마바");
+        assert!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 1 }).is_err(), "still one paragraph");
+        // The text after the break starts a new line below the first.
+        let first = document.caret_rect(TextPosition { paragraph, byte: 0 }).unwrap();
+        let second = document.caret_rect(TextPosition { paragraph, byte: at + 1 }).unwrap();
+        assert!(second.y > first.y, "{second:?} should sit below {first:?}");
+        // Typing after the break and deleting it both work.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: at + 1..at + 1 }, replacement: "◆" }).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = document.encode(format).unwrap();
+            let reopened = open_document(&bytes).unwrap();
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "가나다 \n◆라마바", "{format:?}");
+        }
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: at..at + 1 }, replacement: "" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나다 ◆라마바");
+    }
+}

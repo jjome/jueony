@@ -318,7 +318,7 @@ impl WindowState {
             MenuCommand::PasteChoice => self.open_paste_choice(hwnd),
             MenuCommand::DeleteSelection => {
                 if !self.tsf_is_composing() {
-                    self.run_edit_key(hwnd, Preview::delete);
+                    self.run_edit_key(hwnd, Preview::erase_selection);
                 }
             }
             MenuCommand::FindNext => self.repeat_document_find(hwnd, false),

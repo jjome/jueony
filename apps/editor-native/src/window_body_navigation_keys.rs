@@ -30,7 +30,15 @@ impl WindowState {
             _ => return false,
         };
         if self.paint_error.get().is_none() && self.rectangle_caret.get().is_none() {
-            self.navigate_document_page(hwnd, direction);
+            // 한 쪽 앞·뒤로: the caret goes to that page's start; where it cannot, the pages turn.
+            let mut moved = None;
+            if !self.tsf_is_composing() {
+                self.run_edit_key(hwnd, |preview| moved = preview.move_body_page(direction == PageDirection::Next));
+            }
+            match moved {
+                Some(rect) => self.reveal_search_match(hwnd, rect.page_index, [rect; 2]),
+                None => self.navigate_document_page(hwnd, direction),
+            }
         }
         true
     }

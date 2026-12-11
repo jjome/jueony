@@ -653,6 +653,8 @@ pub struct TablePosition {
     pub restrict_in_page: bool,
     /// 서로 겹침 허용.
     pub allow_overlap: bool,
+    /// 본문 위치 beside an 어울림 table: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽.
+    pub text_flow: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

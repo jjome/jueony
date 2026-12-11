@@ -45,7 +45,10 @@ const VERT_ALIGN: u16 = 4026;
 const VERT_OFFSET: u16 = 4028;
 const RESTRICT: u16 = 4029;
 const OVERLAP: u16 = 4030;
-const POSITION_CONTROLS: [u16; 8] = [HORZ_RELATIVE, HORZ_ALIGN, HORZ_OFFSET, VERT_RELATIVE, VERT_ALIGN, VERT_OFFSET, RESTRICT, OVERLAP];
+/// 본문 위치 beside an 어울림 table.
+const TEXT_FLOW: u16 = 4016;
+const TEXT_FLOWS: [&str; 4] = ["양쪽", "왼쪽", "오른쪽", "큰 쪽"];
+const POSITION_CONTROLS: [u16; 9] = [HORZ_RELATIVE, HORZ_ALIGN, HORZ_OFFSET, VERT_RELATIVE, VERT_ALIGN, VERT_OFFSET, RESTRICT, OVERLAP, TEXT_FLOW];
 const HORZ_RELATIVES: [&str; 4] = ["종이", "쪽", "단", "문단"];
 const HORZ_ALIGNS: [&str; 5] = ["왼쪽", "가운데", "오른쪽", "안쪽", "바깥쪽"];
 const VERT_RELATIVES: [&str; 3] = ["종이", "쪽", "문단"];
@@ -114,7 +117,7 @@ static CONTROLS: [Control; 121] = {
         c(WRAP_FIRST + 2, Kind::OwnerButton, [136, 242, 40, 40], "글\n앞으로"),
         c(WRAP_FIRST + 3, Kind::OwnerButton, [182, 242, 40, 40], "글\n뒤로"),
         c(4015, Kind::Label, [236, 242, 58, 24], "본문 위치"),
-        off(4016, Kind::Combo, [297, 242, 91, 24], ""),
+        c(TEXT_FLOW, Kind::Combo, [297, 242, 91, 24], ""),
         c(4017, Kind::Label, [44, 292, 22, 24], "가로"),
         c(HORZ_RELATIVE, Kind::Combo, [72, 292, 91, 24], ""),
         c(4019, Kind::Label, [169, 292, 11, 24], "의"),
@@ -445,6 +448,7 @@ fn fill_position(window: HWND, position: Option<jueony_editor_native::TablePosit
     hd::fill_combo(window, HORZ_ALIGN, &HORZ_ALIGNS, usize::from(at.horz_align));
     hd::fill_combo(window, VERT_RELATIVE, &VERT_RELATIVES, usize::from(at.vert_relative));
     hd::fill_combo(window, VERT_ALIGN, &VERT_ALIGNS, usize::from(at.vert_align));
+    hd::fill_combo(window, TEXT_FLOW, &TEXT_FLOWS, usize::from(at.text_flow));
     set_text(window, HORZ_OFFSET, &length_text(jueony_editor_native::PageLength(at.horz_offset.max(0) as u32)));
     set_text(window, VERT_OFFSET, &length_text(jueony_editor_native::PageLength(at.vert_offset.max(0) as u32)));
     for (id, on) in [(RESTRICT, at.restrict_in_page), (OVERLAP, at.allow_overlap)] {
@@ -510,6 +514,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
                 vert_relative: choice(VERT_RELATIVE, at.vert_relative), vert_align: choice(VERT_ALIGN, at.vert_align),
                 vert_offset: offset(VERT_OFFSET, at.vert_offset)?,
                 restrict_in_page: checked(RESTRICT), allow_overlap: checked(OVERLAP),
+                text_flow: choice(TEXT_FLOW, at.text_flow),
             })
         }
     };

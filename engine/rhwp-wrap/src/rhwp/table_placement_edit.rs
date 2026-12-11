@@ -244,6 +244,8 @@ pub struct TablePosition {
     pub restrict_in_page: bool,
     /// 서로 겹침 허용.
     pub allow_overlap: bool,
+    /// 본문 위치 beside an 어울림 table: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 큰 쪽.
+    pub text_flow: u8,
 }
 
 const HORZ_RELATIVE: [&str; 4] = ["Paper", "Page", "Column", "Para"];
@@ -268,6 +270,10 @@ impl EngineDocument {
             vert_offset: common.vertical_offset as i32,
             restrict_in_page: common.flow_with_text,
             allow_overlap: common.allow_overlap,
+            text_flow: match common.text_flow {
+                ::rhwp::model::shape::TextFlow::BothSides => 0, ::rhwp::model::shape::TextFlow::LeftOnly => 1,
+                ::rhwp::model::shape::TextFlow::RightOnly => 2, ::rhwp::model::shape::TextFlow::LargestOnly => 3,
+            },
         })
     }
 
@@ -304,6 +310,24 @@ impl EngineDocument {
         let edited = self.atomic_edit(|core| {
             core.set_table_properties_native(address.anchor.section, address.anchor.paragraph, address.control, &request)
                 .map_err(|_| EditFailed)?;
+            // 본문 위치: the engine's table properties do not take it, so it goes on the model, in
+            // the object flags' bits 24-25 that the HWP writer keeps.
+            use ::rhwp::model::shape::TextFlow;
+            let flow = [TextFlow::BothSides, TextFlow::LeftOnly, TextFlow::RightOnly, TextFlow::LargestOnly]
+                .get(usize::from(wanted.text_flow)).copied().ok_or(InvalidRange)?;
+            let Some(Control::Table(live)) = core.document_mut().sections.get_mut(address.anchor.section)
+                .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+                .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            else { return Err(EditFailed) };
+            live.common.text_flow = flow;
+            live.attr = (live.attr & !(0x03 << 24)) | (u32::from(wanted.text_flow) << 24);
+            live.common.attr = live.attr;
+            if let Some(flags) = live.raw_ctrl_data.get_mut(..4) {
+                flags.copy_from_slice(&live.attr.to_le_bytes());
+            }
+            if live.raw_ctrl_seal.is_some() {
+                live.raw_ctrl_seal = Some(record_digest(&live.common));
+            }
             Ok(())
         });
         let verified = edited.and_then(|()| check(self)).and_then(|()| {
@@ -478,7 +502,7 @@ mod tests {
             let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
             let wanted = super::TablePosition {
                 horz_relative: 1, horz_align: 1, horz_offset: 1000, vert_relative: 1, vert_align: 0, vert_offset: 2000,
-                restrict_in_page: true, allow_overlap: true,
+                restrict_in_page: true, allow_overlap: true, text_flow: 2,
             };
             assert_eq!(copy.inner.set_table_position(table, wanted), Ok(true), "{format:?}");
             let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
@@ -486,4 +510,5 @@ mod tests {
             assert_eq!(copy.inner.set_table_position(table, wanted), Ok(false));
         }
     }
+
 }

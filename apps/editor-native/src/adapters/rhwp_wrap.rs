@@ -1879,7 +1879,7 @@ impl DocumentEngine for RhwpWrap {
         Ok(crate::TablePosition {
             horz_relative: at.horz_relative, horz_align: at.horz_align, horz_offset: at.horz_offset,
             vert_relative: at.vert_relative, vert_align: at.vert_align, vert_offset: at.vert_offset,
-            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap,
+            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap, text_flow: at.text_flow,
         })
     }
 
@@ -1887,7 +1887,7 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_position(engine_table(table), rhwp_wrap::TablePosition {
             horz_relative: at.horz_relative, horz_align: at.horz_align, horz_offset: at.horz_offset,
             vert_relative: at.vert_relative, vert_align: at.vert_align, vert_offset: at.vert_offset,
-            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap,
+            restrict_in_page: at.restrict_in_page, allow_overlap: at.allow_overlap, text_flow: at.text_flow,
         }).map_err(edit_error)
     }
 

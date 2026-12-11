@@ -2710,6 +2710,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// 번호 종류 of a body table: 0 없음, 1 그림, 2 표, 3 수식.
+    pub fn table_numbering(&self, version: DocumentVersion, table: TableAddress) -> Result<u8, DocumentError> {
+        self.host.table_numbering(version, table)
+    }
+
+    /// Sets 번호 종류 of a body table, as one edit.
+    pub fn set_table_numbering(&mut self, version: DocumentVersion, table: TableAddress, kind: u8) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_numbering(version, table, kind)
+    }
+
     /// The picture every cell of a body table shows: (채우기 유형, PNG or JPEG bytes).
     pub fn table_fill_picture(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
         self.host.table_fill_picture(version, table)

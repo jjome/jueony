@@ -476,6 +476,105 @@ impl EngineDocument {
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         verified.map(|()| true)
     }
+
+    /// 번호 종류 of a body table: 0 없음, 1 그림, 2 표, 3 수식 (the caption number it counts with).
+    pub(crate) fn table_numbering(&self, address: TableAddress) -> Result<u8, EditDocumentError> {
+        use ::rhwp::model::shape::ObjectNumberingType;
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        Ok(match table.common.numbering_type {
+            ObjectNumberingType::None => 0,
+            ObjectNumberingType::Picture => 1,
+            ObjectNumberingType::Table => 2,
+            ObjectNumberingType::Equation => 3,
+        })
+    }
+
+    /// Sets 번호 종류 of a body table; it survives HWP and HWPX saves. False when it had it.
+    pub(crate) fn set_table_numbering(&mut self, address: TableAddress, kind: u8) -> Result<bool, EditDocumentError> {
+        use ::rhwp::model::shape::ObjectNumberingType;
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        let numbering = match kind {
+            0 => ObjectNumberingType::None,
+            1 => ObjectNumberingType::Picture,
+            2 => ObjectNumberingType::Table,
+            3 => ObjectNumberingType::Equation,
+            _ => return Err(InvalidRange),
+        };
+        if self.table_numbering(address)? == kind {
+            return Ok(false);
+        }
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let mut staged = document.clone();
+        let Some(Control::Table(table)) = staged.sections[address.anchor.section].paragraphs.get_mut(address.anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+        else { return Err(InvalidRange) };
+        if table.common.locked || table.raw_ctrl_data.get(..4).is_some_and(|flags| flags != table.attr.to_le_bytes()) {
+            return Err(UnsupportedContent);
+        }
+        // Bits 26-28 of the object's attribute hold the numbering kind.
+        let set = |flags: u32| (flags & !(0x7 << 26)) | (u32::from(kind) << 26);
+        table.common.numbering_type = numbering;
+        // The HWP writer rebuilds bits 26 and 28 from these flags and keeps bit 27 as stored.
+        table.common.hwp5_gen_shape_attr_bit26 = kind & 1 != 0;
+        table.common.hwp5_gen_shape_attr_bit28 = false;
+        table.attr = set(table.attr);
+        table.common.attr = set(table.common.attr);
+        if let Some(flags) = table.raw_ctrl_data.get_mut(..4) {
+            flags.copy_from_slice(&table.attr.to_le_bytes());
+        }
+        if table.raw_ctrl_seal.is_some() {
+            table.raw_ctrl_seal = Some(record_digest(&table.common));
+        }
+        staged.sections[address.anchor.section].raw_stream = None;
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (candidate.table_numbering(address)? == kind && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(staged);
+        let verified = check(self).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod numbering_tests {
+    use crate::{BodyParagraph, DocumentFormat, EditDocumentError, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_tables_numbering_kind_survives_both_formats() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        assert_eq!(doc.set_table_numbering(table, 4), Err(EditDocumentError::InvalidRange));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            for wanted in [3, 2, 1, 0, 2] {
+                let changed = copy.table_numbering(table).unwrap() != wanted;
+                assert_eq!(copy.set_table_numbering(table, wanted), Ok(changed), "{format:?} {wanted}");
+                for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    let reopened = open_document(&copy.encode(saved).unwrap()).unwrap();
+                    assert_eq!(reopened.table_numbering(table), Ok(wanted), "{format:?} saved as {saved:?}");
+                }
+                assert_eq!(copy.set_table_numbering(table, wanted), Ok(false));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

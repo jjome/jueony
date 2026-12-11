@@ -2785,6 +2785,14 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
+    fn table_numbering(&self, document: &Document, table: TableAddress) -> Result<u8, DocumentError> {
+        document.table_numbering(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_numbering(&self, document: &mut Document, table: TableAddress, kind: u8) -> Result<bool, DocumentError> {
+        document.set_table_numbering(engine_table(table), kind).map_err(edit_error)
+    }
+
     fn table_fill_picture(&self, document: &Document, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
         document.table_fill_picture(engine_table(table)).map_err(edit_error)
     }

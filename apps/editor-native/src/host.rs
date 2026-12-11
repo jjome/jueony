@@ -2419,6 +2419,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_numbering(&self, version: DocumentVersion, table: TableAddress) -> Result<u8, DocumentError> {
+        self.editing.table_numbering(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_numbering(&mut self, version: DocumentVersion, table: TableAddress, kind: u8) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_numbering(document, version, table, kind)
+    }
+
     pub(crate) fn table_fill_picture(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
         self.editing.table_fill_picture(self.current_document(version)?, table)
     }

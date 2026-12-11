@@ -3961,6 +3961,16 @@ impl Document {
         self.inner.set_table_fill_picture(table, picture, mode)
     }
 
+    /// 번호 종류 of a body table: 0 없음, 1 그림, 2 표, 3 수식.
+    pub fn table_numbering(&self, table: TableAddress) -> Result<u8, EditDocumentError> {
+        self.inner.table_numbering(table)
+    }
+
+    /// Sets 번호 종류 of a body table; false when it already had it.
+    pub fn set_table_numbering(&mut self, table: TableAddress, kind: u8) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_numbering(table, kind)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

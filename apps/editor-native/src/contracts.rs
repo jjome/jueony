@@ -725,6 +725,15 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// 번호 종류 of a body table: 0 없음, 1 그림, 2 표, 3 수식.
+    fn table_numbering(&self, _document: &Self::Document, _table: TableAddress) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_numbering(&self, _document: &mut Self::Document, _table: TableAddress, _kind: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The picture every cell of a body table shows: (채우기 유형, PNG or JPEG bytes).
     fn table_fill_picture(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -2447,6 +2447,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_size(&document.document, table)
     }
 
+    pub(crate) fn table_numbering(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<u8, DocumentError> {
+        self.engine.table_numbering(&document.document, table)
+    }
+
+    pub(crate) fn set_table_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, kind: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_numbering(document, table, kind).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn table_fill_picture(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<Option<(u8, Vec<u8>)>, DocumentError> {
         self.engine.table_fill_picture(&document.document, table)
     }

@@ -23,6 +23,8 @@ pub(crate) struct TableProperties {
     pub(crate) gradient: Option<jueony_editor_native::TableGradient>,
     /// 그림's 채우기 유형 when every cell shows one picture; a new picture goes separately.
     pub(crate) picture: Option<u8>,
+    /// 번호 종류 (0 없음, 1 그림, 2 표, 3 수식); `None` when Jueony cannot change it here.
+    pub(crate) numbering: Option<u8>,
     /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
     /// Jueony cannot change them here.
     pub(crate) placement: Option<(bool, u8)>,
@@ -68,13 +70,14 @@ impl Preview {
         let pattern = self.editor.table_fill_pattern(self.version, table).ok().flatten();
         let gradient = self.editor.table_fill_gradient(self.version, table).ok().flatten();
         let picture = self.editor.table_fill_picture(self.version, table).ok().flatten().map(|(mode, _)| mode);
+        let numbering = self.editor.table_numbering(self.version, table).ok();
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
         let position = self.editor.table_position(self.version, table).ok();
         let border = self.editor.table_border(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, gradient, picture, placement, cell_spacing, size, protection, position, border }))
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, gradient, picture, numbering, placement, cell_spacing, size, protection, position, border }))
     }
 
     /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
@@ -244,6 +247,9 @@ impl Preview {
             if let (Some(spacing), true) = (after.cell_spacing, after.cell_spacing != before.cell_spacing) {
                 version = self.editor.set_table_cell_spacing(version, table, spacing)?;
             }
+            if let (Some(kind), true) = (after.numbering, after.numbering != before.numbering) {
+                version = self.editor.set_table_numbering(version, table, kind)?;
+            }
             if let (Some(border), true) = (after.border, after.border != before.border) {
                 version = self.editor.set_table_border(version, table, border)?;
             }
@@ -301,6 +307,7 @@ mod tests {
             pattern: Some((6, [20, 40, 160])),
             gradient: None,
             picture: None,
+            numbering: Some(3),
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));

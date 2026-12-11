@@ -95,6 +95,9 @@ const GRAD_PRESET: u16 = 4625;
 /// 줄무늬, 원형, 사각형 and 원뿔, as Hangul lays them out; each holds the engine's 형태 number.
 const GRAD_SHAPES: [(u16, u8); 4] = [(4626, 1), (4627, 2), (4628, 4), (4629, 3)];
 /// 그림: a picture every cell shows, from a PNG or JPEG file, always kept in the document.
+/// 번호 종류: which caption numbers the table counts with.
+const NUMBERING: u16 = 4042;
+const NUMBERINGS: [&str; 4] = ["없음", "그림", "표", "수식"];
 const PICTURE_ON: u16 = 4619;
 const PICTURE_FILE: u16 = 4641;
 const PICTURE_PICK: u16 = 4642;
@@ -182,7 +185,7 @@ static CONTROLS: [Control; 152] = {
         off_field(4039, [344, 486, 60, 18], "°"),
         c(4040, Kind::Section, [29, 513, 521, 16], "기타"),
         c(4041, Kind::Label, [44, 538, 56, 24], "번호 종류"),
-        off(4042, Kind::Combo, [102, 538, 91, 24], ""),
+        c(NUMBERING, Kind::Combo, [102, 538, 91, 24], ""),
         c(OBJECT_LOCK, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
         c(DESCRIBE, Kind::Button, [300, 538, 82, 24], "개체 설명문..."),
         // 여백/캡션
@@ -522,6 +525,12 @@ fn fill_fields(window: HWND, current: &TableProperties) {
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
     hd::fill_combo(window, PATTERN_KIND, &PATTERN_KINDS, current.pattern.map_or(0, |(kind, _)| usize::from(kind)));
     fill_gradient(window, current.gradient);
+    hd::fill_combo(window, NUMBERING, &NUMBERINGS, usize::from(current.numbering.unwrap_or(2)));
+    if current.numbering.is_none() {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(NUMBERING)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+        }
+    }
     let picture = if current.picture.is_some() { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_ON), picture) };
     let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_EMBED), BST_CHECKED) };
@@ -693,6 +702,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         fill: coloured.then(|| choices.fill.get()),
         pattern: hd::combo_selection(window, PATTERN_KIND).and_then(|kind| u8::try_from(kind).ok())
             .filter(|&kind| coloured && kind > 0).map(|kind| (kind, choices.pattern_colour.get())),
+        numbering: current.numbering.map(|kind| hd::combo_selection(window, NUMBERING).and_then(|index| u8::try_from(index).ok()).unwrap_or(kind)),
         picture,
         gradient: if picture.is_none() && unsafe { IsDlgButtonChecked(window, i32::from(FILL_GRADIENT)) } == BST_CHECKED.0 {
             Some(jueony_editor_native::TableGradient {

@@ -2327,8 +2327,7 @@ impl EngineDocument {
         }
         let document = self.core.document();
         // Reflow only updates the target; following stored anchors can overlap.
-        if document.sections.len() != 1 || document.sections[target.section].paragraphs.len() != 1
-            || self.core.page_count() != 1 || self.section_columns(target.section).map(|(count, _)| count) != Ok(1)
+        if document.sections.len() != 1 || self.section_columns(target.section).map(|(count, _)| count) != Ok(1)
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -2380,7 +2379,7 @@ impl EngineDocument {
         let mut desired = mods.apply_to(current_shape);
         if let Some(percent) = mods.line_spacing { desired.line_spacing_v2 = percent as u32; }
         let reflows = mods.indent.is_some() || mods.line_spacing.is_some();
-        self.apply_desired_paragraph_shape(target, desired, reflows, mods.line_spacing.is_some(), appended, apply)
+        self.apply_desired_paragraph_shape(target, desired, reflows, false, appended, apply)
     }
 
     /// The 줄 나눔 기준 of a body paragraph: 한글 단위, 영어 단위, 최소 공백 and 줄 격자.

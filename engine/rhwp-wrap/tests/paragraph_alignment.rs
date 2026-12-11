@@ -139,10 +139,9 @@ fn percent_line_spacing_moves_wrapped_lines_and_roundtrips() {
         assert_eq!(document.body_percent_line_spacing(FIRST), Ok(original_spacing));
         assert_eq!(document.caret_rect(end).unwrap(), before);
         assert_eq!(document.encode(format).unwrap(), open_document(&original).unwrap().encode(format).unwrap());
-        let mut complex = open_document(&sample().encode(format).unwrap()).unwrap();
-        let baseline = complex.encode(format).unwrap();
-        assert_eq!(complex.set_body_percent_line_spacing(FIRST, 250), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(complex.encode(format).unwrap(), baseline);
+        // A page of several paragraphs takes it too; the paragraphs below move with it.
+        let mut several = open_document(&sample().encode(format).unwrap()).unwrap();
+        assert!(several.set_body_percent_line_spacing(FIRST, 250).unwrap().changed, "{format:?}");
 
         fixture.apply_para_format_native(0, 0, r#"{"lineSpacingType":"Fixed","lineSpacing":1000}"#).unwrap();
         let fixed = match format {
@@ -216,5 +215,57 @@ fn repeat_missing_and_table_anchors_are_non_destructive() {
         assert_eq!(document.body_paragraph_alignment(missing), Err(EditDocumentError::ParagraphNotFound));
         assert_eq!(document.set_body_paragraph_alignment(missing, ParagraphAlignment::Center), Err(EditDocumentError::ParagraphNotFound));
         assert!(document.encode(format).unwrap() == before, "{format:?} encoding changed after a rejected edit");
+    }
+}
+
+#[test]
+fn line_spacing_in_a_multi_paragraph_page_moves_the_paragraphs_below_and_reopens_the_same() {
+    for format in FORMATS {
+        let mut document = open_document(&sample().encode(format).unwrap()).unwrap();
+        let second = TextPosition { paragraph: SECOND, byte: 0 };
+        let before = document.caret_rect(second).unwrap();
+        assert!(document.set_body_percent_line_spacing(FIRST, 300).unwrap().changed, "{format:?}");
+        assert_eq!(document.body_percent_line_spacing(FIRST), Ok(300));
+        let after = document.caret_rect(second).unwrap();
+        assert!(after.y > before.y, "{format:?}: the next paragraph moves down: {before:?} -> {after:?}");
+        for saved in FORMATS {
+            let reopened = open_document(&document.encode(saved).unwrap()).unwrap();
+            assert_eq!(reopened.body_percent_line_spacing(FIRST), Ok(300), "{format:?} -> {saved:?}");
+            let again = reopened.caret_rect(second).unwrap();
+            assert!((again.y - after.y).abs() < 0.5, "{format:?} -> {saved:?}: {after:?} reopened as {again:?}");
+        }
+        // Narrowing back restores the first position.
+        assert!(document.set_body_percent_line_spacing(FIRST, 160).unwrap().changed);
+        let restored = document.caret_rect(second).unwrap();
+        assert!((restored.y - before.y).abs() < 0.5, "{format:?}: {before:?} -> {restored:?}");
+    }
+}
+
+#[test]
+fn line_spacing_on_a_multi_page_document_repaginates_and_reopens_the_same() {
+    for format in FORMATS {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        for index in 0..80 {
+            let paragraph = BodyParagraph { section: 0, paragraph: index };
+            if index > 0 {
+                let previous = BodyParagraph { section: 0, paragraph: index - 1 };
+                let end = document.paragraph_text(previous).unwrap().len();
+                document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: previous, byte: end } }).unwrap();
+            }
+            document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "여러 쪽 문단" }).unwrap();
+        }
+        let mut document = open_document(&document.encode(format).unwrap()).unwrap();
+        let last = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 79 }, byte: 0 };
+        let before = document.caret_rect(last).unwrap();
+        assert!(before.page_index >= 1, "{format:?}: the sample spans pages");
+        assert!(document.set_body_percent_line_spacing(FIRST, 500).unwrap().changed, "{format:?}");
+        let after = document.caret_rect(last).unwrap();
+        assert!((after.page_index, after.y) > (before.page_index, before.y), "{format:?}: {before:?} -> {after:?}");
+        for saved in FORMATS {
+            let reopened = open_document(&document.encode(saved).unwrap()).unwrap();
+            let again = reopened.caret_rect(last).unwrap();
+            assert_eq!(again.page_index, after.page_index, "{format:?} -> {saved:?}");
+            assert!((again.y - after.y).abs() < 0.5, "{format:?} -> {saved:?}: {after:?} reopened as {again:?}");
+        }
     }
 }

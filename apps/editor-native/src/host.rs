@@ -2419,6 +2419,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_fill_pattern(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
+        self.editing.table_fill_pattern(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_fill_pattern(
+        &mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_fill_pattern(document, version, table, color, pattern)
+    }
+
     pub(crate) fn table_border(&self, version: DocumentVersion, table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
         self.editing.table_border(self.current_document(version)?, table)
     }

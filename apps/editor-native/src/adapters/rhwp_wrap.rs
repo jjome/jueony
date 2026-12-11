@@ -2785,6 +2785,16 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
+    fn table_fill_pattern(&self, document: &Document, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
+        document.table_fill_pattern(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_fill_pattern(
+        &self, document: &mut Document, table: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<bool, DocumentError> {
+        document.set_table_fill_pattern(engine_table(table), color, pattern).map_err(edit_error)
+    }
+
     fn table_border(&self, document: &Document, table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
         document.table_border(engine_table(table)).map(|border| (border.kind, border.width, border.color)).map_err(edit_error)
     }

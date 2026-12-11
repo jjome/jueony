@@ -3928,6 +3928,18 @@ impl Document {
         self.inner.set_table_fill(table, color)
     }
 
+    /// 무늬 over the fill every cell of a table shares: (모양 1 가로줄 … 6 격자, 무늬 색).
+    pub fn table_fill_pattern(&self, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, EditDocumentError> {
+        self.inner.table_fill_pattern(table)
+    }
+
+    /// 표/셀 속성's 배경 with 무늬: a face colour and a pattern over it on every cell.
+    pub fn set_table_fill_pattern(
+        &mut self, table: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_fill_pattern(table, color, pattern)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

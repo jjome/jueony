@@ -17,6 +17,8 @@ pub(crate) struct TableProperties {
     pub(crate) caption: bool,
     /// The fill of every cell when they share one; `None` for no fill or mixed fills.
     pub(crate) fill: Option<[u8; 3]>,
+    /// 무늬 over that fill: (모양 1 가로줄 … 6 격자, 무늬 색).
+    pub(crate) pattern: Option<(u8, [u8; 3])>,
     /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
     /// Jueony cannot change them here.
     pub(crate) placement: Option<(bool, u8)>,
@@ -57,15 +59,16 @@ impl Preview {
         let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
         let caption = self.editor.body_object_owners(self.version, table.anchor, BodyObjectStory::Caption)
             .is_ok_and(|owners| owners.contains(&owner));
-        // Cells with different or patterned fills read as no shared fill.
+        // Cells with different fills read as no shared fill.
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
+        let pattern = self.editor.table_fill_pattern(self.version, table).ok().flatten();
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
         let position = self.editor.table_position(self.version, table).ok();
         let border = self.editor.table_border(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection, position, border }))
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, pattern, placement, cell_spacing, size, protection, position, border }))
     }
 
     /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
@@ -189,8 +192,11 @@ impl Preview {
             if let (Some(pagination), true) = (after.pagination, after.pagination != before.pagination) {
                 version = self.editor.set_table_pagination(version, table, pagination)?;
             }
-            if after.fill != before.fill {
-                version = self.editor.set_table_fill(version, table, after.fill)?;
+            if after.fill != before.fill || after.pattern != before.pattern {
+                version = match after.pattern {
+                    Some(_) => self.editor.set_table_fill_pattern(version, table, after.fill, after.pattern)?,
+                    None => self.editor.set_table_fill(version, table, after.fill)?,
+                };
             }
             if let (Some(placement), true) = (after.placement, after.placement != before.placement) {
                 version = self.editor.set_table_placement(version, table, placement)?;
@@ -256,6 +262,7 @@ mod tests {
             protection: before.protection,
             position: before.position.map(|position| jueony_editor_native::TablePosition { horz_align: 1, vert_offset: 567, ..position }),
             border: Some((2, 3, [200, 30, 30])),
+            pattern: Some((6, [20, 40, 160])),
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));

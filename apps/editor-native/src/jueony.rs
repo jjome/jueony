@@ -2710,6 +2710,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// 무늬 over a body table's shared fill: (모양 1 가로줄 … 6 격자, 무늬 색).
+    pub fn table_fill_pattern(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
+        self.host.table_fill_pattern(version, table)
+    }
+
+    /// Gives every cell of a body table a face colour and a pattern over it, as one edit.
+    pub fn set_table_fill_pattern(
+        &mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_fill_pattern(version, table, color, pattern)
+    }
+
     /// A body table's own border: (종류, 굵기, 색) as indexes into Hangul's lists.
     pub fn table_border(&self, version: DocumentVersion, table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
         self.host.table_border(version, table)

@@ -135,15 +135,42 @@ impl EngineDocument {
     /// 표/셀 속성's 배경 for a whole table: every cell takes one plain fill (none for `None`) and
     /// keeps its lines. False when every cell already had it.
     pub(crate) fn set_table_fill(&mut self, address: TableAddress, color: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
+        self.set_table_fill_pattern(address, color, None)
+    }
+
+    /// 표/셀 속성's 배경 with 무늬: every cell takes the face colour `color` and, over it, the
+    /// pattern `(무늬 모양 1 가로줄 … 6 격자, 무늬 색)`. A pattern needs a face colour.
+    pub(crate) fn set_table_fill_pattern(
+        &mut self, address: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<bool, EditDocumentError> {
+        if pattern.is_some_and(|(kind, _)| !(1..=6).contains(&kind)) || (pattern.is_some() && color.is_none()) {
+            return Err(EditDocumentError::InvalidRange);
+        }
         self.rework_table_cells(address, false, &|_, _, desired| {
-            let solid = color.map(|[r, g, b]| SolidFill { background_color: u32::from_le_bytes([r, g, b, 0]), pattern_color: 0, pattern_type: -1 });
+            let (pattern_type, [pr, pg, pb]) = pattern.map_or((-1, [0, 0, 0]), |(kind, colour)| (i32::from(kind), colour));
+            let solid = color.map(|[r, g, b]| SolidFill {
+                background_color: u32::from_le_bytes([r, g, b, 0]),
+                pattern_color: u32::from_le_bytes([pr, pg, pb, 0]),
+                pattern_type,
+            });
             desired.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
         })
     }
 
-    /// The one plain fill every cell of a table shares (`None` when no cell has a fill); cells that
-    /// differ, or a pattern, picture or gradation, are not read.
+    /// The one fill colour every cell of a table shares (`None` when no cell has a fill); cells
+    /// that differ, or a picture or gradation, are not read. A pattern over it reads separately.
     pub(crate) fn table_fill(&self, address: TableAddress) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        Ok(self.table_fill_parts(address)?.map(|(face, _)| face))
+    }
+
+    /// 무늬 over the fill every cell shares: (무늬 모양 1 가로줄 … 6 격자, 무늬 색), or `None`.
+    pub(crate) fn table_fill_pattern(&self, address: TableAddress) -> Result<Option<(u8, [u8; 3])>, EditDocumentError> {
+        Ok(self.table_fill_parts(address)?.and_then(|(_, pattern)| pattern))
+    }
+
+    /// The (면 색, 무늬) every cell shares; `None` when no cell has a fill.
+    #[allow(clippy::type_complexity)]
+    fn table_fill_parts(&self, address: TableAddress) -> Result<Option<([u8; 3], Option<(u8, [u8; 3])>)>, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
         let fills = &self.core.document().doc_info.border_fills;
@@ -152,9 +179,13 @@ impl EngineDocument {
             let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
             let fill = match (&border.fill.fill_type, border.fill.solid) {
                 (FillType::None, None) if border.fill == Fill::default() => None,
-                (FillType::Solid, Some(solid)) if plain_solid(&border.fill, solid) => {
+                (FillType::Solid, Some(solid))
+                    if plain_solid(&border.fill, SolidFill { pattern_type: -1, ..solid }) && (-1..=6).contains(&solid.pattern_type) =>
+                {
                     let [r, g, b, _] = solid.background_color.to_le_bytes();
-                    Some([r, g, b])
+                    let [pr, pg, pb, _] = solid.pattern_color.to_le_bytes();
+                    let pattern = (solid.pattern_type >= 1).then_some((solid.pattern_type as u8, [pr, pg, pb]));
+                    Some(([r, g, b], pattern))
                 }
                 _ => return Err(UnsupportedContent),
             };
@@ -459,5 +490,30 @@ mod label_page_tests {
         let second = seed.tables_in_paragraph(next).unwrap()[0];
         seed.make_label_table(second).unwrap();
         assert!(seed.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [false; 4]));
+    }
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use crate::{BodyParagraph, DocumentFormat, EditDocumentError, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_patterned_table_fill_survives_both_formats() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        assert_eq!(doc.set_table_fill_pattern(table, None, Some((1, [0, 0, 0]))), Err(EditDocumentError::InvalidRange));
+        assert_eq!(doc.set_table_fill_pattern(table, Some([255, 255, 255]), Some((7, [0, 0, 0]))), Err(EditDocumentError::InvalidRange));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(copy.set_table_fill_pattern(table, Some([250, 240, 200]), Some((6, [20, 40, 160]))), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.table_fill(table), Ok(Some([250, 240, 200])), "{format:?}");
+            assert_eq!(reopened.table_fill_pattern(table), Ok(Some((6, [20, 40, 160]))), "{format:?}");
+            assert_eq!(copy.set_table_fill_pattern(table, Some([250, 240, 200]), Some((6, [20, 40, 160]))), Ok(false));
+            // A plain fill takes the pattern away.
+            assert_eq!(copy.set_table_fill(table, Some([250, 240, 200])), Ok(true), "{format:?}");
+            assert_eq!(copy.table_fill_pattern(table), Ok(None), "{format:?}");
+        }
     }
 }

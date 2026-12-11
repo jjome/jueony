@@ -725,6 +725,17 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// 무늬 over a body table's shared fill: (모양 1 가로줄 … 6 격자, 무늬 색).
+    fn table_fill_pattern(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<(u8, [u8; 3])>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_fill_pattern(
+        &self, _document: &mut Self::Document, _table: TableAddress, _color: Option<[u8; 3]>, _pattern: Option<(u8, [u8; 3])>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// A body table's own border: (종류, 굵기, 색) as indexes into Hangul's lists.
     fn table_border(&self, _document: &Self::Document, _table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
         Err(DocumentError::Unsupported)

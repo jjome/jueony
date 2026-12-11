@@ -14,7 +14,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowRect, GetWindowTextW, IDCANCEL, IDOK,
+    CBN_SELCHANGE, DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowRect, GetWindowTextW, IDCANCEL, IDOK,
     SW_HIDE, SW_SHOW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_LBUTTONDOWN,
 };
 use windows::core::PCWSTR;
@@ -85,6 +85,9 @@ const FILL_COLOUR: u16 = 4611;
 const FILL_GRADIENT: u16 = 4612;
 const FACE: u16 = 4613;
 const PATTERN: u16 = 4616;
+/// 무늬 모양: none, then the six hatches in the engine's order.
+const PATTERN_KIND: u16 = 4618;
+const PATTERN_KINDS: [&str; 7] = ["없음", "가로줄", "세로줄", "역대각선", "대각선", "십자", "대각선 십자"];
 // 표
 const BREAK_ROW: u16 = 4810;
 const BREAK_CELL: u16 = 4811;
@@ -207,9 +210,9 @@ static CONTROLS: [Control; 121] = {
         c(4614, Kind::Label, [64, 124, 30, 24], "면 색"),
         c(FACE, Kind::OwnerButton, [107, 124, 91, 24], "면 색"),
         c(4615, Kind::Label, [64, 154, 40, 24], "무늬 색"),
-        off(PATTERN, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
+        c(PATTERN, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
         c(4617, Kind::Label, [216, 154, 56, 24], "무늬 모양"),
-        off(4618, Kind::Combo, [274, 154, 91, 24], ""),
+        c(PATTERN_KIND, Kind::Combo, [274, 154, 91, 24], ""),
         off(4619, Kind::Check, [44, 476, 60, 18], "그림"),
         // 표
         c(4800, Kind::Section, [29, 54, 521, 16], "여러 쪽 지원"),
@@ -247,6 +250,8 @@ struct Choices {
     caption: Cell<bool>,
     page_break: Cell<TablePageBreak>,
     fill: Cell<[u8; 3]>,
+    /// 무늬 색 over the fill.
+    pattern_colour: Cell<[u8; 3]>,
     /// 본문과의 배치 chosen while the table is not 글자처럼 취급.
     wrap: Cell<u8>,
     /// 테두리 색 of the table's own border.
@@ -269,6 +274,7 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, descriptio
         caption: Cell::new(current.caption),
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
+        pattern_colour: Cell::new(current.pattern.map_or([0, 0, 0], |(_, colour)| colour)),
         wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
         border_colour: Cell::new(current.border.map_or([0, 0, 0], |(_, _, colour)| colour)),
     };
@@ -357,8 +363,7 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let _ = DeleteObject(HGDIOBJ(white.0));
         if id == FACE || id == PATTERN || id == BORDER_COLOUR {
             let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
-            // 무늬 색 stays a pale, greyed swatch until patterns can be set.
-            let colour = if id == PATTERN || disabled { [225, 225, 225] } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
+            let colour = if disabled { [225, 225, 225] } else if id == PATTERN { choices.pattern_colour.get() } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
             let fill = CreateSolidBrush(colour_ref(colour));
             FillRect(item.hDC, &inner, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
@@ -409,6 +414,7 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     fill_lengths(window, PADDING, current.padding);
     let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT),
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
+    hd::fill_combo(window, PATTERN_KIND, &PATTERN_KINDS, current.pattern.map_or(0, |(kind, _)| usize::from(kind)));
     let repeat = if current.pagination.is_some_and(|pagination| pagination.repeat_header) { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
     if current.pagination.is_none() {
@@ -563,6 +569,8 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         pagination: current.pagination.map(|_| TablePagination { page_break, header_rows, repeat_header: repeat }),
         caption: choices.caption.get(),
         fill: coloured.then(|| choices.fill.get()),
+        pattern: hd::combo_selection(window, PATTERN_KIND).and_then(|kind| u8::try_from(kind).ok())
+            .filter(|&kind| coloured && kind > 0).map(|kind| (kind, choices.pattern_colour.get())),
         placement: current.placement.map(|_| {
             (unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0, choices.wrap.get())
         }),
@@ -590,6 +598,20 @@ fn choose_border_colour(window: HWND, choices: &Choices) {
     if let Some(colour) = crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom }) {
         choices.border_colour.set(colour);
         repaint(window, &[BORDER_COLOUR]);
+    }
+}
+
+/// 무늬 색: the palette under its swatch; it turns 색 채우기 on too.
+fn choose_pattern_colour(window: HWND, choices: &Choices) {
+    let Ok(button) = (unsafe { GetDlgItem(Some(window), i32::from(PATTERN)) }) else { return };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(button, &mut rect) }.is_err() {
+        return;
+    }
+    if let Some(colour) = crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom }) {
+        choices.pattern_colour.set(colour);
+        let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_COLOUR)) };
+        repaint(window, &[PATTERN]);
     }
 }
 
@@ -658,6 +680,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             1
         }
+        // Picking a 무늬 모양 turns 색 채우기 on, as a 면 색 does.
+        WM_COMMAND if (word.0 >> 16) as u16 == CBN_SELCHANGE as u16 && word.0 as u16 == PATTERN_KIND => {
+            if hd::combo_selection(window, PATTERN_KIND).is_some_and(|kind| kind > 0) {
+                let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_COLOUR)) };
+            }
+            0
+        }
         WM_COMMAND if (word.0 >> 16) as u16 == 0 => {
             let id = word.0 as u16;
             let handled = CURRENT.with_borrow(|current| {
@@ -699,6 +728,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     }
                     FACE => choose_face(window, choices),
                     BORDER_COLOUR => choose_border_colour(window, choices),
+                    PATTERN => choose_pattern_colour(window, choices),
                     DESCRIBE => {
                         let shown = DESCRIPTION.with_borrow(|text| text.clone().unwrap_or_default());
                         if let Ok(Some(text)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "표를 설명하는 글 (화면 읽기 프로그램이 읽는다)", &shown) {

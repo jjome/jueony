@@ -777,6 +777,21 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`; returns the caret after it.
+    fn insert_mail_merge_field(&self, _document: &mut Self::Document, _at: TextPosition, _name: &str) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The names of the mail merge fields in the body, in order.
+    fn mail_merge_fields(&self, _document: &Self::Document) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// 메일 머지 만들기: one copy per record with each field filled, joined by page breaks, as HWPX.
+    fn mail_merge(&self, _document: &Self::Document, _records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_column_break(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }

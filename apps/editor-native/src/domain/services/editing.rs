@@ -886,6 +886,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_mail_merge_field(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, name: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_mail_merge_field(document, at, name))?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn mail_merge_fields(&self, document: &EngineDocument<E>) -> Vec<String> {
+        self.engine.mail_merge_fields(&document.document)
+    }
+
+    pub(crate) fn mail_merge(&self, document: &EngineDocument<E>, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+        self.engine.mail_merge(&document.document, records)
+    }
+
     pub(crate) fn insert_column_break(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {

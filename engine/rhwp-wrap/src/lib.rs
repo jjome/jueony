@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -3895,6 +3895,17 @@ impl Document {
     /// Gives a body table's own border one line on all four sides; false when it already had it.
     pub fn set_table_border(&mut self, table: TableAddress, border: TableBorder) -> Result<bool, EditDocumentError> {
         self.inner.set_table_border(table, border)
+    }
+
+    /// Every 메일 머지 field in the body.
+    pub fn mail_merge_fields(&self) -> Vec<MailMergeField> {
+        self.inner.mail_merge_fields()
+    }
+
+    /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}` at `at`; returns the
+    /// caret after it.
+    pub fn insert_mail_merge_field(&mut self, at: TextPosition, name: &str) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_mail_merge_field(at, name)
     }
 
     /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their

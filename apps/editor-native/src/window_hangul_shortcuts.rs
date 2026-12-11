@@ -95,6 +95,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_R.0 => HangulAlias::Menu(MenuCommand::ParagraphRight),
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_W.0 => HangulAlias::LineSpacing(10),
         (false, true, false) if system && key == VK_X.0 => HangulAlias::Menu(MenuCommand::Close),
+        (false, true, false) if system && key == VK_M.0 => HangulAlias::Menu(MenuCommand::MakeMailMerge),
         (false, true, false) if system && key == VK_L.0 => HangulAlias::Menu(MenuCommand::CharacterShapeDialog),
         (false, true, false) if system && key == VK_G.0 => HangulAlias::Menu(MenuCommand::GoTo),
         (false, true, false) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0 => HangulAlias::DeleteToLineEnd,
@@ -167,7 +168,6 @@ fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
         (LEAD_N, key) if key == VK_O.0 => "OLE 개체 삽입",
         (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
         (LEAD_K, key) if key == VK_C.0 => "날짜/시간 코드",
-        (LEAD_K, key) if key == VK_M.0 => "메일 머지 필드 넣기",
         (LEAD_K, key) if key == VK_P.0 => "프레젠테이션 실행",
         (LEAD_K, _) if digit => "책갈피 바로 넣기",
         (LEAD_Q, _) if digit => "기억된 책갈피 위치로 이동",
@@ -195,6 +195,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::ParagraphNumbering),
+        (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::InsertMailMergeField),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
         // 하이퍼링크, 상호 참조, 필드 입력(누름틀), 개요 번호 모양
         (LEAD_K, key) if key == H.0 => ChordAction::Menu(MenuCommand::InsertHyperlink),
@@ -798,7 +799,7 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_C.0, true, false, false), None);
         assert_eq!(hangul_alias(down, VK_X.0, true, false, false), None);
         assert_eq!(hangul_alias(down, VK_X.0, false, true, false), None);
-        assert_eq!(hangul_alias(system, VK_M.0, false, true, false), None);
+        assert_eq!(hangul_alias(system, VK_M.0, false, true, false), Some(HangulAlias::Menu(MenuCommand::MakeMailMerge)));
         assert_eq!(hangul_alias(system, VK_S.0, false, true, false), None);
         assert_eq!(hangul_alias(down, VK_RETURN.0, true, false, false), None);
         assert_eq!(hangul_alias(WM_KEYUP, VK_F4.0, true, false, false), None);
@@ -849,7 +850,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::Missing("기억된 책갈피 위치로 이동")));
         assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));
         assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
-        assert_eq!(chord_action(LEAD_K, VK_M.0), Some(ChordAction::Missing("메일 머지 필드 넣기")));
+        assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
         assert_eq!(chord_action(LEAD_G, VK_Z.0), Some(ChordAction::Missing("전체 화면")));
         assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0), menu(MenuCommand::ActualSize));
         let system = WM_SYSKEYDOWN;

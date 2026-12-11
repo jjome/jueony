@@ -24,6 +24,11 @@ fn has_unrepresentable_field_data(control: &Control) -> bool {
     {
         return true;
     }
+    // A mail merge field made as Hangul makes one: HWP drops the other parameters, as Hangul's own
+    // HWP save does, and they follow from the name again.
+    if field.field_type == FieldType::MailMerge && field.parameters == super::mail_merge::hangul_parameters(&field.command) {
+        return false;
+    }
     field.parameters.items.iter().any(|item| {
         let name = match item {
             Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }

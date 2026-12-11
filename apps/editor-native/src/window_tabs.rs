@@ -172,6 +172,19 @@ impl WindowState {
         self.publish_document_tab(hwnd, preview);
     }
 
+    /// 메일 머지 만들기 › 화면: the merged document in a new untitled tab.
+    pub(super) fn open_merged_document(&self, hwnd: HWND, bytes: &[u8]) -> bool {
+        let Ok(preview) = Preview::new_reviewed_document_copy(bytes, jueony_editor_native::DocumentFormat::Hwpx) else {
+            self.set_notice(hwnd, "메일 머지 결과를 열 수 없습니다.");
+            return false;
+        };
+        if self.tab_change_blocked(hwnd) || !self.drain_tsf(hwnd, true) {
+            return false;
+        }
+        self.persist_document_view_before_transition(hwnd);
+        self.publish_document_tab(hwnd, preview)
+    }
+
     pub(super) fn open_reviewed_document_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat) -> bool {
         let preview = match Preview::new_reviewed_document_copy(bytes, format) {
             Ok(preview) => preview,

@@ -932,6 +932,21 @@ impl Jueony {
         self.host.insert_document(version, at, bytes)
     }
 
+    /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.
+    pub fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_mail_merge_field(version, at, name)
+    }
+
+    /// The names of the document's mail merge fields, in order.
+    pub fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
+        self.host.mail_merge_fields(version)
+    }
+
+    /// 메일 머지 만들기: the merged document as HWPX bytes, one page run per record.
+    pub fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+        self.host.mail_merge(version, records)
+    }
+
     pub fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_insert_column_break(version, at)
     }

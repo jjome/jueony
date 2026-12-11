@@ -1007,6 +1007,19 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
+    pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_mail_merge_field(document, version, at, name)
+    }
+
+    pub(crate) fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
+        Ok(self.editing.mail_merge_fields(self.current_document(version)?))
+    }
+
+    pub(crate) fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+        self.editing.mail_merge(self.current_document(version)?, records)
+    }
+
     pub(crate) fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_insert_column_break(document, at))
     }

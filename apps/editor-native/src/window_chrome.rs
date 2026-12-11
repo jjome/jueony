@@ -1131,7 +1131,7 @@ impl WindowState {
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), List("한자 사전(&J)...", LIST_HANJA_DICTIONARY), List("유의어/반의어 사전(&T)...", LIST_THESAURUS),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
-            Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::FillBodyFormFields]),
+            Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),

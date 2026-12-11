@@ -462,6 +462,46 @@ impl Preview {
         Ok(())
     }
 
+    /// 메일 머지 필드 넣기: a field named `name` showing `{{name}}` at the caret, which then
+    /// follows it.
+    pub(crate) fn insert_mail_merge_field(&mut self, name: &str) -> Result<(), DocumentError> {
+        if !self.can_insert_document() {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.insert_mail_merge_field(self.version, self.caret, name)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
+    /// The names of the document's mail merge fields.
+    pub(crate) fn mail_merge_fields(&self) -> Vec<String> {
+        self.editor.mail_merge_fields(self.version).unwrap_or_default()
+    }
+
+    /// 메일 머지 만들기: the merged document as HWPX bytes.
+    pub(crate) fn mail_merge(&self, records: &[crate::mail_merge_data::Record]) -> Result<Vec<u8>, DocumentError> {
+        self.editor.mail_merge(self.version, records)
+    }
+
+    /// The paragraphs of another document, for a Hangul mail merge data file.
+    pub(crate) fn document_lines(&mut self, bytes: &[u8]) -> Result<Vec<String>, DocumentError> {
+        let version = self.editor.open_read_only_document(bytes)?;
+        let mut lines = Vec::new();
+        for section in 0.. {
+            let mut index = 0;
+            while let Ok(text) = self.editor.paragraph(version, jueony_editor_native::Paragraph { section, index }) {
+                lines.push(text.to_owned());
+                index += 1;
+            }
+            if index == 0 {
+                break;
+            }
+        }
+        let _ = self.editor.close_document(version);
+        Ok(lines)
+    }
+
     /// Puts the caret at `caret` and shows the page it is on.
     pub(crate) fn go_to_body_position(&mut self, caret: TextPosition) -> Result<(), DocumentError> {
         // A block, even one across paragraphs, gives way to the new caret as in Hangul.
@@ -475,6 +515,39 @@ impl Preview {
         self.clear_picture_pair_focus();
         self.page = Some(page);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mail_merge_tests {
+    use super::*;
+
+    #[test]
+    fn a_field_and_a_hangul_data_file_make_a_merged_document() {
+        let mut data = Preview::new().unwrap();
+        for (index, line) in ["1", "이름", "김철수", "이영희"].iter().enumerate() {
+            if index > 0 {
+                assert!(data.committed_unit(13));
+            }
+            for ch in line.chars() {
+                assert!(data.insert_character(ch));
+            }
+        }
+        let bytes = data.editor.encode_document(data.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        let mut preview = Preview::new().unwrap();
+        for ch in "님께".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        preview.caret.byte = 0;
+        assert_eq!(preview.insert_mail_merge_field("이름"), Ok(()));
+        assert_eq!(preview.mail_merge_fields(), vec!["이름".to_owned()]);
+        let lines = preview.document_lines(&bytes).unwrap();
+        let records = crate::mail_merge_data::from_lines(&lines).expect("two records");
+        assert_eq!(records.len(), 2);
+        let merged = preview.mail_merge(&records).unwrap();
+        let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        let lines: Vec<String> = (0..8).filter_map(|index| shown.editor.paragraph(shown.version, Paragraph { section: 0, index }).ok().map(str::to_owned)).collect();
+        assert!(lines.contains(&"김철수님께".to_owned()) && lines.contains(&"이영희님께".to_owned()), "{lines:?}");
     }
 }
 

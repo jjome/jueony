@@ -118,6 +118,26 @@ pub(crate) fn open_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialo
     Ok(path)
 }
 
+/// 메일 머지 만들기's data file: a Hangul document (`hangul`) or a CSV file.
+pub(crate) fn open_mail_merge_data(owner: HWND, hangul: bool) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = if hangul {
+        [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx; *.txt)"), pszSpec: w!("*.hwp;*.hwpx;*.txt") }]
+    } else {
+        [COMDLG_FILTERSPEC { pszName: w!("쉼표로 구분된 파일 (*.csv; *.txt)"), pszSpec: w!("*.csv;*.txt") }]
+    };
+    let dialog = configured_input_dialog("자료 파일 선택", &filters)?;
+    selected_filesystem_path(&dialog, owner)
+}
+
+/// 메일 머지 만들기 › 파일: a new HWPX file for the merged document.
+pub(crate) fn save_mail_merge(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];
+    let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("메일 머지 결과 저장"))?;
+    show_new_document_dialog(&dialog, owner)
+}
+
 pub(crate) fn save_text_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];

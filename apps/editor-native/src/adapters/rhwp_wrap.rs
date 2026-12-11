@@ -2836,6 +2836,19 @@ impl DocumentEngine for RhwpWrap {
         document.insert_document(engine_position(at), bytes).map(app_position).map_err(edit_error)
     }
 
+    fn insert_mail_merge_field(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<TextPosition, DocumentError> {
+        document.insert_mail_merge_field(engine_position(at), name).map(app_position).map_err(edit_error)
+    }
+
+    fn mail_merge_fields(&self, document: &Document) -> Vec<String> {
+        document.mail_merge_fields().into_iter().map(|field| field.name).collect()
+    }
+
+    fn mail_merge(&self, document: &Document, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+        let merged = document.mail_merge(records).map_err(edit_error)?;
+        merged.encode(rhwp_wrap::DocumentFormat::Hwpx).map_err(|_| DocumentError::Unsupported)
+    }
+
     fn can_insert_column_break(&self, document: &Document, at: TextPosition) -> bool {
         document.can_insert_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }

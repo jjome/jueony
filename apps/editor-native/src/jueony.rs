@@ -2699,6 +2699,21 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.flip_table(version, table, flip)
     }
 
+    /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table, as one edit.
+    pub fn move_table_to_edge(&mut self, version: DocumentVersion, table: TableAddress, front: bool) -> Result<DocumentVersion, DocumentError> {
+        self.host.move_table_to_edge(version, table, front)
+    }
+
+    /// 셀 간격 of a body table in HWP units.
+    pub fn table_cell_spacing(&self, version: DocumentVersion, table: TableAddress) -> Result<i16, DocumentError> {
+        self.host.table_cell_spacing(version, table)
+    }
+
+    /// 표/셀 속성's 셀 간격 (0 to 10 mm in HWP units), as one edit.
+    pub fn set_table_cell_spacing(&mut self, version: DocumentVersion, table: TableAddress, spacing: i16) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_spacing(version, table, spacing)
+    }
+
     /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table, as one edit.
     pub fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_table_fill(version, table, color)

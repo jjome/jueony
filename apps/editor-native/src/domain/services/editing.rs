@@ -2418,6 +2418,32 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn move_table_to_edge(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, front: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.move_table_to_edge(document, table, front).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn table_cell_spacing(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<i16, DocumentError> {
+        self.engine.table_cell_spacing(&document.document, table)
+    }
+
+    pub(crate) fn set_table_cell_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, spacing: i16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_cell_spacing(document, table, spacing).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_fill(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {

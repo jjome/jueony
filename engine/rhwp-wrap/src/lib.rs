@@ -3830,6 +3830,22 @@ impl Document {
         self.inner.set_table_look(table, look)
     }
 
+    /// 셀 간격 of a body table in HWP units.
+    pub fn table_cell_spacing(&self, table: TableAddress) -> Result<i16, EditDocumentError> {
+        self.inner.table_cell_spacing(table)
+    }
+
+    /// 표/셀 속성's 셀 간격 (0 to 10 mm in HWP units); false when the table already had it.
+    pub fn set_table_cell_spacing(&mut self, table: TableAddress, spacing: i16) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_cell_spacing(table, spacing)
+    }
+
+    /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table among its section's objects; false when it
+    /// already was there.
+    pub fn move_table_to_edge(&mut self, table: TableAddress, front: bool) -> Result<bool, EditDocumentError> {
+        self.inner.move_table_to_edge(table, front)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)

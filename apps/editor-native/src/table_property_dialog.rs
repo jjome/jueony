@@ -44,6 +44,9 @@ const OUTER_BOTTOM: u16 = 4213;
 const CAPTION_FIRST: u16 = 4230;
 const CAPTION_NONE: u16 = CAPTION_FIRST + 4;
 const CAPTION_BELOW: u16 = CAPTION_FIRST + 7;
+// 테두리: 셀 간격, which also lets the table's own border show.
+const SPACING_ON: u16 = 4401;
+const SPACING: u16 = 4402;
 // 배경
 const FILL_NONE: u16 = 4610;
 const FILL_COLOUR: u16 = 4611;
@@ -71,7 +74,7 @@ static DECOR: [Decor; 2] = [
     Decor::Frame([16, 40, 549, 589]),
 ];
 
-static CONTROLS: [Control; 120] = {
+static CONTROLS: [Control; 121] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(638, 668);
     [
         c(APPLY, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
@@ -154,8 +157,9 @@ static CONTROLS: [Control; 120] = {
         off(4245, Kind::Check, [208, 252, 110, 18], "한 줄로 입력"),
         // 테두리: a whole table's own border needs 셀 간격, which Jueony cannot set yet.
         c(4400, Kind::Section, [29, 54, 521, 16], "테두리"),
-        off(4401, Kind::Check, [44, 82, 70, 18], "셀 간격"),
-        off_field(4402, [117, 82, 60, 18], "mm"),
+        c(SPACING_ON, Kind::Check, [44, 82, 70, 18], "셀 간격"),
+        field(SPACING, [118, 82, 50, 18], "mm"),
+        c(SPACING + SPIN, Kind::Spin, [195, 78, 15, 25], ""),
         c(4403, Kind::Label, [44, 109, 22, 24], "종류"),
         off(4404, Kind::Combo, [113, 109, 127, 24], ""),
         c(4405, Kind::Label, [44, 139, 22, 24], "굵기"),
@@ -370,6 +374,19 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let treat = current.placement.is_some_and(|(treat, _)| treat);
     let _ = unsafe { CheckDlgButton(window, i32::from(TREAT), if treat { BST_CHECKED } else { BST_UNCHECKED }) };
     enable_placement(window, current.placement.is_some(), treat);
+    let spaced = current.cell_spacing.is_some_and(|spacing| spacing > 0);
+    let _ = unsafe { CheckDlgButton(window, i32::from(SPACING_ON), if spaced { BST_CHECKED } else { BST_UNCHECKED }) };
+    set_text(window, SPACING, &mm_text(current.cell_spacing.unwrap_or(0)));
+    enable_spacing(window, current.cell_spacing.is_some(), spaced);
+}
+
+/// 셀 간격's field follows its check box; both grey when the table cannot take it.
+fn enable_spacing(window: HWND, known: bool, on: bool) {
+    for (id, enabled) in [(SPACING_ON, known), (SPACING, known && on), (SPACING + SPIN, known && on)] {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, enabled) };
+        }
+    }
 }
 
 /// 글자처럼 취급 takes the table into the line, so 본문과의 배치 only applies to a floating table.
@@ -399,6 +416,12 @@ fn read_lengths(window: HWND, ids: [u16; 4], current: Option<[i16; 4]>) -> Resul
 /// Reads the dialog back; the first field that is not 0~100 mm is named.
 fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<TableProperties, u16> {
     let outer = read_lengths(window, OUTER, current.outer)?;
+    let spaced = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
+    let cell_spacing = match (current.cell_spacing, spaced) {
+        (None, _) => None,
+        (Some(_), false) => Some(0),
+        (Some(_), true) => Some(mm_units(&text(window, SPACING)).ok_or(SPACING)?),
+    };
     let padding = read_lengths(window, PADDING, current.padding)?;
     let repeat = unsafe { IsDlgButtonChecked(window, i32::from(REPEAT)) } == BST_CHECKED.0;
     let page_break = choices.page_break.get();
@@ -414,6 +437,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         placement: current.placement.map(|_| {
             (unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0, choices.wrap.get())
         }),
+        cell_spacing,
     })
 }
 
@@ -517,6 +541,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         repaint(window, &[BREAK_ROW, BREAK_CELL, BREAK_NONE]);
                     }
                     FACE => choose_face(window, choices),
+                    SPACING_ON => {
+                        let on = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
+                        enable_spacing(window, current.cell_spacing.is_some(), on);
+                    }
                     TREAT => {
                         let treat = unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0;
                         enable_placement(window, current.placement.is_some(), treat);

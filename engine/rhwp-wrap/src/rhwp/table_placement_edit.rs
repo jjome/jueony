@@ -106,6 +106,126 @@ impl EngineDocument {
     }
 }
 
+/// The z-order of a body control that has one (tables, pictures and shapes).
+fn z_order_of(control: &Control) -> Option<i32> {
+    match control {
+        Control::Table(table) => Some(table.common.z_order),
+        Control::Picture(picture) => Some(picture.common.z_order),
+        Control::Shape(shape) => Some(shape.z_order()),
+        _ => None,
+    }
+}
+
+/// Bytes 20..24 of the stored HWP object header hold the z-order.
+const Z_ORDER_IN_CTRL: std::ops::Range<usize> = 20..24;
+
+impl EngineDocument {
+    pub(crate) fn table_z_order(&self, address: TableAddress) -> Result<i32, EditDocumentError> {
+        Ok(body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?.common.z_order)
+    }
+
+    /// 맨 앞으로 (Shift+PageUp) and 맨 뒤로 (Shift+PageDown) for a body table: it goes above or below
+    /// every other table, picture and shape of its section. False when it already was there.
+    pub(crate) fn move_table_to_edge(&mut self, address: TableAddress, front: bool) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let current = self.table_z_order(address)?;
+        let others: Vec<i32> = section.paragraphs.iter().enumerate().flat_map(|(paragraph, host)| {
+            host.controls.iter().enumerate().filter(move |(control, _)| (paragraph, *control) != (address.anchor.paragraph, address.control))
+                .filter_map(|(_, control)| z_order_of(control))
+        }).collect();
+        let wanted = if front {
+            match others.iter().max() { Some(&top) if top >= current => top.checked_add(1).ok_or(UnsupportedContent)?, _ => return Ok(false) }
+        } else {
+            match others.iter().min() { Some(&bottom) if bottom <= current => bottom.checked_sub(1).ok_or(UnsupportedContent)?, _ => return Ok(false) }
+        };
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let mut staged = document.clone();
+        let Some(Control::Table(table)) = staged.sections[address.anchor.section].paragraphs.get_mut(address.anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+        else { return Err(InvalidRange) };
+        if table.raw_ctrl_data.get(Z_ORDER_IN_CTRL).is_some_and(|bytes| bytes != current.to_le_bytes()) {
+            return Err(UnsupportedContent);
+        }
+        table.common.z_order = wanted;
+        if let Some(bytes) = table.raw_ctrl_data.get_mut(Z_ORDER_IN_CTRL) {
+            bytes.copy_from_slice(&wanted.to_le_bytes());
+        }
+        if table.raw_ctrl_seal.is_some() {
+            table.raw_ctrl_seal = Some(record_digest(&table.common));
+        }
+        staged.sections[address.anchor.section].raw_stream = None;
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (candidate.table_z_order(address)? == wanted && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(staged);
+        let verified = check(self).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
+impl EngineDocument {
+    /// 셀 간격 of a body table in HWP units.
+    pub(crate) fn table_cell_spacing(&self, address: TableAddress) -> Result<i16, EditDocumentError> {
+        Ok(body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?.cell_spacing)
+    }
+
+    /// 표/셀 속성's 셀 간격 (0 to 10 mm); the table keeps it through HWP and HWPX saves. False when
+    /// it already had it.
+    pub(crate) fn set_table_cell_spacing(&mut self, address: TableAddress, spacing: i16) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        if !(0..=2835).contains(&spacing) {
+            return Err(InvalidRange);
+        }
+        if self.table_cell_spacing(address)? == spacing {
+            return Ok(false);
+        }
+        let section = &self.core.document().sections[address.anchor.section];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) || body_table(&self.core, address).is_some_and(|table| table.common.locked) {
+            return Err(UnsupportedContent);
+        }
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (candidate.table_cell_spacing(address)? == spacing && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let edited = self.atomic_edit(|core| {
+            core.set_table_properties_native(address.anchor.section, address.anchor.paragraph, address.control,
+                &format!(r#"{{"cellSpacing":{spacing}}}"#)).map_err(|_| EditFailed)?;
+            Ok(())
+        });
+        let verified = edited.and_then(|()| check(self)).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::TablePlacementState;
@@ -127,6 +247,47 @@ mod tests {
             let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
             assert!(reopened.table_placement(table).unwrap().treat_as_char, "{format:?}");
             assert_eq!(copy.set_table_placement(table, inline), Ok(false), "{format:?}: nothing to change");
+        }
+    }
+
+    #[test]
+    fn a_table_goes_above_and_below_the_other_tables() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(20000)).unwrap();
+        let last = doc.inner.core.document().sections[0].paragraphs.len() - 1;
+        doc.insert_table_with_width(TextPosition { paragraph: BodyParagraph { section: 0, paragraph: last }, byte: 0 }, 1, 2, PageLength(20000)).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            let tables: Vec<crate::TableAddress> = copy.inner.core.document().sections[0].paragraphs.iter().enumerate().flat_map(|(paragraph, host)| {
+                host.controls.iter().enumerate().filter(|(_, control)| matches!(control, rhwp::model::control::Control::Table(_)))
+                    .map(move |(control, _)| crate::TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control })
+            }).collect();
+            assert_eq!(tables.len(), 2, "{format:?}");
+            let (address, other) = (tables[0], tables[1]);
+            let beside = copy.inner.table_z_order(other).unwrap();
+            copy.move_table_to_edge(address, true).unwrap();
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert!(reopened.inner.table_z_order(address).unwrap() > beside, "{format:?}: front");
+            assert_eq!(copy.move_table_to_edge(address, true), Ok(false), "{format:?}: already in front");
+            assert_eq!(copy.move_table_to_edge(address, false), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert!(reopened.inner.table_z_order(address).unwrap() < beside, "{format:?}: back");
+        }
+    }
+
+    #[test]
+    fn cell_spacing_survives_both_formats() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(20000)).unwrap().table;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(copy.inner.set_table_cell_spacing(table, 283), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.table_cell_spacing(table), Ok(283), "{format:?}");
+            assert_eq!(copy.inner.set_table_cell_spacing(table, 283), Ok(false));
+            assert_eq!(copy.inner.set_table_cell_spacing(table, 9000), Err(crate::EditDocumentError::InvalidRange));
         }
     }
 }

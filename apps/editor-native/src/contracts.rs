@@ -1403,6 +1403,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table.
+    fn move_table_to_edge(&self, _document: &mut Self::Document, _table: TableAddress, _front: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 셀 간격 of a body table in HWP units.
+    fn table_cell_spacing(&self, _document: &Self::Document, _table: TableAddress) -> Result<i16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_cell_spacing(&self, _document: &mut Self::Document, _table: TableAddress, _spacing: i16) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_fill(&self, _document: &mut Self::Document, _table: TableAddress, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

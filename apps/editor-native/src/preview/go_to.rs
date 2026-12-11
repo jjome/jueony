@@ -660,6 +660,7 @@ mod tests {
         assert!(preview.boxed_table().is_some(), "and it stays chosen");
         assert_eq!(preview.table_properties().unwrap().1.placement, Some((false, 2)));
         assert_eq!(preview.place_chosen_table(2), Ok(false));
+        assert_eq!(preview.move_chosen_table_to_edge(true), Ok(false), "the only object is already in front");
         choose(&mut preview);
         preview.erase_selection();
         assert!(preview.page().unwrap().table_cells.is_empty(), "Ctrl+E takes the chosen table away");

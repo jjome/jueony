@@ -1862,6 +1862,18 @@ impl DocumentEngine for RhwpWrap {
         document.flip_table(engine_table(table), flip).map_err(edit_error)
     }
 
+    fn move_table_to_edge(&self, document: &mut Document, table: TableAddress, front: bool) -> Result<bool, DocumentError> {
+        document.move_table_to_edge(engine_table(table), front).map_err(edit_error)
+    }
+
+    fn table_cell_spacing(&self, document: &Document, table: TableAddress) -> Result<i16, DocumentError> {
+        document.table_cell_spacing(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_cell_spacing(&self, document: &mut Document, table: TableAddress, spacing: i16) -> Result<bool, DocumentError> {
+        document.set_table_cell_spacing(engine_table(table), spacing).map_err(edit_error)
+    }
+
     fn set_table_fill(&self, document: &mut Document, table: TableAddress, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         document.set_table_fill(engine_table(table), color).map_err(edit_error)
     }

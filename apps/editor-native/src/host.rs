@@ -2401,6 +2401,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.flip_table(document, version, table, flip)
     }
 
+    pub(crate) fn move_table_to_edge(&mut self, version: DocumentVersion, table: TableAddress, front: bool) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.move_table_to_edge(document, version, table, front)
+    }
+
+    pub(crate) fn table_cell_spacing(&self, version: DocumentVersion, table: TableAddress) -> Result<i16, DocumentError> {
+        self.editing.table_cell_spacing(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_cell_spacing(&mut self, version: DocumentVersion, table: TableAddress, spacing: i16) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_cell_spacing(document, version, table, spacing)
+    }
+
     /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table.
     pub(crate) fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;

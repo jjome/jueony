@@ -20,6 +20,8 @@ pub(crate) struct TableProperties {
     /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
     /// Jueony cannot change them here.
     pub(crate) placement: Option<(bool, u8)>,
+    /// 셀 간격 in HWP units; `None` when Jueony cannot change it here.
+    pub(crate) cell_spacing: Option<i16>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -50,7 +52,8 @@ impl Preview {
         // Cells with different or patterned fills read as no shared fill.
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
         let placement = self.editor.table_placement(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement }))
+        let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing }))
     }
 
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
@@ -84,6 +87,20 @@ impl Preview {
                 self.set_cell_selection(caret, 0);
             }
         }
+        Ok(true)
+    }
+
+    /// 맨 앞으로 (Shift+PageUp) and 맨 뒤로 (Shift+PageDown) on a chosen table; it stays chosen.
+    pub(crate) fn move_chosen_table_to_edge(&mut self, front: bool) -> Result<bool, DocumentError> {
+        let table = self.boxed_table().ok_or(DocumentError::Unsupported)?;
+        let version = self.editor.move_table_to_edge(self.version, table, front)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        self.cancel_pending_input();
+        self.box_selection = None;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        self.choose_table_again(table);
         Ok(true)
     }
 
@@ -124,6 +141,9 @@ impl Preview {
             }
             if let (Some(placement), true) = (after.placement, after.placement != before.placement) {
                 version = self.editor.set_table_placement(version, table, placement)?;
+            }
+            if let (Some(spacing), true) = (after.cell_spacing, after.cell_spacing != before.cell_spacing) {
+                version = self.editor.set_table_cell_spacing(version, table, spacing)?;
             }
             if after.caption && !before.caption {
                 version = self.editor.create_table_caption(version, table, "")?;
@@ -167,6 +187,7 @@ mod tests {
             caption: true,
             fill: Some([255, 255, 0]),
             placement: Some((false, 2)),
+            cell_spacing: Some(141),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
         // The caret left the table; choose it again through its first cell.

@@ -17,11 +17,11 @@ impl EngineDocument {
 
     pub(super) fn simple_geometry_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
-        // A caption under the table leaves its margins and padding as they are.
-        let uncaptioned = || { let mut copy = table.clone(); copy.caption = None; copy };
+        // A caption under the table or 셀 간격 leaves its margins and padding as they are.
+        let uncaptioned = || { let mut copy = table.clone(); copy.caption = None; copy.cell_spacing = 0; copy };
         if table.cells.len() > 200
             || table.common.allow_overlap || !simple_table_anchor(&self.core, address)
-            || !(if table.caption.is_some() { supports_simple_table_grid(&uncaptioned()) } else { supports_simple_table_grid(table) })
+            || !(if table.caption.is_some() || table.cell_spacing != 0 { supports_simple_table_grid(&uncaptioned()) } else { supports_simple_table_grid(table) })
             || table.cells.iter().flat_map(|cell| &cell.paragraphs).any(|paragraph| {
                 paragraph.char_shapes.windows(2).any(|pair| pair[0].char_shape_id != pair[1].char_shape_id)
             })

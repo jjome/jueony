@@ -53,8 +53,18 @@ impl WindowState {
                 }
                 return Some(None);
             }
-            (false, true) if key == VK_PRIOR.0 => "맨 앞으로",
-            (false, true) if key == VK_NEXT.0 => "맨 뒤로",
+            // 맨 앞으로 (Shift+PageUp) and 맨 뒤로 (Shift+PageDown) among the page's objects.
+            (false, true) if key == VK_PRIOR.0 || key == VK_NEXT.0 => {
+                if first {
+                    let front = key == VK_PRIOR.0;
+                    self.run_edit_key(hwnd, |preview| match preview.move_chosen_table_to_edge(front) {
+                        Ok(true) => preview.show_notice(if front { "표를 맨 앞으로 옮겼습니다." } else { "표를 맨 뒤로 옮겼습니다." }),
+                        Ok(false) => preview.show_notice(if front { "표가 이미 맨 앞에 있습니다." } else { "표가 이미 맨 뒤에 있습니다." }),
+                        Err(_) => preview.show_notice("이 표의 순서는 바꿀 수 없습니다."),
+                    });
+                }
+                return Some(None);
+            }
             // 글 앞으로 (Shift+Home) and 글 뒤로 (Shift+End) float the table over or under the text.
             (false, true) if key == VK_HOME.0 || key == VK_END.0 => {
                 if first {

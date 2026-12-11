@@ -157,6 +157,26 @@ impl Preview {
     /// ↑/↓ through a top-level table as Hangul's caret goes: from the body into the cell under the
     /// caret, a line within the cell, then the cell above or below, and out of the table after its
     /// first or last row. None when no table is involved; the body move handles that.
+    /// 표 빠져나가기 (Shift+Esc): from a cell or a cell block of a top-level table the caret goes
+    /// just after the table, at the end of the paragraph that holds it, as in Hangul.
+    pub(crate) fn leave_table(&mut self) -> bool {
+        let Some((path, _)) = self.cell_view_location() else { return false };
+        if !path.owners().is_empty() {
+            return false;
+        }
+        let anchor = path.root().anchor;
+        // Where the holding paragraph takes no caret, the paragraph after the table does.
+        let after = anchor.index.checked_add(1).map(|index| TextPosition { paragraph: Paragraph { index, ..anchor }, byte: 0 });
+        let end = self.editor.paragraph(self.version, anchor).ok().map(|text| TextPosition { paragraph: anchor, byte: text.len() });
+        for target in [end, after].into_iter().flatten() {
+            if self.editor.caret_rect(self.version, target).is_ok() && self.set_body_selection(target, target, true).is_some() {
+                self.clear_wrapped_line_end();
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn move_vertical_through_table(&mut self, down: bool) -> Option<BodyCaretRect> {
         let page = self.page.as_ref()?.clone();
         let regions = &page.table_cells;
@@ -545,6 +565,59 @@ mod tests {
         let text = |preview: &Preview, column| preview.editor.cell_paragraph(preview.version, CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
         assert_eq!((text(&preview, 0), text(&preview, 1), text(&preview, 2)), (String::new(), String::new(), "33".to_owned()));
         assert!(preview.cell_view_active(), "the block stays");
+    }
+
+    #[test]
+    fn cell_block_rows_and_leaving_the_table_follow_hangul() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        for character in "11".chars() {
+            assert!(preview.insert_character(character));
+        }
+        let rows = |preview: &Preview| {
+            let table = preview.cell_view_location().unwrap().0.root();
+            (0..5).take_while(|&row| preview.editor.cell_paragraph(preview.version, CellParagraph { table, row, column: 0, paragraph: 0 }).is_ok()).count()
+        };
+        assert!(preview.toggle_cell_block());
+        assert!(preview.insert_row_below_cell_block());
+        assert_eq!(rows(&preview), 3);
+        assert!(preview.cell_view_active(), "the block stays after Ctrl+Enter");
+        assert!(preview.delete_cell_block_rows());
+        assert_eq!(rows(&preview), 2);
+        let caret = preview.cell_focus.unwrap().caret;
+        assert_eq!((caret.paragraph.row, caret.paragraph.column), (0, 0));
+        assert_eq!(preview.editor.cell_paragraph(preview.version, caret.paragraph), Ok(""), "the new row moved up");
+        let anchor = caret.paragraph.table.anchor;
+        assert!(preview.leave_table());
+        assert!(preview.cell_focus.is_none() && !preview.cell_view_active());
+        assert!(preview.caret.paragraph == anchor || preview.caret == TextPosition { paragraph: Paragraph { index: anchor.index + 1, ..anchor }, byte: 0 });
+    }
+
+    #[test]
+    fn a_chosen_table_takes_hanguls_first_cell_and_erase_keys() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let choose = |preview: &mut Preview| {
+            let cells = preview.page().unwrap().table_cells.clone();
+            let left = cells.iter().map(|cell| cell.bounds.x).fold(f64::MAX, f64::min) - 2.0;
+            let top = cells.iter().map(|cell| cell.bounds.y).fold(f64::MAX, f64::min) - 2.0;
+            let right = cells.iter().map(|cell| cell.bounds.x + cell.bounds.width).fold(f64::MIN, f64::max) + 2.0;
+            let bottom = cells.iter().map(|cell| cell.bounds.y + cell.bounds.height).fold(f64::MIN, f64::max) + 2.0;
+            assert_eq!(preview.select_objects_in_box((left, top), (right, bottom), false), 1);
+        };
+        choose(&mut preview);
+        let table = preview.boxed_table().expect("the table is chosen");
+        assert!(preview.select_boxed_table_first_cell());
+        assert!(preview.cell_view_active() && preview.boxed_table().is_none(), "F5 takes the first cell as a block");
+        let (path, location) = preview.cell_view_location().unwrap();
+        assert_eq!(path.root(), table);
+        assert!(matches!(location, CellViewLocation::Block { anchor, focus } if (anchor.row, anchor.column, focus.row, focus.column) == (0, 0, 0, 0)));
+        preview.leave_table();
+        choose(&mut preview);
+        preview.erase_selection();
+        assert!(preview.page().unwrap().table_cells.is_empty(), "Ctrl+E takes the chosen table away");
     }
 
     #[test]

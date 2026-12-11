@@ -186,3 +186,29 @@ mod tests {
         assert!(page_box_objects(preview.page().unwrap()).is_empty());
     }
 }
+
+impl Preview {
+    /// The one table 개체 선택's box holds, when that is all it holds (Hangul's 표를 선택한 상태).
+    pub(crate) fn boxed_table(&self) -> Option<jueony_editor_native::TableAddress> {
+        if !self.has_box_selection() {
+            return None;
+        }
+        let (_, _, chosen) = self.box_selection.as_ref()?;
+        let [(owner, _)] = chosen.as_slice() else { return None };
+        self.page()?.table_cells.iter()
+            .find(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control)
+            .map(|cell| cell.table)
+    }
+
+    /// F5 on a chosen table: its first cell as a cell block (첫째 셀 선택).
+    pub(crate) fn select_boxed_table_first_cell(&mut self) -> bool {
+        let Some(table) = self.boxed_table() else { return false };
+        let paragraph = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let caret = jueony_editor_native::CellTextPosition { paragraph, byte: 0 };
+        if self.editor.cell_caret_rect(self.version, caret).is_err() || self.set_cell_selection(caret, 0).is_none() {
+            return false;
+        }
+        self.box_selection = None;
+        self.toggle_cell_block()
+    }
+}

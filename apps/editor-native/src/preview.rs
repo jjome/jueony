@@ -4692,6 +4692,51 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(true)
     }
 
+    /// Ctrl+Enter on a cell block of a top-level table: a row goes in below the block's last
+    /// row and the block stays, as in Hangul.
+    pub(crate) fn insert_row_below_cell_block(&mut self) -> bool {
+        let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() else { return false };
+        if !path.owners().is_empty() {
+            return false;
+        }
+        let bottom = CellCoordinate { row: anchor.row.max(focus.row), column: focus.column };
+        if self.set_cell_view(path, CellViewLocation::Caret { cell: bottom, paragraph: 0, byte: 0 }).is_none() {
+            return false;
+        }
+        let before = self.version;
+        self.insert_table_row(true);
+        let grew = self.version != before;
+        // The table's address can move with the edit, so the block is taken again from the caret.
+        if let Some(table) = self.cell_focus.map(|cell| cell.caret.paragraph.table) {
+            if let Ok(path) = CellTablePath::new(table, &[]) {
+                self.set_cell_view(path, CellViewLocation::Block { anchor, focus });
+            }
+        }
+        grew
+    }
+
+    /// Ctrl+Backspace on a cell block of a top-level table: every row the block spans goes, and
+    /// the caret stays in the first column of the block at the row that follows, as in Hangul.
+    pub(crate) fn delete_cell_block_rows(&mut self) -> bool {
+        let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() else { return false };
+        if !path.owners().is_empty() {
+            return false;
+        }
+        let top = CellCoordinate { row: anchor.row.min(focus.row), column: anchor.column.min(focus.column) };
+        if self.set_cell_view(path, CellViewLocation::Caret { cell: top, paragraph: 0, byte: 0 }).is_none() {
+            return false;
+        }
+        let start = self.version;
+        for _ in top.row..=anchor.row.max(focus.row) {
+            let before = self.version;
+            self.delete_table_strip(true);
+            if self.version == before {
+                break;
+            }
+        }
+        self.version != start
+    }
+
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
         self.block_selection = None;
         let Some((path, location)) = self.cell_view_location() else { return false };
@@ -8225,8 +8270,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// 지우기 (Ctrl+E): removes what is selected. As in Hangul, a bare caret with nothing selected
     /// is left alone instead of losing the next character.
     pub(crate) fn erase_selection(&mut self) {
-        // On a cell block it empties the cells (셀 내용 지우기).
+        // On a cell block it empties the cells (셀 내용 지우기); on 개체 선택's box it takes the
+        // chosen objects away.
         if self.cell_view_active() && self.clear_cell_block().is_ok() {
+            return;
+        }
+        if self.has_box_selection() {
+            let _ = self.delete_box_objects();
             return;
         }
         let bare_caret = self.selection.anchor().is_none_or(|anchor| anchor == self.caret)

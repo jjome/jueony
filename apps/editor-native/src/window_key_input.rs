@@ -14,8 +14,50 @@ impl WindowState {
         });
     }
 
+    /// A key pressed while 개체 선택 holds just one table: `None` when it is not one of the keys
+    /// Hangul gives that state, `Some(None)` when it ran, and `Some(Some(label))` for a Hangul
+    /// feature Jueony does not have yet.
+    fn chosen_table_key(&self, hwnd: HWND, key: u16, control: bool, shift: bool, state: LPARAM) -> Option<Option<&'static str>> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_E, VK_L, VK_NEXT, VK_P, VK_PRIOR, VK_T};
+        if self.tsf_is_composing() || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.boxed_table().is_some())
+        {
+            return None;
+        }
+        let first = state.0 & PREVIOUS_KEY_STATE == 0;
+        let missing = match (control, shift) {
+            (false, false) if key == VK_F5.0 => {
+                if first {
+                    self.run_edit_key(hwnd, |preview| { preview.select_boxed_table_first_cell(); });
+                }
+                return Some(None);
+            }
+            // 지우기 takes the chosen table away, as Delete does.
+            (true, false) if key == VK_E.0 => {
+                if first {
+                    self.delete_boxed_objects(hwnd);
+                }
+                return Some(None);
+            }
+            (false, false) if key == VK_T.0 => "표 뒤집기",
+            (false, false) if key == VK_P.0 => "개체 속성",
+            (false, false) if key == VK_L.0 => "테두리 속성",
+            (false, false) if key == VK_C.0 => "배경 속성",
+            (false, true) if key == VK_PRIOR.0 => "맨 앞으로",
+            (false, true) if key == VK_NEXT.0 => "맨 뒤로",
+            (false, true) if key == VK_HOME.0 => "글 앞으로",
+            (false, true) if key == VK_END.0 => "글 뒤로",
+            _ => return None,
+        };
+        Some(first.then_some(missing))
+    }
+
     pub(super) fn character(&self, hwnd: HWND, input: WPARAM) {
         if self.cell_view_active() {
+            return;
+        }
+        // A chosen table takes letters as its own keys, not as text.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.boxed_table().is_some()) {
             return;
         }
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -67,6 +109,15 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        // 표를 선택한 상태 (a table chosen by 개체 선택): Hangul's own keys for it.
+        if unsafe { GetFocus() } == hwnd {
+            if let Some(missing) = self.chosen_table_key(hwnd, key, control, shift, state) {
+                if let Some(label) = missing {
+                    self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
+                }
+                return true;
+            }
+        }
         // <Insert> switches 삽입 and 수정, as the status bar shows; 삽입 잠금 keeps 삽입.
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_INSERT.0 && !control && !shift
             && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) && unsafe { GetFocus() } == hwnd
@@ -93,6 +144,19 @@ impl WindowState {
         // In a table cell Hangul's Ctrl+Enter adds a row below, Ctrl+Backspace deletes the row, and
         // Ctrl+Shift+H·V·J·B·K·N type the row or column sum, average or product at the caret.
         let alt_down = pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
+        // On a cell block the same two keys act on the rows the block spans.
+        if control && !alt_down && !shift && self.cell_view_active() && unsafe { GetFocus() } == hwnd
+            && (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 || key == VK_BACK.0)
+        {
+            if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                self.cancel_text_drag(hwnd);
+                let insert = key != VK_BACK.0;
+                self.run_edit_key(hwnd, |preview| {
+                    if insert { preview.insert_row_below_cell_block(); } else { preview.delete_cell_block_rows(); }
+                });
+            }
+            return true;
+        }
         if control && !alt_down && self.cell_has_focus() && !self.cell_view_active() && unsafe { GetFocus() } == hwnd {
             use crate::preview::CellAggregate::{Average, Product, Sum};
             use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_H, VK_J, VK_K, VK_N, VK_RETURN, VK_V};
@@ -209,6 +273,13 @@ impl WindowState {
             && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active())
         {
             self.run_edit_key(hwnd, Preview::cancel_block_selection);
+            return true;
+        }
+        // Shift+Esc leaves the table (표 빠져나가기).
+        if key == VK_ESCAPE.0 && !control && shift && (self.cell_has_focus() || self.cell_view_active()) {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, |preview| { preview.leave_table(); });
+            }
             return true;
         }
         // Shift+F5 also takes the current cell as a block (Hangul: 셀 블록 확장으로 시작).

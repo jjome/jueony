@@ -3830,6 +3830,17 @@ impl Document {
         self.inner.set_table_look(table, look)
     }
 
+    /// 표/셀 속성's 너비 and 높이 of a simple body table.
+    pub fn table_size(&self, table: TableAddress) -> Result<(PageLength, PageLength), EditDocumentError> {
+        self.inner.table_size(table)
+    }
+
+    /// Gives a simple body table a new 너비 and 높이, each column and row keeping its share; false
+    /// when it already had that size.
+    pub fn set_table_size(&mut self, table: TableAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_size(table, size)
+    }
+
     /// 셀 간격 of a body table in HWP units.
     pub fn table_cell_spacing(&self, table: TableAddress) -> Result<i16, EditDocumentError> {
         self.inner.table_cell_spacing(table)

@@ -2410,6 +2410,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_cell_spacing(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_size(&self, version: DocumentVersion, table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
+        self.editing.table_size(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_size(&mut self, version: DocumentVersion, table: TableAddress, size: (PageLength, PageLength)) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_size(document, version, table, size)
+    }
+
     pub(crate) fn set_table_cell_spacing(&mut self, version: DocumentVersion, table: TableAddress, spacing: i16) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_table_cell_spacing(document, version, table, spacing)

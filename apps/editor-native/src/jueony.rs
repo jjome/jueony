@@ -2704,6 +2704,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// 너비 and 높이 of a whole simple body table.
+    pub fn table_size(&self, version: DocumentVersion, table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
+        self.host.table_size(version, table)
+    }
+
+    /// Gives a simple body table a new 너비 and 높이, each column and row keeping its share, as one edit.
+    pub fn set_table_size(&mut self, version: DocumentVersion, table: TableAddress, size: (PageLength, PageLength)) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_size(version, table, size)
+    }
+
     /// 셀 간격 of a body table in HWP units.
     pub fn table_cell_spacing(&self, version: DocumentVersion, table: TableAddress) -> Result<i16, DocumentError> {
         self.host.table_cell_spacing(version, table)

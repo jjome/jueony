@@ -266,6 +266,113 @@ impl EngineDocument {
     }
 }
 
+/// `sizes` scaled to add up to `total`, each in proportion, the rounding left on the last.
+fn scale_tracks(sizes: &[u32], total: u32) -> Option<Vec<u32>> {
+    let old: u64 = sizes.iter().map(|&size| u64::from(size)).sum();
+    if old == 0 {
+        return None;
+    }
+    let mut scaled: Vec<u32> = sizes.iter()
+        .map(|&size| u32::try_from(u64::from(size) * u64::from(total) / old).ok())
+        .collect::<Option<_>>()?;
+    let given: u32 = scaled.iter().sum();
+    *scaled.last_mut()? += total.checked_sub(given)?;
+    scaled.iter().all(|&size| size >= MIN_SIZE).then_some(scaled)
+}
+
+impl EngineDocument {
+    /// 표/셀 속성's 너비 and 높이 for a whole simple table.
+    pub(crate) fn table_size(&self, address: TableAddress) -> Result<(PageLength, PageLength), EditDocumentError> {
+        let table = self.simple_geometry_table(address)?;
+        // The table's own height, as Hangul shows it: rows grow past their stored height to fit text.
+        Ok((PageLength(table.common.width), PageLength(table.common.height.max(1))))
+    }
+
+    /// Gives a simple table a new 너비 and 높이: every column and row keeps its share. The table
+    /// keeps the size through HWP and HWPX saves. False when it already had it.
+    pub(crate) fn set_table_size(&mut self, address: TableAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        let old = self.table_size(address)?;
+        if old == size {
+            return Ok(false);
+        }
+        let table = self.simple_geometry_table(address)?;
+        let section = &self.core.document().sections[address.anchor.section];
+        let body = PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        if size.0.0 > body.width() as u32 || size.1.0 > (i32::MAX as u32) / 2 {
+            return Err(InvalidRange);
+        }
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let width_of = |column: u16| table.cell_index_at(0, column).map(|index| table.cells[index].width);
+        let height_of = |row: u16| table.cell_index_at(row, 0).map(|index| table.cells[index].height);
+        let widths: Vec<u32> = (0..table.col_count).map(width_of).collect::<Option<_>>().ok_or(UnsupportedContent)?;
+        let heights: Vec<u32> = (0..table.row_count).map(height_of).collect::<Option<_>>().ok_or(UnsupportedContent)?;
+        let new_widths = scale_tracks(&widths, size.0.0).ok_or(InvalidRange)?;
+        // The table runs past its rows by a fixed amount (their spacing); the rows take the rest.
+        let rows_now: u32 = heights.iter().sum();
+        let beyond = old.1.0.saturating_sub(rows_now);
+        let new_heights = scale_tracks(&heights, size.1.0.checked_sub(beyond).ok_or(InvalidRange)?).ok_or(InvalidRange)?;
+        let mut expected = Vec::with_capacity(table.cells.len());
+        let mut updates = Vec::new();
+        for (index, cell) in table.cells.iter().enumerate() {
+            let (width, height) = (new_widths[usize::from(cell.col)], new_heights[usize::from(cell.row)]);
+            expected.push((width, height));
+            let (dw, dh) = (i64::from(width) - i64::from(cell.width), i64::from(height) - i64::from(cell.height));
+            if dw != 0 || dh != 0 {
+                updates.push(serde_json::json!({ "cellIdx": index, "widthDelta": dw, "heightDelta": dh }));
+            }
+        }
+        let updates = serde_json::Value::Array(updates).to_string();
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let table = body_table(&candidate.core, address).ok_or(EditFailed)?;
+            (table.cells.iter().map(|cell| (cell.width, cell.height)).eq(expected.iter().copied())
+                && candidate.table_size(address)?.0 == size.0).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let edited = self.atomic_edit(|core| {
+            core.resize_table_cells_by_cell_path_native(
+                address.anchor.section, address.anchor.paragraph, &[(address.control, 0, 0)], &updates,
+            ).map_err(|_| EditFailed)?;
+            Ok(())
+        });
+        let verified = edited.and_then(|()| check(self)).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod table_size_tests {
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_table_takes_a_new_width_and_height_in_proportion() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 3, PageLength(30000)).unwrap().table;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            let (_, height) = copy.inner.table_size(table).unwrap();
+            let wanted = (PageLength(24000), PageLength(height.0 * 2));
+            assert_eq!(copy.inner.set_table_size(table, wanted), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.table_size(table), Ok(wanted), "{format:?}");
+            assert_eq!(copy.inner.set_table_size(table, wanted), Ok(false));
+            assert_eq!(copy.inner.set_table_size(table, (PageLength(100), wanted.1)), Err(crate::EditDocumentError::InvalidRange));
+        }
+    }
+}
+
 fn verify_hwp_column_text_fits(core: &super::DocumentCore, address: TableAddress) -> Result<(), EditDocumentError> {
     use super::{RenderNode, RenderNodeType, page_rect};
     use EditDocumentError::{EditFailed, UnsupportedContent};

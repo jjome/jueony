@@ -22,6 +22,8 @@ pub(crate) struct TableProperties {
     pub(crate) placement: Option<(bool, u8)>,
     /// 셀 간격 in HWP units; `None` when Jueony cannot change it here.
     pub(crate) cell_spacing: Option<i16>,
+    /// 너비 and 높이 of the whole table; `None` when Jueony cannot change them here.
+    pub(crate) size: Option<(jueony_editor_native::PageLength, jueony_editor_native::PageLength)>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -53,7 +55,8 @@ impl Preview {
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
         let placement = self.editor.table_placement(self.version, table).ok();
         let cell_spacing = self.editor.table_cell_spacing(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing }))
+        let size = self.editor.table_size(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size }))
     }
 
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
@@ -127,6 +130,10 @@ impl Preview {
         let table = target.table;
         let mut version = self.version;
         let result = (|| {
+            // The size goes first, so a narrower table can then take wider margins.
+            if let (Some(size), true) = (after.size, after.size != before.size) {
+                version = self.editor.set_table_size(version, table, size)?;
+            }
             if let (Some(outer), true) = (after.outer, after.outer != before.outer) {
                 version = self.editor.set_table_outer_margin(version, table, outer)?;
             }
@@ -188,6 +195,7 @@ mod tests {
             fill: Some([255, 255, 0]),
             placement: Some((false, 2)),
             cell_spacing: Some(141),
+            size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
         // The caret left the table; choose it again through its first cell.

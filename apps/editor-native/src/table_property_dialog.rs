@@ -32,6 +32,8 @@ const FIRST_TAB: u16 = 4000;
 pub(crate) const TABS: [&str; 5] = ["기본", "여백/캡션", "테두리", "배경", "표"];
 
 // 기본
+const WIDTH: u16 = 4003;
+const HEIGHT: u16 = 4006;
 const TREAT: u16 = 4009;
 /// 본문과의 배치: 어울림, 자리 차지, 글 앞으로, 글 뒤로.
 const WRAP_FIRST: u16 = 4011;
@@ -83,10 +85,10 @@ static CONTROLS: [Control; 121] = {
         c(4000, Kind::Section, [29, 54, 521, 16], "크기"),
         c(4001, Kind::Label, [44, 79, 22, 24], "너비"),
         off(4002, Kind::Combo, [72, 79, 150, 24], ""),
-        off_field(4003, [232, 82, 70, 18], "mm"),
+        field(WIDTH, [232, 82, 70, 18], "mm"),
         c(4004, Kind::Label, [44, 109, 22, 24], "높이"),
         off(4005, Kind::Combo, [72, 109, 150, 24], ""),
-        off_field(4006, [232, 112, 70, 18], "mm"),
+        field(HEIGHT, [232, 112, 70, 18], "mm"),
         off(4007, Kind::Check, [44, 139, 90, 18], "크기 고정"),
         c(4008, Kind::Section, [29, 163, 521, 16], "위치"),
         c(TREAT, Kind::Check, [44, 188, 110, 18], "글자처럼 취급"),
@@ -378,6 +380,19 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let _ = unsafe { CheckDlgButton(window, i32::from(SPACING_ON), if spaced { BST_CHECKED } else { BST_UNCHECKED }) };
     set_text(window, SPACING, &mm_text(current.cell_spacing.unwrap_or(0)));
     enable_spacing(window, current.cell_spacing.is_some(), spaced);
+    for (id, length) in [(WIDTH, current.size.map(|size| size.0)), (HEIGHT, current.size.map(|size| size.1))] {
+        match length {
+            Some(length) => set_text(window, id, &length_text(length)),
+            None => if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+            },
+        }
+    }
+}
+
+/// A table length in millimetres to two places, as Hangul shows 너비 and 높이.
+pub(crate) fn length_text(length: jueony_editor_native::PageLength) -> String {
+    format!("{:.2}", f64::from(length.0) * 25.4 / 7200.0)
 }
 
 /// 셀 간격's field follows its check box; both grey when the table cannot take it.
@@ -416,6 +431,18 @@ fn read_lengths(window: HWND, ids: [u16; 4], current: Option<[i16; 4]>) -> Resul
 /// Reads the dialog back; the first field that is not 0~100 mm is named.
 fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<TableProperties, u16> {
     let outer = read_lengths(window, OUTER, current.outer)?;
+    let size = match current.size {
+        None => None,
+        Some((width, height)) => {
+            // A field left as shown keeps the exact length; the text rounds it to 0.01 mm.
+            let read = |id: u16, shown: jueony_editor_native::PageLength| {
+                let typed = text(window, id);
+                if typed.trim() == length_text(shown) { return Ok(shown) }
+                crate::page_setup_dialog::parse_mm(typed.trim().trim_end_matches("mm").trim()).ok_or(id)
+            };
+            Some((read(WIDTH, width)?, read(HEIGHT, height)?))
+        }
+    };
     let spaced = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
     let cell_spacing = match (current.cell_spacing, spaced) {
         (None, _) => None,
@@ -438,6 +465,7 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
             (unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0, choices.wrap.get())
         }),
         cell_spacing,
+        size,
     })
 }
 

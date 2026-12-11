@@ -1870,6 +1870,14 @@ impl DocumentEngine for RhwpWrap {
         document.table_cell_spacing(engine_table(table)).map_err(edit_error)
     }
 
+    fn table_size(&self, document: &Document, table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
+        document.table_size(engine_table(table)).map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn set_table_size(&self, document: &mut Document, table: TableAddress, (width, height): (PageLength, PageLength)) -> Result<bool, DocumentError> {
+        document.set_table_size(engine_table(table), (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0))).map_err(edit_error)
+    }
+
     fn set_table_cell_spacing(&self, document: &mut Document, table: TableAddress, spacing: i16) -> Result<bool, DocumentError> {
         document.set_table_cell_spacing(engine_table(table), spacing).map_err(edit_error)
     }

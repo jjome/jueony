@@ -2433,6 +2433,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_spacing(&document.document, table)
     }
 
+    pub(crate) fn table_size(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.table_size(&document.document, table)
+    }
+
+    pub(crate) fn set_table_size(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_size(document, table, size).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_cell_spacing(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, spacing: i16,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1413,6 +1413,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 너비 and 높이 of a whole simple body table.
+    fn table_size(&self, _document: &Self::Document, _table: TableAddress) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_size(&self, _document: &mut Self::Document, _table: TableAddress, _size: (PageLength, PageLength)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_cell_spacing(&self, _document: &mut Self::Document, _table: TableAddress, _spacing: i16) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

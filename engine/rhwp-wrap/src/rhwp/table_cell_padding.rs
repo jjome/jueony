@@ -7,8 +7,9 @@ use ::rhwp::model::{raw_provenance::{record_digest, section_model_digest}, table
 
 impl EngineDocument {
     pub(super) fn padding_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
+        // A new document (no opened format) saves as HWPX by default and is checked the same way.
         let table = self.simple_geometry_table(address)?;
-        if self.opened_format != Some(DocumentFormat::Hwpx) {
+        if !matches!(self.opened_format, Some(DocumentFormat::Hwpx) | None) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         Ok(table)
@@ -16,9 +17,11 @@ impl EngineDocument {
 
     pub(super) fn simple_geometry_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        // A caption under the table leaves its margins and padding as they are.
+        let uncaptioned = || { let mut copy = table.clone(); copy.caption = None; copy };
         if table.cells.len() > 200
             || table.common.allow_overlap || !simple_table_anchor(&self.core, address)
-            || !supports_simple_table_grid(table)
+            || !(if table.caption.is_some() { supports_simple_table_grid(&uncaptioned()) } else { supports_simple_table_grid(table) })
             || table.cells.iter().flat_map(|cell| &cell.paragraphs).any(|paragraph| {
                 paragraph.char_shapes.windows(2).any(|pair| pair[0].char_shape_id != pair[1].char_shape_id)
             })

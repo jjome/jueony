@@ -39,10 +39,15 @@ impl WindowState {
                 }
                 return Some(None);
             }
+            // 개체 속성 (P), 테두리 (L) and 배경 (C): 표/셀 속성 on that tab.
+            (false, false) if key == VK_P.0 || key == VK_L.0 || key == VK_C.0 => {
+                if first {
+                    let tab = if key == VK_P.0 { 0 } else if key == VK_L.0 { 2 } else { 3 };
+                    self.open_table_properties(hwnd, tab);
+                }
+                return Some(None);
+            }
             (false, false) if key == VK_T.0 => "표 뒤집기",
-            (false, false) if key == VK_P.0 => "개체 속성",
-            (false, false) if key == VK_L.0 => "테두리 속성",
-            (false, false) if key == VK_C.0 => "배경 속성",
             (false, true) if key == VK_PRIOR.0 => "맨 앞으로",
             (false, true) if key == VK_NEXT.0 => "맨 뒤로",
             (false, true) if key == VK_HOME.0 => "글 앞으로",

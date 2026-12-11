@@ -29,6 +29,9 @@ mod rectangle_set_view;
 mod rectangle_object_mix;
 #[path = "preview/object_box.rs"]
 mod object_box;
+#[path = "preview/table_properties.rs"]
+mod table_properties;
+pub(crate) use table_properties::TableProperties;
 #[cfg(test)]
 #[path = "preview/template_document_test.rs"]
 mod template_document_test;

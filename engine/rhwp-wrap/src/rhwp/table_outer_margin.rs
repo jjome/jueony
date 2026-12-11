@@ -22,17 +22,12 @@ fn cache_agrees(table: &Table, values: [i16; 4]) -> bool {
 
 impl EngineDocument {
     pub(crate) fn table_outer_margin(&self, address: TableAddress) -> Result<[i16; 4], EditDocumentError> {
+        // Any simple body table of an opened or new document whose two stored copies agree.
         let table = self.simple_geometry_table(address)?;
         let section = &self.core.document().sections[address.anchor.section];
-        if !matches!(self.opened_format, Some(DocumentFormat::Hwp | DocumentFormat::Hwpx))
-            || self.core.document().sections.len() != 1 || self.core.page_count() != 1
-            || table.row_count != 2 || table.col_count != 2
-            || !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !cache_agrees(table, values(table))
-        {
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) || !cache_agrees(table, values(table)) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        table_projection(&self.core, address)?;
         Ok(values(table))
     }
 
@@ -41,8 +36,9 @@ impl EngineDocument {
         let old = self.table_outer_margin(address)?;
         if margin.iter().any(|unit| !(0..=28346).contains(unit)) { return Err(InvalidRange); }
         if old == margin { return Ok(()); }
-        let format = self.opened_format.ok_or(UnsupportedContent)?;
-        let (before_cells, adjacent) = table_projection(&self.core, address)?;
+        // A new document is checked through the format Jueony saves by default.
+        let format = self.opened_format.unwrap_or(DocumentFormat::Hwpx);
+        let before_projection = table_projection(&self.core, address)?;
         let document = self.core.document();
         let resources = document_resource_state(document);
         let anchor = address.anchor;
@@ -84,8 +80,10 @@ impl EngineDocument {
                 || document_resource_state(document) != resources
                 || other_section_state(document, anchor.section) != neighbors
             { return Err(UnsupportedContent); }
-            let (after_cells, after_adjacent) = table_projection(core, address)?;
-            if before_cells != after_cells || adjacent != after_adjacent { return Err(UnsupportedContent); }
+            // On a one-page document the cells keep their sizes and other tables their places.
+            if before_projection.is_some() && table_projection(core, address)? != before_projection {
+                return Err(UnsupportedContent);
+            }
             let saved = match format {
                 DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
                 DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
@@ -94,23 +92,29 @@ impl EngineDocument {
             let reopened = EngineDocument::open(&saved.into_bytes()).map_err(|_| EditFailed)?;
             let live = body_table(core, address).ok_or(EditFailed)?;
             let read = body_table(&reopened.core, address).ok_or(EditFailed)?;
-            if reopened.table_outer_margin(address)? != margin
-                || super::table_cell_padding::hwp_layout(core, address, live, true)?
-                    != super::table_cell_padding::hwp_layout(&reopened.core, address, read, true)?
+            // The cell layout check reads small tables only; where it reads both, they agree.
+            let layouts = (
+                super::table_cell_padding::hwp_layout(core, address, live, true).ok(),
+                super::table_cell_padding::hwp_layout(&reopened.core, address, read, true).ok(),
+            );
+            if reopened.table_outer_margin(address)? != margin || layouts.0.is_some() != layouts.1.is_some()
+                || matches!(&layouts, (Some(before), Some(after)) if before != after)
             { return Err(UnsupportedContent); }
             Ok(())
         })
     }
 }
 
+/// The table's cells relative to the table and the other tables' places, when the document is
+/// one page that holds the whole table; `None` otherwise.
 fn table_projection(core: &DocumentCore, address: TableAddress)
-    -> Result<(Vec<[i64; 4]>, Vec<Rect>), EditDocumentError>
+    -> Result<Option<(Vec<[i64; 4]>, Vec<Rect>)>, EditDocumentError>
 {
-    use EditDocumentError::{EditFailed, UnsupportedContent};
-    if core.page_count() != 1 { return Err(UnsupportedContent); }
+    use EditDocumentError::{EditFailed, InvalidRange};
+    if core.page_count() != 1 { return Ok(None); }
+    let table = body_table(core, address).ok_or(InvalidRange)?;
     let page = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
-    let target = complete_table_fragment(&page.root, address, 2, 2).map_err(|_| UnsupportedContent)?
-        .ok_or(UnsupportedContent)?;
+    let Ok(Some(target)) = complete_table_fragment(&page.root, address, table.row_count, table.col_count) else { return Ok(None) };
     fn other(node: &RenderNode, target: &RenderNode, output: &mut Vec<Rect>) {
         if !node.visible || node.editor_only || std::ptr::eq(node, target) { return; }
         if matches!(node.node_type, RenderNodeType::Table(_)) { output.push(page_rect(node.bbox)); }
@@ -124,7 +128,7 @@ fn table_projection(core: &DocumentCore, address: TableAddress)
             let r = page_rect(node.bbox);
             [r.x - origin.x, r.y - origin.y, r.width, r.height].map(|value| (value * 1e9).round() as i64)
         }).collect();
-    Ok((cells, adjacent))
+    Ok(Some((cells, adjacent)))
 }
 
 #[cfg(test)]
@@ -175,6 +179,23 @@ mod tests {
             let before = doc.encode(format).unwrap();
             assert_eq!(doc.set_table_outer_margin(table, [617, 823, 1029, 1237]), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn outer_margin_and_default_padding_change_on_a_larger_table_of_a_new_document() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 3, 4, PageLength(30000)).unwrap().table;
+        let margin = [567, 567, 283, 850];
+        assert_eq!(doc.set_table_outer_margin(table, margin), Ok(()));
+        assert_eq!(doc.set_table_default_padding(table, [283, 283, 141, 141]), Ok(()));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.table_outer_margin(table), Ok(margin), "{format:?}");
+            if format == DocumentFormat::Hwpx {
+                assert_eq!(reopened.table_default_padding(table), Ok([283, 283, 141, 141]));
+            }
         }
     }
 }

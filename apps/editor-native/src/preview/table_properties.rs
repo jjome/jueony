@@ -1,0 +1,120 @@
+//! 표/셀 속성 for a whole table (P, L and C on a chosen table): the settings Jueony can read and
+//! change, gathered for one dialog and applied together.
+
+use super::*;
+use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, TableAddress, TablePagination};
+
+/// What 표/셀 속성 shows and changes for one body table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableProperties {
+    /// 바깥 여백: left, right, top, bottom in HWP units; `None` when Jueony cannot change it here.
+    pub(crate) outer: Option<[i16; 4]>,
+    /// 모든 셀의 안 여백: left, right, top, bottom in HWP units; `None` when Jueony cannot change it here.
+    pub(crate) padding: Option<[i16; 4]>,
+    /// 쪽 경계에서 나누는 방식과 제목 줄 자동 반복.
+    pub(crate) pagination: TablePagination,
+    /// Whether the table has a caption.
+    pub(crate) caption: bool,
+    /// The fill of every cell when they share one; `None` for no fill or mixed fills.
+    pub(crate) fill: Option<[u8; 3]>,
+}
+
+/// The table and document version the dialog was opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TablePropertiesTarget {
+    version: DocumentVersion,
+    table: TableAddress,
+}
+
+impl Preview {
+    /// The chosen table, or the top-level table holding the caret or the cell block.
+    fn properties_table(&self) -> Option<TableAddress> {
+        self.boxed_table().or_else(|| {
+            let (path, _) = self.cell_view_location()?;
+            path.owners().is_empty().then(|| path.root())
+        })
+    }
+
+    /// The settings of the table 표/셀 속성 would open on.
+    pub(crate) fn table_properties(&self) -> Option<(TablePropertiesTarget, TableProperties)> {
+        let table = self.properties_table()?;
+        let outer = self.editor.table_outer_margin(self.version, table).ok();
+        let padding = self.editor.table_default_padding(self.version, table).ok();
+        let pagination = self.editor.table_pagination(self.version, table).ok()?;
+        let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+        let caption = self.editor.body_object_owners(self.version, table.anchor, BodyObjectStory::Caption)
+            .is_ok_and(|owners| owners.contains(&owner));
+        // Cells with different or patterned fills read as no shared fill.
+        let fill = self.editor.table_fill(self.version, table).ok().flatten();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill }))
+    }
+
+    /// Applies what changed from `before` to `after`, each part as its own edit. Returns whether
+    /// anything changed; the first part that cannot be applied stops the rest.
+    pub(crate) fn apply_table_properties(
+        &mut self, target: TablePropertiesTarget, before: TableProperties, after: TableProperties,
+    ) -> Result<bool, DocumentError> {
+        if target.version != self.version || self.properties_table() != Some(target.table) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let table = target.table;
+        let mut version = self.version;
+        let result = (|| {
+            if let (Some(outer), true) = (after.outer, after.outer != before.outer) {
+                version = self.editor.set_table_outer_margin(version, table, outer)?;
+            }
+            if let (Some(padding), true) = (after.padding, after.padding != before.padding) {
+                version = self.editor.set_table_default_padding(version, table, padding)?;
+            }
+            if after.pagination != before.pagination {
+                version = self.editor.set_table_pagination(version, table, after.pagination)?;
+            }
+            if after.fill != before.fill {
+                version = self.editor.set_table_fill(version, table, after.fill)?;
+            }
+            if after.caption && !before.caption {
+                version = self.editor.create_table_caption(version, table, "")?;
+            }
+            Ok::<(), DocumentError>(())
+        })();
+        if version != self.version {
+            self.cancel_pending_input();
+            self.box_selection = None;
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        }
+        result.map(|()| version != target.version)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::TablePageBreak;
+
+    #[test]
+    fn table_properties_read_and_apply_margins_breaks_fill_and_caption() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let (target, before) = preview.table_properties().expect("the caret's table");
+        assert!(!before.caption);
+        assert_eq!(before.fill, None);
+        let after = TableProperties {
+            outer: Some([0, 0, 567, 283]),
+            padding: Some([283, 283, 141, 141]),
+            pagination: TablePagination { page_break: TablePageBreak::None, ..before.pagination },
+            caption: true,
+            fill: Some([255, 255, 0]),
+        };
+        assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
+        // The caret left the table; choose it again through its first cell.
+        let table = target.table;
+        let caret = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
+        preview.set_cell_selection(caret, 0).unwrap();
+        let (again, read) = preview.table_properties().unwrap();
+        assert_eq!(read, after);
+        assert_eq!(preview.apply_table_properties(again, read, read), Ok(false), "nothing to change");
+        assert_eq!(preview.apply_table_properties(target, read, before), Err(DocumentError::StaleVersion), "an old target");
+    }
+
+}

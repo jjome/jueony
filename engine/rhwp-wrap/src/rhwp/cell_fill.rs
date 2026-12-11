@@ -132,6 +132,40 @@ impl EngineDocument {
         })
     }
 
+    /// 표/셀 속성's 배경 for a whole table: every cell takes one plain fill (none for `None`) and
+    /// keeps its lines. False when every cell already had it.
+    pub(crate) fn set_table_fill(&mut self, address: TableAddress, color: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
+        self.rework_table_cells(address, false, &|_, _, desired| {
+            let solid = color.map(|[r, g, b]| SolidFill { background_color: u32::from_le_bytes([r, g, b, 0]), pattern_color: 0, pattern_type: -1 });
+            desired.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
+        })
+    }
+
+    /// The one plain fill every cell of a table shares (`None` when no cell has a fill); cells that
+    /// differ, or a pattern, picture or gradation, are not read.
+    pub(crate) fn table_fill(&self, address: TableAddress) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        use EditDocumentError::UnsupportedContent;
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        let fills = &self.core.document().doc_info.border_fills;
+        let mut shared = None;
+        for (index, cell) in table.cells.iter().enumerate() {
+            let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
+            let fill = match (&border.fill.fill_type, border.fill.solid) {
+                (FillType::None, None) if border.fill == Fill::default() => None,
+                (FillType::Solid, Some(solid)) if plain_solid(&border.fill, solid) => {
+                    let [r, g, b, _] = solid.background_color.to_le_bytes();
+                    Some([r, g, b])
+                }
+                _ => return Err(UnsupportedContent),
+            };
+            if index > 0 && fill != shared {
+                return Err(UnsupportedContent);
+            }
+            shared = fill;
+        }
+        Ok(shared)
+    }
+
     /// Reshapes every cell's border and fill with `shape(row, column, border_fill)`, and with `top`
     /// also aligns the cells to the top. False when nothing changed.
     fn rework_table_cells(

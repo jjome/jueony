@@ -1385,6 +1385,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn table_fill(&self, _document: &Self::Document, _table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_fill(&self, _document: &mut Self::Document, _table: TableAddress, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_cell_fill(&self, _document: &mut Self::Document, _cell: CellParagraph, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

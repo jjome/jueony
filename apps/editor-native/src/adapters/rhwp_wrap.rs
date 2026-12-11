@@ -1844,6 +1844,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_table_look(engine_table(table), look).map_err(edit_error)
     }
 
+    fn table_fill(&self, document: &Document, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        document.table_fill(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_fill(&self, document: &mut Document, table: TableAddress, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+        document.set_table_fill(engine_table(table), color).map_err(edit_error)
+    }
+
     fn set_cell_fill(&self, document: &mut Document, cell: CellParagraph, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         document.set_cell_fill(engine_cell(cell), color).map_err(edit_error)
     }

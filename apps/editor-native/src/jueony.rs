@@ -2678,6 +2678,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_table_look(version, table, look)
     }
 
+    /// The plain fill every cell of a table shares; `None` when no cell has a fill.
+    pub fn table_fill(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.table_fill(version, table)
+    }
+
+    /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table, as one edit.
+    pub fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_fill(version, table, color)
+    }
+
     pub fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.host.cell_vertical_alignment(version, cell)
     }

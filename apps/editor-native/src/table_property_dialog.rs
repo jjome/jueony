@@ -1,0 +1,530 @@
+//! Hangul 2024's 표/셀 속성 for a chosen table (P, L and C), laid out as Hangul measures it (670 x
+//! 715 with its title bar) with its five tabs: 기본, 여백/캡션, 테두리, 배경 and 표. Jueony changes
+//! the 바깥 여백, a caption under the table, the cells' 면 색, 쪽 경계에서 나누는 방식, 제목 줄 자동
+//! 반복 and 모든 셀의 안 여백; the rest of Hangul's controls stay greyed until Jueony has them.
+
+use std::cell::{Cell, RefCell};
+
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, DrawTextW, FillRect, FrameRect, HGDIOBJ, InvalidateRect, SetBkMode, SetTextColor,
+    DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowRect, GetWindowTextW, IDCANCEL, IDOK,
+    SW_HIDE, SW_SHOW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_LBUTTONDOWN,
+};
+use windows::core::PCWSTR;
+
+use jueony_editor_native::{TablePageBreak, TablePagination};
+
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
+use crate::preview::TableProperties;
+
+const APPLY: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+
+/// Each tab owns 200 control IDs from here: 4000 기본, 4200 여백/캡션, 4400 테두리, 4600 배경, 4800 표.
+const FIRST_TAB: u16 = 4000;
+pub(crate) const TABS: [&str; 5] = ["기본", "여백/캡션", "테두리", "배경", "표"];
+
+// 여백/캡션
+const OUTER_LEFT: u16 = 4210;
+const OUTER_RIGHT: u16 = 4211;
+const OUTER_TOP: u16 = 4212;
+const OUTER_BOTTOM: u16 = 4213;
+/// The nine caption places, row by row; the centre is 캡션 없음 and only 아래 can be made.
+const CAPTION_FIRST: u16 = 4230;
+const CAPTION_NONE: u16 = CAPTION_FIRST + 4;
+const CAPTION_BELOW: u16 = CAPTION_FIRST + 7;
+// 배경
+const FILL_NONE: u16 = 4610;
+const FILL_COLOUR: u16 = 4611;
+const FILL_GRADIENT: u16 = 4612;
+const FACE: u16 = 4613;
+// 표
+const BREAK_ROW: u16 = 4810;
+const BREAK_CELL: u16 = 4811;
+const BREAK_NONE: u16 = 4812;
+const REPEAT: u16 = 4813;
+const PAD_LEFT: u16 = 4820;
+const PAD_RIGHT: u16 = 4821;
+const PAD_TOP: u16 = 4822;
+const PAD_BOTTOM: u16 = 4823;
+
+const fn off_field(id: u16, rect: [i32; 4], unit: &'static str) -> Control {
+    Control { id, kind: Kind::Field, rect, text: "", enabled: false, unit }
+}
+
+static LAYOUT: Layout = Layout { width: 668, height: 684, controls: &CONTROLS, decor: &DECOR };
+
+static DECOR: [Decor; 2] = [
+    Decor::Tabs { x: 26, y: 14, labels: &TABS },
+    Decor::Frame([16, 40, 549, 589]),
+];
+
+static CONTROLS: [Control; 120] = {
+    let [settings_label, settings_combo, settings_button] = hd::settings_row(638, 668);
+    [
+        c(APPLY, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
+        c(CANCEL, Kind::Button, [576, 45, 80, 28], "취소"),
+        // 기본: Jueony cannot change a table's size, placement, rotation or protection yet.
+        c(4000, Kind::Section, [29, 54, 521, 16], "크기"),
+        c(4001, Kind::Label, [44, 79, 22, 24], "너비"),
+        off(4002, Kind::Combo, [72, 79, 150, 24], ""),
+        off_field(4003, [232, 82, 70, 18], "mm"),
+        c(4004, Kind::Label, [44, 109, 22, 24], "높이"),
+        off(4005, Kind::Combo, [72, 109, 150, 24], ""),
+        off_field(4006, [232, 112, 70, 18], "mm"),
+        off(4007, Kind::Check, [44, 139, 90, 18], "크기 고정"),
+        c(4008, Kind::Section, [29, 163, 521, 16], "위치"),
+        off(4009, Kind::Check, [44, 188, 110, 18], "글자처럼 취급"),
+        c(4010, Kind::Label, [44, 212, 80, 24], "본문과의 배치"),
+        off(4011, Kind::Button, [44, 242, 40, 40], "어울림"),
+        off(4012, Kind::Button, [90, 242, 40, 40], "자리"),
+        off(4013, Kind::Button, [136, 242, 40, 40], "글 앞"),
+        off(4014, Kind::Button, [182, 242, 40, 40], "글 뒤"),
+        c(4015, Kind::Label, [242, 242, 47, 24], "본문 위치"),
+        off(4016, Kind::Combo, [295, 242, 91, 24], ""),
+        c(4017, Kind::Label, [44, 292, 22, 24], "가로"),
+        off(4018, Kind::Combo, [72, 292, 91, 24], ""),
+        c(4019, Kind::Label, [169, 292, 11, 24], "의"),
+        off(4020, Kind::Combo, [186, 292, 91, 24], ""),
+        c(4021, Kind::Label, [283, 292, 22, 24], "기준"),
+        off_field(4022, [315, 295, 70, 18], "mm"),
+        c(4023, Kind::Label, [44, 322, 22, 24], "세로"),
+        off(4024, Kind::Combo, [72, 322, 91, 24], ""),
+        c(4025, Kind::Label, [169, 322, 11, 24], "의"),
+        off(4026, Kind::Combo, [186, 322, 91, 24], ""),
+        c(4027, Kind::Label, [283, 322, 22, 24], "기준"),
+        off_field(4028, [315, 325, 70, 18], "mm"),
+        off(4029, Kind::Check, [44, 356, 140, 18], "쪽 영역 안으로 제한"),
+        off(4030, Kind::Check, [44, 380, 120, 18], "서로 겹침 허용"),
+        off(4031, Kind::Check, [44, 404, 250, 18], "개체와 조판 부호를 항상 같은 쪽에 놓기"),
+        c(4032, Kind::Section, [29, 428, 254, 16], "개체 회전"),
+        c(4033, Kind::Label, [44, 453, 33, 24], "회전각"),
+        off_field(4034, [87, 456, 60, 18], "°"),
+        c(4035, Kind::Section, [297, 428, 253, 16], "기울이기"),
+        c(4036, Kind::Label, [312, 453, 22, 24], "가로"),
+        off_field(4037, [344, 456, 60, 18], "°"),
+        c(4038, Kind::Label, [312, 483, 22, 24], "세로"),
+        off_field(4039, [344, 486, 60, 18], "°"),
+        c(4040, Kind::Section, [29, 513, 521, 16], "기타"),
+        c(4041, Kind::Label, [44, 538, 47, 24], "번호 종류"),
+        off(4042, Kind::Combo, [97, 538, 91, 24], ""),
+        off(4043, Kind::Check, [44, 568, 110, 18], "개체 보호하기"),
+        off(4044, Kind::Button, [300, 538, 82, 24], "개체 설명문"),
+        // 여백/캡션
+        c(4200, Kind::Section, [29, 54, 521, 16], "바깥 여백"),
+        c(4201, Kind::Label, [44, 79, 33, 24], "왼쪽"),
+        field(OUTER_LEFT, [87, 82, 60, 18], "mm"),
+        c(OUTER_LEFT + SPIN, Kind::Spin, [156, 78, 15, 25], ""),
+        c(4202, Kind::Label, [44, 109, 33, 24], "오른쪽"),
+        field(OUTER_RIGHT, [87, 112, 60, 18], "mm"),
+        c(OUTER_RIGHT + SPIN, Kind::Spin, [156, 108, 15, 25], ""),
+        c(4203, Kind::Label, [194, 79, 33, 24], "위쪽"),
+        field(OUTER_TOP, [237, 82, 60, 18], "mm"),
+        c(OUTER_TOP + SPIN, Kind::Spin, [306, 78, 15, 25], ""),
+        c(4204, Kind::Label, [194, 109, 33, 24], "아래쪽"),
+        field(OUTER_BOTTOM, [237, 112, 60, 18], "mm"),
+        c(OUTER_BOTTOM + SPIN, Kind::Spin, [306, 108, 15, 25], ""),
+        c(4205, Kind::Section, [29, 139, 521, 16], "캡션"),
+        off(CAPTION_FIRST, Kind::OwnerButton, [44, 164, 44, 44], "↖"),
+        off(CAPTION_FIRST + 1, Kind::OwnerButton, [94, 164, 44, 44], "↑"),
+        off(CAPTION_FIRST + 2, Kind::OwnerButton, [144, 164, 44, 44], "↗"),
+        off(CAPTION_FIRST + 3, Kind::OwnerButton, [44, 214, 44, 44], "←"),
+        c(CAPTION_NONE, Kind::OwnerButton, [94, 214, 44, 44], "없음"),
+        off(CAPTION_FIRST + 5, Kind::OwnerButton, [144, 214, 44, 44], "→"),
+        off(CAPTION_FIRST + 6, Kind::OwnerButton, [44, 264, 44, 44], "↙"),
+        c(CAPTION_BELOW, Kind::OwnerButton, [94, 264, 44, 44], "↓"),
+        off(CAPTION_FIRST + 8, Kind::OwnerButton, [144, 264, 44, 44], "↘"),
+        c(4240, Kind::Label, [208, 164, 22, 24], "크기"),
+        off_field(4241, [287, 167, 70, 18], "mm"),
+        c(4242, Kind::Label, [208, 194, 74, 24], "개체와의 간격"),
+        off_field(4243, [287, 197, 70, 18], "mm"),
+        off(4244, Kind::Check, [208, 228, 170, 18], "여백 부분까지 너비 확대"),
+        off(4245, Kind::Check, [208, 252, 110, 18], "한 줄로 입력"),
+        // 테두리: a whole table's own border needs 셀 간격, which Jueony cannot set yet.
+        c(4400, Kind::Section, [29, 54, 521, 16], "테두리"),
+        off(4401, Kind::Check, [44, 82, 70, 18], "셀 간격"),
+        off_field(4402, [117, 82, 60, 18], "mm"),
+        c(4403, Kind::Label, [44, 109, 22, 24], "종류"),
+        off(4404, Kind::Combo, [113, 109, 127, 24], ""),
+        c(4405, Kind::Label, [44, 139, 22, 24], "굵기"),
+        off(4406, Kind::Combo, [113, 139, 127, 24], ""),
+        c(4407, Kind::Label, [44, 169, 22, 24], "색"),
+        off(4408, Kind::Combo, [113, 169, 127, 24], ""),
+        c(4409, Kind::Label, [32, 329, 300, 24], "표 테두리는 [셀 간격]에 값을 입력해야 나타납니다."),
+        // 배경: 면 색 goes to every cell of the table.
+        c(4600, Kind::Section, [29, 54, 521, 16], "채우기"),
+        c(FILL_NONE, Kind::Radio, [44, 79, 120, 18], "색 채우기 없음"),
+        c(FILL_COLOUR, Kind::Radio, [44, 103, 50, 18], "색"),
+        off(FILL_GRADIENT, Kind::Radio, [44, 187, 100, 18], "그러데이션"),
+        c(4614, Kind::Label, [64, 124, 30, 24], "면 색"),
+        c(FACE, Kind::OwnerButton, [107, 124, 91, 24], "면 색"),
+        c(4615, Kind::Label, [64, 154, 40, 24], "무늬 색"),
+        off(4616, Kind::OwnerButton, [107, 154, 91, 24], "무늬 색"),
+        c(4617, Kind::Label, [220, 154, 47, 24], "무늬 모양"),
+        off(4618, Kind::Combo, [274, 154, 91, 24], ""),
+        off(4619, Kind::Check, [44, 476, 60, 18], "그림"),
+        // 표
+        c(4800, Kind::Section, [29, 54, 521, 16], "여러 쪽 지원"),
+        c(4801, Kind::Label, [44, 79, 70, 24], "쪽 경계에서"),
+        c(BREAK_ROW, Kind::OwnerButton, [44, 109, 80, 64], "나눔"),
+        c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로 나눔"),
+        c(BREAK_NONE, Kind::OwnerButton, [216, 109, 80, 64], "나누지 않음"),
+        c(REPEAT, Kind::Check, [44, 179, 140, 18], "제목 줄 자동 반복"),
+        off(4814, Kind::Check, [44, 203, 220, 18], "자동으로 나뉜 표의 경계선 설정"),
+        c(4815, Kind::Section, [29, 317, 521, 16], "모든 셀의 안 여백"),
+        c(4816, Kind::Label, [44, 342, 33, 24], "왼쪽"),
+        field(PAD_LEFT, [87, 345, 60, 18], "mm"),
+        c(PAD_LEFT + SPIN, Kind::Spin, [156, 341, 15, 25], ""),
+        c(4817, Kind::Label, [44, 372, 33, 24], "오른쪽"),
+        field(PAD_RIGHT, [87, 375, 60, 18], "mm"),
+        c(PAD_RIGHT + SPIN, Kind::Spin, [156, 371, 15, 25], ""),
+        c(4818, Kind::Label, [194, 342, 33, 24], "위쪽"),
+        field(PAD_TOP, [237, 345, 60, 18], "mm"),
+        c(PAD_TOP + SPIN, Kind::Spin, [306, 341, 15, 25], ""),
+        c(4819, Kind::Label, [194, 372, 33, 24], "아래쪽"),
+        field(PAD_BOTTOM, [237, 375, 60, 18], "mm"),
+        c(PAD_BOTTOM + SPIN, Kind::Spin, [306, 371, 15, 25], ""),
+        settings_label, settings_combo, settings_button,
+    ]
+};
+
+/// The tab of a control, or `None` for controls every tab shows. Each tab owns 200 IDs: its
+/// controls below 100 and their spin buttons (`SPIN` above) after.
+fn tab_of(id: u16) -> Option<usize> {
+    (FIRST_TAB..FIRST_TAB + 200 * TABS.len() as u16).contains(&id).then(|| usize::from((id - FIRST_TAB) / 200))
+}
+
+struct Choices {
+    tab: Cell<usize>,
+    caption: Cell<bool>,
+    page_break: Cell<TablePageBreak>,
+    fill: Cell<[u8; 3]>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<(TableProperties, Choices)>> = const { RefCell::new(None) };
+    static RESULT: Cell<Option<TableProperties>> = const { Cell::new(None) };
+}
+
+/// Shows 표/셀 속성 on `tab` (0 기본 for P, 2 테두리 for L, 3 배경 for C); returns the settings to
+/// apply, or None when cancelled.
+pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties) -> Option<TableProperties> {
+    let choices = Choices {
+        tab: Cell::new(tab.min(TABS.len() - 1)),
+        caption: Cell::new(current.caption),
+        page_break: Cell::new(current.pagination.page_break),
+        fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
+    };
+    CURRENT.set(Some((current, choices)));
+    RESULT.set(None);
+    let template = hd::template("표/셀 속성", &LAYOUT);
+    if let Ok(instance) = unsafe { GetModuleHandleW(None) } {
+        unsafe {
+            DialogBoxIndirectParamW(
+                Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner), Some(dialog_proc), LPARAM(1),
+            )
+        };
+    }
+    CURRENT.set(None);
+    RESULT.take()
+}
+
+/// A length in HWP units as the field shows it: millimetres to two places, as Hangul does.
+pub(crate) fn mm_text(units: i16) -> String {
+    format!("{:.2}", f64::from(units) * 25.4 / 7200.0)
+}
+
+/// A field's millimetres back in HWP units, within 0~100 mm.
+pub(crate) fn mm_units(text: &str) -> Option<i16> {
+    let length = crate::page_setup_dialog::parse_mm(text.trim().trim_end_matches("mm").trim())?;
+    i16::try_from(length.0).ok().filter(|&units| units <= 28_346)
+}
+
+fn set_text(window: HWND, id: u16, text: &str) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+    }
+}
+
+fn text(window: HWND, id: u16) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return String::new() };
+    let mut buffer = [0_u16; 64];
+    let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
+    String::from_utf16_lossy(&buffer[..length])
+}
+
+fn show_tab(window: HWND, tab: usize) {
+    for control in &CONTROLS {
+        let Some(owner) = tab_of(control.id) else { continue };
+        if let Ok(child) = unsafe { GetDlgItem(Some(window), i32::from(control.id)) } {
+            let _ = unsafe { ShowWindow(child, if owner == tab { SW_SHOW } else { SW_HIDE }) };
+        }
+    }
+    let _ = unsafe { InvalidateRect(Some(window), None, true) };
+}
+
+fn repaint(window: HWND, ids: &[u16]) {
+    for id in ids {
+        if let Ok(child) = unsafe { GetDlgItem(Some(window), i32::from(*id)) } {
+            let _ = unsafe { InvalidateRect(Some(child), None, true) };
+        }
+    }
+}
+
+fn selected(id: u16, choices: &Choices) -> bool {
+    match id {
+        CAPTION_NONE => !choices.caption.get(),
+        CAPTION_BELOW => choices.caption.get(),
+        BREAK_ROW => choices.page_break.get() == TablePageBreak::Row,
+        BREAK_CELL => choices.page_break.get() == TablePageBreak::Cell,
+        BREAK_NONE => choices.page_break.get() == TablePageBreak::None,
+        _ => false,
+    }
+}
+
+fn colour_ref([r, g, b]: [u8; 3]) -> COLORREF {
+    COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16))
+}
+
+/// Draws a choice button (a caption place or a page break way) or the 면 색 swatch.
+fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
+    let id = item.CtlID as u16;
+    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
+    unsafe {
+        let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
+        FillRect(item.hDC, &item.rcItem, white);
+        let _ = DeleteObject(HGDIOBJ(white.0));
+        if id == FACE {
+            let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
+            let fill = CreateSolidBrush(colour_ref(choices.fill.get()));
+            FillRect(item.hDC, &inner, fill);
+            let _ = DeleteObject(HGDIOBJ(fill.0));
+        } else if selected(id, choices) {
+            let inner = RECT { left: item.rcItem.left + 1, top: item.rcItem.top + 1, right: item.rcItem.right - 1, bottom: item.rcItem.bottom - 1 };
+            let tint = CreateSolidBrush(COLORREF(0x00FF_EFE0));
+            FillRect(item.hDC, &inner, tint);
+            let _ = DeleteObject(HGDIOBJ(tint.0));
+        }
+        let edge = CreateSolidBrush(if selected(id, choices) { COLORREF(0x00D7_7800) } else { COLORREF(0x00AD_ADAD) });
+        FrameRect(item.hDC, &item.rcItem, edge);
+        let _ = DeleteObject(HGDIOBJ(edge.0));
+        if id != FACE {
+            let label = CONTROLS.iter().find(|control| control.id == id).map_or("", |control| control.text);
+            let mut wide: Vec<u16> = label.encode_utf16().collect();
+            let mut rect = item.rcItem;
+            SetBkMode(item.hDC, TRANSPARENT);
+            SetTextColor(item.hDC, if disabled { COLORREF(0x00A0_A0A0) } else { COLORREF(0x0020_2020) });
+            DrawTextW(item.hDC, &mut wide, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+}
+
+const OUTER: [u16; 4] = [OUTER_LEFT, OUTER_RIGHT, OUTER_TOP, OUTER_BOTTOM];
+const PADDING: [u16; 4] = [PAD_LEFT, PAD_RIGHT, PAD_TOP, PAD_BOTTOM];
+
+/// Puts four lengths in their fields, or greys the fields and their spin buttons when the table
+/// cannot take them.
+fn fill_lengths(window: HWND, ids: [u16; 4], lengths: Option<[i16; 4]>) {
+    for (index, id) in ids.into_iter().enumerate() {
+        match lengths {
+            Some(lengths) => set_text(window, id, &mm_text(lengths[index])),
+            None => for part in [id, id + SPIN] {
+                if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(part)) } {
+                    let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, false) };
+                }
+            },
+        }
+    }
+}
+
+fn fill_fields(window: HWND, current: &TableProperties) {
+    fill_lengths(window, OUTER, current.outer);
+    fill_lengths(window, PADDING, current.padding);
+    let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT),
+        i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
+    let repeat = if current.pagination.repeat_header { BST_CHECKED } else { BST_UNCHECKED };
+    let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
+}
+
+/// Four lengths back from their fields, when the table takes them; the first field that is not
+/// 0~100 mm is named.
+fn read_lengths(window: HWND, ids: [u16; 4], current: Option<[i16; 4]>) -> Result<Option<[i16; 4]>, u16> {
+    if current.is_none() {
+        return Ok(None);
+    }
+    let mut lengths = [0_i16; 4];
+    for (slot, id) in lengths.iter_mut().zip(ids) {
+        *slot = mm_units(&text(window, id)).ok_or(id)?;
+    }
+    Ok(Some(lengths))
+}
+
+/// Reads the dialog back; the first field that is not 0~100 mm is named.
+fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<TableProperties, u16> {
+    let outer = read_lengths(window, OUTER, current.outer)?;
+    let padding = read_lengths(window, PADDING, current.padding)?;
+    let repeat = unsafe { IsDlgButtonChecked(window, i32::from(REPEAT)) } == BST_CHECKED.0;
+    let page_break = choices.page_break.get();
+    // A title row to repeat: the table's own, or its first row when it has none.
+    let header_rows = if repeat { current.pagination.header_rows.max(1) } else { current.pagination.header_rows };
+    let coloured = unsafe { IsDlgButtonChecked(window, i32::from(FILL_COLOUR)) } == BST_CHECKED.0;
+    Ok(TableProperties {
+        outer,
+        padding,
+        pagination: TablePagination { page_break, header_rows, repeat_header: repeat },
+        caption: choices.caption.get(),
+        fill: coloured.then(|| choices.fill.get()),
+    })
+}
+
+fn choose_face(window: HWND, choices: &Choices) {
+    let Ok(button) = (unsafe { GetDlgItem(Some(window), i32::from(FACE)) }) else { return };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(button, &mut rect) }.is_err() {
+        return;
+    }
+    let Some(colour) = crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom }) else { return };
+    choices.fill.set(colour);
+    // A colour chosen for 면 색 turns 색 채우기 on, as in Hangul.
+    let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_COLOUR)) };
+    repaint(window, &[FACE]);
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+        hd::place(window, owner, &LAYOUT);
+        hd::fill_settings_row(window);
+        CURRENT.with_borrow(|current| {
+            if let Some((current, choices)) = current {
+                fill_fields(window, current);
+                hd::set_active_tab(window, choices.tab.get());
+                show_tab(window, choices.tab.get());
+            }
+        });
+        return 1;
+    }
+    if message == WM_DRAWITEM {
+        let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
+        let id = item.CtlID as u16;
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE) {
+            CURRENT.with_borrow(|current| {
+                if let Some((_, choices)) = current {
+                    draw(item, choices);
+                }
+            });
+            return 1;
+        }
+    }
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    match message {
+        WM_CLOSE => {
+            let _ = unsafe { EndDialog(window, CANCEL as isize) };
+            1
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
+            if let Some(tab) = hd::tab_at(window, x, y) {
+                CURRENT.with_borrow(|current| {
+                    if let Some((_, choices)) = current {
+                        choices.tab.set(tab);
+                    }
+                });
+                hd::set_active_tab(window, tab);
+                show_tab(window, tab);
+            }
+            1
+        }
+        WM_COMMAND if (word.0 >> 16) as u16 == 0 => {
+            let id = word.0 as u16;
+            let handled = CURRENT.with_borrow(|current| {
+                let Some((current, choices)) = current else { return false };
+                match id {
+                    CANCEL => {
+                        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+                    }
+                    APPLY => match read(window, current, choices) {
+                        Ok(chosen) => {
+                            RESULT.set(Some(chosen));
+                            let _ = unsafe { EndDialog(window, APPLY as isize) };
+                        }
+                        Err(field) => {
+                            // A length out of 0~100 mm: Hangul keeps the dialog open on that field.
+                            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(field)) } {
+                                let tab = tab_of(field).unwrap_or(0);
+                                choices.tab.set(tab);
+                                hd::set_active_tab(window, tab);
+                                show_tab(window, tab);
+                                let _ = unsafe { SetFocus(Some(control)) };
+                            }
+                        }
+                    },
+                    CAPTION_NONE | CAPTION_BELOW => {
+                        // A caption once made is not taken away here: Jueony cannot remove one yet.
+                        if id == CAPTION_BELOW || !current.caption {
+                            choices.caption.set(id == CAPTION_BELOW);
+                            repaint(window, &[CAPTION_NONE, CAPTION_BELOW]);
+                        }
+                    }
+                    BREAK_ROW | BREAK_CELL | BREAK_NONE => {
+                        choices.page_break.set(match id {
+                            BREAK_ROW => TablePageBreak::Row,
+                            BREAK_CELL => TablePageBreak::Cell,
+                            _ => TablePageBreak::None,
+                        });
+                        repaint(window, &[BREAK_ROW, BREAK_CELL, BREAK_NONE]);
+                    }
+                    FACE => choose_face(window, choices),
+                    _ => return false,
+                }
+                true
+            });
+            isize::from(handled)
+        }
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_read_and_show_as_hanguls_millimetres() {
+        assert_eq!(mm_text(283), "1.00");
+        assert_eq!(mm_text(510), "1.80");
+        assert_eq!(mm_units("1.00"), Some(283));
+        assert_eq!(mm_units("1.8 mm"), Some(510));
+        assert_eq!(mm_units("100"), Some(28_346));
+        assert_eq!(mm_units("100.1"), None);
+        assert_eq!(mm_units("-1"), None);
+    }
+
+    #[test]
+    fn every_control_belongs_to_one_tab_and_ids_do_not_repeat() {
+        assert_eq!(tab_of(OUTER_LEFT), Some(1));
+        assert_eq!(tab_of(OUTER_LEFT + SPIN), Some(1));
+        assert_eq!(tab_of(FACE), Some(3));
+        assert_eq!(tab_of(PAD_BOTTOM + SPIN), Some(4));
+        assert_eq!(tab_of(APPLY), None);
+        let mut ids: Vec<u16> = CONTROLS.iter().map(|control| control.id).filter(|id| *id != 0).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "control IDs repeat");
+        for control in &CONTROLS {
+            let [x, y, w, h] = control.rect;
+            assert!(x >= 0 && y >= 0 && x + w <= LAYOUT.width && y + h <= LAYOUT.height, "{} is outside the dialog", control.text);
+        }
+    }
+}

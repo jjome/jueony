@@ -2383,6 +2383,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_table_look(document, version, table, look)
     }
 
+    pub(crate) fn table_fill(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.table_fill(self.current_document(version)?, table)
+    }
+
+    /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table.
+    pub(crate) fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_fill(document, version, table, color)
+    }
+
     pub(crate) fn cell_vertical_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellVerticalAlignment, DocumentError> {
         self.editing.cell_vertical_alignment(self.current_document(version)?, cell)
     }

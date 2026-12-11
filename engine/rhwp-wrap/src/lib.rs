@@ -3830,6 +3830,16 @@ impl Document {
         self.inner.set_table_look(table, look)
     }
 
+    /// The plain fill every cell of a table shares; `None` when no cell has a fill.
+    pub fn table_fill(&self, table: TableAddress) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        self.inner.table_fill(table)
+    }
+
+    /// 표/셀 속성's 배경: one plain fill (or none) on every cell, keeping their lines.
+    pub fn set_table_fill(&mut self, table: TableAddress, color: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_fill(table, color)
+    }
+
     pub fn cell_vertical_alignment(&self, target: CellParagraph) -> Result<CellVerticalAlignment, EditDocumentError> {
         self.inner.cell_vertical_alignment(target)
     }

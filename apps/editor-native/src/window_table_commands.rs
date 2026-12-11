@@ -158,6 +158,36 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| preview.insert_table_row(below));
     }
 
+    /// 표/셀 속성 for the chosen table or the one holding the caret, opened on `tab` (0 기본,
+    /// 2 테두리, 3 배경); what changed is applied when 설정 is pressed.
+    pub(super) fn open_table_properties(&self, hwnd: HWND, tab: usize) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let captured = self.preview.borrow().table_properties();
+        let Some((target, before)) = captured else {
+            return self.set_notice(hwnd, "속성을 볼 본문 표를 고르거나 표 안에 캐럿을 두세요.");
+        };
+        let document = self.active_document_tab();
+        self.file_prompt.set(true);
+        let chosen = crate::table_property_dialog::edit(hwnd, tab, before);
+        self.file_prompt.set(false);
+        let Some(after) = chosen else { return };
+        if self.active_document_tab() != document {
+            return self.set_notice(hwnd, "문서가 바뀌어 표 속성을 적용하지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_table_properties(target, before, after) {
+            Ok(true) => preview.show_notice("표 속성을 적용했습니다."),
+            Ok(false) => {}
+            Err(jueony_editor_native::DocumentError::StaleVersion) => preview.show_notice("표가 바뀌어 속성을 적용하지 않았습니다."),
+            Err(jueony_editor_native::DocumentError::InvalidRange) => {
+                preview.show_notice("표와 바깥 여백이 본문 영역을 넘거나 안 여백이 셀보다 커서 적용하지 않았습니다.");
+            }
+            Err(_) => preview.show_notice("이 표에는 고른 속성 가운데 일부를 적용할 수 없습니다."),
+        });
+    }
+
     pub(super) fn edit_table_column(&self, hwnd: HWND, side: TableColumnSide) {
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 표에 열을 넣으세요.");

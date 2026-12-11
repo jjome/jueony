@@ -2683,6 +2683,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.table_fill(version, table)
     }
 
+    /// A body table's 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로).
+    pub fn table_placement(&self, version: DocumentVersion, table: TableAddress) -> Result<(bool, u8), DocumentError> {
+        self.host.table_placement(version, table)
+    }
+
+    /// Makes a body table 글자처럼 취급, or floats it with a 본문과의 배치, as one edit.
+    pub fn set_table_placement(&mut self, version: DocumentVersion, table: TableAddress, placement: (bool, u8)) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_placement(version, table, placement)
+    }
+
     /// 표/셀 속성's 배경: one plain fill (or none) on every cell of a table, as one edit.
     pub fn set_table_fill(&mut self, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_table_fill(version, table, color)

@@ -1,0 +1,132 @@
+//! 표/셀 속성's 글자처럼 취급 and 본문과의 배치 on an existing body table, and Hangul's 글 앞으로
+//! and 글 뒤로 (Shift+Home, Shift+End) on a chosen one.
+use ::rhwp::model::{control::Control, raw_provenance::record_digest, shape::TextWrap};
+
+use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::{EngineDocument, body_table};
+use crate::{DocumentFormat, EditDocumentError, TableAddress};
+
+/// 본문과의 배치 in Hangul's button order: 어울림, 자리 차지, 글 앞으로, 글 뒤로.
+const WRAPS: [(TextWrap, &str); 4] = [
+    (TextWrap::Square, "Square"),
+    (TextWrap::TopAndBottom, "TopAndBottom"),
+    (TextWrap::InFrontOfText, "InFrontOfText"),
+    (TextWrap::BehindText, "BehindText"),
+];
+
+/// A body table's placement: whether it is 글자처럼 취급, and its 본문과의 배치 as an index into
+/// Hangul's four buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TablePlacementState {
+    pub treat_as_char: bool,
+    pub wrap: u8,
+}
+
+fn wrap_index(wrap: TextWrap) -> Option<u8> {
+    WRAPS.iter().position(|(known, _)| *known == wrap).and_then(|index| u8::try_from(index).ok())
+}
+
+impl EngineDocument {
+    pub(crate) fn table_placement(&self, address: TableAddress) -> Result<TablePlacementState, EditDocumentError> {
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        let wrap = wrap_index(table.common.text_wrap).ok_or(EditDocumentError::UnsupportedContent)?;
+        Ok(TablePlacementState { treat_as_char: table.common.treat_as_char, wrap })
+    }
+
+    /// Makes a table 글자처럼 취급, or floats it with `wrap`. The rest of its position stays; the
+    /// table round-trips through HWP and HWPX with the new placement. False when nothing changed.
+    pub(crate) fn set_table_placement(&mut self, address: TableAddress, wanted: TablePlacementState) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let current = self.table_placement(address)?;
+        let (_, name) = *WRAPS.get(usize::from(wanted.wrap)).ok_or(InvalidRange)?;
+        if current == wanted || (current.treat_as_char && wanted.treat_as_char) {
+            return Ok(false);
+        }
+        let section_index = address.anchor.section;
+        let document = self.core.document();
+        let section = &document.sections[section_index];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if table.common.locked || table.raw_ctrl_data.get(..4).is_some_and(|flags| flags != table.attr.to_le_bytes()) {
+            return Err(UnsupportedContent);
+        }
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let resources = document_resource_state(document);
+        let neighbors = other_section_state(document, section_index);
+        let request = if wanted.treat_as_char {
+            r#"{"treatAsChar":true}"#.to_owned()
+        } else {
+            format!(r#"{{"treatAsChar":false,"textWrap":"{name}"}}"#)
+        };
+        let check = move |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let placed = candidate.table_placement(address)?;
+            let model = candidate.core.document();
+            let same_text = model.sections.get(section_index)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            let right = if wanted.treat_as_char { placed.treat_as_char } else { placed == wanted };
+            (right && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let edited = self.atomic_edit(|core| {
+            core.set_table_properties_native(section_index, address.anchor.paragraph, address.control, &request)
+                .map_err(|_| EditFailed)?;
+            // The HWP writer reuses the table header's stored bytes; their first four are the flags.
+            let Some(Control::Table(live)) = core.document_mut().sections.get_mut(section_index)
+                .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+                .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            else { return Err(EditFailed) };
+            live.common.attr = live.attr;
+            if let Some(flags) = live.raw_ctrl_data.get_mut(..4) {
+                flags.copy_from_slice(&live.attr.to_le_bytes());
+            }
+            if live.raw_ctrl_seal.is_some() {
+                live.raw_ctrl_seal = Some(record_digest(&live.common));
+            }
+            let document = core.document();
+            if document_resource_state(document) != resources || other_section_state(document, section_index) != neighbors {
+                return Err(EditFailed);
+            }
+            Ok(())
+        });
+        let verified = edited.and_then(|()| check(self)).and_then(|()| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let saved = self.encode(format).map_err(|_| EditFailed)?;
+                check(&EngineDocument::open(&saved).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        });
+        // A failed check leaves the document as it was.
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(EditDocumentError::RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TablePlacementState;
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    #[test]
+    fn a_table_floats_in_front_of_text_and_goes_back_into_the_line() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 3, PageLength(24000)).unwrap().table;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format).unwrap()).unwrap();
+            let front = TablePlacementState { treat_as_char: false, wrap: 2 };
+            assert_eq!(copy.set_table_placement(table, front), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.table_placement(table), Ok(front), "{format:?}");
+            let inline = TablePlacementState { treat_as_char: true, wrap: 2 };
+            assert_eq!(copy.set_table_placement(table, inline), Ok(true), "{format:?}");
+            let reopened = open_document(&copy.encode(format).unwrap()).unwrap();
+            assert!(reopened.table_placement(table).unwrap().treat_as_char, "{format:?}");
+            assert_eq!(copy.set_table_placement(table, inline), Ok(false), "{format:?}: nothing to change");
+        }
+    }
+}

@@ -656,6 +656,11 @@ mod tests {
         assert_eq!(preview.insert_table_caption(), Ok(()), "Ctrl+N,C puts a caption under the chosen table");
         assert!(preview.insert_table_caption().is_err(), "a table takes one caption");
         choose(&mut preview);
+        assert_eq!(preview.place_chosen_table(2), Ok(true), "Shift+Home puts the table in front of the text");
+        assert!(preview.boxed_table().is_some(), "and it stays chosen");
+        assert_eq!(preview.table_properties().unwrap().1.placement, Some((false, 2)));
+        assert_eq!(preview.place_chosen_table(2), Ok(false));
+        choose(&mut preview);
         preview.erase_selection();
         assert!(preview.page().unwrap().table_cells.is_empty(), "Ctrl+E takes the chosen table away");
     }

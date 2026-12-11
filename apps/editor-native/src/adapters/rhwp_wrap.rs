@@ -1848,6 +1848,14 @@ impl DocumentEngine for RhwpWrap {
         document.table_fill(engine_table(table)).map_err(edit_error)
     }
 
+    fn table_placement(&self, document: &Document, table: TableAddress) -> Result<(bool, u8), DocumentError> {
+        document.table_placement(engine_table(table)).map(|placed| (placed.treat_as_char, placed.wrap)).map_err(edit_error)
+    }
+
+    fn set_table_placement(&self, document: &mut Document, table: TableAddress, (treat_as_char, wrap): (bool, u8)) -> Result<bool, DocumentError> {
+        document.set_table_placement(engine_table(table), rhwp_wrap::TablePlacementState { treat_as_char, wrap }).map_err(edit_error)
+    }
+
     fn set_table_fill(&self, document: &mut Document, table: TableAddress, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         document.set_table_fill(engine_table(table), color).map_err(edit_error)
     }

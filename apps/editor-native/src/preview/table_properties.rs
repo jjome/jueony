@@ -17,6 +17,9 @@ pub(crate) struct TableProperties {
     pub(crate) caption: bool,
     /// The fill of every cell when they share one; `None` for no fill or mixed fills.
     pub(crate) fill: Option<[u8; 3]>,
+    /// 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로); `None` when
+    /// Jueony cannot change them here.
+    pub(crate) placement: Option<(bool, u8)>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -46,7 +49,20 @@ impl Preview {
             .is_ok_and(|owners| owners.contains(&owner));
         // Cells with different or patterned fills read as no shared fill.
         let fill = self.editor.table_fill(self.version, table).ok().flatten();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill }))
+        let placement = self.editor.table_placement(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement }))
+    }
+
+    /// 글 앞으로 (Shift+Home, `wrap` 2) and 글 뒤로 (Shift+End, `wrap` 3) on a chosen table: it
+    /// floats with that 본문과의 배치 and stays chosen.
+    pub(crate) fn place_chosen_table(&mut self, wrap: u8) -> Result<bool, DocumentError> {
+        if self.boxed_table().is_none() {
+            return Err(DocumentError::Unsupported);
+        }
+        let (target, before) = self.table_properties().ok_or(DocumentError::Unsupported)?;
+        let placement = before.placement.ok_or(DocumentError::Unsupported)?;
+        self.apply_table_properties(target, before, TableProperties { placement: Some((false, wrap)), ..before })
+            .map(|changed| changed && placement != (false, wrap))
     }
 
     /// Applies what changed from `before` to `after`, each part as its own edit. Returns whether
@@ -71,6 +87,9 @@ impl Preview {
             }
             if after.fill != before.fill {
                 version = self.editor.set_table_fill(version, table, after.fill)?;
+            }
+            if let (Some(placement), true) = (after.placement, after.placement != before.placement) {
+                version = self.editor.set_table_placement(version, table, placement)?;
             }
             if after.caption && !before.caption {
                 version = self.editor.create_table_caption(version, table, "")?;
@@ -120,6 +139,7 @@ mod tests {
             pagination: TablePagination { page_break: TablePageBreak::None, ..before.pagination },
             caption: true,
             fill: Some([255, 255, 0]),
+            placement: Some((false, 2)),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));
         // The caret left the table; choose it again through its first cell.

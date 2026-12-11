@@ -50,8 +50,18 @@ impl WindowState {
             (false, false) if key == VK_T.0 => "표 뒤집기",
             (false, true) if key == VK_PRIOR.0 => "맨 앞으로",
             (false, true) if key == VK_NEXT.0 => "맨 뒤로",
-            (false, true) if key == VK_HOME.0 => "글 앞으로",
-            (false, true) if key == VK_END.0 => "글 뒤로",
+            // 글 앞으로 (Shift+Home) and 글 뒤로 (Shift+End) float the table over or under the text.
+            (false, true) if key == VK_HOME.0 || key == VK_END.0 => {
+                if first {
+                    let wrap = if key == VK_HOME.0 { 2 } else { 3 };
+                    self.run_edit_key(hwnd, |preview| match preview.place_chosen_table(wrap) {
+                        Ok(true) => preview.show_notice(if wrap == 2 { "표를 글 앞으로 놓았습니다." } else { "표를 글 뒤로 놓았습니다." }),
+                        Ok(false) => {}
+                        Err(_) => preview.show_notice("이 표의 배치는 바꿀 수 없습니다."),
+                    });
+                }
+                return Some(None);
+            }
             _ => return None,
         };
         Some(first.then_some(missing))

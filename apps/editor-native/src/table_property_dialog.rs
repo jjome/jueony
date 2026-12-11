@@ -31,6 +31,10 @@ const CANCEL: u16 = IDCANCEL.0 as u16;
 const FIRST_TAB: u16 = 4000;
 pub(crate) const TABS: [&str; 5] = ["기본", "여백/캡션", "테두리", "배경", "표"];
 
+// 기본
+const TREAT: u16 = 4009;
+/// 본문과의 배치: 어울림, 자리 차지, 글 앞으로, 글 뒤로.
+const WRAP_FIRST: u16 = 4011;
 // 여백/캡션
 const OUTER_LEFT: u16 = 4210;
 const OUTER_RIGHT: u16 = 4211;
@@ -82,12 +86,12 @@ static CONTROLS: [Control; 120] = {
         off_field(4006, [232, 112, 70, 18], "mm"),
         off(4007, Kind::Check, [44, 139, 90, 18], "크기 고정"),
         c(4008, Kind::Section, [29, 163, 521, 16], "위치"),
-        off(4009, Kind::Check, [44, 188, 110, 18], "글자처럼 취급"),
+        c(TREAT, Kind::Check, [44, 188, 110, 18], "글자처럼 취급"),
         c(4010, Kind::Label, [44, 212, 80, 24], "본문과의 배치"),
-        off(4011, Kind::Button, [44, 242, 40, 40], "어울림"),
-        off(4012, Kind::Button, [90, 242, 40, 40], "자리"),
-        off(4013, Kind::Button, [136, 242, 40, 40], "글 앞"),
-        off(4014, Kind::Button, [182, 242, 40, 40], "글 뒤"),
+        c(WRAP_FIRST, Kind::OwnerButton, [44, 242, 40, 40], "어울림"),
+        c(WRAP_FIRST + 1, Kind::OwnerButton, [90, 242, 40, 40], "자리\n차지"),
+        c(WRAP_FIRST + 2, Kind::OwnerButton, [136, 242, 40, 40], "글\n앞으로"),
+        c(WRAP_FIRST + 3, Kind::OwnerButton, [182, 242, 40, 40], "글\n뒤로"),
         c(4015, Kind::Label, [236, 242, 58, 24], "본문 위치"),
         off(4016, Kind::Combo, [297, 242, 91, 24], ""),
         c(4017, Kind::Label, [44, 292, 22, 24], "가로"),
@@ -207,6 +211,8 @@ struct Choices {
     caption: Cell<bool>,
     page_break: Cell<TablePageBreak>,
     fill: Cell<[u8; 3]>,
+    /// 본문과의 배치 chosen while the table is not 글자처럼 취급.
+    wrap: Cell<u8>,
 }
 
 thread_local! {
@@ -222,6 +228,7 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties) -> Option<
         caption: Cell::new(current.caption),
         page_break: Cell::new(current.pagination.page_break),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
+        wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
     };
     CURRENT.set(Some((current, choices)));
     RESULT.set(None);
@@ -287,6 +294,7 @@ fn selected(id: u16, choices: &Choices) -> bool {
         BREAK_ROW => choices.page_break.get() == TablePageBreak::Row,
         BREAK_CELL => choices.page_break.get() == TablePageBreak::Cell,
         BREAK_NONE => choices.page_break.get() == TablePageBreak::None,
+        id if (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) => u16::from(choices.wrap.get()) == id - WRAP_FIRST,
         _ => false,
     }
 }
@@ -322,7 +330,7 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         if id != FACE && id != PATTERN {
             let label = CONTROLS.iter().find(|control| control.id == id).map_or("", |control| control.text);
             let mut wide: Vec<u16> = label.encode_utf16().collect();
-            let mut rect = RECT { left: item.rcItem.left + 6, right: item.rcItem.right - 6, ..item.rcItem };
+            let mut rect = RECT { left: item.rcItem.left + 2, right: item.rcItem.right - 2, ..item.rcItem };
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, if disabled { COLORREF(0x00A0_A0A0) } else { COLORREF(0x0020_2020) });
             // Long labels such as 셀 단위로 나눔 wrap onto two centred lines.
@@ -359,6 +367,20 @@ fn fill_fields(window: HWND, current: &TableProperties) {
         i32::from(if current.fill.is_some() { FILL_COLOUR } else { FILL_NONE })) };
     let repeat = if current.pagination.repeat_header { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
+    let treat = current.placement.is_some_and(|(treat, _)| treat);
+    let _ = unsafe { CheckDlgButton(window, i32::from(TREAT), if treat { BST_CHECKED } else { BST_UNCHECKED }) };
+    enable_placement(window, current.placement.is_some(), treat);
+}
+
+/// 글자처럼 취급 takes the table into the line, so 본문과의 배치 only applies to a floating table.
+fn enable_placement(window: HWND, known: bool, treat: bool) {
+    for (id, on) in [(TREAT, known), (WRAP_FIRST, known && !treat), (WRAP_FIRST + 1, known && !treat),
+        (WRAP_FIRST + 2, known && !treat), (WRAP_FIRST + 3, known && !treat)]
+    {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, on) };
+        }
+    }
 }
 
 /// Four lengths back from their fields, when the table takes them; the first field that is not
@@ -389,6 +411,9 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         pagination: TablePagination { page_break, header_rows, repeat_header: repeat },
         caption: choices.caption.get(),
         fill: coloured.then(|| choices.fill.get()),
+        placement: current.placement.map(|_| {
+            (unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0, choices.wrap.get())
+        }),
     })
 }
 
@@ -422,7 +447,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         let id = item.CtlID as u16;
-        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN) {
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN) {
             CURRENT.with_borrow(|current| {
                 if let Some((_, choices)) = current {
                     draw(item, choices);
@@ -492,6 +517,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         repaint(window, &[BREAK_ROW, BREAK_CELL, BREAK_NONE]);
                     }
                     FACE => choose_face(window, choices),
+                    TREAT => {
+                        let treat = unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0;
+                        enable_placement(window, current.placement.is_some(), treat);
+                        repaint(window, &[WRAP_FIRST, WRAP_FIRST + 1, WRAP_FIRST + 2, WRAP_FIRST + 3]);
+                    }
+                    id if (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) => {
+                        choices.wrap.set((id - WRAP_FIRST) as u8);
+                        repaint(window, &[WRAP_FIRST, WRAP_FIRST + 1, WRAP_FIRST + 2, WRAP_FIRST + 3]);
+                    }
                     _ => return false,
                 }
                 true

@@ -2392,6 +2392,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_fill(&document.document, table)
     }
 
+    pub(crate) fn table_placement(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<(bool, u8), DocumentError> {
+        self.engine.table_placement(&document.document, table)
+    }
+
+    pub(crate) fn set_table_placement(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, placement: (bool, u8),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_table_placement(document, table, placement).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_table_fill(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {

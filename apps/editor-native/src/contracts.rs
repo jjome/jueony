@@ -1389,6 +1389,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// A body table's 글자처럼 취급 and 본문과의 배치 (0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로).
+    fn table_placement(&self, _document: &Self::Document, _table: TableAddress) -> Result<(bool, u8), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_placement(&self, _document: &mut Self::Document, _table: TableAddress, _placement: (bool, u8)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_fill(&self, _document: &mut Self::Document, _table: TableAddress, _color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

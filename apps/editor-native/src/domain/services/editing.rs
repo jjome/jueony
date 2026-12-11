@@ -876,6 +876,16 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.can_insert_column_break(&document.document, at)
     }
 
+    pub(crate) fn insert_document(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, bytes: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_document(document, at, bytes))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_column_break(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {

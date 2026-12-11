@@ -446,6 +446,22 @@ impl Preview {
         Ok(text)
     }
 
+    /// 문서 끼워 넣기 (Ctrl+O): the file's body, tables and pictures go in at the caret, which then
+    /// follows them. The engine refuses what it cannot carry and the document stays as it was.
+    pub(crate) fn can_insert_document(&self) -> bool {
+        self.plain_body_caret() && !self.has_body_span()
+    }
+
+    pub(crate) fn insert_document_file(&mut self, bytes: &[u8]) -> Result<(), DocumentError> {
+        if !self.can_insert_document() {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.insert_document(self.version, self.caret, bytes)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     /// Puts the caret at `caret` and shows the page it is on.
     pub(crate) fn go_to_body_position(&mut self, caret: TextPosition) -> Result<(), DocumentError> {
         // A block, even one across paragraphs, gives way to the new caret as in Hangul.
@@ -664,6 +680,28 @@ mod tests {
         choose(&mut preview);
         preview.erase_selection();
         assert!(preview.page().unwrap().table_cells.is_empty(), "Ctrl+E takes the chosen table away");
+    }
+
+    #[test]
+    fn ctrl_o_puts_another_documents_text_in_at_the_caret() {
+        let mut source = Preview::new().unwrap();
+        for character in "끼워 넣을 글".chars() {
+            assert!(source.insert_character(character));
+        }
+        let bytes = source.editor.encode_document(source.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        let mut preview = Preview::new().unwrap();
+        for character in "앞뒤".chars() {
+            assert!(preview.insert_character(character));
+        }
+        preview.move_horizontal(crate::selection::Direction::Left, false);
+        assert!(preview.can_insert_document());
+        assert_eq!(preview.insert_document_file(&bytes), Ok(()));
+        let all: String = (0..6).filter_map(|index| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).ok().map(str::to_owned))
+            .collect::<Vec<_>>().join("|");
+        assert!(all.contains("끼워 넣을 글") && all.starts_with('앞'), "{all}");
+        let unchanged = preview.version;
+        assert!(preview.insert_document_file(b"not a document").is_err());
+        assert_eq!(preview.version, unchanged, "a bad file changes nothing");
     }
 
     #[test]

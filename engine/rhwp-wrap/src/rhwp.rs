@@ -64,6 +64,7 @@ mod body_format_copy;
 mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;
+mod document_insert;
 pub use table_flip::TableFlip;
 pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;

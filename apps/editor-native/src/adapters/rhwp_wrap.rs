@@ -2785,6 +2785,10 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
+    fn insert_document(&self, document: &mut Document, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, DocumentError> {
+        document.insert_document(engine_position(at), bytes).map(app_position).map_err(edit_error)
+    }
+
     fn can_insert_column_break(&self, document: &Document, at: TextPosition) -> bool {
         document.can_insert_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }

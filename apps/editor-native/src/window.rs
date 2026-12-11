@@ -1830,7 +1830,7 @@ mod tests {
         // Ctrl+Shift+E, Ctrl+Shift+O, Ctrl+Shift+R and Ctrl+Shift+W are Hangul's paragraph keys.
         assert_eq!(file_shortcut(VK_E.0, true, true), None);
         assert_eq!(file_shortcut(VK_O.0, true, true), None);
-        assert_eq!(file_shortcut(VK_O.0, true, false), Some(FileCommand::Open));
+        assert_eq!(file_shortcut(VK_O.0, true, false), None, "Ctrl+O is 문서 끼워 넣기, as in Hangul");
         assert_eq!(file_shortcut(VK_E.0, true, false), None);
         assert_eq!(file_shortcut(VK_E.0, false, true), None);
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));

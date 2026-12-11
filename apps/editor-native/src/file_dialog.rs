@@ -210,6 +210,14 @@ pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, File
     selected_filesystem_path(&dialog, owner)
 }
 
+/// 문서 끼워 넣기 (Ctrl+O): an HWP or HWPX file whose body goes in at the caret.
+pub(crate) fn open_document_to_insert(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") }];
+    let dialog = configured_input_dialog("문서 끼워 넣기", &filters)?;
+    selected_path(&dialog, owner)
+}
+
 /// 스킨 그림's 찾아보기: a picture for the 도구 상자 background.
 pub(crate) fn open_skin_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;

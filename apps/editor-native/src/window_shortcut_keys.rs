@@ -11,7 +11,6 @@ pub(super) fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<File
         key if key == VK_N.0 && !shift => Some(FileCommand::New),
         key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
         key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
-        key if key == VK_O.0 && !shift => Some(FileCommand::Open),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
         key if key == VK_P.0 && !shift => Some(FileCommand::Print(NUpMode::One)),

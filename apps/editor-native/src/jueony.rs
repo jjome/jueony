@@ -926,6 +926,12 @@ impl Jueony {
         self.host.insert_page_break(version, at)
     }
 
+    /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, as one
+    /// edit; the caret goes after them.
+    pub fn insert_document(&mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8]) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_document(version, at, bytes)
+    }
+
     pub fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_insert_column_break(version, at)
     }

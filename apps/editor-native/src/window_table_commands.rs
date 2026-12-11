@@ -197,6 +197,37 @@ impl WindowState {
         }
     }
 
+    /// 문서 끼워 넣기 (Ctrl+O): asks for an HWP or HWPX file and puts its body in at the caret.
+    pub(super) fn insert_document_file(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if !self.preview.borrow().can_insert_document() {
+            return self.set_notice(hwnd, "본문 캐럿 자리에만 끼워 넣을 수 있습니다. 블록을 풀고 본문에 캐럿을 두세요.");
+        }
+        let document = self.active_document_tab();
+        self.file_prompt.set(true);
+        let chosen = crate::file_dialog::open_document_to_insert(hwnd);
+        self.file_prompt.set(false);
+        let path = match chosen {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "문서 끼워 넣기 창을 열 수 없습니다."),
+        };
+        if self.active_document_tab() != document {
+            return self.set_notice(hwnd, "문서가 바뀌어 끼워 넣지 않았습니다.");
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => return self.set_notice(hwnd, "고른 문서를 읽을 수 없습니다."),
+        };
+        self.run_edit_key(hwnd, |preview| match preview.insert_document_file(&bytes) {
+            Ok(()) => preview.show_notice("문서를 끼워 넣었습니다."),
+            Err(_) => preview.show_notice("이 문서는 끼워 넣을 수 없습니다. 구역이 하나이고 본문·표·그림만 있는 문서만 됩니다."),
+        });
+    }
+
     /// 표 뒤집기 for the chosen table or the one holding the caret.
     pub(super) fn open_table_flip(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {

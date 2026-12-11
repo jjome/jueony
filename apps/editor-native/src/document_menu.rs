@@ -600,6 +600,8 @@ pub(crate) enum MenuCommand {
     TableProperties = 2493,
     /// 표 뒤집기: mirror or turn the table.
     TableFlip = 2494,
+    /// 문서 끼워 넣기 (Ctrl+O): another HWP or HWPX file's body goes in at the caret.
+    InsertDocument = 2495,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -628,7 +630,7 @@ const FONT_ITEMS: MenuItems = &[
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
         (MenuCommand::New, w!("새 문서\tAlt+N / Ctrl+N")),
-        (MenuCommand::Open, w!("열기\tCtrl+O")),
+        (MenuCommand::Open, w!("열기\tAlt+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
@@ -780,6 +782,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PasteInlinePng, w!("본문 PNG 붙여넣기 (앱 전용)...")),
         (MenuCommand::CapturePngBodyPage, w!("현재 본문 쪽 복사 (텍스트와 PNG)")),
         (MenuCommand::AppendPngBodyPage, w!("본문과 PNG를 문서 끝에 새 쪽으로 붙이기...")),
+        (MenuCommand::InsertDocument, w!("문서 끼워 넣기...\tCtrl+O")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기\tCtrl+N,I")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),

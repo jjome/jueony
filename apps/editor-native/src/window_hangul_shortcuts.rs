@@ -68,6 +68,8 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
     }
     Some(match (control, alt, shift) {
         (true, false, false) if key == VK_F4.0 => HangulAlias::Menu(MenuCommand::CloseTab),
+        // 문서 끼워 넣기 (Ctrl+O), as in Hangul; 불러오기 is Alt+O.
+        (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => HangulAlias::Menu(MenuCommand::InsertDocument),
         (true, false, false) if key == VK_E.0 => HangulAlias::Menu(MenuCommand::DeleteSelection),
         (true, false, false) if key == VK_J.0 => HangulAlias::Menu(MenuCommand::InsertPageBreak),
         (true, false, false) if key == VK_F10.0 => HangulAlias::Menu(MenuCommand::InsertSymbol),

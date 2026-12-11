@@ -725,6 +725,11 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// 문서 끼워 넣기: another HWP or HWPX file goes in at `at`; returns the caret after it.
+    fn insert_document(&self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8]) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_column_break(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }

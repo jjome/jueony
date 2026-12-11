@@ -1002,6 +1002,11 @@ impl Host {
         self.editing.insert_page_break(document, version, at)
     }
 
+    pub(crate) fn insert_document(&mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8]) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_document(document, version, at, bytes)
+    }
+
     pub(crate) fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_insert_column_break(document, at))
     }

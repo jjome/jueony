@@ -3887,6 +3887,12 @@ impl Document {
         self.inner.move_table_to_edge(table, front)
     }
 
+    /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their
+    /// shapes; returns the position just after them. Nothing changes when the file cannot go in.
+    pub fn insert_document(&mut self, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_document(at, bytes)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)

@@ -725,6 +725,15 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// A body table's own border: (종류, 굵기, 색) as indexes into Hangul's lists.
+    fn table_border(&self, _document: &Self::Document, _table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_border(&self, _document: &mut Self::Document, _table: TableAddress, _border: (u8, u8, [u8; 3])) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 문서 끼워 넣기: another HWP or HWPX file goes in at `at`; returns the caret after it.
     fn insert_document(&self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8]) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

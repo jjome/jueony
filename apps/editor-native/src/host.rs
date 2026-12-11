@@ -2419,6 +2419,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.table_size(self.current_document(version)?, table)
     }
 
+    pub(crate) fn table_border(&self, version: DocumentVersion, table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
+        self.editing.table_border(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_border(&mut self, version: DocumentVersion, table: TableAddress, border: (u8, u8, [u8; 3])) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_border(document, version, table, border)
+    }
+
     pub(crate) fn table_description(&self, version: DocumentVersion, table: TableAddress) -> Result<String, DocumentError> {
         self.editing.table_description(self.current_document(version)?, table)
     }

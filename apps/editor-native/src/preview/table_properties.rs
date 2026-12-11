@@ -28,6 +28,8 @@ pub(crate) struct TableProperties {
     pub(crate) protection: Option<(bool, bool)>,
     /// 가로·세로 위치 of a floating table; `None` when Jueony cannot change it here.
     pub(crate) position: Option<jueony_editor_native::TablePosition>,
+    /// The table's own border (종류, 굵기, 색); `None` when Jueony cannot change it here.
+    pub(crate) border: Option<(u8, u8, [u8; 3])>,
 }
 
 /// The table and document version the dialog was opened on.
@@ -62,7 +64,8 @@ impl Preview {
         let size = self.editor.table_size(self.version, table).ok();
         let protection = self.editor.table_protection(self.version, table).ok();
         let position = self.editor.table_position(self.version, table).ok();
-        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection, position }))
+        let border = self.editor.table_border(self.version, table).ok();
+        Some((TablePropertiesTarget { version: self.version, table }, TableProperties { outer, padding, pagination, caption, fill, placement, cell_spacing, size, protection, position, border }))
     }
 
     /// 개체 설명문 of the table 표/셀 속성 opened on; `None` when it cannot be read.
@@ -199,6 +202,9 @@ impl Preview {
             if let (Some(spacing), true) = (after.cell_spacing, after.cell_spacing != before.cell_spacing) {
                 version = self.editor.set_table_cell_spacing(version, table, spacing)?;
             }
+            if let (Some(border), true) = (after.border, after.border != before.border) {
+                version = self.editor.set_table_border(version, table, border)?;
+            }
             if after.caption && !before.caption {
                 version = self.editor.create_table_caption(version, table, "")?;
             }
@@ -249,6 +255,7 @@ mod tests {
             cell_spacing: Some(141),
             protection: before.protection,
             position: before.position.map(|position| jueony_editor_native::TablePosition { horz_align: 1, vert_offset: 567, ..position }),
+            border: Some((2, 3, [200, 30, 30])),
             size: before.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 - 2000), jueony_editor_native::PageLength(height.0 * 2))),
         };
         assert_eq!(preview.apply_table_properties(target, before, after), Ok(true));

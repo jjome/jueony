@@ -71,6 +71,14 @@ const CAPTION_BELOW: u16 = CAPTION_FIRST + 7;
 // 테두리: 셀 간격, which also lets the table's own border show.
 const SPACING_ON: u16 = 4401;
 const SPACING: u16 = 4402;
+/// The table's own border: 종류, 굵기 and 색, shown once the table has 셀 간격.
+const BORDER_KIND: u16 = 4404;
+const BORDER_WIDTH: u16 = 4406;
+const BORDER_COLOUR: u16 = 4408;
+const BORDER_KINDS: [&str; 18] = ["없음", "실선", "파선", "점선", "일점 쇄선", "이점 쇄선", "긴 파선", "원형 점선", "이중 실선",
+    "가는+굵은 이중선", "굵은+가는 이중선", "가는+굵은+가는 삼중선", "물결선", "이중 물결선", "두꺼운 3D", "두꺼운 3D(반전)", "3D", "3D(반전)"];
+const BORDER_WIDTHS: [&str; 16] = ["0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm", "0.3 mm", "0.4 mm", "0.5 mm",
+    "0.6 mm", "0.7 mm", "1.0 mm", "1.5 mm", "2.0 mm", "3.0 mm", "4.0 mm", "5.0 mm"];
 // 배경
 const FILL_NONE: u16 = 4610;
 const FILL_COLOUR: u16 = 4611;
@@ -185,11 +193,11 @@ static CONTROLS: [Control; 121] = {
         field(SPACING, [118, 82, 50, 18], "mm"),
         c(SPACING + SPIN, Kind::Spin, [195, 78, 15, 25], ""),
         c(4403, Kind::Label, [44, 109, 22, 24], "종류"),
-        off(4404, Kind::Combo, [113, 109, 127, 24], ""),
+        c(BORDER_KIND, Kind::Combo, [113, 109, 127, 24], ""),
         c(4405, Kind::Label, [44, 139, 22, 24], "굵기"),
-        off(4406, Kind::Combo, [113, 139, 127, 24], ""),
+        c(BORDER_WIDTH, Kind::Combo, [113, 139, 127, 24], ""),
         c(4407, Kind::Label, [44, 169, 22, 24], "색"),
-        off(4408, Kind::Combo, [113, 169, 127, 24], ""),
+        c(BORDER_COLOUR, Kind::OwnerButton, [113, 169, 127, 24], "색"),
         c(4409, Kind::Label, [32, 329, 300, 24], "표 테두리는 [셀 간격]에 값을 입력해야 나타납니다."),
         // 배경: 면 색 goes to every cell of the table.
         c(4600, Kind::Section, [29, 54, 521, 16], "채우기"),
@@ -241,6 +249,8 @@ struct Choices {
     fill: Cell<[u8; 3]>,
     /// 본문과의 배치 chosen while the table is not 글자처럼 취급.
     wrap: Cell<u8>,
+    /// 테두리 색 of the table's own border.
+    border_colour: Cell<[u8; 3]>,
 }
 
 thread_local! {
@@ -260,6 +270,7 @@ pub(crate) fn edit(owner: HWND, tab: usize, current: TableProperties, descriptio
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
         wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
+        border_colour: Cell::new(current.border.map_or([0, 0, 0], |(_, _, colour)| colour)),
     };
     CURRENT.set(Some((current, choices)));
     RESULT.set(None);
@@ -344,10 +355,10 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let white = CreateSolidBrush(COLORREF(0x00FF_FFFF));
         FillRect(item.hDC, &item.rcItem, white);
         let _ = DeleteObject(HGDIOBJ(white.0));
-        if id == FACE || id == PATTERN {
+        if id == FACE || id == PATTERN || id == BORDER_COLOUR {
             let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
             // 무늬 색 stays a pale, greyed swatch until patterns can be set.
-            let colour = if id == PATTERN { [240, 240, 240] } else { choices.fill.get() };
+            let colour = if id == PATTERN || disabled { [225, 225, 225] } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
             let fill = CreateSolidBrush(colour_ref(colour));
             FillRect(item.hDC, &inner, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
@@ -360,7 +371,7 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let edge = CreateSolidBrush(if selected(id, choices) { COLORREF(0x00D7_7800) } else { COLORREF(0x00AD_ADAD) });
         FrameRect(item.hDC, &item.rcItem, edge);
         let _ = DeleteObject(HGDIOBJ(edge.0));
-        if id != FACE && id != PATTERN {
+        if id != FACE && id != PATTERN && id != BORDER_COLOUR {
             let label = CONTROLS.iter().find(|control| control.id == id).map_or("", |control| control.text);
             let mut wide: Vec<u16> = label.encode_utf16().collect();
             let mut rect = RECT { left: item.rcItem.left + 2, right: item.rcItem.right - 2, ..item.rcItem };
@@ -414,7 +425,10 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let spaced = current.cell_spacing.is_some_and(|spacing| spacing > 0);
     let _ = unsafe { CheckDlgButton(window, i32::from(SPACING_ON), if spaced { BST_CHECKED } else { BST_UNCHECKED }) };
     set_text(window, SPACING, &mm_text(current.cell_spacing.unwrap_or(0)));
-    enable_spacing(window, current.cell_spacing.is_some(), spaced);
+    enable_spacing(window, current.cell_spacing.is_some(), spaced, current.border.is_some());
+    let (kind, width, _) = current.border.unwrap_or_default();
+    hd::fill_combo(window, BORDER_KIND, &BORDER_KINDS, usize::from(kind));
+    hd::fill_combo(window, BORDER_WIDTH, &BORDER_WIDTHS, usize::from(width));
     let (size_lock, object_lock) = current.protection.unwrap_or_default();
     for (id, on) in [(SIZE_LOCK, size_lock), (OBJECT_LOCK, object_lock)] {
         let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
@@ -440,8 +454,12 @@ pub(crate) fn length_text(length: jueony_editor_native::PageLength) -> String {
 }
 
 /// 셀 간격's field follows its check box; both grey when the table cannot take it.
-fn enable_spacing(window: HWND, known: bool, on: bool) {
-    for (id, enabled) in [(SPACING_ON, known), (SPACING, known && on), (SPACING + SPIN, known && on)] {
+fn enable_spacing(window: HWND, known: bool, on: bool, border: bool) {
+    // As Hangul says, the table's own border shows only once it has 셀 간격.
+    let lines = known && on && border;
+    for (id, enabled) in [(SPACING_ON, known), (SPACING, known && on), (SPACING + SPIN, known && on),
+        (BORDER_KIND, lines), (BORDER_WIDTH, lines), (BORDER_COLOUR, lines)]
+    {
         if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
             let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, enabled) };
         }
@@ -550,12 +568,29 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         }),
         cell_spacing,
         size,
+        border: current.border.map(|(kind, width, _)| {
+            let choice = |id: u16, current: u8| hd::combo_selection(window, id).and_then(|index| u8::try_from(index).ok()).unwrap_or(current);
+            (choice(BORDER_KIND, kind), choice(BORDER_WIDTH, width), choices.border_colour.get())
+        }),
         protection: current.protection.map(|_| {
             let checked = |id: u16| unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
             (checked(SIZE_LOCK), checked(OBJECT_LOCK))
         }),
         position,
     })
+}
+
+/// 테두리 색: the palette under the swatch.
+fn choose_border_colour(window: HWND, choices: &Choices) {
+    let Ok(button) = (unsafe { GetDlgItem(Some(window), i32::from(BORDER_COLOUR)) }) else { return };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(button, &mut rect) }.is_err() {
+        return;
+    }
+    if let Some(colour) = crate::color_palette::pick_colour(window, POINT { x: rect.left, y: rect.bottom }) {
+        choices.border_colour.set(colour);
+        repaint(window, &[BORDER_COLOUR]);
+    }
 }
 
 fn choose_face(window: HWND, choices: &Choices) {
@@ -593,7 +628,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         let id = item.CtlID as u16;
-        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN) {
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN | BORDER_COLOUR) {
             CURRENT.with_borrow(|current| {
                 if let Some((_, choices)) = current {
                     draw(item, choices);
@@ -663,6 +698,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         repaint(window, &[BREAK_ROW, BREAK_CELL, BREAK_NONE]);
                     }
                     FACE => choose_face(window, choices),
+                    BORDER_COLOUR => choose_border_colour(window, choices),
                     DESCRIBE => {
                         let shown = DESCRIPTION.with_borrow(|text| text.clone().unwrap_or_default());
                         if let Ok(Some(text)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "표를 설명하는 글 (화면 읽기 프로그램이 읽는다)", &shown) {
@@ -671,7 +707,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     }
                     SPACING_ON => {
                         let on = unsafe { IsDlgButtonChecked(window, i32::from(SPACING_ON)) } == BST_CHECKED.0;
-                        enable_spacing(window, current.cell_spacing.is_some(), on);
+                        enable_spacing(window, current.cell_spacing.is_some(), on, current.border.is_some());
                     }
                     TREAT => {
                         let treat = unsafe { IsDlgButtonChecked(window, i32::from(TREAT)) } == BST_CHECKED.0;

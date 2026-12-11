@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableFlip, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, TableBorder, TableFlip, TablePlacementState, TablePosition};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -3885,6 +3885,16 @@ impl Document {
     /// already was there.
     pub fn move_table_to_edge(&mut self, table: TableAddress, front: bool) -> Result<bool, EditDocumentError> {
         self.inner.move_table_to_edge(table, front)
+    }
+
+    /// A body table's own border (표/셀 속성's 테두리 tab).
+    pub fn table_border(&self, table: TableAddress) -> Result<TableBorder, EditDocumentError> {
+        self.inner.table_border(table)
+    }
+
+    /// Gives a body table's own border one line on all four sides; false when it already had it.
+    pub fn set_table_border(&mut self, table: TableAddress, border: TableBorder) -> Result<bool, EditDocumentError> {
+        self.inner.set_table_border(table, border)
     }
 
     /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their

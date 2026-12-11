@@ -2710,6 +2710,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.move_table_to_edge(version, table, front)
     }
 
+    /// A body table's own border: (종류, 굵기, 색) as indexes into Hangul's lists.
+    pub fn table_border(&self, version: DocumentVersion, table: TableAddress) -> Result<(u8, u8, [u8; 3]), DocumentError> {
+        self.host.table_border(version, table)
+    }
+
+    /// Gives a body table's own border one line on all four sides, as one edit.
+    pub fn set_table_border(&mut self, version: DocumentVersion, table: TableAddress, border: (u8, u8, [u8; 3])) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_border(version, table, border)
+    }
+
     /// 개체 설명문 of a body table.
     pub fn table_description(&self, version: DocumentVersion, table: TableAddress) -> Result<String, DocumentError> {
         self.host.table_description(version, table)

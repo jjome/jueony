@@ -118,15 +118,23 @@ pub(crate) fn open_docx_import(owner: HWND) -> Result<Option<PathBuf>, FileDialo
     Ok(path)
 }
 
-/// 메일 머지 만들기's data file: a Hangul document (`hangul`) or a CSV file.
-pub(crate) fn open_mail_merge_data(owner: HWND, hangul: bool) -> Result<Option<PathBuf>, FileDialogError> {
+/// The kinds of data file 메일 머지 만들기 reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MailMergeData {
+    Hangul,
+    Sheet,
+    Dbf,
+}
+
+/// 메일 머지 만들기's data file: a Hangul document, a CSV file or a dBASE table.
+pub(crate) fn open_mail_merge_data(owner: HWND, kind: MailMergeData) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let filters = if hangul {
-        [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx; *.txt)"), pszSpec: w!("*.hwp;*.hwpx;*.txt") }]
-    } else {
-        [COMDLG_FILTERSPEC { pszName: w!("쉼표로 구분된 파일 (*.csv; *.txt)"), pszSpec: w!("*.csv;*.txt") }]
+    let (filters, title) = match kind {
+        MailMergeData::Hangul => ([COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx; *.txt)"), pszSpec: w!("*.hwp;*.hwpx;*.txt") }], "한글 파일 불러오기"),
+        MailMergeData::Sheet => ([COMDLG_FILTERSPEC { pszName: w!("쉼표로 구분된 파일 (*.csv; *.txt)"), pszSpec: w!("*.csv;*.txt") }], "한셀/엑셀 파일 불러오기"),
+        MailMergeData::Dbf => ([COMDLG_FILTERSPEC { pszName: w!("DBF 파일 (*.dbf)"), pszSpec: w!("*.dbf") }], "DBF 파일 불러오기"),
     };
-    let dialog = configured_input_dialog("자료 파일 선택", &filters)?;
+    let dialog = configured_input_dialog(title, &filters)?;
     selected_filesystem_path(&dialog, owner)
 }
 

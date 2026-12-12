@@ -1,19 +1,21 @@
 //! Hangul 2024's 메일 머지 필드 넣기 (Ctrl+K,M) and 메일 머지 만들기 (Alt+M) dialogs, laid out
-//! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from a
-//! Hangul data file or a CSV file onto the screen or into a file; the address books, DBF files,
-//! printer and mail are left greyed.
+//! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from the
+//! Windows address book, a Hangul data file, a CSV file or a DBF table onto the printer, the
+//! screen, a file or mail. Outlook 주소록 stays greyed (see `make`), as do 인쇄 설정 (Jueony's
+//! 인쇄 dialog follows the merge) and 필드 위치에 반영 (fields are always filled in place).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, CheckRadioButton, IsDlgButtonChecked};
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextW, IDCANCEL, IDOK,
-    LB_ADDSTRING, LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, SendMessageW, SetWindowLongPtrW, SetWindowTextW,
-    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
+    LB_ADDSTRING, LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, SW_HIDE, SW_SHOW, SendMessageW, SetWindowLongPtrW,
+    SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
 };
 use windows::core::PCWSTR;
 
@@ -166,53 +168,115 @@ const HANGUL_PATH: u16 = 2410;
 const HANGUL_PICK: u16 = 2411;
 const SHEET_PATH: u16 = 2412;
 const SHEET_PICK: u16 = 2413;
+const DBF_PATH: u16 = 2414;
+const DBF_PICK: u16 = 2415;
+const DBF_CODE: u16 = 2416;
 const PRINTER: u16 = 2420;
 const SCREEN: u16 = 2421;
 const FILE: u16 = 2422;
 const MAIL: u16 = 2423;
+const PRINT_SETUP: u16 = 2424;
+const CONTINUE: u16 = 2425;
+const FIELD_PLACE: u16 = 2426;
+const FILE_LABEL: u16 = 2430;
+const FILE_PATH: u16 = 2431;
+const FILE_PICK: u16 = 2432;
+const SUBJECT_LABEL: u16 = 2433;
+const SUBJECT: u16 = 2434;
+const AS_BODY: u16 = 2435;
+const AS_ATTACHMENT: u16 = 2436;
+const ADDRESS_LABEL: u16 = 2437;
+const ADDRESS_FIELD: u16 = 2438;
+
+/// The controls each 출력 방향 shows under its radios, as Hangul swaps them.
+const PRINT_PANEL: [u16; 3] = [PRINT_SETUP, CONTINUE, FIELD_PLACE];
+const FILE_PANEL: [u16; 5] = [FILE_LABEL, FILE_PATH, FILE_PICK, CONTINUE, FIELD_PLACE];
+const MAIL_PANEL: [u16; 6] = [SUBJECT_LABEL, SUBJECT, AS_BODY, AS_ATTACHMENT, ADDRESS_LABEL, ADDRESS_FIELD];
 
 static MAKE_LAYOUT: Layout = Layout { width: 498, height: 441, controls: &MAKE_CONTROLS, decor: &[] };
 
-static MAKE_CONTROLS: [Control; 22] = [
+static MAKE_CONTROLS: [Control; 32] = [
     c(OK, Kind::DefaultButton, [406, 11, 80, 28], "만들기(&D)"),
     c(CANCEL, Kind::Button, [406, 45, 80, 28], "취소"),
     c(0, Kind::Section, [26, 21, 357, 16], "자료 종류"),
     off(ADDRESS_BOOK, Kind::Radio, [41, 46, 60, 18], "주소록"),
     off(OUTLOOK, Kind::Radio, [41, 70, 110, 18], "Outlook 주소록"),
     c(HANGUL_FILE, Kind::Radio, [41, 94, 80, 18], "한글 파일"),
-    off(SHEET_FILE, Kind::Radio, [41, 148, 105, 18], "한셀/엑셀 파일"),
-    off(DBF_FILE, Kind::Radio, [41, 202, 80, 18], "DBF 파일"),
+    c(SHEET_FILE, Kind::Radio, [41, 148, 105, 18], "한셀/엑셀 파일"),
+    c(DBF_FILE, Kind::Radio, [41, 202, 80, 18], "DBF 파일"),
     field(HANGUL_PATH, [67, 118, 262, 18], ""),
     c(HANGUL_PICK, Kind::Button, [343, 115, 24, 24], "..."),
     field(SHEET_PATH, [67, 172, 262, 18], ""),
     c(SHEET_PICK, Kind::Button, [343, 169, 24, 24], "..."),
-    off(0, Kind::Combo, [62, 253, 90, 24], ""),
+    field(DBF_PATH, [67, 226, 262, 18], ""),
+    c(DBF_PICK, Kind::Button, [343, 223, 24, 24], "..."),
+    c(DBF_CODE, Kind::Combo, [62, 253, 110, 24], ""),
     c(0, Kind::Section, [26, 286, 357, 16], "출력 방향"),
-    off(PRINTER, Kind::Radio, [41, 311, 60, 18], "프린터"),
+    c(PRINTER, Kind::Radio, [41, 311, 60, 18], "프린터"),
     c(SCREEN, Kind::Radio, [107, 311, 52, 18], "화면"),
     c(FILE, Kind::Radio, [162, 311, 52, 18], "파일"),
     off(MAIL, Kind::Radio, [217, 311, 52, 18], "메일"),
-    off(0, Kind::Button, [41, 335, 71, 24], "인쇄 설정..."),
-    off(0, Kind::Check, [41, 365, 90, 18], "쪽 번호 잇기"),
-    off(0, Kind::Check, [135, 365, 115, 18], "필드 위치에 반영"),
-    c(0, Kind::Label, [41, 228, 330, 20], "한셀/엑셀 파일은 쉼표로 구분된 파일(CSV)만 읽습니다."),
+    // Jueony asks for the printer and its settings in 인쇄 once the merge is made.
+    off(PRINT_SETUP, Kind::Button, [41, 335, 71, 24], "인쇄 설정..."),
+    c(FILE_LABEL, Kind::Label, [41, 335, 54, 24], "파일 이름"),
+    field(FILE_PATH, [99, 338, 236, 18], ""),
+    c(FILE_PICK, Kind::Button, [344, 335, 24, 24], "..."),
+    c(SUBJECT_LABEL, Kind::Label, [41, 335, 54, 24], "메일 제목"),
+    field(SUBJECT, [99, 338, 266, 18], ""),
+    c(AS_BODY, Kind::Radio, [41, 365, 71, 18], "본문으로"),
+    c(AS_ATTACHMENT, Kind::Radio, [118, 365, 85, 18], "첨부 파일로"),
+    c(ADDRESS_LABEL, Kind::Label, [41, 389, 54, 24], "주소 필드"),
+    field(ADDRESS_FIELD, [99, 392, 266, 18], ""),
+    c(CONTINUE, Kind::Check, [41, 365, 90, 18], "쪽 번호 잇기"),
+    // Jueony fills fields wherever they are; there is nothing to turn on.
+    off(FIELD_PLACE, Kind::Check, [135, 365, 115, 18], "필드 위치에 반영"),
 ];
 
-/// What 메일 머지 만들기 chose: the data file, whether it is a Hangul data file (else CSV), and
-/// whether the result goes into a file (else onto the screen).
+/// 자료 종류 and its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MergeSource {
+    /// The Windows address book (the user's 연락처 folder).
+    AddressBook,
+    /// A Hangul data file: a document, or text in Hangul's layout or CSV.
+    Hangul(PathBuf),
+    /// A comma-separated file (Jueony's 한셀/엑셀 파일).
+    Sheet(PathBuf),
+    /// A dBASE table and the 코드 종류 (an index into `DBF_CODES`).
+    Dbf { path: PathBuf, code: usize },
+}
+
+/// 출력 방향.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MergeOutput {
+    Printer,
+    Screen,
+    /// A new HWPX file; the dialog has already asked for its name.
+    File(PathBuf),
+    Mail(crate::mail_merge_mail::MailPlan),
+}
+
+/// What 메일 머지 만들기 chose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MergeChoice {
-    pub(crate) source: PathBuf,
-    pub(crate) hangul: bool,
-    pub(crate) to_file: bool,
+    pub(crate) source: MergeSource,
+    pub(crate) output: MergeOutput,
+    /// 쪽 번호 잇기: page numbers run on across records instead of restarting at each.
+    pub(crate) continue_pages: bool,
 }
 
 struct MakeState {
+    address_book: bool,
+    mail: bool,
     chosen: RefCell<Option<MergeChoice>>,
 }
 
+/// 메일 머지 만들기. 주소록 needs the user's 연락처 folder and 메일 a default mail program with
+/// Simple MAPI. Outlook 주소록 stays greyed: classic Outlook is an optional program whose contacts
+/// open only by starting Outlook itself (its object model), and the new Outlook offers no local
+/// interface at all, so Windows 11 has no offline way in that Jueony could rely on.
 pub(crate) fn make(owner: HWND) -> Option<MergeChoice> {
-    let state = MakeState { chosen: RefCell::new(None) };
+    let address_book = crate::mail_merge_contacts::contacts_folder().is_some_and(|folder| folder.is_dir());
+    let state = MakeState { address_book, mail: crate::mail_merge_mail::mail_available(), chosen: RefCell::new(None) };
     run(owner, "메일 머지 만들기", &MAKE_LAYOUT, &state, make_proc);
     state.chosen.take()
 }
@@ -221,15 +285,81 @@ fn make_state(window: HWND) -> Option<&'static MakeState> {
     unsafe { (GetWindowLongPtrW(window, STATE) as *const MakeState).as_ref() }
 }
 
-/// 만들기 turns on once the chosen kind of data has a file.
+fn show(window: HWND, id: u16, on: bool) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        let _ = unsafe { ShowWindow(control, if on { SW_SHOW } else { SW_HIDE }) };
+    }
+}
+
+/// The checked 자료 종류 radio.
+fn source_radio(window: HWND) -> u16 {
+    [ADDRESS_BOOK, OUTLOOK, HANGUL_FILE, SHEET_FILE, DBF_FILE].into_iter().find(|id| checked(window, *id)).unwrap_or(HANGUL_FILE)
+}
+
+/// The checked 출력 방향 radio.
+fn output_radio(window: HWND) -> u16 {
+    [PRINTER, SCREEN, FILE, MAIL].into_iter().find(|id| checked(window, *id)).unwrap_or(SCREEN)
+}
+
+/// The path field of a 자료 종류 that reads a file.
+fn source_path(radio: u16) -> Option<u16> {
+    match radio {
+        HANGUL_FILE => Some(HANGUL_PATH),
+        SHEET_FILE => Some(SHEET_PATH),
+        DBF_FILE => Some(DBF_PATH),
+        _ => None,
+    }
+}
+
+/// Shows the chosen 출력 방향's controls; 만들기 turns on once the data has a file and 메일 has
+/// its 주소 필드.
 fn refresh_make(window: HWND) {
-    let hangul = checked(window, HANGUL_FILE);
-    enable(window, HANGUL_PATH, hangul);
-    enable(window, HANGUL_PICK, hangul);
-    enable(window, SHEET_PATH, !hangul);
-    enable(window, SHEET_PICK, !hangul);
-    let path = text(window, if hangul { HANGUL_PATH } else { SHEET_PATH });
-    enable(window, OK, !path.is_empty());
+    let source = source_radio(window);
+    for (radio, path, pick) in [(HANGUL_FILE, HANGUL_PATH, HANGUL_PICK), (SHEET_FILE, SHEET_PATH, SHEET_PICK), (DBF_FILE, DBF_PATH, DBF_PICK)] {
+        enable(window, path, source == radio);
+        enable(window, pick, source == radio);
+    }
+    enable(window, DBF_CODE, source == DBF_FILE);
+    let output = output_radio(window);
+    let panel: &[u16] = match output {
+        FILE => &FILE_PANEL,
+        MAIL => &MAIL_PANEL,
+        _ => &PRINT_PANEL,
+    };
+    for id in PRINT_PANEL.iter().chain(&FILE_PANEL).chain(&MAIL_PANEL) {
+        show(window, *id, panel.contains(id));
+    }
+    // The painted field boxes follow the fields shown.
+    let _ = unsafe { InvalidateRect(Some(window), None, true) };
+    let data = source_path(source).is_none_or(|path| !text(window, path).is_empty());
+    let mail = output != MAIL || !text(window, ADDRESS_FIELD).is_empty();
+    enable(window, OK, data && mail);
+}
+
+/// The choice the dialog shows, or `None` while it is incomplete.
+fn read_choice(window: HWND) -> Option<MergeChoice> {
+    let source = source_radio(window);
+    let path = |id: u16| Some(PathBuf::from(Some(text(window, id)).filter(|path| !path.is_empty())?));
+    let source = match source {
+        ADDRESS_BOOK => MergeSource::AddressBook,
+        HANGUL_FILE => MergeSource::Hangul(path(HANGUL_PATH)?),
+        SHEET_FILE => MergeSource::Sheet(path(SHEET_PATH)?),
+        DBF_FILE => MergeSource::Dbf { path: path(DBF_PATH)?, code: hd::combo_selection(window, DBF_CODE).unwrap_or(0) },
+        _ => return None,
+    };
+    let output = match output_radio(window) {
+        PRINTER => MergeOutput::Printer,
+        FILE => MergeOutput::File(path(FILE_PATH)?),
+        MAIL => {
+            let address_field = text(window, ADDRESS_FIELD);
+            if address_field.is_empty() {
+                return None;
+            }
+            MergeOutput::Mail(crate::mail_merge_mail::MailPlan { subject: text(window, SUBJECT), attach: checked(window, AS_ATTACHMENT), address_field })
+        }
+        _ => MergeOutput::Screen,
+    };
+    Some(MergeChoice { source, output, continue_pages: checked(window, CONTINUE) })
 }
 
 unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -237,10 +367,14 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &MAKE_LAYOUT);
-        // Jueony reads CSV for 한셀/엑셀; its radio stays usable.
-        enable(window, SHEET_FILE, true);
+        if let Some(state) = make_state(window) {
+            enable(window, ADDRESS_BOOK, state.address_book);
+            enable(window, MAIL, state.mail);
+        }
+        hd::fill_combo(window, DBF_CODE, &crate::mail_merge_dbf::DBF_CODES, 0);
         let _ = unsafe { CheckRadioButton(window, i32::from(ADDRESS_BOOK), i32::from(DBF_FILE), i32::from(HANGUL_FILE)) };
         let _ = unsafe { CheckRadioButton(window, i32::from(PRINTER), i32::from(MAIL), i32::from(SCREEN)) };
+        let _ = unsafe { CheckRadioButton(window, i32::from(AS_BODY), i32::from(AS_ATTACHMENT), i32::from(AS_BODY)) };
         refresh_make(window);
         return 0;
     }
@@ -260,23 +394,37 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
         (OK, 0) => {
-            let hangul = checked(window, HANGUL_FILE);
-            let path = text(window, if hangul { HANGUL_PATH } else { SHEET_PATH });
-            if !path.is_empty() {
-                *state.chosen.borrow_mut() = Some(MergeChoice { source: PathBuf::from(path), hangul, to_file: checked(window, FILE) });
+            // 파일 without a name asks for one, as the 저장 button does.
+            if output_radio(window) == FILE && text(window, FILE_PATH).is_empty() {
+                if let Ok(Some(path)) = crate::file_dialog::save_mail_merge(window) {
+                    set_text(window, FILE_PATH, &path.to_string_lossy());
+                }
+            }
+            if let Some(choice) = read_choice(window) {
+                *state.chosen.borrow_mut() = Some(choice);
                 let _ = unsafe { EndDialog(window, OK as isize) };
             }
         }
-        (id @ (HANGUL_PICK | SHEET_PICK), 0) => {
-            let hangul = id == HANGUL_PICK;
-            if let Ok(Some(path)) = crate::file_dialog::open_mail_merge_data(window, hangul) {
-                set_text(window, if hangul { HANGUL_PATH } else { SHEET_PATH }, &path.to_string_lossy());
-                let radio = if hangul { HANGUL_FILE } else { SHEET_FILE };
+        (id @ (HANGUL_PICK | SHEET_PICK | DBF_PICK), 0) => {
+            let (radio, path_field, kind) = match id {
+                HANGUL_PICK => (HANGUL_FILE, HANGUL_PATH, crate::file_dialog::MailMergeData::Hangul),
+                SHEET_PICK => (SHEET_FILE, SHEET_PATH, crate::file_dialog::MailMergeData::Sheet),
+                _ => (DBF_FILE, DBF_PATH, crate::file_dialog::MailMergeData::Dbf),
+            };
+            if let Ok(Some(path)) = crate::file_dialog::open_mail_merge_data(window, kind) {
+                set_text(window, path_field, &path.to_string_lossy());
                 let _ = unsafe { CheckRadioButton(window, i32::from(ADDRESS_BOOK), i32::from(DBF_FILE), i32::from(radio)) };
             }
             refresh_make(window);
         }
-        (HANGUL_FILE | SHEET_FILE, 0) | (HANGUL_PATH | SHEET_PATH, EDIT_CHANGED) => refresh_make(window),
+        (FILE_PICK, 0) => {
+            if let Ok(Some(path)) = crate::file_dialog::save_mail_merge(window) {
+                set_text(window, FILE_PATH, &path.to_string_lossy());
+            }
+            refresh_make(window);
+        }
+        (ADDRESS_BOOK | OUTLOOK | HANGUL_FILE | SHEET_FILE | DBF_FILE | PRINTER | SCREEN | FILE | MAIL, 0)
+        | (HANGUL_PATH | SHEET_PATH | DBF_PATH | ADDRESS_FIELD, EDIT_CHANGED) => refresh_make(window),
         _ => return 0,
     }
     1

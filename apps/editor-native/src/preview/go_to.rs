@@ -512,8 +512,8 @@ impl Preview {
     }
 
     /// 메일 머지 만들기: the merged document as HWPX bytes.
-    pub(crate) fn mail_merge(&self, records: &[crate::mail_merge_data::Record]) -> Result<Vec<u8>, DocumentError> {
-        self.editor.mail_merge(self.version, records)
+    pub(crate) fn mail_merge(&self, records: &[crate::mail_merge_data::Record], continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
+        self.editor.mail_merge(self.version, records, continue_pages)
     }
 
     /// The paragraphs of another document, for a Hangul mail merge data file.
@@ -608,7 +608,7 @@ mod mail_merge_tests {
         let lines = preview.document_lines(&bytes).unwrap();
         let records = crate::mail_merge_data::from_lines(&lines).expect("two records");
         assert_eq!(records.len(), 2);
-        let merged = preview.mail_merge(&records).unwrap();
+        let merged = preview.mail_merge(&records, true).unwrap();
         let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
         let lines: Vec<String> = (0..8).filter_map(|index| shown.editor.paragraph(shown.version, Paragraph { section: 0, index }).ok().map(str::to_owned)).collect();
         assert!(lines.contains(&"김철수님께".to_owned()) && lines.contains(&"이영희님께".to_owned()), "{lines:?}");

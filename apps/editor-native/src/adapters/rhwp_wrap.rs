@@ -2944,8 +2944,8 @@ impl DocumentEngine for RhwpWrap {
         document.mail_merge_fields().into_iter().map(|field| field.name).collect()
     }
 
-    fn mail_merge(&self, document: &Document, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
-        let merged = document.mail_merge(records).map_err(edit_error)?;
+    fn mail_merge(&self, document: &Document, records: &[Vec<(String, String)>], continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
+        let merged = document.mail_merge_with(records, continue_pages).map_err(edit_error)?;
         merged.encode(rhwp_wrap::DocumentFormat::Hwpx).map_err(|_| DocumentError::Unsupported)
     }
 

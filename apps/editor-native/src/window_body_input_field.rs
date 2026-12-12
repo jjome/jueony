@@ -1160,55 +1160,6 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 메일 머지 만들기 (Alt+M): one copy of the document per record of a Hangul data file
-    /// or a CSV file, onto the screen as a new document or into a new HWPX file.
-    pub(super) fn make_mail_merge(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if self.preview.borrow().mail_merge_fields().is_empty() {
-            return self.set_notice(hwnd, "문서에 메일 머지 필드가 없습니다. 메일 머지 필드 넣기(Ctrl+K,M)로 먼저 넣으세요.");
-        }
-        self.file_prompt.set(true);
-        let chosen = crate::mail_merge_dialog::make(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(choice) = chosen else { return };
-        let Ok(bytes) = std::fs::read(&choice.source) else {
-            return self.set_notice(hwnd, "자료 파일을 읽을 수 없습니다.");
-        };
-        let extension = choice.source.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
-        let records = if extension == "hwp" || extension == "hwpx" {
-            self.preview.borrow_mut().document_lines(&bytes).ok().and_then(|lines| crate::mail_merge_data::from_lines(&lines))
-        } else {
-            crate::text_import::decode(&bytes, 0).and_then(|(text, _)| {
-                if choice.hangul { crate::mail_merge_data::from_text(&text) } else { crate::mail_merge_data::from_csv(&text) }
-            })
-        };
-        let Some(records) = records else {
-            return self.set_notice(hwnd, "자료 파일에서 필드 이름과 레코드를 읽지 못했습니다.");
-        };
-        let merged = self.preview.borrow().mail_merge(&records);
-        let Ok(merged) = merged else {
-            return self.set_notice(hwnd, "이 문서로는 메일 머지를 만들 수 없습니다.");
-        };
-        if choice.to_file {
-            self.file_prompt.set(true);
-            let target = crate::file_dialog::save_mail_merge(hwnd);
-            self.file_prompt.set(false);
-            let Ok(Some(path)) = target else { return };
-            if path.exists() {
-                return self.set_notice(hwnd, "같은 이름의 파일이 있습니다. 새 파일 이름을 고르세요.");
-            }
-            match std::fs::write(&path, &merged) {
-                Ok(()) => self.set_notice(hwnd, &format!("메일 머지 결과 {}건을 저장했습니다.", records.len())),
-                Err(_) => self.set_notice(hwnd, "메일 머지 결과를 저장하지 못했습니다."),
-            }
-        } else if self.open_merged_document(hwnd, &merged) {
-            self.set_notice(hwnd, &format!("메일 머지 결과 {}건을 새 문서로 열었습니다.", records.len()));
-        }
-    }
-
     /// Hangul's 개체 보호하기 on the selected picture, equation or drawing object.
     pub(super) fn protect_body_object(&self, hwnd: HWND) {
         let result = self.preview.borrow_mut().protect_focused_object();

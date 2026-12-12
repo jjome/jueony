@@ -532,6 +532,9 @@ mod window_body_input_field;
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
+#[path = "window_mail_merge_output.rs"]
+mod window_mail_merge_output;
+
 #[path = "window_object_caption.rs"]
 mod window_object_caption;
 

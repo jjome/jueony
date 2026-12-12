@@ -991,8 +991,8 @@ impl Jueony {
     }
 
     /// 메일 머지 만들기: the merged document as HWPX bytes, one page run per record.
-    pub fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
-        self.host.mail_merge(version, records)
+    pub fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>], continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
+        self.host.mail_merge(version, records, continue_pages)
     }
 
     pub fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {

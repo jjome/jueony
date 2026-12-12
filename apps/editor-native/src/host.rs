@@ -1061,8 +1061,8 @@ impl Host {
         Ok(self.editing.mail_merge_fields(self.current_document(version)?))
     }
 
-    pub(crate) fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
-        self.editing.mail_merge(self.current_document(version)?, records)
+    pub(crate) fn mail_merge(&self, version: DocumentVersion, records: &[Vec<(String, String)>], continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
+        self.editing.mail_merge(self.current_document(version)?, records, continue_pages)
     }
 
     pub(crate) fn can_insert_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {

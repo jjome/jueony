@@ -361,6 +361,28 @@ pub(crate) fn open_link(owner: HWND, data: &[u8]) -> Result<(), String> {
     (opened > 32).then_some(()).ok_or_else(|| format!("연결된 파일을 열지 못했습니다: {source}"))
 }
 
+/// OLE 연결's 지금 갱신: a linked object (`data`) brings its picture up to date from its source file
+/// and is saved again; `None` for an object that is not linked.
+pub(crate) fn update_link(data: &[u8]) -> Result<Option<OleEmbedding>, String> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (bytes, storage) = open_storage(data).map_err(|error| error.message())?;
+    let mut raw: *mut c_void = std::ptr::null_mut();
+    unsafe { OleLoad(&storage, &IOleObject::IID, None, &mut raw) }.map_err(|error| error.message())?;
+    if raw.is_null() {
+        return Err("개체를 읽지 못했습니다.".to_owned());
+    }
+    let object = unsafe { IOleObject::from_raw(raw) };
+    let Ok(link) = object.cast::<IOleLink>() else {
+        let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
+        return Ok(None);
+    };
+    let updated = unsafe { link.Update(None) };
+    let result = updated.and_then(|()| finish(&object, &storage, &bytes, None, false)).map(Some).map_err(|error| error.message());
+    let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
+    result
+}
+
 /// A stored object loaded and saved again with a fresh picture, without opening its program.
 pub(crate) fn refresh(data: &[u8]) -> Result<OleEmbedding, String> {
     let _serial = serial();
@@ -586,6 +608,14 @@ mod tests {
         unsafe { stream.Read(header.as_mut_ptr().cast(), 16, Some(&mut read)) }.ok().ok()?;
         let word = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
         (read == 16).then(|| (word(4), word(12)))
+    }
+
+    #[test]
+    fn updating_links_leaves_an_embedded_object_alone() {
+        with_file("update-link", |path| {
+            let embedded = super::embed_file(path, false).unwrap();
+            assert!(super::update_link(&embedded.storage).unwrap().is_none(), "an embedded object has no link to update");
+        });
     }
 
     #[test]

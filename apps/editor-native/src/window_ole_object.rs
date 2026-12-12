@@ -62,6 +62,37 @@ impl WindowState {
         }
     }
 
+    /// OLE 연결's 지금 갱신: every linked OLE object in the document takes the current picture of
+    /// its source file, each as one edit.
+    pub(super) fn update_ole_links(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        let linked: Vec<_> = self.preview.borrow().body_ole_objects().into_iter().filter(|object| object.link).collect();
+        if linked.is_empty() {
+            return self.set_notice(hwnd, "이 문서에는 연결된 OLE 개체가 없습니다.");
+        }
+        let (mut updated, mut failed) = (0, 0);
+        for object in linked {
+            match crate::ole_insert::update_link(&object.storage) {
+                Ok(Some(fresh)) if fresh.storage != object.storage => {
+                    let result = self.preview.borrow_mut().replace_ole_object(object.owner, &fresh.storage, object.width, object.height);
+                    if result.is_ok() { updated += 1 } else { failed += 1 }
+                }
+                Ok(_) => {}
+                Err(_) => failed += 1,
+            }
+        }
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+        let notice = match (updated, failed) {
+            (0, 0) => "연결된 OLE 개체가 이미 최신입니다.".to_owned(),
+            (_, 0) => format!("연결된 OLE 개체 {updated}개를 갱신했습니다."),
+            _ => format!("연결된 OLE 개체 {updated}개를 갱신했고 {failed}개는 원본을 열지 못했습니다."),
+        };
+        self.set_notice(hwnd, notice);
+    }
+
     /// 개체 속성 for the chosen OLE object: its width and height in millimetres.
     pub(super) fn edit_selected_ole_size(&self, hwnd: HWND) {
         // Hangul's three-tab 개체 속성 where the engine can read the object's frame.

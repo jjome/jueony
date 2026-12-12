@@ -2945,6 +2945,8 @@ impl DocumentEngine for RhwpWrap {
             keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
             description: frame.description, margin: frame.margin,
             line_color: frame.line_color, line_width: frame.line_width, line_kind: frame.line_kind,
+            caption: frame.caption, caption_width: frame.caption_width, caption_gap: frame.caption_gap,
+            caption_full_width: frame.caption_full_width,
         })
     }
 
@@ -2956,6 +2958,8 @@ impl DocumentEngine for RhwpWrap {
             keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
             description: frame.description.clone(), margin: frame.margin,
             line_color: frame.line_color, line_width: frame.line_width, line_kind: frame.line_kind,
+            caption: frame.caption, caption_width: frame.caption_width, caption_gap: frame.caption_gap,
+            caption_full_width: frame.caption_full_width,
         };
         document.set_ole_object_frame(engine_body_object(owner), &frame).map_err(edit_error)
     }

@@ -1197,6 +1197,15 @@ pub struct OleFrame {
     pub line_width: i32,
     /// 선 종류: 0 선 없음, 1 실선 … 11 삼중선, as 종류 lists them.
     pub line_kind: u8,
+    /// 캡션 위치: 0 캡션 없음, 1 왼쪽 위, 2 위, 3 오른쪽 위, 4 왼쪽 가운데, 5 오른쪽 가운데,
+    /// 6 왼쪽 아래, 7 아래, 8 오른쪽 아래.
+    pub caption: u8,
+    /// 캡션 크기 (HWP units).
+    pub caption_width: u32,
+    /// 개체와의 간격 (HWP units).
+    pub caption_gap: i16,
+    /// 여백 부분까지 너비 확대.
+    pub caption_full_width: bool,
 }
 
 /// A paragraph's 테두리/배경, as 문단 모양 shows it.

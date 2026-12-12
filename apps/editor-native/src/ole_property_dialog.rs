@@ -1,7 +1,6 @@
 //! Hangul 2024's 개체 속성 for an OLE object: 기본, 여백/캡션 and 선 tabs, laid out from Hangul's
 //! own (670x715, measured through UI Automation). 개체 회전, 기울이기, 본문 위치 and the 가로/세로
-//! 정렬 stay greyed as Hangul greys the rotation for OLE; 캡션 stays greyed because the engine
-//! keeps no caption for an OLE object.
+//! 정렬 stay greyed as Hangul greys the rotation for OLE; 한 줄로 입력 stays greyed.
 
 use std::cell::{Cell, RefCell};
 
@@ -45,6 +44,11 @@ const BASIC_TAB: std::ops::RangeInclusive<u16> = 3400..=3449;
 // 여백/캡션: 왼쪽, 오른쪽, 위쪽, 아래쪽.
 const MARGINS: [u16; 4] = [3452, 3454, 3456, 3458];
 const MARGIN_TAB: std::ops::RangeInclusive<u16> = 3450..=3479;
+/// 캡션 없음, then 왼쪽 위, 위, 오른쪽 위, 왼쪽 가운데, 오른쪽 가운데, 왼쪽 아래, 아래, 오른쪽 아래.
+const CAPTIONS: [u16; 9] = [3462, 3463, 3464, 3465, 3466, 3467, 3468, 3469, 3470];
+const CAPTION_WIDTH: u16 = 3472;
+const CAPTION_GAP: u16 = 3474;
+const CAPTION_FULL: u16 = 3475;
 const LINE_TAB: std::ops::RangeInclusive<u16> = 3480..=3499;
 // 선
 const LINE_COLOUR: u16 = 3484;
@@ -65,7 +69,7 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 16, y: 11, labels: &["기본", "여백/캡션", "선"] }, Decor::Frame([15, 40, 549, 619])],
 };
 
-static CONTROLS: [Control; 63] = [
+static CONTROLS: [Control; 77] = [
     c(OK, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [576, 45, 80, 28], "취소"),
     // 기본: 크기
@@ -125,7 +129,21 @@ static CONTROLS: [Control; 63] = [
     c(3457, Kind::Label, [214, 106, 44, 24], "아래쪽"),
     field(MARGINS[3], [262, 109, 91, 18], "mm"),
     c(3460, Kind::Section, [29, 136, 521, 16], "캡션"),
-    c(3461, Kind::Status, [44, 161, 480, 36], "Jueony는 OLE 개체에 캡션을 넣지 않습니다."),
+    c(CAPTIONS[1], Kind::Radio, [44, 161, 52, 44], "왼쪽 위"),
+    c(CAPTIONS[2], Kind::Radio, [96, 161, 48, 44], "위(&U)"),
+    c(CAPTIONS[3], Kind::Radio, [146, 161, 60, 44], "오른쪽 위"),
+    c(CAPTIONS[4], Kind::Radio, [44, 211, 52, 44], "왼쪽"),
+    c(CAPTIONS[0], Kind::Radio, [96, 211, 48, 44], "없음(&C)"),
+    c(CAPTIONS[5], Kind::Radio, [146, 211, 60, 44], "오른쪽"),
+    c(CAPTIONS[6], Kind::Radio, [44, 261, 52, 44], "왼쪽 아래"),
+    c(CAPTIONS[7], Kind::Radio, [96, 261, 48, 44], "아래(&M)"),
+    c(CAPTIONS[8], Kind::Radio, [146, 261, 60, 44], "오른쪽 아래"),
+    c(3471, Kind::Label, [216, 161, 60, 24], "크기"),
+    field(CAPTION_WIDTH, [290, 164, 105, 18], "mm"),
+    c(3473, Kind::Label, [216, 191, 74, 24], "개체와의 간격"),
+    field(CAPTION_GAP, [290, 194, 105, 18], "mm"),
+    c(CAPTION_FULL, Kind::Check, [216, 225, 200, 18], "여백 부분까지 너비 확대(&W)"),
+    off(3476, Kind::Check, [216, 249, 160, 18], "한 줄로 입력(&O)"),
     // 선
     c(3480, Kind::Section, [29, 51, 521, 16], "선"),
     c(3481, Kind::Label, [44, 76, 22, 24], "색"),
@@ -254,6 +272,11 @@ fn fill(window: HWND, frame: &OleFrame) {
     for (id, side) in MARGINS.into_iter().zip(frame.margin) {
         set_text(window, id, &mm_text(i64::from(side)));
     }
+    let caption = CAPTIONS[usize::from(frame.caption.min(8))];
+    let _ = unsafe { CheckRadioButton(window, i32::from(CAPTIONS[0]), i32::from(CAPTIONS[8]), i32::from(caption)) };
+    set_text(window, CAPTION_WIDTH, &mm_text(i64::from(frame.caption_width)));
+    set_text(window, CAPTION_GAP, &mm_text(i64::from(frame.caption_gap)));
+    check(window, CAPTION_FULL, frame.caption_full_width);
     hd::fill_combo(window, LINE_KIND, &LINE_KINDS, usize::from(frame.line_kind.min(11)));
     set_text(window, LINE_WIDTH, &mm_text(i64::from(frame.line_width)));
     set_text(window, LINE_COLOUR_TEXT, &colour_text(frame.line_color));
@@ -274,6 +297,8 @@ fn read(window: HWND, state: &State) -> Result<OleFrame, u16> {
         *slot = length(id, i64::from(original), 0, i64::from(i16::MAX))? as i16;
     }
     let line_width = length(LINE_WIDTH, i64::from(frame.line_width), 0, 7200)? as i32;
+    let caption_width = length(CAPTION_WIDTH, i64::from(frame.caption_width), 0, 2_000_000)? as u32;
+    let caption_gap = length(CAPTION_GAP, i64::from(frame.caption_gap), 0, i64::from(i16::MAX))? as i16;
     let wrap = WRAP.iter().position(|&id| checked(window, id)).unwrap_or(0) as u8;
     Ok(OleFrame {
         width, height,
@@ -294,6 +319,10 @@ fn read(window: HWND, state: &State) -> Result<OleFrame, u16> {
         line_color: state.line_colour.get(),
         line_width,
         line_kind: hd::combo_selection(window, LINE_KIND).unwrap_or(usize::from(state.frame.line_kind)) as u8,
+        caption: CAPTIONS.iter().position(|&id| checked(window, id)).unwrap_or(usize::from(state.frame.caption)) as u8,
+        caption_width,
+        caption_gap,
+        caption_full_width: checked(window, CAPTION_FULL),
     })
 }
 

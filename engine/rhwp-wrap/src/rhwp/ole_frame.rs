@@ -4,7 +4,8 @@
 //! 바깥 여백 and the 선. Every change is checked again after HWP and HWPX saves.
 
 use ::rhwp::model::control::Control;
-use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType, OleShape, ShapeObject, TextWrap, VertRelTo};
+use ::rhwp::model::paragraph::CharShapeRef;
+use ::rhwp::model::shape::{Caption, CaptionDirection, CaptionVertAlign, HorzRelTo, ObjectNumberingType, OleShape, ShapeObject, TextWrap, VertRelTo};
 use super::{DocumentCore, EngineDocument};
 use crate::{BodyObjectAddress, DocumentFormat, EditDocumentError};
 
@@ -42,6 +43,15 @@ pub struct OleFrame {
     /// 선 종류, in Hangul 2024's own codes: 0 선 없음, 1 실선, 2 점선, 3 파선, 4 일점 쇄선, 5 이점 쇄선, 6 긴 파선, 7 원형 점선,
     /// 8 이중선, 9 가는선-굵은선, 10 굵은선-가는선, 11 삼중선.
     pub line_kind: u8,
+    /// 캡션 위치, as Hangul's nine buttons: 0 캡션 없음, 1 왼쪽 위, 2 위, 3 오른쪽 위, 4 왼쪽 가운데,
+    /// 5 오른쪽 가운데, 6 왼쪽 아래, 7 아래, 8 오른쪽 아래.
+    pub caption: u8,
+    /// 캡션 크기 (a side caption's width, HWPUNIT).
+    pub caption_width: u32,
+    /// 개체와의 간격 (HWPUNIT).
+    pub caption_gap: i16,
+    /// 여백 부분까지 너비 확대.
+    pub caption_full_width: bool,
 }
 
 fn wrap_code(wrap: TextWrap) -> u8 {
@@ -90,7 +100,62 @@ fn frame_of(ole: &OleShape) -> OleFrame {
         line_color: { let color = ole.drawing.border_line.color; [(color & 0xFF) as u8, ((color >> 8) & 0xFF) as u8, ((color >> 16) & 0xFF) as u8] },
         line_width: ole.drawing.border_line.width,
         line_kind: (ole.drawing.border_line.attr & 0x3F) as u8,
+        caption: ole.caption.as_ref().map_or(0, caption_position),
+        caption_width: ole.caption.as_ref().map_or(0, |caption| caption.width),
+        caption_gap: ole.caption.as_ref().map_or(0, |caption| caption.spacing),
+        caption_full_width: ole.caption.as_ref().is_some_and(|caption| caption.include_margin),
     }
+}
+
+/// Hangul's nine caption buttons as a direction and, for side captions, a vertical alignment.
+fn caption_layout(position: u8) -> Option<(CaptionDirection, CaptionVertAlign)> {
+    use CaptionDirection::{Bottom, Left, Right, Top};
+    use CaptionVertAlign::{Bottom as Low, Center, Top as High};
+    Some(match position {
+        1 => (Left, High),
+        2 => (Top, High),
+        3 => (Right, High),
+        4 => (Left, Center),
+        5 => (Right, Center),
+        6 => (Left, Low),
+        7 => (Bottom, High),
+        8 => (Right, Low),
+        _ => return None,
+    })
+}
+
+fn caption_position(caption: &Caption) -> u8 {
+    match (caption.direction, caption.vert_align) {
+        (CaptionDirection::Top, _) => 2,
+        (CaptionDirection::Bottom, _) => 7,
+        (CaptionDirection::Left, CaptionVertAlign::Top) => 1,
+        (CaptionDirection::Left, CaptionVertAlign::Center) => 4,
+        (CaptionDirection::Left, CaptionVertAlign::Bottom) => 6,
+        (CaptionDirection::Right, CaptionVertAlign::Top) => 3,
+        (CaptionDirection::Right, CaptionVertAlign::Center) => 5,
+        (CaptionDirection::Right, CaptionVertAlign::Bottom) => 8,
+    }
+}
+
+/// A new caption's one paragraph: "그림 n" in the 캡션 style, n counting the captioned OLE
+/// objects before `object` and this one.
+fn new_caption_line(core: &DocumentCore, object: BodyObjectAddress) -> Result<::rhwp::model::paragraph::Paragraph, EditDocumentError> {
+    let document = core.document();
+    let styles = &document.doc_info.styles;
+    let style = styles.iter().find(|style| style.style_type == 0 && style.local_name == "캡션")
+        .or_else(|| styles.iter().find(|style| style.style_type == 0))
+        .ok_or(EditDocumentError::UnsupportedContent)?;
+    let place = (object.anchor.section, object.anchor.paragraph, object.control);
+    let before = document.sections.iter().enumerate().flat_map(|(section, body)| {
+        body.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
+            host.controls.iter().enumerate().map(move |(control, item)| ((section, paragraph, control), item))
+        })
+    }).filter(|(at, item)| *at < place && matches!(item, Control::Shape(shape) if matches!(shape.as_ref(), ShapeObject::Ole(ole) if ole.caption.is_some()))).count();
+    let mut line = ::rhwp::model::paragraph::Paragraph::new_empty();
+    line.para_shape_id = style.para_shape_id;
+    line.char_shapes.push(CharShapeRef { start_pos: 0, char_shape_id: u32::from(style.char_shape_id) });
+    line.insert_text_at(0, &format!("그림 {}", before + 1));
+    Ok(line)
 }
 
 fn find_ole(core: &DocumentCore, object: BodyObjectAddress) -> Option<&OleShape> {
@@ -110,16 +175,27 @@ impl EngineDocument {
     pub(crate) fn set_ole_object_frame(&mut self, object: BodyObjectAddress, frame: &OleFrame) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         let current = self.ole_object_frame(object).ok_or(InvalidRange)?;
+        // Without a caption its size, gap and width choice mean nothing and read back as zero.
+        let normalized;
+        let frame = if frame.caption == 0 {
+            normalized = OleFrame { caption_width: 0, caption_gap: 0, caption_full_width: false, ..frame.clone() };
+            &normalized
+        } else {
+            frame
+        };
         if &current == frame {
             return Ok(false);
         }
         let wrap = wrap_of(frame.wrap).ok_or(InvalidRange)?;
         if frame.width == 0 || frame.height == 0 || frame.horz_rel > 3 || frame.vert_rel > 2 || frame.numbering > 3
-            || frame.margin.iter().any(|side| *side < 0) || frame.line_width < 0 || frame.line_kind > 11
+            || frame.margin.iter().any(|side| *side < 0) || frame.line_width < 0 || frame.line_kind > 11 || frame.caption > 8 || frame.caption_gap < 0
             || i32::try_from(frame.width).is_err() || i32::try_from(frame.height).is_err()
         {
             return Err(InvalidRange);
         }
+        // A new caption reads 그림 and its number among captioned OLE objects up to this one, in the
+        // document's 캡션 style, as a table's new caption does.
+        let new_caption = (frame.caption != 0 && current.caption == 0).then(|| new_caption_line(&self.core, object)).transpose()?;
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<(), EditDocumentError> {
             let mut staged = self.core.document().clone();
@@ -158,6 +234,18 @@ impl EngineDocument {
             ole.drawing.shape_attr.current_height = frame.height;
             ole.extent_x = frame.width as i32;
             ole.extent_y = frame.height as i32;
+            if frame.caption == 0 {
+                ole.caption = None;
+            } else {
+                let (direction, vert_align) = caption_layout(frame.caption).ok_or(InvalidRange)?;
+                let caption = ole.caption.get_or_insert_with(|| Caption { paragraphs: new_caption.clone().into_iter().collect(), ..Default::default() });
+                caption.direction = direction;
+                caption.vert_align = vert_align;
+                caption.width = frame.caption_width;
+                caption.max_width = frame.width;
+                caption.spacing = frame.caption_gap;
+                caption.include_margin = frame.caption_full_width;
+            }
             super::ole_edit::refresh_ole_record(ole);
             section.raw_stream = None;
             self.core.set_document(staged);
@@ -224,6 +312,9 @@ mod tests {
         frame.line_color = [0x12, 0x34, 0x56];
         frame.line_width = 283;
         frame.line_kind = 1;
+        frame.caption = 7;
+        frame.caption_gap = 850;
+        frame.caption_width = 3000;
         assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
         for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
             let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
@@ -291,5 +382,33 @@ mod hangul_sample {
             assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
             std::fs::write(format!("{folder}/kind{kind:02}.hwp"), doc.encode(crate::DocumentFormat::Hwp).unwrap()).unwrap();
         }
+        let (mut doc, object) = super::tests::sample_document_with_object();
+        let mut frame = doc.ole_object_frame(object).unwrap();
+        frame.caption = 7;
+        frame.caption_gap = 850;
+        assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
+        std::fs::write(format!("{folder}/caption.hwp"), doc.encode(crate::DocumentFormat::Hwp).unwrap()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod caption_tests {
+    #[test]
+    fn a_caption_comes_and_goes_through_both_formats() {
+        let (mut doc, object) = super::tests::sample_document_with_object();
+        let mut frame = doc.ole_object_frame(object).unwrap();
+        assert_eq!(frame.caption, 0);
+        for position in [7_u8, 1, 5] {
+            frame.caption = position;
+            frame.caption_gap = 850;
+            assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true), "caption {position}");
+            for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+                let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.ole_object_frame(object).map(|frame| frame.caption), Some(position), "{format:?}");
+            }
+        }
+        frame.caption = 0;
+        assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
+        assert_eq!(doc.ole_object_frame(object).unwrap().caption, 0, "and it goes again");
     }
 }

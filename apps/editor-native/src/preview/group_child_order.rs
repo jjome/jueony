@@ -91,6 +91,10 @@ impl Preview {
     /// Bounds of the ordered selection the renderer outlines, the last one as active:
     /// a rectangle mix when present, otherwise the picked group children.
     pub(crate) fn ordered_object_bounds(&self) -> Vec<PageRect> {
+        // A 글상자 being drawn (Ctrl+N,B) shows its box while the mouse is down.
+        if let Some(drawing) = super::drawn_text_box::drawing_outline() {
+            return vec![drawing];
+        }
         // 개체 선택's box comes first: it is the newest choice when it holds anything.
         let boxed = self.box_selection_bounds();
         if !boxed.is_empty() {

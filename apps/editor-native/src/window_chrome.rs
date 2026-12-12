@@ -1086,7 +1086,7 @@ impl WindowState {
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote]),
-            Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
+            Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStampNow, M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning]), Separator,
             Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),

@@ -48,7 +48,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_IME_STARTCOMPOSITION, WM_INITMENUPOPUP, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN,
     WM_ACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
-    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 #[path = "window_manual_macro_model.rs"]
@@ -348,6 +348,7 @@ enum FileCommand {
     InsertEquation,
     InsertSymbol,
     InsertCalendarStamp,
+    InsertCalendarStampNow,
     InsertTable,
     ExportPdf,
     Print(NUpMode),
@@ -1152,6 +1153,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_KILLFOCUS => {
             state.page_number_prefix_key_held.set(false);
+            state.cancel_text_box_draw(hwnd);
             if state.tsf_attaching.get() {
                 state.tsf_attach_lost_focus.set(true);
             }
@@ -1167,6 +1169,17 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        // 글상자 (Ctrl+N,B): a drag on the page draws the box; Esc gives up.
+        WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
+        WM_MOUSEMOVE if state.extend_drawn_text_box(hwnd, lparam) => {}
+        WM_LBUTTONUP if state.end_drawn_text_box(hwnd, lparam) => {}
+        WM_KEYDOWN if wparam.0 == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0)
+            && state.cancel_text_box_draw(hwnd) => (),
+        WM_CANCELMODE | WM_CAPTURECHANGED if window_draw_text_box::text_box_draw_mode() && {
+            state.cancel_text_box_draw(hwnd);
+            false
+        } => {}
         // 개체 선택: a box drag chooses objects instead of placing the caret.
         WM_LBUTTONDOWN if state.begin_object_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_object_box(hwnd, lparam) => {}
@@ -1580,6 +1593,9 @@ fn invalidate(hwnd: HWND) {
 
 #[path = "window_pointer_drag.rs"]
 mod window_pointer_drag;
+
+#[path = "window_draw_text_box.rs"]
+mod window_draw_text_box;
 
 #[path = "window_model_completion.rs"]
 mod window_model_completion;

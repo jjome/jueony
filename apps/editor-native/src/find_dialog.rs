@@ -117,6 +117,12 @@ pub(crate) fn take_find_all_query() -> Option<String> {
     FIND_ALL_QUERY.take()
 }
 
+/// Whether a 모두 찾기 press is waiting for the find pane, so 찾기 lists matches instead of
+/// opening the 찾기 dialog again.
+pub(crate) fn find_all_pending() -> bool {
+    FIND_ALL_QUERY.with_borrow(Option::is_some)
+}
+
 /// 모두 찾기: hands 찾을 내용 to the owner's find pane, which lists every match.
 fn find_all(window: HWND) {
     let Ok(edit) = (unsafe { GetDlgItem(Some(window), edt1 as i32) }) else { return };
@@ -543,6 +549,16 @@ mod tests {
         assert!(encode_field(&(max + "한")).is_none());
         assert!(encode_field("한\0글").is_none());
         assert_eq!(encode_field("").unwrap()[0], 0);
+    }
+
+    #[test]
+    fn find_all_stays_pending_until_the_pane_takes_the_query() {
+        // 찾기 opens the dialog unless 모두 찾기 has left text for the find pane.
+        assert!(!find_all_pending());
+        FIND_ALL_QUERY.set(Some("가🙂".into()));
+        assert!(find_all_pending());
+        assert_eq!(take_find_all_query().as_deref(), Some("가🙂"));
+        assert!(!find_all_pending());
     }
 
     #[test]

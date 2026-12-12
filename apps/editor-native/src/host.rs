@@ -1017,6 +1017,13 @@ impl Host {
         self.editing.insert_mail_merge_field(document, version, at, name)
     }
 
+    pub(crate) fn insert_field_input(
+        &mut self, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_field_input(document, version, at, spec, editable)
+    }
+
     pub(crate) fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
         Ok(self.editing.mail_merge_fields(self.current_document(version)?))
     }

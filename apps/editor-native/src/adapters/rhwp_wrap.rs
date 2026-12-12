@@ -2854,6 +2854,19 @@ impl DocumentEngine for RhwpWrap {
         document.insert_mail_merge_field(engine_position(at), name).map(app_position).map_err(edit_error)
     }
 
+    fn insert_field_input(&self, document: &mut Document, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool) -> Result<TextPosition, DocumentError> {
+        use crate::FieldInputSpec as S;
+        use rhwp_wrap::FieldInput as F;
+        let input = match spec.clone() {
+            S::ClickHere { guide, memo, name } => F::ClickHere { guide, memo, name },
+            S::UserInfo { command, shown } => F::UserInfo { command, shown },
+            S::Summary { command, shown } => F::Summary { command, shown },
+            S::DocDate { command, format, shown } => F::DocDate { command, format, shown },
+            S::Path { command, shown } => F::Path { command, shown },
+        };
+        document.insert_field_input(engine_position(at), &input, editable).map(app_position).map_err(edit_error)
+    }
+
     fn mail_merge_fields(&self, document: &Document) -> Vec<String> {
         document.mail_merge_fields().into_iter().map(|field| field.name).collect()
     }

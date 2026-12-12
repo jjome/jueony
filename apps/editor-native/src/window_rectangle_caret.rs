@@ -101,7 +101,7 @@ impl WindowState {
         true
     }
 
-    fn enter_rectangle_caret(&self, hwnd: HWND, target: crate::render::SelectedTextBoxFrame, acp: u32) {
+    pub(super) fn enter_rectangle_caret(&self, hwnd: HWND, target: crate::render::SelectedTextBoxFrame, acp: u32) {
         self.rectangle_caret_painted.set(false);
         self.rectangle_caret_acp.set(acp);
         self.story_writes_suspended.set(true);

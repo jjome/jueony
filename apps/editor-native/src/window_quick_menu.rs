@@ -54,7 +54,7 @@ const BODY_ITEMS: &[QuickItem] = &[
     None,
     Some((MenuCommand::InsertTable, w!("표 만들기…\tCtrl+N,T"))),
     Some((MenuCommand::InsertSymbol, w!("문자표…\tCtrl+F10"))),
-    Some((MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D"))),
+    Some((MenuCommand::InsertCalendarStampNow, w!("날짜/시간 문자열\tCtrl+K,D"))),
     Some((MenuCommand::AddFootnote, w!("새 각주 삽입\tCtrl+N,N"))),
     Some((MenuCommand::AddEndnote, w!("새 미주 삽입\tCtrl+N,E"))),
     Some((MenuCommand::AddBodyBookmark, w!("책갈피 추가\tCtrl+K,B"))),

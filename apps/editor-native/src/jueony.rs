@@ -943,6 +943,13 @@ impl Jueony {
         self.host.insert_mail_merge_field(version, at, name)
     }
 
+    /// 필드 입력 (Ctrl+K,E): the field `spec` names, as one edit; `editable` is 양식 모드에서 편집 가능.
+    pub fn insert_field_input(
+        &mut self, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_field_input(version, at, spec, editable)
+    }
+
     /// The names of the document's mail merge fields, in order.
     pub fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
         self.host.mail_merge_fields(version)

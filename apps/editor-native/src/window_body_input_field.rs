@@ -1,6 +1,39 @@
 use super::*;
 
 impl WindowState {
+    /// Hangul's 필드 입력 (Ctrl+K,E): the dialog with the 누름틀, 사용자 정보, 문서 요약, 작성한 날짜
+    /// and 파일 이름/경로 tabs; 넣기 puts the chosen field at the caret.
+    pub(super) fn open_field_input(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if !self.preview.borrow().can_insert_document() {
+            return self.set_notice(hwnd, "필드는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
+        }
+        let files = self.preview.borrow().file_path().map(|path| crate::field_input_dialog::FileNames {
+            name: path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+            path: path.to_string_lossy().into_owned(),
+        }).unwrap_or_default();
+        self.file_prompt.set(true);
+        let chosen = crate::field_input_dialog::choose_field(hwnd, super::window_calendar_stamp::local_time(), files);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((field, editable)) = chosen else { return };
+        let click_here = matches!(field, jueony_editor_native::FieldInputSpec::ClickHere { .. });
+        let result = self.preview.borrow_mut().insert_field_input(&field, editable);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                if click_here {
+                    // As after 누름틀 넣기, the new field's value can be typed straight away.
+                    self.edit_body_input_field(hwnd);
+                }
+            }
+            Err(_) => self.set_notice(hwnd, "이 자리에는 필드를 넣을 수 없습니다."),
+        }
+    }
+
     /// Hangul's 누름틀 넣기: an empty field with a prompt at the caret, ready to fill in.
     pub(super) fn insert_body_input_field(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

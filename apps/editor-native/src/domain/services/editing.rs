@@ -973,6 +973,20 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_ole_objects(&document.document)
     }
 
+    /// 금칙 문자 사용자 설정 on stored lines, as one edit; `None` when no stored line goes against it.
+    pub(crate) fn apply_line_break_rule(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+    ) -> Result<Option<DocumentVersion>, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.engine.breaks_line_break_rule(&document.document) {
+            return Ok(None);
+        }
+        self.record_change(document, |engine, document| engine.apply_line_break_rule(document))
+            .map(|(version, ())| Some(version))
+    }
+
     pub(crate) fn replace_ole_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
     ) -> Result<DocumentVersion, DocumentError> {

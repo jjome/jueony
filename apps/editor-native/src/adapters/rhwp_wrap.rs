@@ -2927,6 +2927,15 @@ impl DocumentEngine for RhwpWrap {
         }).collect()
     }
 
+    fn breaks_line_break_rule(&self, document: &Document) -> bool {
+        document.breaks_line_break_rule()
+    }
+
+    fn apply_line_break_rule(&self, document: &mut Document) -> Result<(), DocumentError> {
+        document.apply_line_break_rule();
+        Ok(())
+    }
+
     fn replace_ole_object(&self, document: &mut Document, owner: BodyObjectAddress, storage: &[u8], width: u32, height: u32) -> Result<(), DocumentError> {
         document.replace_ole_object(engine_body_object(owner), storage, rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height))
             .map_err(edit_error)

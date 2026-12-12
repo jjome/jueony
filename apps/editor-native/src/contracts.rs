@@ -790,6 +790,16 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// Whether lines the document stored go against 금칙 문자 사용자 설정.
+    fn breaks_line_break_rule(&self, _document: &Self::Document) -> bool {
+        false
+    }
+
+    /// 금칙 문자 사용자 설정: lays out again the paragraphs whose stored lines go against it.
+    fn apply_line_break_rule(&self, _document: &mut Self::Document) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// OLE 개체 고치기: the object at `owner` keeps the storage its program saved, at `width`×`height`.
     fn replace_ole_object(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _storage: &[u8], _width: u32, _height: u32) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

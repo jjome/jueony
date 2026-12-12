@@ -1,6 +1,8 @@
 //! Hangul 2024's 환경 설정 dialog, tab for tab. The choices Jueony acts on can be changed: 최근 문서 and
 //! its count, 첫 줄로 커서 이동, <Tab>으로 셀 이동, 확인하고 끝내기, 백업 파일, 자동 저장, 사용자 정보,
-//! 최근에 사용한 글꼴, 새 문서's 용지 and 제목 표시줄 경로.
+//! 최근에 사용한 글꼴, 새 문서's 용지 and 제목 표시줄 경로, 금칙 문자, and 개체's 그림(메타 파일) 형식으로
+//! 개체 붙이기 (OLE objects other programs copy). OLE Client 동작 지원 stays greyed: it is about
+//! Hangul running as an object inside another program, and Jueony is no OLE server.
 //! The rest are shown where Hangul has them, greyed. The control table below is generated from
 //! Hangul's measured layout.
 
@@ -254,7 +256,7 @@ static CONTROLS: [Control; 232] = [
     off(3616, Kind::Button, [45, 283, 92, 24], "WMF 그림 보정"),
     off(3617, Kind::Label, [45, 315, 504, 20], "(이전 판 글 문서에 포함된 WMF 그림 중 비정상적으로 표시되는 그림에 대한 보정을 실행합니다. 정상적으로 표시된 WMF 그림에 영향을 줄 수 있으므로 보정 후 문서에 포함된 WMF 그림의 보정 상태를 확인해야합니다.)"),
     c(3618, Kind::Section, [35, 374, 517, 16], "붙이기"),
-    off(3619, Kind::Check, [45, 395, 222, 20], "그림(메타 파일) 형식으로 개체 붙이기"),
+    c(3619, Kind::Check, [45, 395, 222, 20], "그림(메타 파일) 형식으로 개체 붙이기"),
     c(3700, Kind::Section, [35, 57, 517, 16], "검색"),
     off(3701, Kind::Button, [45, 79, 107, 24], "검색 기록 지우기"),
     off(3702, Kind::Button, [158, 79, 82, 24], "실시간 검색"),

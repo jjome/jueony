@@ -117,6 +117,65 @@ fn the_shown_default_line_break_lists_lay_out_like_the_built_in_ones() {
     assert_ne!(none, built_in, "empty lists let marks start lines");
 }
 
+/// 그림(메타 파일) 형식으로 개체 붙이기: the picture made from a copied object goes in as a
+/// picture at the caret, in one step.
+#[test]
+fn a_picture_of_a_copied_object_pastes_as_a_picture() {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{CloseEnhMetaFile, CreateEnhMetaFileW, DeleteEnhMetaFile, GetEnhMetaFileBits};
+    let frame = RECT { left: 0, top: 0, right: 2540, bottom: 1270 };
+    let canvas = unsafe { CreateEnhMetaFileW(None, None, Some(&frame), None) };
+    let picture = unsafe { CloseEnhMetaFile(canvas) };
+    let mut emf = vec![0_u8; unsafe { GetEnhMetaFileBits(picture, None) } as usize];
+    unsafe { GetEnhMetaFileBits(picture, Some(&mut emf)) };
+    let _ = unsafe { DeleteEnhMetaFile(Some(picture)) };
+    let png = crate::ole_insert::metafile_picture(&emf).unwrap();
+    let mut preview = Preview::new().unwrap();
+    let before = preview.version;
+    preview.clipboard(crate::clipboard::ClipboardCommand::Paste, &mut crate::clipboard::PictureClipboard(Some(png.clone())));
+    assert_ne!(preview.version, before, "{:?}", preview.notice());
+    assert!(matches!(preview.page().unwrap().pictures.as_slice(), [item] if item.png == png));
+}
+
+/// 환경 설정's 금칙 문자 사용자 설정 reaches lines already laid out (as a file stores them), in
+/// one undoable step that leaves the text alone; a rule they keep changes nothing.
+#[test]
+fn a_new_line_break_rule_lays_out_lines_that_go_against_it() {
+    use jueony_editor_native::{EditReceipt, ReplaceText, TextPosition, TextRange};
+    let mut preview = Preview::new().unwrap();
+    let paragraph = preview.caret.paragraph;
+    let text = "가나다라마바사아자차#".repeat(60);
+    let version = preview.editor.replace_text(ReplaceText { version: preview.version, range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+    preview.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph, byte: 0 } }));
+    let line_starts = |preview: &Preview| {
+        let page = preview.page().unwrap();
+        let mut runs: Vec<(f64, f64, String)> = page.text.iter().map(|run| (run.bounds.y, run.bounds.x, run.text.clone())).collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        runs.dedup_by(|later, earlier| (later.0 - earlier.0).abs() < 0.5);
+        runs.into_iter().map(|(_, _, text)| text.chars().next().unwrap_or(' ')).collect::<String>()
+    };
+    let stored = line_starts(&preview);
+    let laid_out = preview.version;
+    jueony_editor_native::set_line_break_forbidden(Some(("※", "")));
+    let kept = preview.apply_line_break_rule();
+    let unchanged = preview.version;
+    jueony_editor_native::set_line_break_forbidden(Some(("#", "")));
+    let applied = preview.apply_line_break_rule();
+    let after = line_starts(&preview);
+    let again = preview.apply_line_break_rule();
+    jueony_editor_native::set_line_break_forbidden(None);
+    assert!(stored.contains('#'), "{stored}");
+    assert_eq!(kept, Ok(false));
+    assert_eq!(unchanged, laid_out, "a rule the lines keep makes no edit");
+    assert_eq!(applied, Ok(true));
+    assert_ne!(preview.version, laid_out);
+    assert!(!after.contains('#'), "{after}");
+    assert_eq!(again, Ok(false), "once applied, nothing goes against the rule");
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok(text.as_str()));
+    preview.restore_history(false);
+    assert_eq!(line_starts(&preview), stored, "one undo step brings the stored lines back");
+}
+
 #[test]
 fn a_block_over_a_page_break_selects_both_pages_to_print() {
     use crate::selection::Direction;

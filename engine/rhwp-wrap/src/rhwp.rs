@@ -180,7 +180,17 @@ impl EngineDocument {
             return Err(OpenDocumentError::ProtectedDocument);
         }
         ole_edit::normalize_ole_aspects(&mut core);
+        // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
+        core.reflow_custom_line_break_violations();
         Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
+    }
+
+    pub(super) fn breaks_line_break_rule(&self) -> bool {
+        self.core.has_custom_line_break_violations()
+    }
+
+    pub(super) fn apply_line_break_rule(&mut self) -> usize {
+        self.core.reflow_custom_line_break_violations()
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {

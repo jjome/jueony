@@ -503,7 +503,18 @@ impl WindowState {
         }
     }
 
+    /// 금칙 문자 사용자 설정 on the front document's stored lines, if any goes against it.
+    pub(super) fn apply_line_break_rule_to_document(&self, hwnd: HWND) {
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        if matches!(preview.apply_line_break_rule(), Ok(true)) {
+            self.sync_active_tsf(&mut preview);
+            drop(preview);
+            super::invalidate(hwnd);
+        }
+    }
+
     fn refresh_active_tab(&self, hwnd: HWND) {
+        self.apply_line_break_rule_to_document(hwnd);
         self.cancel_page_number_prefix(hwnd);
         self.cancel_calendar_prefix();
         self.publish_accessible_page(None);

@@ -763,6 +763,17 @@ impl Preview {
 
     /// 하이퍼링크 글자 모양's 문서 전체 적용: every link in the body takes `look`, in one undo step.
     /// Returns how many links changed.
+    /// 금칙 문자 사용자 설정 on the lines this document stored, as one edit; false when none goes
+    /// against it (nothing changes then). The text and the caret stay where they are.
+    pub(crate) fn apply_line_break_rule(&mut self) -> Result<bool, DocumentError> {
+        // A document that may not change (read-only, protected) keeps its lines.
+        self.editor.check_document_edit_policy(self.version)?;
+        let Some(version) = self.editor.apply_line_break_rule(self.version)? else { return Ok(false) };
+        self.cancel_pending_input();
+        self.refresh_formatted_body(version);
+        Ok(true)
+    }
+
     pub(crate) fn restyle_all_hyperlinks(&mut self, look: jueony_editor_native::HyperlinkLook) -> Result<usize, DocumentError> {
         let mut ranges = Vec::new();
         let mut section = 0;

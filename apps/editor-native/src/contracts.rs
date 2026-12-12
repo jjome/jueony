@@ -800,6 +800,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 개체 속성 of the OLE object at `owner`.
+    fn ole_object_frame(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Result<crate::model::OleFrame, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Sets the 개체 속성 of the OLE object at `owner`; false when nothing changed.
+    fn set_ole_object_frame(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _frame: &crate::model::OleFrame) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 아이콘으로 표시 (or the content again) for the OLE object at `owner`.
     fn set_ole_object_icon(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _icon: bool) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

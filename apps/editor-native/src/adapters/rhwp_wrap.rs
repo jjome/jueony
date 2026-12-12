@@ -2936,6 +2936,28 @@ impl DocumentEngine for RhwpWrap {
         document.resize_ole_object(engine_body_object(owner), rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height)).map_err(edit_error)
     }
 
+    fn ole_object_frame(&self, document: &Document, owner: BodyObjectAddress) -> Result<crate::model::OleFrame, DocumentError> {
+        let frame = document.ole_object_frame(engine_body_object(owner)).ok_or(DocumentError::InvalidRange)?;
+        Ok(crate::model::OleFrame {
+            width: frame.width, height: frame.height, size_protect: frame.size_protect, treat_as_char: frame.treat_as_char,
+            wrap: frame.wrap, horz_rel: frame.horz_rel, horz_offset: frame.horz_offset, vert_rel: frame.vert_rel,
+            vert_offset: frame.vert_offset, limit_to_page: frame.limit_to_page, allow_overlap: frame.allow_overlap,
+            keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
+            description: frame.description, margin: frame.margin,
+        })
+    }
+
+    fn set_ole_object_frame(&self, document: &mut Document, owner: BodyObjectAddress, frame: &crate::model::OleFrame) -> Result<bool, DocumentError> {
+        let frame = rhwp_wrap::OleFrame {
+            width: frame.width, height: frame.height, size_protect: frame.size_protect, treat_as_char: frame.treat_as_char,
+            wrap: frame.wrap, horz_rel: frame.horz_rel, horz_offset: frame.horz_offset, vert_rel: frame.vert_rel,
+            vert_offset: frame.vert_offset, limit_to_page: frame.limit_to_page, allow_overlap: frame.allow_overlap,
+            keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
+            description: frame.description.clone(), margin: frame.margin,
+        };
+        document.set_ole_object_frame(engine_body_object(owner), &frame).map_err(edit_error)
+    }
+
     fn set_ole_object_icon(&self, document: &mut Document, owner: BodyObjectAddress, icon: bool) -> Result<(), DocumentError> {
         document.set_ole_object_icon(engine_body_object(owner), icon).map_err(edit_error)
     }

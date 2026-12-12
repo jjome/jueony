@@ -64,6 +64,30 @@ impl WindowState {
 
     /// 개체 속성 for the chosen OLE object: its width and height in millimetres.
     pub(super) fn edit_selected_ole_size(&self, hwnd: HWND) {
+        // Hangul's three-tab 개체 속성 where the engine can read the object's frame.
+        let framed = self.preview.borrow().selected_ole_frame();
+        if let Some((owner, frame)) = framed {
+            let tab = self.active_document_tab();
+            self.file_prompt.set(true);
+            let edited = crate::ole_property_dialog::edit(hwnd, frame);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(edited) = edited else { return };
+            if tab != self.active_document_tab() {
+                return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 개체 속성을 적용하지 않았습니다.");
+            }
+            let result = self.preview.borrow_mut().set_ole_object_frame(owner, &edited);
+            match result {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 개체 속성을 적용하지 않았습니다."),
+                Err(_) => self.set_notice(hwnd, "선택한 개체에 그 속성을 적용할 수 없습니다."),
+            }
+            return;
+        }
         let object = self.preview.borrow().selected_ole_storage();
         let Some(object) = object else {
             return self.set_notice(hwnd, "속성을 바꿀 OLE 개체를 선택하세요.");

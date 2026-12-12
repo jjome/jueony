@@ -21,7 +21,7 @@ pub use rhwp::section_settings::{SectionPageStart, SectionSettings};
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, FormSourceParagraph, FieldInput, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -3959,6 +3959,16 @@ impl Document {
     /// 개체 속성: the body OLE object at `object` takes `width`×`height`.
     pub fn resize_ole_object(&mut self, object: BodyObjectAddress, width: PageLength, height: PageLength) -> Result<(), EditDocumentError> {
         self.inner.resize_ole_object(object, width, height)
+    }
+
+    /// 개체 속성 (기본, 여백/캡션, 선) of the body OLE object at `object`.
+    pub fn ole_object_frame(&self, object: BodyObjectAddress) -> Option<OleFrame> {
+        self.inner.ole_object_frame(object)
+    }
+
+    /// Sets the 개체 속성 of the body OLE object at `object`; false when nothing changed.
+    pub fn set_ole_object_frame(&mut self, object: BodyObjectAddress, frame: &OleFrame) -> Result<bool, EditDocumentError> {
+        self.inner.set_ole_object_frame(object, frame)
     }
 
     /// 아이콘으로 표시 (or the content again) for the body OLE object at `object`.

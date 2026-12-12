@@ -988,6 +988,16 @@ impl Jueony {
         self.host.resize_ole_object(version, owner, width, height)
     }
 
+    /// 개체 속성 (기본, 여백/캡션) of the OLE object at `owner`.
+    pub fn ole_object_frame(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::OleFrame, DocumentError> {
+        self.host.ole_object_frame(version, owner)
+    }
+
+    /// Sets the 개체 속성 of the OLE object at `owner`, as one edit.
+    pub fn set_ole_object_frame(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, frame: &crate::OleFrame) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_ole_object_frame(version, owner, frame)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.
     pub fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         self.host.insert_mail_merge_field(version, at, name)

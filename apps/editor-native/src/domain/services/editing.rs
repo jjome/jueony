@@ -993,6 +993,22 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn ole_object_frame(&self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress) -> Result<crate::model::OleFrame, DocumentError> {
+        self.engine.ole_object_frame(&document.document, owner)
+    }
+
+    pub(crate) fn set_ole_object_frame(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, frame: &crate::model::OleFrame,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_ole_object_frame(document, owner, frame)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_mail_merge_field(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, name: &str,
     ) -> Result<EditReceipt, DocumentError> {

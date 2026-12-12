@@ -1059,6 +1059,15 @@ impl Host {
         self.editing.resize_ole_object(document, version, owner, width, height)
     }
 
+    pub(crate) fn ole_object_frame(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::model::OleFrame, DocumentError> {
+        self.editing.ole_object_frame(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn set_ole_object_frame(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, frame: &crate::model::OleFrame) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_ole_object_frame(document, version, owner, frame)
+    }
+
     pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_mail_merge_field(document, version, at, name)

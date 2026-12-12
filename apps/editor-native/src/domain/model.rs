@@ -1166,6 +1166,33 @@ pub struct BodyOleObject {
     pub link: bool,
 }
 
+/// 개체 속성 of a body OLE object, as Hangul's 기본 and 여백/캡션 tabs set it. Lengths are HWP
+/// units (1/7200 inch).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OleFrame {
+    pub width: u32,
+    pub height: u32,
+    pub size_protect: bool,
+    pub treat_as_char: bool,
+    /// 본문과의 배치: 0 어울림, 1 자리 차지, 2 글 앞으로, 3 글 뒤로.
+    pub wrap: u8,
+    /// 가로 기준: 0 종이, 1 쪽, 2 단, 3 문단.
+    pub horz_rel: u8,
+    pub horz_offset: i32,
+    /// 세로 기준: 0 종이, 1 쪽, 2 문단.
+    pub vert_rel: u8,
+    pub vert_offset: i32,
+    pub limit_to_page: bool,
+    pub allow_overlap: bool,
+    pub keep_with_anchor: bool,
+    pub locked: bool,
+    /// 번호 종류: 0 없음, 1 그림, 2 표, 3 수식.
+    pub numbering: u8,
+    pub description: String,
+    /// 바깥 여백: 왼쪽, 오른쪽, 위쪽, 아래쪽.
+    pub margin: [i16; 4],
+}
+
 /// A paragraph's 테두리/배경, as 문단 모양 shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphFrame {

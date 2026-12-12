@@ -41,6 +41,24 @@ impl Preview {
         Ok(())
     }
 
+    /// The 개체 속성 of the chosen OLE object, with its owner.
+    pub(crate) fn selected_ole_frame(&self) -> Option<(BodyObjectAddress, jueony_editor_native::OleFrame)> {
+        let selected = self.selected_ole_object()?;
+        let frame = self.editor.ole_object_frame(self.version, selected.owner).ok()?;
+        Some((selected.owner, frame))
+    }
+
+    /// 개체 속성's 설정: the object at `owner` takes `frame` and stays chosen.
+    pub(crate) fn set_ole_object_frame(&mut self, owner: BodyObjectAddress, frame: &jueony_editor_native::OleFrame) -> Result<bool, DocumentError> {
+        let updated = self.editor.set_ole_object_frame(self.version, owner, frame)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.cancel_pending_input();
+        self.refresh_ole_page(owner, updated);
+        Ok(true)
+    }
+
     /// 개체 속성: the object at `owner` takes `width`×`height` HWP units and stays chosen.
     pub(crate) fn resize_ole_object(&mut self, owner: BodyObjectAddress, width: u32, height: u32) -> Result<(), DocumentError> {
         let updated = self.editor.resize_ole_object(self.version, owner, width, height)?;
@@ -77,6 +95,20 @@ mod tests {
         let (x, y) = (ole.bounds.x + ole.bounds.width / 2.0, ole.bounds.y + ole.bounds.height / 2.0);
         assert!(preview.begin_text_drag(x, y).is_some());
         ole
+    }
+
+    #[test]
+    fn the_property_dialog_frame_changes_the_chosen_object() {
+        let (mut preview, _) = preview_with_object("frame", false);
+        let ole = choose_object(&mut preview);
+        let (owner, frame) = preview.selected_ole_frame().expect("its 개체 속성");
+        assert_eq!(owner, ole.owner);
+        let edited = jueony_editor_native::OleFrame {
+            locked: true, numbering: 1, description: "설명".to_owned(), margin: [100, 100, 200, 200], ..frame.clone()
+        };
+        assert_eq!(preview.set_ole_object_frame(owner, &edited), Ok(true));
+        assert_eq!(preview.selected_ole_frame().map(|(_, frame)| frame), Some(edited.clone()), "still chosen, with the new frame");
+        assert_eq!(preview.set_ole_object_frame(owner, &edited), Ok(false), "the same frame again changes nothing");
     }
 
     #[test]

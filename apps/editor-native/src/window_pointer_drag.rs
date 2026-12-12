@@ -253,6 +253,10 @@ impl WindowState {
         if !second_click(at, time) || self.tsf_is_composing() {
             return;
         }
+        // 두 번 누르기 on an OLE object opens it in its program, as in Hangul.
+        if self.double_click_ole_object(hwnd) {
+            return;
+        }
         self.cancel_text_drag(hwnd);
         if crate::phrases::preference(crate::phrases::CLICK_TYPE)
             && self.with_pointer(hwnd, lparam, |preview, _, y| preview.add_lines_down_to(y).then_some(())).is_some()

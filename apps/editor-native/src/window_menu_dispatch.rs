@@ -314,6 +314,8 @@ impl WindowState {
             MenuCommand::InsertMailMergeField => self.insert_mail_merge_field(hwnd),
             MenuCommand::MakeMailMerge => self.make_mail_merge(hwnd),
             MenuCommand::InsertOleObject => self.insert_ole_object(hwnd),
+            MenuCommand::EditOleObject => self.edit_selected_ole_object(hwnd),
+            MenuCommand::OleObjectProperties => self.edit_selected_ole_size(hwnd),
             MenuCommand::DefineKeyMacro => self.define_key_macro(hwnd),
             MenuCommand::RunKeyMacro => self.run_key_macro(hwnd),
             MenuCommand::StopKeyMacro => self.stop_key_macro(hwnd),

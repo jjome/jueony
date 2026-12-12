@@ -1,0 +1,120 @@
+//! OLE objects in the window: 두 번 누르기 or 개체 > 편집 opens the chosen object in its program,
+//! and 개체 속성 (P, 서식 > 개체 속성) sizes it, as in Hangul.
+use super::*;
+
+impl WindowState {
+    /// OLE 개체 편집 on the object chosen with the pointer.
+    pub(super) fn edit_selected_ole_object(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let object = self.preview.borrow().selected_ole_storage();
+        let Some(object) = object else {
+            return self.set_notice(hwnd, "편집할 OLE 개체를 마우스로 눌러 선택하세요.");
+        };
+        self.edit_ole_object(hwnd, object, false);
+    }
+
+    /// 두 번 누르기 on a chosen OLE object opens it; false when no OLE object is chosen.
+    pub(super) fn double_click_ole_object(&self, hwnd: HWND) -> bool {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.selected_ole_object().is_some()) {
+            return false;
+        }
+        self.cancel_text_drag(hwnd);
+        // After the click's own message, so the pointer is released before the program opens.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND, WPARAM(MenuCommand::EditOleObject as usize), LPARAM(0),
+            )
+        };
+        true
+    }
+
+    /// The program that made `object` opens it; what it saves goes back into the document as one
+    /// edit. `new` is a just-inserted object getting its first content.
+    pub(super) fn edit_ole_object(&self, hwnd: HWND, object: jueony_editor_native::BodyOleObject, new: bool) {
+        self.file_prompt.set(true);
+        let edited = crate::ole_insert::edit(hwnd, &object.storage, new);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let edited = match edited {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "개체를 편집하지 못했습니다. 그 개체를 만든 프로그램이 설치되어 있는지 확인하세요."),
+        };
+        // A changed object keeps its place's size unless its own size changed; an icon stays an icon.
+        let (width, height) = edited.size.filter(|_| !object.icon).unwrap_or((object.width, object.height));
+        let result = self.preview.borrow_mut().replace_ole_object(object.owner, &edited.storage, width, height);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "문서가 바뀌어 편집한 개체를 넣지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "편집한 개체를 문서에 넣지 못했습니다."),
+        }
+    }
+
+    /// 개체 속성 for the chosen OLE object: its width and height in millimetres.
+    pub(super) fn edit_selected_ole_size(&self, hwnd: HWND) {
+        let object = self.preview.borrow().selected_ole_storage();
+        let Some(object) = object else {
+            return self.set_notice(hwnd, "속성을 바꿀 OLE 개체를 선택하세요.");
+        };
+        let tab = self.active_document_tab();
+        let original = format!("{}, {}", hwp_to_mm(object.width), hwp_to_mm(object.height));
+        let edited = match crate::story_dialog::edit_single_line(hwnd, "개체 속성", "너비, 높이 (mm)", &original) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let Some((width, height)) = parse_ole_size(&edited) else {
+            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분해 0.1mm에서 1000mm 사이로 입력하세요.");
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 개체 크기를 적용하지 않았습니다.");
+        }
+        if (width, height) == (object.width, object.height) {
+            return;
+        }
+        let result = self.preview.borrow_mut().resize_ole_object(object.owner, width, height);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 크기를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 개체에 그 크기를 적용할 수 없습니다."),
+        }
+    }
+}
+
+/// HWP units (1/7200 inch) as millimetres with one decimal, as the dialog shows them.
+fn hwp_to_mm(length: u32) -> String {
+    let tenths = (f64::from(length) * 254.0 / 7200.0).round() as u64;
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// "너비, 높이" in millimetres as HWP units; each from 0.1 mm to 1000 mm.
+fn parse_ole_size(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once(',')?;
+    let length = |value: &str| -> Option<u32> {
+        let mm = value.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|mm| mm.is_finite() && (0.1..=1000.0).contains(mm))?;
+        Some((mm * 7200.0 / 25.4).round() as u32)
+    };
+    Some((length(width)?, length(height)?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_read_and_show_in_millimetres() {
+        assert_eq!(super::hwp_to_mm(14173), "50.0");
+        assert_eq!(super::hwp_to_mm(8504), "30.0");
+        assert_eq!(super::parse_ole_size("50, 30"), Some((14173, 8504)));
+        assert_eq!(super::parse_ole_size(" 12.5mm , 7 mm "), Some((3543, 1984)));
+        for wrong in ["50", "0, 30", "50, 1001", "가, 30", "50, NaN"] {
+            assert_eq!(super::parse_ole_size(wrong), None, "{wrong}");
+        }
+    }
+}

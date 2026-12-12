@@ -4,6 +4,7 @@ pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
 pub use model::{PageNumberLocation, PageNumberPlacement};
+pub use model::{BodyOleObject, PageOleObject};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
 #[path = "adapters/rhwp_wrap.rs"]

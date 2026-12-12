@@ -485,11 +485,11 @@ impl Preview {
 
     /// OLE 개체 삽입: the embedded object goes in at the caret as an inline object, and the caret
     /// follows it.
-    pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32) -> Result<(), DocumentError> {
+    pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32, icon: bool) -> Result<(), DocumentError> {
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }
-        let receipt = self.editor.insert_ole_object(self.version, self.caret, storage, width, height)?;
+        let receipt = self.editor.insert_ole_object(self.version, self.caret, storage, width, height, icon)?;
         self.cancel_pending_input();
         self.apply_edit(Ok(receipt));
         Ok(())
@@ -549,7 +549,7 @@ mod ole_tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("embedded.txt");
         std::fs::write(&path, "개체").unwrap();
-        let embedded = crate::ole_insert::embed_file(&path);
+        let embedded = crate::ole_insert::embed_file(&path, false);
         let _ = std::fs::remove_dir_all(&folder);
         let embedded = embedded.unwrap();
         let mut preview = Preview::new().unwrap();
@@ -557,7 +557,7 @@ mod ole_tests {
             assert!(preview.insert_character(ch));
         }
         preview.caret.byte = "앞".len();
-        assert_eq!(preview.insert_ole_object(&embedded.storage, embedded.width, embedded.height), Ok(()));
+        assert_eq!(preview.insert_ole_object(&embedded.storage, embedded.width, embedded.height, false), Ok(()));
         // The page draws the object by the picture Windows stored with it.
         let page = preview.page.as_ref().expect("a page");
         assert!(page.pictures.iter().any(|picture| picture.owner.is_none() && picture.png.starts_with(&[0x89, b'P', b'N', b'G'])),

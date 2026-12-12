@@ -275,7 +275,7 @@ mod tests {
     fn example_page(runs: &[(&str, f64)]) -> DocumentPage {
         let bounds = PageRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 };
         DocumentPage {
-            index: 0, size: bounds, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(),
+            index: 0, size: bounds, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(),
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             text: runs.iter().map(|(text, baseline_y)| PageTextRun {

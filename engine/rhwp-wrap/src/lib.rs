@@ -3929,6 +3929,22 @@ impl Document {
         self.inner.insert_ole_object(at, storage, width, height)
     }
 
+    /// OLE 개체 고치기: the body OLE object at `object` keeps `storage` (its program's saved
+    /// compound file, with a fresh picture) at `width`×`height`.
+    pub fn replace_ole_object(&mut self, object: BodyObjectAddress, storage: &[u8], width: PageLength, height: PageLength) -> Result<(), EditDocumentError> {
+        self.inner.replace_ole_object(object, storage, width, height)
+    }
+
+    /// 개체 속성: the body OLE object at `object` takes `width`×`height`.
+    pub fn resize_ole_object(&mut self, object: BodyObjectAddress, width: PageLength, height: PageLength) -> Result<(), EditDocumentError> {
+        self.inner.resize_ole_object(object, width, height)
+    }
+
+    /// 아이콘으로 표시 (or the content again) for the body OLE object at `object`.
+    pub fn set_ole_object_icon(&mut self, object: BodyObjectAddress, icon: bool) -> Result<(), EditDocumentError> {
+        self.inner.set_ole_object_icon(object, icon)
+    }
+
     /// Every 메일 머지 field in the body.
     pub fn mail_merge_fields(&self) -> Vec<MailMergeField> {
         self.inner.mail_merge_fields()

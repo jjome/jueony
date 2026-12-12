@@ -49,6 +49,8 @@ pub(super) enum HangulAlias {
     ObjectResize(i8, i8),
     /// 줄 뒤 지우기(Alt+Y).
     DeleteToLineEnd,
+    /// 캐럿 앞 코드 값을 문자로, 문자를 코드 값으로 바꾼다(Shift+Alt+F10, 확장 한자-B 포함).
+    CodeToCharacter,
     /// 문단 위·아래로 이동(Alt+Shift+↑ / Alt+Shift+↓).
     MoveParagraph(bool),
     /// 줄 간격 넓게·좁게(Alt+Shift+Z / Alt+Shift+A·Ctrl+Shift+Q): 퍼센트 한 단계.
@@ -102,6 +104,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, true) if system && key == VK_UP.0 => HangulAlias::MoveParagraph(false),
         (false, true, true) if system && key == VK_DOWN.0 => HangulAlias::MoveParagraph(true),
         (false, true, false) if system && key == VK_I.0 => HangulAlias::Menu(MenuCommand::ExpandPhrase),
+        (false, true, true) if system && key == VK_F10.0 => HangulAlias::CodeToCharacter,
         (false, true, false) if system && key == VK_T.0 => HangulAlias::Menu(MenuCommand::ParagraphShapeDialog),
         (false, true, false) if system && key == VK_C.0 => HangulAlias::FormatCopy,
         (false, true, false) if system && key == VK_INSERT.0 => HangulAlias::InsertStrip,
@@ -594,6 +597,13 @@ impl WindowState {
             }
             return true;
         }
+        if alias == HangulAlias::CodeToCharacter {
+            // Held down, the key would swap back and forth; Hangul acts once per press.
+            if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+                self.swap_character_code(hwnd);
+            }
+            return true;
+        }
         if let HangulAlias::LineSpacing(delta) = alias {
             // Held down, the key keeps stepping, as in Hangul.
             self.run_body_format_shortcut(hwnd, |preview| {
@@ -787,6 +797,11 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_X.0, true, false, false), None);
         assert_eq!(hangul_alias(down, VK_X.0, false, true, false), None);
         assert_eq!(hangul_alias(system, VK_M.0, false, true, false), Some(HangulAlias::Menu(MenuCommand::MakeMailMerge)));
+        // 상용구(Alt+I)와 코드 값 바꾸기(Shift+Alt+F10). Shift+F10은 빠른 메뉴, F10은 메뉴 키팁으로 남는다.
+        assert_eq!(hangul_alias(system, VK_I.0, false, true, false), Some(HangulAlias::Menu(MenuCommand::ExpandPhrase)));
+        assert_eq!(hangul_alias(system, VK_F10.0, false, true, true), Some(HangulAlias::CodeToCharacter));
+        assert_eq!(hangul_alias(system, VK_F10.0, false, false, true), None);
+        assert_eq!(hangul_alias(system, VK_F10.0, false, false, false), None);
         assert_eq!(hangul_alias(system, VK_S.0, false, true, false), None);
         assert_eq!(hangul_alias(down, VK_RETURN.0, true, false, false), None);
         assert_eq!(hangul_alias(WM_KEYUP, VK_F4.0, true, false, false), None);

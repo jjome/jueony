@@ -62,6 +62,8 @@ mod madang_dialog;
 mod romanize;
 mod phrases;
 mod phrases_dialog;
+mod phrase_register_dialog;
+mod char_code;
 mod privacy;
 mod privacy_dialog;
 mod privacy_password;

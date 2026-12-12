@@ -227,10 +227,16 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+Alt+N", "문서마당", Some(M::DocumentMadang), Same, [R, X, X, X, X, X, X],
         "Jueony의 서식(빈 문서, 공문 연습 양식)과 고른 업무의 기관 양식을 새 문서로 연다. 한컴 서식 파일은 없다."),
     row("Ctrl+F3", "상용구 내용", Some(M::InputHelperPhrases), Same, [R, X, X, X, X, X, X], ""),
+    row("Alt+I", "상용구 등록·실행", Some(M::ExpandPhrase), Same, [R, X, X, X, X, X, X],
+        "블록(F3)이 있으면 글자 상용구 등록 창을 연다(준말은 블록의 첫 글자, 설명은 블록). 블록이 없으면 캐럿 앞 준말을 본말로 바꾸고, \
+         맞는 준말이 없으면 아무것도 하지 않는다. 글자 속성 유지(본문 상용구)는 없다."),
     row("Ctrl+Shift+Insert / Alt+Shift+Insert / Ctrl+Shift+Delete", "문단 번호 적용·새 번호·글머리표", Some(M::CreateBasicNumbering),
         Same, [R, X, X, X, X, X, X], "한글 서식 메뉴의 문단 번호 적용/해제, 새 번호로 시작, 글머리표 행과 같은 명령을 연다."),
     row("Alt+G", "찾아가기", Some(M::GoTo), Same, [R, X, X, X, X, X, X], "쪽·구역·책갈피로 간다. 줄·스타일·조판 부호는 아직 없다."),
     row("Ctrl+F10", "문자표", Some(M::InsertSymbol), Same, [R, R, X, X, X, X, X], ""),
+    row("Shift+Alt+F10", "코드 값을 문자로(한중일 통합 확장 한자-B 포함)", None, Same, [R, X, X, X, X, X, X],
+        "캐럿 앞 16진 코드를 그 문자로 바꾼다(20000 → U+20000). 100000~10FFFF는 여섯 자리, 10000 이상은 다섯 자리, \
+         그 밖에는 끝의 네 자리까지 읽는다. 코드가 없거나 제어 문자이면 캐럿 앞 문자를 코드로 바꾼다. 한 번에 되돌린다."),
     row("Alt+Space / Ctrl+Alt+Space / Ctrl+Shift+-", "고정폭 빈칸·묶음 빈칸·줄 끝 하이픈", None, Same, [R, R, X, X, X, X, X], ""),
     row("Ctrl+Enter / Ctrl+J", "쪽 나누기", Some(M::InsertPageBreak), Same, [R, X, X, X, X, X, X], ""),
     row("Alt+Shift+Enter", "구역 나누기", Some(M::InsertSectionBreak), Same, [R, X, X, X, P, X, X], ""),

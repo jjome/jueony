@@ -174,6 +174,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let (short, body) = (text(window, SHORT).trim().to_owned(), text(window, TEXT));
             if short.is_empty() || short.chars().any(char::is_whitespace) || body.is_empty() {
                 set_text(window, STATUS, if state.corrections { "띄어쓰기 없는 틀린 말과 맞는 말을 모두 적으세요." } else { "띄어쓰기 없는 준말과 본말을 모두 적으세요." });
+            } else if !state.corrections && short.chars().count() > crate::phrase_register_dialog::SHORT_LIMIT {
+                // Hangul's 준말 hold up to ten letters.
+                set_text(window, STATUS, "준말은 10글자까지 적을 수 있습니다.");
             } else {
                 phrases::upsert(&mut state.phrases.borrow_mut(), &short, &body);
                 let saved = store(state);

@@ -7309,7 +7309,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return;
         }
         if let DocumentSourceLocation::Cell(paragraph) = edit.paragraph {
-            let result = self.editor.replace_cell_text(ReplaceCellText {
+            let result = self.editor.type_cell_text(ReplaceCellText {
                 version: edit.expected,
                 range: CellTextRange { paragraph, bytes: edit.bytes.clone() },
                 replacement: &edit.replacement,
@@ -8338,6 +8338,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return false;
         }
         self.cancel_pending_input();
+        if let Some(typed) = self.type_in_nested_cell(character.encode_utf8(&mut [0; 4])) {
+            return typed;
+        }
         let at = self.active_byte();
         match self.active_selection() {
             Ok(range) => {
@@ -8531,7 +8534,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
         if let Some(cell) = self.cell_focus {
-            let result = self.editor.replace_cell_text(ReplaceCellText {
+            let result = self.editor.type_cell_text(ReplaceCellText {
                 version: self.version,
                 range: CellTextRange { paragraph: cell.caret.paragraph, bytes },
                 replacement,

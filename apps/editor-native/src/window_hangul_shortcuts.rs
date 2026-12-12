@@ -185,6 +185,8 @@ pub(super) enum ChordAction {
     Missing(&'static str),
     /// 표 캡션 넣기 (고른 표나 캐럿이 있는 표).
     TableCaption,
+    /// 표 안에 표 만들기 (셀 안의 Ctrl+N,T).
+    TableInCell,
 }
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
@@ -479,7 +481,7 @@ impl WindowState {
         }
         chord_action(lead, key).or_else(|| {
             let in_cell = self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active());
-            (in_cell && lead == LEAD_N && key == VK_T.0).then_some(ChordAction::Missing("표 안에 표 만들기"))
+            (in_cell && lead == LEAD_N && key == VK_T.0).then_some(ChordAction::TableInCell)
         })
     }
 
@@ -529,6 +531,7 @@ impl WindowState {
                         Some(ChordAction::Missing(label)) => {
                             self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
                         }
+                        Some(ChordAction::TableInCell) => self.insert_table_in_cell(hwnd),
                         Some(ChordAction::TableCaption) => self.run_edit_key(hwnd, |preview| {
                             if preview.insert_table_caption().is_err() {
                                 preview.show_notice("이 표에는 캡션을 넣을 수 없습니다. 이미 캡션이 있거나 보호된 표입니다.");

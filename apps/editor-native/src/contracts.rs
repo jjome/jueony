@@ -689,6 +689,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Typing in a nested table's cell: `bytes` (empty to insert) becomes `replacement`.
+    /// Returns the caret byte after it and whether the text changed.
+    fn type_nested_cell_text(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<(usize, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_cell_ranges(
         &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
     ) -> Result<usize, DocumentError> {
@@ -1448,6 +1456,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 표 안에 표 만들기: a `rows` × `columns` table in the cell paragraph of `at`, split at the
+    /// caret as Hangul does. Returns the cell paragraph whose only control is the new table.
+    fn insert_table_in_cell(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _rows: u16, _columns: u16,
+    ) -> Result<crate::CellParagraph, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_formula_values(
         &self, _document: &Self::Document, _request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {
@@ -1760,6 +1776,12 @@ pub(crate) trait DocumentEngine {
         range: CellTextRange,
         replacement: &str,
     ) -> Result<(CellTextPosition, bool), DocumentError>;
+
+    /// After the text of `input` changed: the calculation fields of its table that read it show
+    /// their new values, as Hangul recalculates them. Returns whether any field changed.
+    fn refresh_formulas_reading(&self, _document: &mut Self::Document, _input: CellParagraph) -> Result<bool, DocumentError> {
+        Ok(false)
+    }
 
     fn cell_caret_rect(
         &self,

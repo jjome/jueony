@@ -3164,6 +3164,14 @@ impl Document {
         self.inner.nested_tables_in_cell(parent)
     }
 
+    /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a `rows` × `columns` table in the cell paragraph of
+    /// `at`, which Hangul splits at the caret. Returns where the new table is.
+    pub fn insert_table_in_cell(
+        &mut self, at: CellTextPosition, rows: u16, columns: u16,
+    ) -> Result<NestedTableAddress, EditDocumentError> {
+        self.inner.insert_table_in_cell(at, rows, columns)
+    }
+
     /// Check whether the nested table model supports the requested span change.
     pub fn can_edit_nested_table_span(
         &self, table: NestedTableAddress, row: u16, column: u16, last_column: Option<u16>,
@@ -3226,6 +3234,13 @@ impl Document {
     /// `=SUM(LEFT)`) showing `value` at `at`, keeping the cell's text.
     pub fn insert_table_formula_at(&mut self, at: CellTextPosition, formula: &str, value: &str, format: TableNumberFormat) -> Result<(), EditDocumentError> {
         self.inner.insert_table_formula_at(at, formula, value, format)
+    }
+
+    /// After the text of `input` changed: every calculation field of its table that reads it,
+    /// whole-cell or among a cell's text, shows its new value, as Hangul recalculates them.
+    /// Returns whether any field changed.
+    pub fn refresh_formulas_reading(&mut self, input: CellParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.refresh_formulas_reading(input)
     }
 
     /// Fill a row or column with native stored formulas. Dollar markers in the
@@ -4520,6 +4535,14 @@ impl Document {
         &mut self, ranges: &[NestedCellRange], replacement: &str,
     ) -> Result<usize, EditDocumentError> {
         self.inner.replace_nested_cell_ranges(ranges, replacement)
+    }
+
+    /// Typing in a nested table's cell: `bytes` (empty to insert) of the cell paragraph at
+    /// `address` becomes `replacement`. Returns the caret byte after the new text.
+    pub fn type_nested_cell_text(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.type_nested_cell_text(address, bytes, replacement)
     }
 
     /// Capture the expected result of a two-line paste at the last body caret.

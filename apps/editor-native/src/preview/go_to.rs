@@ -383,6 +383,65 @@ impl Preview {
         self.editor.caret_rect(self.version, target).ok()
     }
 
+    /// Whether the caret is in a plain cell of a body table, where 표 안에 표 만들기 puts a table.
+    pub(crate) fn can_insert_table_in_cell(&self) -> bool {
+        self.cell_focus.is_some() && !self.cell_view_active() && self.merged_cell.is_none()
+    }
+
+    /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a table in the caret's cell, split at the caret as
+    /// Hangul does; the caret goes to the new table's first cell.
+    pub(crate) fn insert_table_in_cell(&mut self, rows: u16, columns: u16) -> Result<(), DocumentError> {
+        if !self.can_insert_table_in_cell() {
+            return Err(DocumentError::Unsupported);
+        }
+        let here = self.cell_focus.ok_or(DocumentError::Unsupported)?.caret.paragraph;
+        let at = CellTextPosition { paragraph: here, byte: self.active_byte() };
+        let (version, holder) = self.editor.insert_table_in_cell(self.version, at, rows, columns)?;
+        self.cancel_pending_input();
+        self.version = version;
+        let owner = jueony_editor_native::view_preferences::NestedTableOwner {
+            cell: CellCoordinate { row: holder.row, column: holder.column },
+            paragraph: u32::try_from(holder.paragraph).map_err(|_| DocumentError::InvalidRange)?,
+            control: 0,
+        };
+        let path = CellTablePath::new(holder.table, &[owner]).map_err(|_| DocumentError::InvalidRange)?;
+        let first = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 };
+        if self.set_cell_view(path, first).is_none() {
+            self.cell_focus = None;
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: holder.table.anchor, byte: 0 } }));
+            self.show_notice("표를 만들었지만 새 표로 캐럿을 옮기지 못했습니다.");
+        }
+        Ok(())
+    }
+
+    /// Typing at the caret of a nested table's cell, as in the table 표 안에 표 만들기 makes. None
+    /// when the caret is not in a nested table.
+    pub(crate) fn type_in_nested_cell(&mut self, text: &str) -> Option<bool> {
+        let focus = self.active_cell_view()?;
+        if focus.path.owners().is_empty() {
+            return None;
+        }
+        let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
+        let (address, caret) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
+        let (path, version) = (focus.path.clone(), focus.version);
+        let bytes = match focus.text_anchor.map(|anchor| anchor as usize) {
+            Some(anchor) => anchor.min(caret)..anchor.max(caret),
+            None => caret..caret,
+        };
+        match self.editor.type_nested_cell_text(version, &address, bytes, text) {
+            Ok((version, byte)) => {
+                self.version = version;
+                self.cell_view = None;
+                let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(byte).ok()? };
+                if self.set_cell_view(path, location).is_none() {
+                    self.show_notice("입력했지만 캐럿 위치를 갱신하지 못했습니다.");
+                }
+            }
+            Err(_) => self.show_notice("현재 셀의 입력을 적용할 수 없습니다."),
+        }
+        Some(true)
+    }
+
     /// 가로·세로 합계, 평균, 곱 (Ctrl+Shift+H·V, J·B, K·N in a cell): the other cells of the caret's
     /// row (`across`) or column, read as numbers, give one value typed at the caret, as Hangul
     /// writes it: a sum or product with thousands separators, an average to two places.
@@ -769,7 +828,140 @@ mod tests {
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Average, true), Ok("38.50".to_owned()), "LEFT: 55 and 22");
         let last = preview.cell_focus.unwrap().caret.paragraph;
         let read = preview.editor.cell_paragraph(preview.version, last);
-        assert!(read != Ok("38.5033"), "a field, not typed text: {read:?}");
+        assert_eq!(read, Ok("38.5033"), "the cell reads with the field's value, as typing sees it");
+        assert!(saved_section(&preview).contains("=AVG(LEFT)??%.2f,;;38.50"), "a field, not typed text");
+    }
+
+    /// The saved HWPX section of the preview's document.
+    fn saved_section(preview: &Preview) -> String {
+        use std::io::Read;
+        let bytes = preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    }
+
+    /// The paragraphs of the first table's first cell as the Hangul comparison reads them: runs
+    /// split at field markers with '/', a nested table as `[TBL rows x columns: its texts]`.
+    fn first_cell_paragraphs(xml: &str) -> Vec<String> {
+        let start = xml.find("<hp:tc ").unwrap();
+        let mut rest = &xml[start + 1..];
+        let (mut depth, mut paragraphs, mut current, mut runs) = (0, Vec::new(), String::new(), Vec::<String>::new());
+        while let Some(at) = rest.find('<') {
+            rest = &rest[at..];
+            let end = rest.find('>').unwrap() + 1;
+            let tag = &rest[..end];
+            if tag.starts_with("<hp:tbl ") {
+                let count = |name: &str| tag.split(&format!("{name}=\"")).nth(1).unwrap().split('"').next().unwrap().to_owned();
+                if depth == 0 { current.push_str(&format!("[TBL {}x{}:", count("rowCnt"), count("colCnt"))); }
+                depth += 1;
+            } else if tag == "</hp:tbl>" {
+                depth -= 1;
+                if depth == 0 { current.push(']'); }
+            } else if tag.starts_with("<hp:t>") {
+                let text = rest[end..].split("</hp:t>").next().unwrap();
+                // Inside a nested table only text counts: Hangul writes an empty cell as an
+                // empty run where Jueony writes an empty text.
+                if depth == 0 { runs.push(text.to_owned()) } else if !text.is_empty() { current.push(' '); current.push_str(text) }
+            } else if tag == "</hp:p>" && depth == 0 {
+                current.push_str(&runs.join("/"));
+                paragraphs.push(std::mem::take(&mut current));
+                runs.clear();
+            } else if tag == "</hp:subList>" && depth == 0 {
+                break;
+            }
+            rest = &rest[end..];
+        }
+        paragraphs
+    }
+
+    /// Hangul's comparison table: 3 × 3 cells holding 11 … 99, the caret at the start of the first.
+    fn comparison_table() -> Preview {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 3, columns: 3 }, None).unwrap();
+        for (index, text) in ["11", "22", "33", "44", "55", "66", "77", "88", "99"].iter().enumerate() {
+            if index > 0 {
+                preview.move_table_cell(false);
+            }
+            for character in text.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        for _ in 0..8 {
+            preview.move_table_cell(true);
+        }
+        preview.cell_focus.as_mut().unwrap().caret.byte = 0;
+        preview
+    }
+
+    /// Ctrl+Shift+H·V·J·B·K·N at the start of "11", then ◆ typed: the saved first cell as Hangul
+    /// 2024 saved it (key comparison, 12-11). Hangul types into the calculation field.
+    #[test]
+    fn typing_after_an_in_cell_aggregate_goes_into_the_field_as_in_hangul() {
+        for (aggregate, across, hangul) in [
+            (CellAggregate::Sum, true, "◆55/11"), (CellAggregate::Sum, false, "◆121/11"),
+            (CellAggregate::Average, true, "◆27.50/11"), (CellAggregate::Average, false, "◆60.50/11"),
+            (CellAggregate::Product, true, "◆726/11"), (CellAggregate::Product, false, "◆3,388/11"),
+        ] {
+            let mut preview = comparison_table();
+            assert!(preview.insert_cell_aggregate(aggregate, across).is_ok(), "{hangul}");
+            assert!(preview.insert_character('◆'), "{hangul}");
+            assert_eq!(preview.notice(), None, "{hangul}");
+            assert_eq!(first_cell_paragraphs(&saved_section(&preview)), [hangul]);
+        }
+    }
+
+    /// Hangul recalculates a calculation field when a cell it reads changes; typing does it in the
+    /// same edit, so one undo takes back both.
+    #[test]
+    fn typing_in_a_cell_recalculates_the_fields_that_read_it() {
+        let mut preview = comparison_table();
+        assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, true), Ok("55".to_owned()));
+        preview.move_table_cell(false);
+        preview.cell_focus.as_mut().unwrap().caret.byte = 2;
+        assert!(preview.insert_character('0'));
+        let typed = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!((preview.editor.cell_paragraph(preview.version, typed), preview.notice()), (Ok("220"), None));
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["253/11"], "22 → 220 and 33");
+        preview.restore_history(false);
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["55/11"], "one undo step");
+    }
+
+    /// F5, Shift+Esc, then ◆: Hangul 2024 saved ◆ in the table's own paragraph, just after the table
+    /// (`{TABLE}◆`, key comparison 12-11).
+    #[test]
+    fn leaving_a_cell_block_types_after_the_table_as_in_hangul() {
+        let mut preview = comparison_table();
+        assert!(preview.toggle_cell_block());
+        assert!(preview.leave_table());
+        assert!(preview.insert_character('◆'));
+        let xml = saved_section(&preview);
+        let after = &xml[xml.rfind("</hp:tbl>").unwrap()..];
+        let paragraph = &after[..after.find("</hp:p>").unwrap()];
+        let texts: Vec<&str> = paragraph.split("<hp:t>").skip(1).map(|run| run.split("</hp:t>").next().unwrap()).collect();
+        assert_eq!(texts.concat(), "◆", "{paragraph}");
+    }
+
+    /// Ctrl+N,T at the start of "11", then ◆: Hangul 2024 splits the cell paragraph at the caret,
+    /// puts the table between the halves and the caret in its first cell (measured through COM).
+    #[test]
+    fn a_table_in_a_cell_goes_where_hanguls_does() {
+        let mut preview = comparison_table();
+        assert!(preview.can_insert_table_in_cell());
+        assert_eq!(preview.insert_table_in_cell(1, 3), Ok(()));
+        assert!(preview.cell_view_active(), "the caret is in the new table");
+        assert!(preview.insert_character('◆'));
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["", "[TBL 1x3: ◆]", "11"]);
+        // An empty cell: the table first, then an empty paragraph.
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+        assert_eq!(preview.insert_table_in_cell(2, 2), Ok(()));
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["[TBL 2x2:]", ""]);
+        preview.restore_history(false);
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), [""], "one undo step");
     }
 
     #[test]

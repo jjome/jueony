@@ -1741,6 +1741,13 @@ impl DocumentEngine for RhwpWrap {
         document.insert_table_formula_at(at, formula, value, format).map_err(edit_error)
     }
 
+    fn insert_table_in_cell(
+        &self, document: &mut Document, at: crate::CellTextPosition, rows: u16, columns: u16,
+    ) -> Result<CellParagraph, DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.insert_table_in_cell(at, rows, columns).map(|address| app_cell(address.parent)).map_err(edit_error)
+    }
+
     fn preview_table_calculation(
         &self, document: &Document, target: CellParagraph, formula: &str,
         precision: crate::model::TablePrecision, group_thousands: bool,
@@ -2790,6 +2797,15 @@ impl DocumentEngine for RhwpWrap {
         bytes: Option<Range<usize>>, join_next: bool,
     ) -> Result<Option<usize>, DocumentError> {
         document.delete_cell_word(&engine_nested_cell(address), bytes, join_next).map_err(edit_error)
+    }
+
+    fn type_nested_cell_text(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(usize, bool), DocumentError> {
+        let before = document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)?.to_owned();
+        let caret = document.type_nested_cell_text(&engine_nested_cell(address), bytes, replacement).map_err(edit_error)?;
+        let changed = document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)? != before;
+        Ok((caret, changed))
     }
 
     fn replace_nested_cell_matches(
@@ -3873,6 +3889,10 @@ impl DocumentEngine for RhwpWrap {
         let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(address), bytes: range.bytes };
         let edit = document.replace_cell_text(range, replacement).map_err(edit_error)?;
         Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
+    }
+
+    fn refresh_formulas_reading(&self, document: &mut Document, input: CellParagraph) -> Result<bool, DocumentError> {
+        document.refresh_formulas_reading(engine_cell(input)).map_err(edit_error)
     }
 
     fn encode(&self, document: &Document, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

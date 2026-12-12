@@ -2415,6 +2415,15 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn insert_table_in_cell(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, rows: u16, columns: u16,
+    ) -> Result<(DocumentVersion, CellParagraph), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_table_in_cell(document, at, rows, columns))
+    }
+
     pub(crate) fn preview_table_formula_values(
         &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {
@@ -3237,6 +3246,30 @@ impl<E: DocumentEngine> Editing<E> {
 
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             engine.replace_cell_text(document, request.range, request.replacement)
+        })?;
+        Ok(CellEditReceipt { version, caret })
+    }
+
+    /// Typing in a cell, as Hangul does it: the text changes and, in the same edit, the
+    /// calculation fields that read the cell show their new values. A table the engine cannot
+    /// calculate keeps its stored values.
+    pub(crate) fn type_cell_text(
+        &self,
+        document: &mut EngineDocument<E>,
+        request: ReplaceCellText<'_>,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        if request.version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let text = self.cell_paragraph(document, request.range.paragraph)?;
+        if text.get(request.range.bytes.clone()).is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let input = request.range.paragraph;
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            let (caret, changed) = engine.replace_cell_text(document, request.range, request.replacement)?;
+            let refreshed = changed && engine.refresh_formulas_reading(document, input).unwrap_or(false);
+            Ok((caret, changed || refreshed))
         })?;
         Ok(CellEditReceipt { version, caret })
     }

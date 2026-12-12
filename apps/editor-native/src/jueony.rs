@@ -2540,6 +2540,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.insert_table_formula_at(version, at, formula, value, precision, group_thousands)
     }
 
+    /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a `rows` × `columns` table in the cell paragraph of
+    /// `at`, split at the caret as Hangul does, as one edit. Returns the new version and the cell
+    /// paragraph whose only control is the new table.
+    pub fn insert_table_in_cell(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, rows: u16, columns: u16,
+    ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {
+        self.host.insert_table_in_cell(version, at, rows, columns)
+    }
+
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
     pub fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
@@ -3325,6 +3334,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.delete_cell_word(version, address, bytes, join_next)
     }
 
+    /// Typing in a nested table's cell: `bytes` (empty to insert) becomes `replacement`, as one
+    /// edit. Returns the new version and the caret byte after the text.
+    pub fn type_nested_cell_text(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_nested_cell_text(version, address, bytes, replacement)
+    }
+
     /// Verify the revision, path, and literal before replacing this result.
     pub fn replace_nested_cell_match(
         &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
@@ -3393,6 +3410,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
 
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
+    }
+
+    /// Typing in a cell as Hangul does it: the text changes and, in the same edit, the calculation
+    /// fields of its table that read the cell show their new values.
+    pub fn type_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
+        self.host.type_cell_text(request)
     }
 
     pub(crate) fn replace_cell_text_with_recording<P>(

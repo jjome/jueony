@@ -8,6 +8,7 @@ pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, Group
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
+mod metafile_png;
 pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod bookmark_editing;
 pub mod floating_picture_editing;

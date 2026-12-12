@@ -777,6 +777,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP units at `at`.
+    fn insert_ole_object(&self, _document: &mut Self::Document, _at: TextPosition, _storage: &[u8], _width: u32, _height: u32) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`; returns the caret after it.
     fn insert_mail_merge_field(&self, _document: &mut Self::Document, _at: TextPosition, _name: &str) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

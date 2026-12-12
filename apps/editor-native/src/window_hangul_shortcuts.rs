@@ -165,7 +165,6 @@ fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
-        (LEAD_N, key) if key == VK_O.0 => "OLE 개체 삽입",
         (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
         (LEAD_K, key) if key == VK_C.0 => "날짜/시간 코드",
         (LEAD_K, key) if key == VK_P.0 => "프레젠테이션 실행",
@@ -194,6 +193,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::FillTableFormulas),
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
+        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => ChordAction::Menu(MenuCommand::InsertOleObject),
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::ParagraphNumbering),
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::InsertMailMergeField),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),

@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, FormSourceParagraph, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -1221,6 +1221,8 @@ pub struct Page {
     pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
+    /// OLE objects drawn by their stored preview (an EMF or WMF metafile).
+    pub ole_previews: Vec<PageOlePreview>,
     /// Visible direct body equation regions from the engine render tree.
     pub equations: Vec<PageEquation>,
     pub text_boxes: Vec<PageTextBox>,
@@ -1373,6 +1375,19 @@ pub struct PagePicture {
     pub inline: bool,
     pub bounds: Rect,
     pub png: Vec<u8>,
+}
+
+/// An OLE object on a page and the metafile it keeps for drawing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageOlePreview {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    /// The picture the object stores (empty when it keeps none).
+    pub metafile: Vec<u8>,
+    /// A Windows metafile (WMF) rather than an enhanced one (EMF).
+    pub wmf: bool,
+    /// The object's storage, given when it keeps no picture, so the object itself can draw.
+    pub storage: Vec<u8>,
 }
 
 /// Direct body object identity within the current document state.
@@ -3901,6 +3916,17 @@ impl Document {
     /// Gives a body table's own border one line on all four sides; false when it already had it.
     pub fn set_table_border(&mut self, table: TableAddress, border: TableBorder) -> Result<bool, EditDocumentError> {
         self.inner.set_table_border(table, border)
+    }
+
+    /// Every OLE object directly in the body, with its compound-file storage.
+    pub fn body_ole_objects(&self) -> Vec<BodyOleObject> {
+        self.inner.body_ole_objects()
+    }
+
+    /// OLE 개체 삽입: an embedded OLE object (`storage`, a compound file as OleSave writes it) of
+    /// `width`×`height` at `at` as an inline object; returns the caret after it.
+    pub fn insert_ole_object(&mut self, at: TextPosition, storage: &[u8], width: PageLength, height: PageLength) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_ole_object(at, storage, width, height)
     }
 
     /// Every 메일 머지 field in the body.

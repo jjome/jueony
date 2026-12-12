@@ -932,6 +932,12 @@ impl Jueony {
         self.host.insert_document(version, at, bytes)
     }
 
+    /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP
+    /// units at `at`, as one edit.
+    pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_ole_object(version, at, storage, width, height)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.
     pub fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         self.host.insert_mail_merge_field(version, at, name)

@@ -1007,6 +1007,11 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
+    pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_ole_object(document, version, at, storage, width, height)
+    }
+
     pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_mail_merge_field(document, version, at, name)

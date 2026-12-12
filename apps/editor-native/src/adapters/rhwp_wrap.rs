@@ -2845,6 +2845,11 @@ impl DocumentEngine for RhwpWrap {
         document.insert_document(engine_position(at), bytes).map(app_position).map_err(edit_error)
     }
 
+    fn insert_ole_object(&self, document: &mut Document, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<TextPosition, DocumentError> {
+        document.insert_ole_object(engine_position(at), storage, rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height))
+            .map(app_position).map_err(edit_error)
+    }
+
     fn insert_mail_merge_field(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<TextPosition, DocumentError> {
         document.insert_mail_merge_field(engine_position(at), name).map(app_position).map_err(edit_error)
     }
@@ -4147,7 +4152,12 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     control: picture.address.control,
                 }),
                 bounds: page_rect(picture.bounds), png: picture.png,
-            }).collect(),
+            }).chain(page.ole_previews.into_iter().filter_map(|ole| {
+                // An OLE object is drawn by its own picture, twice as fine as the page so it stays sharp.
+                let (width, height) = ((ole.bounds.width * 2.0).round() as u32, (ole.bounds.height * 2.0).round() as u32);
+                crate::metafile_png::metafile_png(&ole.metafile, ole.wmf, width, height)
+                    .map(|png| PagePicture { owner: None, inline: false, bounds: page_rect(ole.bounds), png })
+            })).collect(),
         }).collect();
         PageLayout { total_pages: layout.total_pages, pages }
 }

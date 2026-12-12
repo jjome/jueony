@@ -483,6 +483,18 @@ impl Preview {
         Ok(())
     }
 
+    /// OLE 개체 삽입: the embedded object goes in at the caret as an inline object, and the caret
+    /// follows it.
+    pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32) -> Result<(), DocumentError> {
+        if !self.can_insert_document() {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.insert_ole_object(self.version, self.caret, storage, width, height)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     /// The names of the document's mail merge fields.
     pub(crate) fn mail_merge_fields(&self) -> Vec<String> {
         self.editor.mail_merge_fields(self.version).unwrap_or_default()
@@ -524,6 +536,38 @@ impl Preview {
         self.clear_picture_pair_focus();
         self.page = Some(page);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod ole_tests {
+    use super::*;
+
+    #[test]
+    fn an_embedded_file_goes_in_at_the_caret_and_survives_saving() {
+        let folder = std::env::temp_dir().join(format!("jueony-ole-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("embedded.txt");
+        std::fs::write(&path, "개체").unwrap();
+        let embedded = crate::ole_insert::embed_file(&path);
+        let _ = std::fs::remove_dir_all(&folder);
+        let embedded = embedded.unwrap();
+        let mut preview = Preview::new().unwrap();
+        for ch in "앞뒤".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        preview.caret.byte = "앞".len();
+        assert_eq!(preview.insert_ole_object(&embedded.storage, embedded.width, embedded.height), Ok(()));
+        // The page draws the object by the picture Windows stored with it.
+        let page = preview.page.as_ref().expect("a page");
+        assert!(page.pictures.iter().any(|picture| picture.owner.is_none() && picture.png.starts_with(&[0x89, b'P', b'N', b'G'])),
+            "the object's picture on the page");
+        for format in [jueony_editor_native::DocumentFormat::Hwp, jueony_editor_native::DocumentFormat::Hwpx] {
+            let bytes = preview.editor.encode_document(preview.version, format).unwrap();
+            let reopened = Preview::new_reviewed_document_copy(&bytes, format).unwrap();
+            let text = reopened.editor.paragraph(reopened.version, Paragraph { section: 0, index: 0 }).unwrap().to_owned();
+            assert_eq!(text, "앞뒤", "{format:?}");
+        }
     }
 }
 

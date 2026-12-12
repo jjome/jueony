@@ -1039,6 +1039,33 @@ impl WindowState {
         }
     }
 
+    /// Hangul's OLE 개체 삽입 (Ctrl+N,O): Windows' 개체 삽입 dialog, then the object at the caret.
+    pub(super) fn insert_ole_object(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if !self.preview.borrow().can_insert_document() {
+            return self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::ole_insert::choose(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let embedding = match chosen {
+            Ok(Some(embedding)) => embedding,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "개체를 만들지 못했습니다. 그 개체를 만드는 프로그램이 설치되어 있는지 확인하세요."),
+        };
+        let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 자리에는 OLE 개체를 넣을 수 없습니다."),
+        }
+    }
+
     /// Hangul's 메일 머지 필드 넣기 (Ctrl+K,M): a field named in the dialog, showing `{{이름}}`.
     pub(super) fn insert_mail_merge_field(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

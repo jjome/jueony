@@ -608,6 +608,8 @@ pub(crate) enum MenuCommand {
     InsertMailMergeField = 2497,
     /// 메일 머지 만들기 (Alt+M).
     MakeMailMerge = 2498,
+    /// OLE 개체 삽입 (Ctrl+N,O): Windows' 개체 삽입 dialog.
+    InsertOleObject = 2499,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -905,6 +907,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RegisterHanjaWord, w!("한자 단어 등록...\tCtrl+Alt+F9")),
         (MenuCommand::InsertMailMergeField, w!("메일 머지 필드 넣기(&I)...\tCtrl+K,M")),
         (MenuCommand::MakeMailMerge, w!("메일 머지 만들기(&M)...\tAlt+M")),
+        (MenuCommand::InsertOleObject, w!("OLE 개체(&O)...\tCtrl+N,O")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),

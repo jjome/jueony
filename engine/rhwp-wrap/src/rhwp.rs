@@ -86,6 +86,8 @@ mod cell_fill;
 mod table_picture_fill;
 mod mail_merge;
 mod table_formula_at;
+mod ole_object;
+pub use ole_object::BodyOleObject;
 pub use mail_merge::MailMergeField;
 mod cell_vertical_alignment;
 mod cell_alignment;
@@ -1184,6 +1186,7 @@ impl EngineDocument {
             paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             pictures: Vec::new(),
+            ole_previews: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
             basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set,
@@ -2415,6 +2418,11 @@ fn collect_preview(
                 collect_table_cells(core, node, table, page, clip);
             }
         }
+        RenderNodeType::RawSvg(raw) if include_content => {
+            if let Some(preview) = (page.ole_previews.len() < 32).then(|| ole_object::page_ole_preview(core, node, raw)).flatten() {
+                page.ole_previews.push(preview);
+            }
+        }
         RenderNodeType::Image(image) if include_content => {
             if let Some(picture) = hit_clip.filter(|_| page.pictures.len() < 32).and_then(|clip| {
                 pictures::preview_picture(core, node, image, clip, picture_budget)
@@ -2592,8 +2600,25 @@ fn collect_preview(
         | RenderNodeType::TableCell(_) => hit_clip = None,
         _ => {}
     }
+    // A line holding an inline OLE object is moved down to the object's foot, but the engine
+    // leaves its runs at the top of the line; the text stands on the line, as in Hangul.
+    let line_drop = match &node.node_type {
+        RenderNodeType::TextLine(_) => node.children.iter()
+            .filter(|child| matches!(child.node_type, RenderNodeType::TextRun(_)))
+            .map(|child| node.bbox.y - child.bbox.y)
+            .reduce(f64::min)
+            .filter(|drop| *drop >= node.bbox.height.max(1.0)),
+        _ => None,
+    };
+    let first_run = page.text.len();
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
+    }
+    if let Some(drop) = line_drop {
+        for run in &mut page.text[first_run..] {
+            run.baseline_y += drop;
+            run.bounds.y += drop;
+        }
     }
     if let Some((item, first)) = story {
         let textbox = page.text_boxes[item];

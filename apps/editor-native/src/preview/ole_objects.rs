@@ -67,7 +67,7 @@ mod tests {
             assert!(preview.insert_character(ch));
         }
         preview.caret.byte = "앞".len();
-        assert_eq!(preview.insert_ole_object(&embedded.storage, embedded.width, embedded.height, icon), Ok(()));
+        assert_eq!(preview.insert_ole_object(&embedded.storage, embedded.width, embedded.height, icon, embedded.link), Ok(()));
         (preview, embedded)
     }
 
@@ -123,5 +123,30 @@ mod tests {
         let bytes = preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
         let reopened = Preview::new_reviewed_document_copy(&bytes, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
         assert!(reopened.editor.body_ole_objects(reopened.version).unwrap()[0].icon);
+    }
+
+    #[test]
+    fn a_linked_object_stays_linked_and_names_its_file_after_saving() {
+        let folder = std::env::temp_dir().join(format!("jueony-ole-objects-link-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("linked.txt");
+        std::fs::write(&path, "연결").unwrap();
+        let linked = crate::ole_insert::link_file(&path);
+        let linked = linked.unwrap();
+        let mut preview = Preview::new().unwrap();
+        for ch in "앞뒤".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        preview.caret.byte = "앞".len();
+        assert_eq!(preview.insert_ole_object(&linked.storage, linked.width, linked.height, linked.icon, linked.link), Ok(()));
+        for format in [jueony_editor_native::DocumentFormat::Hwp, jueony_editor_native::DocumentFormat::Hwpx] {
+            let bytes = preview.editor.encode_document(preview.version, format).unwrap();
+            let reopened = Preview::new_reviewed_document_copy(&bytes, format).unwrap();
+            let objects = reopened.editor.body_ole_objects(reopened.version).unwrap();
+            assert!(objects.len() == 1 && objects[0].link && objects[0].icon, "{format:?}");
+            // 두 번 누르기 opens this file.
+            assert_eq!(crate::ole_insert::link_source(&objects[0].storage).as_deref(), path.to_str(), "{format:?}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -1024,9 +1024,9 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
-    pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool) -> Result<EditReceipt, DocumentError> {
+    pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_ole_object(document, version, at, storage, width, height, icon)
+        self.editing.insert_ole_object(document, version, at, storage, width, height, icon, link)
     }
 
     pub(crate) fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::model::BodyOleObject>, DocumentError> {

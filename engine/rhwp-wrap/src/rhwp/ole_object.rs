@@ -1,10 +1,13 @@
 //! OLE 개체 삽입 (Hangul's Ctrl+N,O): an embedded OLE object, given as its compound-file storage
 //! (as Windows' OleSave writes it, with the `\x02OlePres000` picture the page shows), goes in at a
-//! body position as an inline object. The engine has no OLE insertion, so an inline placeholder
-//! picture goes in first and then takes the storage and becomes the OLE object.
+//! body position. The engine has no OLE insertion, so a placeholder picture goes in first and then
+//! takes the storage and becomes the OLE object.
+//!
+//! Hangul 2024 places a new OLE object as 어울림 (textWrap SQUARE), not 글자처럼 취급: anchored to
+//! its paragraph (vertRelTo PARA) and column (horzRelTo COLUMN), numbered as a picture.
 use ::rhwp::model::bin_data::{BinDataBytes, BinDataType};
 use ::rhwp::model::control::Control;
-use ::rhwp::model::shape::{DrawingObjAttr, OleDrawingAspect, OleShape, ShapeObject};
+use ::rhwp::model::shape::{DrawingObjAttr, OleDrawingAspect, OleObjectType, OleShape, ShapeObject};
 
 use super::{EngineDocument, body_paragraph};
 use crate::{BodyParagraph, DocumentFormat, EditDocumentError, PageLength, TextPosition};
@@ -30,7 +33,13 @@ pub struct BodyOleObject {
     pub storage: Vec<u8>,
     /// 아이콘으로 표시: the object is drawn as its program's icon.
     pub icon: bool,
+    /// 연결: the object is linked to a file (its storage keeps the link), not embedded.
+    pub link: bool,
 }
+
+/// Where Hangul 2024 puts a newly inserted OLE object: 어울림, at the top left of its paragraph's
+/// column, kept on the page.
+const HANGUL_OLE_PLACEMENT: &str = r#"{"treatAsChar":false,"textWrap":"Square","vertRelTo":"Para","horzRelTo":"Column","vertAlign":"Top","horzAlign":"Left","vertOffset":0,"horzOffset":0}"#;
 
 impl EngineDocument {
     /// Every OLE object directly in a body paragraph, with its storage.
@@ -52,6 +61,7 @@ impl EngineDocument {
                         height: PageLength(ole.common.height),
                         storage,
                         icon: super::ole_edit::record_shows_icon(ole),
+                        link: ole.object_type == OleObjectType::Link,
                     });
                 }
             }
@@ -59,8 +69,8 @@ impl EngineDocument {
         found
     }
 
-    /// Puts an embedded OLE object (`storage`: a compound file) of `width`×`height` at `at` as an
-    /// inline object; returns the caret after it. It must survive HWP and HWPX saves.
+    /// Puts an embedded OLE object (`storage`: a compound file) of `width`×`height` at `at`, placed
+    /// as Hangul places one (어울림); returns the caret after it. It must survive HWP and HWPX saves.
     pub(crate) fn insert_ole_object(
         &mut self, at: TextPosition, storage: &[u8], width: PageLength, height: PageLength,
     ) -> Result<TextPosition, EditDocumentError> {
@@ -72,6 +82,9 @@ impl EngineDocument {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<TextPosition, EditDocumentError> {
             let picture = self.insert_inline_png(at, width, height, PLACEHOLDER_PNG).map_err(|_| UnsupportedContent)?;
+            // The engine keeps the packed placement bits in step with these fields.
+            self.core.set_picture_properties_native(picture.anchor.section, picture.anchor.paragraph, picture.control, HANGUL_OLE_PLACEMENT)
+                .map_err(|_| EditFailed)?;
             let mut staged = self.core.document().clone();
             let Some(Control::Picture(placeholder)) = staged.sections.get(picture.anchor.section)
                 .and_then(|section| section.paragraphs.get(picture.anchor.paragraph))
@@ -98,9 +111,14 @@ impl EngineDocument {
                 extent_x: i32::try_from(width.0).map_err(|_| InvalidRange)?,
                 extent_y: i32::try_from(height.0).map_err(|_| InvalidRange)?,
                 drawing_aspect: OleDrawingAspect::Content,
+                object_type: OleObjectType::Embedded,
                 bin_data_id: u32::from(id),
                 ..OleShape::default()
             };
+            // Numbered as a picture, as Hangul numbers an OLE object (HWP bits 26–28 = 1).
+            ole.common.numbering_type = ::rhwp::model::shape::ObjectNumberingType::Picture;
+            ole.common.hwp5_gen_shape_attr_bit26 = true;
+            ole.common.hwp5_gen_shape_attr_bit28 = false;
             // The record as Hangul writes it: an embedded object showing its content.
             super::ole_edit::refresh_ole_record(&mut ole);
             let section = staged.sections.get_mut(picture.anchor.section).ok_or(EditFailed)?;
@@ -153,6 +171,28 @@ mod tests {
             assert_eq!(objects.len(), 1, "{format:?}");
             assert_eq!((objects[0].width, objects[0].height, objects[0].storage == storage), (width, height, true), "{format:?}");
             assert_eq!(reopened.paragraph_text(start.paragraph).unwrap(), "앞뒤", "{format:?}");
+            // Placed as Hangul places a new OLE object, through either save: 어울림, not 글자처럼.
+            for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let again = open_document(&reopened.encode(saved).unwrap()).unwrap();
+                let common = again.inner.core.document().sections[0].paragraphs[0].controls.iter().find_map(|control| match control {
+                    ::rhwp::model::control::Control::Shape(shape) => match shape.as_ref() {
+                        ::rhwp::model::shape::ShapeObject::Ole(ole) => Some(ole.common.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                }).unwrap();
+                use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType, TextWrap, VertRelTo};
+                assert!(!common.treat_as_char, "{format:?} → {saved:?}");
+                assert_eq!(common.text_wrap, TextWrap::Square, "{format:?} → {saved:?}");
+                assert_eq!((common.vert_rel_to, common.horz_rel_to), (VertRelTo::Para, HorzRelTo::Column), "{format:?} → {saved:?}");
+                assert_eq!((common.vertical_offset, common.horizontal_offset), (0, 0), "{format:?} → {saved:?}");
+                // (The engine's HWPX reader marks a picture's number with two HWP bits that its HWP
+                // writer reads back as none, so only a save in the same format is checked here.)
+                if saved == format {
+                    assert_eq!(common.numbering_type, ObjectNumberingType::Picture, "{format:?} → {saved:?}");
+                }
+                assert_eq!((common.width, common.height), (width.0, height.0), "{format:?} → {saved:?}");
+            }
         }
     }
 }

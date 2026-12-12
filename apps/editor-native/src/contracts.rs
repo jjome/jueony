@@ -805,6 +805,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 연결 (or embedded again) for the OLE object at `owner`: its storage is OLE's link object.
+    fn set_ole_object_link(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _link: bool) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`; returns the caret after it.
     fn insert_mail_merge_field(&self, _document: &mut Self::Document, _at: TextPosition, _name: &str) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -2,12 +2,13 @@
 //! changed it (with a fresh picture), a new size (개체 속성), or 아이콘으로 표시.
 //!
 //! HWP keeps the display in the OLE record's property, as Hangul 2024 writes it: the draw aspect
-//! in bits 0–7 (1 content, 4 icon) and the object kind in bits 16–21 (1 embedded). The engine
-//! reads only the size and binary item from that record, so the record is written here whole and
-//! the aspect is read back from it when a file opens. HWPX keeps it as `drawAspect`.
+//! in bits 0–7 (1 content, 4 icon), a moniker in bit 8, the base line in bits 9–15 and the object
+//! kind in bits 16–21 (1 embedded, 2 linked). The engine reads the kind and moniker but not the
+//! aspect from that record, so the record is written here whole and the aspect is read back from
+//! it when a file opens. HWPX keeps them as `drawAspect`, `objectType` and `hasMoniker`.
 use ::rhwp::model::bin_data::BinDataBytes;
 use ::rhwp::model::control::Control;
-use ::rhwp::model::shape::{OleDrawingAspect, OleShape, ShapeObject};
+use ::rhwp::model::shape::{OleDrawingAspect, OleObjectType, OleShape, ShapeObject};
 
 use super::{DocumentCore, EngineDocument};
 use crate::{BodyObjectAddress, DocumentFormat, EditDocumentError, PageLength};
@@ -16,8 +17,6 @@ const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const MAX_OLE_BYTES: usize = 32 * 1024 * 1024;
 /// DVASPECT_ICON in the record's low byte.
 const ICON_ASPECT: u32 = 4;
-/// Object kind 1, embedded, in bits 16–21.
-const EMBEDDED_KIND: u32 = 1 << 16;
 
 /// The draw aspect an HWP OLE record carries, from its property word.
 pub(super) fn record_shows_icon(ole: &OleShape) -> bool {
@@ -34,8 +33,14 @@ fn hangul_ole_record(ole: &OleShape) -> Vec<u8> {
         OleDrawingAspect::Icon => ICON_ASPECT,
         OleDrawingAspect::DocPrint => 8,
     };
+    // An object of no recorded kind is the embedded one Hangul writes.
+    let kind = match ole.object_type {
+        OleObjectType::Unknown => OleObjectType::Embedded.hwp_code(),
+        other => other.hwp_code(),
+    };
+    let property = aspect | (u32::from(ole.has_moniker) << 8) | ((u32::from(ole.eq_baseline) & 0x7F) << 9) | (kind << 16);
     let mut record = Vec::with_capacity(30);
-    record.extend_from_slice(&(aspect | EMBEDDED_KIND).to_le_bytes());
+    record.extend_from_slice(&property.to_le_bytes());
     record.extend_from_slice(&ole.extent_x.to_le_bytes());
     record.extend_from_slice(&ole.extent_y.to_le_bytes());
     record.extend_from_slice(&u16::try_from(ole.bin_data_id).unwrap_or(0).to_le_bytes());
@@ -90,6 +95,7 @@ struct OleChange<'a> {
     storage: Option<&'a [u8]>,
     size: Option<(PageLength, PageLength)>,
     icon: Option<bool>,
+    link: Option<bool>,
 }
 
 impl EngineDocument {
@@ -102,17 +108,23 @@ impl EngineDocument {
         if storage.len() < 512 || storage.len() > MAX_OLE_BYTES || storage[..8] != CFB_MAGIC {
             return Err(EditDocumentError::InvalidRange);
         }
-        self.change_ole(object, OleChange { storage: Some(storage), size: Some((width, height)), icon: None })
+        self.change_ole(object, OleChange { storage: Some(storage), size: Some((width, height)), icon: None, link: None })
     }
 
     /// 개체 속성: the OLE object at `object` takes `width`×`height`.
     pub(crate) fn resize_ole_object(&mut self, object: BodyObjectAddress, width: PageLength, height: PageLength) -> Result<(), EditDocumentError> {
-        self.change_ole(object, OleChange { storage: None, size: Some((width, height)), icon: None })
+        self.change_ole(object, OleChange { storage: None, size: Some((width, height)), icon: None, link: None })
     }
 
     /// 아이콘으로 표시 (or not) for the OLE object at `object`.
     pub(crate) fn set_ole_object_icon(&mut self, object: BodyObjectAddress, icon: bool) -> Result<(), EditDocumentError> {
-        self.change_ole(object, OleChange { storage: None, size: None, icon: Some(icon) })
+        self.change_ole(object, OleChange { storage: None, size: None, icon: Some(icon), link: None })
+    }
+
+    /// 연결: the OLE object at `object` is marked as linked to a file (its storage, as OleSave
+    /// wrote it for a link, keeps the file's moniker), or as embedded again.
+    pub(crate) fn set_ole_object_link(&mut self, object: BodyObjectAddress, link: bool) -> Result<(), EditDocumentError> {
+        self.change_ole(object, OleChange { storage: None, size: None, icon: None, link: Some(link) })
     }
 
     fn change_ole(&mut self, object: BodyObjectAddress, change: OleChange<'_>) -> Result<(), EditDocumentError> {
@@ -131,6 +143,7 @@ impl EngineDocument {
             width: change.size.map_or(current.width, |size| size.0),
             height: change.size.map_or(current.height, |size| size.1),
             icon: change.icon.unwrap_or(current.icon),
+            link: change.link.unwrap_or(current.link),
             ..current.clone()
         };
         if expected == current {
@@ -156,6 +169,10 @@ impl EngineDocument {
             }
             if let Some(icon) = change.icon {
                 ole.drawing_aspect = if icon { OleDrawingAspect::Icon } else { OleDrawingAspect::Content };
+            }
+            if let Some(link) = change.link {
+                ole.object_type = if link { OleObjectType::Link } else { OleObjectType::Embedded };
+                ole.has_moniker = link;
             }
             refresh_ole_record(ole);
             let id = ole.bin_data_id;
@@ -260,5 +277,53 @@ mod tests {
         reopened.set_ole_object_icon(object, false).unwrap();
         let back = open_document(&reopened.encode(DocumentFormat::Hwp).unwrap()).unwrap();
         assert!(!back.body_ole_objects()[0].icon);
+    }
+
+    /// The OLE model of the first body object: kind, moniker, and the HWP record's property word.
+    fn first_ole(doc: &crate::Document) -> (::rhwp::model::shape::OleObjectType, bool, Option<u32>) {
+        use ::rhwp::model::control::Control;
+        use ::rhwp::model::shape::ShapeObject;
+        let ole = doc.inner.core.document().sections.iter().flat_map(|section| &section.paragraphs)
+            .flat_map(|paragraph| &paragraph.controls)
+            .find_map(|control| match control {
+                Control::Shape(shape) => match shape.as_ref() { ShapeObject::Ole(ole) => Some(ole.clone()), _ => None },
+                _ => None,
+            }).unwrap();
+        let word = ole.raw_tag_data.get(..4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+        (ole.object_type, ole.has_moniker, word)
+    }
+
+    #[test]
+    fn a_linked_object_stays_linked_through_both_formats() {
+        use ::rhwp::model::shape::OleObjectType;
+        let first = storage("연결");
+        for start in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (mut doc, object) = document_with_object(start, &first);
+            // A new object is embedded, as Hangul records it.
+            assert!(!doc.body_ole_objects()[0].link);
+            assert_eq!(first_ole(&doc).0, OleObjectType::Embedded, "{start:?}");
+            doc.set_ole_object_link(object, true).unwrap();
+            let mut bytes = doc.encode(start).unwrap();
+            for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp, DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+                let reopened = open_document(&bytes).unwrap();
+                let objects = reopened.body_ole_objects();
+                assert!(objects.len() == 1 && objects[0].link && !objects[0].icon && objects[0].storage == first, "{start:?} before {format:?}");
+                let (kind, moniker, _) = first_ole(&reopened);
+                assert_eq!((kind, moniker), (OleObjectType::Link, true), "{start:?} before {format:?}");
+                bytes = reopened.encode(format).unwrap();
+            }
+            // HWP: Hangul's record, content aspect 1, moniker bit 8, kind 2 in bits 16–21.
+            let hwp = open_document(&open_document(&bytes).unwrap().encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            assert_eq!(first_ole(&hwp).2, Some(0x0002_0101), "{start:?}");
+            // An icon keeps the link; embedding it again clears both marks.
+            let mut again = hwp;
+            again.set_ole_object_icon(object, true).unwrap();
+            assert_eq!(first_ole(&again).2, Some(0x0002_0104));
+            again.set_ole_object_link(object, false).unwrap();
+            let back = open_document(&again.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            assert!(!back.body_ole_objects()[0].link && back.body_ole_objects()[0].icon);
+            assert_eq!(first_ole(&back).0, OleObjectType::Embedded);
+            assert!(!first_ole(&back).1);
+        }
     }
 }

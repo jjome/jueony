@@ -2907,6 +2907,7 @@ impl DocumentEngine for RhwpWrap {
             width: object.width.0,
             height: object.height.0,
             icon: object.icon,
+            link: object.link,
         }).collect()
     }
 
@@ -2921,6 +2922,10 @@ impl DocumentEngine for RhwpWrap {
 
     fn set_ole_object_icon(&self, document: &mut Document, owner: BodyObjectAddress, icon: bool) -> Result<(), DocumentError> {
         document.set_ole_object_icon(engine_body_object(owner), icon).map_err(edit_error)
+    }
+
+    fn set_ole_object_link(&self, document: &mut Document, owner: BodyObjectAddress, link: bool) -> Result<(), DocumentError> {
+        document.set_ole_object_link(engine_body_object(owner), link).map_err(edit_error)
     }
 
     fn insert_mail_merge_field(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<TextPosition, DocumentError> {

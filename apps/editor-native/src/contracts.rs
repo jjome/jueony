@@ -825,6 +825,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 메일 머지 필드 넣기 in a body table's cell; returns the caret after the field.
+    fn insert_mail_merge_field_in_cell(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _name: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 필드 입력: the field `spec` names at `at`; returns the caret after its text.
     fn insert_field_input(&self, _document: &mut Self::Document, _at: TextPosition, _spec: &crate::FieldInputSpec, _editable: bool) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

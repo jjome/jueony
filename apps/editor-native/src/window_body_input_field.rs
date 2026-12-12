@@ -1183,8 +1183,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
-            return self.set_notice(hwnd, "메일 머지 필드는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
+        if !self.preview.borrow().can_insert_mail_merge_field() {
+            return self.set_notice(hwnd, "메일 머지 필드는 본문이나 표 칸의 캐럿 자리에 넣습니다. 블록을 풀고 캐럿을 두세요.");
         }
         let existing = self.preview.borrow().mail_merge_fields();
         self.file_prompt.set(true);

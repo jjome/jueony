@@ -1073,6 +1073,13 @@ impl Host {
         self.editing.insert_mail_merge_field(document, version, at, name)
     }
 
+    pub(crate) fn insert_mail_merge_field_in_cell(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, name: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_mail_merge_field_in_cell(document, version, at, name)
+    }
+
     pub(crate) fn insert_field_input(
         &mut self, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,
     ) -> Result<EditReceipt, DocumentError> {

@@ -3993,6 +3993,11 @@ impl Document {
         self.inner.insert_mail_merge_field(at, name)
     }
 
+    /// 메일 머지 필드 넣기 in a cell of a body table: as [`Self::insert_mail_merge_field`].
+    pub fn insert_mail_merge_field_in_cell(&mut self, at: CellTextPosition, name: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.insert_mail_merge_field_in_cell(at, name)
+    }
+
     /// 필드 입력 (Ctrl+K,E): a 누름틀, 사용자 정보, 문서 요약, 작성한 날짜 or 파일 이름/경로 field at
     /// `at`, as Hangul 2024 writes it; `editable` is 양식 모드에서 편집 가능. Returns the caret after
     /// the field's text (a 누름틀 leaves it at `at`).

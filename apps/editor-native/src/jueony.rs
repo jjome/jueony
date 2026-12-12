@@ -1003,6 +1003,13 @@ impl Jueony {
         self.host.insert_mail_merge_field(version, at, name)
     }
 
+    /// 메일 머지 필드 넣기 in a body table's cell, as one edit; returns the caret after the field.
+    pub fn insert_mail_merge_field_in_cell(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, name: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.insert_mail_merge_field_in_cell(version, at, name)
+    }
+
     /// 필드 입력 (Ctrl+K,E): the field `spec` names, as one edit; `editable` is 양식 모드에서 편집 가능.
     pub fn insert_field_input(
         &mut self, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,

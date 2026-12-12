@@ -2,9 +2,66 @@
 //! 2024 writes a field made on its 필드 만들기 tab. The engine has no mail merge insertion, so an
 //! empty 누름틀 goes in first, takes the `{{이름}}` text, and then becomes the mail merge field.
 use ::rhwp::model::control::{Control, FieldType, Parameter, ParameterList};
+use ::rhwp::model::paragraph::Paragraph;
 
 use super::EngineDocument;
-use crate::{BodyParagraph, DocumentFormat, EditDocumentError, TextPosition};
+use crate::{BodyParagraph, CellTextPosition, DocumentFormat, EditDocumentError, TableAddress, TextPosition};
+
+/// Where a mail merge field sits: a body paragraph, or a paragraph of a cell of a table that a
+/// body paragraph holds (as Hangul's 필드 위치에 반영 fills them, in place).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldHome {
+    Body(BodyParagraph),
+    Cell { section: usize, parent: usize, control: usize, cell: usize, paragraph: usize },
+}
+
+impl FieldHome {
+    fn section(self) -> usize {
+        match self {
+            FieldHome::Body(at) => at.section,
+            FieldHome::Cell { section, .. } => section,
+        }
+    }
+
+    /// The body paragraph that holds the field, directly or through its table.
+    fn host(self) -> BodyParagraph {
+        match self {
+            FieldHome::Body(at) => at,
+            FieldHome::Cell { section, parent, .. } => BodyParagraph { section, paragraph: parent },
+        }
+    }
+}
+
+/// A mail merge field as found: its home, its control, its first character, name and text.
+struct FoundField {
+    home: FieldHome,
+    control: usize,
+    start: usize,
+    name: String,
+    shown: String,
+}
+
+fn fields_in(paragraph: &Paragraph, home: FieldHome, found: &mut Vec<FoundField>) {
+    for range in &paragraph.field_ranges {
+        let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { continue };
+        if field.field_type != FieldType::MailMerge {
+            continue;
+        }
+        let shown = paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect();
+        found.push(FoundField { home, control: range.control_idx, start: range.start_char_idx, name: field.command.clone(), shown });
+    }
+}
+
+fn home_paragraph(document: &mut ::rhwp::model::document::Document, home: FieldHome) -> Option<&mut Paragraph> {
+    match home {
+        FieldHome::Body(at) => document.sections.get_mut(at.section)?.paragraphs.get_mut(at.paragraph),
+        FieldHome::Cell { section, parent, control, cell, paragraph } => {
+            let host = document.sections.get_mut(section)?.paragraphs.get_mut(parent)?;
+            let Some(Control::Table(table)) = host.controls.get_mut(control) else { return None };
+            table.cells.get_mut(cell)?.paragraphs.get_mut(paragraph)
+        }
+    }
+}
 
 /// HWP's control id for a mail merge field ("%mmr").
 const MAIL_MERGE_CTRL_ID: u32 = 0x256d_6d67;
@@ -39,26 +96,93 @@ pub(super) fn hangul_parameters(name: &str) -> ParameterList {
 }
 
 impl EngineDocument {
-    /// Every mail merge field in the body, in order.
+    /// Every mail merge field in the body and in the cells of its tables, in order; a cell's
+    /// field reports the body paragraph holding its table.
     pub(crate) fn mail_merge_fields(&self) -> Vec<MailMergeField> {
+        self.found_mail_merge_fields().into_iter()
+            .map(|found| MailMergeField { paragraph: found.home.host(), name: found.name, shown: found.shown })
+            .collect()
+    }
+
+    fn found_mail_merge_fields(&self) -> Vec<FoundField> {
         let mut found = Vec::new();
         for (section_index, section) in self.core.document().sections.iter().enumerate() {
             for (paragraph_index, paragraph) in section.paragraphs.iter().enumerate() {
-                for range in &paragraph.field_ranges {
-                    let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { continue };
-                    if field.field_type != FieldType::MailMerge {
-                        continue;
+                fields_in(paragraph, FieldHome::Body(BodyParagraph { section: section_index, paragraph: paragraph_index }), &mut found);
+                for (control, item) in paragraph.controls.iter().enumerate() {
+                    let Control::Table(table) = item else { continue };
+                    for (cell, cell_item) in table.cells.iter().enumerate() {
+                        for (cell_paragraph, inner) in cell_item.paragraphs.iter().enumerate() {
+                            let home = FieldHome::Cell { section: section_index, parent: paragraph_index, control, cell, paragraph: cell_paragraph };
+                            fields_in(inner, home, &mut found);
+                        }
                     }
-                    let shown: String = paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect();
-                    found.push(MailMergeField {
-                        paragraph: BodyParagraph { section: section_index, paragraph: paragraph_index },
-                        name: field.command.clone(),
-                        shown,
-                    });
                 }
             }
         }
         found
+    }
+
+    /// Puts a mail merge field named `name` at `at` in a body table's cell, as
+    /// [`Self::insert_mail_merge_field`] does in the body; returns the caret after it.
+    pub(crate) fn insert_mail_merge_field_in_cell(&mut self, at: CellTextPosition, name: &str) -> Result<CellTextPosition, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
+        if !valid_field_name(name) {
+            return Err(InvalidRange);
+        }
+        let name = name.trim();
+        let shown = format!("{{{{{name}}}}}");
+        let TableAddress { anchor, control } = at.paragraph.table;
+        let (cell, char_offset) = {
+            let table = super::body_table(&self.core, at.paragraph.table).ok_or(ParagraphNotFound)?;
+            let (index, cell) = super::unmerged_cell(table, at.paragraph.row, at.paragraph.column)?;
+            let text = &cell.paragraphs.get(at.paragraph.paragraph).ok_or(ParagraphNotFound)?.text;
+            (index, text.get(..at.byte).ok_or(InvalidRange)?.chars().count())
+        };
+        let home = FieldHome::Cell { section: anchor.section, parent: anchor.paragraph, control, cell, paragraph: at.paragraph.paragraph };
+        let before = self.found_mail_merge_fields().len();
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| -> Result<CellTextPosition, EditDocumentError> {
+            let reply = self.atomic_edit(|core| {
+                core.insert_click_here_field_at_in_cell(anchor.section, anchor.paragraph, control, cell, at.paragraph.paragraph, char_offset, false, "", "", "", true)
+                    .map_err(|_| UnsupportedContent)
+            })?;
+            let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
+            let field_id = reply["fieldId"].as_u64().and_then(|id| u32::try_from(id).ok()).ok_or(EditFailed)?;
+            self.atomic_edit(|core| core.set_field_value_by_id(field_id, &shown).map(|_| ()).map_err(|_| UnsupportedContent))?;
+            let mut staged = self.core.document().clone();
+            let paragraph = home_paragraph(&mut staged, home).ok_or(EditFailed)?;
+            let field = paragraph.controls.iter_mut().find_map(|item| match item {
+                Control::Field(field) if field.field_id == field_id => Some(field),
+                _ => None,
+            }).ok_or(EditFailed)?;
+            // As Hangul writes a field from 필드 만들기.
+            field.field_type = FieldType::MailMerge;
+            field.ctrl_id = MAIL_MERGE_CTRL_ID;
+            field.command = name.to_owned();
+            field.properties = 0x2;
+            field.extra_properties = 0x8;
+            field.ctrl_data_name = None;
+            field.parameters = hangul_parameters(name);
+            field.raw_parameters_xml = None;
+            staged.sections[anchor.section].raw_stream = None;
+            self.core.set_document(staged);
+            let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+                let fields = candidate.found_mail_merge_fields();
+                (fields.len() == before + 1 && fields.iter().any(|field| field.name == name && field.shown == shown && field.home == home))
+                    .then_some(()).ok_or(EditFailed)
+            };
+            check(self)?;
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(CellTextPosition { paragraph: at.paragraph, byte: at.byte + shown.len() })
+        })();
+        if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        result
     }
 
     /// Puts a mail merge field named `name` at `at`, showing `{{name}}`; returns the caret after
@@ -122,42 +246,41 @@ impl EngineDocument {
 }
 
 impl EngineDocument {
-    /// The last mail merge field in the body: (paragraph, its control, its first character, name).
-    fn last_mail_merge_field(&self) -> Option<(BodyParagraph, usize, usize, String)> {
-        let mut last = None;
-        for (section_index, section) in self.core.document().sections.iter().enumerate() {
-            for (paragraph_index, paragraph) in section.paragraphs.iter().enumerate() {
-                for range in &paragraph.field_ranges {
-                    if let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) {
-                        if field.field_type == FieldType::MailMerge {
-                            last = Some((BodyParagraph { section: section_index, paragraph: paragraph_index }, range.control_idx, range.start_char_idx, field.command.clone()));
-                        }
-                    }
-                }
-            }
-        }
-        last
-    }
-
-    /// Puts each mail merge field's value in its place as plain text, last field first.
+    /// Puts each mail merge field's value in its place as plain text, last field first; fields in
+    /// the cells of body tables are filled in their cells.
     fn fill_mail_merge(&mut self, value: &dyn Fn(&str) -> String) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, UnsupportedContent};
-        while let Some((at, control, start, name)) = self.last_mail_merge_field() {
+        while let Some(found) = self.found_mail_merge_fields().pop() {
             // The engine removes only 누름틀 fields, so the field becomes one first.
             let mut staged = self.core.document().clone();
-            let body = &mut staged.sections[at.section];
-            let Some(Control::Field(field)) = body.paragraphs[at.paragraph].controls.get_mut(control) else { return Err(EditFailed) };
+            let paragraph = home_paragraph(&mut staged, found.home).ok_or(EditFailed)?;
+            let Some(Control::Field(field)) = paragraph.controls.get_mut(found.control) else { return Err(EditFailed) };
             field.field_type = FieldType::ClickHere;
             field.ctrl_id = CLICK_HERE_CTRL_ID;
             field.extra_properties = 0x09;
-            body.raw_stream = None;
+            staged.sections[found.home.section()].raw_stream = None;
             self.core.set_document(staged);
-            self.atomic_edit(|core| core.remove_field_at(at.section, at.paragraph, start).map(|_| ()).map_err(|_| UnsupportedContent))?;
-            let text = &self.core.document().sections[at.section].paragraphs[at.paragraph].text;
-            let byte = text.char_indices().nth(start).map_or(text.len(), |(index, _)| index);
-            let filled: String = value(&name).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
-            if !filled.is_empty() {
-                self.apply(crate::DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: at, bytes: byte..byte }, replacement: &filled })?;
+            let start = found.start;
+            let filled: String = value(&found.name).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
+            match found.home {
+                FieldHome::Body(at) => {
+                    self.atomic_edit(|core| core.remove_field_at(at.section, at.paragraph, start).map(|_| ()).map_err(|_| UnsupportedContent))?;
+                    let text = &self.core.document().sections[at.section].paragraphs[at.paragraph].text;
+                    let byte = text.char_indices().nth(start).map_or(text.len(), |(index, _)| index);
+                    if !filled.is_empty() {
+                        self.apply(crate::DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: at, bytes: byte..byte }, replacement: &filled })?;
+                    }
+                }
+                FieldHome::Cell { section, parent, control, cell, paragraph } => {
+                    self.atomic_edit(|core| {
+                        core.remove_field_at_in_cell(section, parent, control, cell, paragraph, start, false).map(|_| ()).map_err(|_| UnsupportedContent)
+                    })?;
+                    if !filled.is_empty() {
+                        self.atomic_edit(|core| {
+                            core.insert_text_in_cell_native(section, parent, control, cell, paragraph, start, &filled).map(|_| ()).map_err(|_| UnsupportedContent)
+                        })?;
+                    }
+                }
             }
         }
         Ok(())
@@ -299,6 +422,81 @@ mod merge_tests {
             for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 assert!(open_document(&merged.encode(saved).unwrap()).is_ok(), "{format:?} saved as {saved:?}");
             }
+        }
+    }
+
+    /// The text of every cell paragraph of the first section's body tables, in order.
+    fn cell_texts(document: &crate::Document) -> Vec<String> {
+        let mut texts = Vec::new();
+        for paragraph in &document.inner.core.document().sections[0].paragraphs {
+            for item in &paragraph.controls {
+                if let ::rhwp::model::control::Control::Table(table) = item {
+                    texts.extend(table.cells.iter().flat_map(|cell| cell.paragraphs.iter().map(|inner| inner.text.clone())));
+                }
+            }
+        }
+        texts
+    }
+
+    /// Writes an HWP with field 1 in the body and field 2 in a table cell, for merging in Hangul
+    /// with a data file in its numbered layout. Runs only when JUEONY_MERGE_CELL_SAMPLE names the
+    /// output file.
+    #[test]
+    fn write_a_cell_field_sample_for_hangul() {
+        use crate::{CellParagraph, CellTextPosition, CellTextRange};
+        let Some(out) = std::env::var_os("JUEONY_MERGE_CELL_SAMPLE") else { return };
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "님께" }).unwrap();
+        let end = doc.paragraph_text(first).unwrap().len();
+        doc.apply(DocumentEdit::InsertTable { at: TextPosition { paragraph: first, byte: end }, rows: 1, columns: 2 }).unwrap();
+        let table = [first, BodyParagraph { section: 0, paragraph: 1 }].into_iter()
+            .find_map(|paragraph| doc.tables_in_paragraph(paragraph).ok().and_then(|tables| tables.first().copied()))
+            .expect("the table");
+        let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0), bytes: 0..0 }, "주소").unwrap();
+        doc.insert_mail_merge_field(TextPosition { paragraph: first, byte: 0 }, "1").unwrap();
+        doc.insert_mail_merge_field_in_cell(CellTextPosition { paragraph: cell(1), byte: 0 }, "2").unwrap();
+        std::fs::write(out, doc.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+    }
+
+    /// Hangul fills a field in a table cell in its cell (도움말: 필드 위치에 반영).
+    #[test]
+    fn a_field_in_a_table_cell_is_filled_in_its_cell() {
+        use crate::{CellParagraph, CellTextPosition, CellTextRange};
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "님께" }).unwrap();
+        let end = doc.paragraph_text(first).unwrap().len();
+        doc.apply(DocumentEdit::InsertTable { at: TextPosition { paragraph: first, byte: end }, rows: 1, columns: 2 }).unwrap();
+        let table = [first, BodyParagraph { section: 0, paragraph: 1 }].into_iter()
+            .find_map(|paragraph| doc.tables_in_paragraph(paragraph).ok().and_then(|tables| tables.first().copied()))
+            .expect("the table");
+        let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0), bytes: 0..0 }, "주소").unwrap();
+        doc.insert_mail_merge_field(TextPosition { paragraph: first, byte: 0 }, "이름").unwrap();
+        assert_eq!(doc.insert_mail_merge_field_in_cell(CellTextPosition { paragraph: cell(1), byte: 0 }, "a}"), Err(EditDocumentError::InvalidRange));
+        let after = doc.insert_mail_merge_field_in_cell(CellTextPosition { paragraph: cell(1), byte: 0 }, "주소").unwrap();
+        assert_eq!(after.byte, "{{주소}}".len());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let names: Vec<String> = reopened.mail_merge_fields().into_iter().map(|field| field.name).collect();
+            assert_eq!(names, vec!["이름".to_owned(), "주소".to_owned()], "{format:?}");
+            assert_eq!(cell_texts(&reopened), vec!["주소".to_owned(), "{{주소}}".to_owned()], "{format:?}");
+        }
+        let records = vec![
+            vec![("이름".to_owned(), "김철수".to_owned()), ("주소".to_owned(), "서울".to_owned())],
+            vec![("이름".to_owned(), "이영희".to_owned()), ("주소".to_owned(), "부산".to_owned())],
+        ];
+        let merged = doc.mail_merge(&records).unwrap();
+        assert!(merged.mail_merge_fields().is_empty(), "every field is filled");
+        let cells = cell_texts;
+        let expected: Vec<String> = ["주소", "서울", "주소", "부산"].iter().map(|text| (*text).to_owned()).collect();
+        assert_eq!(cells(&merged), expected);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&merged.encode(format).unwrap()).unwrap();
+            assert_eq!(cells(&reopened), expected, "{format:?}");
+            assert!(reopened.mail_merge_fields().is_empty(), "{format:?}");
         }
     }
 

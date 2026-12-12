@@ -1019,6 +1019,15 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_mail_merge_field_in_cell(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, name: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_mail_merge_field_in_cell(document, at, name))
+    }
+
     pub(crate) fn insert_field_input(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,
     ) -> Result<EditReceipt, DocumentError> {

@@ -2976,6 +2976,15 @@ impl DocumentEngine for RhwpWrap {
         document.insert_mail_merge_field(engine_position(at), name).map(app_position).map_err(edit_error)
     }
 
+    fn insert_mail_merge_field_in_cell(
+        &self, document: &mut Document, at: crate::CellTextPosition, name: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.insert_mail_merge_field_in_cell(engine_at, name)
+            .map(|after| crate::CellTextPosition { paragraph: at.paragraph, byte: after.byte })
+            .map_err(edit_error)
+    }
+
     fn insert_field_input(&self, document: &mut Document, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool) -> Result<TextPosition, DocumentError> {
         use crate::FieldInputSpec as S;
         use rhwp_wrap::FieldInput as F;

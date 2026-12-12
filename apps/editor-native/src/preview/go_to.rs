@@ -473,7 +473,27 @@ impl Preview {
 
     /// 메일 머지 필드 넣기: a field named `name` showing `{{name}}` at the caret, which then
     /// follows it.
+    /// Where 메일 머지 필드 넣기 can go: a plain body caret, or a table cell's caret with no block.
+    pub(crate) fn can_insert_mail_merge_field(&self) -> bool {
+        if self.cell_focus.is_some() {
+            self.active_selection().is_ok_and(|range| range.is_none())
+        } else {
+            self.can_insert_document()
+        }
+    }
+
     pub(crate) fn insert_mail_merge_field(&mut self, name: &str) -> Result<(), DocumentError> {
+        // In a table cell the field goes in at the cell's caret, as Hangul allows.
+        if let Some(cell) = self.cell_focus {
+            if !self.active_selection().is_ok_and(|range| range.is_none()) {
+                return Err(DocumentError::Unsupported);
+            }
+            let at = CellTextPosition { byte: self.active_byte(), ..cell.caret };
+            let (version, after) = self.editor.insert_mail_merge_field_in_cell(self.version, at, name)?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, after);
+            return Ok(());
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }
@@ -612,6 +632,22 @@ mod mail_merge_tests {
         let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
         let lines: Vec<String> = (0..8).filter_map(|index| shown.editor.paragraph(shown.version, Paragraph { section: 0, index }).ok().map(str::to_owned)).collect();
         assert!(lines.contains(&"김철수님께".to_owned()) && lines.contains(&"이영희님께".to_owned()), "{lines:?}");
+    }
+
+    #[test]
+    fn a_field_goes_into_a_table_cell_and_is_filled_there() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+        preview.move_table_cell(false);
+        assert!(preview.can_insert_mail_merge_field(), "a cell caret takes a field, as in Hangul");
+        assert_eq!(preview.insert_mail_merge_field("주소"), Ok(()));
+        assert_eq!(preview.mail_merge_fields(), vec!["주소".to_owned()]);
+        assert_eq!(preview.cell_focus.unwrap().caret.byte, "{{주소}}".len(), "the caret follows the field");
+        let records = vec![vec![("주소".to_owned(), "서울".to_owned())], vec![("주소".to_owned(), "부산".to_owned())]];
+        let merged = preview.mail_merge(&records, true).unwrap();
+        let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        assert!(shown.mail_merge_fields().is_empty(), "the cell's field is filled");
     }
 }
 

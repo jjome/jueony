@@ -2,8 +2,8 @@
 //! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from the
 //! Windows address book, a Hangul data file, a CSV file or a DBF table onto the printer, the
 //! screen, a file or mail. 인쇄 설정 opens Jueony's 인쇄 dialog and keeps its choice for 프린터.
-//! Outlook 주소록 reads classic Outlook's 연락처 where it is installed; 필드 위치에 반영 stays
-//! greyed (see `MAKE_CONTROLS`).
+//! Outlook 주소록 reads classic Outlook's 연락처 where it is installed; 필드 위치에 반영 shows
+//! checked and greyed, as fields are always filled in place (see `MAKE_CONTROLS`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -230,10 +230,11 @@ static MAKE_CONTROLS: [Control; 32] = [
     field(ADDRESS_FIELD, [99, 392, 266, 18], ""),
     c(CONTINUE, Kind::Check, [41, 365, 90, 18], "쪽 번호 잇기"),
     // Hangul's help says only that, with this on, fields in a table are filled where they stand.
-    // Jueony always fills every field in place, one copy of the document per record, so it acts
-    // as if this were on. What Hangul does with it off (likely the 라벨 문서 flow, records running
-    // on from label to label) could not be checked: the merge never ran in the shared automation
-    // Hangul, so the check stays greyed rather than guess.
+    // Jueony always fills every field in place, those in body tables' cells included, one copy of
+    // the document per record, so it acts as if this were on and shows it checked. What Hangul
+    // does with it off (likely the 라벨 문서 flow, records running on from label to label) could not
+    // be checked: Hangul's automation never ran the merge, and its dialog takes no input while the
+    // screen is locked, so the check stays greyed rather than guess.
     off(FIELD_PLACE, Kind::Check, [135, 365, 115, 18], "필드 위치에 반영"),
 ];
 
@@ -440,6 +441,8 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
         let _ = unsafe { CheckRadioButton(window, i32::from(ADDRESS_BOOK), i32::from(DBF_FILE), i32::from(HANGUL_FILE)) };
         let _ = unsafe { CheckRadioButton(window, i32::from(PRINTER), i32::from(MAIL), i32::from(SCREEN)) };
         let _ = unsafe { CheckRadioButton(window, i32::from(AS_BODY), i32::from(AS_ATTACHMENT), i32::from(AS_BODY)) };
+        // Fields are always filled in place (see FIELD_PLACE in `MAKE_CONTROLS`).
+        let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(FIELD_PLACE), windows::Win32::UI::Controls::BST_CHECKED) };
         refresh_make(window);
         return 0;
     }

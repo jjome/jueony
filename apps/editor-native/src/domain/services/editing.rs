@@ -910,8 +910,8 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.mail_merge_fields(&document.document)
     }
 
-    pub(crate) fn mail_merge(&self, document: &EngineDocument<E>, records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
-        self.engine.mail_merge(&document.document, records)
+    pub(crate) fn mail_merge(&self, document: &EngineDocument<E>, records: &[Vec<(String, String)>], continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
+        self.engine.mail_merge(&document.document, records, continue_pages)
     }
 
     pub(crate) fn insert_column_break(

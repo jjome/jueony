@@ -164,19 +164,58 @@ impl EngineDocument {
     }
 }
 
+impl EngineDocument {
+    /// A page 새 번호 starting at `start` at the very beginning of `target`. A merged record's
+    /// first paragraph keeps marks from the field it filled, which the caret-level 새 번호로 시작
+    /// refuses; at the paragraph's first character no field text can be split.
+    fn restart_page_numbers(&mut self, target: BodyParagraph, start: u16) -> Result<(), EditDocumentError> {
+        use ::rhwp::model::control::AutoNumberType;
+        use EditDocumentError::EditFailed;
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            let response = core.insert_new_number_native(target.section, target.paragraph, 0, start).map_err(|_| EditFailed)?;
+            let index: usize = response.split("\"controlIdx\":").nth(1)
+                .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse().ok())
+                .ok_or(EditFailed)?;
+            let paragraph = core.document_mut().sections.get_mut(target.section)
+                .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                .ok_or(EditFailed)?;
+            match paragraph.controls.get_mut(index) {
+                Some(Control::NewNumber(number)) if number.number == start => number.number_type = AutoNumberType::Page,
+                _ => return Err(EditFailed),
+            }
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// HWP's control id for a 누름틀 ("%clk").
 const CLICK_HERE_CTRL_ID: u32 = 0x2563_6c6b;
 
 impl crate::Document {
     /// 메일 머지 만들기: one copy of the document per record, each field replaced by the record's
-    /// value for its name (empty when the record has none), joined with page breaks.
+    /// value for its name (empty when the record has none), joined with page breaks. Page
+    /// numbers run on across the records, as with Hangul's 쪽 번호 잇기.
     pub fn mail_merge(&self, records: &[Vec<(String, String)>]) -> Result<crate::Document, EditDocumentError> {
+        self.mail_merge_with(records, true)
+    }
+
+    /// As [`Self::mail_merge`]. Without `continue_pages` (Hangul's 쪽 번호 잇기 off) each record
+    /// after the first starts with a 새 번호 for pages, so every record's pages are numbered from
+    /// the number the document's own first page shows.
+    pub fn mail_merge_with(&self, records: &[Vec<(String, String)>], continue_pages: bool) -> Result<crate::Document, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange};
         if records.is_empty() || self.inner.mail_merge_fields().is_empty() {
             return Err(InvalidRange);
         }
+        let first_number = self.printed_page_numbers().and_then(|numbers| numbers.first().copied()).unwrap_or(1);
+        let first_number = u16::try_from(first_number).unwrap_or(1).max(1);
         let source = self.encode(DocumentFormat::Hwpx).map_err(|_| EditFailed)?;
         let mut merged: Option<crate::Document> = None;
+        let mut record_starts = Vec::new();
         for record in records {
             let mut copy = crate::open_document(&source).map_err(|_| EditFailed)?;
             copy.inner.fill_mail_merge(&|name| {
@@ -193,10 +232,20 @@ impl crate::Document {
                     let broken = document.insert_page_break(at)?;
                     let caret = broken.insertion_end.ok_or(EditFailed)?;
                     document.insert_document(caret, &copy.encode(DocumentFormat::Hwpx).map_err(|_| EditFailed)?)?;
+                    record_starts.push(caret.paragraph);
                 }
             }
         }
-        merged.ok_or(EditFailed)
+        let mut merged = merged.ok_or(EditFailed)?;
+        if !continue_pages {
+            // Hangul puts a [새 번호] on each record's first page. They go in last: a page break
+            // refuses a paragraph that holds one, and a one-paragraph record's paragraph is
+            // where the next record's page break goes.
+            for start in record_starts {
+                merged.inner.restart_page_numbers(start, first_number)?;
+            }
+        }
+        Ok(merged)
     }
 }
 
@@ -250,6 +299,23 @@ mod merge_tests {
             for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 assert!(open_document(&merged.encode(saved).unwrap()).is_ok(), "{format:?} saved as {saved:?}");
             }
+        }
+    }
+
+    #[test]
+    fn page_numbers_run_on_or_restart_per_record() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let start = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 };
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: start.paragraph, bytes: 0..0 }, replacement: "님께" }).unwrap();
+        doc.insert_mail_merge_field(start, "이름").unwrap();
+        let records: Vec<Vec<(String, String)>> = ["가", "나", "다"].iter().map(|name| vec![("이름".to_owned(), (*name).to_owned())]).collect();
+        let running = doc.mail_merge_with(&records, true).unwrap();
+        assert_eq!(running.printed_page_numbers(), Some(vec![1, 2, 3]), "쪽 번호 잇기");
+        let restarted = doc.mail_merge_with(&records, false).unwrap();
+        assert_eq!(restarted.printed_page_numbers(), Some(vec![1, 1, 1]), "a 새 번호 on each record");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&restarted.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.printed_page_numbers(), Some(vec![1, 1, 1]), "{format:?}");
         }
     }
 }

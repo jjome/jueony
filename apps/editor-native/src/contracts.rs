@@ -792,8 +792,9 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
-    /// 메일 머지 만들기: one copy per record with each field filled, joined by page breaks, as HWPX.
-    fn mail_merge(&self, _document: &Self::Document, _records: &[Vec<(String, String)>]) -> Result<Vec<u8>, DocumentError> {
+    /// 메일 머지 만들기: one copy per record with each field filled, joined by page breaks, as HWPX;
+    /// without `continue_pages` (쪽 번호 잇기) each record restarts the page numbers.
+    fn mail_merge(&self, _document: &Self::Document, _records: &[Vec<(String, String)>], _continue_pages: bool) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

@@ -475,6 +475,52 @@ mod shape_tests {
         }
     }
 
+    /// The paragraphs after a 문단 띠 are drawn where Hangul 2024 stores them. Hangul saved
+    /// "가나다 / 라마바 / 사아자" with a band on the first paragraph (12-13, private tab): its
+    /// lines at 300, 1900 and 3500, the band 300 tall on the first paragraph's top. The band
+    /// takes its room through the stored line positions, so the next paragraph is not pushed
+    /// down by the band's height a second time, for Hangul's file and for a band Jueony made.
+    #[test]
+    fn paragraphs_after_a_band_are_drawn_where_hangul_stores_them() {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        let hwp = open_document(include_bytes!("../../tests/fixtures/hangul-paragraph-band.hwp")).unwrap();
+        let hwpx = open_document(include_bytes!("../../tests/fixtures/hangul-paragraph-band.hwpx")).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let mut made = new_document(NewDocument::default()).unwrap();
+        made.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        made.inner.core.split_paragraph_native(0, 0, 3, None).unwrap();
+        made.inner.core.insert_text_native(0, 1, 0, "라마바").unwrap();
+        made.inner.core.split_paragraph_native(0, 1, 3, None).unwrap();
+        made.inner.core.insert_text_native(0, 2, 0, "사아자").unwrap();
+        made.apply(DocumentEdit::InsertShape {
+            at: TextPosition { paragraph: body, byte: 0 }, kind: 8,
+            size: (PageLength(42520), PageLength(300)), offset: (PageLength(0), PageLength(0)), text: "",
+        }).unwrap();
+        let reopened = [DocumentFormat::Hwp, DocumentFormat::Hwpx].map(|format| open_document(&made.encode(format).unwrap()).unwrap());
+        let dip = |units: f64| units * 96.0 / 7200.0;
+        let mut wrong = Vec::new();
+        for (label, document) in [("hangul hwp", &hwp), ("hangul hwpx", &hwpx), ("jueony", &made), ("jueony hwp", &reopened[0]), ("jueony hwpx", &reopened[1])] {
+            let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+            let stored: Vec<i32> = paragraphs.iter().map(|paragraph| paragraph.line_segs.first().map_or(-1, |line| line.vertical_pos)).collect();
+            if stored != [300, 1900, 3500] { wrong.push(format!("{label}: stored {stored:?}")); continue; }
+            fn walk(node: &RenderNode, lines: &mut Vec<f64>) {
+                if let RenderNodeType::TextLine(_) = &node.node_type {
+                    lines.push(node.bbox.y);
+                }
+                node.children.iter().for_each(|child| walk(child, lines));
+            }
+            let mut lines = Vec::new();
+            walk(&document.inner.core.build_page_render_tree(0).unwrap().root, &mut lines);
+            lines.sort_by(f64::total_cmp);
+            // A4 with Hangul's default margins: the body starts 20 mm + 15 mm from the top.
+            let expected: Vec<f64> = stored.iter().map(|&vpos| dip(5668.0 + 4252.0 + f64::from(vpos))).collect();
+            if lines.len() != 3 || lines.iter().zip(&expected).any(|(drawn, expected)| (drawn - expected).abs() >= 0.5) {
+                wrong.push(format!("{label}: lines drawn at {lines:?}, Hangul's positions {expected:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {
         for (kind, expected) in [(0, BodyObjectKind::TextBox), (1, BodyObjectKind::Shape), (2, BodyObjectKind::Shape), (3, BodyObjectKind::Shape), (4, BodyObjectKind::Shape), (5, BodyObjectKind::Shape), (6, BodyObjectKind::Shape), (7, BodyObjectKind::TextBox)] {

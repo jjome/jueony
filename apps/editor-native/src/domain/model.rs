@@ -1143,6 +1143,26 @@ pub struct DocumentPage {
     /// 문단 무늬: the box, the pattern (1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and
     /// its colour, drawn over the box's background.
     pub paragraph_patterns: Vec<(PageRect, u8, [u8; 3])>,
+    /// Direct body OLE objects drawn on the page, for choosing one with the pointer.
+    pub ole_objects: Vec<PageOleObject>,
+}
+
+/// An OLE object's place on a page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageOleObject {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+}
+
+/// An OLE object in the body with what it keeps: its compound-file storage, its size in HWP
+/// units and whether it is drawn as its program's icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BodyOleObject {
+    pub owner: BodyObjectAddress,
+    pub storage: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub icon: bool,
 }
 
 /// A paragraph's 테두리/배경, as 문단 모양 shows it.
@@ -1306,6 +1326,14 @@ pub struct PagePicture {
 }
 
 impl DocumentPage {
+    /// Find a direct body OLE object at a page-local DIP point, the topmost first.
+    pub fn ole_object_at(&self, x: f64, y: f64) -> Option<&PageOleObject> {
+        self.ole_objects.iter().rev().find(|ole| {
+            let bounds = ole.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+        })
+    }
+
     /// Find a direct body equation at a page-local DIP point.
     pub fn equation_at(&self, x: f64, y: f64) -> Option<&PageEquation> {
         self.equations.iter().rev().find(|equation| {

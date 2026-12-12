@@ -1024,9 +1024,25 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
-    pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<EditReceipt, DocumentError> {
+    pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_ole_object(document, version, at, storage, width, height)
+        self.editing.insert_ole_object(document, version, at, storage, width, height, icon)
+    }
+
+    pub(crate) fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::model::BodyOleObject>, DocumentError> {
+        Ok(self.editing.body_ole_objects(self.current_document(version)?))
+    }
+
+    pub(crate) fn replace_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_ole_object(document, version, owner, storage, width, height)
+    }
+
+    pub(crate) fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_ole_object(document, version, owner, width, height)
     }
 
     pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {

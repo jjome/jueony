@@ -2900,6 +2900,29 @@ impl DocumentEngine for RhwpWrap {
             .map(app_position).map_err(edit_error)
     }
 
+    fn body_ole_objects(&self, document: &Document) -> Vec<crate::model::BodyOleObject> {
+        document.body_ole_objects().into_iter().map(|object| crate::model::BodyOleObject {
+            owner: BodyObjectAddress { anchor: app_paragraph(object.paragraph), control: object.control },
+            storage: object.storage,
+            width: object.width.0,
+            height: object.height.0,
+            icon: object.icon,
+        }).collect()
+    }
+
+    fn replace_ole_object(&self, document: &mut Document, owner: BodyObjectAddress, storage: &[u8], width: u32, height: u32) -> Result<(), DocumentError> {
+        document.replace_ole_object(engine_body_object(owner), storage, rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height))
+            .map_err(edit_error)
+    }
+
+    fn resize_ole_object(&self, document: &mut Document, owner: BodyObjectAddress, width: u32, height: u32) -> Result<(), DocumentError> {
+        document.resize_ole_object(engine_body_object(owner), rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height)).map_err(edit_error)
+    }
+
+    fn set_ole_object_icon(&self, document: &mut Document, owner: BodyObjectAddress, icon: bool) -> Result<(), DocumentError> {
+        document.set_ole_object_icon(engine_body_object(owner), icon).map_err(edit_error)
+    }
+
     fn insert_mail_merge_field(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<TextPosition, DocumentError> {
         document.insert_mail_merge_field(engine_position(at), name).map(app_position).map_err(edit_error)
     }
@@ -4215,6 +4238,10 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 bounds: page_rect(equation.bounds),
                 script: equation.script,
                 svg_content: equation.svg_content,
+            }).collect(),
+            ole_objects: page.ole_previews.iter().map(|ole| crate::model::PageOleObject {
+                owner: BodyObjectAddress { anchor: app_paragraph(ole.owner.anchor), control: ole.owner.control },
+                bounds: page_rect(ole.bounds),
             }).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
                 inline: picture.inline,

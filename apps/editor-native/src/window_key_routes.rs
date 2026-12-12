@@ -41,6 +41,9 @@ impl WindowState {
             if preview.has_body_span() {
                 return None;
             }
+            if preview.selected_ole_object().is_some() {
+                return Some(FileCommand::OleObjectProperties);
+            }
             match (
                 preview.picture_selection_bounds().is_some(),
                 preview.selected_equation().is_some(),

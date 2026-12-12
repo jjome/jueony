@@ -89,6 +89,7 @@ mod table_picture_fill;
 mod mail_merge;
 mod table_formula_at;
 mod ole_object;
+mod ole_edit;
 pub use ole_object::BodyOleObject;
 mod document_summary;
 pub use document_summary::DocumentSummary;
@@ -169,11 +170,12 @@ impl EngineDocument {
             FileFormat::DrmProtected => return Err(OpenDocumentError::ProtectedDocument),
             _ => return Err(OpenDocumentError::UnsupportedFormat),
         };
-        let core = DocumentCore::from_bytes(bytes).map_err(|_| classify_open_failure(bytes))?;
+        let mut core = DocumentCore::from_bytes(bytes).map_err(|_| classify_open_failure(bytes))?;
         let header = &core.document().header;
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
+        ole_edit::normalize_ole_aspects(&mut core);
         Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
     }
 

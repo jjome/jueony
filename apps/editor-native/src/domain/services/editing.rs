@@ -911,13 +911,50 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn insert_ole_object(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, caret) = self.record_change(document, |engine, document| engine.insert_ole_object(document, at, storage, width, height))?;
+        let (version, caret) = self.record_change(document, |engine, document| {
+            let before = engine.body_ole_objects(document);
+            let caret = engine.insert_ole_object(document, at, storage, width, height)?;
+            if icon {
+                // 아이콘으로 표시: the object's picture already is its icon; the document records
+                // the display too. Without that mark it still shows the icon it stores.
+                let inserted = engine.body_ole_objects(document).into_iter()
+                    .find(|object| object.owner.anchor == at.paragraph && object.storage == storage && !before.contains(object));
+                if let Some(object) = inserted {
+                    let _ = engine.set_ole_object_icon(document, object.owner, true);
+                }
+            }
+            Ok(caret)
+        })?;
         Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn body_ole_objects(&self, document: &EngineDocument<E>) -> Vec<crate::model::BodyOleObject> {
+        self.engine.body_ole_objects(&document.document)
+    }
+
+    pub(crate) fn replace_ole_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.replace_ole_object(document, owner, storage, width, height))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn resize_ole_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.resize_ole_object(document, owner, width, height))
+            .map(|(version, ())| version)
     }
 
     pub(crate) fn insert_mail_merge_field(

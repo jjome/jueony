@@ -1025,7 +1025,7 @@ impl WindowState {
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
             }
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
-            LIST_OLE => self.set_notice(owner, "이 문서에는 OLE 개체가 없습니다."),
+            LIST_OLE => self.set_notice(owner, "이 문서에는 연결된 OLE 개체가 없습니다."),
             LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
             LIST_HANJA_DICTIONARY | LIST_THESAURUS => {
                 // Jueony ships no dictionary data of its own for these; the word dictionary answers.
@@ -1064,7 +1064,7 @@ impl WindowState {
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition]),
             Sub("글자 바꾸기(&N)", &[M::Replace, M::MacroReplace]), List("정렬(&B)...", LIST_SORT), Separator,
-            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), List("OLE 개체 속성(&E)...", LIST_OLE), Separator,
+            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
@@ -1081,7 +1081,7 @@ impl WindowState {
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
             Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
-            Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject]),
+            Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),

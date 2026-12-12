@@ -951,8 +951,26 @@ impl Jueony {
 
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP
     /// units at `at`, as one edit.
-    pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<EditReceipt, DocumentError> {
-        self.host.insert_ole_object(version, at, storage, width, height)
+    pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_ole_object(version, at, storage, width, height, icon)
+    }
+
+    /// Every OLE object directly in the body, with its storage, size and display.
+    pub fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::BodyOleObject>, DocumentError> {
+        self.host.body_ole_objects(version)
+    }
+
+    /// OLE 개체 고치기: the object at `owner` keeps the storage its program saved (with a fresh
+    /// picture) at `width`×`height` HWP units, as one edit.
+    pub fn replace_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_ole_object(version, owner, storage, width, height)
+    }
+
+    /// 개체 속성: the OLE object at `owner` takes `width`×`height` HWP units, as one edit.
+    pub fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_ole_object(version, owner, width, height)
     }
 
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.

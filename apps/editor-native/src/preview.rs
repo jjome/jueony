@@ -13,6 +13,8 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/go_to.rs"]
 mod go_to;
+#[path = "preview/ole_objects.rs"]
+mod ole_objects;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
@@ -296,6 +298,8 @@ pub struct Preview {
     pending_direct_object_triple: std::cell::RefCell<Option<picture_pair_view::PendingDirectObjectTriple>>,
     pending_mixed_object_restore: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    /// The OLE object chosen with the pointer, and the caret that choice placed.
+    ole_focus: Option<(DocumentVersion, u32, BodyObjectAddress, TextPosition)>,
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
@@ -568,6 +572,7 @@ impl Preview {
             pending_direct_object_triple: std::cell::RefCell::new(None),
             pending_mixed_object_restore: std::cell::Cell::new(None),
             equation_focus: None,
+            ole_focus: None,
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
@@ -4120,6 +4125,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.block_selection = None;
         self.text_box_focus = None;
         self.equation_focus = None;
+        self.ole_focus = None;
         self.picture_focus = None;
         self.clear_picture_pair_focus();
     }
@@ -4147,6 +4153,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.picture_focus = Some((version, page, owner));
             self.show_notice("그림을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| page.ole_object_at(x, y).map(|ole| (page.index, ole.owner))) {
+            // An OLE object is chosen as Hangul does: 두 번 누르면 its program opens it.
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.ole_focus = Some((version, page, owner, self.caret));
+            self.show_notice("OLE 개체를 선택했습니다. 두 번 누르면 개체를 편집합니다.");
             PointerPosition::Picture
         } else if let Some((page, owner)) = self.page().and_then(|page| {
             page.equation_at(x, y).map(|equation| (page.index, equation.owner))

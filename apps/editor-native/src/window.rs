@@ -384,6 +384,8 @@ enum FileCommand {
     EditEquation,
     DeleteEquation,
     InspectRectangle,
+    /// 개체 속성 of the chosen OLE object.
+    OleObjectProperties,
     CreateStory(HeaderFooterKind),
     /// 머리말/꼬리말 (Ctrl+N,H): 만들 자리에 이미 있으면 그것을 편집한다.
     HeaderFooterDialog,
@@ -1447,6 +1449,9 @@ fn file_error_message(error: FileError) -> &'static str {
 
 #[path = "window_object_commands.rs"]
 mod window_object_commands;
+
+#[path = "window_ole_object.rs"]
+mod window_ole_object;
 
 #[path = "window_table_commands.rs"]
 mod window_table_commands;

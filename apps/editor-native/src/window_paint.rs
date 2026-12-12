@@ -126,7 +126,9 @@ impl WindowState {
                 let group_bounds = group.as_ref().and_then(GroupTextHighlight::bounds);
                 drop(group);
                 let rectangle_set = preview.rectangle_set_highlights();
-                let object_mix = preview.ordered_object_bounds();
+                let mut object_mix = preview.ordered_object_bounds();
+                // A chosen OLE object is framed with Hangul's eight handles, as other chosen objects.
+                object_mix.extend(preview.selected_ole_object().map(|ole| ole.bounds));
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),

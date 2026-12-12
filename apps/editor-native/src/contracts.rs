@@ -785,6 +785,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Every OLE object directly in the body, with its storage, size and display.
+    fn body_ole_objects(&self, _document: &Self::Document) -> Vec<crate::model::BodyOleObject> {
+        Vec::new()
+    }
+
+    /// OLE 개체 고치기: the object at `owner` keeps the storage its program saved, at `width`×`height`.
+    fn replace_ole_object(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _storage: &[u8], _width: u32, _height: u32) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 개체 속성: the OLE object at `owner` takes `width`×`height` HWP units.
+    fn resize_ole_object(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _width: u32, _height: u32) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 아이콘으로 표시 (or the content again) for the OLE object at `owner`.
+    fn set_ole_object_icon(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _icon: bool) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`; returns the caret after it.
     fn insert_mail_merge_field(&self, _document: &mut Self::Document, _at: TextPosition, _name: &str) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

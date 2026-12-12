@@ -1119,11 +1119,18 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "개체를 만들지 못했습니다. 그 개체를 만드는 프로그램이 설치되어 있는지 확인하세요."),
         };
-        let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height);
+        let before = self.preview.borrow().body_ole_objects();
+        let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height, embedding.icon);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                // 새로 만들기: the object's program opens it for its first content, as in Hangul.
+                let inserted = embedding.new.then(|| self.preview.borrow().body_ole_objects()).into_iter().flatten()
+                    .find(|object| object.storage == embedding.storage && !before.contains(object));
+                if let Some(object) = inserted {
+                    self.edit_ole_object(hwnd, object, true);
+                }
             }
             Err(_) => self.set_notice(hwnd, "이 자리에는 OLE 개체를 넣을 수 없습니다."),
         }

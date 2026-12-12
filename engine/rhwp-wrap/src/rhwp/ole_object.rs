@@ -28,6 +28,8 @@ pub struct BodyOleObject {
     pub width: PageLength,
     pub height: PageLength,
     pub storage: Vec<u8>,
+    /// 아이콘으로 표시: the object is drawn as its program's icon.
+    pub icon: bool,
 }
 
 impl EngineDocument {
@@ -49,6 +51,7 @@ impl EngineDocument {
                         width: PageLength(ole.common.width),
                         height: PageLength(ole.common.height),
                         storage,
+                        icon: super::ole_edit::record_shows_icon(ole),
                     });
                 }
             }
@@ -89,7 +92,7 @@ impl EngineDocument {
             record.raw_data = None;
             staged.doc_info.raw_stream = None;
             staged.doc_info.raw_stream_dirty = true;
-            let ole = OleShape {
+            let mut ole = OleShape {
                 common: placeholder.common.clone(),
                 drawing: DrawingObjAttr { shape_attr: placeholder.shape_attr.clone(), ..DrawingObjAttr::default() },
                 extent_x: i32::try_from(width.0).map_err(|_| InvalidRange)?,
@@ -98,6 +101,8 @@ impl EngineDocument {
                 bin_data_id: u32::from(id),
                 ..OleShape::default()
             };
+            // The record as Hangul writes it: an embedded object showing its content.
+            super::ole_edit::refresh_ole_record(&mut ole);
             let section = staged.sections.get_mut(picture.anchor.section).ok_or(EditFailed)?;
             let paragraph = section.paragraphs.get_mut(picture.anchor.paragraph).ok_or(EditFailed)?;
             *paragraph.controls.get_mut(picture.control).ok_or(EditFailed)? = Control::Shape(Box::new(ShapeObject::Ole(Box::new(ole))));

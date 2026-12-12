@@ -614,6 +614,10 @@ pub(crate) enum MenuCommand {
     MakeMailMerge = 2498,
     /// OLE 개체 삽입 (Ctrl+N,O): Windows' 개체 삽입 dialog.
     InsertOleObject = 2499,
+    /// OLE 개체 편집 (두 번 누르기): the chosen OLE object opens in its program.
+    EditOleObject = 2540,
+    /// 개체 속성 of the chosen OLE object: its size.
+    OleObjectProperties = 2541,
     /// 스크립트 매크로 정의 (Alt+Shift+H): start recording a keyboard macro into a slot.
     DefineKeyMacro = 2502,
     /// 매크로 실행 (Alt+Shift+L).
@@ -948,6 +952,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertMailMergeField, w!("메일 머지 필드 넣기(&I)...\tCtrl+K,M")),
         (MenuCommand::MakeMailMerge, w!("메일 머지 만들기(&M)...\tAlt+M")),
         (MenuCommand::InsertOleObject, w!("OLE 개체(&O)...\tCtrl+N,O")),
+        (MenuCommand::EditOleObject, w!("OLE 개체 편집(&E)")),
+        (MenuCommand::OleObjectProperties, w!("OLE 개체 속성(&P)...")),
         (MenuCommand::DefineKeyMacro, w!("스크립트 매크로 정의(&D)...\tAlt+Shift+H")),
         (MenuCommand::RunKeyMacro, w!("매크로 실행(&R)...\tAlt+Shift+L")),
         (MenuCommand::StopKeyMacro, w!("스크립트 매크로 중지(&S)\tAlt+Shift+X")),

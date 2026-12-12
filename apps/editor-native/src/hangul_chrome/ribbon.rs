@@ -395,9 +395,9 @@ const TOOLS: &[Item] = &[
     Item::Sep,
     la(Icon::Translate, "번역", Menu(&[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese])),
     Item::Sep,
-    la(Icon::Presentation, "프레젠테이션", Cmd(M::PrintPreview)),
+    la(Icon::Presentation, "프레젠테이션", Cmd(M::RunPresentation)),
     Item::Sep,
-    la(Icon::Keyboard, "글자판", Cmd(M::ShowShortcutMatrix)),
+    la(Icon::Keyboard, "글자판", Menu(&[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ShowShortcutMatrix])),
     l(Icon::UserSettings, "사용자\n설정", Cmd(M::CustomizeToolbars)),
     l(Icon::Preferences, "환경\n설정", Cmd(M::Preferences)),
     Item::Sep,
@@ -572,7 +572,7 @@ fn paint_title_row(canvas: &Canvas<'_>, state: &TopState<'_>, hits: &mut Vec<Hit
     for (icon, action) in [
         (Icon::Help, Action::HelpMenu),
         (Icon::Hand, Action::Missing("터치 모드")),
-        (Icon::Expand, Action::Command(MenuCommand::DocumentFocusView)),
+        (Icon::Expand, Action::Command(MenuCommand::FullScreen)),
         (Icon::Gear, Action::Command(MenuCommand::AutoRecoverySettings)),
     ] {
         let rect = Rect::new(x - 14.0, 4.0, x + 14.0, 30.0);

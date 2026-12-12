@@ -119,6 +119,8 @@ mod window_body_style;
 mod window_paste_choice;
 #[path = "window_hangul_shortcuts.rs"]
 mod window_hangul_shortcuts;
+#[path = "window_view_keys.rs"]
+mod window_view_keys;
 #[path = "window_quick_menu.rs"]
 mod window_quick_menu;
 #[path = "window_toolbar.rs"]
@@ -714,6 +716,10 @@ struct WindowState {
     find_dialog: RefCell<Option<FindDialog>>,
     find_inputs: RefCell<FindInputs>,
     find_prefix: Cell<Option<FindPrefix>>,
+    /// 전체 화면 (Ctrl+G,Z): where the window was and the floating 전체 화면 닫기 button.
+    full_screen: RefCell<Option<window_view_keys::FullScreen>>,
+    /// 글자판 보기 (Alt+F1): the floating keyboard view, if open.
+    keyboard_view: Cell<Option<HWND>>,
     recent_menu: Cell<Option<HMENU>>,
     recent_profile: RefCell<Option<ProfileDirectory>>,
     recent_paths: RefCell<Vec<PathBuf>>,
@@ -862,6 +868,8 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
         | ShowProductLicense | ShowThirdPartyNotices | ShowEngineNotices | ShowSvg2PdfNotices
         | ShowRustCrateNotices | ShowRustLibraryNotices
+        | FullScreen | MinimizeAllWindows | RunPresentation | HanjaDictionary | HancomDictionary | Thesaurus
+        | ShowKeyboardLayout | ChangeKeyboardLayout
     )
 }
 
@@ -991,6 +999,8 @@ impl Window {
             find_dialog: RefCell::new(None),
             find_inputs: RefCell::new(FindInputs::default()),
             find_prefix: Cell::new(None),
+            full_screen: RefCell::new(None),
+            keyboard_view: Cell::new(None),
             recent_menu: Cell::new(None),
             recent_profile: RefCell::new(None),
             recent_paths: RefCell::new(Vec::new()),
@@ -1271,6 +1281,7 @@ unsafe extern "system" fn window_proc(
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
+        WM_COMMAND if state.full_screen_button_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY => {
             if let Some(result) = unsafe { state.workspace_tree_notification(hwnd, lparam) } {
@@ -1313,10 +1324,13 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
+        WM_TIMER if wparam.0 == window_hangul_shortcuts::CLOSE_TAB_CHORD_TIMER => state.expire_close_tab_chord(hwnd),
         WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => {
             // Failed startup and owner teardown already return to their caller.
             if !state.dropping_window.get() {
+                // The frame to remember is the one from before 전체 화면.
+                state.end_full_screen(hwnd);
                 state.persist_window_placement(hwnd);
                 unsafe { PostQuitMessage(0) };
             }

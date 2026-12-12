@@ -176,6 +176,10 @@ impl WindowState {
     fn chrome_frame_hit(&self, owner: HWND, lparam: LPARAM) -> Option<u32> {
         let mut point = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
         let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(owner, &mut point) };
+        if self.is_full_screen() {
+            // No title row to drag and no edges to size while 전체 화면 covers the screen.
+            return None;
+        }
         let mut client = RECT::default();
         let _ = unsafe { GetClientRect(owner, &mut client) };
         let dpi = dpi(owner);
@@ -231,7 +235,8 @@ impl WindowState {
 
     /// Height in pixels of the ribbon band above the ruler.
     pub(super) fn chrome_band_px(&self, owner: HWND) -> i32 {
-        if self.chrome.windows.get().is_none() {
+        // 전체 화면 hides the title row, menu row and toolbox.
+        if self.chrome.windows.get().is_none() || self.is_full_screen() {
             return 0;
         }
         px(ribbon::band_height(self.chrome.collapsed.get(), true), dpi(owner))
@@ -273,6 +278,7 @@ impl WindowState {
             let _ = unsafe { InvalidateRect(Some(handle), None, false) };
         }
         self.tab_height.set(top as u32);
+        self.place_full_screen_button(owner, top, left + document_width);
     }
 
     /// Repaints the parts that follow the document view (rulers, scroll bar and status bar).
@@ -1027,11 +1033,6 @@ impl WindowState {
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
             LIST_OLE => self.set_notice(owner, "이 문서에는 연결된 OLE 개체가 없습니다."),
             LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
-            LIST_HANJA_DICTIONARY | LIST_THESAURUS => {
-                // Jueony ships no dictionary data of its own for these; the word dictionary answers.
-                self.set_notice(owner, if chosen == LIST_HANJA_DICTIONARY { "한자 사전 자료가 없어 사전을 엽니다." } else { "유의어/반의어 사전 자료가 없어 사전을 엽니다." });
-                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::WordDictionary as usize), windows::Win32::Foundation::LPARAM(0)) };
-            }
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
@@ -1129,16 +1130,17 @@ impl WindowState {
             Item("새 메모(&M)", M::InsertBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
-            Item("맞춤법(&S)...", M::SpellingCheck), Item("사전(&H)...", M::WordDictionary), List("한자 사전(&J)...", LIST_HANJA_DICTIONARY), List("유의어/반의어 사전(&T)...", LIST_THESAURUS),
+            Item("맞춤법(&S)...", M::SpellingCheck), Item("한컴 사전(&H)...", M::HancomDictionary), Item("한자 사전(&J)...", M::HanjaDictionary), Item("유의어/반의어 사전(&T)...", M::Thesaurus),
+            Item("낱말 사전(&W)...", M::WordDictionary),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::StopKeyMacro, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
-            Sub("프레젠테이션(&P)", &[M::PrintPreview]), Separator,
+            Sub("프레젠테이션(&P)", &[M::RunPresentation]), Separator,
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
-            Sub("글자판(&K)", &[M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
+            Sub("글자판(&K)", &[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
             List("COM 추가 기능 설정(&A)...", LIST_COM_ADDINS), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
             List("환경 설정(&U)...", LIST_PREFERENCES), List("스킨 설정(&I)...", LIST_SKIN), Separator,
             Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
@@ -1430,10 +1432,14 @@ impl WindowState {
         use windows::Win32::Foundation::{LPARAM, TRUE};
         use windows::Win32::UI::WindowsAndMessaging::{
             CascadeWindows, EnumThreadWindows, GetClassNameW, IsWindowVisible, MDITILE_HORIZONTAL, MDITILE_VERTICAL,
-            SW_MINIMIZE, ShowWindow, TileWindows,
+            TileWindows,
         };
         let items = ["가로 배열(&H)", "세로 배열(&V)", "겹치게 배열(&O)", "모두 아이콘으로(&I)\tCtrl+W,M"].map(str::to_owned);
         let Some(choice) = self.chrome_choice(source, anchor, &items, None) else { return };
+        if choice == 3 {
+            // 모두 아이콘으로 covers the windows Alt+N opened in their own processes too.
+            return self.minimize_all_windows(owner);
+        }
         // Every visible editor window on this thread.
         unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> windows::core::BOOL {
             let mut class = [0_u16; 64];
@@ -1453,12 +1459,7 @@ impl WindowState {
             match choice {
                 0 => { TileWindows(None, MDITILE_VERTICAL, None, Some(&windows)); }
                 1 => { TileWindows(None, MDITILE_HORIZONTAL, None, Some(&windows)); }
-                2 => { CascadeWindows(None, Default::default(), None, Some(&windows)); }
-                _ => {
-                    for window in &windows {
-                        let _ = ShowWindow(*window, SW_MINIMIZE);
-                    }
-                }
+                _ => { CascadeWindows(None, Default::default(), None, Some(&windows)); }
             }
         }
     }
@@ -1708,8 +1709,6 @@ const LIST_MOBILE_SAVE: usize = 0xE11D;
 const LIST_COM_ADDINS: usize = 0xE11E;
 const LIST_OLE: usize = 0xE11F;
 const LIST_DISTRIBUTED: usize = 0xE120;
-const LIST_HANJA_DICTIONARY: usize = 0xE121;
-const LIST_THESAURUS: usize = 0xE122;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

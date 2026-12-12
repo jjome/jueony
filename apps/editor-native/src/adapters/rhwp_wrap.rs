@@ -854,6 +854,22 @@ fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
 
+/// The local date and time a 날짜/시간 코드 shows.
+#[cfg(windows)]
+fn local_moment() -> Option<rhwp_wrap::LocalMoment> {
+    windows::core::link!("kernel32.dll" "system" fn GetLocalTime(time: *mut windows::Win32::Foundation::SYSTEMTIME) -> ());
+    let mut time = windows::Win32::Foundation::SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut time) };
+    Some(rhwp_wrap::LocalMoment {
+        year: time.wYear, month: time.wMonth, day: time.wDay, weekday: time.wDayOfWeek % 7, hour: time.wHour, minute: time.wMinute,
+    })
+}
+
+#[cfg(not(windows))]
+fn local_moment() -> Option<rhwp_wrap::LocalMoment> {
+    None
+}
+
 fn open_error(error: OpenDocumentError) -> DocumentError {
     match error {
         OpenDocumentError::UnsupportedFormat => DocumentError::Unsupported,
@@ -2541,7 +2557,13 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn open(&self, bytes: &[u8]) -> Result<Document, DocumentError> {
-        rhwp_wrap::open_document(bytes).map_err(open_error)
+        let mut document = rhwp_wrap::open_document(bytes).map_err(open_error)?;
+        // As Hangul 2024 does when it opens a file, 날짜/시간 코드 show today; the document is
+        // registered afterwards, so it still opens unchanged.
+        if let Some(now) = local_moment() {
+            document.refresh_date_codes(now);
+        }
+        Ok(document)
     }
 
     fn checkpoint(&self, document: &mut Document) -> Result<DocumentCheckpoint, DocumentError> {

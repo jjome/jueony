@@ -303,8 +303,13 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
     0
 }
 
+/// 국가 선택's entries, in Hangul 2024's order (read from its dialog). Hangul 2024 showed the same
+/// 15 rows for each and wrote the same command (DateNation KOR) whichever was chosen, so the
+/// choice changes neither here.
+const COUNTRIES: [&str; 5] = ["한국", "미국", "일본", "중국", "대만"];
+
 fn initialize(hwnd: HWND, choice: &Choice) -> bool {
-    hd::fill_combo(hwnd, COUNTRY, &["한국"], 0);
+    hd::fill_combo(hwnd, COUNTRY, &COUNTRIES, 0);
     let Ok(list) = (unsafe { GetDlgItem(Some(hwnd), i32::from(ROWS)) }) else { return false };
     for (index, row) in choice.rows.iter().enumerate() {
         let wide: Vec<u16> = row.encode_utf16().chain([0]).collect();
@@ -425,5 +430,26 @@ mod date_code_tests {
         // The dialog keeps Hangul's title and its 15 기본 형식 rows.
         assert_eq!(TITLE, "날짜/시간");
         assert_eq!(usize::from(CalendarDateStyle::ROWS), DATE_FORMATS.len());
+    }
+
+    #[test]
+    fn a_date_code_shows_after_reopening_what_its_row_shows_today() {
+        // Opening refreshes each 날짜/시간 코드 from its command (the wrapper's reading of Hangul's
+        // commands); it must agree with the row the code was put in from.
+        let evening = Moment { year: 2027, month: 3, day: 5, weekday: 5, hour: 21, minute: 7 };
+        for moment in [SUNDAY, evening] {
+            let local = rhwp_wrap::LocalMoment {
+                year: moment.year, month: moment.month, day: moment.day, weekday: moment.weekday, hour: moment.hour, minute: moment.minute,
+            };
+            for (row, (command, _)) in DATE_FORMATS.iter().enumerate() {
+                assert_eq!(rhwp_wrap::date_code_text(command, local), Some(format_date(row, moment)), "{command}");
+            }
+            assert_eq!(rhwp_wrap::date_code_text(FIRST_DATE_CODE, local), Some(format_date(0, moment)));
+        }
+    }
+
+    #[test]
+    fn the_country_list_is_hangul_s() {
+        assert_eq!(COUNTRIES, ["한국", "미국", "일본", "중국", "대만"]);
     }
 }

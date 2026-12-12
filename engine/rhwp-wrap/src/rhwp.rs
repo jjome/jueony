@@ -100,7 +100,7 @@ mod document_summary;
 pub use document_summary::DocumentSummary;
 pub use mail_merge::MailMergeField;
 mod field_input;
-pub use field_input::FieldInput;
+pub use field_input::{FieldInput, LocalMoment, date_code_text};
 mod contents_marks;
 pub use contents_marks::ContentsMarks;
 mod cell_vertical_alignment;
@@ -2353,9 +2353,23 @@ fn has_unmapped_paragraph_metadata(paragraph: &Paragraph) -> bool {
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
     !paragraph.orphan_field_ends.is_empty()
         || !paragraph.range_tags.is_empty()
-        || paragraph.title_marks.iter().any(|mark| mark.char_idx != 0)
+        || (paragraph.title_marks.iter().any(|mark| mark.char_idx != 0) && !title_marks_follow_text(paragraph))
         || !paragraph.markpen_marks.is_empty()
         || extended_revision
+}
+
+/// 차례 표식 in the middle of a paragraph, as joining a marked paragraph onto the one before
+/// leaves them (Hangul keeps them there too). The core moves them with the text in a paragraph
+/// of plain text, where each mark's hidden slot is the only gap before its character; with
+/// fields or objects beside them their place is not mapped.
+fn title_marks_follow_text(paragraph: &Paragraph) -> bool {
+    paragraph.field_ranges.is_empty()
+        && paragraph.orphan_field_ends.is_empty()
+        && paragraph.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
+        && paragraph.char_offsets.len() == paragraph.text.chars().count()
+        && paragraph.title_marks.iter().filter(|mark| mark.char_idx != 0).all(|mark| {
+            mark.char_idx >= paragraph.char_offsets.len() || paragraph.title_marks_alone_before(mark.char_idx) > 0
+        })
 }
 
 fn page_rect(bounds: BoundingBox) -> Rect {

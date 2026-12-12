@@ -706,6 +706,21 @@ impl Jueony {
         self.host.set_section_settings(version, section, settings)
     }
 
+    /// 구역 설정의 적용 범위 '선택된 구역': 구역 `first..=last`에 같은 설정을 쓴다.
+    pub fn set_selected_sections_settings(
+        &mut self, version: DocumentVersion, first: usize, last: usize, settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_selected_sections_settings(version, first, last, settings)
+    }
+
+    /// 구역 설정의 적용 범위 '선택된 문자열': 블록 `start..end`만의 구역을 만들어 설정을 쓴다.
+    /// 캐럿은 그 구역의 처음이다.
+    pub fn set_selected_text_section_settings(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, settings: crate::SectionSettings,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.set_selected_text_section_settings(version, start, end, settings)
+    }
+
     pub fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.host.paragraph_bullet(version, paragraph)
     }

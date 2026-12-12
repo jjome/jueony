@@ -618,6 +618,20 @@ impl Host {
         self.editing.set_section_settings(document, version, section, settings)
     }
 
+    pub(crate) fn set_selected_sections_settings(
+        &mut self, version: DocumentVersion, first: usize, last: usize, settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_selected_sections_settings(document, version, first, last, settings)
+    }
+
+    pub(crate) fn set_selected_text_section_settings(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, settings: crate::SectionSettings,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_selected_text_section_settings(document, version, start, end, settings)
+    }
+
     pub(crate) fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.editing.paragraph_bullet(self.current_document(version)?, paragraph)
     }

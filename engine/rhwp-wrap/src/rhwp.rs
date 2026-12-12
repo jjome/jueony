@@ -29,6 +29,7 @@ mod page_background;
 mod page_background_png;
 pub(super) mod page_border_policy;
 pub(super) mod section_settings;
+mod section_selection;
 mod numbering_preview;
 mod page_break;
 mod column_break;

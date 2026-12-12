@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use jueony_editor_native::{PageLength, SectionPageStart, SectionSettings};
+use jueony_editor_native::{PageLength, SectionPageStart, SectionSettings, TextPosition};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{CheckDlgButton, DLG_BUTTON_CHECK_STATE, IsDlgButtonChecked};
@@ -53,9 +53,47 @@ pub(crate) enum Scope {
     Document,
     /// 새 구역으로: split at the caret and write into the new section.
     NewSection,
+    /// 선택된 문자열: the block becomes a section of its own, split from what is before and after it.
+    SelectedText,
+    /// 선택된 구역: every section the block covers.
+    SelectedSections,
 }
 
-const SCOPES: [(Scope, &str); 3] = [(Scope::Section, "현재 구역"), (Scope::Document, "문서 전체"), (Scope::NewSection, "새 구역으로")];
+impl Scope {
+    fn name(self) -> &'static str {
+        match self {
+            Scope::Section => "현재 구역",
+            Scope::Document => "문서 전체",
+            Scope::NewSection => "새 구역으로",
+            Scope::SelectedText => "선택된 문자열",
+            Scope::SelectedSections => "선택된 구역",
+        }
+    }
+}
+
+/// The 적용 범위 list, as Hangul 2024 offers it: with no block, 현재 구역, 문서 전체 and (where the
+/// caret can split) 새 구역으로; with a block in one section, 선택된 문자열, 현재 구역 and 문서 전체;
+/// with a block over `sections` of two or more, 선택된 구역, 선택된 문자열 and 문서 전체. The first is
+/// the one shown.
+pub(crate) fn offered_scopes(sections: Option<usize>, can_split: bool) -> Vec<Scope> {
+    match sections {
+        None if can_split => vec![Scope::Section, Scope::Document, Scope::NewSection],
+        None => vec![Scope::Section, Scope::Document],
+        Some(0 | 1) => vec![Scope::SelectedText, Scope::Section, Scope::Document],
+        Some(_) => vec![Scope::SelectedSections, Scope::SelectedText, Scope::Document],
+    }
+}
+
+/// The sections a block from `start` to `end` covers. A block that ends at a section's very start
+/// does not cover that section (Hangul's 선택된 구역 leaves it alone too).
+pub(crate) fn covered_sections(start: TextPosition, end: TextPosition) -> std::ops::RangeInclusive<usize> {
+    let first = start.paragraph.section;
+    let mut last = end.paragraph.section;
+    if last > first && end.paragraph.index == 0 && end.byte == 0 {
+        last -= 1;
+    }
+    first..=last
+}
 
 static LAYOUT: Layout = Layout {
     width: 470,
@@ -111,15 +149,15 @@ pub(crate) struct Values {
 
 struct State {
     start: Values,
-    /// Whether 새 구역으로 is offered (the caret sits where a section can be split).
-    can_split: bool,
+    /// The 적용 범위 entries, in order ([`offered_scopes`]).
+    offered: Vec<Scope>,
     result: Cell<Option<(Values, Scope)>>,
 }
 
-/// Shows 구역 설정 over `start`; returns the values and scope on 설정.
-pub(crate) fn show(owner: HWND, start: Values, can_split: bool) -> Option<(Values, Scope)> {
+/// Shows 구역 설정 over `start` with the `offered` 적용 범위 entries; returns the values and scope on 설정.
+pub(crate) fn show(owner: HWND, start: Values, offered: Vec<Scope>) -> Option<(Values, Scope)> {
     let _units = hd::LengthUnits::enter();
-    let state = State { start, can_split, result: Cell::new(None) };
+    let state = State { start, offered, result: Cell::new(None) };
     let template = hd::template("구역 설정", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -240,8 +278,7 @@ fn fill(window: HWND, state: &State) {
         Some(tabs) => set_text(window, TAB_SPACING, &crate::phrases::format_length(f64::from(tabs.0), "pt")),
         None => enable(window, TAB_SPACING, false),
     }
-    let scopes: Vec<&str> = SCOPES.iter().filter(|(scope, _)| state.can_split || *scope != Scope::NewSection)
-        .map(|(_, name)| *name).collect();
+    let scopes: Vec<&str> = state.offered.iter().map(|scope| scope.name()).collect();
     hd::fill_combo(window, SCOPE, &scopes, 0);
     refresh_numbers(window);
 }
@@ -301,9 +338,8 @@ fn collect(window: HWND, state: &State) -> Option<Values> {
 }
 
 fn chosen_scope(window: HWND, state: &State) -> Scope {
-    let offered: Vec<Scope> = SCOPES.iter().map(|(scope, _)| *scope)
-        .filter(|scope| state.can_split || *scope != Scope::NewSection).collect();
-    hd::combo_selection(window, SCOPE).and_then(|index| offered.get(index).copied()).unwrap_or(Scope::Section)
+    hd::combo_selection(window, SCOPE).and_then(|index| state.offered.get(index).copied())
+        .or_else(|| state.offered.first().copied()).unwrap_or(Scope::Section)
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -356,6 +392,27 @@ mod tests {
         assert_eq!(page_start(3, "x"), None);
         // 이어서·홀수·짝수 ignore the number field.
         assert_eq!(page_start(1, "x"), Some(SectionPageStart::Odd));
+    }
+
+    /// The lists Hangul 2024 showed (12-12): a caret, a block inside one section, and a block over
+    /// three sections.
+    #[test]
+    fn scopes_follow_what_hangul_offers_for_the_block() {
+        let names = |scopes: Vec<Scope>| scopes.into_iter().map(Scope::name).collect::<Vec<_>>();
+        assert_eq!(names(offered_scopes(None, true)), ["현재 구역", "문서 전체", "새 구역으로"]);
+        assert_eq!(names(offered_scopes(None, false)), ["현재 구역", "문서 전체"]);
+        assert_eq!(names(offered_scopes(Some(1), true)), ["선택된 문자열", "현재 구역", "문서 전체"]);
+        assert_eq!(names(offered_scopes(Some(2), true)), ["선택된 구역", "선택된 문자열", "문서 전체"]);
+    }
+
+    #[test]
+    fn a_block_ending_at_a_section_start_does_not_cover_that_section() {
+        use jueony_editor_native::Paragraph;
+        let at = |section: usize, index: usize, byte: usize| TextPosition { paragraph: Paragraph { section, index }, byte };
+        assert_eq!(covered_sections(at(0, 0, 3), at(0, 2, 0)), 0..=0);
+        assert_eq!(covered_sections(at(0, 0, 3), at(1, 0, 0)), 0..=0);
+        assert_eq!(covered_sections(at(0, 0, 3), at(1, 0, 3)), 0..=1);
+        assert_eq!(covered_sections(at(1, 2, 0), at(3, 1, 0)), 1..=3);
     }
 
     #[test]

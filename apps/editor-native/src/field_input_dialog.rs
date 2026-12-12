@@ -66,8 +66,7 @@ static CONTROLS: [Control; 21] = [
     c(DATE_LIST, Kind::List, [30, 145, 401, 376], ""),
     c(FILE_ONLY, Kind::Radio, [45, 110, 120, 18], "파일 이름만"),
     off(FILE_NAME, Kind::Field, [65, 131, 348, 24], ""),
-    // Hangul's 경로 포함 command could not be read from Hangul yet, so it stays off.
-    off(WITH_PATH, Kind::Radio, [45, 164, 120, 18], "경로 포함"),
+    c(WITH_PATH, Kind::Radio, [45, 164, 120, 18], "경로 포함"),
     off(FULL_PATH, Kind::Field, [65, 185, 348, 24], ""),
 ];
 
@@ -168,7 +167,14 @@ pub(crate) struct Entries {
     pub(crate) user: Option<usize>,
     pub(crate) summary: Option<usize>,
     pub(crate) date: Option<usize>,
+    /// 파일 이름/경로's 경로 포함 rather than 파일 이름만.
+    pub(crate) with_path: bool,
 }
+
+/// 파일 이름/경로's commands as Hangul 2024 writes them (Command and Format alike): `$F` for
+/// 파일 이름만 and `$P$F` for 경로 포함, which shows the whole path.
+pub(crate) const FILE_NAME_ONLY: &str = "$F";
+pub(crate) const FILE_WITH_PATH: &str = "$P$F";
 
 /// The field 넣기 puts in for `entries`, or None when the tab has nothing chosen.
 pub(crate) fn chosen_field(entries: &Entries, moment: Moment, files: &FileNames) -> Option<FieldInputSpec> {
@@ -183,10 +189,8 @@ pub(crate) fn chosen_field(entries: &Entries, moment: Moment, files: &FileNames)
             let (command, format) = DATE_FORMATS.get(index)?;
             FieldInputSpec::DocDate { command: (*command).to_owned(), format: (*format).to_owned(), shown: format_date(index, moment) }
         }
-        _ => {
-            // 파일 이름만; 경로 포함 waits for its command to be read from Hangul.
-            FieldInputSpec::Path { command: "$F".to_owned(), shown: files.name.clone() }
-        }
+        _ if entries.with_path => FieldInputSpec::Path { command: FILE_WITH_PATH.to_owned(), shown: files.path.clone() },
+        _ => FieldInputSpec::Path { command: FILE_NAME_ONLY.to_owned(), shown: files.name.clone() },
     })
 }
 
@@ -266,6 +270,7 @@ fn entries(window: HWND, tab: usize) -> Entries {
         user: list_selection(window, USER_LIST),
         summary: list_selection(window, SUMMARY_LIST),
         date: list_selection(window, DATE_LIST),
+        with_path: unsafe { IsDlgButtonChecked(window, i32::from(WITH_PATH)) } == 1,
     }
 }
 
@@ -366,6 +371,10 @@ mod tests {
             command: r"d\:;0;".into(), format: "n".into(), shown: "2026-12-12".into(),
         }));
         assert_eq!(pick(4), Some(FieldInputSpec::Path { command: "$F".into(), shown: "보고서.hwpx".into() }));
+        // 경로 포함: Hangul 2024 wrote Command and Format `$P$F` and showed the whole path.
+        assert_eq!(chosen_field(&Entries { tab: 4, with_path: true, ..base.clone() }, SATURDAY, &files), Some(FieldInputSpec::Path {
+            command: "$P$F".into(), shown: r"C:\문서\보고서.hwpx".into(),
+        }));
         assert_eq!(chosen_field(&Entries { tab: 3, date: None, ..base.clone() }, SATURDAY, &files), None);
     }
 

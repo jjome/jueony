@@ -18,7 +18,7 @@ pub enum FieldInput {
     Summary { command: String, shown: String },
     /// 작성한 날짜: Hangul's date command and the format it names, such as `YYYY년 M월 D일`.
     DocDate { command: String, format: String, shown: String },
-    /// 파일 이름/경로: `$F` for the file name.
+    /// 파일 이름/경로: `$F` for the file name, `$P$F` for the file with its path (경로 포함).
     Path { command: String, shown: String },
 }
 
@@ -194,6 +194,10 @@ mod tests {
                 FieldType::DocDate, "\\:1년 2월 3일;0;", "2026년 12월 12일",
             ),
             (FieldInput::Path { command: "$F".into(), shown: "문서.hwpx".into() }, FieldType::Path, "$F", "문서.hwpx"),
+            (
+                FieldInput::Path { command: "$P$F".into(), shown: r"C:\문서\보고서.hwpx".into() },
+                FieldType::Path, "$P$F", r"C:\문서\보고서.hwpx",
+            ),
         ];
         for (input, kind, command, shown) in cases {
             let mut document = document_with("앞뒤");

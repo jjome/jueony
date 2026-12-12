@@ -1,0 +1,144 @@
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -1045,6 +1045,24 @@
+         }
+     }
+ 
++    /// 문단 가운데(char_idx > 0) 글자 `char_idx` 앞 갭이 제목 차례 표시만으로 이루어졌으면
++    /// 그 표시 수. 문단을 합치면 뒤 문단 선두의 표시가 이렇게 가운데에 남는다(한글도 같다).
++    /// 한글은 합친 자리의 캐럿을 표시 **앞**에 두므로, 그 자리의 입력·나누기는 표시 앞에서
++    /// 일어난다. 다른 컨트롤이 같은 갭에 섞여 있으면 0 — 순서를 알 수 없어 기존 규약을 쓴다.
++    pub fn title_marks_alone_before(&self, char_idx: usize) -> u32 {
++        if char_idx == 0 || char_idx >= self.char_offsets.len() {
++            return 0;
++        }
++        let marks = self.title_marks.iter().filter(|m| m.char_idx == char_idx).count() as u32;
++        let Some(prev) = self.text.chars().nth(char_idx - 1) else { return 0 };
++        let prev_end = self.char_offsets[char_idx - 1] + Self::char_stream_len(prev);
++        if marks > 0 && self.char_offsets[char_idx].checked_sub(prev_end) == Some(marks * 8) {
++            marks
++        } else {
++            0
++        }
++    }
++
+     /// char_offset 위치에 텍스트를 삽입한다.
+     /// 인라인 컨트롤(각주/미주/수식/새 번호 등, 8 code unit)을 char_offset 위치에 삽입할 때
+     /// 문단 메타데이터를 일괄 시프트한다.
+@@ -1314,6 +1332,24 @@
+             // 텍스트가 비어있을 때: 기존 컨트롤 뒤에 삽입 (각 컨트롤 = 8 code units)
+             (self.controls.len() as u32) * 8
+         };
++        // 문단 가운데의 제목 차례 표시 자리에 넣는 글자는 표시 앞에 둔다(한글 실측: 합친
++        // 자리에서 입력하면 앞 문단 글자 뒤, 표시 앞에 들어간다). 문단 끝에 남은 표시도 같다.
++        let text_len_before = text_len;
++        let marks_follow = if char_offset <= text_len && !inserts_before_inline_control {
++            self.title_marks_alone_before(effective_char_offset)
++        } else {
++            0
++        };
++        let utf16_insert_pos = if marks_follow > 0
++            && utf16_insert_pos == self.char_offsets[effective_char_offset]
++        {
++            utf16_insert_pos - marks_follow * 8
++        } else {
++            utf16_insert_pos
++        };
++        let marks_shift_at_offset = marks_follow > 0
++            || (effective_char_offset == text_len_before && effective_char_offset > 0
++                && char_offset <= text_len && !after_inline_control);
+         let char_offset = effective_char_offset;
+         // 링크 경계에 삽입하는 글자는 링크 밖에 둔다. 시작 경계에서는 링크의
+         // 서식 run을 뒤로 밀고, 끝 경계에서는 복원된 일반 서식 run을 유지한다.
+@@ -1355,6 +1391,12 @@
+         let new_chars: Vec<char> = new_text.chars().collect();
+         let utf16_delta: u32 = new_chars.iter().map(|c| Self::char_stream_len(*c)).sum();
+ 
++        // 제목 차례 표시도 글자 축이다. 뒤 글자에 붙은 표시는 넣은 만큼 민다.
++        for mark in &mut self.title_marks {
++            if mark.char_idx > char_offset || (mark.char_idx == char_offset && marks_shift_at_offset) {
++                mark.char_idx += new_chars.len();
++            }
++        }
+         for mark in &mut self.markpen_marks {
+             if mark.char_idx >= char_offset {
+                 mark.char_idx += new_chars.len();
+@@ -1481,6 +1523,15 @@
+             .sum();
+         let utf16_end = utf16_start + utf16_delta;
+ 
++        // 제목 차례 표시: 지운 글자 뒤의 표시는 당기고, 지운 범위 안의 표시는 범위 시작에
++        // 남긴다 — 그 8유닛은 지우지 않으므로(아래 utf16_delta 는 글자 몫만) 갭과 맞는다.
++        for mark in &mut self.title_marks {
++            mark.char_idx = if mark.char_idx >= del_end {
++                mark.char_idx - (del_end - char_offset)
++            } else {
++                mark.char_idx.min(char_offset)
++            };
++        }
+         for mark in &mut self.markpen_marks {
+             mark.char_idx = if mark.char_idx >= del_end {
+                 mark.char_idx - (del_end - char_offset)
+@@ -1624,9 +1675,14 @@
+         let control_positions = self.split_logical_control_positions();
+         let split_pos = self.split_text_pos_for_logical_offset(char_offset, &control_positions);
+         let text_chars: Vec<char> = self.text.chars().collect();
++        // 문단 가운데의 제목 차례 표시 자리에서 나누면 표시는 뒤 문단 머리로 간다(한글 실측:
++        // 합친 자리에서 Enter). 나누는 점을 표시 갭 앞으로 당겨 뒤 문단이 그 8유닛을 가져간다.
++        let marks_move_down = self.title_marks_alone_before(split_pos);
+ 
+         // 분할 지점의 UTF-16 위치
+-        let utf16_split: u32 = if split_pos < self.char_offsets.len() {
++        let utf16_split: u32 = if marks_move_down > 0 {
++            self.char_offsets[split_pos] - marks_move_down * 8
++        } else if split_pos < self.char_offsets.len() {
+             self.char_offsets[split_pos]
+         } else if !self.char_offsets.is_empty() {
+             let last = self.char_offsets.len() - 1;
+@@ -1653,16 +1709,19 @@
+         self.char_offsets.truncate(split_pos);
+ 
+         // 2-1. 제목 차례 표시 분할 — 문자 인덱스 기준이라 뒤 절반은 원점을 옮긴다.
++        // 문단 처음에서 나누면 처음의 표시는 앞(빈) 문단에 남는다(한글 실측: 표시 뒤
++        // 캐럿에서 Enter 하면 표시는 위 문단에 남고 글자만 내려간다).
++        let moves_down = |m: &TitleMark| m.char_idx >= split_pos && !(split_pos == 0 && m.char_idx == 0);
+         let new_title_marks: Vec<TitleMark> = self
+             .title_marks
+             .iter()
+-            .filter(|m| m.char_idx >= split_pos)
++            .filter(|m| moves_down(m))
+             .map(|m| TitleMark {
+                 char_idx: m.char_idx - split_pos,
+                 ignore: m.ignore,
+             })
+             .collect();
+-        self.title_marks.retain(|m| m.char_idx < split_pos);
++        self.title_marks.retain(|m| !moves_down(m));
+         let new_markpen_marks: Vec<MarkpenMark> = self
+             .markpen_marks
+             .iter()
+@@ -1886,8 +1945,9 @@
+ 
+         // 7. has_para_text: 빈 문단(텍스트 없고 컨트롤 없음)이면 PARA_TEXT 불필요
+         //    HWP 프로그램은 cc=1(빈 문단)에 PARA_TEXT가 있으면 파일 손상으로 판단
+-        self.has_para_text = !(self.text.is_empty() && self.controls.is_empty());
+-        let new_has_para_text = !new_text.is_empty() || !new_controls.is_empty();
++        // 제목 차례 표시만 남은 문단도 표시 8유닛을 PARA_TEXT 에 담는다.
++        self.has_para_text = !(self.text.is_empty() && self.controls.is_empty() && self.title_marks.is_empty());
++        let new_has_para_text = !new_text.is_empty() || !new_controls.is_empty() || !new_title_marks.is_empty();
+ 
+         self.control_mask =
+             Self::compute_control_mask_for(&self.text, &self.controls, &self.field_ranges);
+@@ -1967,7 +2027,10 @@
+             .iter()
+             .filter(|&&p| p >= self_text_len)
+             .count() as u32
+-            * 8;
++            * 8
++            // 문단 끝(빈 문단 포함)에 남은 제목 차례 표시도 8유닛씩 차지한다 — 문단 처음에서
++            // Enter 해 표시만 남은 위 문단에 아래 문단을 다시 붙이는 경우.
++            + self.title_marks.iter().filter(|m| m.char_idx >= self_text_len).count() as u32 * 8;
+         let utf16_end: u32 = if !self.char_offsets.is_empty() {
+             let last = self.char_offsets.len() - 1;
+             let text_chars: Vec<char> = self.text.chars().collect();

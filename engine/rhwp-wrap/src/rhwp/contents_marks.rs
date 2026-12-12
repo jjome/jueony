@@ -57,16 +57,17 @@ impl EngineDocument {
         if owner.title_marks.iter().any(|mark| mark.ignore == title) {
             return Ok(false);
         }
-        // Marks elsewhere in the paragraph (Hangul's older files) would need their place kept
-        // through edits; only paragraphs whose marks all sit at the start take another one.
-        if owner.title_marks.iter().any(|mark| mark.char_idx != 0)
-            || owner.char_offsets.len() != owner.text.chars().count()
+        // Marks elsewhere in the paragraph keep their place through edits only in plain text
+        // (a join leaves them there, as in Hangul); with fields or objects beside them nothing
+        // changes.
+        if owner.char_offsets.len() != owner.text.chars().count()
+            || (owner.title_marks.iter().any(|mark| mark.char_idx != 0) && !super::title_marks_follow_text(owner))
         {
             return Err(UnsupportedContent);
         }
         let text = owner.text.clone();
-        let mut expected = owner.title_marks.iter().map(|mark| mark.ignore).collect::<Vec<_>>();
-        expected.insert(0, title);
+        let mut expected = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
+        expected.insert(0, (0, title));
 
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<(), EditDocumentError> {
@@ -86,8 +87,8 @@ impl EngineDocument {
             self.core.set_document(staged);
             let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
                 let owner = body_paragraph(&candidate.core, at).ok_or(EditFailed)?;
-                let marks = owner.title_marks.iter().map(|mark| mark.ignore).collect::<Vec<_>>();
-                (owner.text == text && marks == expected && owner.title_marks.iter().all(|mark| mark.char_idx == 0))
+                let marks = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
+                (owner.text == text && marks == expected)
                     .then_some(()).ok_or(EditFailed)
             };
             check(self)?;
@@ -190,6 +191,98 @@ mod tests {
             let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.inner.body_contents_marks(), vec![(first(0), ContentsMarks { title: true, hidden: false })], "{format:?}");
             assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "제목 문단", "{format:?}");
+        }
+    }
+
+    /// Each mark of body paragraph `at` as (character index, 제목 차례 표시).
+    fn placed(document: &crate::Document, at: usize) -> Vec<(usize, bool)> {
+        body_paragraph(&document.inner.core, first(at)).unwrap().title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect()
+    }
+
+    fn replace(document: &mut crate::Document, at: usize, bytes: std::ops::Range<usize>, text: &str) {
+        let range = crate::TextRange { paragraph: first(at), bytes };
+        document.apply(crate::DocumentEdit::ReplaceText { range, replacement: text }).unwrap();
+    }
+
+    fn reopened_in_both_formats(document: &crate::Document) -> Vec<crate::Document> {
+        [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter()
+            .map(|format| crate::open_document(&document.encode(format).unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_joined_mark_stays_in_the_middle_and_the_paragraph_stays_editable() {
+        // Hangul 2024 keeps the mark of the joined paragraph where that paragraph began, and the
+        // caret at the join sits before it: typing and BackSpace there act before the mark.
+        let mut document = document_with(&["Q1 left", "Q2 right"]);
+        assert_eq!(document.inner.mark_contents(first(1), false), Ok(true));
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 leftQ2 right");
+        assert_eq!(placed(&document, 0), vec![(7, true)]);
+        let join = TextPosition { paragraph: first(0), byte: "Q1 left".len() };
+        assert!(document.caret_rect(join).is_ok(), "the caret shows in the joined line");
+
+        replace(&mut document, 0, join.byte..join.byte, "X");
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 leftXQ2 right");
+        assert_eq!(placed(&document, 0), vec![(8, true)], "text typed at the join goes before the mark");
+        replace(&mut document, 0, 6..7, "");
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 lefXQ2 right");
+        assert_eq!(placed(&document, 0), vec![(7, true)]);
+        replace(&mut document, 0, 0..0, "앞 ");
+        replace(&mut document, 0, "앞 Q1 lefXQ2 right".len().."앞 Q1 lefXQ2 right".len(), " 끝");
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "앞 Q1 lefXQ2 right 끝");
+        assert_eq!(placed(&document, 0), vec![(9, true)]);
+        // Deleting the text after the mark leaves it in place.
+        replace(&mut document, 0, "앞 Q1 lefX".len().."앞 Q1 lefXQ2".len(), "");
+        assert_eq!(placed(&document, 0), vec![(9, true)]);
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "앞 Q1 lefX right 끝");
+
+        // A second 제목 차례 표시 adds nothing; 차례 숨기기 goes to the start, as in Hangul.
+        assert_eq!(document.inner.mark_contents(first(0), false), Ok(false));
+        assert_eq!(document.inner.mark_contents(first(0), true), Ok(true));
+        assert_eq!(placed(&document, 0), vec![(0, false), (9, true)]);
+        for reopened in reopened_in_both_formats(&document) {
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "앞 Q1 lefX right 끝");
+            assert_eq!(placed(&reopened, 0), vec![(0, false), (9, true)]);
+        }
+    }
+
+    #[test]
+    fn enter_at_a_joined_mark_takes_it_to_the_lower_paragraph() {
+        let mut document = document_with(&["R1 left", "R2 right"]);
+        assert_eq!(document.inner.mark_contents(first(1), false), Ok(true));
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        let at = TextPosition { paragraph: first(0), byte: "R1 left".len() };
+        document.apply(crate::DocumentEdit::SplitParagraph { at }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "R1 left");
+        assert_eq!(document.paragraph_text(first(1)).unwrap(), "R2 right");
+        assert_eq!(document.inner.body_contents_marks(), vec![(first(1), ContentsMarks { title: true, hidden: false })]);
+        assert_eq!(placed(&document, 1), vec![(0, true)]);
+        for reopened in reopened_in_both_formats(&document) {
+            assert_eq!(reopened.inner.body_contents_marks(), document.inner.body_contents_marks());
+            assert_eq!(reopened.paragraph_text(first(1)).unwrap(), "R2 right");
+        }
+    }
+
+    #[test]
+    fn enter_at_the_start_of_a_marked_paragraph_leaves_the_mark_above() {
+        // Hangul: the caret at the start is after the mark, so Enter moves only the text down.
+        let mut document = document_with(&["P0 text"]);
+        assert_eq!(document.inner.mark_contents(first(0), false), Ok(true));
+        document.apply(crate::DocumentEdit::SplitParagraph { at: TextPosition { paragraph: first(0), byte: 0 } }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "");
+        assert_eq!(document.paragraph_text(first(1)).unwrap(), "P0 text");
+        assert_eq!(document.inner.body_contents_marks(), vec![(first(0), ContentsMarks { title: true, hidden: false })]);
+        for reopened in reopened_in_both_formats(&document) {
+            assert_eq!(reopened.inner.body_contents_marks(), document.inner.body_contents_marks());
+            assert_eq!(reopened.paragraph_text(first(1)).unwrap(), "P0 text");
+        }
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "P0 text");
+        assert_eq!(placed(&document, 0), vec![(0, true)]);
+        for reopened in reopened_in_both_formats(&document) {
+            assert_eq!(placed(&reopened, 0), vec![(0, true)]);
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "P0 text");
         }
     }
 

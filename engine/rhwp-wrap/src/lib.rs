@@ -21,7 +21,7 @@ pub use rhwp::section_settings::{SectionPageStart, SectionSettings};
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -4018,6 +4018,13 @@ impl Document {
     /// the field's text (a 누름틀 leaves it at `at`).
     pub fn insert_field_input(&mut self, at: TextPosition, input: &FieldInput, editable: bool) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_field_input(at, input, editable)
+    }
+
+    /// What Hangul 2024 does on opening a file: every body 날짜/시간 코드 shows `now` in its own
+    /// format. Call it on a document just opened, before it counts as unchanged; it records no
+    /// edit. Returns how many fields changed.
+    pub fn refresh_date_codes(&mut self, now: LocalMoment) -> usize {
+        self.inner.refresh_date_codes(now)
     }
 
     /// 제목 차례 표시 (Ctrl+K,T; `hide` false) or 차례 숨기기 (Ctrl+K,S; `hide` true) at the start of

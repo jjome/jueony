@@ -53,6 +53,8 @@ mod mail_merge_data;
 mod mail_merge_dbf;
 mod mail_merge_mail;
 mod mail_merge_dialog;
+mod mail_merge_pick_dialog;
+mod mail_merge_records;
 mod ole_insert;
 mod keyboard_macro;
 mod key_macro_dialog;

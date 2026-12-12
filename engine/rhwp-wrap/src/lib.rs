@@ -3186,6 +3186,12 @@ impl Document {
         self.inner.preview_table_formulas(first, through, template)
     }
 
+    /// 블록 합계·평균·곱 into a cell holding text: a calculation field for `formula` (such as
+    /// `=SUM(LEFT)`) showing `value` at `at`, keeping the cell's text.
+    pub fn insert_table_formula_at(&mut self, at: CellTextPosition, formula: &str, value: &str, format: TableNumberFormat) -> Result<(), EditDocumentError> {
+        self.inner.insert_table_formula_at(at, formula, value, format)
+    }
+
     /// Fill a row or column with native stored formulas. Dollar markers in the
     /// template fix the corresponding axes while resolving each A1 expression.
     pub fn fill_table_formulas(

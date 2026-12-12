@@ -85,6 +85,7 @@ mod cell_bold;
 mod cell_fill;
 mod table_picture_fill;
 mod mail_merge;
+mod table_formula_at;
 pub use mail_merge::MailMergeField;
 mod cell_vertical_alignment;
 mod cell_alignment;

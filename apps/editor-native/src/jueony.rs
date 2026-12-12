@@ -2416,6 +2416,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }).collect()
     }
 
+    /// 블록 합계·평균·곱 into a cell holding text: a calculation field for `formula` showing
+    /// `value` at `at`, keeping the cell's text, as one edit.
+    pub fn insert_table_formula_at(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, value: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_table_formula_at(version, at, formula, value, precision, group_thousands)
+    }
+
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
     pub fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

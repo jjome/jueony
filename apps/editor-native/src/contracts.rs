@@ -1346,6 +1346,14 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;
 
+    /// 블록 합계·평균·곱 into a cell holding text: a calculation field for `formula` showing `value` at `at`.
+    fn insert_table_formula_at(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _formula: &str, _value: &str,
+        _precision: crate::model::TablePrecision, _group_thousands: bool,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_formula_values(
         &self, _document: &Self::Document, _request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {

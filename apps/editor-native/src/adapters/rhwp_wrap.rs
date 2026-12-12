@@ -1666,6 +1666,15 @@ impl DocumentEngine for RhwpWrap {
             .map(|_| ()).map_err(table_calculation_error)
     }
 
+    fn insert_table_formula_at(
+        &self, document: &mut Document, at: crate::CellTextPosition, formula: &str, value: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<(), DocumentError> {
+        let format = rhwp_wrap::TableNumberFormat { precision: engine_table_precision(precision), group_thousands };
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.insert_table_formula_at(at, formula, value, format).map_err(edit_error)
+    }
+
     fn preview_table_calculation(
         &self, document: &Document, target: CellParagraph, formula: &str,
         precision: crate::model::TablePrecision, group_thousands: bool,

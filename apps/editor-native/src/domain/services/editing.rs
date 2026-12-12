@@ -2206,6 +2206,19 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn insert_table_formula_at(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, value: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.insert_table_formula_at(document, at, formula, value, precision, group_thousands)
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn preview_table_formula_values(
         &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError> {

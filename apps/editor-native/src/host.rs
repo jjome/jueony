@@ -2245,6 +2245,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.preview_table_formulas(self.current_document(version)?, request)
     }
 
+    pub(crate) fn insert_table_formula_at(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, value: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_formula_at(document, version, at, formula, value, precision, group_thousands)
+    }
+
     pub(crate) fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

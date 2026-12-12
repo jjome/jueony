@@ -1,0 +1,93 @@
+diff --git a/src/document_core/queries/table_formula_insert.rs b/src/document_core/queries/table_formula_insert.rs
+--- a/src/document_core/queries/table_formula_insert.rs
++++ b/src/document_core/queries/table_formula_insert.rs
+@@ -50,7 +50,89 @@
+     Ok(p)
+ }
+ 
++// A calculation field at a character offset of a plain one-paragraph cell, showing
++// `value` and keeping the text around it (Hangul's 블록 합계 into a cell that
++// already has text). The caller gives the stored command `=EXPR??FORMAT;;VALUE`.
++fn wrap_value_at(paragraph: &Paragraph, expected: &str, offset: usize, id: u32, command: &str, value: &str) -> Result<Paragraph, HwpError> {
++    let length = expected.chars().count();
++    if paragraph.text != expected || length > 4000 || offset > length ||
++        expected.chars().any(|c| c.is_control() || c == '\u{fffc}') ||
++        !paragraph.controls.is_empty() || !paragraph.field_ranges.is_empty() ||
++        !paragraph.range_tags.is_empty() || !paragraph.orphan_field_ends.is_empty() ||
++        !paragraph.markpen_marks.is_empty() || !paragraph.title_marks.is_empty() ||
++        !paragraph.tab_extended.is_empty() || !paragraph.ctrl_data_records.is_empty() ||
++        paragraph.char_shapes.windows(2).any(|r| r[0].char_shape_id != r[1].char_shape_id) {
++        return Err(err("변경되지 않은 일반 텍스트 한 문단 셀에 계산식을 삽입할 수 있습니다."));
++    }
++    let mut utf16 = 0;
++    if paragraph.char_offsets.len() != length ||
++        paragraph.char_offsets.iter().zip(expected.chars()).any(|(&at, ch)| {
++            let matches = at == utf16;
++            utf16 += ch.len_utf16() as u32;
++            !matches
++        }) {
++        return Err(err("셀 문단의 문자와 제어 위치를 확인할 수 없습니다."));
++    }
++    let shown = value.chars().count();
++    let units: u32 = expected.chars().take(offset).map(|ch| ch.len_utf16() as u32).sum();
++    let value_units: u32 = value.chars().map(|ch| ch.len_utf16() as u32).sum();
++    let mut p = paragraph.clone();
++    p.insert_text_at(offset, value);
++    p.controls.push(Control::Field(Field {
++        field_type: FieldType::Formula, command: command.to_owned(),
++        properties: 0, extra_properties: 8, field_id: id, ctrl_id: FIELD_FORMULA,
++        instance_id: Some(FIELD_FORMULA), raw_type: None, ctrl_data_name: None,
++        memo_index: 0, memo_paragraphs: Vec::new(), memo_text_direction: None,
++        raw_parameters_xml: None, parameters: Default::default(), guide_residue: None, hyperlink_format: None,
++    }));
++    p.ctrl_data_records.push(None);
++    p.field_ranges.push(FieldRange { start_char_idx: offset, end_char_idx: offset + shown, control_idx: 0, end_field_id: FIELD_FORMULA, inner_slot_count: 0 });
++    // Eight UTF-16 units for each marker: the end marker after the value, then
++    // the begin marker before it, as wrap_number does at the start of a cell.
++    p.shift_position_metadata_for_stream_insertion(units + value_units, 8);
++    p.shift_position_metadata_for_stream_insertion(units, 8);
++    for (index, at) in p.char_offsets.iter_mut().enumerate() {
++        if index >= offset { *at += 8; }
++        if index >= offset + shown { *at += 8; }
++    }
++    p.char_count += 16;
++    p.has_para_text = true;
++    p.control_mask |= (1 << 3) | (1 << 4);
++    p.invalidate_layout_inputs();
++    Ok(p)
++}
++
+ impl DocumentCore {
++    /// A calculation field in a table cell at character `offset` of its text, which stays around
++    /// it. `command` is the stored form `=EXPR??FORMAT;;VALUE`; the field shows VALUE as given.
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_table_formula_value_at(&mut self, section: usize, paragraph: usize, control: usize,
++        cell: usize, offset: usize, expected: &str, command: &str) -> Result<String, HwpError> {
++        let (expression, tail) = command.rsplit_once("??").ok_or_else(|| err("계산식 필드의 원문을 확인할 수 없습니다."))?;
++        let (_, value) = tail.split_once(";;").ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
++        if !expression.starts_with('=') || value.is_empty() || value.chars().count() > 64
++            || command.chars().any(|c| c.is_control() || c == '\u{fffc}') {
++            return Err(err("저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다."));
++        }
++        let path: &FormulaPath = &[(control, cell, 0)];
++        let (_, cell, writable) = self.formula_table_at_path(section, paragraph, path)?;
++        if !writable { return Err(err("보호된 표에는 계산식을 넣을 수 없습니다.")); }
++        let location = formula_location(section, paragraph, path, cell);
++        self.validate_field_reflow_location(&location)?;
++        let mut max_id = FIELD_FORMULA;
++        for sec in &self.document.sections {
++            for p in sec.paragraphs.iter().chain(sec.section_def.master_pages.iter().flat_map(|m| m.paragraphs.iter())) {
++                collect_max_field_id(p, &mut max_id);
++            }
++        }
++        let id = max_id.checked_add(1).ok_or_else(|| err("문서의 새 계산식 ID를 할당할 수 없습니다."))?;
++        let target = self.get_para_mut_at_location(&location)?;
++        let wrapped = wrap_value_at(target, expected, offset, id, command, value)?;
++        *target = wrapped;
++        self.rebuild_derived_state();
++        Ok(format!("{{\"ok\":true,\"fieldId\":{id}}}"))
++    }
++
+     pub fn insert_table_formula_field(&mut self, section: usize, paragraph: usize, control: usize,
+         cell: usize, expected: &str, formula: &str, format: &str) -> Result<String, HwpError> {
+         self.insert_table_formula_field_by_path(section, paragraph, &[(control, cell, 0)], expected, formula, format)

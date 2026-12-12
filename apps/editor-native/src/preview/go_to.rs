@@ -417,20 +417,29 @@ impl Preview {
         }
         let text = aggregate_text(aggregate, &values);
         // In an empty cell the value goes in as Hangul's calculation field, so it follows the cells.
-        let empty_cell = self.editor.cell_paragraph(self.version, here).is_ok_and(str::is_empty)
-            && self.editor.cell_paragraph(self.version, CellParagraph { paragraph: 1, ..here }).is_err();
-        if empty_cell && here.paragraph == 0 && self.active_selection().is_ok_and(|range| range.is_none()) {
-            let function = match aggregate { CellAggregate::Sum => "SUM", CellAggregate::Average => "AVG", CellAggregate::Product => "PRODUCT" };
-            let template = format!("={function}({side})");
-            let whole = values.iter().all(|value| value.fract().abs() < 1e-9) && aggregate != CellAggregate::Average;
+        let single = self.editor.cell_paragraph(self.version, CellParagraph { paragraph: 1, ..here }).is_err();
+        let empty_cell = self.editor.cell_paragraph(self.version, here).is_ok_and(str::is_empty) && single;
+        let function = match aggregate { CellAggregate::Sum => "SUM", CellAggregate::Average => "AVG", CellAggregate::Product => "PRODUCT" };
+        let template = format!("={function}({side})");
+        let whole = values.iter().all(|value| value.fract().abs() < 1e-9) && aggregate != CellAggregate::Average;
+        let precision = if whole { jueony_editor_native::TablePrecision::Integer } else { jueony_editor_native::TablePrecision::TwoDecimals };
+        let no_block = self.active_selection().is_ok_and(|range| range.is_none());
+        if empty_cell && here.paragraph == 0 && no_block {
             let request = jueony_editor_native::TableFormulaFill {
-                first: here, through: (here.row, here.column), template: &template,
-                precision: if whole { jueony_editor_native::TablePrecision::Integer } else { jueony_editor_native::TablePrecision::TwoDecimals },
-                group_thousands: true,
+                first: here, through: (here.row, here.column), template: &template, precision, group_thousands: true,
             };
             if let Ok(version) = self.editor.fill_table_formulas(self.version, request) {
                 self.cancel_pending_input();
                 self.publish_cell_caret(version, CellTextPosition { paragraph: here, byte: 0 });
+                return Ok(text);
+            }
+        }
+        // In a cell that already has text the field goes in at the caret, keeping the text around it.
+        if single && here.paragraph == 0 && no_block && !empty_cell {
+            let at = CellTextPosition { paragraph: here, byte: self.active_byte() };
+            if let Ok(version) = self.editor.insert_table_formula_at(self.version, at, &template, &text, precision, true) {
+                self.cancel_pending_input();
+                self.publish_cell_caret(version, at);
                 return Ok(text);
             }
         }
@@ -663,12 +672,13 @@ mod tests {
         assert_eq!((expression, format, shown), ("=SUM(RIGHT)", "%.0f,", "55"));
         assert_eq!(preview.cell_focus.unwrap().caret.byte, 0, "the caret stays before the value");
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, false), Err(DocumentError::InvalidRange), "no other row");
-        // In a cell that already holds text the value is typed before it.
+        // In a cell that already holds text a calculation field goes in before the text, as in Hangul.
         preview.move_table_cell(false);
         preview.move_table_cell(false);
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Average, true), Ok("38.50".to_owned()), "LEFT: 55 and 22");
         let last = preview.cell_focus.unwrap().caret.paragraph;
-        assert_eq!(preview.editor.cell_paragraph(preview.version, last), Ok("38.5033"));
+        let read = preview.editor.cell_paragraph(preview.version, last);
+        assert!(read != Ok("38.5033"), "a field, not typed text: {read:?}");
     }
 
     #[test]

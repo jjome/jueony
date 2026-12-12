@@ -1385,6 +1385,78 @@ impl Preview {
         Ok(updated != version)
     }
 
+    /// 구역 설정의 적용 범위를 바꾸는 본문 블록의 두 끝, 앞의 것이 먼저. 여러 구역에 걸친 블록(읽기
+    /// 전용 범위)도 포함한다. 블록이 없거나 표·개체에 있으면 `None`.
+    pub(crate) fn section_scope_selection(&self) -> Option<(TextPosition, TextPosition)> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active() {
+            return None;
+        }
+        if let Some(ends) = self.read_only_body_endpoints() {
+            return Some(ends);
+        }
+        self.selection.span(self.caret).ok().flatten().map(|span| (span.start, span.end))
+    }
+
+    /// 구역 설정 '선택된 구역': 창을 연 뒤 판과 구역이 그대로일 때만 구역 `sections`에 한 번에 쓴다.
+    pub(crate) fn apply_selected_sections_settings(
+        &mut self, captured: (DocumentVersion, usize), sections: std::ops::RangeInclusive<usize>,
+        settings: jueony_editor_native::SectionSettings, tabs: Option<PageLength>,
+    ) -> Result<bool, DocumentError> {
+        let (version, section, _, _) = self.current_section_settings()?;
+        if (version, section) != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let mut updated = self.editor.set_selected_sections_settings(version, *sections.start(), *sections.end(), settings)?;
+        let tabs_refused = self.apply_tabs_to(&mut updated, sections, tabs);
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        if tabs_refused {
+            self.show_notice("기본 탭 간격은 이 구역에 적용할 수 없어 그대로 두었습니다.");
+        }
+        Ok(updated != version)
+    }
+
+    /// 구역 설정 '선택된 문자열': 창을 연 뒤 판·구역·블록이 그대로일 때만 블록만의 구역을 만들어 쓴다.
+    /// 캐럿은 새 구역의 처음으로 간다.
+    pub(crate) fn apply_selected_text_section_settings(
+        &mut self, captured: (DocumentVersion, usize), block: (TextPosition, TextPosition),
+        settings: jueony_editor_native::SectionSettings, tabs: Option<PageLength>,
+    ) -> Result<(), DocumentError> {
+        let (version, section, _, _) = self.current_section_settings()?;
+        if (version, section) != captured || self.section_scope_selection() != Some(block) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.set_selected_text_section_settings(version, block.0, block.1, settings)?;
+        let mut updated = receipt.version;
+        let new_section = receipt.caret.paragraph.section;
+        let tabs_refused = self.apply_tabs_to(&mut updated, new_section..=new_section, tabs);
+        self.cancel_pending_input();
+        self.cancel_read_only_body_span();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: receipt.caret }));
+        if tabs_refused {
+            self.show_notice("기본 탭 간격은 이 구역에 적용할 수 없어 그대로 두었습니다.");
+        }
+        Ok(())
+    }
+
+    /// 구역 `sections`의 기본 탭 간격을 `tabs`로 맞춘다. 쓰지 못한 구역이 있으면 `true`.
+    fn apply_tabs_to(&mut self, updated: &mut DocumentVersion, sections: std::ops::RangeInclusive<usize>, tabs: Option<PageLength>) -> bool {
+        let Some(spacing) = tabs else { return false };
+        let mut refused = false;
+        for index in sections {
+            if self.editor.section_default_tab_spacing(*updated, index).ok() == Some(spacing) {
+                continue;
+            }
+            match self.editor.set_section_default_tab_spacing(*updated, index, spacing) {
+                Ok(next) => *updated = next,
+                Err(_) => refused = true,
+            }
+        }
+        refused
+    }
+
     /// 문단 번호 정의마다 견본 글자(글머리표 및 문단 번호 창).
     pub(crate) fn numbering_previews(&self, version: DocumentVersion) -> Vec<(u16, String)> {
         self.editor.paragraph_numbering_previews(version).unwrap_or_default()

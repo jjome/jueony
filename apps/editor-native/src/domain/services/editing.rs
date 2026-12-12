@@ -629,6 +629,34 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 구역 설정의 '선택된 구역'을 한 번의 되돌리기 단계로 쓴다.
+    pub(crate) fn set_selected_sections_settings(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, first: usize, last: usize,
+        settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_selected_sections_settings(document, first, last, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 구역 설정의 '선택된 문자열'을 한 번의 되돌리기 단계로 쓴다. 캐럿은 새 구역의 처음이다.
+    pub(crate) fn set_selected_text_section_settings(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
+        settings: crate::SectionSettings,
+    ) -> Result<EditReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.set_selected_text_section_settings(document, start, end, settings)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn paragraph_bullet(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.engine.paragraph_bullet(&document.document, paragraph)
     }

@@ -962,6 +962,27 @@ fn engine_position(position: TextPosition) -> rhwp_wrap::TextPosition {
     rhwp_wrap::TextPosition { paragraph: body_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn engine_section_settings(settings: crate::SectionSettings) -> rhwp_wrap::SectionSettings {
+    rhwp_wrap::SectionSettings {
+        page_start: match settings.page_start {
+            crate::SectionPageStart::Continue => rhwp_wrap::SectionPageStart::Continue,
+            crate::SectionPageStart::Odd => rhwp_wrap::SectionPageStart::Odd,
+            crate::SectionPageStart::Even => rhwp_wrap::SectionPageStart::Even,
+            crate::SectionPageStart::Number(number) => rhwp_wrap::SectionPageStart::Number(number),
+        },
+        picture_start: settings.picture_start,
+        table_start: settings.table_start,
+        equation_start: settings.equation_start,
+        hide_first_header: settings.hide_first_header,
+        hide_first_footer: settings.hide_first_footer,
+        hide_first_master_page: settings.hide_first_master_page,
+        hide_first_border: settings.hide_first_border,
+        hide_first_fill: settings.hide_first_fill,
+        hide_empty_lines: settings.hide_empty_lines,
+        column_spacing: rhwp_wrap::PageLength(settings.column_spacing.0),
+    }
+}
+
 fn app_weight(value: rhwp_wrap::FontWeight) -> FontWeight {
     match value {
         rhwp_wrap::FontWeight::Regular => FontWeight::Regular,
@@ -1346,25 +1367,20 @@ impl DocumentEngine for RhwpWrap {
     fn set_section_settings(
         &self, document: &mut Document, section: usize, settings: crate::SectionSettings,
     ) -> Result<bool, DocumentError> {
-        let settings = rhwp_wrap::SectionSettings {
-            page_start: match settings.page_start {
-                crate::SectionPageStart::Continue => rhwp_wrap::SectionPageStart::Continue,
-                crate::SectionPageStart::Odd => rhwp_wrap::SectionPageStart::Odd,
-                crate::SectionPageStart::Even => rhwp_wrap::SectionPageStart::Even,
-                crate::SectionPageStart::Number(number) => rhwp_wrap::SectionPageStart::Number(number),
-            },
-            picture_start: settings.picture_start,
-            table_start: settings.table_start,
-            equation_start: settings.equation_start,
-            hide_first_header: settings.hide_first_header,
-            hide_first_footer: settings.hide_first_footer,
-            hide_first_master_page: settings.hide_first_master_page,
-            hide_first_border: settings.hide_first_border,
-            hide_first_fill: settings.hide_first_fill,
-            hide_empty_lines: settings.hide_empty_lines,
-            column_spacing: rhwp_wrap::PageLength(settings.column_spacing.0),
-        };
-        document.set_section_settings(section, settings).map_err(edit_error)
+        document.set_section_settings(section, engine_section_settings(settings)).map_err(edit_error)
+    }
+
+    fn set_selected_sections_settings(
+        &self, document: &mut Document, first: usize, last: usize, settings: crate::SectionSettings,
+    ) -> Result<bool, DocumentError> {
+        document.set_selected_sections_settings(first, last, engine_section_settings(settings)).map_err(edit_error)
+    }
+
+    fn set_selected_text_section_settings(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, settings: crate::SectionSettings,
+    ) -> Result<TextPosition, DocumentError> {
+        document.set_selected_text_section_settings(engine_position(start), engine_position(end), engine_section_settings(settings))
+            .map(app_position).map_err(edit_error)
     }
 
     fn paragraph_bullet(&self, document: &Document, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {

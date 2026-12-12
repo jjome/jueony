@@ -4855,6 +4855,22 @@ impl Document {
         self.inner.set_section_settings(section, settings)
     }
 
+    /// 구역 설정의 적용 범위 '선택된 구역': 구역 `first..=last`마다 같은 설정을 쓴다. 모두
+    /// 들어가거나 아무것도 바뀌지 않는다. 바뀐 것이 있으면 `Ok(true)`.
+    pub fn set_selected_sections_settings(
+        &mut self, first: usize, last: usize, settings: SectionSettings,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_selected_sections_settings(first..=last, settings)
+    }
+
+    /// 구역 설정의 적용 범위 '선택된 문자열': 한글처럼 블록 `start..end` 앞뒤에서 구역을 나눠
+    /// 블록만의 구역을 만들고 그 구역에 설정을 쓴다. 그 구역의 처음을 돌려준다.
+    pub fn set_selected_text_section_settings(
+        &mut self, start: TextPosition, end: TextPosition, settings: SectionSettings,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.set_selected_text_section_settings(start, end, settings)
+    }
+
     /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.
     pub fn section_columns(&self, section: usize) -> Result<(u8, PageLength), PageSetupError> {
         self.inner.section_columns(section)

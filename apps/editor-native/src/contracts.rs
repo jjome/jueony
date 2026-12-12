@@ -1807,6 +1807,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 구역 설정의 '선택된 구역': 구역 `first..=last`에 모두 쓰거나 아무것도 쓰지 않는다.
+    fn set_selected_sections_settings(
+        &self, _: &mut Self::Document, _: usize, _: usize, _: crate::SectionSettings,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 구역 설정의 '선택된 문자열': 블록 `start..end`만의 구역을 만들어 쓰고 그 구역의 처음을 돌려준다.
+    fn set_selected_text_section_settings(
+        &self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: crate::SectionSettings,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_columns(&self, document: &Self::Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError>;
 
     fn set_section_columns(

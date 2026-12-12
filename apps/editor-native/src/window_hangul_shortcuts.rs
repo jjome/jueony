@@ -816,7 +816,7 @@ mod key_tests {
     fn hangul_help_chords_reach_the_commands_their_menu_rows_run() {
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_B, VK_D, VK_E, VK_F, VK_H, VK_L, VK_O, VK_R, VK_S, VK_T, VK_U};
         let menu = |command| Some(ChordAction::Menu(command));
-        assert_eq!(chord_action(LEAD_N, VK_G.0), menu(MenuCommand::AllSectionsPageSetup));
+        assert_eq!(chord_action(LEAD_N, VK_G.0), menu(MenuCommand::SectionSettings));
         assert_eq!(chord_action(LEAD_N, VK_L.0), Some(ChordAction::List(super::super::window_chrome::LIST_PARAGRAPH_BAND)));
         assert_eq!(chord_action(LEAD_N, VK_B.0), menu(MenuCommand::ShapeTextBox));
         assert_eq!(chord_action(LEAD_K, VK_H.0), menu(MenuCommand::InsertHyperlink));

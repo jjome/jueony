@@ -5,9 +5,8 @@
 //! HWPX로 저장해 다시 열었을 때도 같은 값인지 확인한다. 어느 하나라도 어긋나면 편집 전
 //! 체크포인트로 되돌린다. 기본 탭 간격은 `section_tabs`가 따로 맡는다.
 
-use ::rhwp::model::{control::Control, document::{Section, SectionDef}, raw_provenance::record_digest};
+use ::rhwp::model::{control::Control, document::{Section, SectionDef}, raw_provenance::{record_digest, section_model_digest}};
 
-use super::page_setup::matches_updated_section;
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::EngineDocument;
 use crate::{DocumentFormat, EditDocumentError, PageLength};
@@ -123,6 +122,21 @@ fn settings_json(settings: SectionSettings) -> String {
     )
 }
 
+/// 줄 배치 캐시를 뺀 구역 모델이 예상과 같은지. 빈 줄 감추기는 쪽 배치를 다시 하므로 캐시는
+/// 실제 것을 쓴다. `matches_updated_section`과 달리 캐시가 없는 문단(해결되지 않은 탭 옆처럼
+/// 저장본에 캐시를 두지 않는 문단)도 받아들인다: 구역 설정은 줄을 다시 접지 않는다.
+fn matches_without_line_caches(mut expected: Section, actual: &Section) -> bool {
+    if expected.paragraphs.len() != actual.paragraphs.len() {
+        return false;
+    }
+    for (expected, actual) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+        expected.line_segs.clone_from(&actual.line_segs);
+        expected.layout_only_fill_lines = actual.layout_only_fill_lines;
+        expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+    }
+    section_model_digest(&expected) == section_model_digest(actual)
+}
+
 /// 구역 머리 문단의 구역 정의 제어 하나. 모델의 구역 정의와 같은 기록이어야 한다.
 fn single_owner(section: &mut Section) -> Option<&mut SectionDef> {
     let definition = record_digest(&section.section_def);
@@ -185,8 +199,7 @@ impl EngineDocument {
         let result = apply(&mut self.core, index, &json).and_then(|()| {
             let document = self.core.document();
             let actual = document.sections.get(index).ok_or(EditFailed)?;
-            // 빈 줄 감추기는 쪽 배치를 다시 하므로 줄 배치 캐시는 실제 것을 쓴다.
-            if !matches_updated_section(expected, actual, true)
+            if !matches_without_line_caches(expected, actual)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
                 || self.section_settings(index)? != settings
@@ -265,6 +278,22 @@ mod tests {
                 let reopened = open_document(&document.encode(format).unwrap()).unwrap();
                 assert_eq!(reopened.section_settings(0), Ok(next), "{format:?} {start:?}");
             }
+        }
+    }
+
+    /// A paragraph beside an unresolved tab is saved without a line cache; changing the section's
+    /// settings must still be accepted there.
+    #[test]
+    fn section_settings_accept_paragraphs_saved_without_a_line_cache() {
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/section-default-tabs.hwpx");
+        let seed = open_document(fixture).unwrap();
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let base = document.section_settings(0).unwrap();
+            let settings = SectionSettings { page_start: SectionPageStart::Number(3), hide_empty_lines: true, ..base };
+            assert_eq!(document.set_section_settings(0, settings), Ok(true), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_settings(0), Ok(settings), "{format:?}");
         }
     }
 

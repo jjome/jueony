@@ -906,6 +906,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_field_input(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_field_input(document, at, spec, editable))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn mail_merge_fields(&self, document: &EngineDocument<E>) -> Vec<String> {
         self.engine.mail_merge_fields(&document.document)
     }

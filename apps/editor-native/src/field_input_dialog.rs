@@ -1,0 +1,385 @@
+//! Hangul 2024's 필드 입력 dialog (Ctrl+K,E): 누름틀, 사용자 정보, 문서 요약, 작성한 날짜 and
+//! 파일 이름/경로 tabs. Each tab names one field kind; 넣기 returns the field with the type and
+//! command Hangul 2024 writes for it.
+
+use std::cell::{Cell, RefCell};
+
+use jueony_editor_native::FieldInputSpec;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, SYSTEMTIME, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{CheckRadioButton, IsDlgButtonChecked};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    IDCANCEL, IDOK, LB_ADDSTRING, LB_GETCURSEL, LB_SETCURSEL, SW_HIDE, SW_SHOW, SendMessageW, SetWindowLongPtrW,
+    SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WM_LBUTTONDOWN,
+};
+use windows::core::PCWSTR;
+
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, off};
+
+const INSERT: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const EDITABLE: u16 = 2600;
+const GUIDE: u16 = 2601;
+const MEMO: u16 = 2602;
+const NAME: u16 = 2603;
+const USER_LIST: u16 = 2611;
+const SUMMARY_LIST: u16 = 2621;
+const NATION: u16 = 2631;
+const DATE_LIST: u16 = 2633;
+const FILE_ONLY: u16 = 2641;
+const FILE_NAME: u16 = 2642;
+const WITH_PATH: u16 = 2643;
+const FULL_PATH: u16 = 2644;
+const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+
+/// Controls shown on each tab, by ID range (labels take IDs in the same range).
+const TABS: [std::ops::RangeInclusive<u16>; 5] = [2601..=2609, 2610..=2619, 2620..=2629, 2630..=2639, 2640..=2649];
+const TAB_LABELS: [&str; 5] = ["누름틀", "사용자 정보", "문서 요약", "작성한 날짜", "파일 이름/경로"];
+
+// Positions follow Hangul 2024's 필드 입력 (client 550 x 614), read from its accessibility tree.
+static LAYOUT: Layout = Layout {
+    width: 550,
+    height: 600,
+    controls: &CONTROLS,
+    decor: &[Decor::Tabs { x: 26, y: 50, labels: &TAB_LABELS }, Decor::Frame([16, 71, 429, 488])],
+};
+
+static CONTROLS: [Control; 21] = [
+    c(EDITABLE, Kind::Check, [33, 524, 200, 18], "양식 모드에서 편집 가능"),
+    c(INSERT, Kind::DefaultButton, [457, 42, 80, 28], "넣기(&D)"),
+    c(CANCEL, Kind::Button, [457, 76, 80, 28], "취소"),
+    c(2604, Kind::Label, [33, 88, 120, 24], "입력할 내용의 안내문"),
+    c(GUIDE, Kind::Field, [33, 118, 395, 24], ""),
+    c(2605, Kind::Label, [33, 148, 80, 24], "메모 내용"),
+    c(MEMO, Kind::Field, [33, 178, 395, 280], ""),
+    c(2606, Kind::Label, [33, 464, 80, 24], "필드 이름"),
+    c(NAME, Kind::Field, [33, 494, 395, 24], ""),
+    c(2610, Kind::Label, [33, 88, 100, 24], "개인 정보 목록"),
+    c(USER_LIST, Kind::List, [30, 115, 401, 406], ""),
+    c(2620, Kind::Label, [33, 88, 100, 24], "문서 요약 목록"),
+    c(SUMMARY_LIST, Kind::List, [30, 115, 401, 406], ""),
+    c(2630, Kind::Label, [33, 88, 50, 24], "국가 선택"),
+    c(NATION, Kind::Combo, [86, 88, 342, 24], ""),
+    c(2632, Kind::Label, [33, 118, 100, 24], "날짜 형식 목록"),
+    c(DATE_LIST, Kind::List, [30, 145, 401, 376], ""),
+    c(FILE_ONLY, Kind::Radio, [45, 110, 120, 18], "파일 이름만"),
+    off(FILE_NAME, Kind::Field, [65, 131, 348, 24], ""),
+    // Hangul's 경로 포함 command could not be read from Hangul yet, so it stays off.
+    off(WITH_PATH, Kind::Radio, [45, 164, 120, 18], "경로 포함"),
+    off(FULL_PATH, Kind::Field, [65, 185, 348, 24], ""),
+];
+
+/// 사용자 정보: each entry and the command Hangul 2024 writes for it.
+pub(crate) const USER_INFO: [(&str, &str); 12] = [
+    ("사용자 이름", "$UserName"), ("회사 이름", "$Company"), ("부서 이름", "$Department"), ("직책 이름", "$Position"),
+    ("전화번호(회사)", "$OfficeTelephone"), ("팩스 번호", "$Fax"), ("전화번호(집)", "$HomeTelephone"),
+    ("핸드폰 번호", "$Mobilephone"), ("전자 우편1", "$Email1"), ("전자 우편2", "$Email2"), ("홈페이지", "$Homepage"),
+    ("기타", "$Etc"),
+];
+
+/// 문서 요약: each entry and the command Hangul 2024 writes for it.
+pub(crate) const SUMMARY: [(&str, &str); 6] = [
+    ("제목", "$title"), ("주제", "$subject"), ("지은이", "$author"), ("날짜", "$date"), ("키워드", "$keyword"),
+    ("기타", "$etc"),
+];
+
+/// 작성한 날짜's formats, in Hangul 2024's order: (command, 날짜 형식) as Hangul writes them.
+pub(crate) const DATE_FORMATS: [(&str, &str); 15] = [
+    (r"\:1년 2월 3일;0;", "YYYY년 M월 D일"),
+    (r"\:1년 2월 3일 (6);0;", "YYYY년 M월 D일 (E)"),
+    (r"\:!년 2월 3일;0;", "YY년 M월 D일"),
+    (r"\:1. 2. 3.;0;", "YYYY. M. D."),
+    (r"\:!/02/03;0;", "YY/MM/DD"),
+    (r"\:!-2-3 7 4\:05;0;", "YY-M-D a h:mm"),
+    (r"\:!-2-3 4\:05 +;0;", "YY-M-D h:mm A"),
+    (r"\:1年 2月 3日;0;", "YYYY年 M月 D日"),
+    (r"\:1年 2月 3日 (~9);0;", "YYYY年 M月 D日 (g)"),
+    (r"\:1年 2月 3日 (~6);0;", "YYYY年 M月 D日 (G)"),
+    (r"\:!年 2月 3日;0;", "YY年 M月 D日"),
+    (r"D\:;0;", "N"),
+    (r"d\:;0;", "n"),
+    (r"T\:;0;", "T"),
+    (r"t\:;0;", "t"),
+];
+
+/// The day and time a date format shows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Moment {
+    pub(crate) year: u16,
+    pub(crate) month: u16,
+    pub(crate) day: u16,
+    /// 0 is Sunday.
+    pub(crate) weekday: u16,
+    pub(crate) hour: u16,
+    pub(crate) minute: u16,
+}
+
+impl From<SYSTEMTIME> for Moment {
+    fn from(time: SYSTEMTIME) -> Self {
+        Self { year: time.wYear, month: time.wMonth, day: time.wDay, weekday: time.wDayOfWeek % 7, hour: time.wHour, minute: time.wMinute }
+    }
+}
+
+/// `moment` in date format `index` of [`DATE_FORMATS`], as Hangul shows it.
+pub(crate) fn format_date(index: usize, moment: Moment) -> String {
+    let Moment { year, month, day, weekday, hour, minute } = moment;
+    let short = year % 100;
+    let weekday = usize::from(weekday);
+    let korean = ["일", "월", "화", "수", "목", "금", "토"][weekday];
+    let chinese = ["日", "一", "二", "三", "四", "五", "六"][weekday];
+    let japanese = ["日", "月", "火", "水", "木", "金", "土"][weekday];
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let morning = hour < 12;
+    match index {
+        0 => format!("{year}년 {month}월 {day}일"),
+        1 => format!("{year}년 {month}월 {day}일 ({korean})"),
+        2 => format!("{short:02}년 {month}월 {day}일"),
+        3 => format!("{year}. {month}. {day}."),
+        4 => format!("{short:02}/{month:02}/{day:02}"),
+        5 => format!("{short:02}-{month}-{day} {} {twelve}:{minute:02}", if morning { "오전" } else { "오후" }),
+        6 => format!("{short:02}-{month}-{day} {twelve}:{minute:02} {}", if morning { "A.M." } else { "P.M." }),
+        7 => format!("{year}年 {month}月 {day}日"),
+        8 => format!("{year}年 {month}月 {day}日 ({chinese})"),
+        9 => format!("{year}年 {month}月 {day}日 ({japanese})"),
+        10 => format!("{short:02}年 {month}月 {day}日"),
+        11 => format!("{year}년 {month}월 {day}일 {korean}요일"),
+        12 => format!("{year:04}-{month:02}-{day:02}"),
+        13 => format!("{hour}:{minute:02}"),
+        _ => format!("{} {twelve}:{minute:02}", if morning { "오전" } else { "오후" }),
+    }
+}
+
+/// The file the 파일 이름/경로 tab names: its name alone and with its folder.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FileNames {
+    pub(crate) name: String,
+    pub(crate) path: String,
+}
+
+/// What the dialog's tabs and fields held when 넣기 was pressed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Entries {
+    pub(crate) tab: usize,
+    pub(crate) guide: String,
+    pub(crate) memo: String,
+    pub(crate) name: String,
+    pub(crate) user: Option<usize>,
+    pub(crate) summary: Option<usize>,
+    pub(crate) date: Option<usize>,
+}
+
+/// The field 넣기 puts in for `entries`, or None when the tab has nothing chosen.
+pub(crate) fn chosen_field(entries: &Entries, moment: Moment, files: &FileNames) -> Option<FieldInputSpec> {
+    Some(match entries.tab {
+        0 => FieldInputSpec::ClickHere {
+            guide: entries.guide.trim().to_owned(), memo: entries.memo.clone(), name: entries.name.trim().to_owned(),
+        },
+        1 => FieldInputSpec::UserInfo { command: USER_INFO.get(entries.user?)?.1.to_owned(), shown: String::new() },
+        2 => FieldInputSpec::Summary { command: SUMMARY.get(entries.summary?)?.1.to_owned(), shown: String::new() },
+        3 => {
+            let index = entries.date?;
+            let (command, format) = DATE_FORMATS.get(index)?;
+            FieldInputSpec::DocDate { command: (*command).to_owned(), format: (*format).to_owned(), shown: format_date(index, moment) }
+        }
+        _ => {
+            // 파일 이름만; 경로 포함 waits for its command to be read from Hangul.
+            FieldInputSpec::Path { command: "$F".to_owned(), shown: files.name.clone() }
+        }
+    })
+}
+
+/// The guide a new 누름틀 shows, as in Hangul 2024.
+pub(crate) const DEFAULT_GUIDE: &str = "이곳을 마우스로 누르고 내용을 입력하세요.";
+
+struct State {
+    moment: Moment,
+    files: FileNames,
+    tab: Cell<usize>,
+    result: RefCell<Option<(FieldInputSpec, bool)>>,
+}
+
+/// Shows 필드 입력; returns the field to put in and whether it is 양식 모드에서 편집 가능.
+pub(crate) fn choose_field(owner: HWND, now: SYSTEMTIME, files: FileNames) -> Option<(FieldInputSpec, bool)> {
+    let state = State { moment: now.into(), files, tab: Cell::new(0), result: RefCell::new(None) };
+    let template = hd::template("필드 입력", &LAYOUT);
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+        )
+    };
+    state.result.into_inner()
+}
+
+fn state(window: HWND) -> Option<&'static State> {
+    unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() }
+}
+
+fn text(window: HWND, id: u16) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return String::new() };
+    let length = unsafe { GetWindowTextLengthW(control) }.max(0) as usize;
+    let mut buffer = vec![0_u16; length + 1];
+    let read = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..read])
+}
+
+fn set_text(window: HWND, id: u16, value: &str) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+    }
+}
+
+fn fill_list(window: HWND, id: u16, entries: impl IntoIterator<Item = String>) {
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return };
+    for entry in entries {
+        let wide: Vec<u16> = entry.encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+    }
+    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None) };
+}
+
+fn list_selection(window: HWND, id: u16) -> Option<usize> {
+    let list = unsafe { GetDlgItem(Some(window), i32::from(id)) }.ok()?;
+    usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok()
+}
+
+fn show_tab(window: HWND, tab: usize) {
+    for (index, ids) in TABS.into_iter().enumerate() {
+        for id in ids {
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { ShowWindow(control, if index == tab { SW_SHOW } else { SW_HIDE }) };
+            }
+        }
+    }
+}
+
+fn entries(window: HWND, tab: usize) -> Entries {
+    Entries {
+        tab,
+        guide: text(window, GUIDE),
+        memo: text(window, MEMO),
+        name: text(window, NAME),
+        user: list_selection(window, USER_LIST),
+        summary: list_selection(window, SUMMARY_LIST),
+        date: list_selection(window, DATE_LIST),
+    }
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+        hd::place(window, owner, &LAYOUT);
+        set_text(window, GUIDE, DEFAULT_GUIDE);
+        fill_list(window, USER_LIST, USER_INFO.iter().map(|(label, _)| (*label).to_owned()));
+        fill_list(window, SUMMARY_LIST, SUMMARY.iter().map(|(label, _)| (*label).to_owned()));
+        hd::fill_combo(window, NATION, &["대한민국"], 0);
+        if let Some(state) = state(window) {
+            fill_list(window, DATE_LIST, (0..DATE_FORMATS.len()).map(|index| format_date(index, state.moment)));
+            set_text(window, FILE_NAME, &state.files.name);
+            set_text(window, FULL_PATH, &state.files.path);
+        }
+        let _ = unsafe { CheckRadioButton(window, i32::from(FILE_ONLY), i32::from(WITH_PATH), i32::from(FILE_ONLY)) };
+        show_tab(window, 0);
+        if let Ok(field) = unsafe { GetDlgItem(Some(window), i32::from(GUIDE)) } {
+            let _ = unsafe { SetFocus(Some(field)) };
+        }
+        return 0;
+    }
+    let Some(state) = state(window) else { return 0 };
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    match message {
+        WM_CLOSE => {
+            let _ = unsafe { EndDialog(window, CANCEL as isize) };
+            1
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
+            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+                state.tab.set(tab);
+                hd::set_active_tab(window, tab);
+                show_tab(window, tab);
+            }
+            1
+        }
+        WM_COMMAND => match (word.0 as u16, (word.0 >> 16) as u16) {
+            (id @ (FILE_ONLY | WITH_PATH), 0) => {
+                let _ = unsafe { CheckRadioButton(window, i32::from(FILE_ONLY), i32::from(WITH_PATH), i32::from(id)) };
+                1
+            }
+            (CANCEL, 0) => {
+                let _ = unsafe { EndDialog(window, CANCEL as isize) };
+                1
+            }
+            // 넣기, or a double click on a list entry.
+            (INSERT, 0) | (USER_LIST | SUMMARY_LIST | DATE_LIST, 2) => {
+                let editable = unsafe { IsDlgButtonChecked(window, i32::from(EDITABLE)) } == 1;
+                if let Some(field) = chosen_field(&entries(window, state.tab.get()), state.moment, &state.files) {
+                    *state.result.borrow_mut() = Some((field, editable));
+                    let _ = unsafe { EndDialog(window, INSERT as isize) };
+                }
+                1
+            }
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Saturday 12 December 2026, 15:24, as Hangul 2024 showed each format.
+    const SATURDAY: Moment = Moment { year: 2026, month: 12, day: 12, weekday: 6, hour: 15, minute: 24 };
+
+    #[test]
+    fn every_date_format_shows_what_hangul_shows() {
+        let shown: Vec<String> = (0..DATE_FORMATS.len()).map(|index| format_date(index, SATURDAY)).collect();
+        assert_eq!(shown, [
+            "2026년 12월 12일", "2026년 12월 12일 (토)", "26년 12월 12일", "2026. 12. 12.", "26/12/12",
+            "26-12-12 오후 3:24", "26-12-12 3:24 P.M.", "2026年 12月 12日", "2026年 12月 12日 (六)",
+            "2026年 12月 12日 (土)", "26年 12月 12日", "2026년 12월 12일 토요일", "2026-12-12", "15:24", "오후 3:24",
+        ]);
+        let morning = Moment { year: 2007, month: 3, day: 4, weekday: 0, hour: 0, minute: 5 };
+        assert_eq!(format_date(4, morning), "07/03/04");
+        assert_eq!(format_date(5, morning), "07-3-4 오전 12:05");
+        assert_eq!(format_date(6, morning), "07-3-4 12:05 A.M.");
+        assert_eq!(format_date(11, morning), "2007년 3월 4일 일요일");
+    }
+
+    #[test]
+    fn each_tab_chooses_its_field_with_hangul_s_command() {
+        let files = FileNames { name: "보고서.hwpx".into(), path: r"C:\문서\보고서.hwpx".into() };
+        let base = Entries { guide: " 이름 ".into(), memo: "메모".into(), name: " 성명 ".into(), user: Some(1), summary: Some(2), date: Some(12), ..Entries::default() };
+        let pick = |tab: usize| chosen_field(&Entries { tab, ..base.clone() }, SATURDAY, &files);
+        assert_eq!(pick(0), Some(FieldInputSpec::ClickHere { guide: "이름".into(), memo: "메모".into(), name: "성명".into() }));
+        assert_eq!(pick(1), Some(FieldInputSpec::UserInfo { command: "$Company".into(), shown: String::new() }));
+        assert_eq!(pick(2), Some(FieldInputSpec::Summary { command: "$author".into(), shown: String::new() }));
+        assert_eq!(pick(3), Some(FieldInputSpec::DocDate {
+            command: r"d\:;0;".into(), format: "n".into(), shown: "2026-12-12".into(),
+        }));
+        assert_eq!(pick(4), Some(FieldInputSpec::Path { command: "$F".into(), shown: "보고서.hwpx".into() }));
+        assert_eq!(chosen_field(&Entries { tab: 3, date: None, ..base.clone() }, SATURDAY, &files), None);
+    }
+
+    #[test]
+    fn the_layout_lists_hangul_s_tabs_and_every_control_once() {
+        assert_eq!(TAB_LABELS, ["누름틀", "사용자 정보", "문서 요약", "작성한 날짜", "파일 이름/경로"]);
+        let mut ids: Vec<u16> = CONTROLS.iter().map(|control| control.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), CONTROLS.len());
+        assert!(CONTROLS.iter().any(|control| control.id == EDITABLE));
+        // Every tab's controls are in its ID range, so switching tabs shows exactly them.
+        for control in CONTROLS.iter().filter(|control| ![INSERT, CANCEL, EDITABLE].contains(&control.id)) {
+            assert!(TABS.iter().any(|range| range.contains(&control.id)), "{}", control.text);
+        }
+    }
+}

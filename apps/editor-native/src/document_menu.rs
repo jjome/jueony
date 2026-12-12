@@ -626,6 +626,11 @@ pub(crate) enum MenuCommand {
     DocumentInfo = 2511,
     /// 문서마당 (Ctrl+Alt+N): Jueony's templates and the active 업무's 기관 양식.
     DocumentMadang = 2512,
+    /// 날짜/시간 문자열 (Ctrl+K,D): today in the last 날짜/시간 형식, with no dialog.
+    InsertCalendarStampNow = 2520,
+    /// 필드 입력 (Ctrl+K,E): the dialog with the 누름틀, 사용자 정보, 문서 요약, 작성한 날짜 and
+    /// 파일 이름/경로 tabs.
+    FieldInput = 2521,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -784,14 +789,15 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphBothMarginKeys, w!("문단 양쪽 여백 키 방향 (Ctrl+F7/F8)…")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::QuickHangingIndent, w!("빠른 내어쓰기\tShift+Tab")),
-        (MenuCommand::Find, w!("본문 찾기\tCtrl+Q,F / Ctrl+F")),
+        (MenuCommand::Find, w!("찾기…\tCtrl+Q,F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+F2 / Ctrl+Q,A / Ctrl+H")),
         (MenuCommand::FindNext, w!("다음 찾기\tCtrl+L")),
         (MenuCommand::GoTo, w!("찾아가기...\tAlt+G")),
         (MenuCommand::PreviousCaretPosition, w!("이전 커서 위치\tCtrl+=")),
         (MenuCommand::NextCaretPosition, w!("다음 커서 위치\tCtrl+Shift+=")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
-        (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
+        (MenuCommand::InsertCalendarStampNow, w!("날짜/시간 문자열\tCtrl+K,D")),
+        (MenuCommand::InsertCalendarStamp, w!("날짜/시간 형식…\tCtrl+K,F")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
@@ -880,6 +886,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ViewCellFootnote, w!("표 셀 각주 보기")),
         (MenuCommand::NextCellFootnote, w!("표 셀 다음 각주 보기\tCtrl+G,N")),
         (MenuCommand::ViewTextBoxFootnote, w!("글상자 각주 보기")),
+        (MenuCommand::FieldInput, w!("필드 입력…\tCtrl+K,E")),
         (MenuCommand::InsertInputField, w!("누름틀 넣기")),
         (MenuCommand::EditBodyInputField, w!("캐럿 위치의 누름틀 편집")),
         (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
@@ -1318,7 +1325,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
         command.set_available(menu, false);
     }
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
-    MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
+    let calendar = preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok());
+    MenuCommand::InsertCalendarStamp.set_available(menu, calendar);
+    MenuCommand::InsertCalendarStampNow.set_available(menu, calendar);
     MenuCommand::ParagraphStyleNext.set_available(menu, preview.is_some_and(|preview| {
         preview.current_style_rename_id().is_some()
     }));

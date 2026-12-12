@@ -483,6 +483,17 @@ impl Preview {
         Ok(())
     }
 
+    /// 필드 입력 (Ctrl+K,E): the chosen field at the caret, which then follows its text.
+    pub(crate) fn insert_field_input(&mut self, spec: &jueony_editor_native::FieldInputSpec, editable: bool) -> Result<(), DocumentError> {
+        if !self.can_insert_document() {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.insert_field_input(self.version, self.caret, spec, editable)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     /// OLE 개체 삽입: the embedded object goes in at the caret as an inline object, and the caret
     /// follows it.
     pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32) -> Result<(), DocumentError> {

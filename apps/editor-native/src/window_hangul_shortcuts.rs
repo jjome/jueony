@@ -200,7 +200,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         // 하이퍼링크, 상호 참조, 필드 입력(누름틀), 개요 번호 모양
         (LEAD_K, key) if key == H.0 => ChordAction::Menu(MenuCommand::InsertHyperlink),
         (LEAD_K, key) if key == VK_R.0 => ChordAction::Menu(MenuCommand::InsertCrossReference),
-        (LEAD_K, key) if key == VK_E.0 => ChordAction::Menu(MenuCommand::InsertInputField),
+        (LEAD_K, key) if key == VK_E.0 => ChordAction::Menu(MenuCommand::FieldInput),
         (LEAD_K, key) if key == VK_O.0 => ChordAction::List(super::window_chrome::LIST_OUTLINE_SHAPE),
         // 차례 새로 고침·모든 차례 새로 고침, 제목 차례 표시, 차례 숨기기, 색인 표시 달기
         (LEAD_K, key) if key == VK_U.0 || key == VK_A.0 => ChordAction::Menu(MenuCommand::RefreshContents),
@@ -833,7 +833,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_N, VK_B.0), menu(MenuCommand::ShapeTextBox));
         assert_eq!(chord_action(LEAD_K, VK_H.0), menu(MenuCommand::InsertHyperlink));
         assert_eq!(chord_action(LEAD_K, VK_R.0), menu(MenuCommand::InsertCrossReference));
-        assert_eq!(chord_action(LEAD_K, VK_E.0), menu(MenuCommand::InsertInputField));
+        assert_eq!(chord_action(LEAD_K, VK_E.0), menu(MenuCommand::FieldInput));
         assert_eq!(chord_action(LEAD_K, VK_O.0), Some(ChordAction::List(super::super::window_chrome::LIST_OUTLINE_SHAPE)));
         assert_eq!(chord_action(LEAD_K, VK_U.0), menu(MenuCommand::RefreshContents));
         assert_eq!(chord_action(LEAD_K, VK_A.0), menu(MenuCommand::RefreshContents));

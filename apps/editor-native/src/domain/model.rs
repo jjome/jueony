@@ -50,6 +50,21 @@ pub struct ParagraphStyleOwners {
     pub next_style_sources: Vec<u8>,
 }
 
+/// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldInputSpec {
+    /// 누름틀: 입력할 내용의 안내문, 메모 내용 and 필드 이름.
+    ClickHere { guide: String, memo: String, name: String },
+    /// 사용자 정보, such as `$UserName`.
+    UserInfo { command: String, shown: String },
+    /// 문서 요약, such as `$title`.
+    Summary { command: String, shown: String },
+    /// 작성한 날짜: Hangul's date command and the format it names.
+    DocDate { command: String, format: String, shown: String },
+    /// 파일 이름/경로: `$F` for the file name.
+    Path { command: String, shown: String },
+}
+
 /// Supported positions for decimal page numbers; the values are the stored HWP position codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageNumberLocation {

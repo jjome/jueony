@@ -20,7 +20,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, FormSourceParagraph, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, FormSourceParagraph, FieldInput, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -3939,6 +3939,13 @@ impl Document {
     /// caret after it.
     pub fn insert_mail_merge_field(&mut self, at: TextPosition, name: &str) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_mail_merge_field(at, name)
+    }
+
+    /// 필드 입력 (Ctrl+K,E): a 누름틀, 사용자 정보, 문서 요약, 작성한 날짜 or 파일 이름/경로 field at
+    /// `at`, as Hangul 2024 writes it; `editable` is 양식 모드에서 편집 가능. Returns the caret after
+    /// the field's text (a 누름틀 leaves it at `at`).
+    pub fn insert_field_input(&mut self, at: TextPosition, input: &FieldInput, editable: bool) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_field_input(at, input, editable)
     }
 
     /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their

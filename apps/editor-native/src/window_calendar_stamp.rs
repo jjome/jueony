@@ -7,7 +7,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_D, VK
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, Result, w};
 
-const TITLE: &str = "날짜·시간 문자열";
+/// Hangul 2024's 날짜/시간 형식 dialog title (Ctrl+K,F).
+const TITLE: &str = "날짜/시간";
 const FORMAT: i32 = 610;
 const PREVIEW: i32 = 611;
 const REFRESH: i32 = 612;
@@ -45,7 +46,8 @@ impl WindowState {
             WM_KEYUP if key == VK_D.0 && self.calendar_prefix.get().is_some_and(|prefix| prefix.date_key_pressed) => {
                 let Some(prefix) = self.calendar_prefix.take() else { return false; };
                 if self.calendar_prefix_matches(hwnd, prefix) {
-                    self.run_file_command(hwnd, FileCommand::InsertCalendarStamp);
+                    // Hangul's 날짜/시간 문자열 goes in at once, in the last 날짜/시간 형식.
+                    self.run_file_command(hwnd, FileCommand::InsertCalendarStampNow);
                 }
                 true
             }
@@ -115,7 +117,9 @@ impl WindowState {
         self.calendar_prefix.set(None);
     }
 
-    pub(super) fn insert_calendar_stamp(&self, hwnd: HWND) {
+    /// `ask`: 날짜/시간 형식 (Ctrl+K,F) asks for the format first; 날짜/시간 문자열 (Ctrl+K,D)
+    /// puts in the last format used, as Hangul does.
+    pub(super) fn insert_calendar_stamp(&self, hwnd: HWND, ask: bool) {
         let target = self.preview.borrow().calendar_stamp_target();
         let Ok(target) = target else {
             return self.set_notice(hwnd, "날짜·시간을 넣을 일반 본문 위치를 선택하세요.");
@@ -127,6 +131,16 @@ impl WindowState {
         let profile = self.view_profile.borrow().clone()
             .map(Ok).unwrap_or_else(|| ProfileDirectory::for_current_user(ProfileArea::ViewPreferences));
         let stored = profile.as_ref().ok().and_then(crate::preference_session::calendar_format);
+        if !ask {
+            let format = immediate_format(stored);
+            let text = format_time(local_time(), format);
+            let result = self.preview.borrow_mut().insert_calendar_stamp(target, &text);
+            if let Err(error) = result {
+                return self.set_notice(hwnd, calendar_error(error));
+            }
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            return self.refresh_file_view(hwnd);
+        }
         let (format, text) = match choose(hwnd, stored) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
@@ -137,11 +151,7 @@ impl WindowState {
         }
         let result = self.preview.borrow_mut().insert_calendar_stamp(target, &text);
         if let Err(error) = result {
-            return self.set_notice(hwnd, match error {
-                DocumentError::ProtectedDocument => "수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.",
-                DocumentError::StaleVersion | DocumentError::InvalidRange => "문서나 입력 위치가 바뀌었습니다. 날짜·시간을 다시 선택하세요.",
-                _ => "현재 위치에 날짜·시간을 넣을 수 없습니다.",
-            });
+            return self.set_notice(hwnd, calendar_error(error));
         }
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         self.refresh_file_view(hwnd);
@@ -150,6 +160,19 @@ impl WindowState {
             self.set_notice(hwnd, "날짜·시간을 넣었습니다. 마지막 형식을 저장하지 못했습니다.");
         }
     }
+}
+
+fn calendar_error(error: DocumentError) -> &'static str {
+    match error {
+        DocumentError::ProtectedDocument => "수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.",
+        DocumentError::StaleVersion | DocumentError::InvalidRange => "문서나 입력 위치가 바뀌었습니다. 날짜·시간을 다시 선택하세요.",
+        _ => "현재 위치에 날짜·시간을 넣을 수 없습니다.",
+    }
+}
+
+/// The format 날짜/시간 문자열 uses: the one last chosen in 날짜/시간 형식, else the default.
+fn immediate_format(stored: Option<CalendarStampFormat>) -> CalendarStampFormat {
+    stored.unwrap_or_default()
 }
 
 struct Choice {
@@ -163,7 +186,7 @@ pub(crate) fn today_iso() -> String {
     format_time(local_time(), CalendarStampFormat::DateIso)
 }
 
-fn local_time() -> SYSTEMTIME {
+pub(super) fn local_time() -> SYSTEMTIME {
     windows::core::link!("kernel32.dll" "system" fn GetLocalTime(time: *mut SYSTEMTIME) -> ());
     let mut time = SYSTEMTIME::default();
     unsafe { GetLocalTime(&mut time) };
@@ -507,7 +530,7 @@ mod tests {
                 assert!(RESPONSE.take().is_some(), "the late caret opened the date/time chooser");
                 assert_eq!(state.preview.borrow().document_version(), before);
                 state.preview.borrow_mut().return_from_story(at);
-                let text = dialog_response_with(owner, initial, selected, true, false, || trigger_prefix(&window));
+                let text = dialog_response(owner, initial, selected, true, false);
                 let expected = format!("{text}{original}");
                 let snapshot = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&preference).unwrap()).unwrap();
                 assert_eq!(snapshot["format"], id);
@@ -536,6 +559,32 @@ mod tests {
                 }
             }
 
+            // Ctrl+K,D puts in 날짜/시간 문자열 at once, in the last format (날짜와 시각), with no dialog.
+            let stored_bytes = std::fs::read(&preference).unwrap();
+            let (before, caret, original_text) = {
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                (snapshot.version, snapshot.caret, snapshot.text.to_owned())
+            };
+            RESPONSE.set(Some(Response {
+                initial: DateTime, selected: DateTime, accept: false, read_failed: false,
+                deadline: Instant::now() + Duration::from_secs(5),
+            }));
+            let timer = unsafe { SetTimer(Some(owner), 0x79b, 25, Some(answer)) };
+            trigger_prefix(&window);
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            assert!(RESPONSE.take().is_some(), "Ctrl+K,D opened a dialog");
+            {
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!(snapshot.version.revision, before.revision + 1);
+                assert_eq!(snapshot.caret, caret + "2026.12.12 10:00:00".len());
+                assert_eq!(snapshot.text.len(), original_text.len() + "2026.12.12 10:00:00".len());
+            }
+            command(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, original_text);
+            assert_eq!(std::fs::read(&preference).unwrap(), stored_bytes);
+
             let reviewed_bytes = std::fs::read(&preference).unwrap();
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"]).env(RESTART_PROFILE, scratch.path()).output().unwrap();
@@ -561,5 +610,19 @@ mod tests {
             assert_eq!(std::fs::read(&preference).unwrap(), future);
             MACRO_TEST_PROFILE.set(None);
         });
+    }
+}
+
+#[cfg(test)]
+mod immediate_tests {
+    use super::*;
+
+    #[test]
+    fn calendar_stamp_now_uses_the_last_format_or_the_default() {
+        assert_eq!(immediate_format(Some(CalendarStampFormat::Time)), CalendarStampFormat::Time);
+        assert_eq!(immediate_format(Some(CalendarStampFormat::DateKorean)), CalendarStampFormat::DateKorean);
+        assert_eq!(immediate_format(None), CalendarStampFormat::default());
+        // Ctrl+K,F keeps the dialog, named as in Hangul 2024.
+        assert_eq!(TITLE, "날짜/시간");
     }
 }

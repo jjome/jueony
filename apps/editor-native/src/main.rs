@@ -37,6 +37,7 @@ mod page_number_dialog;
 #[cfg(windows)]
 mod header_footer_dialog;
 mod hyperlink_dialog;
+mod field_input_dialog;
 mod color_palette;
 mod new_number_dialog;
 mod control_codes_dialog;

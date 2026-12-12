@@ -356,7 +356,7 @@ thread_local! {
 
 impl WindowState {
     /// A mouse position as a point on the shown page, in page DIPs.
-    fn page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
+    pub(super) fn page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
         let size = self.document_client_size(hwnd)?;
         let preview = self.preview.try_borrow().ok()?;
         let mut point = ClientPoint::from_mouse_parameter(lparam.0);

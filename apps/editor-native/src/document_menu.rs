@@ -620,6 +620,15 @@ pub(crate) enum MenuCommand {
     RunKeyMacro = 2503,
     /// 스크립트 매크로 중지 (Alt+Shift+X): end the macro being recorded.
     StopKeyMacro = 2504,
+    /// 다단 설정 나누기 창: 새 단 영역의 단 수와 간격을 묻고 캐럿 뒤를 나눈다. Ctrl+Alt+Enter는
+    /// 한글처럼 묻지 않고 지금 단 설정 그대로 나눈다(`InsertMultiColumnBreak`).
+    MultiColumnBreakDialog = 2530,
+    /// 머리말/꼬리말 (Ctrl+N,H): 한글의 머리말/꼬리말 창. 만들 자리에 이미 있으면 그것을 편집한다.
+    HeaderFooterDialog = 2531,
+    /// 구역 설정 (Ctrl+N,G): 캐럿이 있는 구역의 시작 번호·간격·감추기.
+    SectionSettings = 2532,
+    /// 문단 번호 모양 (Ctrl+K,N): 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다.
+    NumberBulletDialog = 2533,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -668,6 +677,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ImportCommonSnippets, w!("상용구 가져오기…")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
+        (MenuCommand::SectionSettings, w!("구역 설정...\tCtrl+N,G")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::PageNumberPlacement, w!("쪽 번호 위치...\tCtrl+N,P")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
@@ -760,6 +770,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ExportPortableParagraphStyles, w!("스타일 내보내기 (.json)…")),
         (MenuCommand::ExportPortableParagraphStyleBundle, w!("문단 스타일 묶음 내보내기 (.json)…")),
         (MenuCommand::ImportPortableParagraphStyles, w!("스타일 가져오기 (.json)…")),
+        (MenuCommand::NumberBulletDialog, w!("문단 번호 모양...\tCtrl+K,N")),
         (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
         (MenuCommand::CreateBasicNumbering, w!("새 기본 문단 번호…")),
         (MenuCommand::CloneBasicNumbering, w!("기본 문단 번호 모양 복제…")),
@@ -788,7 +799,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         // 쪽 나누기·구역 나누기·이전 구역과 합치기는 붙어 있어야 한다(구역 합치기 Win32 시험).
         (MenuCommand::InsertColumnBreak, w!("단 나누기\tCtrl+Shift+Enter")),
-        (MenuCommand::InsertMultiColumnBreak, w!("다단 설정 나누기…\tCtrl+Alt+Enter")),
+        (MenuCommand::InsertMultiColumnBreak, w!("단 설정 나누기\tCtrl+Alt+Enter")),
+        (MenuCommand::MultiColumnBreakDialog, w!("다단 설정 나누기…")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
         (MenuCommand::RemoveBodyPage, w!("현재 본문 쪽 삭제...")),
         (MenuCommand::HideBodyPage, w!("현재 쪽 감추기 설정…")),
@@ -988,6 +1000,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
         (MenuCommand::PreviousBodyMemo, w!("이전 본문 메모로 이동")),
         (MenuCommand::NextBodyMemo, w!("다음 본문 메모로 이동")),
+        (MenuCommand::HeaderFooterDialog, w!("머리말/꼬리말...\tCtrl+N,H")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),

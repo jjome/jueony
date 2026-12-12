@@ -601,6 +601,23 @@ impl Host {
         Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
     }
 
+    pub(crate) fn paragraph_numbering_previews(&self, version: DocumentVersion) -> Result<Vec<(u16, String)>, DocumentError> {
+        Ok(self.editing.paragraph_numbering_previews(self.current_document(version)?))
+    }
+
+    pub(crate) fn section_settings(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionSettings, DocumentError> {
+        self.editing.section_settings(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_settings(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_settings(document, version, section, settings)
+    }
+
     pub(crate) fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.editing.paragraph_bullet(self.current_document(version)?, paragraph)
     }

@@ -383,7 +383,8 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         &[M::ParagraphStyle, M::ParagraphStyleRename, M::ParagraphStyleCreate, M::CharacterStyle, M::CharacterStyleCreate,
             M::UserStyleShortcuts], "편집 메뉴 / Ctrl+1~0", C::BodyText, V::Partial, "F6은 채팅 구분선 포커스에 쓴다."),
     mapped(99, A::Format, "문단 번호", "Ctrl+K,N", X::Document,
-        &[M::ParagraphNumbering, M::CreateBasicNumbering, M::CloneBasicNumbering], "Ctrl+K,N", C::BodyText, V::Full, ""),
+        &[M::NumberBulletDialog, M::ParagraphNumbering, M::CreateBasicNumbering, M::CloneBasicNumbering], "Ctrl+K,N", C::BodyText,
+        V::Full, "Ctrl+K,N은 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다. 그림 글머리표는 없다."),
     mapped(100, A::Format, "글머리표", "", X::Document, &[M::ParagraphBullet, M::CreateBasicBullet], "편집 메뉴", C::BodyText, V::Full, ""),
     mapped(101, A::Format, "개요 번호", "", X::Document, &[M::ParagraphOutline], "편집 메뉴", C::BodyText, V::Partial,
         "문단 개요 수준만 바꾼다."),
@@ -418,9 +419,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(114, A::Page, "바탕쪽", "", X::Document, &[M::SectionMasterLine, M::SectionMasterPosition], "파일 메뉴", C::Editable,
         V::Partial, "양쪽 공통 한 줄 문구만 편집한다."),
     mapped(115, A::Page, "머리말·꼬리말", "Ctrl+N,H", X::Document,
-        &[M::EditHeader, M::EditFooter, M::CreateHeader, M::CreateFooter, M::DeleteHeader, M::DeleteFooter, M::CenterHeader,
+        &[M::HeaderFooterDialog, M::EditHeader, M::EditFooter, M::CreateHeader, M::CreateFooter, M::DeleteHeader, M::DeleteFooter, M::CenterHeader,
             M::CenterFooter, M::BoldHeader, M::BoldFooter], "Ctrl+N,H", C::BodyText, V::Full,
-        "Ctrl+N,H는 머리말·꼬리말 편집과 만들기를 고르는 메뉴를 연다."),
+        "Ctrl+N,H는 머리말/꼬리말 창을 열고, 고른 자리에 이미 있으면 그것을 편집한다."),
     mapped(116, A::Page, "쪽 번호 매기기", "Ctrl+N,P", X::Document, &[M::PageNumberPlacement], "Ctrl+N,P", C::BodyText, V::Partial,
         "위·아래 가운데 위치만 고른다."),
     missing(117, A::Page, "새 번호 시작", "", X::Document, "쪽 번호를 새로 시작하지 않는다."),
@@ -432,11 +433,11 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         C::BodyText, V::Partial, "다단으로 설정한 구역에서만 나눈다. 한 단 구역은 쪽 나누기를 쓴다."),
     mapped(122, A::Page, "단 설정", "", X::Document, &[M::SectionColumnsDialog, M::SectionTwoColumns, M::SectionOneColumn],
         "파일 메뉴", C::Editable, V::Full, ""),
-    mapped(123, A::Page, "단 설정 나누기", "Ctrl+Alt+Enter", X::Document, &[M::InsertMultiColumnBreak],
+    mapped(123, A::Page, "단 설정 나누기", "Ctrl+Alt+Enter", X::Document, &[M::InsertMultiColumnBreak, M::MultiColumnBreakDialog],
         "Ctrl+Alt+Enter / 편집 메뉴", C::BodyText, V::Partial,
-        "캐럿 뒤를 새 단 영역으로 나누고 같은 너비 단의 수·간격만 묻는다. 단 너비·구분선 창은 없다."),
-    mapped(124, A::Page, "구역 설정", "Ctrl+N,G", X::Document, &[M::SectionDefaultTabs, M::SectionRangePageSetup], "파일 메뉴",
-        C::Editable, V::Partial, "구역 창이 없고 기본 탭과 구역 범위 용지만 바꾼다."),
+        "Ctrl+Alt+Enter는 지금 단 설정 그대로 바로 나눈다. 너비가 다른 단 영역은 다단 설정 나누기 창에서 단 수·간격을 정한다."),
+    mapped(124, A::Page, "구역 설정", "Ctrl+N,G", X::Document, &[M::SectionSettings, M::SectionDefaultTabs, M::SectionRangePageSetup],
+        "Ctrl+N,G / 쪽 탭", C::Editable, V::Partial, "시작 쪽·개체 번호, 첫 쪽 감추기, 빈 줄 감추기, 단 사이·기본 탭 간격을 바꾼다. 선택한 문자열만 새 구역으로 만드는 범위는 없다."),
     mapped(125, A::Page, "구역 나누기", "Alt+Shift+Enter", X::Document,
         &[M::InsertSectionBreak, M::MergeBodySection, M::RemoveEmptySection], "Alt+Shift+Enter", C::BodyText, V::Full, ""),
     mapped(126, A::Page, "원고지·라벨", "", X::Document, &[M::ManuscriptDocument], "쪽 탭", C::Always, V::Partial,
@@ -692,6 +693,25 @@ mod tests {
             assert_eq!(command as usize, 2160 + offset, "{command:?}");
             assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
         }
+    }
+
+    #[test]
+    fn page_dialog_menu_ids_stay_in_their_range_and_open_from_the_hangul_rows() {
+        let added = [
+            MenuCommand::MultiColumnBreakDialog, MenuCommand::HeaderFooterDialog, MenuCommand::SectionSettings,
+            MenuCommand::NumberBulletDialog,
+        ];
+        for (offset, command) in added.into_iter().enumerate() {
+            assert_eq!(command as usize, 2530 + offset, "{command:?}");
+            assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
+            assert!(activation_for(command).is_some(), "{command:?} has no Hangul row");
+        }
+        // The menu titles carry the Hangul keys that now open them.
+        assert_eq!(crate::document_menu::command_shortcut(MenuCommand::InsertMultiColumnBreak).as_deref(), Some("Ctrl+Alt+Enter"));
+        assert_eq!(crate::document_menu::command_shortcut(MenuCommand::MultiColumnBreakDialog), None);
+        assert_eq!(crate::document_menu::command_shortcut(MenuCommand::HeaderFooterDialog).as_deref(), Some("Ctrl+N,H"));
+        assert_eq!(crate::document_menu::command_shortcut(MenuCommand::SectionSettings).as_deref(), Some("Ctrl+N,G"));
+        assert_eq!(crate::document_menu::command_shortcut(MenuCommand::NumberBulletDialog).as_deref(), Some("Ctrl+K,N"));
     }
 
     #[test]

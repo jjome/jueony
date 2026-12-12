@@ -689,6 +689,23 @@ impl Jueony {
         self.host.paragraph_bullet_declarations(version)
     }
 
+    /// 문단 번호 정의마다 1–3수준 견본 글자(글머리표 및 문단 번호 창의 문단 번호 칸).
+    pub fn paragraph_numbering_previews(&self, version: DocumentVersion) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.host.paragraph_numbering_previews(version)
+    }
+
+    /// 구역 설정 창(Ctrl+N,G)의 값.
+    pub fn section_settings(&self, version: DocumentVersion, section: usize) -> Result<crate::SectionSettings, DocumentError> {
+        self.host.section_settings(version, section)
+    }
+
+    /// 구역 설정을 쓴다. 바뀐 것이 없으면 같은 판을 돌려준다.
+    pub fn set_section_settings(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_settings(version, section, settings)
+    }
+
     pub fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.host.paragraph_bullet(version, paragraph)
     }

@@ -372,12 +372,30 @@ impl WindowState {
         });
     }
 
-    /// Hangul's 글머리표 및 문단 번호: the paragraph's bullet from a grid, or on to numbering.
+    /// Hangul's 글머리표 및 문단 번호 opened on its 글머리표 tab.
     pub(super) fn open_bullet_gallery(&self, hwnd: HWND) {
-        use crate::bullet_dialog::{Bullet, Choice};
+        self.open_number_bullet_dialog(hwnd, crate::bullet_dialog::Tab::Bullet);
+    }
+
+    /// Hangul's 글머리표 및 문단 번호 on `tab`: the paragraph's bullet or numbering from a grid.
+    /// 문단 번호 모양 (Ctrl+K,N) opens it on 문단 번호.
+    pub(super) fn open_number_bullet_dialog(&self, hwnd: HWND, tab: crate::bullet_dialog::Tab) {
+        use crate::bullet_dialog::{Bullet, Choice, Number};
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // 문단 번호: (없음), the basic patterns the paragraph can start, the document's numberings.
+        let numbering = self.preview.borrow().current_paragraph_numbering();
+        let (numbers, current_number) = {
+            let preview = self.preview.borrow();
+            let version = preview.document_version();
+            let new: &[_] = if preview.basic_numbering_target().is_some() { &crate::bullet_dialog::NEW_PATTERNS } else { &[] };
+            let numbers = crate::bullet_dialog::number_cells(&preview.numbering_previews(version), new);
+            let current = numbering.as_ref().ok().and_then(|(_, _, current, _)| *current).and_then(|current| {
+                numbers.iter().position(|cell| matches!(cell, Number::Existing(id, _) if *id == current.definition_id))
+            }).unwrap_or(0);
+            (numbers, current)
+        };
         let target = self.preview.borrow().bullet_target();
         // Without a paragraph that takes a bullet the grid still opens, showing (없음) only.
         let (cells, current) = match &target {
@@ -393,11 +411,49 @@ impl WindowState {
         };
         let scope = self.capture_formatting_target(hwnd);
         self.file_prompt.set(true);
-        let choice = crate::bullet_dialog::choose(hwnd, cells, current);
+        let choice = crate::bullet_dialog::choose(hwnd, tab, cells, current, numbers, current_number);
         self.file_prompt.set(false);
         let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd)) };
         match choice {
-            Some(Choice::Numbering) => self.change_paragraph_numbering(hwnd),
+            Some(Choice::Number(number, start)) => {
+                let Some(scope) = scope else {
+                    return self.set_notice(hwnd, "문단 번호를 넣을 일반 본문 문단에 커서를 놓으세요.");
+                };
+                match number {
+                    Number::New(pattern) => {
+                        let Some(paragraph) = self.preview.borrow().basic_numbering_target() else {
+                            return self.set_notice(hwnd, "목록이 없는 일반 본문 문단에서 새 번호 목록을 시작하세요.");
+                        };
+                        let plan = jueony_editor_native::BasicNumbering { pattern, level: 0, start };
+                        self.run_formatting_edit(hwnd, scope, |preview| {
+                            if preview.create_basic_numbering(paragraph, plan).is_err() {
+                                preview.show_notice("현재 문단에 새 번호 목록을 만들 수 없습니다.");
+                            }
+                        });
+                    }
+                    Number::None | Number::Existing(..) => {
+                        let Ok((version, paragraph, current, _)) = numbering else {
+                            return self.set_notice(hwnd, "문단 번호를 넣을 일반 본문 문단에 커서를 놓으세요.");
+                        };
+                        let wanted = match number {
+                            Number::Existing(id, _) => Some(ParagraphNumbering {
+                                definition_id: id,
+                                // A paragraph keeps its level when it moves to another numbering.
+                                level: current.map_or(0, |current| current.level),
+                            }),
+                            _ => None,
+                        };
+                        if wanted == current {
+                            return;
+                        }
+                        self.run_formatting_edit(hwnd, scope, |preview| {
+                            if preview.apply_paragraph_numbering(version, paragraph, wanted).is_err() {
+                                preview.show_notice("현재 문단에 번호를 적용할 수 없습니다.");
+                            }
+                        });
+                    }
+                }
+            }
             Some(Choice::Bullet(bullet)) => {
                 let (Ok((version, paragraph, current)), Some(scope)) = (target, scope) else {
                     return self.set_notice(hwnd, "글머리표를 넣을 일반 본문 문단에 커서를 놓으세요.");

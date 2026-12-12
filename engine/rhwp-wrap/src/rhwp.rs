@@ -28,6 +28,8 @@ mod master_page;
 mod page_background;
 mod page_background_png;
 pub(super) mod page_border_policy;
+pub(super) mod section_settings;
+mod numbering_preview;
 mod page_break;
 mod column_break;
 mod multi_column_break;

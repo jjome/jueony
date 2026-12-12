@@ -158,7 +158,7 @@ pub use model::{
     HeaderFooterTemplate, HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
     PageBinding, PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
-    SectionLineNumbers, SectionPageSetup, BodyCharacterEffects, BodyCharacterMetrics, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TablePlacement, TablePosition, TableGradient, HyperlinkLook,
+    SectionLineNumbers, SectionPageSetup, SectionPageStart, SectionSettings, BodyCharacterEffects, BodyCharacterMetrics, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TablePlacement, TablePosition, TableGradient, HyperlinkLook,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
 pub use model::{MergedTableEdit, NestedTableFill};

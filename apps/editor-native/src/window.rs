@@ -384,6 +384,8 @@ enum FileCommand {
     DeleteEquation,
     InspectRectangle,
     CreateStory(HeaderFooterKind),
+    /// 머리말/꼬리말 (Ctrl+N,H): 만들 자리에 이미 있으면 그것을 편집한다.
+    HeaderFooterDialog,
     DeleteStory(HeaderFooterKind),
     FormatStory(HeaderFooterKind, StoryFormat),
     Close,

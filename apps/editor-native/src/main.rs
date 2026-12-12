@@ -39,6 +39,7 @@ mod header_footer_dialog;
 mod hyperlink_dialog;
 mod color_palette;
 mod new_number_dialog;
+mod section_settings_dialog;
 mod control_codes_dialog;
 mod hanja;
 mod hanja_dialog;

@@ -146,8 +146,6 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ChordAction {
     Menu(MenuCommand),
-    /// 머리말·꼬리말 편집과 만들기를 고르는 메뉴를 연다.
-    HeaderFooter,
     /// 보기 탭의 표시 전환(조판 부호·문단 부호·쪽 윤곽).
     ViewToggle(&'static str),
     /// 한글 메뉴의 목록 행(개요 번호 모양, 문단 띠처럼 메뉴 명령이 아닌 행)을 실행한다.
@@ -184,9 +182,9 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_D, VK_E, VK_H as H, VK_O, VK_R, VK_U};
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_S.0 => ChordAction::Menu(MenuCommand::HideBodyPage),
-        (LEAD_N, key) if key == VK_H.0 => ChordAction::HeaderFooter,
+        (LEAD_N, key) if key == VK_H.0 => ChordAction::Menu(MenuCommand::HeaderFooterDialog),
         // 구역 설정, 문단 띠, 글상자
-        (LEAD_N, key) if key == VK_G.0 => ChordAction::Menu(MenuCommand::AllSectionsPageSetup),
+        (LEAD_N, key) if key == VK_G.0 => ChordAction::Menu(MenuCommand::SectionSettings),
         // 표 나누기, 표 붙이기, 계산식
         (LEAD_N, key) if key == VK_A.0 => ChordAction::Menu(MenuCommand::SplitTableAtRow),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::JoinTableWithNext),
@@ -194,7 +192,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => ChordAction::Menu(MenuCommand::InsertOleObject),
-        (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::ParagraphNumbering),
+        (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NumberBulletDialog),
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::InsertMailMergeField),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
         // 하이퍼링크, 상호 참조, 필드 입력(누름틀), 개요 번호 모양
@@ -471,7 +469,6 @@ impl WindowState {
                         Some(ChordAction::Menu(command)) => {
                             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
                         }
-                        Some(ChordAction::HeaderFooter) => self.choose_header_footer(hwnd),
                         Some(ChordAction::Missing(label)) => {
                             self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
                         }
@@ -683,16 +680,6 @@ impl WindowState {
         self.choose_listed_command(hwnd, actions, "표 메뉴를 연 뒤 문서나 선택이 바뀌었습니다.");
     }
 
-    fn choose_header_footer(&self, hwnd: HWND) {
-        let actions = [
-            (MenuCommand::EditHeader, w!("머리말 편집")),
-            (MenuCommand::CreateHeader, w!("머리말 만들기")),
-            (MenuCommand::EditFooter, w!("꼬리말 편집")),
-            (MenuCommand::CreateFooter, w!("꼬리말 만들기")),
-        ];
-        self.choose_listed_command(hwnd, &actions, "머리말·꼬리말 메뉴를 연 뒤 문서가 바뀌었습니다.");
-    }
-
     /// 캐럿 옆에 작은 메뉴를 열고, 고른 명령을 같은 문서 상태에서만 실행한다.
     fn choose_listed_command(&self, hwnd: HWND, actions: &[(MenuCommand, PCWSTR)], stale: &str) {
         let Some(point) = self.caret_screen_point(hwnd).or_else(|| self.document_anchor_point(hwnd)) else { return };
@@ -808,8 +795,9 @@ mod key_tests {
     #[test]
     fn n021_chord_second_keys_leave_existing_prefix_keys_alone() {
         assert_eq!(chord_action(LEAD_N, VK_S.0), Some(ChordAction::Menu(MenuCommand::HideBodyPage)));
-        assert_eq!(chord_action(LEAD_N, VK_H.0), Some(ChordAction::HeaderFooter));
-        assert_eq!(chord_action(LEAD_K, VK_N.0), Some(ChordAction::Menu(MenuCommand::ParagraphNumbering)));
+        assert_eq!(chord_action(LEAD_N, VK_H.0), Some(ChordAction::Menu(MenuCommand::HeaderFooterDialog)));
+        assert_eq!(chord_action(LEAD_N, VK_G.0), Some(ChordAction::Menu(MenuCommand::SectionSettings)));
+        assert_eq!(chord_action(LEAD_K, VK_N.0), Some(ChordAction::Menu(MenuCommand::NumberBulletDialog)));
         assert_eq!(chord_action(LEAD_K, VK_B.0), Some(ChordAction::Menu(MenuCommand::AddBodyBookmark)));
         assert_eq!(chord_action(LEAD_G, VK_P.0), Some(ChordAction::Menu(MenuCommand::FitPage)));
         assert_eq!(chord_action(LEAD_G, VK_W.0), Some(ChordAction::Menu(MenuCommand::FitWidth)));

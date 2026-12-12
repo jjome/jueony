@@ -345,6 +345,11 @@ impl AgentEditCapture {
         {
             return Err(AgentEditError::ChangedContext);
         }
+        // The engine takes typing in a table's own paragraph (after the table, as Hangul's caret
+        // does), but an agent never edits that paragraph: it sees the text, not the table.
+        if !editor.tables(version, self.range.paragraph).map_err(document_error)?.is_empty() {
+            return Err(AgentEditError::ProtectedRange);
+        }
         Ok(())
     }
 

@@ -1162,7 +1162,7 @@ pub(super) mod tests {
                 let undone = version();
                 shortcut(state, hwnd, VK_Z.0, true, false);
                 assert_eq!(version(), undone);
-                shortcut(state, hwnd, VK_Y.0, true, false);
+                shortcut(state, hwnd, VK_Z.0, true, true);
                 assert_eq!(page().table_cells, edited.table_cells);
                 assert_eq!(page().merged_cells, edited.merged_cells);
 
@@ -1214,7 +1214,7 @@ pub(super) mod tests {
                     let undone = version();
                     shortcut(state, hwnd, VK_Z.0, true, false);
                     assert_eq!(version(), undone);
-                    shortcut(state, hwnd, VK_Y.0, true, false);
+                    shortcut(state, hwnd, VK_Z.0, true, true);
                     assert_eq!(page(), reversed_page);
                     let reverse_copy = scratch.path().join(format!("reverse.{ext}"));
                     state.preview.borrow_mut().save_new_file(reverse_copy.clone()).unwrap();

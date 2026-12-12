@@ -258,7 +258,7 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     assert!(window.state.close_find_dialog());
     key(VK_Z.0);
     assert!(text().contains("가📝한"));
-    key(VK_Y.0);
+    window_tabs_test::shortcut(&window.state, window.hwnd, VK_Z.0, true, true);
     assert!(text().contains("가📝가"));
 
     key(VK_H.0);

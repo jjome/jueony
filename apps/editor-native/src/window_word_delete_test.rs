@@ -363,7 +363,7 @@ fn native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats()
             let undo = scratch.path().join(format!("nested-cut-undo.{ext}"));
             state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
             assert_eq!(std::fs::read(undo).unwrap(), canonical);
-            key(&window, VK_Y.0, true);
+            window_tabs_test::shortcut(&window.state, window.hwnd, VK_Z.0, true, true);
             assert!(state.preview.borrow().dirty_version().is_some());
             assert_eq!(std::fs::read(path).unwrap(), source);
             println!("{ext}: nested owner, reverse selection, confirmed cut, untouched neighbor and byte-exact Undo");
@@ -1153,7 +1153,7 @@ fn check_g110_selection_delete<const CTRL_T: bool>() {
             assert_eq!(current().0, original);
             key(&window, VK_Z.0, true);
             assert_eq!(current().0, original);
-            key(&window, VK_Y.0, true);
+            window_tabs_test::shortcut(&window.state, window.hwnd, VK_Z.0, true, true);
             assert_eq!(current().0, "앞뒤");
             assert_eq!(std::fs::read(source).unwrap(), bytes);
             if CTRL_T {

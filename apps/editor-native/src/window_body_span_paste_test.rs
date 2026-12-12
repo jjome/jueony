@@ -216,7 +216,7 @@ fn native_cut_requires_both_formats_in_body_and_same_cell() {
                 let undone = scratch.path().join(format!("cut-{in_cell}-undo.{ext}"));
                 state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
                 assert_eq!(std::fs::read(undone).unwrap(), canonical);
-                key(VK_Y.0, true, false);
+                key(VK_Z.0, true, true);
                 assert_eq!(snapshot().1, "한글");
                 assert_eq!(std::fs::read(path).unwrap(), source);
             }
@@ -328,7 +328,8 @@ fn exercise_plain_body_span_cut(window: &Window, directory: &std::path::Path, fo
     assert_eq!(serialized, editor.encode_document(opened, format).unwrap());
     key(VK_Z.0);
     assert_eq!(snapshot(), undone);
-    key(VK_Y.0);
+    // 다시 실행 is Ctrl+Shift+Z; Ctrl+Y is Hangul's 한 줄 지우기.
+    window_tabs_test::shortcut(state, hwnd, VK_Z.0, true, true);
     assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "앞뒤");
     assert_eq!(std::fs::read(&path).unwrap(), source);
 
@@ -536,7 +537,7 @@ fn native_html_clipboard_replaces_one_body_selection_in_both_formats() {
                 check_saved(&mut reopened, "한🙂글", &[(3, FontWeight::Regular)]);
                 key(VK_Z.0, true, false);
                 assert_eq!(snapshot().0, "한🙂글");
-                key(VK_Y.0, true, false);
+                key(VK_Z.0, true, true);
                 check_saved(&mut reopened, "한가🚀…글", &expected);
                 println!("{ext}: Paste command, reverse={reverse}, UTF-8 rejection and entity readback with Undo/Redo");
             }

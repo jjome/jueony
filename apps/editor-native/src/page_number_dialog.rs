@@ -11,13 +11,19 @@ use windows::Win32::Graphics::Gdi::{
     SetBkMode, SetTextColor, TRANSPARENT, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, IDCANCEL, IDOK, SetDlgItemTextW,
-    SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG,
+use windows::Win32::UI::Controls::{
+    BST_CHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, TOOLTIPS_CLASS, TTF_ABSOLUTE,
+    TTF_IDISHWND, TTF_SUBCLASS, TTF_TRACK, TTM_ADDTOOLW, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW,
+    TTTOOLINFOW,
 };
-use windows::core::w;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowRect, IDCANCEL,
+    IDOK, KillTimer, PostMessageW, SendMessageW, SetDlgItemTextW, SetTimer, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
+    WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_TIMER, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows::core::{PWSTR, w};
 
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 
@@ -38,6 +44,14 @@ const POSITIONS: [(u16, PageNumberLocation); 10] = [
     (BOTTOM_LEFT, PageNumberLocation::BottomLeft), (BOTTOM, PageNumberLocation::BottomCenter),
     (BOTTOM_RIGHT, PageNumberLocation::BottomRight),
 ];
+/// The position radios drawn without a caption, with the names Hangul shows for them in a
+/// tooltip under the focused one (a second after the dialog opens) or under the mouse.
+const BARE_NAMES: [(u16, &str); 6] = [
+    (TOP_LEFT, "왼쪽 위"), (TOP, "가운데 위"), (TOP_RIGHT, "오른쪽 위"),
+    (BOTTOM_LEFT, "왼쪽 아래"), (BOTTOM, "가운데 아래"), (BOTTOM_RIGHT, "오른쪽 아래"),
+];
+const TIP_TIMER: usize = 1;
+const TIP_DELAY_MS: u32 = 1000;
 const NONE: u16 = 1610;
 const PAGE: u16 = 1611;
 const SHAPE: u16 = 1612;
@@ -90,6 +104,64 @@ thread_local! {
     static STYLE_OFFER: Cell<(u8, bool)> = const { Cell::new((0, true)) };
     static STYLE_CHOICE: Cell<Option<(u8, bool)>> = const { Cell::new(None) };
     static EXTRA_CHOICE: Cell<(bool, u16)> = const { Cell::new((false, 1)) };
+    /// The open dialog's tooltip for the focused position radio.
+    static FOCUS_TIP: Cell<Option<HWND>> = const { Cell::new(None) };
+}
+
+/// The tooltip name of a position radio drawn without a caption.
+pub(crate) fn bare_radio_name(id: u16) -> Option<&'static str> {
+    BARE_NAMES.iter().find(|(radio, _)| *radio == id).map(|(_, name)| *name)
+}
+
+// The tool record without `lpReserved`, which every common controls version accepts.
+const TIP_INFO_SIZE: u32 = (size_of::<TTTOOLINFOW>() - size_of::<*mut core::ffi::c_void>()) as u32;
+
+/// Creates the dialog's two tooltips: one that follows the keyboard focus, and one that names a
+/// bare radio under the mouse.
+fn create_tips(window: HWND) {
+    let make = || unsafe {
+        // TTS_ALWAYSTIP | TTS_NOPREFIX
+        CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASS, None, WS_POPUP | WINDOW_STYLE(0x01 | 0x02), 0, 0, 0, 0, Some(window), None, None, None).ok()
+    };
+    let focus = make();
+    if let Some(tip) = focus {
+        let mut tool = TTTOOLINFOW { cbSize: TIP_INFO_SIZE, uFlags: TTF_TRACK | TTF_ABSOLUTE, hwnd: window, uId: 1, ..Default::default() };
+        unsafe { SendMessageW(tip, TTM_ADDTOOLW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+    }
+    FOCUS_TIP.set(focus);
+    let Some(hover) = make() else { return };
+    for (id, name) in BARE_NAMES {
+        let Ok(radio) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { continue };
+        let mut text: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut tool = TTTOOLINFOW {
+            cbSize: TIP_INFO_SIZE, uFlags: TTF_IDISHWND | TTF_SUBCLASS, hwnd: window, uId: radio.0 as usize,
+            lpszText: PWSTR(text.as_mut_ptr()), ..Default::default()
+        };
+        // The tooltip keeps its own copy of the text.
+        unsafe { SendMessageW(hover, TTM_ADDTOOLW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+    }
+}
+
+/// Shows the focused bare radio's name just under it, as Hangul does; hides it otherwise.
+fn show_focus_tip(window: HWND, show: bool) {
+    let Some(tip) = FOCUS_TIP.get() else { return };
+    let mut tool = TTTOOLINFOW { cbSize: TIP_INFO_SIZE, hwnd: window, uId: 1, ..Default::default() };
+    let focus = unsafe { GetFocus() };
+    let named = BARE_NAMES.iter().find(|(id, _)| unsafe { GetDlgItem(Some(window), i32::from(*id)) }.ok() == Some(focus));
+    let Some((_, name)) = named.filter(|_| show) else {
+        unsafe { SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&mut tool as *mut _ as isize))) };
+        return;
+    };
+    let mut rect = RECT::default();
+    let _ = unsafe { GetWindowRect(focus, &mut rect) };
+    let mut text: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    tool.lpszText = PWSTR(text.as_mut_ptr());
+    let position = ((rect.bottom as isize & 0xFFFF) << 16) | (rect.left as isize & 0xFFFF);
+    unsafe {
+        SendMessageW(tip, TTM_UPDATETIPTEXTW, None, Some(LPARAM(&mut tool as *mut _ as isize)));
+        SendMessageW(tip, TTM_TRACKPOSITION, None, Some(LPARAM(position)));
+        SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(LPARAM(&mut tool as *mut _ as isize)));
+    }
 }
 
 /// The number shapes 번호 모양 lists, in the stored order.
@@ -187,7 +259,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some((location, _)) = state(window) {
             let id = POSITIONS.iter().find(|(_, place)| *place == location.get()).map_or(BOTTOM, |(id, _)| *id);
             let _ = unsafe { CheckRadioButton(window, i32::from(TOP_LEFT), i32::from(NONE), i32::from(id)) };
+            // Hangul opens with the chosen position focused (after `place` queued its own move).
+            if let Ok(radio) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                const WM_NEXTDLGCTL: u32 = 0x0028;
+                let _ = unsafe { PostMessageW(Some(window), WM_NEXTDLGCTL, WPARAM(radio.0 as usize), LPARAM(1)) };
+            }
         }
+        create_tips(window);
+        let _ = unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
         let (shape, dashes) = STYLE_OFFER.get();
         hd::fill_combo(window, SHAPE, &SHAPES, usize::from(shape.min(7)));
         if dashes {
@@ -197,6 +276,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         return 1;
     }
     let Some(&(location, accepted)) = state(window) else { return 0 };
+    if message == WM_TIMER && word.0 == TIP_TIMER {
+        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+        show_focus_tip(window, true);
+        return 1;
+    }
+    if message == WM_COMMAND {
+        show_focus_tip(window, false);
+        // Arrow keys move the choice and the focus together; the new radio is named a moment later.
+        if POSITIONS.iter().any(|(radio, _)| *radio == word.0 as u16) {
+            let _ = unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
+        }
+    }
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         if item.CtlID as u16 == PAGE {
@@ -241,4 +332,22 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BARE_NAMES, CONTROLS, bare_radio_name};
+    use crate::hangul_dialog::Kind;
+
+    #[test]
+    fn every_position_radio_without_a_caption_has_hangul_s_tooltip_name() {
+        let bare: Vec<u16> = CONTROLS.iter().filter(|control| matches!(control.kind, Kind::Radio) && control.text.is_empty())
+            .map(|control| control.id).collect();
+        assert_eq!(bare.len(), BARE_NAMES.len());
+        for id in bare {
+            assert!(bare_radio_name(id).is_some(), "radio {id} has no name");
+        }
+        assert_eq!(bare_radio_name(super::BOTTOM), Some("가운데 아래"));
+        assert_eq!(bare_radio_name(super::NONE), None, "쪽 번호 없음 has its own caption");
+    }
 }

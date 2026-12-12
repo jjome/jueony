@@ -17,6 +17,8 @@ pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
+#[path = "preview/document_info.rs"]
+mod document_info;
 pub(crate) use track_changes::ChangeMarks;
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;

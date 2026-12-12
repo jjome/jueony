@@ -115,8 +115,10 @@ const fn row(
 /// 열 순서: 본문, 표 셀, 셀 블록, 개체 선택, 글상자 캐럿, 읽기 선택, 머리말·각주 창.
 pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     // 파일과 창
-    row("Alt+N / Ctrl+N", "새 문서", Some(M::New), Same, [R, R, R, R, X, R, X],
-        "쪽 번호를 지원하는 본문에서는 Ctrl+N이 연속키를 0.5초 기다린다."),
+    row("Alt+N", "새 문서(새 창)", Some(M::NewWindow), Same, [R, R, R, R, X, R, X],
+        "한글처럼 지금 창은 그대로 두고 새 Jueony 창에 빈 문서를 연다."),
+    row("Ctrl+N", "현재 탭에 새 문서", Some(M::New), Differs, [R, R, R, R, X, R, X],
+        "한글의 Ctrl+N은 연속키의 앞 키다. Jueony는 0.5초 안에 둘째 키가 없으면 현재 탭의 문서를 새 문서로 바꾼다(저장 여부를 묻는다)."),
     row("Ctrl+Alt+T / Ctrl+T", "새 문서 탭", Some(M::NewTab), Same, [R, R, R, R, X, R, X],
         "본문 선택이 있을 때의 Ctrl+T는 선택을 지운다."),
     row("Alt+O", "열기", Some(M::Open), Same, [R, R, R, R, X, R, X], ""),
@@ -155,7 +157,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+X / Shift+Delete", "잘라내기", Some(M::Cut), Same, [R, R, R, R, X, X, D], ""),
     row("Ctrl+C / Ctrl+Insert", "복사", Some(M::Copy), Same, [R, R, R, R, X, R, D], "셀 블록은 표 전체 선택만 복사한다."),
     row("Ctrl+V / Shift+Insert", "붙여넣기", Some(M::Paste), Same, [R, R, X, R, X, X, D], ""),
-    row("Ctrl+Alt+V", "골라 붙이기", Some(M::PasteChoice), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+Alt+V", "골라 붙이기", Some(M::PasteChoice), Same, [R, X, X, X, X, X, X],
+        "한글처럼 클립보드가 비어 있으면 창을 열지 않는다."),
     row("Ctrl+E / Delete", "지우기", Some(M::DeleteSelection), Same, [R, R, R, R, R, X, D],
         "글상자 캐럿과 입력란은 Delete만 받는다. 블록 없이 누른 Ctrl+E는 한글처럼 아무것도 지우지 않는다."),
     row("Alt+Y", "줄 뒤 지우기", None, Same, [R, X, X, X, X, X, D], ""),
@@ -217,10 +220,10 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+N,L", "문단 띠", None, Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+N,B", "글상자", Some(M::ShapeTextBox), Differs, [R, X, X, X, X, X, X],
         "한글은 마우스로 그릴 상태가 되고, Jueony는 가로 글상자 창을 연다."),
-    row("Ctrl+Q,I / Ctrl+Q,D", "문서 정보", Some(M::CurrentDocumentHistory), Differs, [R, X, X, X, X, X, X],
-        "Jueony의 문서 정보는 업무에 저장한 현재 문서의 버전 이력이다."),
-    row("Ctrl+Alt+N", "문서마당", Some(M::BusinessTemplates), Differs, [R, X, X, X, X, X, X],
-        "Jueony의 문서마당은 업무의 기관 양식 템플릿이다."),
+    row("Ctrl+Q,I / Ctrl+Q,D", "문서 정보", Some(M::DocumentInfo), Same, [R, X, X, X, X, X, X],
+        "일반·문서 요약·문서 통계 탭을 연다. 글꼴 정보·그림 정보·사용자 지정 탭은 없다. 업무의 버전 이력은 메뉴로 연다."),
+    row("Ctrl+Alt+N", "문서마당", Some(M::DocumentMadang), Same, [R, X, X, X, X, X, X],
+        "Jueony의 서식(빈 문서, 공문 연습 양식)과 고른 업무의 기관 양식을 새 문서로 연다. 한컴 서식 파일은 없다."),
     row("Ctrl+F3", "상용구 내용", Some(M::InputHelperPhrases), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+Shift+Insert / Alt+Shift+Insert / Ctrl+Shift+Delete", "문단 번호 적용·새 번호·글머리표", Some(M::CreateBasicNumbering),
         Same, [R, X, X, X, X, X, X], "한글 서식 메뉴의 문단 번호 적용/해제, 새 번호로 시작, 글머리표 행과 같은 명령을 연다."),
@@ -371,6 +374,44 @@ mod tests {
             assert_eq!(row.effect(KeyArea::CellBlock), KeyEffect::Runs);
             for area in [KeyArea::Body, KeyArea::TableCell, KeyArea::TextBoxCaret] {
                 assert_eq!(row.effect(area), KeyEffect::Passes, "{keys} in {area:?}");
+            }
+        }
+    }
+
+    fn row_of(keys: &str) -> &'static ShortcutRow {
+        SHORTCUT_MATRIX.iter().find(|row| row.keys.split(" / ").any(|key| key == keys))
+            .unwrap_or_else(|| panic!("{keys} is missing"))
+    }
+
+    #[test]
+    fn hangul_file_keys_open_hanguls_windows() {
+        for (keys, command) in [
+            ("Alt+N", MenuCommand::NewWindow),
+            ("Ctrl+Q,I", MenuCommand::DocumentInfo),
+            ("Ctrl+Q,D", MenuCommand::DocumentInfo),
+            ("Ctrl+Alt+N", MenuCommand::DocumentMadang),
+            ("Ctrl+Alt+V", MenuCommand::PasteChoice),
+        ] {
+            let row = row_of(keys);
+            assert_eq!(row.command, Some(command), "{keys}");
+            assert_eq!(row.parity, HangulParity::Same, "{keys} behaves as in Hangul");
+        }
+        assert_eq!(row_of("Ctrl+N").command, Some(MenuCommand::New), "Ctrl+N keeps the current window's 새 문서");
+        assert_eq!(row_of("Ctrl+Alt+T").command, Some(MenuCommand::NewTab));
+    }
+
+    #[test]
+    fn hangul_paragraph_keys_are_not_jueony_features() {
+        // 왼쪽 여백 줄이기, 첫 줄 내어쓰기, 줄 간격 넓게, 양쪽 정렬 in Hangul 2024.
+        assert!(row_of("Ctrl+Shift+E·G·D·F·O·I").action.contains("문단 여백"));
+        assert!(row_of("Ctrl+Shift+W").action.contains("줄 간격"));
+        assert_eq!(row_of("Ctrl+Shift+M").command, Some(MenuCommand::ParagraphLeft));
+        for keys in ["Ctrl+Shift+E·G·D·F·O·I", "Ctrl+Shift+W", "Ctrl+Shift+M"] {
+            assert_eq!(row_of(keys).parity, HangulParity::Same, "{keys}");
+        }
+        for row in SHORTCUT_MATRIX {
+            for jueony in [MenuCommand::ExportPdf, MenuCommand::Open, MenuCommand::Workspaces, MenuCommand::ModelOpenAi] {
+                assert!(row.command != Some(jueony) || !row.keys.contains("Ctrl+Shift+"), "{} still opens {jueony:?}", row.keys);
             }
         }
     }

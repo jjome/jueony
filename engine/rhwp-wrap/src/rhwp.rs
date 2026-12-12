@@ -88,6 +88,8 @@ mod mail_merge;
 mod table_formula_at;
 mod ole_object;
 pub use ole_object::BodyOleObject;
+mod document_summary;
+pub use document_summary::DocumentSummary;
 pub use mail_merge::MailMergeField;
 mod cell_vertical_alignment;
 mod cell_alignment;

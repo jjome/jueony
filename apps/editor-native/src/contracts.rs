@@ -926,6 +926,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명, and whether they can change.
+    fn document_summary(&self, _document: &Self::Document) -> Result<([String; 5], bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces the five summary strings; true when they changed.
+    fn set_document_summary(&self, _document: &mut Self::Document, _values: &[String; 5]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -27,7 +27,8 @@ impl WindowState {
             return true;
         }
         let menu = match command {
-            FileCommand::New => Some(MenuCommand::New),
+            // Alt+N is Hangul's 새 문서: a new window. Ctrl+N keeps the current window's 새 문서.
+            FileCommand::New => Some(MenuCommand::NewWindow),
             FileCommand::Open => Some(MenuCommand::Open),
             FileCommand::Print(NUpMode::One) => Some(MenuCommand::Print),
             _ => None,
@@ -69,6 +70,9 @@ impl WindowState {
         }
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
+            MenuCommand::NewWindow => self.open_new_window(hwnd),
+            MenuCommand::DocumentInfo => self.open_document_info(hwnd),
+            MenuCommand::DocumentMadang => self.open_document_madang(hwnd),
             MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
             MenuCommand::NewTab => self.run_file_command(hwnd, FileCommand::NewTab),
             MenuCommand::OpenInNewTab => self.run_file_command(hwnd, FileCommand::OpenInNewTab),

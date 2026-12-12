@@ -60,6 +60,8 @@ pub(crate) enum Kind {
     Section,
     /// A numeric or text field without its own border; the box is painted around it.
     Field,
+    /// A multi-line text field with a vertical scroll bar, boxed like `Field` (문서 요약's 키워드).
+    TextArea,
     /// A spin button that steps the field `id - SPIN`.
     Spin,
     Button,
@@ -172,6 +174,8 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::Caption => (Some(STATIC), SS_CENTER | SS_CENTERIMAGE),
             Kind::Status => (Some(STATIC), 0),
             Kind::Field => (Some(EDIT), WS_TABSTOP | ES_AUTOHSCROLL),
+            // ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN
+            Kind::TextArea => (Some(EDIT), WS_TABSTOP | WS_VSCROLL | 0x0004 | 0x0040 | 0x1000),
             Kind::Spin => (None, UDS_ARROWKEYS),
             Kind::Button => (Some(BUTTON), WS_TABSTOP),
             Kind::DefaultButton => (Some(BUTTON), WS_TABSTOP | BS_DEFPUSHBUTTON),
@@ -587,6 +591,10 @@ fn paint(dialog: HWND) {
                 Kind::List => unsafe {
                     SelectObject(hdc, HGDIOBJ(edge.0));
                     let _ = Rectangle(hdc, s(x - 1), s(y - 1), s(x + w + 1), s(y + h + 1));
+                },
+                Kind::TextArea => unsafe {
+                    SelectObject(hdc, HGDIOBJ(field_edge.0));
+                    let _ = RoundRect(hdc, s(x - 4), s(y - 3), s(x + w + 4), s(y + h + 3), s(4), s(4));
                 },
                 Kind::Field => unsafe {
                     SelectObject(hdc, HGDIOBJ(field_edge.0));

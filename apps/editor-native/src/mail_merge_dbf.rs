@@ -167,7 +167,7 @@ pub(crate) fn read(bytes: &[u8], code: usize) -> Result<Vec<Record>, DbfError> {
     let count = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
     let header_length = read_u16(bytes, 8);
     let record_length = read_u16(bytes, 10);
-    if header_length < 33 || record_length < 2 {
+    if header_length < 33 || record_length == 0 {
         return Err(DbfError::NotDbf);
     }
     if bytes.len() < header_length {

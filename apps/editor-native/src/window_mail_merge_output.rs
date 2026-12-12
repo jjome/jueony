@@ -229,7 +229,7 @@ mod tests {
     }
 
     fn merged_letters(continue_pages: bool) -> (Vec<u8>, Vec<Record>) {
-        let mut preview = letter();
+        let preview = letter();
         let records: Vec<Record> = [("김철수", "kim@example.com"), ("이영희", ""), ("박민수", "park@example.com")].iter()
             .map(|(name, mail)| vec![("이름".to_owned(), (*name).to_owned()), ("메일".to_owned(), (*mail).to_owned())])
             .collect();

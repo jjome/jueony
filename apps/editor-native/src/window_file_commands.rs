@@ -73,6 +73,7 @@ impl WindowState {
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertCalendarStamp => self.insert_calendar_stamp(hwnd, true),
             FileCommand::InsertCalendarStampNow => self.insert_calendar_stamp(hwnd, false),
+            FileCommand::InsertCalendarCode => self.insert_calendar_code(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print(mode) => self.print_document(hwnd, mode, false, PrintScale::ActualSize),

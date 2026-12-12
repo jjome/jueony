@@ -1,0 +1,202 @@
+//! 제목 차례 표시 (Ctrl+K,T) and 차례 숨기기 (Ctrl+K,S). Hangul 2024 puts a hidden mark at the
+//! start of the caret's paragraph: HWP inline control 0x08 and HWPX `<hp:titleMark>`, whose
+//! `ignore` attribute is 1 for 제목 차례 표시 and 0 for 차례 숨기기 (read from files Hangul saved
+//! after its MarkTitle and HideTitle actions). The engine keeps these marks as `title_marks`, with
+//! `ignore` true for 제목 차례 표시.
+//!
+//! As in Hangul, each kind goes in once per paragraph, a new mark goes before the marks already
+//! there, and the paragraph's text does not change.
+use ::rhwp::model::paragraph::TitleMark;
+
+use super::{EngineDocument, body_paragraph};
+use crate::{BodyParagraph, DocumentFormat, EditDocumentError};
+
+/// The marks a body paragraph carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContentsMarks {
+    /// 제목 차례 표시: 차례 코드로 모으기 lists the paragraph.
+    pub title: bool,
+    /// 차례 숨기기: 차례 만들기 leaves the paragraph out.
+    pub hidden: bool,
+}
+
+/// Each mark takes one eight-unit control slot in the paragraph's HWP text.
+const MARK_UNITS: u32 = 8;
+
+fn marks_of(marks: &[TitleMark]) -> ContentsMarks {
+    ContentsMarks { title: marks.iter().any(|mark| mark.ignore), hidden: marks.iter().any(|mark| !mark.ignore) }
+}
+
+impl EngineDocument {
+    /// Every body paragraph that carries a mark, in document order.
+    pub(crate) fn body_contents_marks(&self) -> Vec<(BodyParagraph, ContentsMarks)> {
+        let mut found = Vec::new();
+        for (section, body) in self.core.document().sections.iter().enumerate() {
+            for (paragraph, owner) in body.paragraphs.iter().enumerate() {
+                if !owner.title_marks.is_empty() {
+                    found.push((BodyParagraph { section, paragraph }, marks_of(&owner.title_marks)));
+                }
+            }
+        }
+        found
+    }
+
+    /// The marks of body paragraph `at`.
+    #[cfg(test)]
+    pub(crate) fn contents_marks(&self, at: BodyParagraph) -> Result<ContentsMarks, EditDocumentError> {
+        body_paragraph(&self.core, at).map(|owner| marks_of(&owner.title_marks)).ok_or(EditDocumentError::ParagraphNotFound)
+    }
+
+    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) for body paragraph `at`. Returns false
+    /// when the paragraph already has that mark. The marks must survive HWP and HWPX saves with
+    /// the text unchanged, or nothing changes.
+    pub(crate) fn mark_contents(&mut self, at: BodyParagraph, hide: bool) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
+        let title = !hide;
+        let owner = body_paragraph(&self.core, at).ok_or(ParagraphNotFound)?;
+        if owner.title_marks.iter().any(|mark| mark.ignore == title) {
+            return Ok(false);
+        }
+        // Marks elsewhere in the paragraph (Hangul's older files) would need their place kept
+        // through edits; only paragraphs whose marks all sit at the start take another one.
+        if owner.title_marks.iter().any(|mark| mark.char_idx != 0)
+            || owner.char_offsets.len() != owner.text.chars().count()
+        {
+            return Err(UnsupportedContent);
+        }
+        let text = owner.text.clone();
+        let mut expected = owner.title_marks.iter().map(|mark| mark.ignore).collect::<Vec<_>>();
+        expected.insert(0, title);
+
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| -> Result<(), EditDocumentError> {
+            let mut staged = self.core.document().clone();
+            let body = staged.sections.get_mut(at.section).ok_or(ParagraphNotFound)?;
+            let paragraph = body.paragraphs.get_mut(at.paragraph).ok_or(ParagraphNotFound)?;
+            paragraph.title_marks.insert(0, TitleMark { char_idx: 0, ignore: title });
+            for offset in &mut paragraph.char_offsets {
+                *offset = offset.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            for line in paragraph.line_segs.iter_mut().filter(|line| line.text_start > 0) {
+                line.text_start = line.text_start.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            paragraph.char_count = paragraph.char_count.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
+            paragraph.has_para_text = true;
+            body.raw_stream = None;
+            self.core.set_document(staged);
+            let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+                let owner = body_paragraph(&candidate.core, at).ok_or(EditFailed)?;
+                let marks = owner.title_marks.iter().map(|mark| mark.ignore).collect::<Vec<_>>();
+                (owner.text == text && marks == expected && owner.title_marks.iter().all(|mark| mark.char_idx == 0))
+                    .then_some(()).ok_or(EditFailed)
+            };
+            check(self)?;
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        result.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NewDocument, TextPosition, new_document};
+
+    fn document_with(lines: &[&str]) -> crate::Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                let end = document.paragraph_text(first(index - 1)).unwrap().len();
+                let at = TextPosition { paragraph: first(index - 1), byte: end };
+                document.apply(crate::DocumentEdit::SplitParagraph { at }).unwrap();
+            }
+            if !line.is_empty() {
+                let range = crate::TextRange { paragraph: first(index), bytes: 0..0 };
+                document.apply(crate::DocumentEdit::ReplaceText { range, replacement: line }).unwrap();
+            }
+        }
+        document
+    }
+
+    fn first(paragraph: usize) -> BodyParagraph {
+        BodyParagraph { section: 0, paragraph }
+    }
+
+    #[test]
+    fn marks_go_in_once_each_and_survive_both_formats() {
+        let mut document = document_with(&["가. 제목", "본문 문단"]);
+        assert_eq!(document.inner.mark_contents(first(1), false), Ok(true));
+        assert_eq!(document.inner.mark_contents(first(1), false), Ok(false), "a second 제목 차례 표시 changes nothing");
+        assert_eq!(document.inner.mark_contents(first(0), true), Ok(true));
+        assert_eq!(document.inner.mark_contents(first(1), true), Ok(true));
+        let both = ContentsMarks { title: true, hidden: true };
+        assert_eq!(document.inner.contents_marks(first(1)), Ok(both));
+        assert_eq!(
+            document.inner.body_contents_marks(),
+            vec![(first(0), ContentsMarks { title: false, hidden: true }), (first(1), both)],
+        );
+        // As in Hangul, the later mark goes first.
+        let marks = |document: &crate::Document| -> Vec<bool> {
+            body_paragraph(&document.inner.core, first(1)).unwrap().title_marks.iter().map(|mark| mark.ignore).collect()
+        };
+        assert_eq!(marks(&document), vec![false, true]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.body_contents_marks(), document.inner.body_contents_marks(), "{format:?}");
+            assert_eq!(marks(&reopened), vec![false, true], "{format:?}");
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "가. 제목");
+            assert_eq!(reopened.paragraph_text(first(1)).unwrap(), "본문 문단");
+        }
+    }
+
+    #[test]
+    fn an_empty_paragraph_takes_a_mark_and_text_typed_after_it_keeps_it() {
+        let mut document = document_with(&["", "끝"]);
+        assert_eq!(document.inner.mark_contents(first(0), false), Ok(true));
+        let replace = |range, replacement| crate::DocumentEdit::ReplaceText { range, replacement };
+        document.apply(replace(crate::TextRange { paragraph: first(0), bytes: 0..0 }, "제목")).unwrap();
+        document.apply(replace(crate::TextRange { paragraph: first(0), bytes: "제목".len().."제목".len() }, " 하나")).unwrap();
+        document.apply(replace(crate::TextRange { paragraph: first(0), bytes: "제목".len().."제목 하나".len() }, "")).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "제목");
+        assert!(document.caret_rect(TextPosition { paragraph: first(0), byte: "제".len() }).is_ok(), "the caret shows in a marked line");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.contents_marks(first(0)), Ok(ContentsMarks { title: true, hidden: false }), "{format:?}");
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "제목", "{format:?}");
+        }
+    }
+
+    #[test]
+    fn enter_in_a_marked_line_keeps_the_mark_on_the_upper_line() {
+        let mut document = document_with(&["제목 문단"]);
+        assert_eq!(document.inner.mark_contents(first(0), false), Ok(true));
+        let unmarked = document_with(&["제목 문단"]);
+        let place = TextPosition { paragraph: first(0), byte: "제목".len() };
+        assert_eq!(document.caret_rect(place).ok(), unmarked.caret_rect(place).ok(), "the mark takes no room");
+        document.apply(crate::DocumentEdit::SplitParagraph { at: place }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "제목");
+        assert_eq!(document.paragraph_text(first(1)).unwrap(), " 문단");
+        assert_eq!(document.inner.body_contents_marks(), vec![(first(0), ContentsMarks { title: true, hidden: false })]);
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "제목 문단");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.inner.body_contents_marks(), vec![(first(0), ContentsMarks { title: true, hidden: false })], "{format:?}");
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "제목 문단", "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_paragraph_is_refused() {
+        let mut document = document_with(&["하나"]);
+        assert_eq!(document.inner.mark_contents(first(5), false), Err(EditDocumentError::ParagraphNotFound));
+        assert!(document.inner.body_contents_marks().is_empty());
+    }
+}

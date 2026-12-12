@@ -361,6 +361,7 @@ impl WindowState {
         let result = self.preview.borrow_mut().mark_contents(hide);
         match result {
             Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.set_notice(hwnd, if hide {
                     "이 문단을 차례에서 숨겼습니다."
                 } else {
@@ -368,7 +369,7 @@ impl WindowState {
                 });
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 표시를 넣을 수 없습니다. 글자가 있는 본문 문단에 선택 없이 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "이 위치에는 표시를 넣을 수 없습니다. 블록을 풀고 본문 문단에 커서를 놓으세요."),
         }
     }
 

@@ -18,6 +18,9 @@ pub enum FieldInput {
     Summary { command: String, shown: String },
     /// 작성한 날짜: Hangul's date command and the format it names, such as `YYYY년 M월 D일`.
     DocDate { command: String, format: String, shown: String },
+    /// 날짜/시간 코드 (Ctrl+K,C): today in the format chosen in 날짜/시간 형식, such as `:1년 2월 3일`
+    /// (`YYYY년 M월 D일`); Hangul shows the current date in it whenever the file is opened.
+    Date { command: String, format: String, shown: String },
     /// 파일 이름/경로: `$F` for the file name, `$P$F` for the file with its path (경로 포함).
     Path { command: String, shown: String },
 }
@@ -48,6 +51,10 @@ pub(crate) fn hangul_field(input: &FieldInput) -> Option<(FieldType, u32, String
             FieldType::DocDate, ctrl_id(b"%ddt"), command.clone(),
             list(command, vec![text("DateNation", "KOR"), text("DateFormat", format)]),
         ),
+        FieldInput::Date { command, format, .. } => (
+            FieldType::Date, ctrl_id(b"%dte"), command.clone(),
+            list(command, vec![text("DateNation", "KOR"), text("DateFormat", format)]),
+        ),
         FieldInput::Path { command, .. } => {
             (FieldType::Path, ctrl_id(b"%pat"), command.clone(), list(command, vec![text("Format", command)]))
         }
@@ -65,7 +72,7 @@ pub(crate) fn valid_field_input(input: &FieldInput) -> bool {
         FieldInput::UserInfo { command, shown } | FieldInput::Summary { command, shown } | FieldInput::Path { command, shown } => {
             command.starts_with('$') && plain(command, 64) && plain(shown, 1024)
         }
-        FieldInput::DocDate { command, format, shown } => {
+        FieldInput::DocDate { command, format, shown } | FieldInput::Date { command, format, shown } => {
             !command.is_empty() && plain(command, 64) && plain(format, 64) && plain(shown, 256)
         }
     }
@@ -115,7 +122,8 @@ impl EngineDocument {
             };
             let shown = match input {
                 FieldInput::UserInfo { shown, .. } | FieldInput::Summary { shown, .. }
-                | FieldInput::DocDate { shown, .. } | FieldInput::Path { shown, .. } => shown.clone(),
+                | FieldInput::DocDate { shown, .. } | FieldInput::Date { shown, .. }
+                | FieldInput::Path { shown, .. } => shown.clone(),
                 FieldInput::ClickHere { .. } => String::new(),
             };
             let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
@@ -192,6 +200,10 @@ mod tests {
             (
                 FieldInput::DocDate { command: "\\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 12일".into() },
                 FieldType::DocDate, "\\:1년 2월 3일;0;", "2026년 12월 12일",
+            ),
+            (
+                FieldInput::Date { command: ":1년 2월 3일".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 13일".into() },
+                FieldType::Date, ":1년 2월 3일", "2026년 12월 13일",
             ),
             (FieldInput::Path { command: "$F".into(), shown: "문서.hwpx".into() }, FieldType::Path, "$F", "문서.hwpx"),
             (

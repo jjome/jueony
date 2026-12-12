@@ -195,7 +195,6 @@ fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
         (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
         (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
-        (LEAD_K, key) if key == VK_C.0 => "날짜/시간 코드",
         (LEAD_K, _) if digit => "책갈피 바로 넣기",
         (LEAD_Q, _) if digit => "기억된 책갈피 위치로 이동",
         (LEAD_Q, key) if key == VK_B.0 => "하이퍼링크 뒤로",
@@ -236,6 +235,8 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == VK_T.0 => ChordAction::Menu(MenuCommand::MarkContentsTitle),
         (LEAD_K, key) if key == VK_S.0 => ChordAction::Menu(MenuCommand::HideContents),
         (LEAD_K, key) if key == VK_I.0 => ChordAction::Menu(MenuCommand::IndexMark),
+        // 날짜/시간 코드: 마지막 날짜/시간 형식으로 날짜 코드를 바로 넣는다
+        (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0 => ChordAction::Menu(MenuCommand::InsertCalendarCode),
         // 날짜/시간 형식: 형식을 고르는 날짜·시간 창
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::InsertCalendarStamp),
         // 문서 정보(Ctrl+Q,I와 Ctrl+Q,D): 한글 메뉴의 문서 정보 행과 같은 명령
@@ -954,7 +955,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::DocumentInfo));
         // Documented chords Jueony lacks are taken, so their second key is never typed as text.
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_1, VK_C, VK_K, VK_M, VK_Z};
-        assert_eq!(chord_action(LEAD_K, VK_C.0), Some(ChordAction::Missing("날짜/시간 코드")));
+        assert_eq!(chord_action(LEAD_K, VK_C.0), menu(MenuCommand::InsertCalendarCode));
         assert_eq!(chord_action(LEAD_K, VK_1.0), Some(ChordAction::Missing("책갈피 바로 넣기")));
         assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::Missing("기억된 책갈피 위치로 이동")));
         assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));

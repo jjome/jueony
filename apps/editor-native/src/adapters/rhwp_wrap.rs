@@ -2993,9 +2993,18 @@ impl DocumentEngine for RhwpWrap {
             S::UserInfo { command, shown } => F::UserInfo { command, shown },
             S::Summary { command, shown } => F::Summary { command, shown },
             S::DocDate { command, format, shown } => F::DocDate { command, format, shown },
+            S::Date { command, format, shown } => F::Date { command, format, shown },
             S::Path { command, shown } => F::Path { command, shown },
         };
         document.insert_field_input(engine_position(at), &input, editable).map(app_position).map_err(edit_error)
+    }
+
+    fn mark_contents(&self, document: &mut Document, paragraph: Paragraph, hide: bool) -> Result<bool, DocumentError> {
+        document.mark_contents(body_paragraph(paragraph), hide).map_err(edit_error)
+    }
+
+    fn contents_marks(&self, document: &Document) -> Vec<(Paragraph, bool, bool)> {
+        document.body_contents_marks().into_iter().map(|(at, marks)| (app_paragraph(at), marks.title, marks.hidden)).collect()
     }
 
     fn mail_merge_fields(&self, document: &Document) -> Vec<String> {

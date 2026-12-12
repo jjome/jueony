@@ -226,7 +226,10 @@ impl Preview {
     /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
     pub(crate) fn contents_entries(&self, levels: Option<u8>, codes: bool) -> Vec<(u8, String, u32)> {
         let mut entries = Vec::new();
-        let [titles, hidden] = &self.contents_marks;
+        let marks = self.editor.contents_marks(self.version).unwrap_or_default();
+        let marked = |paragraph: Paragraph, hidden: bool| {
+            marks.iter().any(|(at, title, hide)| *at == paragraph && if hidden { *hide } else { *title })
+        };
         for section in 0.. {
             if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
                 break;
@@ -235,14 +238,15 @@ impl Preview {
                 let paragraph = Paragraph { section, index };
                 let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
                 let text = text.trim();
-                if text.is_empty() || hidden.iter().any(|line| line == text) {
+                // 차례 숨기기 wins over a 제목 차례 표시 or outline level on the same paragraph.
+                if text.is_empty() || marked(paragraph, true) {
                     continue;
                 }
                 let outline = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level)
                     .filter(|level| levels.is_some_and(|levels| *level < levels));
                 let level = match outline {
                     Some(level) => level,
-                    None if codes && titles.iter().any(|line| line == text) => 0,
+                    None if codes && marked(paragraph, false) => 0,
                     None => continue,
                 };
                 let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
@@ -330,19 +334,14 @@ impl Preview {
         Ok(old.len())
     }
 
-    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) for the caret's line. The engine keeps
-    /// a line that holds a mark of its own from being typed in, so the line is remembered by
-    /// its text for this session instead.
+    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) at the start of the caret's paragraph,
+    /// stored in the document as Hangul stores them. As in Hangul, the caret goes to the start of
+    /// the paragraph, just after the mark, and a mark the paragraph has already is not doubled.
     pub(crate) fn mark_contents(&mut self, hide: bool) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
-        let line = self.editor.paragraph(version, at.paragraph)?.trim().to_owned();
-        if line.is_empty() {
-            return Err(DocumentError::InvalidRange);
-        }
-        let marks = &mut self.contents_marks[usize::from(hide)];
-        if !marks.contains(&line) {
-            marks.push(line);
-        }
+        let version = self.editor.mark_contents(version, at.paragraph, hide)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: at.paragraph, byte: 0 } }));
         Ok(())
     }
 
@@ -1309,6 +1308,8 @@ mod contents_mark_tests {
         };
         type_line(&mut preview, "가나");
         assert_eq!(preview.mark_contents(false), Ok(()));
+        assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 }, "the caret goes to the line start, as in Hangul");
+        preview.caret.byte = "가나".len();
         assert_eq!(preview.contents_entries(None, false), vec![], "marks count only when codes are gathered");
         let entries = preview.contents_entries(None, true);
         assert_eq!(entries, vec![(0, "가나".to_owned(), 1)]);
@@ -1318,6 +1319,8 @@ mod contents_mark_tests {
         enter(&mut preview);
         type_line(&mut preview, "다라");
         assert_eq!(preview.mark_contents(false), Ok(()));
+        assert_eq!(preview.mark_contents(false), Ok(()), "a second mark changes nothing");
+        preview.caret.byte = "다라".len();
         let entries = preview.contents_entries(None, true);
         assert_eq!(entries.len(), 2);
         assert_eq!(preview.refresh_contents(&old, &entries, 3), Ok(Some(2)));

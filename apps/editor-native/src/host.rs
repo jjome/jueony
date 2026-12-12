@@ -1087,6 +1087,15 @@ impl Host {
         self.editing.insert_field_input(document, version, at, spec, editable)
     }
 
+    pub(crate) fn mark_contents(&mut self, version: DocumentVersion, paragraph: Paragraph, hide: bool) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.mark_contents(document, version, paragraph, hide)
+    }
+
+    pub(crate) fn contents_marks(&self, version: DocumentVersion) -> Result<Vec<(Paragraph, bool, bool)>, DocumentError> {
+        Ok(self.editing.contents_marks(self.current_document(version)?))
+    }
+
     pub(crate) fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
         Ok(self.editing.mail_merge_fields(self.current_document(version)?))
     }

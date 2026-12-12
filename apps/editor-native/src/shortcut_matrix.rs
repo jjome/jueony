@@ -220,6 +220,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+K,B", "책갈피 추가", Some(M::AddBodyBookmark), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,D", "날짜/시간 문자열", Some(M::InsertCalendarStampNow), Same, [R, X, X, X, X, X, X],
         "마지막으로 고른 날짜/시간 형식으로 바로 넣는다."),
+    row("Ctrl+K,C", "날짜/시간 코드", Some(M::InsertCalendarCode), Same, [R, X, X, X, X, X, X],
+        "마지막으로 고른 날짜/시간 형식으로 날짜 코드(DATE 필드)를 바로 넣는다."),
     row("Ctrl+K,F", "날짜/시간 형식", Some(M::InsertCalendarStamp), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,H", "하이퍼링크", Some(M::InsertHyperlink), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,R", "상호 참조", Some(M::InsertCrossReference), Same, [R, X, X, X, X, X, X], ""),

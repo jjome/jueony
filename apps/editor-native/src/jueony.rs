@@ -1017,6 +1017,17 @@ impl Jueony {
         self.host.insert_field_input(version, at, spec, editable)
     }
 
+    /// 제목 차례 표시 (Ctrl+K,T; `hide` false) or 차례 숨기기 (Ctrl+K,S; `hide` true) at the start of
+    /// `paragraph`, as one edit. The version stays when the paragraph has that mark already.
+    pub fn mark_contents(&mut self, version: DocumentVersion, paragraph: Paragraph, hide: bool) -> Result<DocumentVersion, DocumentError> {
+        self.host.mark_contents(version, paragraph, hide)
+    }
+
+    /// The body paragraphs carrying 제목 차례 표시 (`.1`) or 차례 숨기기 (`.2`), in document order.
+    pub fn contents_marks(&self, version: DocumentVersion) -> Result<Vec<(Paragraph, bool, bool)>, DocumentError> {
+        self.host.contents_marks(version)
+    }
+
     /// The names of the document's mail merge fields, in order.
     pub fn mail_merge_fields(&self, version: DocumentVersion) -> Result<Vec<String>, DocumentError> {
         self.host.mail_merge_fields(version)

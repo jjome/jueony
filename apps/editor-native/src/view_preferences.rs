@@ -2033,7 +2033,7 @@ pub use snippets::{COMMON_SNIPPETS_BACKUP_LIMIT, CommonSnippet, CommonSnippetImp
 
 #[path = "view_preferences_calendar.rs"]
 mod calendar;
-pub use calendar::CalendarStampFormat;
+pub use calendar::{CalendarDateStyle, CalendarStampFormat};
 
 #[path = "view_preferences_recent_fonts.rs"]
 pub mod recent_fonts;

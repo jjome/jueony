@@ -1038,6 +1038,20 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn mark_contents(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, hide: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| engine.mark_contents(document, paragraph, hide).map(|changed| ((), changed)))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn contents_marks(&self, document: &EngineDocument<E>) -> Vec<(Paragraph, bool, bool)> {
+        self.engine.contents_marks(&document.document)
+    }
+
     pub(crate) fn mail_merge_fields(&self, document: &EngineDocument<E>) -> Vec<String> {
         self.engine.mail_merge_fields(&document.document)
     }

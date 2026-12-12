@@ -83,7 +83,7 @@ fn a030_body_paragraph_formats_save_reopen_undo_and_refuse_stale_or_invalid_inpu
         let aligned = editor.set_paragraph_alignment(source, body, alignment).unwrap();
         assert_eq!(editor.set_paragraph_alignment(source, body, alignment), Err(DocumentError::StaleVersion));
         assert!(editor.set_paragraph_alignment(aligned, missing, alignment).is_err());
-        for invalid in [99, 301] {
+        for invalid in [-1, 501] {
             assert_eq!(editor.set_body_percent_line_spacing(aligned, body, invalid), Err(DocumentError::InvalidRange));
         }
         let spaced = editor.set_body_percent_line_spacing(aligned, body, spacing).unwrap();

@@ -550,6 +550,11 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
 }
 
+/// 금칙 문자 사용자 설정 for layout on this thread (see [`crate::set_line_break_forbidden`]).
+pub(crate) fn set_line_break_forbidden(lists: Option<(&str, &str)>) {
+    rhwp_wrap::Document::set_line_break_forbidden(lists);
+}
+
 pub(crate) fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> crate::CellSearchFragment {
     crate::CellSearchFragment {
         page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,

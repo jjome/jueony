@@ -5,7 +5,7 @@ use super::preservation::{
     character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
     other_section_state, raw_section_can_rebuild, resource_state,
 };
-use super::table_rows::{simple_grid_page, simple_table_anchor, supports_simple_table};
+use super::table_rows::{simple_grid_page, simple_table_anchor, supports_unbroken_simple_table};
 use super::{EngineDocument, supports_plain_body_edit};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TableAddress, TextPosition};
 
@@ -71,7 +71,7 @@ impl EngineDocument {
         let [Control::Table(table)] = anchor.controls.as_slice() else { return Ok(None) };
         let address = TableAddress { anchor: BodyParagraph { section: right, paragraph: 1 }, control: 0 };
         let unsupported = EditDocumentError::UnsupportedContent;
-        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table) {
+        if !simple_table_anchor(&self.core, address) || !supports_unbroken_simple_table(table) {
             return Err(unsupported);
         }
         let owner_start = TextPosition { paragraph: BodyParagraph { section: right, paragraph: 0 }, byte: 0 };

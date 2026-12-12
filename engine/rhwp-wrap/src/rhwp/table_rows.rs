@@ -1239,6 +1239,12 @@ pub(super) fn supports_simple_table(table: &Table) -> bool {
     matches!(table.page_break, TablePageBreak::None | TablePageBreak::CellBreak | TablePageBreak::RowBreak) && supports_simple_table_grid(table)
 }
 
+/// [`supports_simple_table`] for a table that stays on one page: cell merges and splits and
+/// section merges are verified only for tables that do not split at a page edge.
+pub(super) fn supports_unbroken_simple_table(table: &Table) -> bool {
+    table.page_break == TablePageBreak::None && supports_simple_table(table)
+}
+
 pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
     if table.row_count == 0 || !(1..=256).contains(&table.col_count)
         // 제목 줄 자동 반복 is on in Hangul's new tables; without a header row it repeats nothing.

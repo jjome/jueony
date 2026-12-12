@@ -10,7 +10,7 @@ use ::rhwp::{DocumentCore, renderer::render_tree::{RenderNode, RenderNodeType}};
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::cell_geometry::{caret_in_region, parse_cell_caret};
-use super::table_rows::{complete_grid_page, simple_table_anchor, supports_simple_table, take_table};
+use super::table_rows::{complete_grid_page, simple_table_anchor, supports_unbroken_simple_table, take_table};
 use super::{body_table, EngineDocument};
 use crate::{CaretRect, CellParagraph, DocumentFormat, EditDocumentError, TableAddress, TableStructureError};
 
@@ -381,7 +381,7 @@ impl EngineDocument {
         let (row, col) = start;
         let mut expected_table = table.clone();
         let reflow_end = if let Some((last_row, last_col)) = end {
-            if !supports_simple_table(table) || start == (last_row, last_col)
+            if !supports_unbroken_simple_table(table) || start == (last_row, last_col)
                 || row > last_row || col > last_col
                 || last_row >= table.row_count || last_col >= table.col_count
             {
@@ -396,7 +396,7 @@ impl EngineDocument {
             let row_end = row.checked_add(cell.row_span).ok_or(UnsupportedContent)?;
             let col_end = col.checked_add(cell.col_span).ok_or(UnsupportedContent)?;
             expected_table.split_cell(row, col).map_err(|_| UnsupportedContent)?;
-            if !supports_simple_table(&expected_table)
+            if !supports_unbroken_simple_table(&expected_table)
                 || !preserves_split_axis(table, &expected_table.get_column_widths()[usize::from(col)..usize::from(col_end)],
                     col, cell.width, |cell| (cell.col, cell.col_span, cell.width))
                 || !preserves_split_axis(table, &expected_table.get_raw_row_heights()[usize::from(row)..usize::from(row_end)],

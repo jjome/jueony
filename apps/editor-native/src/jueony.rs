@@ -56,7 +56,7 @@ pub fn open() -> Jueony {
 /// 환경 설정 › 금칙 문자 설정's 사용자 설정: the characters no line may start with and those no
 /// line may end with, for layout on this thread from now on; `None` is 기본 값으로 설정.
 pub fn set_line_break_forbidden(lists: Option<(&str, &str)>) {
-    rhwp_wrap::Document::set_line_break_forbidden(lists);
+    crate::adapters::set_line_break_forbidden(lists);
 }
 
 #[derive(Debug)]

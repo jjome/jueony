@@ -95,6 +95,76 @@ mod tests {
         assert_eq!(drawn_box((-5.0, 40.0), (20.0, 80.0)).1, (0, 3000));
     }
 
+    /// The shown page's one text box, with its empty-story caret checked against the box.
+    fn empty_box(preview: &Preview) -> jueony_editor_native::PageTextBox {
+        let page = preview.page().expect("a shown page");
+        let [item] = page.text_boxes.as_slice() else { panic!("one text box: {:?}", page.text_boxes) };
+        let story = item.story_runs.expect("an empty story is proven");
+        assert_eq!((story.count, story.utf16_len), (0, 0), "{item:?}");
+        let caret = item.empty_caret.expect("the caret of the empty box");
+        let bounds = item.bounds;
+        // Hangul's caret stands inside the box at the start of its first line.
+        assert!(caret.x >= bounds.x && caret.x < bounds.x + bounds.width / 2.0, "{caret:?} in {bounds:?}");
+        assert!(caret.y >= bounds.y && caret.y < bounds.y + bounds.height / 2.0, "{caret:?} in {bounds:?}");
+        assert!(caret.height > 6.0 && caret.height < 30.0 && caret.width == 0.0, "{caret:?}");
+        assert!(crate::render::rectangle_story_caret_run(page, story, 0).is_some());
+        assert!(crate::render::rectangle_story_caret_run(page, story, 1).is_none());
+        *item
+    }
+
+    fn box_text(preview: &Preview, owner: jueony_editor_native::BodyObjectAddress) -> String {
+        preview.editor.body_object_text(preview.version, owner, jueony_editor_native::BodyObjectStory::TextBox, 0)
+            .unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_drawn_box_takes_typing_at_once_as_in_hangul() {
+        let mut preview = Preview::new().unwrap();
+        preview.insert_drawn_text_box((120.0, 160.0), (320.0, 240.0)).unwrap();
+        let owner = preview.visible_selected_text_box().expect("the new box is chosen");
+        let drawn = empty_box(&preview);
+        assert_eq!(drawn.owner, owner);
+        assert!(drawn.restorable_selection);
+
+        // A letter goes in at the caret; the box then proves its one run as before.
+        assert!(preview.insert_at_selected_text_box_caret(owner, 0, 'a').unwrap());
+        assert_eq!(box_text(&preview, owner), "a");
+        let typed = preview.page().unwrap().text_boxes[0];
+        assert_eq!(typed.empty_caret, None);
+        assert_eq!(typed.story_runs.map(|runs| runs.utf16_len), Some(1));
+        assert_eq!(preview.text_box_caret_acp_for(owner), Some(1));
+
+        // Undo brings the empty box back with its caret.
+        let applied = preview.document_version();
+        assert!(preview.undo_text_box_edit_at_caret(applied, owner, 0).unwrap().is_some());
+        assert_eq!(box_text(&preview, owner), "");
+        assert_eq!(preview.visible_selected_text_box(), Some(owner));
+        empty_box(&preview);
+
+        // A Hangul syllable, then Backspace empties the box again; one more Backspace does nothing.
+        assert!(preview.insert_at_selected_text_box_caret(owner, 0, '한').unwrap());
+        assert_eq!(box_text(&preview, owner), "한");
+        assert!(preview.delete_at_selected_text_box_caret(owner, 1, true).unwrap());
+        assert_eq!(box_text(&preview, owner), "");
+        empty_box(&preview);
+        assert!(!preview.delete_at_selected_text_box_caret(owner, 0, true).unwrap());
+    }
+
+    #[test]
+    fn an_empty_box_chosen_with_a_click_takes_typing() {
+        let mut preview = Preview::new().unwrap();
+        preview.insert_drawn_text_box((120.0, 160.0), (320.0, 240.0)).unwrap();
+        let drawn = empty_box(&preview);
+        preview.clear_pointer_object_focus();
+        preview.text_box_focus = None;
+        assert_eq!(preview.visible_selected_text_box(), None);
+        let bounds = drawn.bounds;
+        let _ = preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        assert_eq!(preview.visible_selected_text_box(), Some(drawn.owner));
+        assert!(preview.insert_at_selected_text_box_caret(drawn.owner, 0, '7').unwrap());
+        assert_eq!(box_text(&preview, drawn.owner), "7");
+    }
+
     #[test]
     fn the_drag_outline_is_shown_until_hidden() {
         set_drawing_outline(Some(drag_rect((30.0, 50.0), (10.0, 20.0))));

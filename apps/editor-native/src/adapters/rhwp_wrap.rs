@@ -4229,6 +4229,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     count: runs.count,
                     utf16_len: runs.utf16_len,
                 }),
+                empty_caret: item.empty_caret.map(page_rect),
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

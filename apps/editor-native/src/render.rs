@@ -526,7 +526,14 @@ impl Surface {
                     }
                 }),
             };
+            // An empty plain box has no runs: its proof is an empty range beside the caret the
+            // page gives for it, where Hangul's caret stands.
+            let selected_empty_caret = selected_text_box.and_then(|item| item.empty_caret)
+                .filter(|_| selected_proof.is_some_and(|proof| proof.count == 0 && proof.utf16_len == 0));
             let selected_story = document_page.zip(selected_proof).and_then(|(document, proof)| {
+                if selected_empty_caret.is_some() {
+                    return (proof.first <= document.text.len()).then_some(proof);
+                }
                 let end = proof.first.checked_add(proof.count)?;
                 let runs = document.text.get(proof.first..end)?;
                 (!runs.is_empty()
@@ -1345,6 +1352,10 @@ impl Surface {
                     .filter(|(request, _)| Some(*request) == frame.selected_text_box)
                     .zip(selected_story)
                     .and_then(|((_, acp), story)| {
+                        if let Some(caret) = selected_empty_caret {
+                            let bounds = document_rect(caret, &page);
+                            return (acp == 0).then(|| caret_bounds(&paper, bounds.left, bounds.top, bounds.bottom - bounds.top)).flatten();
+                        }
                         let (run, position, trailing) = rectangle_story_caret_run(document_page?, story, acp)?;
                         let span = spans.get(run)?;
                         composition_hit(&span.layout, &paper, span.origin, position, trailing).ok().flatten()

@@ -1348,7 +1348,12 @@ pub struct PageTextBox {
     /// Paragraph count of a captioned, unrotated direct text box story whose last paragraph
     /// is a supported edit target; two to sixteen paragraphs.
     pub captioned_story_paragraphs: Option<usize>,
+    /// The page runs of the one-paragraph story. An empty story has none: then `count` and
+    /// `utf16_len` are zero and `empty_caret` says where its caret stands.
     pub story_runs: Option<TextBoxStoryRuns>,
+    /// The caret of an empty one-paragraph story in page DIPs, at the start of its first line
+    /// inside the box margins, as Hangul shows it.
+    pub empty_caret: Option<Rect>,
     /// The frame line (colour and width in DIPs), when the box has a visible one.
     pub stroke: Option<([u8; 3], f64)>,
 }

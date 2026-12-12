@@ -771,7 +771,11 @@ mod tests {
         let anchor = caret.paragraph.table.anchor;
         assert!(preview.leave_table());
         assert!(preview.cell_focus.is_none() && !preview.cell_view_active());
-        assert!(preview.caret.paragraph == anchor || preview.caret == TextPosition { paragraph: Paragraph { index: anchor.index + 1, ..anchor }, byte: 0 });
+        let end = preview.editor.paragraph(preview.version, anchor).unwrap().len();
+        assert_eq!(preview.caret, TextPosition { paragraph: anchor, byte: end }, "as in Hangul, just after the table in its own paragraph");
+        assert!(preview.insert_character('◆'));
+        assert!(preview.editor.paragraph(preview.version, anchor).unwrap().ends_with('◆'), "typing goes after the table");
+        assert!(preview.page().unwrap().table_cells.len() >= 4, "the table stays");
     }
 
     #[test]

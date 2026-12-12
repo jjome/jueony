@@ -629,8 +629,19 @@ impl EngineDocument {
             let mut expected = original.to_owned();
             expected.replace_range(range.bytes, replacement);
 
+            let after_table = body_paragraph(&self.core, target).is_some_and(table_first_paragraph);
             let apply = |core: &mut DocumentCore| {
-                replace_body_scalars(core, target, start..start + count, replacement)?;
+                if after_table && start == 0 && !replacement.is_empty() {
+                    // Text at the start of a table's paragraph goes after the table, as in Hangul.
+                    replace_body_scalars(core, target, 0..count, "")?;
+                    core.insert_text_at_caret_native(target.section, target.paragraph, 0, true, replacement)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                } else {
+                    replace_body_scalars(core, target, start..start + count, replacement)?;
+                }
+                if after_table && !body_paragraph(core, target).is_some_and(table_first_paragraph) {
+                    return Err(EditDocumentError::EditFailed);
+                }
                 require_body_text(core, target, &expected)
             };
             if let Some(snapshot) = snapshot {
@@ -1212,7 +1223,8 @@ impl EngineDocument {
         if has_unmapped_paragraph_metadata(paragraph)
             || !(notes::supports_body_caret(paragraph)
                 || fields::supports_body_caret(paragraph)
-                || form_objects::supports_body_caret(paragraph))
+                || form_objects::supports_body_caret(paragraph)
+                || table_first_paragraph(paragraph))
         {
             return Err(CaretRectError::UnsupportedContent);
         }
@@ -1222,7 +1234,8 @@ impl EngineDocument {
             .ok_or(CaretRectError::InvalidPosition)?
             .chars()
             .count();
-        let logical_offset = notes::body_caret_offset(paragraph, scalar_offset);
+        // The table a paragraph holds is one position before its text.
+        let logical_offset = notes::body_caret_offset(paragraph, scalar_offset) + usize::from(table_first_paragraph(paragraph));
         let response = self
             .core
             .get_cursor_rect_native(target.section, target.paragraph, logical_offset)
@@ -2108,6 +2121,9 @@ fn typable_paragraph<'a>(
     if supports_body_text_edit(paragraph) {
         return Ok(paragraph);
     }
+    if table_first_paragraph(paragraph) && !has_unmapped_paragraph_metadata(paragraph) {
+        return Ok(paragraph);
+    }
     let only_fields = paragraph.controls.iter().all(|control| {
         matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
     });
@@ -2147,6 +2163,16 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
     (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_))).count(), paragraph.field_ranges.len())
+}
+
+/// The paragraph a table sits in: one table before all of its text and no other content
+/// control. As in Hangul, the caret and typing go after the table there.
+fn table_first_paragraph(paragraph: &Paragraph) -> bool {
+    paragraph.field_ranges.is_empty()
+        && paragraph.controls.iter().filter(|control| matches!(control, Control::Table(_))).count() == 1
+        && paragraph.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Table(_)))
+        && paragraph.controls.iter().zip(paragraph.control_text_positions())
+            .all(|(control, position)| !matches!(control, Control::Table(_)) || position == 0)
 }
 
 fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
@@ -3134,5 +3160,37 @@ impl EngineDocument {
         model.preview.as_ref().and_then(|preview| preview.image.as_ref())
             .filter(|image| image.format == PreviewImageFormat::Png).map(|image| image.data.clone())
             .or_else(|| model.hwpx_aux_entry("Preview/PrvImage.png").map(<[u8]>::to_vec))
+    }
+}
+
+#[cfg(test)]
+mod table_paragraph_caret_tests {
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange, new_document, open_document};
+
+    #[test]
+    fn the_caret_and_typing_go_after_a_table_in_its_paragraph() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        doc.apply(DocumentEdit::InsertTable { at: TextPosition { paragraph: first, byte: 0 }, rows: 1, columns: 2 }).unwrap();
+        let table = doc.tables_in_paragraph(first).ok().and_then(|tables| tables.first().copied())
+            .or_else(|| doc.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).ok().and_then(|tables| tables.first().copied()))
+            .expect("the table");
+        let holder = table.anchor;
+        let at = TextPosition { paragraph: holder, byte: doc.paragraph_text(holder).unwrap().len() };
+        assert!(doc.caret_rect(at).is_ok(), "a caret after the table");
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: holder, bytes: at.byte..at.byte }, replacement: "뒤" }).unwrap();
+        // More typing after it, a deletion, and typing at the start again all keep the table first.
+        let end = doc.paragraph_text(holder).unwrap().len();
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: holder, bytes: end..end }, replacement: "끝" }).unwrap();
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: holder, bytes: 0.."뒤".len() }, replacement: "" }).unwrap();
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: holder, bytes: 0..0 }, replacement: "뒤" }).unwrap();
+        assert_eq!(doc.paragraph_text(holder).unwrap(), "뒤끝");
+        assert!(doc.caret_rect(TextPosition { paragraph: holder, byte: "뒤".len() }).is_ok());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(holder).unwrap(), "뒤끝", "{format:?}");
+            let paragraph = super::body_paragraph(&reopened.inner.core, holder).unwrap();
+            assert!(super::table_first_paragraph(paragraph), "{format:?}: the table stays before the text");
+        }
     }
 }

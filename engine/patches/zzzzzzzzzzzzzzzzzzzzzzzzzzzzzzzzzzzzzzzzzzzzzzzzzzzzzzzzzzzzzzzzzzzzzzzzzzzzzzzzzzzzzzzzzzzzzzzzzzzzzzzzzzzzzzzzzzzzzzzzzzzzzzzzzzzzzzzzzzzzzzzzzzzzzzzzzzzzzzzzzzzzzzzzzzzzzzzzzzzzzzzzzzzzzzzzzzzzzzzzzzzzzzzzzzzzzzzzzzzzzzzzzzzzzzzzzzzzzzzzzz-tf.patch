@@ -1,0 +1,12 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1447,7 +1447,7 @@
+ 
+     /// [#7444] `after_inline_control` 이면 `char_offset` 자리에 놓인 개체 뒤에 넣는다
+     /// ([`Paragraph::insert_text_at_caret`]).
+-    pub(crate) fn insert_text_at_caret_native(
++    pub fn insert_text_at_caret_native(
+         &mut self,
+         section_idx: usize,
+         para_idx: usize,

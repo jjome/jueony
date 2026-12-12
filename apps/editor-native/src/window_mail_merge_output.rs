@@ -20,6 +20,10 @@ fn read_records(preview: &RefCell<Preview>, source: &MergeSource) -> std::result
             let records = crate::mail_merge_contacts::contacts_folder().map(|folder| crate::mail_merge_contacts::read_folder(&folder)).unwrap_or_default();
             if records.is_empty() { Err("주소록에 연락처가 없습니다.") } else { Ok(records) }
         }
+        MergeSource::Outlook => {
+            let records = crate::mail_merge_outlook::read_contacts().map_err(|_| "Outlook 연락처를 읽지 못했습니다. Outlook이 설정되어 있는지 확인하세요.")?;
+            if records.is_empty() { Err("Outlook 연락처에 레코드가 없습니다.") } else { Ok(records) }
+        }
         MergeSource::Hangul(path) => {
             let bytes = std::fs::read(path).map_err(|_| UNREADABLE)?;
             let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();

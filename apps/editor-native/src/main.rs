@@ -50,6 +50,7 @@ mod hanja_input_dialogs;
 mod hanja_word_dialog;
 mod hanja_words;
 mod mail_merge_contacts;
+mod mail_merge_outlook;
 mod mail_merge_data;
 mod mail_merge_dbf;
 mod mail_merge_mail;

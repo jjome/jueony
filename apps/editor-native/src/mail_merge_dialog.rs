@@ -2,7 +2,8 @@
 //! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from the
 //! Windows address book, a Hangul data file, a CSV file or a DBF table onto the printer, the
 //! screen, a file or mail. 인쇄 설정 opens Jueony's 인쇄 dialog and keeps its choice for 프린터.
-//! Outlook 주소록 stays greyed (see `make`), as does 필드 위치에 반영 (see `MAKE_CONTROLS`).
+//! Outlook 주소록 reads classic Outlook's 연락처 where it is installed; 필드 위치에 반영 stays
+//! greyed (see `MAKE_CONTROLS`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -241,6 +242,8 @@ static MAKE_CONTROLS: [Control; 32] = [
 pub(crate) enum MergeSource {
     /// The Windows address book (the user's 연락처 folder).
     AddressBook,
+    /// Classic Outlook's default 연락처 folder.
+    Outlook,
     /// A Hangul data file: a document, or text in Hangul's layout or CSV.
     Hangul(PathBuf),
     /// A comma-separated file (Jueony's 한셀/엑셀 파일).
@@ -314,6 +317,8 @@ pub(crate) struct MergeChoice {
 
 struct MakeState {
     address_book: bool,
+    /// Classic Outlook's automation is registered, so its 연락처 can be read.
+    outlook: bool,
     mail: bool,
     /// The document's pages, for 인쇄 설정.
     pages: u32,
@@ -322,14 +327,14 @@ struct MakeState {
 }
 
 /// 메일 머지 만들기 over a document of `pages` pages. 주소록 needs the user's 연락처 folder and 메일
-/// a default mail program with Simple MAPI. Outlook 주소록 stays greyed: classic Outlook is an
-/// optional program whose contacts open only by starting Outlook itself (its object model), and
-/// the new Outlook offers no local interface at all, so Windows 11 has no offline way in that
-/// Jueony could rely on.
+/// a default mail program with Simple MAPI. Outlook 주소록 is on where classic Outlook's automation
+/// is registered: its default 연락처 folder is read through Outlook itself when chosen. The new
+/// Outlook offers no local interface, so without classic Outlook the choice stays greyed.
 pub(crate) fn make(owner: HWND, pages: u32) -> Option<MergeChoice> {
     let address_book = crate::mail_merge_contacts::contacts_folder().is_some_and(|folder| folder.is_dir());
     let state = MakeState {
-        address_book, mail: crate::mail_merge_mail::mail_available(), pages: pages.max(1),
+        address_book, outlook: crate::mail_merge_outlook::outlook_available(),
+        mail: crate::mail_merge_mail::mail_available(), pages: pages.max(1),
         print_setup: RefCell::new(None), chosen: RefCell::new(None),
     };
     run(owner, "메일 머지 만들기", &MAKE_LAYOUT, &state, make_proc);
@@ -399,6 +404,7 @@ fn read_choice(window: HWND, print_setup: Option<PrintSetup>) -> Option<MergeCho
     let path = |id: u16| Some(PathBuf::from(Some(text(window, id)).filter(|path| !path.is_empty())?));
     let source = match source {
         ADDRESS_BOOK => MergeSource::AddressBook,
+        OUTLOOK => MergeSource::Outlook,
         HANGUL_FILE => MergeSource::Hangul(path(HANGUL_PATH)?),
         SHEET_FILE => MergeSource::Sheet(path(SHEET_PATH)?),
         DBF_FILE => MergeSource::Dbf { path: path(DBF_PATH)?, code: hd::combo_selection(window, DBF_CODE).unwrap_or(0) },
@@ -427,6 +433,7 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
         hd::place(window, owner, &MAKE_LAYOUT);
         if let Some(state) = make_state(window) {
             enable(window, ADDRESS_BOOK, state.address_book);
+            enable(window, OUTLOOK, state.outlook);
             enable(window, MAIL, state.mail);
         }
         hd::fill_combo(window, DBF_CODE, &crate::mail_merge_dbf::DBF_CODES, 0);

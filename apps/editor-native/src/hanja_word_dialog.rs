@@ -1,5 +1,5 @@
 //! Hangul 2024's 한자 단어 등록 (Ctrl+Alt+F9): a Hangul word and the Hanja it is written in, and
-//! 바꾸기, how 한자로 바꾸기 (F9) uses the registered words.
+//! 바꾸기, how its 한자로 button converts.
 
 use std::cell::{Cell, RefCell};
 

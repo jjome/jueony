@@ -835,7 +835,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertPng, w!("PNG 그림 넣기\tCtrl+N,I")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
-        (MenuCommand::InsertEquation, w!("수식 넣기…\tCtrl+N,M")),
+        (MenuCommand::InsertEquation, w!("수식…\tCtrl+N,M")),
         (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::EditEquation, w!("선택 수식 편집…")),
         (MenuCommand::DeleteEquation, w!("선택 수식 삭제…")),

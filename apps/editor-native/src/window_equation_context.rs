@@ -175,15 +175,12 @@ impl WindowState {
         let script = if delete {
             None
         } else {
-            match crate::story_dialog::edit_single_line(
-                hwnd, "선택 수식 편집", "현재 수식 상자에 들어가는 한 줄 스크립트를 입력하세요.", original,
-            ) {
-                Ok(Some(script)) if script == *original => return,
-                Ok(Some(script)) if !script.trim().is_empty() && script.len() <= 4096
-                    && !script.chars().any(char::is_control) => Some(script),
-                Ok(Some(_)) => return self.set_notice(hwnd, "비어 있지 않은 한 줄 수식 스크립트를 입력하세요."),
-                Ok(None) => return,
-                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            // Hangul edits a chosen equation in 수식 편집기 too.
+            match crate::equation_editor::edit(hwnd, original) {
+                Some(script) if script == *original => return,
+                Some(script) if script.len() <= 4096 && !script.chars().any(char::is_control) => Some(script),
+                Some(_) => return self.set_notice(hwnd, "4096바이트 안의 수식 스크립트를 입력하세요."),
+                None => return,
             }
         };
         let is_current = || {
@@ -255,13 +252,8 @@ impl WindowState {
         };
         let tab = self.active_document_tab();
         let epoch = self.manual_model_tab_epoch.get();
-        let script = match crate::story_dialog::edit_single_line(
-            hwnd, "수식 넣기", "수식 스크립트를 한 줄로 입력하세요. 예: {a} over {b}", "",
-        ) {
-            Ok(Some(script)) => script,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
+        // Hangul's 수식 편집기; 넣기 (or Shift+Esc) with a script puts the equation in.
+        let Some(script) = crate::equation_editor::edit(hwnd, "") else { return };
         if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
             || self.model_workspace_environment().as_ref() != Some(&workspace)
             || self.tsf_is_composing() || !self.active_document_allows_cell_edit()

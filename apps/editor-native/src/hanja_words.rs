@@ -1,4 +1,4 @@
-//! 한자 단어 등록: the user's own Hangul → Hanja words, and how 한자로 바꾸기 (F9) uses them.
+//! 한자 단어 등록: the user's own Hangul → Hanja words, which 한자로 바꾸기 (F9) offers first.
 //! Kept in Jueony's data folder as `hanja-words.tsv`: a `mode<TAB>n` line, then one
 //! `한글<TAB>漢字` line per word.
 
@@ -9,7 +9,8 @@ pub(crate) const MODE_WORD_CONTINUOUS: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HanjaWords {
-    /// How F9 converts: by registered words (once or continuously) or one syllable at a time.
+    /// 바꾸기: how 한자 단어 등록's 한자로 button converts, by registered words (once or continuously)
+    /// or one syllable at a time.
     pub(crate) mode: u8,
     pub(crate) words: Vec<(String, String)>,
 }
@@ -79,6 +80,13 @@ impl HanjaWords {
         true
     }
 
+    /// 한자 단어 지우기: forgets one registered word; false when it was not registered.
+    pub(crate) fn remove(&mut self, hangul: &str, hanja: &str) -> bool {
+        let before = self.words.len();
+        self.words.retain(|(saved, written)| !(saved == hangul && written == hanja));
+        self.words.len() != before
+    }
+
     /// The longest registered word that ends `before` (the text before the caret), with every
     /// Hanja it was registered as: (its length in bytes, the Hangul word, the Hanja words).
     pub(crate) fn word_ending(&self, before: &str) -> Option<(usize, String, Vec<String>)> {
@@ -116,6 +124,9 @@ mod tests {
         assert!(words.add("한국", "韓國"));
         assert!(words.add("한국", "漢國"));
         assert!(!words.add("한국", "韓國"));
+        assert!(words.add("국가", "國家"));
+        assert!(words.remove("국가", "國家"));
+        assert!(!words.remove("국가", "國家"), "already gone");
         words.mode = MODE_WORD_ONCE;
         let read = parse(&render(&words));
         assert_eq!(read, words);

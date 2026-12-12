@@ -1006,13 +1006,13 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        // With 바꾸기 set to a 등록된 단어 mode, a registered word at the caret goes first.
+        // As in Hangul, a word before the caret goes first: the user's own words, then the Hanja
+        // dictionary's (한자 단어 등록's 바꾸기 only steers that dialog's 한자로 button).
         let words = crate::hanja_words::load();
-        if words.mode != crate::hanja_words::MODE_SYLLABLES {
-            // The user's own words first, then the Hanja dictionary's.
+        {
             let found = {
                 let preview = self.preview.borrow();
-                preview.hanja_word_target(&words).or_else(|| preview.hanja_dictionary_target())
+                crate::hanja_dialog::merged_word_target(preview.hanja_word_target(&words), preview.hanja_dictionary_target())
             };
             if let Some((range, hangul, written)) = found {
                 self.file_prompt.set(true);
@@ -1032,12 +1032,15 @@ impl WindowState {
                 return;
             }
         }
-        let Some((range, syllable)) = self.preview.borrow().hanja_target() else {
-            return self.set_notice(hwnd, "한자로 바꿀 한글 글자 뒤에 커서를 놓거나 그 글자를 선택하세요.");
+        // Hangul answers F9 with an error box when there is no Hangul with Hanja at the caret.
+        let found = self.preview.borrow().hanja_target().filter(|(_, syllable)| !crate::hanja::candidates(*syllable).is_empty());
+        let Some((range, syllable)) = found else {
+            self.file_prompt.set(true);
+            crate::hanja_dialog::report_nothing_to_convert(hwnd);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            return;
         };
-        if crate::hanja::candidates(syllable).is_empty() {
-            return self.set_notice(hwnd, &format!("'{syllable}'에 해당하는 한자가 없습니다."));
-        }
         self.file_prompt.set(true);
         let choice = crate::hanja_dialog::choose_hanja(hwnd, syllable);
         self.file_prompt.set(false);
@@ -1080,8 +1083,8 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 한자 단어 등록 (Ctrl+Alt+F9): registers a Hangul word and its Hanja, and sets how
-    /// 한자로 바꾸기 uses the registered words.
+    /// Hangul's 한자 단어 등록 (Ctrl+Alt+F9): registers a Hangul word and its Hanja (which
+    /// 한자로 바꾸기 then offers first), and sets how the dialog's 한자로 button converts.
     pub(super) fn register_hanja_word(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

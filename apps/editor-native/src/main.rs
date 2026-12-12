@@ -44,6 +44,7 @@ mod section_settings_dialog;
 mod control_codes_dialog;
 mod hanja;
 mod hanja_dialog;
+mod equation_editor;
 mod hanja_dictionary;
 mod hanja_input_dialogs;
 mod hanja_word_dialog;

@@ -196,6 +196,7 @@ pub use model::{
 
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
 pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};
+pub use model::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphListEdit};
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};

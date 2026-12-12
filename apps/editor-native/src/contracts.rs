@@ -319,6 +319,17 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Appends 한글 2024's new 문단 번호 and gives it to a paragraph without a list, at `level`.
+    fn create_default_numbering(&self, _: &mut Self::Document, _: Paragraph, _: u8) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Appends a copy of numbering `source` that starts again and gives it to a paragraph without
+    /// a list, at `level`.
+    fn restart_numbering(&self, _: &mut Self::Document, _: Paragraph, _: u16, _: u8) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_outline(
         &self, _: &mut Self::Document, _: Paragraph, _: Option<u8>,
     ) -> Result<bool, DocumentError> {

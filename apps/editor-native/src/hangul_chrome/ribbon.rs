@@ -507,6 +507,11 @@ pub(crate) fn paint_top(canvas: &Canvas<'_>, state: &TopState<'_>) -> Vec<Hit> {
                     x += tile;
                 }
             });
+            // A wash of the 도구 상자's own colour keeps its labels readable over the picture.
+            let (back, ink) = (super::skinned(RIBBON), super::skinned(TEXT));
+            let parts = |colour: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F| [colour.r, colour.g, colour.b];
+            let alpha = custom_skin::picture_veil(picture.average_over(parts(back)), parts(back), parts(ink));
+            canvas.fill(band, windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F { a: alpha, ..RIBBON });
         }
         paint_ribbon(canvas, state, ribbon_top, &mut hits);
     }

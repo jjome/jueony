@@ -45,6 +45,31 @@ pub(crate) struct FontDetails {
     pub(crate) name: String,
     pub(crate) hangul: bool,
     pub(crate) hancom: bool,
+    /// 탭별 목록's 제목, 본문 or 꾸미기, by [`crate::font_category::category`].
+    pub(crate) category: crate::font_category::FontCategory,
+}
+
+/// The OS/2 traits of a family's regular face (the one a plain style picks).
+fn regular_traits(family: &windows::Win32::Graphics::DirectWrite::IDWriteFontFamily) -> Option<crate::font_category::FontTraits> {
+    use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL};
+    let font = unsafe { family.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) }.ok()?;
+    let face = unsafe { font.CreateFontFace() }.ok()?;
+    // DWRITE_MAKE_OPENTYPE_TAG('O', 'S', '/', '2').
+    let tag = u32::from_le_bytes(*b"OS/2");
+    let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut context: *mut core::ffi::c_void = std::ptr::null_mut();
+    let (mut size, mut exists) = (0_u32, BOOL(0));
+    unsafe { face.TryGetFontTable(tag, &mut data, &mut size, &mut context, &mut exists) }.ok()?;
+    if !exists.as_bool() {
+        return None;
+    }
+    let traits = if data.is_null() {
+        None
+    } else {
+        crate::font_category::parse_os2(unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) })
+    };
+    unsafe { face.ReleaseFontTable(context) };
+    traits
 }
 
 /// Whether a font's maker strings name Hancom (한글과컴퓨터, once Haansoft).
@@ -101,7 +126,8 @@ pub(crate) fn installed_font_details() -> Vec<FontDetails> {
                     strings.filter(|_| exists.as_bool()).as_ref().and_then(first_string)
                 }).collect::<Vec<_>>()
             }).collect();
-            families.push(FontDetails { name, hangul, hancom: made_by_hancom(&makers) });
+            let category = crate::font_category::category(&name, regular_traits(&family).as_ref());
+            families.push(FontDetails { name, hangul, hancom: made_by_hancom(&makers), category });
         }
     }
     families.sort_by(|a, b| a.name.cmp(&b.name));
@@ -126,6 +152,23 @@ mod tests {
         assert_eq!(details.iter().find(|font| font.name == "맑은 고딕").map(|font| font.hancom), Some(false));
         if let Some(font) = details.iter().find(|font| font.name == "함초롬바탕") {
             assert!(font.hancom, "{font:?}");
+        }
+    }
+
+    #[test]
+    fn installed_fonts_fall_in_tabs_by_their_own_tables() {
+        use crate::font_category::FontCategory::{Body, Decorative, Title};
+        let details = super::installed_font_details();
+        let kind = |name: &str| details.iter().find(|font| font.name == name).map(|font| font.category);
+        // Windows ships these: text faces, a symbol face, and (where present) a script and a poster face.
+        assert_eq!(kind("Arial"), Some(Body), "{details:?}");
+        assert_eq!(kind("맑은 고딕"), Some(Body));
+        assert_eq!(kind("Times New Roman"), Some(Body));
+        assert_eq!(kind("Wingdings"), Some(Decorative));
+        for (name, expected) in [("Segoe Script", Decorative), ("Gabriola", Decorative), ("Impact", Title), ("Arial Black", Title)] {
+            if let Some(found) = kind(name) {
+                assert_eq!(found, expected, "{name}");
+            }
         }
     }
 

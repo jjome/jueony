@@ -329,6 +329,28 @@ pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) bytes: Vec<u8>,
+    /// The mean of `bytes` per channel (premultiplied B, G, R, A), 0–1.
+    mean: [f32; 4],
+}
+
+impl Picture {
+    pub(crate) fn new(width: u32, height: u32, bytes: Vec<u8>) -> Self {
+        let count = (bytes.len() / 4).max(1) as f64;
+        let mut sums = [0_f64; 4];
+        for pixel in bytes.chunks_exact(4) {
+            for (sum, value) in sums.iter_mut().zip(pixel) {
+                *sum += f64::from(*value);
+            }
+        }
+        Self { width, height, bytes, mean: sums.map(|sum| (sum / count / 255.0) as f32) }
+    }
+
+    /// The picture's average colour (0–1 RGB) as it shows over `under`, which fills its transparent parts.
+    pub(crate) fn average_over(&self, under: [f32; 3]) -> [f32; 3] {
+        let [blue, green, red, alpha] = self.mean;
+        let uncovered = 1.0 - alpha;
+        [red + under[0] * uncovered, green + under[1] * uncovered, blue + under[2] * uncovered]
+    }
 }
 
 const PICTURE_FILE: &str = "skin_picture.txt";
@@ -348,7 +370,7 @@ pub(crate) fn picture_path() -> Option<std::path::PathBuf> {
         saved
             .get_or_insert_with(|| {
                 let text = if cfg!(test) { None } else { crate::phrases::named_file(PICTURE_FILE).and_then(|path| std::fs::read_to_string(path).ok()) };
-                text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()).map(std::path::PathBuf::from)
+                text.and_then(|text| parse_picture_path(&text))
             })
             .clone()
     })
@@ -356,8 +378,40 @@ pub(crate) fn picture_path() -> Option<std::path::PathBuf> {
 
 pub(crate) fn save_picture_path(path: Option<&std::path::Path>) -> bool {
     PICTURE_PATH.set(Some(path.map(std::path::Path::to_path_buf)));
-    let text = path.map(|path| path.display().to_string()).unwrap_or_default();
-    crate::phrases::named_file(PICTURE_FILE).is_some_and(|file| std::fs::write(file, text).is_ok())
+    crate::phrases::named_file(PICTURE_FILE).is_some_and(|file| std::fs::write(file, format_picture_path(path)).is_ok())
+}
+
+/// skin_picture.txt holds the picture's path on one line, or nothing for no picture.
+fn format_picture_path(path: Option<&std::path::Path>) -> String {
+    path.map(|path| path.display().to_string()).unwrap_or_default()
+}
+
+fn parse_picture_path(text: &str) -> Option<std::path::PathBuf> {
+    text.lines().next().map(str::trim).filter(|line| !line.is_empty()).map(std::path::PathBuf::from)
+}
+
+/// How opaque a wash of the 도구 상자's own colour (`veil`) laid over a picture whose average
+/// colour is `picture` must be for the 도구 상자's text colour to stay readable: the least, in
+/// steps of 5%, that gives 4.5:1 contrast against that average (WCAG's body-text ratio). A
+/// little wash always stays, since a picture is busier than its average; the picture always
+/// shows through.
+pub(crate) fn picture_veil(picture: [f32; 3], veil: [f32; 3], text: [f32; 3]) -> f32 {
+    const LEAST: f32 = 0.2;
+    const MOST: f32 = 0.85;
+    fn luminance(colour: [f32; 3]) -> f32 {
+        let linear = |value: f32| if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
+        0.2126 * linear(colour[0]) + 0.7152 * linear(colour[1]) + 0.0722 * linear(colour[2])
+    }
+    let text = luminance(text);
+    for step in 0..=20 {
+        let alpha = step as f32 * 0.05;
+        let back = luminance(std::array::from_fn(|channel| picture[channel] * (1.0 - alpha) + veil[channel] * alpha));
+        let (light, dark) = if back > text { (back, text) } else { (text, back) };
+        if (light + 0.05) / (dark + 0.05) >= 4.5 {
+            return alpha.clamp(LEAST, MOST);
+        }
+    }
+    MOST
 }
 
 /// Shows `path` (or no picture) in the window while 스킨 설정 is open.
@@ -413,7 +467,7 @@ fn decode_with_wic(path: &std::path::Path) -> Option<Picture> {
     }
     let mut bytes = vec![0_u8; width as usize * height as usize * 4];
     unsafe { converted.CopyPixels(std::ptr::null(), width * 4, &mut bytes) }.ok()?;
-    Some(Picture { width, height, bytes })
+    Some(Picture::new(width, height, bytes))
 }
 
 /// A new skin made from the light skin's colours.
@@ -483,6 +537,41 @@ mod tests {
         assert!(decode_picture(&not_a_picture).is_none());
         assert!(decode_picture(&folder.join("missing.png")).is_none());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_skin_picture_path_survives_saving_and_reading() {
+        let path = std::path::PathBuf::from(r"C:\사진 모음\도구 상자 배경.png");
+        assert_eq!(parse_picture_path(&format_picture_path(Some(&path))), Some(path));
+        assert_eq!(parse_picture_path(&format_picture_path(None)), None);
+        // A hand-edited file may end in a line break or carry spaces around the path.
+        assert_eq!(parse_picture_path("  D:\\a.bmp  \r\n"), Some(std::path::PathBuf::from("D:\\a.bmp")));
+        assert_eq!(parse_picture_path(" \n"), None);
+    }
+
+    #[test]
+    fn the_wash_over_a_picture_grows_until_the_text_reads() {
+        let (white, black, dark_text) = ([1.0; 3], [0.0; 3], [34.0 / 255.0; 3]);
+        // A pale picture under dark text needs only the least wash.
+        assert_eq!(picture_veil([0.95; 3], white, dark_text), 0.2);
+        // A black picture under dark text on the light skin needs a strong white wash.
+        let strong = picture_veil(black, white, dark_text);
+        assert!(strong > 0.5 && strong <= 0.85, "{strong}");
+        // A mid-grey picture sits in between.
+        let middle = picture_veil([0.3; 3], white, dark_text);
+        assert!(middle > 0.2 && middle < strong, "{middle}");
+        // On the dark skin (light text over a dark wash), a white picture needs washing instead.
+        let dark_skin = picture_veil(white, [0.15; 3], [0.85; 3]);
+        assert!(dark_skin > 0.5, "{dark_skin}");
+        assert_eq!(picture_veil(black, [0.15; 3], [0.85; 3]), 0.2);
+    }
+
+    #[test]
+    fn a_pictures_average_counts_its_clear_parts_as_what_lies_under() {
+        // One opaque red pixel and one fully clear pixel, premultiplied BGRA.
+        let picture = Picture::new(2, 1, vec![0, 0, 255, 255, 0, 0, 0, 0]);
+        let average = picture.average_over([0.0, 0.0, 1.0]);
+        assert!((average[0] - 0.5).abs() < 1e-3 && average[1].abs() < 1e-3 && (average[2] - 0.5).abs() < 1e-3, "{average:?}");
     }
 
     #[test]

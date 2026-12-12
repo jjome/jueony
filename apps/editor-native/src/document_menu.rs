@@ -614,6 +614,12 @@ pub(crate) enum MenuCommand {
     MakeMailMerge = 2498,
     /// OLE 개체 삽입 (Ctrl+N,O): Windows' 개체 삽입 dialog.
     InsertOleObject = 2499,
+    /// 스크립트 매크로 정의 (Alt+Shift+H): start recording a keyboard macro into a slot.
+    DefineKeyMacro = 2502,
+    /// 매크로 실행 (Alt+Shift+L).
+    RunKeyMacro = 2503,
+    /// 스크립트 매크로 중지 (Alt+Shift+X): end the macro being recorded.
+    StopKeyMacro = 2504,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -914,6 +920,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertMailMergeField, w!("메일 머지 필드 넣기(&I)...\tCtrl+K,M")),
         (MenuCommand::MakeMailMerge, w!("메일 머지 만들기(&M)...\tAlt+M")),
         (MenuCommand::InsertOleObject, w!("OLE 개체(&O)...\tCtrl+N,O")),
+        (MenuCommand::DefineKeyMacro, w!("스크립트 매크로 정의(&D)...\tAlt+Shift+H")),
+        (MenuCommand::RunKeyMacro, w!("매크로 실행(&R)...\tAlt+Shift+L")),
+        (MenuCommand::StopKeyMacro, w!("스크립트 매크로 중지(&S)\tAlt+Shift+X")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),

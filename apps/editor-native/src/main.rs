@@ -49,6 +49,8 @@ mod hanja_words;
 mod mail_merge_data;
 mod mail_merge_dialog;
 mod ole_insert;
+mod keyboard_macro;
+mod key_macro_dialog;
 mod romanize;
 mod phrases;
 mod phrases_dialog;

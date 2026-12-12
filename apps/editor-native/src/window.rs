@@ -691,6 +691,8 @@ struct WindowState {
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
     group_paint_frame: Cell<Option<GroupPaintFrame>>,
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
+    /// 매크로 정의 in progress: the slot being recorded and what it has so far.
+    key_macro: RefCell<Option<(usize, crate::keyboard_macro::MacroSlot)>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     rectangle_caret_acp: Cell<u32>,
     rectangle_caret_undo: Cell<Option<(crate::render::SelectedTextBoxFrame, DocumentVersion, u32)>>,
@@ -821,6 +823,9 @@ mod window_read_only_section;
 
 #[path = "window_key_input.rs"]
 mod window_key_input;
+
+#[path = "window_key_macro.rs"]
+mod window_key_macro;
 
 #[path = "window_document_audit.rs"]
 mod window_document_audit;
@@ -960,6 +965,7 @@ impl Window {
             calendar_prefix: Cell::new(None),
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
+            key_macro: RefCell::new(None),
             rectangle_caret: Cell::new(None),
             rectangle_caret_acp: Cell::new(0),
             rectangle_caret_undo: Cell::new(None),

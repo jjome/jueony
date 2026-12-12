@@ -658,17 +658,19 @@ fn draw_list_item(dialog: HWND, item: &DRAWITEMSTRUCT) {
         let old = font.map(|font| SelectObject(hdc, HGDIOBJ(font.0)));
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, rgb(34, 34, 34));
-        // Text after a tab goes in a second column at 65% of the row, as 스타일's 단축키.
-        let (first, second) = match text.iter().position(|&unit| unit == 9) {
-            Some(tab) => (text[..tab].to_vec(), Some(text[tab + 1..].to_vec())),
-            None => (text, None),
-        };
-        let mut first = first;
-        let mut area = RECT { left: rect.left + scale(10, dpi), ..rect };
-        DrawTextW(hdc, &mut first, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        if let Some(mut second) = second {
-            let mut column = RECT { left: rect.left + (rect.right - rect.left) * 65 / 100, ..rect };
-            DrawTextW(hdc, &mut second, &mut column, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        // Text after a tab goes in a second column at 65% of the row, as 스타일's 단축키; with two
+        // tabs the columns start at 48% and 71%, as 매크로's 이름, 종류 and 단축키.
+        let columns: Vec<Vec<u16>> = text.split(|&unit| unit == 9).map(<[u16]>::to_vec).collect();
+        let starts: &[i32] = if columns.len() > 2 { &[0, 48, 71] } else { &[0, 65] };
+        for (index, (column, start)) in columns.into_iter().zip(starts).enumerate() {
+            // DrawTextW reads an empty column's dangling buffer; there is nothing to draw anyway.
+            if column.is_empty() {
+                continue;
+            }
+            let mut column = column;
+            let left = if index == 0 { rect.left + scale(10, dpi) } else { rect.left + (rect.right - rect.left) * start / 100 };
+            let mut area = RECT { left, ..rect };
+            DrawTextW(hdc, &mut column, &mut area, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         }
         if let Some(old) = old {
             SelectObject(hdc, old);

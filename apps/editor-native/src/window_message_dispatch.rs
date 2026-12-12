@@ -2,6 +2,9 @@ use super::*;
 
 impl Window {
     pub(super) fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_macro_key(self.hwnd, message) {
+            return;
+        }
         if self.state.route_hangul_shortcut(self.hwnd, message) {
             return;
         }

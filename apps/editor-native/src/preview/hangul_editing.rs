@@ -14,14 +14,14 @@ impl Preview {
         self.page_break_position().is_ok_and(|(version, at)| self.editor.can_insert_column_break(version, at))
     }
 
-    /// 다단 구역에서 캐럿 뒤를 다음 단으로 보낸다(Ctrl+Shift+Enter).
+    /// 캐럿 뒤를 다음 단으로 보낸다(Ctrl+Shift+Enter). 한글처럼 한 단 구역에서는 다음 쪽의 단이다.
     pub(crate) fn insert_column_break(&mut self) -> bool {
         let Ok((version, at)) = self.page_break_position() else {
             self.show_notice("단을 나눌 본문 위치에 캐럿을 놓으세요.");
             return false;
         };
         if !self.editor.can_insert_column_break(version, at) {
-            self.show_notice("다단으로 설정한 구역의 본문에서만 단을 나눌 수 있습니다.");
+            self.show_notice("개체나 필드가 없는 본문 문단에 캐럿을 놓고 단을 나누세요.");
             return false;
         }
         let result = self.editor.insert_column_break(version, at);

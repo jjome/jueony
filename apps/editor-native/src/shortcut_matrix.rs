@@ -288,7 +288,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "본문 캐럿이 문서의 처음·끝이나 앞·뒤 쪽의 처음으로 간다. 캐럿을 옮길 수 없으면 쪽만 넘긴다."),
     row("PageUp / PageDown", "한 화면 위·아래로", None, Same, [R, R, R, R, X, R, D], "본문 캐럿이 화면에 보이는 줄 수만큼 움직인다."),
     row("Ctrl+= / Ctrl+Shift+=", "이전·다음 커서 위치", Some(M::PreviousCaretPosition), Same, [R, X, X, X, X, X, X],
-        "두 문단 이상 떨어진 본문 이동만 기록한다. 읽기 선택에서는 Ctrl+=가 화면 확대다."),
+        "한글처럼 본문 캐럿이 바뀔 때마다 앞 자리를 기록한다. 읽기 선택에서는 Ctrl+=가 화면 확대다."),
     // 보기와 탭
     row("Ctrl+-", "화면 축소", Some(M::ZoomOut), JueonyOnly, [R, R, R, R, X, R, X],
         "화면 확대는 Ctrl+휠과 보기 메뉴로 한다. 본문의 Ctrl+=는 이전 커서 위치, Ctrl+Num +/-는 한 수준 감소·증가다."),

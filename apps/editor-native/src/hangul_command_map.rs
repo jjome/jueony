@@ -275,7 +275,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "개체 선택 중의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,K 연속키가 없다."),
     mapped(39, A::Edit, "이전·다음 커서 위치", "Ctrl+= / Ctrl+Shift+=", X::Document,
         &[M::PreviousCaretPosition, M::NextCaretPosition], "Ctrl+= / Ctrl+Shift+=", C::BodyRead, V::Partial,
-        "두 문단 이상 떨어지거나 구역을 넘은 본문 캐럿 이동만 기록한다. 본문의 Ctrl+=는 화면 확대 대신 이 명령이다."),
+        "한글처럼 본문 캐럿이 바뀔 때마다(한 글자 이동·입력 포함) 앞 자리를 기록한다. 본문의 Ctrl+=는 화면 확대 대신 이 명령이다."),
     mapped(40, A::Edit, "문서 끼워넣기", "Ctrl+O", X::Document, &[M::InsertDocument], "Ctrl+O", C::Always, V::Partial,
         "구역이 하나이고 본문·표·그림만 있는 HWP·HWPX 문서를 넣는다. 머리말·각주·필드·도형이 있으면 넣지 않는다."),
     // 보기

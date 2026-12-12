@@ -1062,6 +1062,13 @@ impl Jueony {
         self.host.copy_body_format_parts(version, source, start, end, characters, paragraphs)
     }
 
+    /// 복사한 모양 붙이기 on a cell block (F5→Alt+C).
+    pub fn copy_body_format_to_cells(
+        &mut self, version: DocumentVersion, source: TextPosition, cells: &[CellParagraph], characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.copy_body_format_to_cells(version, source, cells, characters, paragraphs)
+    }
+
     /// 캡션 넣기: a caption reading `text` under a body table that has none.
     pub fn create_table_caption(
         &mut self, version: DocumentVersion, table: TableAddress, text: &str,

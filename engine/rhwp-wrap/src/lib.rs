@@ -2925,6 +2925,14 @@ impl Document {
         self.inner.copy_body_format_parts(source, start, end, characters, paragraphs)
     }
 
+    /// 복사한 모양 붙이기 on a cell block (F5→Alt+C): the shapes copied at a body `source` go
+    /// onto every listed cell paragraph, as one edit.
+    pub fn copy_body_format_to_cells(
+        &mut self, source: TextPosition, cells: &[CellParagraph], characters: bool, paragraphs: bool,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.copy_body_format_to_cells(source, cells, characters, paragraphs)
+    }
+
     /// 캡션 넣기: a one-paragraph caption reading `text` under a body table that has none. An
     /// empty `text` reads as Hangul's default, "표" and the table's number among captioned tables.
     pub fn create_table_caption(&mut self, table: TableAddress, text: &str) -> Result<(), EditDocumentError> {

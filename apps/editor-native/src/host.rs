@@ -1135,6 +1135,13 @@ impl Host {
         self.editing.copy_body_format_parts(doc, version, source, start, end, characters, paragraphs)
     }
 
+    pub(crate) fn copy_body_format_to_cells(
+        &mut self, version: DocumentVersion, source: TextPosition, cells: &[CellParagraph], characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.copy_body_format_to_cells(doc, version, source, cells, characters, paragraphs)
+    }
+
     pub(crate) fn create_table_caption(
         &mut self, version: DocumentVersion, table: TableAddress, text: &str,
     ) -> Result<DocumentVersion, DocumentError> {

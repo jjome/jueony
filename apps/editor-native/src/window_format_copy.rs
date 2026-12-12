@@ -6,6 +6,28 @@ impl WindowState {
         if self.tsf_is_composing() {
             return;
         }
+        // F5→Alt+C: on a cell block, Alt+C puts the shapes copied in the body onto its cells.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.cell_block_paragraphs().is_some()) {
+            self.run_edit_key(hwnd, |preview| {
+                match preview.apply_format_copy_to_cell_block() {
+                    Ok(_) => {}
+                    Err(DocumentError::InvalidRange) => preview.show_notice("먼저 본문에서 블록 없이 Alt+C로 모양을 복사하세요."),
+                    Err(_) => preview.show_notice("셀 블록에 모양을 붙이지 못했습니다. 원문은 유지됩니다."),
+                }
+            });
+            return;
+        }
+        // F4→Alt+C: with a 칸 단위 블록 set, Alt+C puts the copied shapes on it, as in Hangul.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.column_block_active()) {
+            self.run_edit_key(hwnd, |preview| {
+                match preview.apply_format_copy_to_column_block() {
+                    Ok(_) => {}
+                    Err(DocumentError::InvalidRange) => preview.show_notice("먼저 블록 없이 Alt+C로 모양을 복사하세요."),
+                    Err(_) => preview.show_notice("칸 단위 블록에 모양을 붙이지 못했습니다. 원문은 유지됩니다."),
+                }
+            });
+            return;
+        }
         // Hangul asks which shape to copy. Tests that drive the window keep copying both.
         let parts = if cfg!(test) {
             crate::format_copy_dialog::Parts::Both

@@ -297,9 +297,55 @@ impl WindowState {
         }
         if key == VK_F3.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_edit_key(hwnd, Preview::expand_block_selection);
+                self.run_edit_key(hwnd, |preview| {
+                    preview.cancel_column_block();
+                    preview.expand_block_selection();
+                });
             }
             return true;
+        }
+        // F4 starts a 칸 단위 블록, as in Hangul. While it is set the arrows shape it, Delete and
+        // Backspace erase each line's part, and Esc ends it; any other key ends it first.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F4.0 && !control && !shift {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, |preview| {
+                    if !preview.start_column_block() {
+                        preview.show_notice("칸 단위 블록은 본문 글자에서 시작합니다.");
+                    }
+                });
+            }
+            return true;
+        }
+        if self.preview.try_borrow().is_ok_and(|preview| preview.column_block_active()) {
+            use crate::preview::column_block::ColumnMove;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
+            let step = match key {
+                key if key == VK_LEFT.0 => Some(ColumnMove::Left),
+                key if key == VK_RIGHT.0 => Some(ColumnMove::Right),
+                key if key == VK_UP.0 => Some(ColumnMove::Up),
+                key if key == VK_DOWN.0 => Some(ColumnMove::Down),
+                _ => None,
+            };
+            if let Some(step) = step.filter(|_| !control) {
+                self.run_edit_key(hwnd, |preview| { preview.move_column_block(step); });
+                return true;
+            }
+            if (key == VK_DELETE.0 || key == VK_BACK.0) && !control && !shift {
+                self.run_edit_key(hwnd, |preview| {
+                    if preview.delete_column_block().is_err() {
+                        preview.show_notice("칸 단위 블록을 지우지 못했습니다. 원문은 유지됩니다.");
+                    }
+                });
+                return true;
+            }
+            if key == VK_ESCAPE.0 {
+                self.run_edit_key(hwnd, Preview::cancel_column_block);
+                return true;
+            }
+            // Modifier keys alone (Alt for Alt+C) keep the block; anything else ends it first.
+            if ![VK_CONTROL.0, VK_SHIFT.0, windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0].contains(&key) {
+                self.run_edit_key(hwnd, Preview::cancel_column_block);
+            }
         }
         // Delete on 개체 선택's box takes every chosen object.
         if key == VK_DELETE.0 && !control && !shift && self.delete_boxed_objects(hwnd) {

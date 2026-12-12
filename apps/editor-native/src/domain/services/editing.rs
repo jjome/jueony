@@ -1101,6 +1101,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn copy_body_format_to_cells(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, cells: &[CellParagraph], characters: bool, paragraphs: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format_to_cells(doc, source, cells, characters, paragraphs)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn create_table_caption(
         &self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, text: &str,
     ) -> Result<DocumentVersion, DocumentError> {

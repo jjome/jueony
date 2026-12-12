@@ -64,6 +64,7 @@ pub(super) mod rectangle_fragment;
 mod preservation;
 mod sources;
 mod body_format_copy;
+mod cell_format_copy;
 mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;

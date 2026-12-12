@@ -840,6 +840,8 @@ mod window_key_input;
 
 #[path = "window_key_macro.rs"]
 mod window_key_macro;
+#[path = "window_shift_space.rs"]
+mod window_shift_space;
 
 #[path = "window_hangul_file.rs"]
 mod window_hangul_file;

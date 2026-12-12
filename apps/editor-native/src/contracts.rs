@@ -871,6 +871,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 복사한 모양 붙이기 on a cell block (F5→Alt+C): the shapes at a body `source` onto the cells.
+    fn copy_body_format_to_cells(
+        &self, _: &mut Self::Document, _: TextPosition, _: &[CellParagraph], _: bool, _: bool,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 캡션 넣기: a caption reading `text` under a body table that has none.
     fn create_table_caption(&self, _: &mut Self::Document, _: TableAddress, _: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

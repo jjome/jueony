@@ -38,6 +38,9 @@ impl WindowState {
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
                 let cell_view = preview.cell_view_active();
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
+                // A 칸 단위 블록 (F4) is shaded like a cell block.
+                let column_rect = preview.column_block_rect();
+                let cell_block = column_rect.as_ref().map_or(cell_block, std::slice::from_ref);
                 let picture = preview.picture_selection_bounds();
                 let pending_mixed = preview.pending_mixed_object_restore();
                 let pending_direct = preview.pending_direct_object_triple();

@@ -35,6 +35,8 @@ mod rectangle_object_mix;
 mod object_box;
 #[path = "preview/drawn_text_box.rs"]
 pub(crate) mod drawn_text_box;
+#[path = "preview/column_block.rs"]
+pub(crate) mod column_block;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;
@@ -289,6 +291,8 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     block_selection: Option<BlockSelection>,
+    /// 칸 단위 블록 (F4), while it is being set.
+    column_block: Option<column_block::ColumnBlock>,
     wrapped_line_end: Option<WrappedLineEnd>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -563,6 +567,7 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             block_selection: None,
+            column_block: None,
             wrapped_line_end: None,
             cell_focus: None,
             picture_focus: None,
